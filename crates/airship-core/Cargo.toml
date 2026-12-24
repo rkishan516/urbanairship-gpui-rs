@@ -1,0 +1,39 @@
+[package]
+name = "airship-core"
+description = "Config, transport, storage, privacy and shared seams for the Airship GPUI SDK"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sys-locale.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies.reqwest]
+version = "0.12"
+default-features = false
+features = ["rustls-tls-webpki-roots", "gzip", "brotli"]
+
+[features]
+testing = []
+
+[dev-dependencies]
+airship-core = { path = ".", features = ["testing"] }
+futures.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

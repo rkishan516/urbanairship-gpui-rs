@@ -1,0 +1,311 @@
+//! Form controllers and inputs.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::form::{
+    AttributeName, AttributeValue, EmailRegistration, RegistrationOverrides, SmsLocale, Validation,
+    ValidationMode,
+};
+use super::graphic::{Background, Bindings, Icon, Override, ToggleStyle};
+use super::outcome::Outcomes;
+use super::preset;
+use super::style::TextAppearance;
+use super::view::{EnableBehavior, View};
+use crate::lossy;
+
+/// Collects the answers of the inputs below it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FormController {
+    pub identifier: String,
+    #[serde(flatten)]
+    pub kind: FormKind,
+    /// `submit_event` on a form that reports by itself. Absent on a form whose
+    /// answers go to the form around it.
+    #[serde(default)]
+    pub submit: Option<String>,
+    /// Copied into reports.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub response_type: Option<String>,
+    #[serde(default, rename = "form_enabled", deserialize_with = "lossy::list")]
+    pub enable_behaviors: Vec<EnableBehavior>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub validation_mode: ValidationMode,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub registration_overrides: RegistrationOverrides,
+    pub view: Arc<View>,
+}
+
+impl FormController {
+    pub fn is_child(&self) -> bool {
+        self.submit.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type")]
+pub enum FormKind {
+    #[serde(rename = "form_controller")]
+    Form,
+    #[serde(rename = "nps_form_controller")]
+    Nps {
+        /// Identifier of the score input that holds the rating.
+        #[serde(rename = "nps_identifier")]
+        score_id: String,
+    },
+}
+
+impl FormKind {
+    /// The value of `form_type` and `type` in reports.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Form => "form",
+            Self::Nps { .. } => "nps",
+        }
+    }
+}
+
+/// A multiple choice answer.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CheckboxController {
+    pub identifier: String,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub min_selection: Option<usize>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub max_selection: Option<usize>,
+    #[serde(flatten)]
+    pub validation: Validation,
+    pub view: Arc<View>,
+}
+
+/// A single choice or score answer.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ChoiceController {
+    pub identifier: String,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_name: AttributeName,
+    #[serde(flatten)]
+    pub validation: Validation,
+    pub view: Arc<View>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Checkbox {
+    /// Tells apart two options that report the same value.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub identifier: Option<String>,
+    pub reporting_value: Value,
+    pub style: ToggleStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct RadioInput {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub identifier: Option<String>,
+    pub reporting_value: Value,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_value: Option<AttributeValue>,
+    pub style: ToggleStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Toggle {
+    pub identifier: String,
+    pub style: ToggleStyle,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_name: AttributeName,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_value: Option<AttributeValue>,
+    #[serde(flatten)]
+    pub validation: Validation,
+}
+
+/// A selectable area with a view of its own as content.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ToggleLayout {
+    pub identifier: String,
+    #[serde(flatten)]
+    pub kind: ToggleLayoutKind,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub on_toggle_on: Outcomes,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub on_toggle_off: Outcomes,
+    pub view: Arc<View>,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub backgrounds: Vec<Background>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type")]
+pub enum ToggleLayoutKind {
+    /// An input of its own, like [`Toggle`].
+    #[serde(rename = "basic_toggle_layout")]
+    Basic {
+        #[serde(default, deserialize_with = "lossy::field")]
+        attribute_name: AttributeName,
+        #[serde(default, deserialize_with = "lossy::field")]
+        attribute_value: Option<AttributeValue>,
+        #[serde(flatten)]
+        validation: Validation,
+    },
+    /// An option of the checkbox controller above it.
+    #[serde(rename = "checkbox_toggle_layout")]
+    Checkbox { reporting_value: Value },
+    /// An option of the radio controller above it.
+    #[serde(rename = "radio_input_toggle_layout")]
+    Radio {
+        reporting_value: Value,
+        #[serde(default, deserialize_with = "lossy::field")]
+        attribute_value: Option<AttributeValue>,
+    },
+    /// An option of the score controller above it.
+    #[serde(rename = "score_toggle_layout")]
+    Score {
+        reporting_value: Value,
+        #[serde(default, deserialize_with = "lossy::field")]
+        attribute_value: Option<AttributeValue>,
+    },
+}
+
+/// A row of numbers to pick one from.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Score {
+    pub identifier: String,
+    pub style: ScoreStyle,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_name: AttributeName,
+    #[serde(flatten)]
+    pub validation: Validation,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ScoreStyle {
+    NumberRange {
+        /// First number, inclusive.
+        start: i64,
+        /// Last number, inclusive.
+        end: i64,
+        #[serde(default, deserialize_with = "lossy::field")]
+        spacing: f64,
+        bindings: Bindings,
+        /// Absent keeps all numbers on one line.
+        #[serde(default, deserialize_with = "lossy::field")]
+        wrapping: Option<ScoreWrapping>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct ScoreWrapping {
+    #[serde(deserialize_with = "lossy::field")]
+    pub line_spacing: f64,
+    #[serde(deserialize_with = "lossy::field")]
+    pub max_items_per_line: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TextInput {
+    pub identifier: String,
+    pub input_type: TextInputType,
+    #[serde(default, rename = "place_holder", deserialize_with = "lossy::field")]
+    pub placeholder: Option<String>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub text_appearance: TextAppearance,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_name: AttributeName,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub icon_end: Option<InputIcon>,
+    /// Email only. Registers the address when the form is submitted.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub email_registration: Option<EmailRegistration>,
+    /// SMS only. The first one is preselected.
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub locales: Vec<SmsLocale>,
+    /// Reports that there is an answer, without the answer.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub redact_input: bool,
+    #[serde(flatten)]
+    pub validation: Validation,
+    #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+    pub overrides: TextInputOverrides,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct TextInputOverrides {
+    #[serde(deserialize_with = "lossy::list")]
+    pub icon_end: Vec<Override<InputIcon>>,
+}
+
+/// An icon at the end of a text input.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct InputIcon {
+    pub icon: Icon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextInputType {
+    Email,
+    Number,
+    Text,
+    TextMultiline,
+    Sms,
+}
+
+/// A single choice from a menu.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Dropdown {
+    pub identifier: String,
+    #[serde(default, rename = "place_holder", deserialize_with = "lossy::field")]
+    pub placeholder: Option<String>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub text_appearance: TextAppearance,
+    /// In layout order. The order to show is `SceneState::item_order`.
+    #[serde(deserialize_with = "options")]
+    pub options: Vec<DropdownOption>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub randomize_options: bool,
+    /// Reporting value of the option that is selected at first.
+    #[serde(default)]
+    pub default_value: Option<Value>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_name: AttributeName,
+    #[serde(flatten)]
+    pub validation: Validation,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct DropdownOption {
+    pub reporting_value: Value,
+    pub label: String,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub r#ref: Option<String>,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub refs: Vec<String>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub attribute_value: Option<AttributeValue>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub order: Option<f64>,
+}
+
+fn options<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<DropdownOption>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Wire {
+        Default {
+            #[serde(deserialize_with = "lossy::list")]
+            options: Vec<DropdownOption>,
+        },
+        Preset {
+            preset: String,
+        },
+    }
+    Ok(match Wire::deserialize(d)? {
+        Wire::Default { options } => options,
+        Wire::Preset { preset } => preset::options(&preset),
+    })
+}

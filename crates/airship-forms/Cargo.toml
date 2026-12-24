@@ -1,0 +1,29 @@
+[package]
+name = "airship-forms"
+description = "GPUI subscription form and push opt-in prompt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+airship-channel.workspace = true
+airship-core.workspace = true
+airship-ui.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+gpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+airship-core = { workspace = true, features = ["testing"] }
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

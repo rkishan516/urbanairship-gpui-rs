@@ -1,0 +1,365 @@
+//! Decoding, selectors, predicates and versions.
+
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use airship_layout::VersionMatcher;
+use airship_layout::environment::{Environment, Extent, WindowSize};
+use airship_layout::model::{
+    AirshipLayout, LayoutColor, LayoutError, Presentation, Rgba, View, ViewKind,
+};
+use airship_layout::predicate::Predicate;
+use serde_json::{Value, json};
+use support::stage::{column, label};
+
+fn document(view: Value) -> Value {
+    json!({
+        "version": 1,
+        "presentation": {
+            "type": "modal",
+            "default_placement": { "size": { "width": "80%", "height": 400 } },
+        },
+        "view": view,
+    })
+}
+
+fn window(width: f64, height: f64) -> Environment {
+    Environment {
+        window: Extent { width, height },
+        ..Environment::default()
+    }
+}
+
+#[test]
+fn a_version_from_the_future_is_refused() {
+    let mut layout = document(json!({ "type": "empty_view" }));
+    layout["version"] = json!(3);
+    assert_eq!(
+        AirshipLayout::from_value(layout.clone()),
+        Err(LayoutError::UnsupportedVersion(3))
+    );
+    layout["version"] = json!(2);
+    assert!(AirshipLayout::from_value(layout).is_ok());
+}
+
+#[test]
+fn a_layout_without_presentation_or_view_is_malformed() {
+    for key in ["presentation", "view"] {
+        let mut layout = document(json!({ "type": "empty_view" }));
+        layout.as_object_mut().unwrap().remove(key);
+        let result = AirshipLayout::from_value(layout);
+        assert!(
+            matches!(result, Err(LayoutError::Malformed(_))),
+            "{key}: {result:?}"
+        );
+    }
+    assert!(AirshipLayout::from_value(json!("text")).is_err());
+}
+
+#[test]
+fn one_bad_view_leaves_its_neighbours() {
+    let layout = AirshipLayout::from_value(document(column(vec![
+        label("before", json!({ "border": "thick", "unknown": 1 })),
+        json!({ "type": "hologram" }),
+        json!({ "type": "media", "media_type": "image" }),
+        label("after", json!({})),
+    ])))
+    .unwrap();
+    let ViewKind::LinearLayout(list) = &layout.view.kind else {
+        panic!()
+    };
+    assert_eq!(list.items.len(), 4);
+    let types: Vec<_> = layout
+        .unsupported_views()
+        .iter()
+        .map(|it| it.view_type.clone())
+        .collect();
+    assert_eq!(types, ["hologram", "media"]);
+}
+
+#[test]
+fn every_view_type_decodes() {
+    let binding = json!({ "shapes": [] });
+    let bindings = json!({ "selected": binding, "unselected": binding });
+    let inner = || label("x", json!({}));
+    let icon = json!({ "type": "icon", "icon": "checkmark", "color": {
+        "default": { "hex": "#000000" } }, "scale": 1 });
+    let image = json!({ "type": "icon", "icon": "close", "color": {
+        "default": { "hex": "#000000" } } });
+    let samples = [
+        json!({ "type": "container", "items": [
+            { "position": { "horizontal": "center", "vertical": "center" },
+              "size": { "width": "100%", "height": "100%" }, "view": inner() } ] }),
+        column(vec![inner()]),
+        json!({ "type": "grid_layout", "identifier": "g", "items": [],
+            "config": { "columns": { "type": "fit", "max": 3,
+                "min_width": { "type": "text_scaled", "size": 100 } } } }),
+        json!({ "type": "scroll_layout", "direction": "vertical", "view": inner() }),
+        json!({ "type": "media", "media_type": "image", "url": "u", "media_fit": "center_crop" }),
+        inner(),
+        json!({ "type": "label_button", "identifier": "b", "label": inner() }),
+        json!({ "type": "image_button", "identifier": "b", "image": image }),
+        json!({ "type": "button_layout", "identifier": "b", "view": inner() }),
+        json!({ "type": "stack_image_button", "identifier": "b", "items": [] }),
+        json!({ "type": "stack_image_view", "items": [] }),
+        json!({ "type": "icon_view", "icon": icon }),
+        json!({ "type": "web_view", "url": "u" }),
+        json!({ "type": "custom_view", "name": "map", "properties": {} }),
+        json!({ "type": "empty_view" }),
+        json!({ "type": "pager", "items": [] }),
+        json!({ "type": "pager_controller", "identifier": "p", "view": inner() }),
+        json!({ "type": "pager_indicator", "bindings": bindings, "spacing": 4 }),
+        json!({ "type": "story_indicator", "source": { "type": "pager" }, "style": {
+            "type": "linear_progress", "direction": "horizontal", "sizing": "equal",
+            "progress_color": { "default": { "hex": "#FFFFFF" } },
+            "track_color": { "default": { "hex": "#000000" } } } }),
+        json!({ "type": "form_controller", "identifier": "f", "view": inner() }),
+        json!({ "type": "nps_form_controller", "identifier": "f", "nps_identifier": "s",
+            "view": inner() }),
+        json!({ "type": "state_controller", "view": inner() }),
+        json!({ "type": "video_controller", "identifier": "v", "view": inner() }),
+        json!({ "type": "async_view_controller", "identifier": "a",
+            "request": { "type": "content", "url": "u" }, "placeholder": inner() }),
+        json!({ "type": "checkbox_controller", "identifier": "c", "view": inner() }),
+        json!({ "type": "radio_input_controller", "identifier": "c", "view": inner() }),
+        json!({ "type": "score_controller", "identifier": "c", "view": inner() }),
+        json!({ "type": "checkbox", "reporting_value": "c",
+            "style": { "type": "checkbox", "bindings": bindings } }),
+        json!({ "type": "radio_input", "reporting_value": "c",
+            "style": { "type": "checkbox", "bindings": bindings } }),
+        json!({ "type": "toggle", "identifier": "t",
+            "style": { "type": "checkbox", "bindings": bindings } }),
+        json!({ "type": "basic_toggle_layout", "identifier": "t", "view": inner() }),
+        json!({ "type": "checkbox_toggle_layout", "identifier": "t", "reporting_value": 1,
+            "view": inner() }),
+        json!({ "type": "radio_input_toggle_layout", "identifier": "t", "reporting_value": 1,
+            "view": inner() }),
+        json!({ "type": "score_toggle_layout", "identifier": "t", "reporting_value": 1,
+            "view": inner() }),
+        json!({ "type": "score", "identifier": "s", "style": { "type": "number_range",
+            "start": 0, "end": 5, "bindings": bindings } }),
+        json!({ "type": "text_input", "identifier": "i", "input_type": "text_multiline",
+            "text_appearance": {} }),
+        json!({ "type": "dropdown_input", "identifier": "d", "text_appearance": {},
+            "options": { "type": "preset", "preset": "us_states" } }),
+    ];
+    for sample in samples {
+        let view: View = serde_json::from_value(sample).unwrap();
+        assert!(
+            !matches!(view.kind, ViewKind::Unsupported(_)),
+            "{:?}",
+            view.kind
+        );
+    }
+}
+
+#[test]
+fn a_placement_follows_the_window() {
+    let mut layout = document(json!({ "type": "empty_view" }));
+    layout["presentation"]["placement_selectors"] = json!([
+        { "window_size": "gigantic", "placement": { "size": { "width": 1, "height": 1 } } },
+        { "window_size": "large", "placement": { "size": { "width": 900, "height": 1 } } },
+        { "window_size": "medium", "orientation": "portrait",
+          "placement": { "size": { "width": 500, "height": 1 } } },
+    ]);
+    let layout = AirshipLayout::from_value(layout).unwrap();
+    let Presentation::Modal(modal) = &layout.presentation else {
+        panic!()
+    };
+    let width = |environment: &Environment| {
+        let placement = modal.placements.resolve(environment);
+        format!("{:?}", placement.size.width)
+    };
+    let expected = |value: Value| {
+        let mut size = document(json!({ "type": "empty_view" }));
+        size["presentation"]["default_placement"]["size"]["width"] = value;
+        let layout = AirshipLayout::from_value(size).unwrap();
+        let Presentation::Modal(modal) = layout.presentation else {
+            panic!()
+        };
+        format!("{:?}", modal.placements.default.size.width)
+    };
+    assert_eq!(width(&window(2000.0, 1000.0)), expected(json!(900)));
+    assert_eq!(width(&window(1100.0, 1500.0)), expected(json!(500)));
+    assert_eq!(width(&window(1100.0, 600.0)), expected(json!("80%")));
+    let mut wide = window(1100.0, 600.0);
+    wide.breakpoints.large = 1000.0;
+    assert_eq!(wide.window_size(), WindowSize::Large);
+    assert_eq!(width(&wide), expected(json!(900)));
+}
+
+#[test]
+fn named_conditions_come_from_the_window_and_feed_selectors() {
+    let mut layout = document(json!({ "type": "empty_view" }));
+    layout["environment_state"] = json!({ "conditions": { "room": [
+        { "window_width": { "at_most": 500 }, "value": "tight" },
+        { "value": "ample" },
+    ] } });
+    let layout = AirshipLayout::from_value(layout).unwrap();
+    let color: LayoutColor = serde_json::from_value(json!({
+        "default": { "hex": "#FFFFFF" },
+        "selectors": [{
+            "environment_conditions": { "room": "tight" }, "color": { "hex": "#80FF0000" },
+        }],
+    }))
+    .unwrap();
+    let at = |width: f64| {
+        layout
+            .references
+            .colors
+            .resolve(&color, &layout.environment(window(width, 500.0)))
+    };
+    assert_eq!(at(501.0), Rgba::WHITE);
+    assert_eq!(
+        at(500.0),
+        Rgba::opaque(255, 0, 0).with_opacity(128.0 / 255.0)
+    );
+}
+
+#[test]
+fn a_colour_can_be_a_name() {
+    let mut layout = document(json!({ "type": "empty_view" }));
+    layout["references"] = json!({ "colors": {
+        "brand": { "default": { "hex": "#010203", "alpha": 1 } },
+        "broken": { "default": { "hex": "blue" } },
+    } });
+    let layout = AirshipLayout::from_value(layout).unwrap();
+    let named = |name: &str| {
+        let color: LayoutColor =
+            serde_json::from_value(json!({ "type": "reference", "name": name })).unwrap();
+        layout
+            .references
+            .colors
+            .resolve(&color, &Environment::default())
+    };
+    assert_eq!(named("brand"), Rgba::opaque(1, 2, 3));
+    assert_eq!(named("broken"), Rgba::BLACK);
+}
+
+fn holds(predicate: Value, value: Value) -> bool {
+    Predicate::from_value(&predicate).unwrap().matches(&value)
+}
+
+#[test]
+fn predicates_test_values_at_a_path() {
+    let person =
+        json!({ "name": { "first": "José" }, "age": 36.0, "tags": ["a", "b"], "none": null });
+    for (predicate, expected) in [
+        (json!({ "key": "age", "value": { "equals": 36 } }), true),
+        (
+            json!({ "key": "age", "value": { "at_least": 36, "at_most": 40 } }),
+            true,
+        ),
+        (
+            json!({ "key": "age", "value": { "at_least": 36.5 } }),
+            false,
+        ),
+        (
+            json!({ "scope": ["name"], "key": "first", "value": { "equals": "jose" } }),
+            false,
+        ),
+        (
+            json!({ "scope": ["name"], "key": "first", "ignore_case": true,
+            "value": { "equals": "jose" } }),
+            true,
+        ),
+        (
+            json!({ "scope": ["name", "first"], "value": { "is_present": true } }),
+            true,
+        ),
+        (
+            json!({ "key": "none", "value": { "is_present": true } }),
+            false,
+        ),
+        (
+            json!({ "key": "gone", "value": { "is_present": false } }),
+            true,
+        ),
+        (
+            json!({ "scope": ["gone", "deep"], "key": "x", "value": { "at_least": 0 } }),
+            false,
+        ),
+        (
+            json!({ "key": "tags", "value": { "array_contains": { "value": { "equals": "b" } } } }),
+            true,
+        ),
+        (
+            json!({ "key": "tags", "value": { "index": 0,
+            "array_contains": { "value": { "equals": "b" } } } }),
+            false,
+        ),
+        (
+            json!({ "key": "age", "value": { "array_contains": { "value": { "equals": 3 } } } }),
+            false,
+        ),
+        (
+            json!({ "key": "tags", "value": { "array_length": { "value": { "equals": 2 } } } }),
+            true,
+        ),
+        (
+            json!({ "scope": ["name"], "key": "first", "value": { "string_begins": "Jo" } }),
+            true,
+        ),
+        (
+            json!({ "scope": ["name"], "key": "first", "value": { "string_ends": "x" } }),
+            false,
+        ),
+    ] {
+        assert_eq!(
+            holds(predicate.clone(), person.clone()),
+            expected,
+            "{predicate}"
+        );
+    }
+}
+
+#[test]
+fn predicates_combine() {
+    let is = |key: &str| json!({ "key": key, "value": { "equals": true } });
+    let state = json!({ "a": true, "b": false });
+    assert!(!holds(json!({ "and": [is("a"), is("b")] }), state.clone()));
+    assert!(holds(json!({ "or": [is("a"), is("b")] }), state.clone()));
+    assert!(holds(json!({ "not": [is("b")] }), state.clone()));
+    assert!(holds(json!({ "not": is("b") }), state.clone()));
+    assert!(holds(json!({ "and": [] }), state.clone()));
+    assert!(!holds(json!({ "or": [] }), state));
+}
+
+#[test]
+fn a_predicate_that_does_not_parse_is_an_error() {
+    for predicate in [
+        json!([]),
+        json!({ "key": "a" }),
+        json!({ "key": "a", "value": {} }),
+        json!({ "and": { "key": "a" } }),
+        json!({ "not": [] }),
+        json!({ "value": { "version_matches": "nonsense" } }),
+    ] {
+        assert!(Predicate::from_value(&predicate).is_err(), "{predicate}");
+    }
+}
+
+#[test]
+fn versions_match_exactly_by_prefix_and_by_range() {
+    for (constraint, version, expected) in [
+        ("1.2", "1.2", true),
+        ("1.2", "1.2.0", false),
+        ("1.2.+", "1.2.9", true),
+        ("1.2.+", "1.20", false),
+        ("+", "anything", true),
+        ("[1.0,2.0]", "2.0", true),
+        ("[1.0,2.0[", "2.0", false),
+        ("]1.0,2.0]", "1.0", false),
+        ("[1.0,)", "99.1.2", true),
+        ("(,2.0]", "2.0.1", false),
+        ("[1.0, 2.0]", "1.5-beta", true),
+        ("[1.0,2.0]", "x", false),
+    ] {
+        let matcher = VersionMatcher::parse(constraint).unwrap();
+        assert_eq!(matcher.matches(version), expected, "{constraint} {version}");
+    }
+    for constraint in ["", "(,)", "[1.0", "[a,b]", "beta"] {
+        assert_eq!(VersionMatcher::parse(constraint), None, "{constraint}");
+    }
+}

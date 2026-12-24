@@ -1,0 +1,154 @@
+//! Holdout experiments that apply across schedules.
+
+use airship_audience::{Audience, AudienceEvaluator, JsonPredicate};
+use airship_core::{Error, Result, clock::parse_iso8601, seams::ContactInfo};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{schedule::Schedule, time_span::TimeSpan};
+
+#[derive(Debug, Clone)]
+pub(crate) struct Experiment {
+    id: String,
+    created_ms: i64,
+    reporting_metadata: Value,
+    /// Those it withholds messages from.
+    audience: Option<Audience>,
+    exclusions: Vec<Exclusion>,
+    active: TimeSpan,
+}
+
+/// Messages an experiment leaves alone.
+#[derive(Debug, Clone)]
+struct Exclusion {
+    message_type: Option<JsonPredicate>,
+    campaigns: Option<JsonPredicate>,
+}
+
+#[derive(Deserialize)]
+struct Wire {
+    experiment_id: String,
+    created: Option<String>,
+    experiment_definition: Definition,
+}
+
+#[derive(Deserialize)]
+struct Definition {
+    experiment_type: String,
+    #[serde(rename = "type")]
+    resolution: String,
+    #[serde(default)]
+    reporting_metadata: Value,
+    audience_selector: Option<Value>,
+    compound_audience: Option<Value>,
+    message_exclusions: Option<Vec<ExclusionWire>>,
+    time_criteria: Option<TimeSpan>,
+}
+
+#[derive(Deserialize)]
+struct ExclusionWire {
+    message_type: Option<Value>,
+    campaigns: Option<Value>,
+}
+
+/// What the experiments say about one message.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Enrollment {
+    /// Reporting metadata of every experiment that was consulted.
+    pub metadata: Vec<Value>,
+    pub is_held_out: bool,
+}
+
+impl Experiment {
+    pub fn parse(json: &Value, listed_ms: i64) -> Result<Self> {
+        let invalid = |error: String| Error::InvalidResponse(error);
+        let wire = Wire::deserialize(json).map_err(|error| invalid(error.to_string()))?;
+        let definition = wire.experiment_definition;
+        if definition.experiment_type != "holdout" || definition.resolution != "static" {
+            return Err(invalid(format!(
+                "unknown experiment type {}/{}",
+                definition.experiment_type, definition.resolution
+            )));
+        }
+        let predicate = |json: Option<Value>| {
+            json.filter(|json| !json.is_null())
+                .map(|json| JsonPredicate::parse(&json))
+                .transpose()
+        };
+        Ok(Self {
+            id: wire.experiment_id,
+            created_ms: wire
+                .created
+                .and_then(|created| parse_iso8601(&created))
+                .unwrap_or(listed_ms),
+            reporting_metadata: definition.reporting_metadata,
+            audience: Audience::combine(
+                definition.audience_selector.map(Audience::from),
+                definition.compound_audience.map(Audience::from),
+            ),
+            exclusions: definition
+                .message_exclusions
+                .unwrap_or_default()
+                .into_iter()
+                .map(|exclusion| {
+                    Ok(Exclusion {
+                        message_type: predicate(exclusion.message_type)?,
+                        campaigns: predicate(exclusion.campaigns)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+            active: definition.time_criteria.unwrap_or_default(),
+        })
+    }
+
+    fn concerns(&self, schedule: &Schedule, now_ms: i64) -> bool {
+        let applies = |predicate: &Option<JsonPredicate>, value: &Value| {
+            predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.matches(value))
+        };
+        let message_type = Value::from(schedule.message_type.as_str());
+        let campaigns = schedule.campaigns.as_ref().unwrap_or(&Value::Null);
+        self.active.contains(now_ms)
+            && !self.exclusions.iter().any(|exclusion| {
+                applies(&exclusion.message_type, &message_type)
+                    || applies(&exclusion.campaigns, campaigns)
+            })
+    }
+}
+
+/// Consults the experiments in order, up to the first that withholds the message.
+pub(crate) async fn enroll(
+    experiments: &[Experiment],
+    schedule: &Schedule,
+    evaluator: &AudienceEvaluator,
+    contact: Option<&ContactInfo>,
+    now_ms: i64,
+) -> Result<Enrollment> {
+    let mut enrollment = Enrollment::default();
+    if schedule.bypasses_holdouts || schedule.is_actions() {
+        return Ok(enrollment);
+    }
+    for experiment in experiments {
+        if !experiment.concerns(schedule, now_ms) {
+            continue;
+        }
+        let audience = experiment.audience.as_ref();
+        let answer = evaluator
+            .evaluate(audience, experiment.created_ms, contact)
+            .await?;
+        enrollment
+            .metadata
+            .push(experiment.reporting_metadata.clone());
+        if answer.is_match {
+            tracing::debug!(
+                schedule = schedule.id,
+                experiment = experiment.id,
+                "held out"
+            );
+            enrollment.is_held_out = true;
+            break;
+        }
+    }
+    Ok(enrollment)
+}

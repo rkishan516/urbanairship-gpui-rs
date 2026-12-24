@@ -1,0 +1,169 @@
+//! The only types feature crates share with each other.
+
+use std::{collections::BTreeSet, sync::Arc};
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tokio::sync::watch;
+
+use crate::{
+    error::Result,
+    ids::{ChannelId, ContactId, NamedUserId},
+};
+
+/// Something the app or its user did. Automation triggers count these.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum AppEvent {
+    /// The SDK started. Counts as an app launch.
+    AppInit,
+    Foreground,
+    Background,
+    ScreenView {
+        name: Option<String>,
+    },
+    /// `body` is the event as reported, which trigger predicates match against.
+    CustomEvent {
+        name: String,
+        value: Option<f64>,
+        body: Value,
+    },
+    FeatureFlagInteraction {
+        body: Value,
+    },
+    PushReceived {
+        body: Value,
+    },
+    /// An `in_app_*` report, keyed by its event type.
+    InApp {
+        event_type: String,
+        body: Value,
+    },
+}
+
+/// One entry for the analytics queue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnalyticsEvent {
+    pub event_type: String,
+    pub body: Map<String, Value>,
+}
+
+/// One billable use of a feature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeteredUsage {
+    pub event_id: String,
+    /// `web_impression` for in-app messages. Feature flag interactions are not metered.
+    pub usage_type: String,
+    pub product: String,
+    pub entity_id: String,
+    pub reporting_context: Option<Value>,
+    pub contact_id: Option<ContactId>,
+    pub timestamp_ms: i64,
+}
+
+/// Implemented by `airship-analytics`.
+#[async_trait]
+pub trait EventSink: Send + Sync + 'static {
+    /// Queues an event for delivery and publishes the matching [`AppEvent`].
+    async fn record(&self, event: AnalyticsEvent) -> Result<()>;
+    /// Metered usage is queued even when analytics are off, without channel or contact.
+    async fn record_usage(&self, usage: MeteredUsage) -> Result<()>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactInfo {
+    pub contact_id: ContactId,
+    pub named_user_id: Option<NamedUserId>,
+    pub is_anonymous: bool,
+}
+
+/// Tag and attribute edits made so recently that the server may not know them yet, in wire form.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AudienceOverrides {
+    pub tags: Map<String, Value>,
+    pub attributes: Vec<Value>,
+}
+
+/// Implemented by `airship-channel`.
+#[async_trait]
+pub trait Identity: Send + Sync + 'static {
+    fn current_channel_id(&self) -> Option<ChannelId>;
+    /// Waits for registration to finish.
+    async fn channel_id(&self) -> Result<ChannelId>;
+    /// The contact that what happens now belongs to, even if the server has not confirmed it.
+    ///
+    /// `None` while an identify or reset is about to replace it.
+    fn current_contact_id(&self) -> Option<ContactId> {
+        None
+    }
+    /// The contact after every queued identify or reset has settled.
+    async fn contact(&self) -> Result<ContactInfo>;
+    /// Bearer token for contact-scoped endpoints, refreshed when it is about to expire.
+    async fn contact_token(&self) -> Result<String>;
+    /// Drops a token the server rejected.
+    async fn expire_contact_token(&self, token: &str);
+    /// Tags in the `device` group, pending edits included.
+    fn device_tags(&self) -> BTreeSet<String>;
+    fn is_push_opted_in(&self) -> bool;
+    /// What to send along when the server decides something from tags or attributes.
+    fn audience_overrides(&self) -> AudienceOverrides {
+        AudienceOverrides::default()
+    }
+    /// When this installation first ran.
+    fn installed_at_ms(&self) -> i64;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteDataSource {
+    App,
+    Contact,
+}
+
+/// Which fetch produced a payload, so stale content can be recognised.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteDataInfo {
+    pub url: String,
+    pub last_modified: Option<String>,
+    pub source: RemoteDataSource,
+    pub contact_id: Option<ContactId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteDataPayload {
+    #[serde(rename = "type")]
+    pub payload_type: String,
+    pub timestamp_ms: i64,
+    pub data: Value,
+    pub info: RemoteDataInfo,
+}
+
+/// Everything currently known, replaced whole on each refresh.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RemoteDataSnapshot {
+    pub payloads: Vec<RemoteDataPayload>,
+    /// False until the first refresh of this session ends or a cached listing is loaded.
+    pub is_loaded: bool,
+}
+
+impl RemoteDataSnapshot {
+    pub fn of_type<'a>(
+        &'a self,
+        payload_type: &'a str,
+    ) -> impl Iterator<Item = &'a RemoteDataPayload> {
+        self.payloads
+            .iter()
+            .filter(move |p| p.payload_type == payload_type)
+    }
+}
+
+/// Implemented by `airship-remote`.
+#[async_trait]
+pub trait RemoteDataFeed: Send + Sync + 'static {
+    fn watch(&self) -> watch::Receiver<Arc<RemoteDataSnapshot>>;
+    /// Refreshes if due, then reports whether `info` still matches the server.
+    async fn is_current(&self, info: &RemoteDataInfo) -> bool;
+    /// The server said content from `info` is out of date. Forces a refresh.
+    async fn mark_outdated(&self, info: &RemoteDataInfo);
+}

@@ -1,0 +1,104 @@
+//! Carries out what `SceneState` asks for.
+
+use std::future::Future;
+use std::time::Duration;
+
+use airship_layout::scene::{AsyncViewError, SceneEffect, SceneEvent};
+use futures::future::{Either, select};
+use futures::pin_mut;
+use gpui::{Context, Window};
+
+use super::SceneView;
+use crate::event::SceneViewEvent;
+
+const ASYNC_VIEW_TIMEOUT: Duration = Duration::from_secs(60);
+
+impl SceneView {
+    pub(super) fn perform(
+        &mut self,
+        effects: Vec<SceneEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut dismissal = None;
+        for effect in effects {
+            match effect {
+                SceneEffect::Report { report, context } => {
+                    cx.emit(SceneViewEvent::Report { report, context });
+                }
+                SceneEffect::RunActions { actions, context } => {
+                    cx.emit(SceneViewEvent::RunActions { actions, context });
+                }
+                SceneEffect::SetAttributes(changes) => {
+                    cx.emit(SceneViewEvent::SetAttributes(changes));
+                }
+                SceneEffect::RegisterChannels(channels) => {
+                    cx.emit(SceneViewEvent::RegisterChannels(channels));
+                }
+                SceneEffect::OpenUrl(url) => cx.emit(SceneViewEvent::OpenUrl(url)),
+                SceneEffect::ClearFocus => {
+                    // It is meant for the caret and the keyboard of a phone. A
+                    // button that is pressed by key has to keep its focus.
+                    if self.controls.is_typing(window, cx) {
+                        window.focus(&self.focus, cx);
+                    }
+                }
+                SceneEffect::ValidateInput { request, input } => {
+                    let verdict = self.services.validate_input(input);
+                    let answer = async move {
+                        let verdict = verdict.await;
+                        SceneEvent::InputValidated { request, verdict }
+                    };
+                    self.wait_for(answer, window, cx);
+                }
+                SceneEffect::LoadAsyncView {
+                    controller,
+                    url,
+                    auth,
+                } => {
+                    let content = self.services.load_async_view(url, auth);
+                    let timeout = cx.background_executor().timer(ASYNC_VIEW_TIMEOUT);
+                    let answer = async move {
+                        pin_mut!(timeout);
+                        let content = match select(content, timeout).await {
+                            Either::Left((content, _)) => content,
+                            Either::Right(_) => Err(AsyncViewError::Timeout),
+                        };
+                        match content {
+                            Ok(content) => SceneEvent::AsyncViewLoaded {
+                                controller,
+                                content,
+                            },
+                            Err(error) => SceneEvent::AsyncViewFailed { controller, error },
+                        }
+                    };
+                    self.wait_for(answer, window, cx);
+                }
+                SceneEffect::Dismiss { cancel } => dismissal = Some(cancel),
+            }
+        }
+        if let Some(cancel) = dismissal {
+            self.leave(cancel, window, cx);
+        }
+    }
+
+    /// Feeds the event to the scene once it is there, unless the scene is gone.
+    fn wait_for(
+        &mut self,
+        event: impl Future<Output = SceneEvent> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.next_job;
+        self.next_job += 1;
+        let job = cx.spawn_in(window, async move |this, cx| {
+            let event = event.await;
+            this.update_in(cx, |this, window, cx| {
+                this.jobs.remove(&id);
+                this.apply(event, window, cx);
+            })
+            .ok();
+        });
+        self.jobs.insert(id, job);
+    }
+}

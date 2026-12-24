@@ -1,0 +1,75 @@
+use airship_layout::model::{
+    HorizontalPosition, Modal, ModalPlacement, Position, VerticalPosition,
+};
+use airship_layout::report::Resolution;
+use airship_layout::scene::SceneEvent;
+use airship_ui::FocusScope;
+use gpui::{AnyElement, ClickEvent, Context, Role, Window, deferred, div, prelude::*};
+
+use super::{Panel, over_window};
+use crate::scene_view::SceneView;
+use crate::style;
+
+/// The same as the modals of `airship-ui`, below their open lists.
+const PRIORITY: usize = 1000;
+
+const BOTTOM: Position = Position {
+    horizontal: HorizontalPosition::Center,
+    vertical: VerticalPosition::Bottom,
+};
+
+impl SceneView {
+    pub(super) fn present_modal(
+        &mut self,
+        modal: &Modal,
+        placement: &ModalPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let viewport = window.viewport_size();
+        let is_rtl = self.state.environment().is_rtl();
+        let appearance = self.appearance(BOTTOM, viewport, window, cx);
+        let panel = Panel {
+            size: placement.size,
+            border: placement.border.clone(),
+            background: placement.background_color.clone(),
+            shadow: placement.shadow.clone(),
+            has_height: true,
+        };
+        let panel = self
+            .draw_panel(panel, window, cx)
+            .occlude()
+            .role(Role::Dialog)
+            .aria_label(self.title())
+            .left(appearance.shift.x)
+            .top(appearance.shift.y);
+        let shade = placement.shade_color.as_ref();
+        let shade = shade.map(|color| style::hsla(self.state.color(color)));
+        let layer = div()
+            .id("shade")
+            .debug_selector(|| "shade".into())
+            .w(viewport.width)
+            .h(viewport.height)
+            .flex()
+            .overflow_hidden()
+            .when_some(shade, |layer, shade| layer.bg(shade))
+            .opacity(appearance.opacity)
+            .occlude()
+            .track_focus(&self.focus)
+            .focus_trap(&self.focus)
+            .on_key_down(cx.listener(Self::press_key))
+            .when(modal.dismiss_on_touch_outside, |layer| {
+                layer.on_click(cx.listener(|this, click: &ClickEvent, window, cx| {
+                    if matches!(click, ClickEvent::Mouse(_)) {
+                        let event = SceneEvent::DismissRequested(Resolution::UserDismissed);
+                        this.apply(event, window, cx);
+                    }
+                }))
+            });
+        let layer = style::place(layer, placement.position, is_rtl);
+        let layer = style::pad(layer, placement.margin, is_rtl).child(panel);
+        deferred(over_window(layer))
+            .with_priority(PRIORITY)
+            .into_any_element()
+    }
+}

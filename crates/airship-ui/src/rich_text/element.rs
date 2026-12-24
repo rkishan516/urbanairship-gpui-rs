@@ -1,0 +1,229 @@
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
+use gpui::{
+    App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point,
+    SharedString, StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window, outline,
+    px, size,
+};
+
+use super::{
+    SpanStyle, TextSpan,
+    layout::{Flow, Run, Source},
+};
+
+/// The text as last drawn, which clicks are looked up in.
+#[derive(Clone, Default)]
+pub(super) struct Drawn(Rc<RefCell<Option<Painted>>>);
+
+struct Painted {
+    flow: Flow,
+    source: Rc<Source>,
+    bounds: Bounds<Pixels>,
+}
+
+impl Drawn {
+    pub(super) fn link_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let drawn = self.0.borrow();
+        let drawn = drawn.as_ref()?;
+        drawn
+            .flow
+            .link_at(&drawn.source, position - drawn.bounds.origin)
+    }
+}
+
+pub(super) struct RichTextElement {
+    pub(super) drawn: Drawn,
+    /// The text of all spans together.
+    pub(super) text: SharedString,
+    /// Every span with the index of its link.
+    pub(super) spans: Vec<(TextSpan, Option<usize>)>,
+    pub(super) max_lines: Option<usize>,
+    pub(super) clickable: bool,
+    /// A link to outline and the colour to do it in.
+    pub(super) focused_link: Option<(usize, Hsla)>,
+}
+
+impl RichTextElement {
+    fn source(&self, window: &Window) -> Source {
+        let base = window.text_style();
+        let mut end = 0;
+        let mut runs: Vec<_> = self
+            .spans
+            .iter()
+            .map(|(span, link)| {
+                let start = end;
+                end += span.text.len();
+                run(&base, &span.style, start..end, *link, window)
+            })
+            .collect();
+        if runs.is_empty() {
+            runs.push(run(&base, &SpanStyle::default(), 0..0, None, window));
+        }
+        Source {
+            text: self.text.clone(),
+            runs,
+        }
+    }
+}
+
+fn run(
+    base: &TextStyle,
+    span: &SpanStyle,
+    range: Range<usize>,
+    link: Option<usize>,
+    window: &Window,
+) -> Run {
+    let mut style = base.clone();
+    if span.bold {
+        style.font_weight = FontWeight::BOLD;
+    }
+    if span.italic {
+        style.font_style = FontStyle::Italic;
+    }
+    if let Some(color) = span.color {
+        style.color = color;
+    }
+    if let Some(family) = &span.font_family {
+        style.font_family = family.clone();
+    }
+    if let Some(size) = span.size {
+        style.font_size = size.into();
+    }
+    if span.highlight.is_some() {
+        style.background_color = span.highlight;
+    }
+    if span.underline {
+        style.underline = Some(UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        });
+    }
+    if span.strikethrough {
+        style.strikethrough = Some(StrikethroughStyle {
+            thickness: px(1.),
+            ..Default::default()
+        });
+    }
+    let rem = window.rem_size();
+    Run {
+        style: style.to_run(range.len()),
+        range,
+        font_size: style.font_size.to_pixels(rem),
+        line_height: style.line_height_in_pixels(rem),
+        link,
+    }
+}
+
+impl Element for RichTextElement {
+    type RequestLayoutState = Rc<Source>;
+    type PrepaintState = Vec<Hitbox>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, Rc<Source>) {
+        let source = Rc::new(self.source(window));
+        let measured = source.clone();
+        let max_lines = self.max_lines;
+        let layout =
+            window.request_measured_layout(Style::default(), move |known, available, window, _| {
+                let width = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    AvailableSpace::MinContent => Some(px(0.)),
+                    AvailableSpace::MaxContent => None,
+                });
+                let content = Flow::new(&measured, width, max_lines, window).size();
+                size(known.width.unwrap_or(content.width), content.height)
+            });
+        (layout, source)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        source: &mut Rc<Source>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> Vec<Hitbox> {
+        let mut flow = Flow::new(source, Some(bounds.size.width), self.max_lines, window);
+        flow.align(window.text_style().text_align, bounds.size.width);
+        let hitboxes = if self.clickable {
+            flow.link_bounds(source)
+                .into_iter()
+                .map(|(_, link)| window.insert_hitbox(link + bounds.origin, HitboxBehavior::Normal))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        *self.drawn.0.borrow_mut() = Some(Painted {
+            flow,
+            source: source.clone(),
+            bounds,
+        });
+        hitboxes
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Rc<Source>,
+        links: &mut Vec<Hitbox>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for link in links {
+            window.set_cursor_style(CursorStyle::PointingHand, link);
+        }
+        let drawn = self.drawn.0.borrow();
+        let Some(Painted { flow, source, .. }) = drawn.as_ref() else {
+            return;
+        };
+        // A glyph that cannot be painted is skipped. The rest of the text still is.
+        for (origin, line, height) in flow.segments() {
+            line.paint_background(
+                bounds.origin + origin,
+                height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
+        }
+        for (origin, line, height) in flow.segments() {
+            line.paint(
+                bounds.origin + origin,
+                height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
+        }
+        if let Some((focused, color)) = self.focused_link {
+            for (link, area) in flow.link_bounds(source) {
+                if link == focused {
+                    let ring = (area + bounds.origin).dilate(px(1.));
+                    window.paint_quad(outline(ring, color, Default::default()));
+                }
+            }
+        }
+    }
+}

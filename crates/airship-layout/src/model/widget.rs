@@ -1,0 +1,227 @@
+//! Labels, media, images and buttons.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
+
+use super::graphic::{
+    Background, ButtonImage, Icon, MediaFit, MediaType, Override, StackItem, UrlOverrides,
+    UrlSelector, VideoOptions,
+};
+use super::outcome::Outcomes;
+use super::style::{MarkdownOptions, Position, TextAppearance};
+use super::view::View;
+use crate::lossy;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Label {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub text: String,
+    /// Localisation key. `refs` are tried first, in order.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub r#ref: Option<String>,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub refs: Vec<String>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub text_appearance: TextAppearance,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub markdown: MarkdownOptions,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub accessibility_role: Option<LabelRole>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub icon_start: Option<FloatingIcon>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub icon_end: Option<FloatingIcon>,
+    /// The view this label names or describes for assistive technology.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub labels: Option<LabelTarget>,
+    /// Announce the label when it appears.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub is_accessibility_alert: bool,
+    #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+    pub overrides: LabelOverrides,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct LabelOverrides {
+    #[serde(deserialize_with = "lossy::list")]
+    pub text: Vec<Override<String>>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub r#ref: Vec<Override<String>>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub refs: Vec<Override<Vec<String>>>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub text_appearance: Vec<Override<TextAppearance>>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub icon_start: Vec<Override<FloatingIcon>>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub icon_end: Vec<Override<FloatingIcon>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LabelRole {
+    Heading { level: u8 },
+}
+
+/// An icon at the edge of a text, which stays put while the text wraps.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FloatingIcon {
+    pub icon: Icon,
+    /// Points between the icon and the text.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub space: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LabelTarget {
+    pub view_id: String,
+    #[serde(rename = "type")]
+    pub relation: LabelRelation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelRelation {
+    Labels,
+    Describes,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Media {
+    /// Names the video for the video controller above it.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub identifier: Option<String>,
+    pub url: String,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub url_selectors: Vec<UrlSelector>,
+    pub media_type: MediaType,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub media_fit: MediaFit,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub position: Option<Position>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub video: Option<VideoOptions>,
+    #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+    pub overrides: UrlOverrides,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct IconView {
+    pub icon: Icon,
+    #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+    pub overrides: IconOverrides,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct IconOverrides {
+    #[serde(deserialize_with = "lossy::list")]
+    pub icon: Vec<Override<Icon>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StackImageView {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub identifier: Option<String>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub items: Vec<StackItem>,
+    #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+    pub overrides: StackOverrides,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct StackOverrides {
+    #[serde(deserialize_with = "lossy::list")]
+    pub items: Vec<Override<Vec<StackItem>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Button {
+    pub identifier: String,
+    #[serde(flatten)]
+    pub outcomes: Outcomes,
+    /// Copied into the tap report.
+    #[serde(default)]
+    pub reporting_metadata: Option<Value>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub tap_effect: TapEffect,
+    #[serde(flatten)]
+    pub content: ButtonContent,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type")]
+pub enum ButtonContent {
+    /// `label` always holds a label view.
+    #[serde(rename = "label_button")]
+    Label {
+        #[serde(deserialize_with = "label_view")]
+        label: Arc<View>,
+    },
+    #[serde(rename = "image_button")]
+    Image {
+        image: ButtonImage,
+        #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+        overrides: ImageOverrides,
+    },
+    #[serde(rename = "stack_image_button")]
+    Stack {
+        #[serde(deserialize_with = "lossy::list")]
+        items: Vec<StackItem>,
+        #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+        overrides: StackOverrides,
+    },
+    #[serde(rename = "button_layout")]
+    Layout {
+        view: Arc<View>,
+        #[serde(default, deserialize_with = "lossy::field")]
+        accessibility_role: Option<ButtonLayoutRole>,
+        #[serde(default, deserialize_with = "lossy::list")]
+        backgrounds: Vec<Background>,
+    },
+}
+
+/// The label of a button may leave out its type.
+fn label_view<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<View>, D::Error> {
+    let mut object: Map<String, Value> = Map::deserialize(deserializer)?;
+    object.insert("type".into(), "label".into());
+    Ok(Arc::new(View::from_object(object)))
+}
+
+impl ButtonContent {
+    pub fn view(&self) -> Option<&Arc<View>> {
+        match self {
+            Self::Label { label: view } | Self::Layout { view, .. } => Some(view),
+            Self::Image { .. } | Self::Stack { .. } => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct ImageOverrides {
+    #[serde(deserialize_with = "lossy::list")]
+    pub image: Vec<Override<ButtonImage>>,
+}
+
+/// How assistive technology sees a button around a view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ButtonLayoutRole {
+    /// One button. The content is read as its name.
+    Button,
+    /// The views inside are read one by one.
+    Container,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TapEffect {
+    #[default]
+    Default,
+    None,
+}

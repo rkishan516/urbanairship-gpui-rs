@@ -1,0 +1,339 @@
+# Scenes and in-app message formats
+
+The layout documents that Airship sends, how a scene behaves, and what its renderer has to do.
+Crate: `airship-layout`. It draws nothing, reads no clock and opens no connection. When a message is
+shown and how its reports are sent is in [automation.md](automation.md).
+
+Sources: the hosted web SDK 2.25.2 for wire facts, the Apache-2.0 Android and iOS SDKs for rules,
+samples and test vectors. Where they differ, web wins. "Unconfirmed" marks the rest. Examples are
+invented.
+
+## For the renderer
+
+```rust
+let content = DisplayContent::parse(display_type, display)?;   // any message format
+let Some(layout) = content.into_layout() else { /* custom: the app draws it */ };
+let mut scene = SceneState::new(Arc::new(layout), environment, seed);
+for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
+```
+
+- `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
+  schedule id with the channel id.
+- Refuse a message whose `unsupported_views()` is not empty if showing a part of it is worse than
+  showing none. Such a view renders as nothing.
+- Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
+  question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
+  `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
+  `item_order`, `item_config`, `grid_config`, `pager`, `video`, `async_content`. Ask again after every
+  `apply`.
+- Make every view with `is_tappable` clickable and focusable, and expose it as a button. Clicks on
+  others fall through to what is behind, in the end to `PagerTapped` and `MessageTapped`.
+- `label(..).runs(text)` gives styled runs. `refs`, then `ref`, are translation keys: use the first
+  one the app can translate, else `text`.
+
+| The host does | Then sends |
+| --- | --- |
+| shows the scene, or an embedded scene again | `Displayed` |
+| reaches `SceneState::next_deadline()`, or is about to send another event | `Tick(elapsed)`, the time on screen since the last one. To pause a scene, stop. |
+| draws the progress of a story | `Tick(elapsed)` about ten times a second |
+| sees the window, theme or frame change | `EnvironmentChanged` |
+| closes on escape, outside click or swipe | `DismissRequested(Resolution::UserDismissed)` |
+| loads an image or video of a page | `MediaLoading`, later `MediaReady`. Optional; the page clock waits. |
+| lays out a grid | `GridResized` |
+| finishes `ValidateInput` | `InputValidated`, with `Unavailable` when the check itself failed |
+| finishes `LoadAsyncView` | `AsyncViewLoaded` or `AsyncViewFailed` |
+
+A banner's own timeout is counted by `Tick` and needs nothing from the host. After
+`SceneEffect::Dismiss` the scene ignores events. Effects after it, such as actions, still count.
+
+## Document
+
+```json
+{
+  "version": 1,
+  "presentation": { "type": "modal", "default_placement": { "size": { "width": "80%", "height": "auto" } } },
+  "view": { "type": "label", "text": "Hi", "text_appearance": { "font_size": 14, "alignment": "start" } }
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `version` | 1 or 2 is shown, others are refused. Absent counts as 1. |
+| `presentation` | `modal`, `banner` or `embedded` |
+| `view` | the root view |
+| `options.state_restoration.restore_id` | keep the state between displays under this id. The web SDK does not, and no host here does yet |
+| `content_description` | `description` and `additional_context`, for assistive technology and AI |
+| `environment_state.conditions` | named values that the environment picks, see below |
+| `references.colors` | named colours |
+
+Unknown members are ignored and an unknown view type keeps its neighbours. A selector or predicate
+that does not decode is dropped, never read as "always".
+
+### Presentation
+
+All types have `default_placement` and `placement_selectors: [{..conditions.., "placement": {}}]`. The
+first match wins.
+
+| Type | Members | Placement |
+| --- | --- | --- |
+| `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area` |
+| `banner` | `duration_seconds` | as above without shade, with `swipe_to_dismiss` (default true) |
+| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, `transition` |
+
+A page that hosts embedded scenes names a place and an embedded id; the scene with that
+`embedded_id` goes there.
+
+### Values
+
+- Size: `width` and `height` are points, `"50%"` or `"auto"`, with an optional `aspect_ratio` (width
+  by height). Placements add `min_width`, `max_width`, `min_height`, `max_height`.
+- Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
+- Margin: `top`, `bottom`, `start`, `end`.
+- Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
+  or a reference to a name in `references.colors`. `SceneState::color` resolves both.
+- Border: `radius` or `corner_radius: {top_left, ..}`, `stroke_width`, `stroke_color`.
+- Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
+  `radius` is the spread.
+- Text appearance: `color`, `font_size` (default 14), `alignment`, `styles` (`bold`, `italic`,
+  `underlined`), `font_families`, `font_weight`, `line_height_multiplier`, `kerning`.
+
+### Conditions
+
+A selector may test `platform`, `dark_mode`, `window_size` (`small`, `medium`, `large`),
+`orientation` and `environment_conditions` (name to value). All stated tests must pass.
+
+On web a window is medium from 1024 and large from 1920 points of width. The application can set
+other limits, here `Environment::breakpoints`. Web can also switch off dark mode matching, which is
+`dark_mode: false`, and skips the orientation test while the orientation is locked, which does not
+occur on a desktop. The scene platform defaults to `web`.
+
+## Views
+
+Every view may have `border`, `background_color`, `shadow`, `visibility`, `event_handlers`, `enabled`,
+`state_triggers`, `view_overrides`, `content_description`, `localized_content_description` and
+`accessibility_hidden`.
+
+| Type | Own members |
+| --- | --- |
+| `container` | `items[] {position, size, margin, view}`, drawn on top of each other |
+| `linear_layout` | `direction`, `spacing`, `randomize_children`, `items[] {size, margin, position, config.order, view}` |
+| `grid_layout` | `config {columns, column_spacing, row_spacing, ..}`, `items`, `header`, `footer`, `grid_state` |
+| `scroll_layout` | `direction`, `view` |
+| `label` | `text`, `ref`, `refs`, `text_appearance`, `markdown`, `icon_start`, `icon_end`, `accessibility_role`, `labels` |
+| `media` | `url`, `url_selectors`, `media_type` (`image`, `video`, `youtube`, `vimeo`), `media_fit`, `position`, `video` |
+| `icon_view`, `stack_image_view` | `icon`; `items[]` of image, icon or shape |
+| `label_button`, `image_button`, `stack_image_button`, `button_layout` | `identifier`, `label` / `image` / `items` / `view`, outcomes, `reporting_metadata`, `tap_effect` |
+| `web_view`, `empty_view` | `url`; nothing |
+| `custom_view` | `name`, `properties`. The app draws it. |
+| `pager_controller`, `pager` | `identifier`, `branching`; `items[]`, `gestures`, `disable_swipe` |
+| `pager_indicator`, `story_indicator` | `bindings`, `spacing`; `source`, `style` |
+| `form_controller`, `nps_form_controller` | see Forms |
+| `checkbox_controller`, `radio_input_controller`, `score_controller` | group the options below them into one field |
+| `checkbox`, `radio_input`, `toggle`, `score`, `text_input`, `dropdown_input` | inputs |
+| `basic_toggle_layout`, `checkbox_toggle_layout`, `radio_input_toggle_layout`, `score_toggle_layout` | inputs drawn by a `view` |
+| `state_controller` | `initial_state`, `view` |
+| `video_controller` | `identifier`, `video_scope`, `play_group`, `mute_group` |
+| `async_view_controller` | `request {type: "content", url, auth}`, `placeholder`, `retry {max_retries, initial_backoff_seconds, max_backoff_seconds}` |
+
+Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
+result from `item_order`.
+
+Media fits: `center_inside` shows all of it, `center_crop` fills and crops, `fit_crop` fills and crops
+around `position`, `center` keeps the natural size.
+
+`custom_view` properties reach a web app as strings; here they keep their JSON types.
+
+## State and predicates
+
+A `state_controller` holds a JSON object. `visibility`, `view_overrides`, triggers and branching test it.
+
+```json
+{ "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
+```
+
+A predicate is `{"and": []}`, `{"or": []}`, `{"not": [one]}` or a matcher: `key`, `scope` (a path),
+`ignore_case`, `value`. A value matcher is one of `equals`, `at_least` with or without `at_most`,
+`is_present`, `version_matches` (alias `version`), `array_contains` with an optional `index`,
+`array_length`, `string_begins`, `string_ends`, `string_contains`. Versions match exactly, by prefix
+`1.2.+`, or by range. A bracket that faces the numbers includes its end, one that faces away does not:
+`[1.0,2.0[`. An open end is `[1.0,)` or `(,2.0]`.
+
+`view_overrides` maps a property to `[{"when_state_matches": {}, "value": {}}]`. The first match wins;
+one without `value` restores the original.
+
+Beside its own keys, a predicate sees:
+
+| Path | Holds |
+| --- | --- |
+| `$forms.current.status.type` | `valid`, `invalid`, `pending_validation`, `validating`, `error`, `submitted` |
+| `$forms.current.data.type` | `form` or `nps`, then with `score_id` |
+| `$forms.current.data.children.<id>` | `{type, value, status: {type, result?}}`. An untouched text is `""` (null on Android). |
+| `$pagers.current.paused` | boolean |
+| `$video.current` | `playing`, `muted`. Both true without a controller, as on web. |
+| `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
+| `$grids.current.conditions` | the values that `grid_state` picked for the grid's width |
+| `$ai.current.text_input_inference` | always false here |
+| `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
+
+State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
+`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` once when
+`trigger_when_state_matches` starts to match, and again only after `reset_when_state_matches`.
+
+## Outcomes
+
+Old documents say what an interaction does with `button_click` (or `behaviors`), `actions` and
+`state_actions`. New ones have one list, `outcomes`, which then replaces the others. Both decode into
+`Outcome`.
+
+| `outcomes` type | Members | Old names |
+| --- | --- | --- |
+| `airship_action` | `actions` | `actions` |
+| `dismiss` | `cancel` | `dismiss`, `cancel` |
+| `pager_step_navigation` | `direction`, `boundary_behavior` (`ignore`, `dismiss`, `wrap`) | `pager_next`, `pager_previous`, `pager_next_or_dismiss`, `pager_next_or_first` |
+| `pager_jump_navigation` | `page` (`start`, `end`) | `pager_start`, `pager_end` |
+| `pager_playback` | `command` | `pager_pause`, `pager_resume`, `pager_toggle_pause` |
+| `media_playback`, `media_audio` | `command` | `video_play`, .., `video_toggle_mute` |
+| `form` | `command` (`validate`, `submit`) | `form_validate`, `form_submit` |
+| `state_action` | `action` | `state_actions` |
+| `async_view` | | `async_view_retry` |
+
+The old lists run state actions first, then behaviours by rank (form, pager, playback, dismissal) and
+not in list order, then actions. In `actions`, `platform_action_overrides.web` replaces entries and a
+null removes one.
+
+A button tap clears the focus, validates the form if any outcome needs it and stops when that fails,
+reports the tap, submits, and runs the rest. A dismissal by a button resolves as `button_click`, any
+other as `user_dismissed`. Form outcomes outside a button do nothing.
+
+`enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
+
+## Pagers
+
+- Pages: `items[] {identifier, view, automated_actions, accessibility_actions, display_outcomes, branching}`.
+- An automated action has `identifier`, `delay` in seconds and outcomes. The first one that moves on
+  or dismisses sets the length of the page, and so its story progress. Other pages show progress 0.
+- The clock stops while paused, while held, and while media of the page loads.
+- Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Start and
+  end regions are the outer 30 percent; a corner belongs to the nearer edge. A swipe to the left goes
+  to the next page. Right to left text mirrors both.
+- With `branching` on the controller, "next" is the first of the page's
+  `branching.next_page.selectors[] {when_state_matches, page_id}` that matches, "previous" follows the
+  path walked, `page_count` is reported as -1, and `pager_completions[]` say when it is complete.
+  Without it, showing the last page completes it.
+
+## Forms
+
+| Member | Meaning |
+| --- | --- |
+| `identifier`, `response_type`, `nps_identifier` | copied into reports; the last names the score input |
+| `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. |
+| `validation_mode.type` | `immediate` (default) checks after every change, `on_demand` when a button asks |
+| `form_enabled` | what the inputs need to stay usable |
+
+Fields have `required`, `on_edit`, `on_valid`, `on_error`, and mostly `attribute_name {channel, contact}`
+with an `attribute_value`. Text is trimmed. An empty field that is not required is valid and left out
+of the result. Text inputs run `on_edit`, `on_valid` and `on_error` in both modes, others only on
+demand.
+
+Email and SMS need a check by the host (`ValidateInput`). It is asked for 1.5 s (email) or 1 s (SMS)
+after the last keystroke, or at once when a button waits for it. On `Unavailable` the scene asks again
+after 3 s, doubling up to 15 s. A verdict on older text is dropped. SMS inputs check the digit counts
+of `locales[].validation_hints` first.
+
+Submitting emits, in this order where present, the form result report, `SetAttributes` and
+`RegisterChannels`. `email_registration` and `locales[].registration` say how to register;
+`registration_overrides.email[]` can change that by state. A valid form without any answer is submitted too, with empty `children`.
+
+## Reports
+
+`SceneEffect::Report` carries a `Report` (`event_type()`, `body()`) and a `LayoutContext`
+(`to_json()`). The event envelope is made elsewhere. Times are strings of seconds with three decimals.
+
+| Event | Body |
+| --- | --- |
+| `in_app_display` | `{}` |
+| `in_app_resolution` | `{"resolution": {"type": "button_click", "button_id": "b", "display_time": "1.200"}}`, or type `message_click`, `user_dismissed`, `timed_out` |
+| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata` |
+| `in_app_page_view` | `pager_identifier`, `page_identifier`, `page_index`, `page_count`, `viewed_count`, `completed`, `page_history[]` with the pages before this one, as in `viewed_pages` |
+| `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
+| `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
+| `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
+| `in_app_form_display` | `form_identifier`, `form_type`, `form_response_type` |
+| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "r", "children": {}}}}` |
+
+A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
+`toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
+form. With `redact_input` it is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
+iOS adds the registration options to email and SMS children; web does not, and neither does this.
+
+The page view goes out before the completion it causes. A dismissal reports the resolution, then a
+summary for each pager. A timeout has no summaries.
+
+The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
+and `form {identifier, submitted, type, response_type}`. The button of a tap is only in
+`LayoutContext::button_identifier`, because web does not send it.
+
+## Content that loads later
+
+`async_view_controller` shows its `placeholder` until the content arrives. The answer is a view, or
+`{"type": "async_response", "view": {}, "references": {"colors": {}}}`, whose colours add to those of the
+layout. `auth` is `app`, `channel` or `contact`. Web waits 60 s, and tries again only after a server
+error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10 s, unless
+`retry` says otherwise. When the host cannot supply the credentials, answer
+`AsyncViewError::Client`.
+
+## Label markdown
+
+`label.markdown.disabled` switches it off. Inline marks only: `**bold**` or `__bold__`, `*italic*` or
+`_italic_`, `~~struck~~`, `==highlight==`, `^^super^^`, `,{sub},`, `[text]{color:name}`, `[text](address)`
+and bare `http(s)://` and `www.` addresses. Headings, lists, code, HTML and entities are plain text,
+as in the web SDK. Links go to http, https, mailto, tel, sms and relative addresses; one with another
+scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). iOS
+draws a highlight without a colour in rgb(255, 214, 10) at 30 percent. A style colour names an entry
+of `references.colors`; an unknown name keeps the label's colour.
+
+## Older message formats
+
+`display_type` and `display` of a message. The web SDK 2.25.2 draws only `layout` itself; the facts here
+are from the mobile SDKs.
+
+| Type | `display` |
+| --- | --- |
+| `layout` | `{"layout": document}` |
+| `banner` | `heading`, `body`, `media`, `buttons` (2 at most), `button_layout`, `template` (`media_left`, `media_right`), `placement` (`top`, `bottom`), `duration` in seconds, `background_color`, `dismiss_button_color`, `border_radius`, `actions` |
+| `modal` | `heading`, `body`, `media`, `footer`, `buttons`, `button_layout`, `template` (`header_media_body`, `media_header_body`, `header_body_media`), colours, `border_radius`, `allow_fullscreen_display` |
+| `fullscreen` | as `modal` without the last two |
+| `html` | `url`, `width`, `height`, `aspect_lock`, `require_connectivity`, colours, `border_radius`, `allow_fullscreen_display`, `force_fullscreen_display` |
+| `custom` | anything |
+
+- Text: `text`, `color`, `size`, `alignment` (`left`, `center`, `right`), `style` (`bold`, `italic`,
+  `underline`), `font_family`. Colours are `#RRGGBB` or `#AARRGGBB`.
+- Button: `id` (1 to 100 characters), `label` (a text), `behavior` (`dismiss`, `cancel`), `actions`,
+  `background_color`, `border_color`, `border_radius`.
+- Media: `url`, `type` (`image`, `video`, `youtube`, `vimeo`), `description`.
+- `button_layout`: `stacked` (default), `joined`, `separate`.
+
+Without a heading and a body the message is an error, as is a banner with three buttons or an HTML
+message without an address. A broken button or media is dropped alone.
+
+`into_layout` builds the equivalent scene for all but `custom`. Its measures follow the default themes
+of the mobile SDKs. What stays different from a scene is in `AirshipLayout::legacy`: a click on a banner
+with `actions` closes it as `message_click` and runs them (`is_message_tappable`, `MessageTapped`), and
+button taps have no event of their own. The close control resolves as `user_dismissed`. Over a picture or
+a web page its icon gets a round plate that contrasts with it, which the mobile SDKs do not draw.
+`require_connectivity` is on `legacy::Html` only, for whoever prepares the message.
+
+Choices where the mobile SDKs differ: white background and a duration of 15 s, both as on Android.
+iOS has no default duration and a black modal. Media in a card reaches both side edges.
+
+## Deviations and limits
+
+- In immediate mode a field whose check failed keeps its error until the next try, and does not go
+  back to pending.
+- Not supported: AI inference on text inputs (`ai_inference` is ignored), subscription list
+  controllers, orientation lock, dropdowns with several choices, markdown links around email
+  addresses without `mailto:`.
+
+Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
+whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
+`AsyncViewError` handling of redirects.

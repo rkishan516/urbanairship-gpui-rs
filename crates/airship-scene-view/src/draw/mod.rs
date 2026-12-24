@@ -1,0 +1,373 @@
+//! Turns the views of a scene into elements.
+
+mod backdrop;
+mod button;
+mod choice;
+mod container;
+mod graphic;
+mod grid;
+mod host;
+mod icon;
+mod image;
+mod indicator;
+mod input;
+mod label;
+mod pager;
+
+use std::sync::Arc;
+
+use airship_layout::model::{NodeId, TapEffect, View, ViewKind};
+use airship_layout::scene::SceneEvent;
+use airship_ui::Button;
+use gpui::{
+    AnyElement, Context, ElementId, IntoElement, MouseButton, Refineable, Role, SharedString,
+    StyleRefinement, Toggled, Window, div, hsla, prelude::*,
+};
+
+pub(crate) use backdrop::Radial;
+pub(crate) use grid::GridWidths;
+pub(crate) use host::Hosted;
+pub(crate) use image::RetainedImage;
+pub(crate) use input::Controls;
+pub(crate) use pager::{PagerMotion, SLIDE, Slide};
+
+use crate::scene_view::SceneView;
+use crate::style::{self, Extent, Slot};
+
+/// The parts of one view that keep state need ids of their own.
+fn part_id(node: NodeId, part: &'static str) -> ElementId {
+    (part, node.as_u64()).into()
+}
+
+/// What sets the outer element of a view apart from others.
+struct Frame {
+    layout: StyleRefinement,
+    role: Role,
+    name: Name,
+    /// How deep a heading is.
+    level: Option<usize>,
+    /// For what is on or off.
+    toggled: Option<bool>,
+    children: Vec<AnyElement>,
+}
+
+/// What assistive technology reads for a frame.
+enum Name {
+    /// The description of the view, if it has one.
+    Description,
+    /// This, unless the view has a description.
+    Else(SharedString),
+    /// Nothing. Something inside has the name.
+    Inside,
+}
+
+impl Frame {
+    /// Children below each other, as wide as the frame.
+    fn column(children: Vec<AnyElement>) -> Self {
+        Self {
+            layout: StyleRefinement::default().flex().flex_col(),
+            role: Role::Group,
+            name: Name::Description,
+            level: None,
+            toggled: None,
+            children,
+        }
+    }
+
+    fn with_role(mut self, role: Role) -> Self {
+        self.role = role;
+        self
+    }
+}
+
+impl SceneView {
+    /// Draws `view` and all that is in it, or nothing while it is hidden.
+    pub(crate) fn draw(
+        &mut self,
+        view: &Arc<View>,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.state.is_visible(view.id) {
+            return None;
+        }
+        Some(match &view.kind {
+            ViewKind::Container(it) => self.draw_container(view, it, slot, window, cx),
+            ViewKind::LinearLayout(it) => self.draw_linear(view, it, slot, window, cx),
+            ViewKind::Grid(it) => self.draw_grid(view, it, slot, window, cx),
+            ViewKind::ScrollLayout(it) => self.draw_scroll(view, it, slot, window, cx),
+            ViewKind::Media(it) => self.draw_media(view, it, slot, window, cx),
+            ViewKind::Label(it) => self.draw_label(view, it, slot, cx),
+            ViewKind::Button(it) => self.draw_button(view, it, slot, window, cx),
+            ViewKind::StackImageView(_) => self.draw_stack_image(view, slot, cx),
+            ViewKind::IconView(_) => self.draw_icon(view, slot, cx),
+            ViewKind::WebView(it) => self.draw_web_view(view, it, slot, window, cx),
+            ViewKind::CustomView(it) => self.draw_custom_view(view, it, slot, window, cx),
+            ViewKind::Empty => self.frame(view, slot, Frame::column(Vec::new()), cx),
+            ViewKind::Pager(it) => self.draw_pager(view, it, slot, window, cx),
+            ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, cx),
+            ViewKind::StoryIndicator(it) => self.draw_story_indicator(view, it, slot, cx),
+            ViewKind::PagerController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
+            ViewKind::FormController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
+            ViewKind::StateController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
+            ViewKind::VideoController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
+            ViewKind::CheckboxController(it) => {
+                self.draw_wrapped(view, &it.view, slot, window, cx)?
+            }
+            ViewKind::RadioController(it) | ViewKind::ScoreController(it) => {
+                self.draw_wrapped(view, &it.view, slot, window, cx)?
+            }
+            ViewKind::AsyncViewController(it) => {
+                let content = self.state.async_content(view.id).cloned();
+                let shown = content.unwrap_or_else(|| it.placeholder.clone());
+                self.draw_wrapped(view, &shown, slot, window, cx)?
+            }
+            ViewKind::Checkbox(it) => {
+                self.draw_toggle(view, &it.style, Role::CheckBox, slot, window, cx)
+            }
+            ViewKind::RadioInput(it) => {
+                self.draw_toggle(view, &it.style, Role::RadioButton, slot, window, cx)
+            }
+            ViewKind::Toggle(it) => {
+                self.draw_toggle(view, &it.style, Role::Switch, slot, window, cx)
+            }
+            ViewKind::ToggleLayout(it) => self.draw_toggle_layout(view, it, slot, window, cx),
+            ViewKind::Score(it) => self.draw_score(view, it, slot, cx),
+            ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
+            ViewKind::Dropdown(it) => self.draw_dropdown(view, it, slot, window, cx),
+            ViewKind::Unsupported(_) => return None,
+        })
+    }
+
+    /// Draws the only child of a controller. A controller has no look of its
+    /// own unless the layout gives it one.
+    fn draw_wrapped(
+        &mut self,
+        view: &View,
+        child: &Arc<View>,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let state = &self.state;
+        let is_bare = state.border(view.id).is_none()
+            && state.background_color(view.id).is_none()
+            && state.shadow(view.id).is_none()
+            && state.description(view.id).is_none()
+            && !state.is_tappable(view.id);
+        if is_bare {
+            return self.draw(child, slot, window, cx);
+        }
+        let inside = self.inside(view, slot);
+        let child = self.draw(child, inside, window, cx);
+        Some(self.frame(view, slot, Frame::column(child.into_iter().collect()), cx))
+    }
+
+    /// The slot of a child that fills the frame of `view`.
+    fn inside(&self, view: &View, slot: Slot) -> Slot {
+        slot.within_wrapper()
+            .with_corners(self.inner_corners(view, slot))
+    }
+
+    /// The corners that the content of `view` has to keep clear of.
+    fn inner_corners(&self, view: &View, slot: Slot) -> airship_layout::model::CornerRadius {
+        let border = self.state.border(view.id);
+        let width = border.and_then(|it| it.stroke_width).unwrap_or(0.);
+        style::inside_border(self.corners(view, slot), width)
+    }
+
+    fn corners(&self, view: &View, slot: Slot) -> airship_layout::model::CornerRadius {
+        let own = self.state.border(view.id).map(|border| border.corners());
+        let Some(own) = own else {
+            return slot.corners;
+        };
+        airship_layout::model::CornerRadius {
+            top_left: own.top_left.max(slot.corners.top_left),
+            top_right: own.top_right.max(slot.corners.top_right),
+            bottom_left: own.bottom_left.max(slot.corners.bottom_left),
+            bottom_right: own.bottom_right.max(slot.corners.bottom_right),
+        }
+    }
+
+    /// Gives `element` the size, border, background and shadow of `view`.
+    fn dress<E: Styled>(&self, element: E, view: &View, slot: Slot) -> E {
+        let mut element = style::round(slot.apply(element), self.corners(view, slot));
+        if let Some(color) = self.state.background_color(view.id) {
+            element = element.bg(style::hsla(color));
+        }
+        if let Some(border) = self.state.border(view.id)
+            && let (Some(width), Some(color)) = (border.stroke_width, &border.stroke_color)
+            && width > 0.
+        {
+            element = element
+                .border(style::points(width))
+                .border_color(style::hsla(self.state.color(color)));
+        }
+        if let Some(shadow) = self.state.shadow(view.id)
+            && let Some(shadow) = style::shadow(shadow, &self.state)
+        {
+            element = element.shadow(vec![shadow]);
+        }
+        element
+    }
+
+    /// The outer element of a view: its look, its name for assistive
+    /// technology, and its click if it has one.
+    fn frame(
+        &mut self,
+        view: &View,
+        slot: Slot,
+        frame: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selector = selector(view);
+        let name = match frame.name {
+            Name::Inside => None,
+            Name::Description => self.description(view.id),
+            Name::Else(name) => Some(self.description(view.id).unwrap_or(name)),
+        };
+        if self.state.is_tappable(view.id) || is_control(view) {
+            return self
+                .tappable(view, frame.role, cx)
+                .debug_selector(|| selector)
+                .when_some(name, |button, name| button.aria_label(name))
+                .when_some(frame.toggled, |button, is_on| {
+                    button.aria_toggled(Toggled::from(is_on))
+                })
+                .map(|mut button| {
+                    button.style().refine(&frame.layout);
+                    self.dress(button.relative(), view, slot)
+                })
+                .children(frame.children)
+                .into_any_element();
+        }
+        let mut element = div()
+            .id(part_id(view.id, "view"))
+            .debug_selector(|| selector)
+            .relative();
+        element.style().refine(&frame.layout);
+        self.dress(element, view, slot)
+            .when_some(name, |element, name| {
+                element.role(frame.role).aria_label(name)
+            })
+            .when_some(frame.level, |element, level| element.aria_level(level))
+            .children(frame.children)
+            .into_any_element()
+    }
+
+    /// A button that taps `view`. The press stays with it, so that the pager
+    /// behind does not take it for a gesture.
+    fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
+        let node = view.id;
+        let gives_way =
+            matches!(&view.kind, ViewKind::Button(it) if it.tap_effect == TapEffect::Default);
+        Button::new(part_id(node, "view"))
+            .role(if role == Role::Group {
+                Role::Button
+            } else {
+                role
+            })
+            .disabled(!self.state.is_enabled(node))
+            .focus_ring(self.focus_ring())
+            .when(gives_way, |button| {
+                button
+                    .hover(|style| style.opacity(0.9))
+                    .active(|style| style.opacity(0.7))
+            })
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.apply(SceneEvent::Tapped(node), window, cx);
+            }))
+    }
+
+    /// Blue that stands out from white and from black.
+    pub(crate) fn focus_ring(&self) -> gpui::Hsla {
+        if self.state.environment().dark_mode {
+            hsla(0.58, 1., 0.7, 1.)
+        } else {
+            hsla(0.6, 0.9, 0.45, 1.)
+        }
+    }
+
+    /// What assistive technology calls `node`, unless the layout says nothing.
+    fn description(&self, node: NodeId) -> Option<SharedString> {
+        let description = self.state.description(node)?;
+        Some(self.words(&description.refs, description.text))
+    }
+
+    /// The first of `refs` that the host can translate, or else `text`.
+    fn words<R: AsRef<str>>(&self, refs: &[R], text: &str) -> SharedString {
+        refs.iter()
+            .find_map(|key| self.services.translate(key.as_ref()))
+            .unwrap_or_else(|| SharedString::from(text.to_owned()))
+    }
+
+    fn is_rtl(&self) -> bool {
+        self.state.environment().is_rtl()
+    }
+
+    fn text_scale(&self) -> f64 {
+        self.state.environment().text_scale
+    }
+}
+
+/// The identifier that the layout gives to the view.
+fn identifier(view: &View) -> Option<&str> {
+    match &view.kind {
+        ViewKind::Button(it) => Some(&it.identifier),
+        ViewKind::TextInput(it) => Some(&it.identifier),
+        ViewKind::Dropdown(it) => Some(&it.identifier),
+        ViewKind::Toggle(it) => Some(&it.identifier),
+        ViewKind::ToggleLayout(it) => Some(&it.identifier),
+        ViewKind::Score(it) => Some(&it.identifier),
+        ViewKind::Grid(it) => Some(&it.identifier),
+        ViewKind::Checkbox(it) => it.identifier.as_deref(),
+        ViewKind::RadioInput(it) => it.identifier.as_deref(),
+        ViewKind::LinearLayout(it) => it.identifier.as_deref(),
+        ViewKind::Media(it) => it.identifier.as_deref(),
+        ViewKind::Pager(it) => it.identifier.as_deref(),
+        ViewKind::StackImageView(it) => it.identifier.as_deref(),
+        _ => None,
+    }
+}
+
+/// How tests find a view: its identifier, or the kind of view it is.
+fn selector(view: &View) -> String {
+    if let Some(identifier) = identifier(view) {
+        return identifier.to_owned();
+    }
+    match &view.kind {
+        ViewKind::Label(it) => it.text.clone(),
+        ViewKind::Container(_) => "container".into(),
+        ViewKind::ScrollLayout(_) => "scroll".into(),
+        ViewKind::IconView(it) => it.icon.icon.as_str().into(),
+        ViewKind::PagerIndicator(_) => "pager_indicator".into(),
+        ViewKind::StoryIndicator(_) => "story_indicator".into(),
+        ViewKind::WebView(_) => "web_view".into(),
+        ViewKind::CustomView(it) => it.name.clone(),
+        _ => "view".into(),
+    }
+}
+
+/// Whether the view takes clicks by its nature, and looks disabled if it cannot.
+fn is_control(view: &View) -> bool {
+    matches!(
+        view.kind,
+        ViewKind::Button(_)
+            | ViewKind::Checkbox(_)
+            | ViewKind::RadioInput(_)
+            | ViewKind::Toggle(_)
+            | ViewKind::ToggleLayout(_)
+    )
+}
+
+/// The slot of something that is as large as the frame around it.
+fn filling(slot: Slot) -> Slot {
+    slot.within_wrapper()
+}
+
+/// Whether an element with this extent takes part in sizing its parent.
+fn hugs(extent: Extent) -> bool {
+    !extent.is_known()
+}

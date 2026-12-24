@@ -1,0 +1,321 @@
+//! Tag, attribute and subscription edits: collapsing, wire format and delivery.
+
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use airship_channel::Scope;
+use airship_core::{Error, Feature, seams::Identity, testing::TEST_EPOCH_MS};
+use serde_json::{Map, Value, json};
+use support::{CHANNEL_EDITS, Session, settle};
+
+const NOW: &str = "2026-01-01T00:00:00";
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+fn object(value: Value) -> Map<String, Value> {
+    value.as_object().cloned().unwrap()
+}
+
+#[tokio::test]
+async fn edits_made_before_the_channel_exists_go_out_as_one_request() {
+    let session = Session::new();
+    let channel = &session.identity.channel;
+    let tags = channel.edit_tags();
+    tags.add("loyalty", ["gold", "silver"])
+        .remove("loyalty", ["silver"])
+        .set("interests", ["rust"])
+        .apply()
+        .unwrap();
+    let tags = channel.edit_tags();
+    tags.add("interests", ["gpui"])
+        .remove("interests", ["rust"])
+        .apply()
+        .unwrap();
+    let attributes = channel.edit_attributes();
+    attributes
+        .set("name", "Ann")
+        .set("age", 41)
+        .set("ratio", 0.1)
+        .set("large", 1e21)
+        .remove("name")
+        .set(
+            "born",
+            airship_channel::AttributeValue::Date(TEST_EPOCH_MS - DAY_MS),
+        )
+        .apply()
+        .unwrap();
+    let lists = channel.subscriptions().edit();
+    lists
+        .subscribe("news")
+        .subscribe("offers")
+        .unsubscribe("news")
+        .apply()
+        .unwrap();
+
+    channel.create().await.unwrap();
+    settle().await;
+    assert_eq!(
+        session.bodies(CHANNEL_EDITS),
+        [json!({
+            "tags": {
+                "add": { "loyalty": ["gold"] },
+                "remove": { "loyalty": ["silver"] },
+                "set": { "interests": ["gpui"] },
+            },
+            "attributes": [
+                { "action": "set", "key": "age", "value": "41", "timestamp": NOW },
+                { "action": "set", "key": "ratio", "value": "0.1", "timestamp": NOW },
+                { "action": "set", "key": "large", "value": "1000000000000000000000",
+                  "timestamp": NOW },
+                { "action": "remove", "key": "name", "timestamp": NOW },
+                { "action": "set", "key": "born", "value": "2025-12-31T00:00:00",
+                  "timestamp": NOW },
+            ],
+            "subscription_lists": [
+                { "action": "subscribe", "list_id": "offers", "timestamp": NOW },
+                { "action": "unsubscribe", "list_id": "news", "timestamp": NOW },
+            ],
+        })]
+    );
+}
+
+#[tokio::test]
+async fn json_attributes_are_kept_per_instance() {
+    let session = Session::with_channel().await;
+    let editor = session.identity.channel.edit_attributes();
+    let expiry = TEST_EPOCH_MS + DAY_MS;
+    editor
+        .set_json(
+            "booking",
+            "42",
+            object(json!({ "city": "Graz" })),
+            Some(expiry),
+        )
+        .set_json("booking", "43", object(json!({ "city": "Wien" })), None)
+        .remove_json("booking", "44")
+        .apply()
+        .unwrap();
+    settle().await;
+    assert_eq!(
+        session.bodies(CHANNEL_EDITS)[0]["attributes"],
+        json!([
+            { "action": "set", "key": "booking#42", "timestamp": NOW,
+              "value": { "city": "Graz", "exp": expiry / 1000 } },
+            { "action": "set", "key": "booking#43", "timestamp": NOW,
+              "value": { "city": "Wien" } },
+            { "action": "remove", "key": "booking#44", "timestamp": NOW },
+        ])
+    );
+}
+
+#[tokio::test]
+async fn one_invalid_edit_rejects_the_whole_batch() {
+    let session = Session::with_channel().await;
+    let channel = &session.identity.channel;
+    let contact = &session.identity.contact;
+    let valid = object(json!({ "a": 1 }));
+    let attributes = || channel.edit_attributes().set("fine", "x");
+    let outcomes = [
+        channel
+            .edit_tags()
+            .add("ok", ["x"])
+            .add("ua_x", ["y"])
+            .apply(),
+        channel.edit_tags().add(" ", ["y"]).apply(),
+        contact.edit_tags().add("device", ["y"]).apply(),
+        channel.subscriptions().edit().subscribe("").apply(),
+        attributes().set("", "x").apply(),
+        attributes().set("a#b", "x").apply(),
+        attributes().set("n", f64::NAN).apply(),
+        attributes().set("n", f64::INFINITY).apply(),
+        attributes().set_json("a", "1", Map::new(), None).apply(),
+        attributes().set_json("a", "", valid.clone(), None).apply(),
+        attributes()
+            .set_json("a", "1", object(json!({ "exp": 1 })), None)
+            .apply(),
+        attributes()
+            .set_json("a", "1", valid.clone(), Some(TEST_EPOCH_MS))
+            .apply(),
+        attributes()
+            .set_json("a", "1", valid, Some(TEST_EPOCH_MS + 732 * DAY_MS))
+            .apply(),
+    ];
+    for (index, outcome) in outcomes.into_iter().enumerate() {
+        assert!(
+            matches!(outcome, Err(Error::Validation(_) | Error::InvalidValue(_))),
+            "case {index}: {outcome:?}"
+        );
+    }
+    settle().await;
+    assert_eq!(session.bodies(CHANNEL_EDITS), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn device_tags_show_pending_edits() {
+    let session = Session::new();
+    let channel = &session.identity.channel;
+    channel
+        .edit_tags()
+        .add("device", ["a", "b"])
+        .apply()
+        .unwrap();
+    channel.edit_tags().remove("device", ["a"]).apply().unwrap();
+    channel.edit_tags().add("other", ["c"]).apply().unwrap();
+    assert_eq!(session.identity.device_tags(), ["b".to_owned()].into());
+    let session = session.restart().await;
+    assert_eq!(session.identity.device_tags(), ["b".to_owned()].into());
+}
+
+#[tokio::test]
+async fn undelivered_edits_are_retried_and_absorb_later_ones() {
+    let session = Session::with_channel().await;
+    let channel = &session.identity.channel;
+    session.answer(CHANNEL_EDITS, 429, json!({}));
+    channel.edit_tags().add("g", ["a"]).apply().unwrap();
+    settle().await;
+    channel.edit_tags().add("g", ["b"]).apply().unwrap();
+    settle().await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
+
+    session.recover();
+    session.pass(5).await;
+    assert_eq!(
+        session.bodies(CHANNEL_EDITS)[1],
+        json!({ "tags": { "add": { "g": ["a", "b"] } } })
+    );
+    session.pass(3600).await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 2);
+}
+
+#[tokio::test]
+async fn an_edit_made_while_another_is_in_flight_is_not_lost() {
+    let session = Session::with_channel().await;
+    let channel = session.identity.channel.clone();
+    let made = std::sync::atomic::AtomicBool::new(false);
+    session.answer_with(CHANNEL_EDITS, move |_| {
+        if !made.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            channel.edit_tags().add("g", ["b"]).apply()?;
+        }
+        airship_core::testing::json_response(200, json!({ "ok": true }))
+    });
+    let channel = &session.identity.channel;
+    channel.edit_tags().add("g", ["a"]).apply().unwrap();
+    settle().await;
+    assert_eq!(
+        session.bodies(CHANNEL_EDITS),
+        [
+            json!({ "tags": { "add": { "g": ["a"] } } }),
+            json!({ "tags": { "add": { "g": ["b"] } } }),
+        ]
+    );
+    session.recover();
+}
+
+#[tokio::test]
+async fn a_contact_edit_made_while_another_is_in_flight_is_not_lost() {
+    let session = Session::with_channel().await;
+    let contact = session.identity.contact.clone();
+    let made = std::sync::atomic::AtomicBool::new(false);
+    session.answer_with("/api/contacts/anon", move |_| {
+        if !made.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            contact.edit_tags().add("g", ["b"]).apply()?;
+        }
+        airship_core::testing::json_response(200, json!({ "ok": true }))
+    });
+    let contact = &session.identity.contact;
+    contact.edit_tags().add("g", ["a"]).apply().unwrap();
+    settle().await;
+    assert_eq!(
+        session.bodies("/api/contacts/anon"),
+        [
+            json!({ "tags": { "add": { "g": ["a"] } } }),
+            json!({ "tags": { "add": { "g": ["b"] } } }),
+        ]
+    );
+    session.recover();
+}
+
+#[tokio::test]
+async fn refused_edits_are_dropped() {
+    let session = Session::with_channel().await;
+    let channel = &session.identity.channel;
+    session.answer(CHANNEL_EDITS, 400, json!({}));
+    channel.edit_tags().add("g", ["a"]).apply().unwrap();
+    settle().await;
+    session.recover();
+    channel.edit_tags().add("g", ["b"]).apply().unwrap();
+    settle().await;
+    assert_eq!(
+        session.bodies(CHANNEL_EDITS)[1],
+        json!({ "tags": { "add": { "g": ["b"] } } })
+    );
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 2);
+}
+
+#[tokio::test]
+async fn edits_survive_a_restart() {
+    let session = Session::with_channel().await;
+    session.answer(CHANNEL_EDITS, 503, json!({}));
+    session.answer("/api/contacts/anon", 503, json!({}));
+    let identity = &session.identity;
+    identity
+        .channel
+        .edit_tags()
+        .add("g", ["a"])
+        .apply()
+        .unwrap();
+    let lists = identity.contact.subscriptions().edit();
+    lists.subscribe("news", Scope::App).apply().unwrap();
+    settle().await;
+
+    let session = session.restart().await;
+    settle().await;
+    assert_eq!(
+        session.bodies(CHANNEL_EDITS),
+        [json!({ "tags": { "add": { "g": ["a"] } } })]
+    );
+    assert_eq!(
+        session.bodies("/api/contacts/anon"),
+        [json!({ "subscription_lists": [
+            { "action": "subscribe", "list_id": "news", "scope": "app", "timestamp": NOW },
+        ]})]
+    );
+}
+
+#[tokio::test]
+async fn edits_need_the_tags_feature_and_turning_it_off_forgets_them() {
+    let session = Session::with_channel().await;
+    session.answer(CHANNEL_EDITS, 503, json!({}));
+    session.answer("/api/contacts/anon", 503, json!({}));
+    let identity = &session.identity;
+    let device = identity.channel.edit_tags().add("device", ["a"]);
+    device.apply().unwrap();
+    identity
+        .contact
+        .edit_attributes()
+        .set("k", "v")
+        .apply()
+        .unwrap();
+    settle().await;
+
+    let privacy = &session.harness.context.privacy;
+    privacy.disable([Feature::TagsAndAttributes]).unwrap();
+    settle().await;
+    let refused = Err(Error::FeatureDisabled(Feature::TagsAndAttributes));
+    assert_eq!(
+        identity.channel.edit_tags().add("g", ["a"]).apply(),
+        refused
+    );
+    assert_eq!(
+        identity.contact.edit_tags().add("g", ["a"]).apply(),
+        refused
+    );
+    assert!(identity.device_tags().is_empty());
+
+    session.recover();
+    session.harness.transport.clear();
+    privacy.enable([Feature::TagsAndAttributes]).unwrap();
+    session.pass(3600).await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 0);
+    assert_eq!(session.sent("/api/contacts/anon").len(), 0);
+}

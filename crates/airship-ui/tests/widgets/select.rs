@@ -1,0 +1,208 @@
+use std::time::Duration;
+
+use airship_ui::{DismissReason, FocusScope, Modal, Select, SelectEvent, SelectOption};
+use gpui::{
+    AppContext, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, Pixels, Styled,
+    TestAppContext, VisualTestContext, div, point, px,
+};
+
+use crate::{Stage, click, press, stage};
+
+const ROW: f32 = 28.;
+
+struct Host {
+    select: Entity<Select>,
+    dismissed: usize,
+}
+
+/// A select inside a modal, with room below it.
+fn host(cx: &mut TestAppContext) -> (Entity<Select>, Entity<Stage<Host>>, &mut VisualTestContext) {
+    let (stage, cx) = stage(
+        cx,
+        |window, cx| {
+            let options = [
+                "Åland",
+                "Germany",
+                "India",
+                "Indonesia",
+                "New Zealand",
+                "Nepal",
+            ]
+            .map(|name| SelectOption::new(name.to_lowercase(), name));
+            let select = cx.new(|cx| Select::new(options.into(), window, cx));
+            Host {
+                select,
+                dismissed: 0,
+            }
+        },
+        |host, _, cx| {
+            let trigger = div()
+                .debug_selector(|| "select".into())
+                .w(px(200.))
+                .line_height(px(ROW - 8.))
+                .child(host.select.clone());
+            Modal::new("modal")
+                .on_dismiss(
+                    cx.listener(|stage: &mut Stage<Host>, _: &DismissReason, _, _| {
+                        stage.state.dismissed += 1;
+                    }),
+                )
+                .child(div().focus_scope().w(px(300.)).h(px(100.)).child(trigger))
+                .into_any_element()
+        },
+    );
+    let select = stage.read_with(cx, |stage, _| stage.state.select.clone());
+    (select, stage, cx)
+}
+
+fn selected(select: &Entity<Select>, cx: &VisualTestContext) -> Option<String> {
+    select.read_with(cx, |select, _| {
+        select.selected().map(|option| option.value.to_string())
+    })
+}
+
+fn is_open(select: &Entity<Select>, cx: &VisualTestContext) -> bool {
+    select.read_with(cx, |select, _| select.is_open())
+}
+
+/// Clicks the option in this row of the open list.
+fn click_row(cx: &mut VisualTestContext, row: usize) {
+    let trigger = cx.debug_bounds("select").expect("the select is drawn");
+    let middle: Pixels = px(1. + ROW * (row as f32 + 0.5));
+    cx.simulate_click(
+        trigger.bottom_left() + point(px(20.), middle),
+        Modifiers::none(),
+    );
+}
+
+#[gpui::test]
+fn the_arrow_keys_choose(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    let mut events = cx.events(&select);
+    press(cx, "tab enter down down enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("india"));
+    assert_eq!(events.try_recv().ok(), Some(SelectEvent::Changed));
+    press(cx, "down");
+    assert!(is_open(&select, cx));
+    press(cx, "up enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("germany"));
+    press(cx, "space end down enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("nepal"));
+    press(cx, "space home up enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("åland"));
+}
+
+#[gpui::test]
+fn choosing_the_same_option_changes_nothing(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    select.update(cx, |select, cx| select.set_selected(Some("india"), cx));
+    let mut events = cx.events(&select);
+    press(cx, "tab enter enter");
+    assert!(!is_open(&select, cx));
+    assert!(events.try_recv().is_err());
+}
+
+#[gpui::test]
+fn typing_finds_a_label(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    press(cx, "tab");
+    cx.simulate_input("indo");
+    press(cx, "enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("indonesia"));
+    // A space belongs to the search once it has begun.
+    cx.simulate_input("new z");
+    press(cx, "enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("new zealand"));
+    // After a pause the search starts over, and a space chooses.
+    cx.simulate_input("g");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.simulate_input("i");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.simulate_input(" ");
+    assert_eq!(selected(&select, cx).as_deref(), Some("india"));
+    assert!(!is_open(&select, cx));
+}
+
+#[gpui::test]
+fn the_mouse_chooses(cx: &mut TestAppContext) {
+    let (select, stage, cx) = host(cx);
+    click(cx, "select");
+    assert!(is_open(&select, cx));
+    click_row(cx, 4);
+    assert_eq!(selected(&select, cx).as_deref(), Some("new zealand"));
+    assert!(!is_open(&select, cx));
+
+    click(cx, "select");
+    click(cx, "select");
+    assert!(!is_open(&select, cx));
+    assert_eq!(stage.read_with(cx, |stage, _| stage.state.dismissed), 0);
+}
+
+#[gpui::test]
+fn escape_closes_the_options_before_the_modal(cx: &mut TestAppContext) {
+    let (select, stage, cx) = host(cx);
+    let dismissed = |cx: &VisualTestContext| stage.read_with(cx, |stage, _| stage.state.dismissed);
+    press(cx, "tab enter down escape");
+    assert!(!is_open(&select, cx));
+    assert_eq!(selected(&select, cx), None);
+    assert_eq!(dismissed(cx), 0);
+    press(cx, "escape");
+    assert_eq!(dismissed(cx), 1);
+}
+
+#[gpui::test]
+fn the_options_close_when_focus_or_the_mouse_goes_elsewhere(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    click(cx, "select");
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    assert!(!is_open(&select, cx));
+
+    click(cx, "select");
+    let trigger = cx.debug_bounds("select").expect("the select is drawn");
+    let beside = trigger.top_right() + point(px(20.), px(5.));
+    cx.simulate_click(beside, Modifiers::none());
+    assert!(!is_open(&select, cx));
+}
+
+#[gpui::test]
+fn a_long_list_opens_at_the_selected_option(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    select.update(cx, |select, cx| {
+        let options = (0..100).map(|n| SelectOption::new(n.to_string(), format!("Option {n}")));
+        select.set_options(options.collect(), cx);
+        select.set_selected(Some("99"), cx);
+    });
+    cx.run_until_parked();
+    click(cx, "select");
+    // The last row that fits is the last option.
+    click_row(cx, 5);
+    let chosen: usize = selected(&select, cx).unwrap().parse().unwrap();
+    assert!(chosen > 90, "chose {chosen}");
+}
+
+#[gpui::test]
+fn new_options_keep_the_selected_value(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    let us = || SelectOption::new("us", "United States");
+    select.update(cx, |select, cx| {
+        select.set_selected(Some("india"), cx);
+        select.set_options(vec![us(), SelectOption::new("india", "Bharat")], cx);
+        assert_eq!(
+            select.selected().map(|option| option.label.as_ref()),
+            Some("Bharat")
+        );
+        select.set_options(vec![us()], cx);
+        assert_eq!(select.selected(), None);
+    });
+}
+
+#[gpui::test]
+fn a_disabled_select_does_not_open(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    select.update(cx, |select, cx| select.set_disabled(true, cx));
+    cx.run_until_parked();
+    click(cx, "select");
+    press(cx, "tab enter");
+    assert!(!is_open(&select, cx));
+}

@@ -1,0 +1,317 @@
+//! Sizes, positions, borders, shadows, text styles and markdown options.
+
+use std::fmt;
+
+use serde::de::Visitor;
+use serde::{Deserialize, Deserializer};
+
+use super::color::LayoutColor;
+use crate::environment::{Environment, Platform};
+use crate::lossy;
+
+/// A width or height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Dimension {
+    Points(f64),
+    /// Percent of the parent, 0 to 100.
+    Percent(f64),
+    /// As large as the content needs.
+    Auto,
+}
+
+impl<'de> Deserialize<'de> for Dimension {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DimensionVisitor;
+        impl Visitor<'_> for DimensionVisitor {
+            type Value = Dimension;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a number, a percentage or \"auto\"")
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<Dimension, E> {
+                Ok(Dimension::Points(value))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Dimension, E> {
+                Ok(Dimension::Points(value as f64))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Dimension, E> {
+                Ok(Dimension::Points(value as f64))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Dimension, E> {
+                let value = value.trim();
+                if value == "auto" {
+                    return Ok(Dimension::Auto);
+                }
+                let (number, build): (_, fn(f64) -> Dimension) = match value.strip_suffix('%') {
+                    Some(percent) => (percent, Dimension::Percent),
+                    None => (value, Dimension::Points),
+                };
+                number
+                    .trim()
+                    .parse()
+                    .map(build)
+                    .map_err(|_| E::custom(format!("not a dimension: {value}")))
+            }
+        }
+        deserializer.deserialize_any(DimensionVisitor)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Size {
+    pub width: Dimension,
+    pub height: Dimension,
+    /// Width divided by height.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub aspect_ratio: Option<f64>,
+}
+
+impl Size {
+    pub const FULL_WIDTH: Self = Self {
+        width: Dimension::Percent(100.0),
+        height: Dimension::Auto,
+        aspect_ratio: None,
+    };
+}
+
+/// The size of a presentation, with limits.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct ConstrainedSize {
+    pub width: Dimension,
+    pub height: Dimension,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub min_width: Option<Dimension>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub max_width: Option<Dimension>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub min_height: Option<Dimension>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub max_height: Option<Dimension>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub aspect_ratio: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Margin {
+    #[serde(deserialize_with = "lossy::field")]
+    pub top: f64,
+    #[serde(deserialize_with = "lossy::field")]
+    pub bottom: f64,
+    #[serde(deserialize_with = "lossy::field")]
+    pub start: f64,
+    #[serde(deserialize_with = "lossy::field")]
+    pub end: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HorizontalPosition {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerticalPosition {
+    Top,
+    #[default]
+    Center,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Position {
+    #[serde(deserialize_with = "lossy::field")]
+    pub horizontal: HorizontalPosition,
+    #[serde(deserialize_with = "lossy::field")]
+    pub vertical: VerticalPosition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Border {
+    #[serde(deserialize_with = "lossy::field")]
+    pub radius: Option<f64>,
+    /// Wins over `radius`.
+    #[serde(deserialize_with = "lossy::field")]
+    pub corner_radius: Option<CornerRadius>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub stroke_width: Option<f64>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub stroke_color: Option<LayoutColor>,
+}
+
+impl Border {
+    pub fn corners(&self) -> CornerRadius {
+        let all = self.radius.unwrap_or(0.0);
+        self.corner_radius.unwrap_or(CornerRadius {
+            top_left: all,
+            top_right: all,
+            bottom_left: all,
+            bottom_right: all,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct CornerRadius {
+    #[serde(deserialize_with = "lossy::field")]
+    pub top_left: f64,
+    #[serde(deserialize_with = "lossy::field")]
+    pub top_right: f64,
+    #[serde(deserialize_with = "lossy::field")]
+    pub bottom_left: f64,
+    #[serde(deserialize_with = "lossy::field")]
+    pub bottom_right: f64,
+}
+
+/// Shadows, one per platform.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Shadow {
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub selectors: Vec<ShadowSelector>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ShadowSelector {
+    pub platform: Option<Platform>,
+    pub shadow: ShadowStyles,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ShadowStyles {
+    pub box_shadow: Option<BoxShadow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct BoxShadow {
+    pub color: LayoutColor,
+    /// Spread.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub radius: f64,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub blur_radius: f64,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub offset_x: f64,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub offset_y: f64,
+}
+
+impl Shadow {
+    pub fn resolve(&self, environment: &Environment) -> Option<&BoxShadow> {
+        self.selectors
+            .iter()
+            .find(|it| it.platform.is_none_or(|it| it == environment.platform))?
+            .shadow
+            .box_shadow
+            .as_ref()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlignment {
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextStyle {
+    Bold,
+    Italic,
+    #[serde(alias = "underline")]
+    Underlined,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct TextAppearance {
+    #[serde(deserialize_with = "lossy::field")]
+    pub color: Option<LayoutColor>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub font_size: Option<f64>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub alignment: Option<TextAlignment>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub styles: Vec<TextStyle>,
+    /// In order of preference.
+    #[serde(deserialize_with = "lossy::list")]
+    pub font_families: Vec<String>,
+    /// 100 to 900. Wins over the bold style.
+    #[serde(deserialize_with = "lossy::field")]
+    pub font_weight: Option<f64>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub line_height_multiplier: Option<f64>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub kerning: Option<f64>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub place_holder_color: Option<LayoutColor>,
+}
+
+impl TextAppearance {
+    pub const DEFAULT_FONT_SIZE: f64 = 14.0;
+
+    pub fn size(&self) -> f64 {
+        self.font_size.unwrap_or(Self::DEFAULT_FONT_SIZE)
+    }
+
+    pub fn has(&self, style: TextStyle) -> bool {
+        self.styles.contains(&style)
+    }
+}
+
+/// How a label treats markdown. Markdown is on unless it is disabled.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct MarkdownOptions {
+    #[serde(deserialize_with = "lossy::field")]
+    pub disabled: bool,
+    #[serde(deserialize_with = "lossy::field")]
+    pub appearance: MarkdownAppearance,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct MarkdownAppearance {
+    #[serde(deserialize_with = "lossy::field")]
+    pub anchor: Option<AnchorAppearance>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub highlight: Option<HighlightAppearance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct AnchorAppearance {
+    #[serde(deserialize_with = "lossy::field")]
+    pub color: Option<LayoutColor>,
+    #[serde(deserialize_with = "lossy::list")]
+    pub styles: Vec<TextStyle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct HighlightAppearance {
+    #[serde(deserialize_with = "lossy::field")]
+    pub color: Option<LayoutColor>,
+    #[serde(deserialize_with = "lossy::field")]
+    pub corner_radius: Option<f64>,
+}

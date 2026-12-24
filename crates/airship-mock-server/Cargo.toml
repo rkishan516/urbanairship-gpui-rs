@@ -1,0 +1,38 @@
+[package]
+name = "airship-mock-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Local stand-in for the Airship device API, used by tests and the demo"
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+aes-gcm = "0.10"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+hkdf = "0.12"
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+png = "0.18"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+airship.workspace = true
+airship-core.workspace = true
+futures.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
+
+[lints]
+workspace = true

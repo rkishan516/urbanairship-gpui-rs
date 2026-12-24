@@ -1,0 +1,340 @@
+# GPUI 0.3.0 notes
+
+Facts for code that draws the SDK's surfaces. `T` marks a fact that a test in
+`crates/airship-ui/tests/gpui_notes.rs` or `tests/widgets/` checks. `W` marks one seen in the
+running gallery on Windows. `S` marks one read in the 0.3.0 source and not run. A call without a
+mark compiles in `airship-ui` or exists in the source with that signature. What could not be checked
+says "unconfirmed".
+
+Read the published source, not GPUI's `main` branch. The APIs differ. The published source is in
+`~/.cargo/registry/src/*/gpui-0.3.0`, with `examples/` and `docs/` beside `src/`.
+
+## Reach for `airship-ui` first
+
+| Need | Use |
+| --- | --- |
+| Text field | `TextInput::single_line`, `TextInput::multi_line` |
+| Press, check, choose, switch | `Button`, `Toggle::{checkbox, radio, switch}` |
+| Drop-down list | `Select` |
+| Styled text with links | `RichText`, `TextSpan`, `SpanStyle` |
+| Image from a URL through the SDK's own client | `RemoteImage`, `ImageLoader`, `ImageFit` |
+| Dialog over the app | `Modal` |
+| Banner that slides in and closes itself | `Toast` |
+| Tab order in your own container | `FocusScope::{focus_scope, focus_trap}` |
+| Colours from the wire | `parse_hex`, `parse_hex_alpha`, `Scheme` |
+
+Call `airship_ui::init(cx)` once before the first widget. A repeated call does nothing.
+`examples/gallery.rs` uses every widget. Run it with `cargo run -p airship-ui --example gallery`.
+
+## Settings that belong to the host
+
+An `App` has one of each of these, and the last caller wins. The SDK must not set them silently.
+
+- `cx.set_http_client(..)`. `img("https://..")` uses it. Load SDK images through `RemoteImage`.
+- `cx.set_app_identity(id, name)`. System notifications need it.
+- `cx.on_system_notification_response(..)`. A second registration replaces the first (T). Give the
+  host a function that takes a `SystemNotificationResponse` and says whether the SDK handled it, or
+  make the SDK's registration opt-in.
+- `cx.set_window_appearance(..)`, `cx.set_quit_mode(..)`, `cx.set_reduce_motion(..)`.
+
+`observe_*`, `on_window_closed` and `on_app_quit` add a listener, so they are safe to share.
+
+## Async and tasks
+
+`cx.spawn` runs on the main thread and may touch entities. `cx.background_spawn` runs a `Send`
+future on the thread pool. Both return a `Task`. Dropping a `Task` cancels it, so store it in the
+entity that owns the work. `.detach()` lets it run on. (T)
+
+```rust
+struct Inbox { unread: usize, _loop: Task<()> }
+
+cx.new(|cx| Inbox {
+    unread: 0,
+    _loop: cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(60)).await;
+            let polled = cx.background_spawn(async { 1 }).await;
+            let alive = this.update(cx, |inbox: &mut Inbox, cx| {
+                inbox.unread += polled;
+                cx.notify();
+            });
+            if alive.is_err() { break; }
+        }
+    }),
+});
+```
+
+- In `Context<T>::spawn`, `this` is a `WeakEntity<T>`. `update` fails once the entity is gone.
+- `cx.spawn_in(window, async move |this, cx| ..)` also gives access to the window.
+- GPUI's executor is not tokio. A tokio future (reqwest, a tokio timer) must run on the SDK's
+  runtime. `airship_core`'s `runtime.run(future)` returns a future that any executor can await.
+- A cancelled task drops its future the next time the executor runs, not inside `drop`. (T)
+- `cx.background_executor().timer(..)` and animations follow the test clock. `Instant::now()` does
+  not. Use `cx.background_executor().now()`.
+- `gpui::Result` is `anyhow::Result`, but `gpui::Error` does not exist. Build an error with
+  `std::io::Error::other("..").into()` or depend on `anyhow`.
+
+## Entities and globals
+
+```rust
+struct SharedInbox(Entity<Inbox>);
+impl Global for SharedInbox {}
+
+cx.set_global(SharedInbox(inbox));
+cx.observe_global::<SharedInbox>(|cx| { /* set or updated */ }).detach();
+let inbox = cx.try_global::<SharedInbox>();
+```
+
+- `cx.notify()` redraws an entity's view and runs `cx.observe(&entity, ..)`. `cx.emit(event)` runs
+  `cx.subscribe(&entity, ..)` and needs `impl EventEmitter<Event> for T`.
+- Every `Subscription` stops when dropped. Store it, or call `.detach()` to tie it to the entity.
+- Updating an entity while it is already being updated panics. (T) Leave the update first with
+  `cx.defer(..)`, `cx.defer_in(window, ..)` or `window.defer(cx, ..)`.
+- A `RenderOnce` element keeps state between frames with
+  `window.use_keyed_state(id, cx, |window, cx| State)`, which returns an `Entity<State>`. (T)
+
+## Drawing over the app's window
+
+GPUI has no way to add a layer to a window from outside its view tree. The host has to render one
+SDK element somewhere. It does not have to wrap its root view. (T)
+
+```rust
+deferred(
+    anchored()
+        .position(point(px(0.), px(0.)))
+        .child(div().w(viewport.width).h(viewport.height).occlude().child(content)),
+)
+.with_priority(1)
+```
+
+- `deferred` paints after the root tree and ignores the clipping of its ancestors. (T)
+- `anchored().position(..)` uses window coordinates, whatever the parent's position is. (T)
+- Deferred elements paint in rounds. One nested inside another paints in a later round, above it.
+  Within a round, a higher priority paints later. (T)
+- A deferred element keeps its parent's key context, focus path, element ids and text style. Set
+  the font, size and colour again if the host's must not leak in.
+- `airship-ui` uses these priorities: `Toast` 900, `Modal` 1000, `Select` options 1100.
+- `.occlude()` blocks the mouse for everything below. `.block_mouse_except_scroll()` lets scrolling
+  through. `.on_mouse_down_out(..)` reports a press outside the element.
+- `anchored().snap_to_window_with_margin(px(8.))` keeps a popup inside the window.
+
+If the host renders nothing of the SDK, open a window of your own instead.
+
+## Extra windows
+
+```rust
+let opening = cx.open_window(
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        kind: WindowKind::PopUp,
+        focus: false,
+        titlebar: None,
+        ..Default::default()
+    },
+    |window, cx| cx.new(|cx| MyView::new(window, cx)),
+);
+let window: WindowHandle<MyView> = opening.await?;
+window.update(cx, |view, window, cx| window.remove_window())?;
+```
+
+- `open_window` returns a `Task`. Await or detach it, because dropping it cancels the opening.
+- `window.update(..)` fails after the window closes. (T)
+- `cx.on_window_closed(|cx, id| ..)` runs after the window has left `cx.windows()`. (T)
+- The extra window counts as one of the app's windows. On Windows and Linux the default `QuitMode`
+  quits when the last window closes, so an SDK window that stays open keeps the app alive. (S)
+  Close it when the host's windows are gone.
+- `Bounds::centered(None, size(..), cx)` centres on the main display. `cx.primary_display()` gives
+  the display's bounds for a corner position.
+- `WindowKind::AnchoredPopup(PopupOptions { .. })` attaches to a parent window. Platforms without
+  it return `PopupNotSupportedError`. (S)
+- `cx.open_url(url)` opens the default browser. Tests read it with `cx.opened_url()`. (S)
+
+## Images
+
+```rust
+img(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+img("https://example.com/red.png")     // through the app's http client
+```
+
+- Both draw at the image's natural size when nothing else sets a size. (T)
+- `cx.set_http_client(Arc<dyn HttpClient>)` takes any type that implements `user_agent`, `proxy`
+  and `send(Request<AsyncBody>) -> BoxFuture<'static, gpui::Result<Response<AsyncBody>>>`. The trait
+  is in `gpui::http_client`. `OneImage` in `gpui_notes.rs` is a complete example. (T)
+- `img` needs an `.id(..)` to animate a gif and to show `.with_loading(..)`. The loading element
+  appears after 200 ms. (S)
+- `Image::to_image_data(cx.svg_renderer())` decodes to `Arc<RenderImage>`, one frame per gif frame.
+  It draws svg at twice its size. `window.paint_image(..)` paints a frame and panics on a frame
+  index that does not exist.
+- Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
+- A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
+  the texture atlas. GPUI's `img` has the same fringe. (W)
+
+## Animation
+
+```rust
+div().with_animation(
+    "slide",
+    Animation::new(Duration::from_millis(250)).with_easing(ease_out_quint()),
+    |el, delta| el.opacity(delta),
+)
+```
+
+- `delta` runs from 0 to 1 on the executor's clock. (T) The animation restarts when its id changes.
+  (S)
+- `Animation::repeat()` loops.
+- `cx.reduce_motion()` reports the setting. When it is on, `with_animation` draws the last frame. (T)
+- There is no exit animation. Keep the element until the animation ends, then remove it with a
+  timer. `toast.rs` does this.
+
+## Focus and key bindings
+
+- Create one `FocusHandle` per control with `cx.focus_handle()`, keep it in state, and attach it with
+  `.track_focus(&handle)`. Add `.tab_stop(true)` to put it in the tab order.
+- GPUI does not bind tab. Bind it in a key context of your own, or use `FocusScope`. (T)
+- `window.focus_next(cx)` and `window.focus_prev(cx)` walk every tab stop in the window and wrap.
+  They know nothing about modals. `focus_trap` handles that. (T)
+- To focus something in the frame that first shows it, use `window.defer(cx, ..)`. (T)
+- `cx.on_focus(&handle, window, ..)` and `cx.on_blur(..)` fire only in the active window.
+  Deactivating a window fires blur, and activating it fires focus. (T)
+- `.on_click` on a focused element also fires for enter and space, on key up. (T)
+- `.focus_visible(..)` styles focus that came from the keyboard.
+
+```rust
+actions!(my_surface, [Close]);
+
+cx.bind_keys([KeyBinding::new("escape", Close, Some("MySurface"))]);
+
+div()
+    .key_context("MySurface")
+    .track_focus(&self.focus)
+    .on_action(cx.listener(|this, _: &Close, window, cx| this.close(window, cx)))
+```
+
+- Bind only in your own contexts. A binding with `None` as its context changes the host's keys.
+- `KeyBinding::new` panics on `secondary-` (cmd on macOS, ctrl elsewhere). `src/keys.rs` shows the
+  `KeyBinding::load` form that accepts it. (T)
+- Key bindings run before `.on_key_down` listeners. `cx.propagate()` in an action handler passes the
+  key on.
+
+## Text
+
+- `div().text_align(..)`, `.line_clamp(n)` and `.text_ellipsis()` work on plain text.
+- `StyledText::with_highlights` styles runs, but one element has one font size.
+- `InteractiveText` cannot be reached by keyboard, and its hit testing ignores text alignment. (S)
+  `RichText` handles mixed sizes, alignment and keyboard links. (T)
+- Use `on_scroll` and `ScrollEvent`. `on_scroll_wheel` is deprecated.
+
+## Accessibility
+
+GPUI builds an AccessKit tree the first time that assistive technology asks. Checked with Windows
+UI Automation. macOS and Linux are unconfirmed.
+
+```rust
+div().id("save").role(Role::Button).on_click(..).child(gpui::text!("Save changes"))
+```
+
+- A string child is not in the tree. `gpui::text!(..)` is. (T, W)
+- A button, checkbox, radio button and link take their name from the text inside. A switch does not.
+  Set `.aria_label(..)` on it. (W)
+- `Role::Label` reads its text from `.aria_value(..)`, not from `.aria_label(..)`. (W)
+- By default a click request presses the middle of the element's bounds. It hits whatever covers
+  that point, and misses an element that is scrolled away. Add
+  `.on_a11y_action(AccessibleAction::Click, ..)`, as `focus::clickable` does. (W)
+- An element with `.aria_expanded(..)` gets `Expand` and `Collapse` requests instead of `Click`. (W)
+- There is no `aria_disabled`. Remove the click handler and the tab stop.
+- Every `.on_click(..)` tells assistive technology that the element can be clicked. Use mouse events
+  where only a part of the element reacts, such as the links in a text. (T)
+- UI Automation offers to set the value of every text input and combo box that has a value. Add
+  `.on_a11y_action(AccessibleAction::SetValue, ..)`, whose data is
+  `gpui::accesskit::ActionData::Value`. Nothing marks a disabled one as read-only. (W)
+
+## System notifications
+
+```rust
+cx.set_app_identity("com.example.app", "Example");
+cx.show_system_notification(SystemNotification {
+    tag: "message-1".into(),
+    title: "Title".into(),
+    body: "Body".into(),
+    actions: vec![SystemNotificationAction { id: "open".into(), label: "Open".into() }],
+});
+cx.on_system_notification_response(|response, cx| {
+    // response.tag, and response.action_id: None for a click on the body
+});
+cx.dismiss_system_notification("message-1").detach();
+```
+
+- A notification with the same tag replaces the earlier one. (T)
+- Without an identity nothing appears, and no error comes back. (T)
+- There is no image, sound, badge or permission API.
+- Windows shows a silent toast. An unpackaged app gets a registry entry under
+  `HKCU\Software\Classes\AppUserModelId`. Responses arrive only while the process that showed the
+  toast runs. (S) Delivery on a real desktop is unconfirmed.
+- macOS delivers only from an app bundle, according to GPUI's own example. Behaviour there and on
+  Linux is unconfirmed.
+
+## Activation, size, visibility and appearance
+
+```rust
+cx.observe_window_bounds(window, |this, window, cx| ..).detach();
+cx.observe_window_activation(window, |this, window, cx| ..).detach();
+cx.observe_window_visibility(window, |this, visibility, window, cx| ..).detach();
+cx.observe_window_appearance(window, |this, window, cx| ..).detach();
+```
+
+- The app is in the foreground when `cx.active_window()` is `Some`. `window.is_window_active()`
+  answers for one window. (T)
+- The bounds observer also runs when activation changes. Compare `window.viewport_size()` with the
+  last value. (T)
+- There is no app-wide activation event. Observe each window. When focus moves between two windows
+  of the app, `active_window()` may be `None` for a moment, so wait briefly before you treat that as
+  background. The gap itself is unconfirmed.
+- `WindowVisibility::Hidden` means that no part of the window is shown. Not every platform reports
+  it. (S)
+- `window.appearance()` is `Light`, `VibrantLight`, `Dark` or `VibrantDark`.
+  `Scheme::from(window.appearance())` reduces it to two. The observer reacting to a live theme
+  change is unconfirmed, because tests cannot simulate one.
+- The callback of `cx.on_app_quit(..)` returns a future. GPUI polls it for up to 200 ms before it
+  exits. (S)
+
+## Headless tests
+
+Enable `test-support` only in dev-dependencies:
+
+```toml
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+```
+
+```rust
+#[gpui::test]
+fn the_button_reports_a_click(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        window.activate_window();
+        MyView::new(window, cx)
+    });
+    let button = cx.debug_bounds("save").expect("the button is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    view.read_with(cx, |view, _| assert!(view.saved));
+}
+```
+
+- Give an element a name with `.debug_selector(|| "save".into())`. `debug_bounds` returns its bounds,
+  or `None` when it is not drawn.
+- Call `window.activate_window()` in the setup, or focus listeners stay silent.
+- Type with `cx.simulate_input("abc")`. Press keys with `cx.simulate_keystrokes("shift-left tab")`.
+- `simulate_keystrokes` sends key down only. To press a focused button, also send the key up event.
+  The `press` helper in `tests/widgets/main.rs` does both.
+- Drag with `simulate_mouse_down`, `simulate_mouse_move` and `simulate_mouse_up`. Send anything else
+  with `simulate_event(..)`.
+- Move time with `cx.executor().advance_clock(d)`, then call `cx.run_until_parked()`. Call it before
+  as well, so that the timer already exists.
+- `simulate_resize`, `deactivate_window`, `simulate_visibility_change` and `simulate_close` change
+  the window.
+- `delivered_system_notifications()` and `simulate_system_notification_response(..)` cover
+  notifications. `events(&entity)` collects emitted events.
+- Call `simulate_accessibility_activation()`, then read `window.debug_a11y_tree_json()`. Tests cannot
+  send accessibility requests.
+- IME: call `EntityInputHandler` methods such as `replace_and_mark_text_in_range` on the entity.
+- Every character is 0.6 em wide in tests, so check order and bounds, not real glyph widths.
+- `#[gpui::test] async fn` works, and may await `cx.open_window(..)`.

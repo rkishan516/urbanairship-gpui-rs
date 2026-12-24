@@ -1,0 +1,275 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    sync::Arc,
+};
+
+use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    emitter::{Emitter, EventStream},
+    error::{Error, Result},
+    storage::{Storage, StorageExt},
+};
+
+const KEY: &str = "privacy";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Feature {
+    Push,
+    InAppAutomation,
+    TagsAndAttributes,
+    Contacts,
+    FeatureFlags,
+    Analytics,
+}
+
+impl Feature {
+    pub const ALL: [Self; 6] = [
+        Self::Push,
+        Self::InAppAutomation,
+        Self::TagsAndAttributes,
+        Self::Contacts,
+        Self::FeatureFlags,
+        Self::Analytics,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Push => "push",
+            Self::InAppAutomation => "in_app_automation",
+            Self::TagsAndAttributes => "tags_and_attributes",
+            Self::Contacts => "contacts",
+            Self::FeatureFlags => "feature_flags",
+            Self::Analytics => "analytics",
+        }
+    }
+}
+
+impl fmt::Display for Feature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+pub type FeatureSet = BTreeSet<Feature>;
+
+#[derive(Clone, Default, Serialize)]
+struct Stored {
+    enabled: Option<FeatureSet>,
+    data_collection: Option<bool>,
+}
+
+impl Stored {
+    /// Names from a newer version are skipped. Anything else unreadable counts as switched off,
+    /// because the lost choice may have been an opt-out.
+    fn parse(document: &Value) -> Self {
+        let Some(document) = document.as_object() else {
+            return Self {
+                enabled: Some(FeatureSet::new()),
+                data_collection: Some(false),
+            };
+        };
+        let choice = |name| document.get(name).filter(|value| !value.is_null());
+        Self {
+            enabled: choice("enabled").map(|names| {
+                let names = names.as_array().into_iter().flatten();
+                names
+                    .filter_map(|name| Feature::deserialize(name).ok())
+                    .collect()
+            }),
+            data_collection: choice("data_collection")
+                .map(|choice| choice.as_bool().unwrap_or(false)),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct State {
+    stored: Stored,
+    remotely_disabled: FeatureSet,
+}
+
+struct Inner {
+    storage: Arc<dyn Storage>,
+    default_enabled: FeatureSet,
+    opt_in_required: bool,
+    state: RwLock<State>,
+    changes: Emitter<FeatureSet>,
+    /// Held for a whole change, so observers see changes in order.
+    observers: Mutex<Observers>,
+}
+
+type Observer = Arc<dyn Fn(&FeatureSet) + Send + Sync>;
+
+#[derive(Default)]
+struct Observers {
+    next_id: u64,
+    by_id: BTreeMap<u64, Observer>,
+}
+
+/// Ends the observation when dropped.
+#[must_use]
+pub struct PrivacyObservation {
+    privacy: PrivacyManager,
+    id: u64,
+}
+
+impl Drop for PrivacyObservation {
+    fn drop(&mut self) {
+        self.privacy.0.observers.lock().by_id.remove(&self.id);
+    }
+}
+
+/// Decides which features may collect or send data.
+#[derive(Clone)]
+pub struct PrivacyManager(Arc<Inner>);
+
+impl PrivacyManager {
+    pub fn new(
+        storage: Arc<dyn Storage>,
+        default_enabled: FeatureSet,
+        opt_in_required: bool,
+    ) -> Result<Self> {
+        let stored = storage.get(KEY)?;
+        let stored = stored.as_ref().map(Stored::parse).unwrap_or_default();
+        Ok(Self(Arc::new(Inner {
+            storage,
+            default_enabled,
+            opt_in_required,
+            state: RwLock::new(State {
+                stored,
+                remotely_disabled: FeatureSet::new(),
+            }),
+            changes: Emitter::default(),
+            observers: Mutex::default(),
+        })))
+    }
+
+    /// The features in effect, after data collection and remote switches are applied.
+    pub fn enabled(&self) -> FeatureSet {
+        let state = self.0.state.read();
+        if !self.data_collection(&state) {
+            return FeatureSet::new();
+        }
+        self.locally_enabled(&state)
+            .difference(&state.remotely_disabled)
+            .copied()
+            .collect()
+    }
+
+    pub fn is_enabled(&self, feature: Feature) -> bool {
+        self.enabled().contains(&feature)
+    }
+
+    pub fn require(&self, feature: Feature) -> Result<()> {
+        if !self.is_data_collection_enabled() {
+            return Err(Error::DataCollectionDisabled);
+        }
+        if self.is_enabled(feature) {
+            Ok(())
+        } else {
+            Err(Error::FeatureDisabled(feature))
+        }
+    }
+
+    /// A feature that is switched off remotely takes effect once that switch is lifted.
+    pub fn enable(&self, features: impl IntoIterator<Item = Feature>) -> Result<()> {
+        let features: FeatureSet = features.into_iter().collect();
+        self.update(|enabled| enabled.extend(features))
+    }
+
+    pub fn disable(&self, features: impl IntoIterator<Item = Feature>) -> Result<()> {
+        let features: FeatureSet = features.into_iter().collect();
+        self.update(|enabled| enabled.retain(|f| !features.contains(f)))
+    }
+
+    pub fn is_data_collection_enabled(&self) -> bool {
+        self.data_collection(&self.0.state.read())
+    }
+
+    /// Fails with `FeatureCannotEnable` when it is turned on while no feature is enabled.
+    pub fn set_data_collection_enabled(&self, enabled: bool) -> Result<()> {
+        self.change(|state| {
+            if enabled && self.locally_enabled(state).is_empty() {
+                return Err(Error::FeatureCannotEnable);
+            }
+            state.stored.data_collection = Some(enabled);
+            self.0.storage.write(KEY, &state.stored)
+        })
+    }
+
+    /// Applies the switches Airship sends in app config. They last until the next app config.
+    pub fn set_remotely_disabled(&self, features: FeatureSet) {
+        let _ = self.change(|state| {
+            state.remotely_disabled = features;
+            Ok(())
+        });
+    }
+
+    /// Emits the features in effect each time they change.
+    pub fn changes(&self) -> EventStream<FeatureSet> {
+        self.0.changes.subscribe()
+    }
+
+    /// Runs `observer` with the features in effect during each change, before the call that made
+    /// the change returns. Data accepted after a feature came back on is then never mistaken for
+    /// data from before it went off. The observer must not change privacy settings, and must not
+    /// drop its own observation.
+    pub fn observe(
+        &self,
+        observer: impl Fn(&FeatureSet) + Send + Sync + 'static,
+    ) -> PrivacyObservation {
+        let mut observers = self.0.observers.lock();
+        let id = observers.next_id;
+        observers.next_id += 1;
+        observers.by_id.insert(id, Arc::new(observer));
+        PrivacyObservation {
+            privacy: self.clone(),
+            id,
+        }
+    }
+
+    fn data_collection(&self, state: &State) -> bool {
+        state
+            .stored
+            .data_collection
+            .unwrap_or(!self.0.opt_in_required)
+    }
+
+    fn locally_enabled(&self, state: &State) -> FeatureSet {
+        state
+            .stored
+            .enabled
+            .clone()
+            .unwrap_or_else(|| self.0.default_enabled.clone())
+    }
+
+    fn update(&self, edit: impl FnOnce(&mut FeatureSet)) -> Result<()> {
+        self.change(|state| {
+            let mut enabled = self.locally_enabled(state);
+            edit(&mut enabled);
+            state.stored.enabled = Some(enabled);
+            self.0.storage.write(KEY, &state.stored)
+        })
+    }
+
+    fn change(&self, apply: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
+        let observers = self.0.observers.lock();
+        let before = self.enabled();
+        let mut next = self.0.state.read().clone();
+        apply(&mut next)?;
+        *self.0.state.write() = next;
+        let after = self.enabled();
+        if before != after {
+            for observer in observers.by_id.values() {
+                observer(&after);
+            }
+            self.0.changes.emit(after);
+        }
+        Ok(())
+    }
+}

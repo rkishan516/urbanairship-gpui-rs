@@ -1,0 +1,177 @@
+//! What refreshes do after a failure, a change of contact or a corrected clock.
+
+use std::{collections::BTreeSet, sync::mpsc, thread, time::Duration};
+
+use airship_core::{
+    ChannelId, MemoryStorage, Storage,
+    seams::{AppEvent, ContactInfo},
+    testing::harness,
+};
+use serde_json::{Value, json};
+
+use super::{
+    tests::{serve_with_contact, types},
+    *,
+};
+use crate::testing::{FakeIdentity, remote_data, serve, settle};
+
+const CONTACT_KEY: &str = "remote_data.contact";
+const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+struct CountingIdentity {
+    inner: Arc<FakeIdentity>,
+    contact_calls: Mutex<usize>,
+}
+
+#[async_trait]
+impl Identity for CountingIdentity {
+    fn current_channel_id(&self) -> Option<ChannelId> {
+        self.inner.current_channel_id()
+    }
+
+    async fn channel_id(&self) -> Result<ChannelId> {
+        self.inner.channel_id().await
+    }
+
+    async fn contact(&self) -> Result<ContactInfo> {
+        *self.contact_calls.lock() += 1;
+        self.inner.contact().await
+    }
+
+    async fn contact_token(&self) -> Result<String> {
+        self.inner.contact_token().await
+    }
+
+    async fn expire_contact_token(&self, token: &str) {
+        self.inner.expire_contact_token(token).await;
+    }
+
+    fn device_tags(&self) -> BTreeSet<String> {
+        self.inner.device_tags()
+    }
+
+    fn is_push_opted_in(&self) -> bool {
+        self.inner.is_push_opted_in()
+    }
+
+    fn installed_at_ms(&self) -> i64 {
+        self.inner.installed_at_ms()
+    }
+}
+
+#[tokio::test]
+async fn the_loop_rests_after_a_failure_that_left_the_listing_current() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let identity = Arc::new(CountingIdentity {
+        inner: FakeIdentity::new(),
+        contact_calls: Mutex::default(),
+    });
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    remote.start();
+    settle().await;
+
+    *identity.inner.is_offline.lock() = true;
+    harness.context.app_events.emit(AppEvent::Foreground);
+    settle().await;
+    harness.clock.advance(Duration::from_secs(16));
+    settle().await;
+    *identity.inner.is_offline.lock() = false;
+    harness.clock.advance(Duration::from_secs(5));
+    settle().await;
+
+    let before = *identity.contact_calls.lock();
+    settle().await;
+    assert_eq!(*identity.contact_calls.lock(), before);
+}
+
+/// Lets the contact change while a listing is being written.
+struct SwitchingStorage {
+    inner: MemoryStorage,
+    remote: Mutex<Option<RemoteData>>,
+    switch: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl Storage for SwitchingStorage {
+    fn get(&self, key: &str) -> Result<Option<Value>> {
+        self.inner.get(key)
+    }
+
+    fn set(&self, key: &str, value: Value) -> Result<()> {
+        if key == CONTACT_KEY
+            && let Some(remote) = self.remote.lock().take()
+        {
+            let (done, wait) = mpsc::channel();
+            *self.switch.lock() = Some(thread::spawn(move || {
+                remote.contact_changed(&"contact-2".into());
+                let _ = done.send(());
+            }));
+            // Runs out when the change has to wait for this write.
+            let _ = wait.recv_timeout(Duration::from_millis(5));
+        }
+        self.inner.set(key, value)
+    }
+
+    fn remove(&self, key: &str) -> Result<()> {
+        self.inner.remove(key)
+    }
+
+    fn clear(&self) -> Result<()> {
+        self.inner.clear()
+    }
+}
+
+#[tokio::test]
+async fn a_contact_change_during_the_write_leaves_nothing_of_the_previous_contact() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let storage = Arc::new(SwitchingStorage {
+        inner: harness.storage.clone(),
+        remote: Mutex::default(),
+        switch: Mutex::default(),
+    });
+    let mut context = harness.context.clone();
+    context.storage = storage.clone();
+    let remote = RemoteData::new(context, FakeIdentity::new()).unwrap();
+    *storage.remote.lock() = Some(remote.clone());
+
+    remote.latest().await.unwrap();
+    let switch = storage
+        .switch
+        .lock()
+        .take()
+        .expect("the listing was written");
+    switch.join().unwrap();
+
+    assert_eq!(types(&remote), ["app_config"]);
+    assert_eq!(harness.storage.get(CONTACT_KEY).unwrap(), None);
+}
+
+#[tokio::test]
+async fn refreshes_go_on_after_the_clock_was_set_back() {
+    let harness = harness();
+    serve(&harness, "feature_flags", json!({ "feature_flags": [] }));
+    let remote = remote_data(&harness);
+    remote.start();
+    settle().await;
+    let requests = || harness.transport.requests().len();
+    assert_eq!(requests(), 1);
+
+    harness.clock.set_back(YEAR);
+    for expected in [2, 3] {
+        harness.clock.advance(Duration::from_secs(5 * 60));
+        settle().await;
+        assert_eq!(requests(), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_failure_does_not_block_refreshes_for_long_after_the_clock_was_set_back() {
+    let harness = harness();
+    let remote = remote_data(&harness);
+    assert!(remote.latest().await.is_err());
+
+    harness.clock.set_back(YEAR);
+    serve(&harness, "feature_flags", json!({}));
+    remote.latest().await.unwrap();
+}

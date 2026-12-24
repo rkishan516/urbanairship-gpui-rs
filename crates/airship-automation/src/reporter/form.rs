@@ -1,0 +1,90 @@
+use serde_json::{Map, Value, json};
+
+const NPS: &str = "nps";
+
+/// A form controller of a scene.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Form {
+    pub identifier: String,
+    /// `response_type` of the controller. A form that responds with `nps` reports as one.
+    pub response_type: Option<String>,
+}
+
+impl Form {
+    pub(super) fn report_type(&self) -> &'static str {
+        if self.response_type.as_deref() == Some(NPS) {
+            NPS
+        } else {
+            "form"
+        }
+    }
+}
+
+/// The answers that were valid when the form was submitted.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FormAnswers {
+    /// The input that holds the score of an NPS form.
+    pub score_id: Option<String>,
+    /// By input identifier.
+    pub answers: Vec<(String, FormAnswer)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FormAnswer {
+    MultipleChoice(Vec<Value>),
+    SingleChoice(Value),
+    Score(Value),
+    Toggle(bool),
+    Text(String),
+    /// Text whose definition asks not to report it.
+    RedactedText,
+    Email(String),
+    /// The full number, with its country calling code.
+    Sms(String),
+    Nested {
+        is_nps: bool,
+        response_type: Option<String>,
+        form: FormAnswers,
+    },
+}
+
+impl FormAnswers {
+    pub(super) fn report(&self, report_type: &str, response_type: Option<&str>) -> Value {
+        let children: Map<_, _> = self
+            .answers
+            .iter()
+            .map(|(id, answer)| (id.clone(), answer.report()))
+            .collect();
+        let mut report = json!({ "type": report_type });
+        if let Some(response_type) = response_type {
+            report["response_type"] = response_type.into();
+        }
+        if let Some(score_id) = &self.score_id {
+            report["score_id"] = score_id.as_str().into();
+        }
+        report["children"] = children.into();
+        report
+    }
+}
+
+impl FormAnswer {
+    fn report(&self) -> Value {
+        match self {
+            Self::MultipleChoice(values) => json!({ "type": "multiple_choice", "value": values }),
+            Self::SingleChoice(value) => json!({ "type": "single_choice", "value": value }),
+            Self::Score(value) => json!({ "type": "score", "value": value }),
+            Self::Toggle(value) => json!({ "type": "toggle", "value": value }),
+            Self::Text(value) => json!({ "type": "text_input", "value": value }),
+            Self::RedactedText => {
+                json!({ "type": "text_input", "value": "REDACTED", "is_redacted": true })
+            }
+            Self::Email(value) => json!({ "type": "email_input", "value": value }),
+            Self::Sms(value) => json!({ "type": "sms_input", "value": value }),
+            Self::Nested {
+                is_nps,
+                response_type,
+                form,
+            } => form.report(if *is_nps { NPS } else { "form" }, response_type.as_deref()),
+        }
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "airship_config": {
+    "device_api_url": "{{base_url}}",
+    "analytics_url": "{{base_url}}",
+    "metered_usage_url": "{{base_url}}"
+  },
+  "metered_usage": {
+    "enabled": true
+  },
+  "fetch_contact_remote_data": true,
+  "additional_audience_check": {
+    "enabled": true,
+    "bypass": false,
+    "url": "{{base_url}}/audience-check",
+    "context": {
+      "source": "mock"
+    }
+  },
+  "disabled_features": []
+}

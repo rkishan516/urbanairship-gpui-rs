@@ -1,0 +1,362 @@
+//! Queueing, batching, retries, restarts and shutdown.
+
+mod common;
+
+use std::time::Duration;
+
+use airship_analytics::CustomEvent;
+use airship_core::{
+    Error, Result,
+    seams::{EventSink, MeteredUsage},
+    testing::json_response,
+};
+use common::{Fixture, USAGE, WARP9, WEB_EVENTS, accept_all, answer, header, settle};
+use serde_json::json;
+
+impl Fixture {
+    async fn track(&self, name: &str) {
+        let tracked = self.analytics.track(CustomEvent::new(name)).await;
+        tracked.expect("the event is recorded");
+    }
+}
+
+#[tokio::test]
+async fn events_close_together_share_a_request_and_are_sent_once() {
+    let f = Fixture::new();
+    f.track("one").await;
+    f.advance(Duration::from_millis(100)).await;
+    f.track("two").await;
+    f.deliver().await;
+    f.advance(Duration::from_secs(3600)).await;
+    assert_eq!(f.sent_names(), ["one", "two"]);
+    assert_eq!(f.requests(WARP9).len(), 1);
+
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    restarted.advance(Duration::from_secs(3600)).await;
+    assert!(restarted.requests("").is_empty());
+}
+
+#[tokio::test]
+async fn a_long_queue_is_sent_in_batches_of_a_hundred() {
+    let f = Fixture::new();
+    for n in 0..150 {
+        f.track(&n.to_string()).await;
+    }
+    f.deliver().await;
+    assert_eq!(f.requests(WARP9).len(), 2);
+    let expected: Vec<_> = (0..150).map(|n| n.to_string()).collect();
+    assert_eq!(f.sent_names(), expected);
+}
+
+#[tokio::test]
+async fn failures_are_retried_every_minute() {
+    let f = Fixture::new();
+    f.harness.transport.set_handler(answer(503));
+    f.track("one").await;
+    f.deliver().await;
+    assert_eq!(f.requests(WARP9).len(), 1);
+
+    // New events do not cut the wait short.
+    f.track("two").await;
+    f.advance(Duration::from_secs(60)).await;
+    assert_eq!(f.requests(WARP9).len(), 1);
+
+    f.advance(Duration::from_secs(1)).await;
+    f.deliver().await;
+    assert_eq!(f.requests(WARP9).len(), 2);
+
+    f.harness
+        .transport
+        .set_handler(|_| Err(Error::Network("offline".into())));
+    f.advance(Duration::from_secs(60)).await;
+    f.deliver().await;
+    assert_eq!(f.requests(WARP9).len(), 2);
+    f.advance(Duration::from_secs(1)).await;
+    f.deliver().await;
+    assert_eq!(f.requests(WARP9).len(), 3);
+
+    f.harness.transport.clear();
+    f.harness.transport.set_handler(accept_all);
+    f.advance(Duration::from_secs(61)).await;
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn a_batch_the_server_had_no_time_for_is_kept() {
+    for status in [408, 429] {
+        let f = Fixture::new();
+        f.harness.transport.set_handler(answer(status));
+        f.track("one").await;
+        f.deliver().await;
+        f.harness.transport.clear();
+        f.harness.transport.set_handler(accept_all);
+        f.advance(Duration::from_secs(61)).await;
+        f.deliver().await;
+        assert_eq!(f.sent_names(), ["one"], "after {status}");
+    }
+}
+
+#[tokio::test]
+async fn the_server_can_ask_for_a_longer_pause() {
+    // Shorter than the usual delay, longer, a date, and more than is reasonable.
+    let day = 24 * 3600;
+    let cases = [
+        ("5", 61),
+        ("600", 600),
+        ("2026-01-01T00:10:00.500Z", 600),
+        ("18446744073709551615", day),
+    ];
+    for (asked, pause) in cases {
+        let f = Fixture::new();
+        f.harness.transport.set_handler(move |_| {
+            let mut response = json_response(503, json!({}))?;
+            let header = ("retry-after".into(), asked.into());
+            response.headers.push(header);
+            Ok(response)
+        });
+        f.track("one").await;
+        f.deliver().await;
+        f.advance(Duration::from_secs(pause - 1)).await;
+        f.deliver().await;
+        assert_eq!(f.requests(WARP9).len(), 1, "{asked}: too early");
+        f.advance(Duration::from_millis(500)).await;
+        f.deliver().await;
+        assert_eq!(f.requests(WARP9).len(), 2, "{asked}: too late");
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_batch_is_dropped_and_the_rest_continues() {
+    let f = Fixture::new();
+    f.harness.transport.set_handler(answer(400));
+    f.track("bad").await;
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["bad"]);
+
+    f.harness.transport.clear();
+    f.harness.transport.set_handler(accept_all);
+    f.track("good").await;
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["good"]);
+}
+
+#[tokio::test]
+async fn a_failing_endpoint_does_not_hold_up_the_other() {
+    let f = Fixture::new();
+    f.harness.transport.set_handler(|request| {
+        let status = if request.url.contains(WARP9) {
+            503
+        } else {
+            200
+        };
+        json_response(status, json!({}))
+    });
+    f.track("one").await;
+    f.deliver().await;
+    f.advance(Duration::from_secs(61)).await;
+    f.deliver().await;
+    assert_eq!(f.requests(WARP9).len(), 2);
+    assert_eq!(f.sent(WEB_EVENTS).len(), 1);
+}
+
+#[tokio::test]
+async fn unsent_events_survive_a_restart() {
+    let f = Fixture::new();
+    f.harness.transport.set_handler(answer(500));
+    f.track("one").await;
+    f.deliver().await;
+    let ids: Vec<_> = f
+        .sent(WARP9)
+        .iter()
+        .map(|e| e["event_id"].clone())
+        .collect();
+
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    restarted.identity.set_contact(Ok("contact-2"));
+    restarted.deliver().await;
+    let sent = restarted.sent(WARP9);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["event_id"], ids[0]);
+    assert_eq!(sent[0]["data"]["device"]["contact_id"], "contact-1");
+}
+
+#[tokio::test]
+async fn events_wait_for_a_channel_even_across_a_restart() {
+    let f = Fixture::new();
+    f.identity.channel.send_replace(None);
+    f.track("one").await;
+    f.advance(Duration::from_secs(3600)).await;
+    assert!(f.requests("").is_empty());
+
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    restarted.identity.channel.send_replace(None);
+    settle().await;
+    restarted
+        .identity
+        .channel
+        .send_replace(Some("channel-9".into()));
+    restarted.deliver().await;
+    assert_eq!(restarted.sent_names(), ["one"]);
+    let request = &restarted.requests(WARP9)[0];
+    assert_eq!(header(request, "X-UA-Channel-ID"), Some("channel-9"));
+}
+
+#[tokio::test]
+async fn each_event_keeps_the_contact_it_happened_under() {
+    let f = Fixture::new();
+    f.track("before").await;
+    settle().await;
+    f.identity.set_contact(Ok("contact-2"));
+    f.track("after").await;
+    f.deliver().await;
+
+    let requests = f.requests(WARP9);
+    let contacts: Vec<_> = requests
+        .iter()
+        .map(|request| header(request, "X-UA-Contact-ID"))
+        .collect();
+    assert_eq!(contacts, [Some("contact-1"), Some("contact-2")]);
+    assert_eq!(f.sent_names(), ["before", "after"]);
+}
+
+#[tokio::test]
+async fn an_unreachable_contact_delays_events_and_a_missing_one_does_not() {
+    let f = Fixture::new();
+    f.identity.set_contact(Err(Error::Timeout));
+    f.track("one").await;
+    f.deliver().await;
+    assert!(f.requests(WARP9).is_empty());
+
+    f.identity
+        .set_contact(Err(Error::FeatureDisabled(airship_core::Feature::Contacts)));
+    f.advance(Duration::from_secs(61)).await;
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one"]);
+    assert_eq!(header(&f.requests(WARP9)[0], "X-UA-Contact-ID"), None);
+    assert_eq!(
+        f.sent(WARP9)[0]["data"]["device"],
+        json!({"channel_id": "channel-1"})
+    );
+}
+
+#[tokio::test]
+async fn flush_sends_without_waiting_for_the_schedule() {
+    let f = Fixture::new();
+    f.track("one").await;
+    f.analytics.flush(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(f.sent_names(), ["one"]);
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one"]);
+
+    f.harness.transport.set_handler(answer(500));
+    f.track("two").await;
+    let result = f.analytics.flush(Duration::from_secs(5)).await;
+    assert_eq!(result.unwrap_err().status(), Some(500));
+}
+
+#[tokio::test]
+async fn flush_leaves_events_that_have_no_channel_yet() {
+    let f = Fixture::new();
+    f.track("one").await;
+    settle().await;
+    f.identity.channel.send_replace(None);
+    f.track("two").await;
+    f.analytics.flush(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(f.sent_names(), ["one"]);
+
+    f.identity.channel.send_replace(Some("channel-1".into()));
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn flush_gives_up_at_its_limit_and_keeps_the_events() {
+    let f = Fixture::new();
+    f.identity.contact.send_replace(None);
+    f.track("one").await;
+    let analytics = f.analytics.clone();
+    let limit = Duration::from_secs(5);
+    let flush = tokio::spawn(async move { analytics.flush(limit).await });
+    f.advance(limit).await;
+    assert_eq!(flush.await.unwrap(), Err(Error::Timeout));
+    assert!(f.requests(WARP9).is_empty());
+
+    f.identity.set_contact(Ok("contact-1"));
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one"]);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_after_the_last_handle_is_dropped() {
+    let f = Fixture::new();
+    f.track("one").await;
+    settle().await;
+    let Fixture {
+        analytics,
+        harness,
+        identity: _identity,
+    } = f;
+    let clone = analytics.clone();
+    drop(analytics);
+    drop(clone);
+    settle().await;
+    harness.clock.advance(Duration::from_secs(3600));
+    settle().await;
+    assert!(harness.transport.requests().is_empty());
+
+    let restarted = Fixture::restart(harness.storage.clone());
+    restarted.deliver().await;
+    assert_eq!(restarted.sent_names(), ["one"]);
+}
+
+#[test]
+fn calls_can_be_awaited_outside_tokio() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let f = {
+        let _inside = runtime.enter();
+        Fixture::new()
+    };
+    let result: Result<()> = futures::executor::block_on(async {
+        f.analytics.track(CustomEvent::new("one")).await?;
+        f.analytics.track_screen("home").await?;
+        f.analytics.flush(Duration::from_secs(60)).await
+    });
+    result.unwrap();
+    assert_eq!(f.sent_names(), ["one"]);
+}
+
+#[tokio::test]
+async fn what_happened_before_there_was_a_channel_keeps_its_contact() {
+    let f = Fixture::new();
+    f.identity.channel.send_replace(None);
+    f.track("one").await;
+    let usage = MeteredUsage {
+        event_id: "use-1".into(),
+        usage_type: "web_impression".into(),
+        product: "product-1".into(),
+        entity_id: "message-1".into(),
+        reporting_context: None,
+        contact_id: None,
+        timestamp_ms: 0,
+    };
+    f.analytics.set_metered_usage_enabled(true);
+    f.analytics.record_usage(usage).await.unwrap();
+    f.identity.set_contact(Ok("contact-2"));
+    f.track("two").await;
+    f.identity.channel.send_replace(Some("channel-1".into()));
+    f.deliver().await;
+
+    let requests = f.requests(WARP9);
+    let contacts: Vec<_> = requests
+        .iter()
+        .map(|request| header(request, "X-UA-Contact-ID"))
+        .collect();
+    assert_eq!(contacts, [Some("contact-1"), Some("contact-2")]);
+    let sent = f.sent(WARP9);
+    let device = json!({ "channel_id": "channel-1", "contact_id": "contact-1" });
+    assert_eq!(sent[0]["data"]["device"], device);
+    let usage = f.requests(USAGE);
+    let usage = airship_core::testing::json_body(&usage[0]);
+    assert_eq!(usage["usage"][0]["contact_id"], "contact-1");
+}

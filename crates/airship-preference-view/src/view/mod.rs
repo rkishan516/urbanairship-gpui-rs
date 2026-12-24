@@ -1,0 +1,322 @@
+mod draw;
+mod focus;
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use airship_core::{Error, Result};
+use airship_remote::preference_center::{
+    AlertButton, ConditionState, PreferenceCenterState, SubscriptionEdit, Toggle,
+};
+use airship_ui::{ImageLoader, ImageState, RemoteImage};
+use gpui::{
+    AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString,
+    Subscription, Task, Window,
+};
+
+use crate::{
+    ledger::Ledger, rows::rows, services::PreferenceCenterServices, text::PreferenceCenterText,
+    theme::PreferenceCenterTheme,
+};
+
+/// Why there is no preference center on screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadFailure {
+    /// No preference center has the wanted id, or it was taken away.
+    NotFound,
+    Error(Error),
+}
+
+/// What happened in a [`PreferenceCenterView`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreferenceCenterEvent {
+    /// The definition and the subscriptions arrived, also after a refresh.
+    Loaded,
+    /// The view keeps showing what it had if a refresh ends with [`LoadFailure::Error`].
+    LoadFailed(LoadFailure),
+    Saved(Vec<SubscriptionEdit>),
+    /// The user has been told, and the toggles went back.
+    SaveFailed {
+        edits: Vec<SubscriptionEdit>,
+        error: Error,
+    },
+    /// The actions of an alert's button failed. The user has been told.
+    ActionsFailed(Error),
+}
+
+/// One preference center: what the user can hear about, and a control for each choice.
+///
+/// A choice shows at once and is saved in the background. If saving fails it goes back and a
+/// message says so. Saving goes on after the view is dropped until the last choice is through.
+///
+/// The view fills its parent and scrolls. Focus it, for example with
+/// `window.focus(&view.focus_handle(cx), cx)`, to let the keyboard work right away.
+pub struct PreferenceCenterView {
+    id: String,
+    services: Arc<dyn PreferenceCenterServices>,
+    images: ImageLoader,
+    theme: PreferenceCenterTheme,
+    text: PreferenceCenterText,
+    conditions: ConditionState,
+    screen: Screen,
+    /// Outlives a definition that is taken away, so that pending choices are never lost.
+    ledger: Option<Entity<Ledger>>,
+    notice: Option<Notice>,
+    /// The alert buttons whose actions have not finished.
+    running: HashSet<SharedString>,
+    icons: HashMap<SharedString, Entity<RemoteImage>>,
+    focus: FocusHandle,
+    controls: HashMap<SharedString, FocusHandle>,
+    /// The control that had focus in the last frame.
+    focused: Option<SharedString>,
+    scroll: ScrollHandle,
+    /// Replacing it cancels the load before.
+    _load: Task<()>,
+    _appearance: Subscription,
+}
+
+enum Screen {
+    Loading,
+    Failed(LoadFailure),
+    Ready,
+}
+
+enum Notice {
+    /// Holds the names of what went back.
+    SaveFailed(Vec<SharedString>),
+    ActionFailed,
+}
+
+impl EventEmitter<PreferenceCenterEvent> for PreferenceCenterView {}
+
+impl Focusable for PreferenceCenterView {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl PreferenceCenterView {
+    /// Starts to load the preference center `id` right away. `images` loads the icons of alerts.
+    pub fn new(
+        id: impl Into<String>,
+        services: Arc<dyn PreferenceCenterServices>,
+        images: ImageLoader,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        airship_ui::init(cx);
+        let mut view = Self {
+            id: id.into(),
+            services,
+            images,
+            theme: PreferenceCenterTheme::default(),
+            text: PreferenceCenterText::default(),
+            conditions: ConditionState::default(),
+            screen: Screen::Loading,
+            ledger: None,
+            notice: None,
+            running: HashSet::new(),
+            icons: HashMap::new(),
+            focus: cx.focus_handle(),
+            controls: HashMap::new(),
+            focused: None,
+            scroll: ScrollHandle::new(),
+            _load: Task::ready(()),
+            _appearance: cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+        };
+        view.refresh(cx);
+        view
+    }
+
+    pub fn set_theme(&mut self, theme: PreferenceCenterTheme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
+    pub fn set_text(&mut self, text: PreferenceCenterText, cx: &mut Context<Self>) {
+        self.text = text;
+        cx.notify();
+    }
+
+    /// Shows and hides what depends on `conditions`. Nothing is known to be true until told.
+    pub fn set_conditions(&mut self, conditions: ConditionState, cx: &mut Context<Self>) {
+        self.conditions = conditions;
+        if let Some(ledger) = &self.ledger {
+            ledger.update(cx, |ledger, _| ledger.set_conditions(conditions));
+        }
+        cx.notify();
+    }
+
+    /// Loads the definition and the subscriptions again, without losing a choice that is not
+    /// saved yet.
+    ///
+    /// Call it when either may have changed. What is on screen stays there until the answer comes.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if let Some(ledger) = &self.ledger {
+            ledger.update(cx, |ledger, _| ledger.load_began());
+        }
+        if matches!(self.screen, Screen::Failed(_)) {
+            self.screen = Screen::Loading;
+        }
+        let load = cx.background_spawn(load(self.services.clone(), self.id.clone()));
+        self._load = cx.spawn(async move |view, cx| {
+            let loaded = load.await;
+            // Fails only once the view is gone, and then nobody waits for the answer.
+            let _ = view.update(cx, |view, cx| view.load_finished(loaded, cx));
+        });
+        cx.notify();
+    }
+
+    fn load_finished(
+        &mut self,
+        loaded: Result<Option<PreferenceCenterState>>,
+        cx: &mut Context<Self>,
+    ) {
+        let failure = match loaded {
+            Ok(Some(mut state)) => {
+                state.set_conditions(self.conditions);
+                match &self.ledger {
+                    Some(ledger) => ledger.update(cx, |ledger, _| ledger.load_finished(state)),
+                    None => self.ledger = Some(cx.new(|_| Ledger::new(state))),
+                }
+                // A refresh is another chance for an icon that did not load.
+                self.icons
+                    .retain(|_, icon| icon.read(cx).state() != ImageState::Failed);
+                self.screen = Screen::Ready;
+                cx.emit(PreferenceCenterEvent::Loaded);
+                cx.notify();
+                return;
+            }
+            Ok(None) => LoadFailure::NotFound,
+            Err(error) => LoadFailure::Error(error),
+        };
+        let keeps_content = matches!(
+            (&self.screen, &failure),
+            (Screen::Ready, LoadFailure::Error(_))
+        );
+        if !keeps_content {
+            self.screen = Screen::Failed(failure.clone());
+        }
+        cx.emit(PreferenceCenterEvent::LoadFailed(failure));
+        cx.notify();
+    }
+
+    fn choose(&mut self, toggle: Toggle, on: bool, cx: &mut Context<Self>) {
+        let Some(ledger) = self.ledger.clone() else {
+            return;
+        };
+        self.notice = None;
+        ledger.update(cx, |ledger, _| ledger.choose(toggle, on));
+        self.save_choices(ledger, cx);
+        cx.notify();
+    }
+
+    /// Saves batch after batch until nothing is left, also if the view goes away meanwhile.
+    fn save_choices(&self, ledger: Entity<Ledger>, cx: &mut Context<Self>) {
+        let Some(mut edits) = ledger.update(cx, |ledger, _| ledger.begin_save()) else {
+            return;
+        };
+        let services = self.services.clone();
+        cx.spawn(async move |view, cx| {
+            loop {
+                let save = {
+                    let (services, edits) = (services.clone(), edits.clone());
+                    cx.background_spawn(async move { services.save(edits).await })
+                };
+                let event = match save.await {
+                    Ok(()) => {
+                        ledger.update(cx, |ledger, _| ledger.save_succeeded());
+                        PreferenceCenterEvent::Saved(edits)
+                    }
+                    Err(error) => {
+                        let went_back = ledger.update(cx, |ledger, _| ledger.save_failed());
+                        let _ = view.update(cx, |view, cx| view.tell_went_back(&went_back, cx));
+                        PreferenceCenterEvent::SaveFailed { edits, error }
+                    }
+                };
+                let _ = view.update(cx, |_, cx| {
+                    cx.emit(event);
+                    cx.notify();
+                });
+                match ledger.update(cx, |ledger, _| ledger.begin_save()) {
+                    Some(next) => edits = next,
+                    None => break,
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn tell_went_back(&mut self, toggles: &[Toggle], cx: &mut Context<Self>) {
+        let Some(ledger) = self.ledger.as_ref().filter(|_| !toggles.is_empty()) else {
+            return;
+        };
+        let rows = rows(ledger.read(cx).shown());
+        let controls = || rows.iter().flat_map(|row| row.toggles());
+        let names = toggles
+            .iter()
+            .filter_map(|toggle| controls().find(|control| control.toggle == *toggle))
+            .map(|control| control.spoken.clone())
+            .collect();
+        self.notify_user(Notice::SaveFailed(names), cx);
+    }
+
+    fn run_actions(&mut self, key: SharedString, button: &AlertButton, cx: &mut Context<Self>) {
+        if !self.running.insert(key.clone()) {
+            return;
+        }
+        let (services, actions) = (self.services.clone(), button.actions.clone());
+        let run = cx.background_spawn(async move { services.run_actions(actions).await });
+        cx.spawn(async move |view, cx| {
+            let result = run.await;
+            let _ = view.update(cx, |view, cx| {
+                view.running.remove(&key);
+                if let Err(error) = result {
+                    view.notify_user(Notice::ActionFailed, cx);
+                    cx.emit(PreferenceCenterEvent::ActionsFailed(error));
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn notify_user(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        self.notice = Some(notice);
+        // The message takes room from the list, so the focused control may need to move.
+        self.focused = None;
+        cx.notify();
+    }
+
+    fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
+    }
+}
+
+async fn load(
+    services: Arc<dyn PreferenceCenterServices>,
+    id: String,
+) -> Result<Option<PreferenceCenterState>> {
+    let Some(center) = services.center(&id).await? else {
+        return Ok(None);
+    };
+    let mut state = PreferenceCenterState::new(center);
+    let channel_lists = async {
+        match state.uses_channel_lists() {
+            true => services.channel_lists().await,
+            false => Ok(Vec::new()),
+        }
+    };
+    let contact_lists = async {
+        match state.uses_contact_lists() {
+            true => services.contact_lists().await,
+            false => Ok(Default::default()),
+        }
+    };
+    let (channel_lists, contact_lists) = futures::try_join!(channel_lists, contact_lists)?;
+    state.set_channel_lists(channel_lists);
+    state.set_contact_lists(contact_lists);
+    Ok(Some(state))
+}

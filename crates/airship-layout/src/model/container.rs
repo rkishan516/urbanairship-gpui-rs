@@ -1,0 +1,342 @@
+//! Views that arrange or scope other views, and views the host supplies.
+
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use super::graphic::{Background, Override};
+use super::style::{Direction, HorizontalPosition, Margin, Position, Size, VerticalPosition};
+use super::view::View;
+use crate::environment::LengthRange;
+use crate::lossy;
+
+/// Stacks its items on top of each other, back to front.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Container {
+    #[serde(deserialize_with = "lossy::list")]
+    pub items: Vec<ContainerItem>,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub backgrounds: Vec<Background>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ContainerItem {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub position: Position,
+    pub size: Size,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub margin: Margin,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub ignore_safe_area: bool,
+    pub view: Arc<View>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LinearLayout {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub identifier: Option<String>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub direction: Direction,
+    /// Points between two items.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub spacing: f64,
+    /// Read the order from `SceneState::item_order`.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub randomize_children: bool,
+    #[serde(deserialize_with = "lossy::list")]
+    pub items: Vec<LinearItem>,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub backgrounds: Vec<Background>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LinearItem {
+    pub size: Size,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub margin: Margin,
+    /// Placement across the direction of the layout.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub position: Option<Position>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub config: ItemConfig,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub overrides: ItemOverrides,
+    pub view: Arc<View>,
+}
+
+/// Placement of an item in a linear layout or grid.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct ItemConfig {
+    /// Items sort by this, and keep their order when it is equal. Missing
+    /// counts as 0.
+    #[serde(deserialize_with = "lossy::field")]
+    pub order: Option<f64>,
+    /// Grid only.
+    #[serde(deserialize_with = "lossy::field")]
+    pub column_span: Option<u32>,
+    /// Grid only. The first column is 1.
+    #[serde(deserialize_with = "lossy::field")]
+    pub column_start: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct ItemOverrides {
+    #[serde(deserialize_with = "lossy::list")]
+    pub config: Vec<Override<ItemConfig>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Grid {
+    pub identifier: String,
+    pub config: GridConfig,
+    #[serde(deserialize_with = "lossy::list")]
+    pub items: Vec<GridItem>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub header: Option<GridItem>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub footer: Option<GridItem>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub grid_state: GridState,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub randomize_children: bool,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub backgrounds: Vec<Background>,
+    #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
+    pub overrides: GridOverrides,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct GridOverrides {
+    #[serde(deserialize_with = "lossy::list")]
+    pub config: Vec<Override<GridConfig>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GridItem {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub identifier: Option<String>,
+    #[serde(default = "full_width", deserialize_with = "size_or_full_width")]
+    pub size: Size,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub margin: Margin,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub position: Position,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub config: ItemConfig,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub overrides: ItemOverrides,
+    pub view: Arc<View>,
+}
+
+fn full_width() -> Size {
+    Size::FULL_WIDTH
+}
+
+fn size_or_full_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Size, D::Error> {
+    lossy::field::<D, Option<Size>>(d).map(|it| it.unwrap_or(Size::FULL_WIDTH))
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GridConfig {
+    pub columns: GridColumns,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub column_spacing: f64,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub row_spacing: Option<RowSpacing>,
+    /// Placement of a last row that is not full.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub partial_row_position: Option<HorizontalPosition>,
+    /// Placement of the rows when they are shorter than the grid.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub content_position: Option<VerticalPosition>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub cell_aspect_ratio: Option<f64>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub percent_height_basis: PercentHeightBasis,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GridColumns {
+    Fixed {
+        count: u32,
+    },
+    /// As many columns as fit, up to `max`.
+    Fit {
+        #[serde(default)]
+        max: Option<u32>,
+        min_width: ColumnWidth,
+        #[serde(default)]
+        max_width: Option<ColumnWidth>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ColumnWidth {
+    Fixed {
+        size: f64,
+    },
+    /// Multiply by the environment's text scale.
+    TextScaled {
+        size: f64,
+    },
+}
+
+impl ColumnWidth {
+    pub fn points(self, text_scale: f64) -> f64 {
+        match self {
+            Self::Fixed { size } => size,
+            Self::TextScaled { size } => size * text_scale,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RowSpacing {
+    Fixed {
+        space: f64,
+    },
+    /// Fills the height of the grid.
+    Spread {
+        min_space: f64,
+        #[serde(default)]
+        max_space: Option<f64>,
+    },
+}
+
+/// What a percent height of a cell is relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PercentHeightBasis {
+    #[default]
+    Row,
+    TallestRow,
+}
+
+/// Named values chosen by the width of the grid. Predicates read them at
+/// `$grids.current.conditions`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct GridState {
+    #[serde(default, deserialize_with = "lossy::map_of_lists")]
+    pub conditions: IndexMap<String, Vec<GridConditionSelector>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct GridConditionSelector {
+    pub width: Option<LengthRange>,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ScrollLayout {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub direction: Direction,
+    pub view: Arc<View>,
+    #[serde(default, deserialize_with = "lossy::list")]
+    pub backgrounds: Vec<Background>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WebView {
+    pub url: String,
+}
+
+/// A view that the app registers by name.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CustomView {
+    pub name: String,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub properties: Map<String, Value>,
+}
+
+/// Owns the state that predicates below it read.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct StateController {
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub identifier: Option<String>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub initial_state: Map<String, Value>,
+    pub view: Arc<View>,
+}
+
+/// Owns playback and sound for the videos below it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct VideoController {
+    pub identifier: String,
+    /// Identifiers of the videos it controls. Absent means all of them.
+    #[serde(default, deserialize_with = "lossy::optional_list")]
+    pub video_scope: Option<Vec<String>>,
+    /// Controllers with the same group share their play state.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub play_group: Option<VideoGroup>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub mute_group: Option<VideoGroup>,
+    pub view: Arc<View>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VideoGroup {
+    pub identifier: String,
+}
+
+/// Shows a placeholder until its content arrives.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AsyncViewController {
+    pub identifier: String,
+    pub request: AsyncViewRequest,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub retry: RetryPolicy,
+    pub placeholder: Arc<View>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AsyncViewRequest {
+    Content {
+        url: String,
+        #[serde(default)]
+        auth: Option<AsyncViewAuth>,
+    },
+}
+
+/// Which credentials the content request carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AsyncViewAuth {
+    App,
+    Channel,
+    Contact,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct RetryPolicy {
+    pub max_retries: u32,
+    pub initial_backoff_seconds: f64,
+    pub max_backoff_seconds: f64,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_retries: 3,
+            initial_backoff_seconds: 1.0,
+            max_backoff_seconds: 10.0,
+        }
+    }
+}
+
+impl RetryPolicy {
+    /// Seconds to wait before retry number `attempt`, counted from 1.
+    pub fn backoff(&self, attempt: u32) -> f64 {
+        let doublings = i32::try_from(attempt.saturating_sub(1)).unwrap_or(i32::MAX);
+        (self.initial_backoff_seconds * 2_f64.powi(doublings)).min(self.max_backoff_seconds)
+    }
+}

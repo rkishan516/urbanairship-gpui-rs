@@ -1,0 +1,177 @@
+//! A banner comes and goes without taking the window over.
+
+use airship_layout::legacy::DisplayContent;
+use airship_layout::model::AirshipLayout;
+use airship_scene_view::SceneViewEvent;
+use gpui::{TestAppContext, point, px};
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, layout};
+
+fn top(extra: Value) -> AirshipLayout {
+    let mut banner = banner("top", extra, list("vertical", vec![label("Hello")]));
+    banner["presentation"]["default_placement"]["background_color"] = hex("#FFFFFF");
+    layout(&banner)
+}
+
+fn resolution(scene: &mut Scene<'_>) -> Option<Value> {
+    let reports = scene.reports();
+    let found = reports.iter().find(|it| it[0] == "in_app_resolution");
+    found.map(|it| it[1]["resolution"].clone())
+}
+
+#[gpui::test]
+fn a_banner_slides_in_at_its_edge(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, top(json!({})));
+    let window = scene.cx.update(|window, _| window.viewport_size());
+    assert!(scene.at("panel").bottom() <= px(0.), "it starts outside");
+    scene.wait(0.1);
+    let part = scene.at("panel").top();
+    assert!(part > px(-100.) && part < px(10.), "{part:?}");
+    scene.wait(0.4);
+    let panel = scene.at("panel");
+    assert_eq!(panel.top(), px(10.));
+    assert_eq!(panel.size, gpui::size(px(400.), px(100.)));
+    assert_eq!(panel.center().x, window.width / 2.);
+}
+
+#[gpui::test]
+fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
+    scene.wait(2.9);
+    assert_eq!(resolution(&mut scene), None);
+    scene.wait(0.2);
+    let expected = json!({ "type": "timed_out", "display_time": "3.000" });
+    assert_eq!(resolution(&mut scene), Some(expected));
+    assert!(!scene.is_dismissed(), "it slides out first");
+    scene.wait(0.5);
+    assert!(scene.is_dismissed());
+    assert!(!scene.has("panel"));
+}
+
+#[gpui::test]
+fn the_pointer_keeps_a_banner(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
+    scene.wait(1.);
+    let middle = scene.at("panel").center();
+    scene.hover(middle);
+    scene.wait(10.);
+    assert!(scene.has("panel"));
+    scene.hover(point(px(5.), px(500.)));
+    scene.wait(1.5);
+    assert!(scene.has("panel"), "it counts on from where it stopped");
+    scene.wait(1.5);
+    assert!(scene.is_dismissed());
+}
+
+#[gpui::test]
+fn a_banner_is_dragged_out(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, top(json!({})));
+    scene.wait(0.5);
+    let middle = scene.at("panel").center();
+
+    scene.start_drag(middle, point(px(0.), px(-20.)));
+    assert_eq!(scene.at("panel").top(), px(-10.), "it follows the pointer");
+    scene.release(middle - point(px(0.), px(20.)));
+    scene.wait(0.4);
+    assert_eq!(scene.at("panel").top(), px(10.), "it springs back");
+
+    scene.drag(middle, point(px(0.), px(70.)));
+    scene.wait(0.4);
+    assert_eq!(
+        scene.at("panel").top(),
+        px(10.),
+        "only its own edge lets it out"
+    );
+
+    scene.drag(middle, point(px(0.), px(-60.)));
+    let resolution = resolution(&mut scene).unwrap();
+    assert_eq!(resolution["type"], "user_dismissed");
+    scene.wait(0.5);
+    assert!(scene.is_dismissed());
+}
+
+#[gpui::test]
+fn a_banner_can_refuse_to_be_dragged(cx: &mut TestAppContext) {
+    let mut banner = banner("bottom", json!({}), column(vec![label("Hello")]));
+    banner["presentation"]["default_placement"]["swipe_to_dismiss"] = json!(false);
+    let mut scene = Scene::open(cx, layout(&banner));
+    scene.wait(0.5);
+    let panel = scene.at("panel");
+    let window = scene.cx.update(|window, _| window.viewport_size());
+    assert_eq!(panel.bottom(), window.height - px(10.));
+    scene.drag(panel.center(), point(px(0.), px(80.)));
+    scene.wait(1.);
+    assert_eq!(scene.at("panel"), panel);
+}
+
+#[gpui::test]
+fn the_app_stays_usable_beside_a_banner(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, top(json!({})));
+    scene.wait(0.5);
+    scene.click("host");
+    assert_eq!(scene.page.read_with(scene.cx, |page, _| page.clicks), 1);
+    scene.press("escape");
+    assert!(!scene.is_dismissed(), "the key was for the app");
+}
+
+fn message(extra: Value) -> AirshipLayout {
+    let display = json!({
+        "heading": { "text": "Sale" }, "body": { "text": "Today only" }, "placement": "top",
+        "buttons": [{
+            "id": "later", "label": { "text": "Later" }, "behavior": "cancel",
+        }],
+    });
+    let content = DisplayContent::parse("banner", merged(display, extra)).unwrap();
+    content.into_layout().unwrap()
+}
+
+#[gpui::test]
+fn a_click_on_a_message_with_actions_runs_them(cx: &mut TestAppContext) {
+    let actions = json!({ "open_url": "https://example.com" });
+    let mut scene = Scene::open(cx, message(json!({ "actions": actions })));
+    scene.wait(0.5);
+    scene.take_events();
+    scene.click("Sale");
+    scene.wait(0.5);
+    let events = scene.take_events();
+    let ran = events
+        .iter()
+        .any(|it| matches!(it, SceneViewEvent::RunActions { .. }));
+    assert!(ran, "{events:?}");
+    assert!(matches!(
+        events.last(),
+        Some(SceneViewEvent::Dismissed { cancel: false })
+    ));
+}
+
+#[gpui::test]
+fn a_drag_on_a_message_is_no_click(cx: &mut TestAppContext) {
+    let actions = json!({ "open_url": "https://example.com" });
+    let mut scene = Scene::open(cx, message(json!({ "actions": actions })));
+    scene.wait(0.5);
+    scene.take_events();
+    let at = scene.at("Sale").center();
+    scene.drag(at, point(px(30.), px(0.)));
+    scene.click("Later");
+    scene.wait(0.5);
+    let events = scene.take_events();
+    let ran = events
+        .iter()
+        .any(|it| matches!(it, SceneViewEvent::RunActions { .. }));
+    assert!(!ran, "{events:?}");
+    assert!(matches!(
+        events.last(),
+        Some(SceneViewEvent::Dismissed { cancel: true })
+    ));
+}
+
+#[gpui::test]
+fn a_message_leaves_after_fifteen_seconds(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, message(json!({})));
+    scene.wait(14.5);
+    assert!(scene.has("Today only"));
+    scene.wait(1.);
+    assert!(scene.is_dismissed());
+}

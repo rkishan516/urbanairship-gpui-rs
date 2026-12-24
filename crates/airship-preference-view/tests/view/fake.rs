@@ -1,0 +1,151 @@
+//! Stands in for Airship: it answers from memory, fails on request, and can keep a call waiting.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use airship_core::{Error, Result};
+use airship_preference_view::{
+    ContactLists, PreferenceCenter, PreferenceCenterServices, SubscriptionEdit,
+};
+use async_trait::async_trait;
+use futures::channel::oneshot;
+use serde_json::{Map, Value};
+
+#[derive(Default)]
+pub struct Server {
+    pub center: Option<PreferenceCenter>,
+    pub channel_lists: Vec<String>,
+    pub contact_lists: ContactLists,
+    pub offline: bool,
+    pub icons_offline: bool,
+    /// Every batch that arrived, in order, whether or not it succeeded.
+    pub saves: Vec<Vec<SubscriptionEdit>>,
+    pub saving_now: usize,
+    pub actions: Vec<Map<String, Value>>,
+    hold: bool,
+    waiting: Vec<oneshot::Sender<()>>,
+}
+
+#[derive(Clone, Default)]
+pub struct Fake(Arc<Mutex<Server>>);
+
+pub fn down() -> Error {
+    Error::Network("offline".into())
+}
+
+impl Fake {
+    pub fn new(center: Value) -> Self {
+        let fake = Self::default();
+        fake.define(center);
+        fake
+    }
+
+    pub fn server(&self) -> MutexGuard<'_, Server> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn define(&self, center: Value) {
+        self.server().center = Some(serde_json::from_value(center).unwrap());
+    }
+
+    /// Keeps every call from now on waiting until [`answer`](Self::answer).
+    pub fn hold(&self) {
+        self.server().hold = true;
+    }
+
+    /// Lets the calls that wait now go on. Later ones wait again.
+    pub fn answer(&self) {
+        for waiting in std::mem::take(&mut self.server().waiting) {
+            let _ = waiting.send(());
+        }
+    }
+
+    /// Lets everything through from now on.
+    pub fn flow(&self) {
+        self.server().hold = false;
+        self.answer();
+    }
+
+    async fn arrive(&self) -> Result<()> {
+        let waiting = {
+            let mut server = self.server();
+            server.hold.then(|| {
+                let (sender, receiver) = oneshot::channel();
+                server.waiting.push(sender);
+                receiver
+            })
+        };
+        if let Some(waiting) = waiting {
+            let _ = waiting.await;
+        }
+        match self.server().offline {
+            true => Err(down()),
+            false => Ok(()),
+        }
+    }
+}
+
+#[async_trait]
+impl PreferenceCenterServices for Fake {
+    async fn center(&self, id: &str) -> Result<Option<PreferenceCenter>> {
+        let center = self
+            .server()
+            .center
+            .clone()
+            .filter(|center| center.id == id);
+        self.arrive().await?;
+        Ok(center)
+    }
+
+    async fn channel_lists(&self) -> Result<Vec<String>> {
+        let lists = self.server().channel_lists.clone();
+        self.arrive().await?;
+        Ok(lists)
+    }
+
+    async fn contact_lists(&self) -> Result<ContactLists> {
+        let lists = self.server().contact_lists.clone();
+        self.arrive().await?;
+        Ok(lists)
+    }
+
+    async fn save(&self, edits: Vec<SubscriptionEdit>) -> Result<()> {
+        {
+            let mut server = self.server();
+            assert_eq!(server.saving_now, 0, "two saves at the same time");
+            server.saving_now += 1;
+            server.saves.push(edits.clone());
+        }
+        let result = self.arrive().await;
+        let mut server = self.server();
+        server.saving_now -= 1;
+        result?;
+        for edit in edits {
+            match edit {
+                SubscriptionEdit::Channel { list_id, subscribe } => {
+                    server.channel_lists.retain(|list| *list != list_id);
+                    if subscribe {
+                        server.channel_lists.push(list_id);
+                    }
+                }
+                SubscriptionEdit::Contact {
+                    list_id,
+                    scopes,
+                    subscribe,
+                } => {
+                    let subscribed = server.contact_lists.entry(list_id).or_default();
+                    if subscribe {
+                        subscribed.extend(scopes);
+                    } else {
+                        subscribed.retain(|scope| !scopes.contains(scope));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_actions(&self, actions: Map<String, Value>) -> Result<()> {
+        self.server().actions.push(actions);
+        self.arrive().await
+    }
+}

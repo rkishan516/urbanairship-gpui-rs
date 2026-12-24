@@ -1,0 +1,61 @@
+//! Drives every widget the way a person would, in GPUI's headless test windows.
+
+mod accessibility;
+mod controls;
+mod modal;
+mod remote_image;
+mod rich_text;
+mod select;
+mod text_input;
+mod toast;
+
+use gpui::{AnyElement, Context, IntoElement, Render, TestAppContext, VisualTestContext, Window};
+
+type Draw<T> = fn(&mut T, &mut Window, &mut Context<Stage<T>>) -> AnyElement;
+
+/// A window root that draws one test's elements over that test's state.
+pub struct Stage<T: 'static> {
+    pub state: T,
+    draw: Draw<T>,
+}
+
+impl<T> Render for Stage<T> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        (self.draw)(&mut self.state, window, cx)
+    }
+}
+
+pub fn stage<T: 'static>(
+    cx: &mut TestAppContext,
+    state: impl FnOnce(&mut Window, &mut Context<Stage<T>>) -> T,
+    draw: Draw<T>,
+) -> (gpui::Entity<Stage<T>>, &mut VisualTestContext) {
+    cx.update(airship_ui::init);
+    cx.add_window_view(|window, cx| {
+        // GPUI reports focus changes only in the active window.
+        window.activate_window();
+        Stage {
+            state: state(window, cx),
+            draw,
+        }
+    })
+}
+
+/// Clicks the middle of the element with this debug selector.
+pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not on screen"));
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+}
+
+/// Presses and releases keys. `simulate_keystrokes` only presses them, but a
+/// focused control reacts when enter or space comes up.
+pub fn press(cx: &mut VisualTestContext, keys: &'static str) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).expect("a valid key"),
+        });
+    }
+}

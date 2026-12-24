@@ -1,0 +1,89 @@
+use std::fmt;
+
+use airship_layout::model::{AirshipLayout, View, ViewKind};
+
+use crate::services::{HostNeed, SceneServices};
+
+/// Something in a layout that would leave a hole in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Obstacle {
+    /// A view type of a newer or other platform.
+    Unsupported { view_type: String, reason: String },
+    /// A custom view that the host does not provide.
+    CustomView { name: String },
+    /// An HTML message, and the host has no web view.
+    WebPage { url: String },
+}
+
+impl fmt::Display for Obstacle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsupported { view_type, reason } => {
+                write!(f, "the view type {view_type} is not supported ({reason})")
+            }
+            Self::CustomView { name } => write!(f, "the custom view {name} is not provided"),
+            Self::WebPage { url } => write!(f, "there is no web view to show {url}"),
+        }
+    }
+}
+
+/// Why a layout cannot be shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotDisplayable {
+    pub obstacles: Vec<Obstacle>,
+}
+
+impl fmt::Display for NotDisplayable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, obstacle) in self.obstacles.iter().enumerate() {
+            if index > 0 {
+                f.write_str(", ")?;
+            }
+            obstacle.fmt(f)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for NotDisplayable {}
+
+/// Whether every part of `layout` can be drawn with `services`.
+///
+/// A web page inside a scene and a video are no obstacle, because the user can
+/// open them outside. An HTML in-app message is one: it is nothing but the page,
+/// and the page closes it through a bridge that only a web view can offer.
+pub fn can_display(
+    layout: &AirshipLayout,
+    services: &dyn SceneServices,
+) -> Result<(), NotDisplayable> {
+    let mut obstacles = Vec::new();
+    layout.view.walk(&mut |view: &View| {
+        let obstacle = match &view.kind {
+            ViewKind::Unsupported(it) => Obstacle::Unsupported {
+                view_type: it.view_type.clone(),
+                reason: it.reason.clone(),
+            },
+            ViewKind::CustomView(it) if !services.provides(HostNeed::CustomView(&it.name)) => {
+                Obstacle::CustomView {
+                    name: it.name.clone(),
+                }
+            }
+            ViewKind::WebView(it)
+                if layout.legacy.is_some() && !services.provides(HostNeed::WebView) =>
+            {
+                Obstacle::WebPage {
+                    url: it.url.clone(),
+                }
+            }
+            _ => return,
+        };
+        if !obstacles.contains(&obstacle) {
+            obstacles.push(obstacle);
+        }
+    });
+    if obstacles.is_empty() {
+        Ok(())
+    } else {
+        Err(NotDisplayable { obstacles })
+    }
+}

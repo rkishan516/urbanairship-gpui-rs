@@ -1,0 +1,356 @@
+{
+  "preference_forms": [
+    {
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "form_id": "6dbef649-9f4b-566a-bee7-fa6fa27a609c",
+      "form": {
+        "id": "tidewater_preferences",
+        "display": {
+          "name": "Tidewater notifications",
+          "description": "Choose what we tell you about, and where."
+        },
+        "options": {
+          "merge_channel_data_to_contact": true
+        },
+        "sections": [
+          {
+            "id": "0f01bdf6-bc89-5f17-bac8-bc299b1b13c4",
+            "type": "section",
+            "display": {},
+            "conditions": [
+              {
+                "type": "notification_opt_in",
+                "when_status": "opt_out"
+              }
+            ],
+            "items": [
+              {
+                "id": "d7328bb9-9e03-5663-9a92-715a46c0ba68",
+                "type": "alert",
+                "display": {
+                  "name": "Notifications are off",
+                  "description": "Turn them on to hear about delays before you leave home.",
+                  "icon": "{{base_url}}/images/icon.png"
+                },
+                "button": {
+                  "text": "Turn on",
+                  "content_description": "Turn on notifications",
+                  "actions": {
+                    "enable_feature": "user_notifications"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "id": "bfa3caa1-9b6c-551f-b603-2d8d3066f39f",
+            "type": "section",
+            "display": {
+              "name": "This device",
+              "description": "These settings stay on this computer."
+            },
+            "items": [
+              {
+                "id": "2d78ca53-94cb-5b57-be6b-54f4ac25360f",
+                "type": "channel_subscription",
+                "subscription_id": "sailing_delays",
+                "display": {
+                  "name": "Delays and cancellations",
+                  "description": "For routes you have booked."
+                }
+              },
+              {
+                "id": "f480f2d9-00bd-5de4-991f-e36b96e607a5",
+                "type": "channel_subscription",
+                "subscription_id": "boarding_calls",
+                "display": {
+                  "name": "Boarding calls",
+                  "description": "Twenty minutes before departure."
+                },
+                "conditions": [
+                  {
+                    "type": "notification_opt_in",
+                    "when_status": "opt_in"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "1029a592-9bdb-515b-b0dc-70ffe1d12238",
+            "type": "labeled_section_break",
+            "display": {
+              "name": "Everywhere you sign in"
+            }
+          },
+          {
+            "id": "a121cda3-f9dd-555e-8d6f-666747893f7c",
+            "type": "section",
+            "display": {
+              "name": "Your account",
+              "description": "These follow you to every device."
+            },
+            "items": [
+              {
+                "id": "77a549d3-4156-5302-bbf3-af34744fbaa1",
+                "type": "contact_subscription",
+                "subscription_id": "fare_deals",
+                "scopes": [
+                  "web",
+                  "app"
+                ],
+                "display": {
+                  "name": "Fare deals",
+                  "description": "At most one a week, on web and in the app."
+                }
+              },
+              {
+                "id": "85d25cb8-edac-5943-95e8-ad4708bce73f",
+                "type": "contact_subscription_group",
+                "subscription_id": "island_news",
+                "display": {
+                  "name": "Island news",
+                  "description": "Festivals, markets and new routes."
+                },
+                "components": [
+                  {
+                    "scopes": [
+                      "web"
+                    ],
+                    "display": {
+                      "name": "Web"
+                    }
+                  },
+                  {
+                    "scopes": [
+                      "email"
+                    ],
+                    "display": {
+                      "name": "Email"
+                    }
+                  },
+                  {
+                    "scopes": [
+                      "app",
+                      "sms"
+                    ],
+                    "display": {
+                      "name": "App and SMS"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "62ae36a6-af75-5e04-a335-603c76beb187",
+            "type": "section",
+            "display": {
+              "name": "Contact details"
+            },
+            "items": [
+              {
+                "id": "bb3d4fb4-aff4-552a-868e-f4cfda068dde",
+                "type": "contact_management",
+                "platform": "email",
+                "display": {
+                  "name": "Email addresses",
+                  "description": "Where tickets and receipts go."
+                },
+                "empty_message": "No email address yet",
+                "registration_options": {
+                  "address_label": "Email address",
+                  "resend": {
+                    "interval": 15,
+                    "message": "Waiting for confirmation",
+                    "button": {
+                      "text": "Send again",
+                      "content_description": "Send the confirmation again"
+                    },
+                    "on_success": {
+                      "name": "Sent again",
+                      "description": "Look for a new message in your inbox.",
+                      "button": {
+                        "text": "Done"
+                      }
+                    }
+                  },
+                  "error_messages": {
+                    "invalid": "That does not look like an email address.",
+                    "default": "Something went wrong. Try again in a minute."
+                  }
+                },
+                "add": {
+                  "button": {
+                    "text": "Add email",
+                    "content_description": "Add an email address"
+                  },
+                  "view": {
+                    "type": "prompt",
+                    "display": {
+                      "title": "Add an email address",
+                      "description": "We send one message to confirm it is yours.",
+                      "footer": "By continuing you accept our [terms](https://example.com/terms)."
+                    },
+                    "submit_button": {
+                      "text": "Send"
+                    },
+                    "cancel_button": {
+                      "text": "Cancel"
+                    },
+                    "close_button": {
+                      "content_description": "Close"
+                    },
+                    "on_submit": {
+                      "name": "Check your inbox",
+                      "description": "Follow the link to finish.",
+                      "button": {
+                        "text": "Done"
+                      }
+                    }
+                  }
+                },
+                "remove": {
+                  "button": {
+                    "content_description": "Remove this email address"
+                  },
+                  "view": {
+                    "type": "prompt",
+                    "display": {
+                      "title": "Remove this address?",
+                      "description": "Tickets will no longer be sent to it."
+                    },
+                    "submit_button": {
+                      "text": "Remove"
+                    },
+                    "cancel_button": {
+                      "text": "Cancel"
+                    },
+                    "close_button": {
+                      "content_description": "Close"
+                    },
+                    "on_submit": {
+                      "name": "Removed",
+                      "description": "We will not write to it again.",
+                      "button": {
+                        "text": "Done"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "2f7214e5-1978-529e-ae82-cefdfaec828c",
+                "type": "contact_management",
+                "platform": "sms",
+                "display": {
+                  "name": "Phone numbers",
+                  "description": "For messages on the day of travel."
+                },
+                "empty_message": "No phone number yet",
+                "registration_options": {
+                  "country_label": "Country",
+                  "msisdn_label": "Phone number",
+                  "senders": [
+                    {
+                      "country_code": "US",
+                      "country_calling_code": "+1",
+                      "display_name": "United States",
+                      "placeholder_text": "555 010 0199",
+                      "sender_id": "28855"
+                    },
+                    {
+                      "country_code": "GB",
+                      "country_calling_code": "+44",
+                      "display_name": "United Kingdom",
+                      "placeholder_text": "7700 900123",
+                      "sender_id": "TIDEWATER"
+                    }
+                  ],
+                  "resend": {
+                    "interval": 15,
+                    "message": "Waiting for confirmation",
+                    "button": {
+                      "text": "Send again",
+                      "content_description": "Send the confirmation again"
+                    },
+                    "on_success": {
+                      "name": "Sent again",
+                      "description": "Look for a new text message.",
+                      "button": {
+                        "text": "Done"
+                      }
+                    }
+                  },
+                  "error_messages": {
+                    "invalid": "That does not look like a phone number.",
+                    "default": "Something went wrong. Try again in a minute."
+                  }
+                },
+                "add": {
+                  "button": {
+                    "text": "Add phone",
+                    "content_description": "Add a phone number"
+                  },
+                  "view": {
+                    "type": "prompt",
+                    "display": {
+                      "title": "Add a phone number",
+                      "description": "We send one text to confirm it is yours.",
+                      "footer": "Message rates may apply."
+                    },
+                    "submit_button": {
+                      "text": "Send"
+                    },
+                    "cancel_button": {
+                      "text": "Cancel"
+                    },
+                    "close_button": {
+                      "content_description": "Close"
+                    },
+                    "on_submit": {
+                      "name": "Check your phone",
+                      "description": "Reply YES to finish.",
+                      "button": {
+                        "text": "Done"
+                      }
+                    }
+                  }
+                },
+                "remove": {
+                  "button": {
+                    "content_description": "Remove this phone number"
+                  },
+                  "view": {
+                    "type": "prompt",
+                    "display": {
+                      "title": "Remove this number?",
+                      "description": "You will not get texts on the day of travel."
+                    },
+                    "submit_button": {
+                      "text": "Remove"
+                    },
+                    "cancel_button": {
+                      "text": "Cancel"
+                    },
+                    "close_button": {
+                      "content_description": "Close"
+                    },
+                    "on_submit": {
+                      "name": "Removed",
+                      "description": "We will not text it again.",
+                      "button": {
+                        "text": "Done"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

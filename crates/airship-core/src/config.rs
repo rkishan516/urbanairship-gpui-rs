@@ -1,0 +1,177 @@
+use std::{fmt, path::PathBuf, time::Duration};
+
+use url::Url;
+
+use crate::{
+    error::{Error, Result},
+    privacy::{Feature, FeatureSet},
+};
+
+/// The Airship data center that hosts the project.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Site {
+    #[default]
+    Us,
+    Eu,
+    /// Any other host, such as a mock server.
+    Custom(Url),
+}
+
+impl Site {
+    pub fn api_url(&self) -> Url {
+        match self {
+            Self::Us => parse_static("https://aswpapius.com"),
+            Self::Eu => parse_static("https://aswpapieu.com"),
+            Self::Custom(url) => url.clone(),
+        }
+    }
+
+    /// Whether `url` is a host that may receive the app credential.
+    pub fn trusts(&self, url: &Url) -> bool {
+        self.api_url().origin() == url.origin()
+    }
+}
+
+fn parse_static(url: &'static str) -> Url {
+    Url::parse(url).expect("static URL is valid")
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Credential {
+    Token(String),
+    Secret(String),
+}
+
+impl fmt::Debug for Credential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Token(_) => "Token(..)",
+            Self::Secret(_) => "Secret(..)",
+        })
+    }
+}
+
+/// Applied to pushes that leave the field out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotificationDefaults {
+    pub title: Option<String>,
+    pub icon: Option<String>,
+    pub action_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub app_key: String,
+    pub credential: Credential,
+    pub site: Site,
+    pub vapid_public_key: Option<String>,
+    /// Matched against version audiences.
+    pub app_version: String,
+    /// Directory for SDK state. `None` keeps state in memory only.
+    pub storage_dir: Option<PathBuf>,
+    pub notification_defaults: NotificationDefaults,
+    /// When true nothing is collected until `set_data_collection_enabled(true)`.
+    pub data_collection_opt_in: bool,
+    /// Features that are on before the user changes anything.
+    pub enabled_features: FeatureSet,
+    pub in_app_automation_enabled: bool,
+    pub start_in_paused_state: bool,
+    pub display_interval: Duration,
+    pub channel_registration_interval: Duration,
+    pub named_user_ttl: Duration,
+    pub subscription_list_ttl: Duration,
+    pub subscription_list_stale_ttl: Duration,
+    pub remote_data_refresh_interval: Duration,
+    pub deferred_timeout: Duration,
+    pub audience_check_ttl: Duration,
+    pub feature_flag_deferred_ttl: Duration,
+    pub request_timeout: Duration,
+}
+
+impl Config {
+    pub fn builder(app_key: impl Into<String>, credential: Credential) -> ConfigBuilder {
+        ConfigBuilder {
+            config: Config {
+                app_key: app_key.into(),
+                credential,
+                site: Site::Us,
+                vapid_public_key: None,
+                app_version: "0.0.0".to_owned(),
+                storage_dir: None,
+                notification_defaults: NotificationDefaults::default(),
+                data_collection_opt_in: false,
+                enabled_features: Feature::ALL.into_iter().collect(),
+                in_app_automation_enabled: true,
+                start_in_paused_state: false,
+                display_interval: Duration::ZERO,
+                channel_registration_interval: Duration::from_secs(24 * 60 * 60),
+                named_user_ttl: Duration::from_secs(30 * 24 * 60 * 60),
+                subscription_list_ttl: Duration::from_secs(5 * 60),
+                subscription_list_stale_ttl: Duration::from_secs(30),
+                remote_data_refresh_interval: Duration::from_secs(5 * 60),
+                deferred_timeout: Duration::from_secs(61),
+                audience_check_ttl: Duration::from_secs(10 * 60),
+                feature_flag_deferred_ttl: Duration::from_secs(10 * 60),
+                request_timeout: Duration::from_secs(60),
+            },
+        }
+    }
+}
+
+macro_rules! setters {
+    ($($(#[$doc:meta])* $name:ident: $ty:ty),* $(,)?) => {
+        $($(#[$doc])* pub fn $name(mut self, value: $ty) -> Self {
+            self.config.$name = value;
+            self
+        })*
+    };
+}
+
+#[derive(Debug, Clone)]
+pub struct ConfigBuilder {
+    config: Config,
+}
+
+impl ConfigBuilder {
+    setters! {
+        site: Site,
+        notification_defaults: NotificationDefaults,
+        data_collection_opt_in: bool,
+        enabled_features: FeatureSet,
+        in_app_automation_enabled: bool,
+        start_in_paused_state: bool,
+        display_interval: Duration,
+        channel_registration_interval: Duration,
+        named_user_ttl: Duration,
+        subscription_list_ttl: Duration,
+        remote_data_refresh_interval: Duration,
+        request_timeout: Duration,
+    }
+
+    pub fn vapid_public_key(mut self, key: impl Into<String>) -> Self {
+        self.config.vapid_public_key = Some(key.into());
+        self
+    }
+
+    pub fn app_version(mut self, version: impl Into<String>) -> Self {
+        self.config.app_version = version.into();
+        self
+    }
+
+    pub fn storage_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.config.storage_dir = Some(dir.into());
+        self
+    }
+
+    pub fn build(self) -> Result<Config> {
+        let config = self.config;
+        if config.app_key.trim().is_empty() {
+            return Err(Error::InvalidConfiguration("app key is empty".into()));
+        }
+        let (Credential::Token(credential) | Credential::Secret(credential)) = &config.credential;
+        if credential.trim().is_empty() {
+            return Err(Error::InvalidConfiguration("credential is empty".into()));
+        }
+        Ok(config)
+    }
+}

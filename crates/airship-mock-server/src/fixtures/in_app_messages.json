@@ -1,0 +1,2983 @@
+{
+  "frequency_constraints": [
+    {
+      "id": "2e262fc9-15b2-5662-a2f8-7943f8df0149",
+      "range": 1,
+      "period": "days",
+      "boundary": 2
+    }
+  ],
+  "in_app_messages": [
+    {
+      "id": "b460e1e0-e5ee-5c61-a166-8a954ecc83bd",
+      "type": "in_app_message",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 0,
+      "priority": 0,
+      "triggers": [
+        {
+          "id": "f163c6a7-9033-5112-aec7-5305af7376ad",
+          "type": "custom_event_count",
+          "goal": 1,
+          "predicate": {
+            "and": [
+              {
+                "key": "event_name",
+                "value": {
+                  "equals": "trip_completed"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "0c06580a-625a-53df-b9c8-97eee491728d",
+          "type": "screen",
+          "goal": 1,
+          "predicate": {
+            "value": {
+              "equals": "survey"
+            }
+          }
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "trip survey"
+      },
+      "reporting_context": {
+        "content_types": [
+          "scene"
+        ]
+      },
+      "message_type": "transactional",
+      "message": {
+        "name": "Trip survey",
+        "display_type": "layout",
+        "display": {
+          "layout": {
+            "version": 1,
+            "presentation": {
+              "type": "modal",
+              "dismiss_on_touch_outside": true,
+              "default_placement": {
+                "size": {
+                  "width": "90%",
+                  "height": "85%",
+                  "max_width": 520,
+                  "max_height": 680
+                },
+                "position": {
+                  "horizontal": "center",
+                  "vertical": "center"
+                },
+                "shade_color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#000000",
+                    "alpha": 0.5
+                  }
+                },
+                "border": {
+                  "radius": 16
+                },
+                "background_color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#F4EFE6",
+                    "alpha": 1
+                  }
+                }
+              }
+            },
+            "view": {
+              "type": "form_controller",
+              "identifier": "trip_survey",
+              "response_type": "user_feedback",
+              "submit": "submit_event",
+              "view": {
+                "type": "pager_controller",
+                "identifier": "trip_survey_pages",
+                "view": {
+                  "type": "container",
+                  "items": [
+                    {
+                      "position": {
+                        "horizontal": "center",
+                        "vertical": "center"
+                      },
+                      "size": {
+                        "width": "100%",
+                        "height": "100%"
+                      },
+                      "view": {
+                        "type": "pager",
+                        "disable_swipe": false,
+                        "items": [
+                          {
+                            "identifier": "welcome",
+                            "type": "pager_item",
+                            "view": {
+                              "type": "scroll_layout",
+                              "direction": "vertical",
+                              "view": {
+                                "type": "linear_layout",
+                                "direction": "vertical",
+                                "items": [
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": 220
+                                    },
+                                    "view": {
+                                      "type": "media",
+                                      "media_type": "image",
+                                      "media_fit": "center_crop",
+                                      "url": "{{base_url}}/images/harbor.png",
+                                      "content_description": "A ferry leaving the harbor"
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "label",
+                                      "text": "Welcome ashore",
+                                      "text_appearance": {
+                                        "font_size": 26,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [
+                                          "bold"
+                                        ],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 24,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "label",
+                                      "text": "Two short questions about your crossing. It takes less than a minute.",
+                                      "text_appearance": {
+                                        "font_size": 15,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 8,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": 48
+                                    },
+                                    "view": {
+                                      "type": "label_button",
+                                      "identifier": "start",
+                                      "reporting_metadata": {
+                                        "button": "start"
+                                      },
+                                      "button_click": [
+                                        "pager_next"
+                                      ],
+                                      "background_color": {
+                                        "default": {
+                                          "type": "hex",
+                                          "hex": "#E4572E",
+                                          "alpha": 1
+                                        }
+                                      },
+                                      "border": {
+                                        "radius": 8,
+                                        "stroke_width": 0
+                                      },
+                                      "label": {
+                                        "type": "label",
+                                        "text": "Start",
+                                        "text_appearance": {
+                                          "font_size": 16,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "center",
+                                          "styles": [
+                                            "bold"
+                                          ],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 24,
+                                      "bottom": 48,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "identifier": "crossing",
+                            "type": "pager_item",
+                            "view": {
+                              "type": "scroll_layout",
+                              "direction": "vertical",
+                              "view": {
+                                "type": "linear_layout",
+                                "direction": "vertical",
+                                "items": [
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "label",
+                                      "text": "How was the crossing?",
+                                      "text_appearance": {
+                                        "font_size": 22,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [
+                                          "bold"
+                                        ],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 32,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": 56
+                                    },
+                                    "view": {
+                                      "type": "score",
+                                      "identifier": "crossing_score",
+                                      "required": true,
+                                      "content_description": "1 to 5",
+                                      "style": {
+                                        "type": "number_range",
+                                        "start": 1,
+                                        "end": 5,
+                                        "spacing": 4,
+                                        "bindings": {
+                                          "selected": {
+                                            "shapes": [
+                                              {
+                                                "type": "rectangle",
+                                                "aspect_ratio": 1,
+                                                "scale": 1,
+                                                "color": {
+                                                  "default": {
+                                                    "type": "hex",
+                                                    "hex": "#1F7A8C",
+                                                    "alpha": 1
+                                                  }
+                                                },
+                                                "border": {
+                                                  "radius": 6,
+                                                  "stroke_width": 1,
+                                                  "stroke_color": {
+                                                    "default": {
+                                                      "type": "hex",
+                                                      "hex": "#1F7A8C",
+                                                      "alpha": 1
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ],
+                                            "text_appearance": {
+                                              "font_size": 14,
+                                              "color": {
+                                                "default": {
+                                                  "type": "hex",
+                                                  "hex": "#FFFFFF",
+                                                  "alpha": 1
+                                                }
+                                              },
+                                              "alignment": "center",
+                                              "styles": [
+                                                "bold"
+                                              ],
+                                              "font_families": [
+                                                "sans-serif"
+                                              ]
+                                            }
+                                          },
+                                          "unselected": {
+                                            "shapes": [
+                                              {
+                                                "type": "rectangle",
+                                                "aspect_ratio": 1,
+                                                "scale": 1,
+                                                "color": {
+                                                  "default": {
+                                                    "type": "hex",
+                                                    "hex": "#FFFFFF",
+                                                    "alpha": 1
+                                                  }
+                                                },
+                                                "border": {
+                                                  "radius": 6,
+                                                  "stroke_width": 1,
+                                                  "stroke_color": {
+                                                    "default": {
+                                                      "type": "hex",
+                                                      "hex": "#1F7A8C",
+                                                      "alpha": 1
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ],
+                                            "text_appearance": {
+                                              "font_size": 14,
+                                              "color": {
+                                                "default": {
+                                                  "type": "hex",
+                                                  "hex": "#12344D",
+                                                  "alpha": 1
+                                                }
+                                              },
+                                              "alignment": "center",
+                                              "styles": [
+                                                "bold"
+                                              ],
+                                              "font_families": [
+                                                "sans-serif"
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 12,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "label",
+                                      "text": "Why did you travel?",
+                                      "text_appearance": {
+                                        "font_size": 17,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [
+                                          "bold"
+                                        ],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 24,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "radio_input_controller",
+                                      "identifier": "reason",
+                                      "required": true,
+                                      "attribute_name": {
+                                        "contact": "travel_reason"
+                                      },
+                                      "view": {
+                                        "type": "linear_layout",
+                                        "direction": "vertical",
+                                        "items": [
+                                          {
+                                            "size": {
+                                              "width": "100%",
+                                              "height": "auto"
+                                            },
+                                            "view": {
+                                              "type": "linear_layout",
+                                              "direction": "horizontal",
+                                              "items": [
+                                                {
+                                                  "size": {
+                                                    "width": 32,
+                                                    "height": 32
+                                                  },
+                                                  "view": {
+                                                    "type": "radio_input",
+                                                    "reporting_value": "leisure",
+                                                    "attribute_value": "leisure",
+                                                    "style": {
+                                                      "type": "checkbox",
+                                                      "bindings": {
+                                                        "selected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "ellipse",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#1F7A8C",
+                                                                  "alpha": 1
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        },
+                                                        "unselected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "ellipse",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#FFFFFF",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 0,
+                                                                "stroke_width": 2,
+                                                                "stroke_color": {
+                                                                  "default": {
+                                                                    "type": "hex",
+                                                                    "hex": "#6B7A86",
+                                                                    "alpha": 1
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    },
+                                                    "content_description": "Holiday or day trip"
+                                                  }
+                                                },
+                                                {
+                                                  "size": {
+                                                    "width": "100%",
+                                                    "height": "auto"
+                                                  },
+                                                  "view": {
+                                                    "type": "label",
+                                                    "text": "Holiday or day trip",
+                                                    "text_appearance": {
+                                                      "font_size": 15,
+                                                      "color": {
+                                                        "default": {
+                                                          "type": "hex",
+                                                          "hex": "#12344D",
+                                                          "alpha": 1
+                                                        }
+                                                      },
+                                                      "alignment": "start",
+                                                      "styles": [],
+                                                      "font_families": [
+                                                        "sans-serif"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "margin": {
+                                                    "start": 8,
+                                                    "top": 6
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            "margin": {
+                                              "top": 4
+                                            }
+                                          },
+                                          {
+                                            "size": {
+                                              "width": "100%",
+                                              "height": "auto"
+                                            },
+                                            "view": {
+                                              "type": "linear_layout",
+                                              "direction": "horizontal",
+                                              "items": [
+                                                {
+                                                  "size": {
+                                                    "width": 32,
+                                                    "height": 32
+                                                  },
+                                                  "view": {
+                                                    "type": "radio_input",
+                                                    "reporting_value": "work",
+                                                    "attribute_value": "work",
+                                                    "style": {
+                                                      "type": "checkbox",
+                                                      "bindings": {
+                                                        "selected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "ellipse",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#1F7A8C",
+                                                                  "alpha": 1
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        },
+                                                        "unselected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "ellipse",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#FFFFFF",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 0,
+                                                                "stroke_width": 2,
+                                                                "stroke_color": {
+                                                                  "default": {
+                                                                    "type": "hex",
+                                                                    "hex": "#6B7A86",
+                                                                    "alpha": 1
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    },
+                                                    "content_description": "Work"
+                                                  }
+                                                },
+                                                {
+                                                  "size": {
+                                                    "width": "100%",
+                                                    "height": "auto"
+                                                  },
+                                                  "view": {
+                                                    "type": "label",
+                                                    "text": "Work",
+                                                    "text_appearance": {
+                                                      "font_size": 15,
+                                                      "color": {
+                                                        "default": {
+                                                          "type": "hex",
+                                                          "hex": "#12344D",
+                                                          "alpha": 1
+                                                        }
+                                                      },
+                                                      "alignment": "start",
+                                                      "styles": [],
+                                                      "font_families": [
+                                                        "sans-serif"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "margin": {
+                                                    "start": 8,
+                                                    "top": 6
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            "margin": {
+                                              "top": 4
+                                            }
+                                          },
+                                          {
+                                            "size": {
+                                              "width": "100%",
+                                              "height": "auto"
+                                            },
+                                            "view": {
+                                              "type": "linear_layout",
+                                              "direction": "horizontal",
+                                              "items": [
+                                                {
+                                                  "size": {
+                                                    "width": 32,
+                                                    "height": 32
+                                                  },
+                                                  "view": {
+                                                    "type": "radio_input",
+                                                    "reporting_value": "family",
+                                                    "attribute_value": "family",
+                                                    "style": {
+                                                      "type": "checkbox",
+                                                      "bindings": {
+                                                        "selected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "ellipse",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#1F7A8C",
+                                                                  "alpha": 1
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        },
+                                                        "unselected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "ellipse",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#FFFFFF",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 0,
+                                                                "stroke_width": 2,
+                                                                "stroke_color": {
+                                                                  "default": {
+                                                                    "type": "hex",
+                                                                    "hex": "#6B7A86",
+                                                                    "alpha": 1
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    },
+                                                    "content_description": "Family and friends"
+                                                  }
+                                                },
+                                                {
+                                                  "size": {
+                                                    "width": "100%",
+                                                    "height": "auto"
+                                                  },
+                                                  "view": {
+                                                    "type": "label",
+                                                    "text": "Family and friends",
+                                                    "text_appearance": {
+                                                      "font_size": 15,
+                                                      "color": {
+                                                        "default": {
+                                                          "type": "hex",
+                                                          "hex": "#12344D",
+                                                          "alpha": 1
+                                                        }
+                                                      },
+                                                      "alignment": "start",
+                                                      "styles": [],
+                                                      "font_families": [
+                                                        "sans-serif"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "margin": {
+                                                    "start": 8,
+                                                    "top": 6
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            "margin": {
+                                              "top": 4
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 8,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": 48
+                                    },
+                                    "view": {
+                                      "type": "linear_layout",
+                                      "direction": "horizontal",
+                                      "items": [
+                                        {
+                                          "size": {
+                                            "width": "35%",
+                                            "height": 48
+                                          },
+                                          "view": {
+                                            "type": "label_button",
+                                            "identifier": "back",
+                                            "reporting_metadata": {
+                                              "button": "back"
+                                            },
+                                            "button_click": [
+                                              "pager_previous"
+                                            ],
+                                            "background_color": {
+                                              "default": {
+                                                "type": "hex",
+                                                "hex": "#F4EFE6",
+                                                "alpha": 1
+                                              }
+                                            },
+                                            "border": {
+                                              "radius": 8,
+                                              "stroke_width": 0
+                                            },
+                                            "label": {
+                                              "type": "label",
+                                              "text": "Back",
+                                              "text_appearance": {
+                                                "font_size": 16,
+                                                "color": {
+                                                  "default": {
+                                                    "type": "hex",
+                                                    "hex": "#12344D",
+                                                    "alpha": 1
+                                                  }
+                                                },
+                                                "alignment": "center",
+                                                "styles": [
+                                                  "bold"
+                                                ],
+                                                "font_families": [
+                                                  "sans-serif"
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        },
+                                        {
+                                          "size": {
+                                            "width": "60%",
+                                            "height": 48
+                                          },
+                                          "view": {
+                                            "type": "label_button",
+                                            "identifier": "next",
+                                            "reporting_metadata": {
+                                              "button": "next"
+                                            },
+                                            "button_click": [
+                                              "pager_next"
+                                            ],
+                                            "background_color": {
+                                              "default": {
+                                                "type": "hex",
+                                                "hex": "#E4572E",
+                                                "alpha": 1
+                                              }
+                                            },
+                                            "border": {
+                                              "radius": 8,
+                                              "stroke_width": 0
+                                            },
+                                            "label": {
+                                              "type": "label",
+                                              "text": "Next",
+                                              "text_appearance": {
+                                                "font_size": 16,
+                                                "color": {
+                                                  "default": {
+                                                    "type": "hex",
+                                                    "hex": "#FFFFFF",
+                                                    "alpha": 1
+                                                  }
+                                                },
+                                                "alignment": "center",
+                                                "styles": [
+                                                  "bold"
+                                                ],
+                                                "font_families": [
+                                                  "sans-serif"
+                                                ]
+                                              }
+                                            },
+                                            "enabled": [
+                                              "pager_next"
+                                            ]
+                                          },
+                                          "margin": {
+                                            "start": 8
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "margin": {
+                                      "top": 24,
+                                      "bottom": 48,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "identifier": "details",
+                            "type": "pager_item",
+                            "view": {
+                              "type": "scroll_layout",
+                              "direction": "vertical",
+                              "view": {
+                                "type": "linear_layout",
+                                "direction": "vertical",
+                                "items": [
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "label",
+                                      "text": "Anything to add?",
+                                      "text_appearance": {
+                                        "font_size": 22,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [
+                                          "bold"
+                                        ],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 32,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": 96
+                                    },
+                                    "view": {
+                                      "type": "text_input",
+                                      "identifier": "comment",
+                                      "input_type": "text_multiline",
+                                      "place_holder": "What should we keep, or fix?",
+                                      "required": false,
+                                      "text_appearance": {
+                                        "font_size": 15,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      },
+                                      "border": {
+                                        "radius": 8,
+                                        "stroke_width": 1,
+                                        "stroke_color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#D5DCE1",
+                                            "alpha": 1
+                                          }
+                                        }
+                                      },
+                                      "background_color": {
+                                        "default": {
+                                          "type": "hex",
+                                          "hex": "#FFFFFF",
+                                          "alpha": 1
+                                        }
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 12,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "label",
+                                      "text": "What did you use on board?",
+                                      "text_appearance": {
+                                        "font_size": 17,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [
+                                          "bold"
+                                        ],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 20,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "checkbox_controller",
+                                      "identifier": "used_on_board",
+                                      "required": false,
+                                      "min_selection": 0,
+                                      "max_selection": 3,
+                                      "view": {
+                                        "type": "linear_layout",
+                                        "direction": "vertical",
+                                        "items": [
+                                          {
+                                            "size": {
+                                              "width": "100%",
+                                              "height": "auto"
+                                            },
+                                            "view": {
+                                              "type": "linear_layout",
+                                              "direction": "horizontal",
+                                              "items": [
+                                                {
+                                                  "size": {
+                                                    "width": 32,
+                                                    "height": 32
+                                                  },
+                                                  "view": {
+                                                    "type": "checkbox",
+                                                    "reporting_value": "cafe",
+                                                    "style": {
+                                                      "type": "checkbox",
+                                                      "bindings": {
+                                                        "selected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "rectangle",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#1F7A8C",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 3
+                                                              }
+                                                            }
+                                                          ],
+                                                          "icon": {
+                                                            "type": "icon",
+                                                            "icon": "checkmark",
+                                                            "color": {
+                                                              "default": {
+                                                                "type": "hex",
+                                                                "hex": "#FFFFFF",
+                                                                "alpha": 1
+                                                              }
+                                                            },
+                                                            "scale": 0.4
+                                                          }
+                                                        },
+                                                        "unselected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "rectangle",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#FFFFFF",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 3,
+                                                                "stroke_width": 2,
+                                                                "stroke_color": {
+                                                                  "default": {
+                                                                    "type": "hex",
+                                                                    "hex": "#6B7A86",
+                                                                    "alpha": 1
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    },
+                                                    "content_description": "The café"
+                                                  }
+                                                },
+                                                {
+                                                  "size": {
+                                                    "width": "100%",
+                                                    "height": "auto"
+                                                  },
+                                                  "view": {
+                                                    "type": "label",
+                                                    "text": "The café",
+                                                    "text_appearance": {
+                                                      "font_size": 15,
+                                                      "color": {
+                                                        "default": {
+                                                          "type": "hex",
+                                                          "hex": "#12344D",
+                                                          "alpha": 1
+                                                        }
+                                                      },
+                                                      "alignment": "start",
+                                                      "styles": [],
+                                                      "font_families": [
+                                                        "sans-serif"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "margin": {
+                                                    "start": 8,
+                                                    "top": 6
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            "margin": {
+                                              "top": 4
+                                            }
+                                          },
+                                          {
+                                            "size": {
+                                              "width": "100%",
+                                              "height": "auto"
+                                            },
+                                            "view": {
+                                              "type": "linear_layout",
+                                              "direction": "horizontal",
+                                              "items": [
+                                                {
+                                                  "size": {
+                                                    "width": 32,
+                                                    "height": 32
+                                                  },
+                                                  "view": {
+                                                    "type": "checkbox",
+                                                    "reporting_value": "wifi",
+                                                    "style": {
+                                                      "type": "checkbox",
+                                                      "bindings": {
+                                                        "selected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "rectangle",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#1F7A8C",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 3
+                                                              }
+                                                            }
+                                                          ],
+                                                          "icon": {
+                                                            "type": "icon",
+                                                            "icon": "checkmark",
+                                                            "color": {
+                                                              "default": {
+                                                                "type": "hex",
+                                                                "hex": "#FFFFFF",
+                                                                "alpha": 1
+                                                              }
+                                                            },
+                                                            "scale": 0.4
+                                                          }
+                                                        },
+                                                        "unselected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "rectangle",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#FFFFFF",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 3,
+                                                                "stroke_width": 2,
+                                                                "stroke_color": {
+                                                                  "default": {
+                                                                    "type": "hex",
+                                                                    "hex": "#6B7A86",
+                                                                    "alpha": 1
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    },
+                                                    "content_description": "Wi-Fi"
+                                                  }
+                                                },
+                                                {
+                                                  "size": {
+                                                    "width": "100%",
+                                                    "height": "auto"
+                                                  },
+                                                  "view": {
+                                                    "type": "label",
+                                                    "text": "Wi-Fi",
+                                                    "text_appearance": {
+                                                      "font_size": 15,
+                                                      "color": {
+                                                        "default": {
+                                                          "type": "hex",
+                                                          "hex": "#12344D",
+                                                          "alpha": 1
+                                                        }
+                                                      },
+                                                      "alignment": "start",
+                                                      "styles": [],
+                                                      "font_families": [
+                                                        "sans-serif"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "margin": {
+                                                    "start": 8,
+                                                    "top": 6
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            "margin": {
+                                              "top": 4
+                                            }
+                                          },
+                                          {
+                                            "size": {
+                                              "width": "100%",
+                                              "height": "auto"
+                                            },
+                                            "view": {
+                                              "type": "linear_layout",
+                                              "direction": "horizontal",
+                                              "items": [
+                                                {
+                                                  "size": {
+                                                    "width": 32,
+                                                    "height": 32
+                                                  },
+                                                  "view": {
+                                                    "type": "checkbox",
+                                                    "reporting_value": "deck",
+                                                    "style": {
+                                                      "type": "checkbox",
+                                                      "bindings": {
+                                                        "selected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "rectangle",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#1F7A8C",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 3
+                                                              }
+                                                            }
+                                                          ],
+                                                          "icon": {
+                                                            "type": "icon",
+                                                            "icon": "checkmark",
+                                                            "color": {
+                                                              "default": {
+                                                                "type": "hex",
+                                                                "hex": "#FFFFFF",
+                                                                "alpha": 1
+                                                              }
+                                                            },
+                                                            "scale": 0.4
+                                                          }
+                                                        },
+                                                        "unselected": {
+                                                          "shapes": [
+                                                            {
+                                                              "type": "rectangle",
+                                                              "aspect_ratio": 1,
+                                                              "scale": 0.6,
+                                                              "color": {
+                                                                "default": {
+                                                                  "type": "hex",
+                                                                  "hex": "#FFFFFF",
+                                                                  "alpha": 1
+                                                                }
+                                                              },
+                                                              "border": {
+                                                                "radius": 3,
+                                                                "stroke_width": 2,
+                                                                "stroke_color": {
+                                                                  "default": {
+                                                                    "type": "hex",
+                                                                    "hex": "#6B7A86",
+                                                                    "alpha": 1
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    },
+                                                    "content_description": "The sun deck"
+                                                  }
+                                                },
+                                                {
+                                                  "size": {
+                                                    "width": "100%",
+                                                    "height": "auto"
+                                                  },
+                                                  "view": {
+                                                    "type": "label",
+                                                    "text": "The sun deck",
+                                                    "text_appearance": {
+                                                      "font_size": 15,
+                                                      "color": {
+                                                        "default": {
+                                                          "type": "hex",
+                                                          "hex": "#12344D",
+                                                          "alpha": 1
+                                                        }
+                                                      },
+                                                      "alignment": "start",
+                                                      "styles": [],
+                                                      "font_families": [
+                                                        "sans-serif"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "margin": {
+                                                    "start": 8,
+                                                    "top": 6
+                                                  }
+                                                }
+                                              ]
+                                            },
+                                            "margin": {
+                                              "top": 4
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 8,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "label",
+                                      "text": "Cabin",
+                                      "text_appearance": {
+                                        "font_size": 17,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [
+                                          "bold"
+                                        ],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 20,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": 44
+                                    },
+                                    "view": {
+                                      "type": "dropdown_input",
+                                      "identifier": "cabin",
+                                      "required": true,
+                                      "place_holder": "Choose one",
+                                      "text_appearance": {
+                                        "font_size": 15,
+                                        "color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#12344D",
+                                            "alpha": 1
+                                          }
+                                        },
+                                        "alignment": "start",
+                                        "styles": [],
+                                        "font_families": [
+                                          "sans-serif"
+                                        ]
+                                      },
+                                      "border": {
+                                        "radius": 8,
+                                        "stroke_width": 1,
+                                        "stroke_color": {
+                                          "default": {
+                                            "type": "hex",
+                                            "hex": "#D5DCE1",
+                                            "alpha": 1
+                                          }
+                                        }
+                                      },
+                                      "background_color": {
+                                        "default": {
+                                          "type": "hex",
+                                          "hex": "#FFFFFF",
+                                          "alpha": 1
+                                        }
+                                      },
+                                      "options": {
+                                        "type": "default",
+                                        "options": [
+                                          {
+                                            "reporting_value": "seat",
+                                            "label": "Seat"
+                                          },
+                                          {
+                                            "reporting_value": "lounge",
+                                            "label": "Lounge"
+                                          },
+                                          {
+                                            "reporting_value": "private",
+                                            "label": "Private cabin"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "margin": {
+                                      "top": 8,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": "auto"
+                                    },
+                                    "view": {
+                                      "type": "linear_layout",
+                                      "direction": "horizontal",
+                                      "items": [
+                                        {
+                                          "size": {
+                                            "width": 52,
+                                            "height": 32
+                                          },
+                                          "view": {
+                                            "type": "toggle",
+                                            "identifier": "may_contact",
+                                            "required": false,
+                                            "style": {
+                                              "type": "switch",
+                                              "toggle_colors": {
+                                                "on": {
+                                                  "default": {
+                                                    "type": "hex",
+                                                    "hex": "#1F7A8C",
+                                                    "alpha": 1
+                                                  }
+                                                },
+                                                "off": {
+                                                  "default": {
+                                                    "type": "hex",
+                                                    "hex": "#D5DCE1",
+                                                    "alpha": 1
+                                                  }
+                                                }
+                                              }
+                                            },
+                                            "content_description": "You may write to me about this"
+                                          }
+                                        },
+                                        {
+                                          "size": {
+                                            "width": "100%",
+                                            "height": "auto"
+                                          },
+                                          "view": {
+                                            "type": "label",
+                                            "text": "You may write to me about this",
+                                            "text_appearance": {
+                                              "font_size": 15,
+                                              "color": {
+                                                "default": {
+                                                  "type": "hex",
+                                                  "hex": "#12344D",
+                                                  "alpha": 1
+                                                }
+                                              },
+                                              "alignment": "start",
+                                              "styles": [],
+                                              "font_families": [
+                                                "sans-serif"
+                                              ]
+                                            }
+                                          },
+                                          "margin": {
+                                            "start": 8,
+                                            "top": 6
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "margin": {
+                                      "top": 20,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  },
+                                  {
+                                    "size": {
+                                      "width": "100%",
+                                      "height": 48
+                                    },
+                                    "view": {
+                                      "type": "label_button",
+                                      "identifier": "submit",
+                                      "reporting_metadata": {
+                                        "button": "submit"
+                                      },
+                                      "button_click": [
+                                        "form_submit",
+                                        "dismiss"
+                                      ],
+                                      "background_color": {
+                                        "default": {
+                                          "type": "hex",
+                                          "hex": "#E4572E",
+                                          "alpha": 1
+                                        }
+                                      },
+                                      "border": {
+                                        "radius": 8,
+                                        "stroke_width": 0
+                                      },
+                                      "label": {
+                                        "type": "label",
+                                        "text": "Send",
+                                        "text_appearance": {
+                                          "font_size": 16,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "center",
+                                          "styles": [
+                                            "bold"
+                                          ],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      },
+                                      "enabled": [
+                                        "form_validation"
+                                      ]
+                                    },
+                                    "margin": {
+                                      "top": 24,
+                                      "bottom": 48,
+                                      "start": 24,
+                                      "end": 24
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "position": {
+                        "horizontal": "center",
+                        "vertical": "bottom"
+                      },
+                      "size": {
+                        "width": "100%",
+                        "height": 10
+                      },
+                      "view": {
+                        "type": "pager_indicator",
+                        "spacing": 6,
+                        "border": {
+                          "radius": 8
+                        },
+                        "bindings": {
+                          "selected": {
+                            "shapes": [
+                              {
+                                "type": "ellipse",
+                                "aspect_ratio": 1,
+                                "scale": 1,
+                                "color": {
+                                  "default": {
+                                    "type": "hex",
+                                    "hex": "#12344D",
+                                    "alpha": 1
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          "unselected": {
+                            "shapes": [
+                              {
+                                "type": "ellipse",
+                                "aspect_ratio": 1,
+                                "scale": 1,
+                                "color": {
+                                  "default": {
+                                    "type": "hex",
+                                    "hex": "#12344D",
+                                    "alpha": 0.4
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "margin": {
+                        "bottom": 16
+                      }
+                    },
+                    {
+                      "position": {
+                        "horizontal": "end",
+                        "vertical": "top"
+                      },
+                      "size": {
+                        "width": 48,
+                        "height": 48
+                      },
+                      "view": {
+                        "type": "image_button",
+                        "identifier": "close",
+                        "button_click": [
+                          "dismiss"
+                        ],
+                        "content_description": "Close",
+                        "image": {
+                          "type": "icon",
+                          "icon": "close",
+                          "color": {
+                            "default": {
+                              "type": "hex",
+                              "hex": "#12344D",
+                              "alpha": 1
+                            }
+                          },
+                          "scale": 0.5
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "source": "remote-data",
+        "display_behavior": "default"
+      }
+    },
+    {
+      "id": "65c5fbe9-65a0-552d-a5b8-69616e2dd096",
+      "type": "in_app_message",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 0,
+      "priority": 0,
+      "triggers": [
+        {
+          "id": "4dc20d03-f05d-58b7-8d7b-5ee36f5a6273",
+          "type": "screen",
+          "goal": 1,
+          "predicate": {
+            "value": {
+              "equals": "deals"
+            }
+          }
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "midweek deals"
+      },
+      "reporting_context": {
+        "content_types": [
+          "scene"
+        ]
+      },
+      "interval": 30,
+      "message_type": "commercial",
+      "campaigns": {
+        "categories": [
+          "fares"
+        ]
+      },
+      "message": {
+        "name": "Midweek deals",
+        "display_type": "layout",
+        "display": {
+          "layout": {
+            "version": 1,
+            "presentation": {
+              "type": "banner",
+              "duration_seconds": 15,
+              "default_placement": {
+                "size": {
+                  "width": "100%",
+                  "height": "auto",
+                  "max_width": 560
+                },
+                "position": {
+                  "horizontal": "center",
+                  "vertical": "bottom"
+                },
+                "margin": {
+                  "start": 16,
+                  "end": 16,
+                  "bottom": 16
+                },
+                "border": {
+                  "radius": 12,
+                  "stroke_width": 1,
+                  "stroke_color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#D5DCE1",
+                      "alpha": 1
+                    }
+                  }
+                },
+                "background_color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#FFFFFF",
+                    "alpha": 1
+                  }
+                }
+              }
+            },
+            "view": {
+              "type": "linear_layout",
+              "direction": "horizontal",
+              "items": [
+                {
+                  "size": {
+                    "width": 88,
+                    "height": 88
+                  },
+                  "view": {
+                    "type": "media",
+                    "media_type": "image",
+                    "media_fit": "center_crop",
+                    "url": "{{base_url}}/images/thumbnail.png",
+                    "content_description": "An island cove"
+                  }
+                },
+                {
+                  "size": {
+                    "width": "auto",
+                    "height": "auto"
+                  },
+                  "view": {
+                    "type": "linear_layout",
+                    "direction": "vertical",
+                    "items": [
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Midweek crossings from $19",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#12344D",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [
+                              "bold"
+                            ],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Tuesday to Thursday, until the end of March.",
+                          "text_appearance": {
+                            "font_size": 13,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#6B7A86",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        },
+                        "margin": {
+                          "top": 4
+                        }
+                      }
+                    ]
+                  },
+                  "margin": {
+                    "top": 16,
+                    "start": 16,
+                    "bottom": 16
+                  }
+                },
+                {
+                  "size": {
+                    "width": 104,
+                    "height": 40
+                  },
+                  "view": {
+                    "type": "label_button",
+                    "identifier": "see_deals",
+                    "reporting_metadata": {
+                      "button": "see_deals"
+                    },
+                    "button_click": [
+                      "dismiss"
+                    ],
+                    "background_color": {
+                      "default": {
+                        "type": "hex",
+                        "hex": "#1F7A8C",
+                        "alpha": 1
+                      }
+                    },
+                    "border": {
+                      "radius": 8,
+                      "stroke_width": 0
+                    },
+                    "label": {
+                      "type": "label",
+                      "text": "See deals",
+                      "text_appearance": {
+                        "font_size": 16,
+                        "color": {
+                          "default": {
+                            "type": "hex",
+                            "hex": "#FFFFFF",
+                            "alpha": 1
+                          }
+                        },
+                        "alignment": "center",
+                        "styles": [
+                          "bold"
+                        ],
+                        "font_families": [
+                          "sans-serif"
+                        ]
+                      }
+                    },
+                    "actions": {
+                      "deep_link_action": "tidewater://deals"
+                    }
+                  },
+                  "margin": {
+                    "top": 24,
+                    "start": 12,
+                    "end": 12
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "source": "remote-data",
+        "display_behavior": "default"
+      }
+    },
+    {
+      "id": "690b91b4-fbe4-5ce6-a011-2becebf3151a",
+      "type": "in_app_message",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 0,
+      "priority": 10,
+      "triggers": [
+        {
+          "id": "5525e8e1-31ec-5bd4-b30a-8348089572e5",
+          "type": "active_session",
+          "goal": 1
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "home hero"
+      },
+      "reporting_context": {
+        "content_types": [
+          "scene"
+        ]
+      },
+      "message": {
+        "name": "Home hero",
+        "display_type": "layout",
+        "display": {
+          "layout": {
+            "version": 1,
+            "presentation": {
+              "type": "embedded",
+              "embedded_id": "home_hero",
+              "default_placement": {
+                "size": {
+                  "width": "100%",
+                  "height": 240
+                },
+                "border": {
+                  "radius": 12
+                }
+              }
+            },
+            "view": {
+              "type": "pager_controller",
+              "identifier": "home_hero_pages",
+              "view": {
+                "type": "container",
+                "items": [
+                  {
+                    "position": {
+                      "horizontal": "center",
+                      "vertical": "center"
+                    },
+                    "size": {
+                      "width": "100%",
+                      "height": "100%"
+                    },
+                    "view": {
+                      "type": "pager",
+                      "items": [
+                        {
+                          "identifier": "harbor",
+                          "type": "pager_item",
+                          "view": {
+                            "type": "container",
+                            "items": [
+                              {
+                                "position": {
+                                  "horizontal": "center",
+                                  "vertical": "center"
+                                },
+                                "size": {
+                                  "width": "100%",
+                                  "height": "100%"
+                                },
+                                "view": {
+                                  "type": "media",
+                                  "media_type": "image",
+                                  "media_fit": "center_crop",
+                                  "url": "{{base_url}}/images/harbor.png",
+                                  "content_description": "Harbor nights"
+                                }
+                              },
+                              {
+                                "position": {
+                                  "horizontal": "center",
+                                  "vertical": "bottom"
+                                },
+                                "size": {
+                                  "width": "100%",
+                                  "height": "auto"
+                                },
+                                "view": {
+                                  "type": "linear_layout",
+                                  "direction": "vertical",
+                                  "background_color": {
+                                    "default": {
+                                      "type": "hex",
+                                      "hex": "#000000",
+                                      "alpha": 0.45
+                                    }
+                                  },
+                                  "items": [
+                                    {
+                                      "size": {
+                                        "width": "100%",
+                                        "height": "auto"
+                                      },
+                                      "view": {
+                                        "type": "label",
+                                        "text": "Harbor nights",
+                                        "text_appearance": {
+                                          "font_size": 22,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "start",
+                                          "styles": [
+                                            "bold"
+                                          ],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "size": {
+                                        "width": "100%",
+                                        "height": "auto"
+                                      },
+                                      "view": {
+                                        "type": "label",
+                                        "text": "Late sailings all summer.",
+                                        "text_appearance": {
+                                          "font_size": 14,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "start",
+                                          "styles": [],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      },
+                                      "margin": {
+                                        "top": 4
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "identifier": "orchard",
+                          "type": "pager_item",
+                          "view": {
+                            "type": "container",
+                            "items": [
+                              {
+                                "position": {
+                                  "horizontal": "center",
+                                  "vertical": "center"
+                                },
+                                "size": {
+                                  "width": "100%",
+                                  "height": "100%"
+                                },
+                                "view": {
+                                  "type": "media",
+                                  "media_type": "image",
+                                  "media_fit": "center_crop",
+                                  "url": "{{base_url}}/images/orchard.png",
+                                  "content_description": "Orchard season"
+                                }
+                              },
+                              {
+                                "position": {
+                                  "horizontal": "center",
+                                  "vertical": "bottom"
+                                },
+                                "size": {
+                                  "width": "100%",
+                                  "height": "auto"
+                                },
+                                "view": {
+                                  "type": "linear_layout",
+                                  "direction": "vertical",
+                                  "background_color": {
+                                    "default": {
+                                      "type": "hex",
+                                      "hex": "#000000",
+                                      "alpha": 0.45
+                                    }
+                                  },
+                                  "items": [
+                                    {
+                                      "size": {
+                                        "width": "100%",
+                                        "height": "auto"
+                                      },
+                                      "view": {
+                                        "type": "label",
+                                        "text": "Orchard season",
+                                        "text_appearance": {
+                                          "font_size": 22,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "start",
+                                          "styles": [
+                                            "bold"
+                                          ],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "size": {
+                                        "width": "100%",
+                                        "height": "auto"
+                                      },
+                                      "view": {
+                                        "type": "label",
+                                        "text": "Pick your own on Hazel Island.",
+                                        "text_appearance": {
+                                          "font_size": 14,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "start",
+                                          "styles": [],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      },
+                                      "margin": {
+                                        "top": 4
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "identifier": "dusk",
+                          "type": "pager_item",
+                          "view": {
+                            "type": "container",
+                            "items": [
+                              {
+                                "position": {
+                                  "horizontal": "center",
+                                  "vertical": "center"
+                                },
+                                "size": {
+                                  "width": "100%",
+                                  "height": "100%"
+                                },
+                                "view": {
+                                  "type": "media",
+                                  "media_type": "image",
+                                  "media_fit": "center_crop",
+                                  "url": "{{base_url}}/images/dusk.png",
+                                  "content_description": "Dusk cruise"
+                                }
+                              },
+                              {
+                                "position": {
+                                  "horizontal": "center",
+                                  "vertical": "bottom"
+                                },
+                                "size": {
+                                  "width": "100%",
+                                  "height": "auto"
+                                },
+                                "view": {
+                                  "type": "linear_layout",
+                                  "direction": "vertical",
+                                  "background_color": {
+                                    "default": {
+                                      "type": "hex",
+                                      "hex": "#000000",
+                                      "alpha": 0.45
+                                    }
+                                  },
+                                  "items": [
+                                    {
+                                      "size": {
+                                        "width": "100%",
+                                        "height": "auto"
+                                      },
+                                      "view": {
+                                        "type": "label",
+                                        "text": "Dusk cruise",
+                                        "text_appearance": {
+                                          "font_size": 22,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "start",
+                                          "styles": [
+                                            "bold"
+                                          ],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "size": {
+                                        "width": "100%",
+                                        "height": "auto"
+                                      },
+                                      "view": {
+                                        "type": "label",
+                                        "text": "Two hours, one sunset.",
+                                        "text_appearance": {
+                                          "font_size": 14,
+                                          "color": {
+                                            "default": {
+                                              "type": "hex",
+                                              "hex": "#FFFFFF",
+                                              "alpha": 1
+                                            }
+                                          },
+                                          "alignment": "start",
+                                          "styles": [],
+                                          "font_families": [
+                                            "sans-serif"
+                                          ]
+                                        }
+                                      },
+                                      "margin": {
+                                        "top": 4
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "position": {
+                      "horizontal": "center",
+                      "vertical": "top"
+                    },
+                    "size": {
+                      "width": "100%",
+                      "height": 8
+                    },
+                    "view": {
+                      "type": "pager_indicator",
+                      "spacing": 6,
+                      "border": {
+                        "radius": 8
+                      },
+                      "bindings": {
+                        "selected": {
+                          "shapes": [
+                            {
+                              "type": "ellipse",
+                              "aspect_ratio": 1,
+                              "scale": 1,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#FFFFFF",
+                                  "alpha": 1
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "unselected": {
+                          "shapes": [
+                            {
+                              "type": "ellipse",
+                              "aspect_ratio": 1,
+                              "scale": 1,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#FFFFFF",
+                                  "alpha": 0.4
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "margin": {
+                      "top": 12
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "source": "remote-data",
+        "display_behavior": "default"
+      }
+    },
+    {
+      "id": "b94e2f0b-675e-57b7-8ec0-36f4f77f1bff",
+      "type": "in_app_message",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 0,
+      "priority": 0,
+      "triggers": [
+        {
+          "id": "f721f2ab-5c2e-5f1a-a757-ae0dc371d39a",
+          "type": "custom_event_count",
+          "goal": 1,
+          "predicate": {
+            "and": [
+              {
+                "key": "event_name",
+                "value": {
+                  "equals": "booking_confirmed"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "booking confirmed"
+      },
+      "reporting_context": {
+        "content_types": [
+          "scene"
+        ]
+      },
+      "message": {
+        "name": "Booking confirmed",
+        "display_type": "modal",
+        "display": {
+          "template": "header_media_body",
+          "heading": {
+            "text": "You are on board",
+            "color": "#12344D",
+            "size": 24,
+            "alignment": "center",
+            "style": [
+              "bold"
+            ]
+          },
+          "body": {
+            "text": "Your ticket is in your inbox. Arrive twenty minutes before departure.",
+            "color": "#12344D",
+            "size": 16,
+            "alignment": "center",
+            "style": []
+          },
+          "media": {
+            "type": "image",
+            "url": "{{base_url}}/images/dusk.png",
+            "description": "The sea at dusk"
+          },
+          "button_layout": "stacked",
+          "buttons": [
+            {
+              "id": "add_to_trips",
+              "label": {
+                "text": "Follow this route",
+                "color": "#FFFFFF",
+                "size": 16
+              },
+              "behavior": "dismiss",
+              "background_color": "#E4572E",
+              "border_color": "#E4572E",
+              "border_radius": 8,
+              "actions": {
+                "add_tags_action": {
+                  "channel": {
+                    "trips": [
+                      "follows_route"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "id": "not_now",
+              "label": {
+                "text": "Not now",
+                "color": "#12344D",
+                "size": 16
+              },
+              "behavior": "dismiss",
+              "background_color": "#F4EFE6",
+              "border_color": "#12344D",
+              "border_radius": 8
+            }
+          ],
+          "background_color": "#F4EFE6",
+          "dismiss_button_color": "#12344D",
+          "border_radius": 12,
+          "allow_fullscreen_display": false
+        },
+        "source": "remote-data",
+        "display_behavior": "default"
+      }
+    },
+    {
+      "id": "65b0ede2-526b-569e-87bc-dd76dde5aa22",
+      "type": "in_app_message",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 0,
+      "priority": 0,
+      "triggers": [
+        {
+          "id": "420866f5-b85c-5417-9800-bd195ffa1d1c",
+          "type": "screen",
+          "goal": 1,
+          "predicate": {
+            "value": {
+              "equals": "timetable"
+            }
+          }
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "weather notice"
+      },
+      "reporting_context": {
+        "content_types": [
+          "scene"
+        ]
+      },
+      "frequency_constraint_ids": [
+        "2e262fc9-15b2-5662-a2f8-7943f8df0149"
+      ],
+      "message": {
+        "name": "Weather notice",
+        "display_type": "banner",
+        "display": {
+          "template": "media_left",
+          "placement": "top",
+          "duration": 10,
+          "heading": {
+            "text": "Strong wind this afternoon",
+            "color": "#12344D",
+            "size": 17,
+            "alignment": "center",
+            "style": [
+              "bold"
+            ]
+          },
+          "body": {
+            "text": "Check your sailing before you set off.",
+            "color": "#12344D",
+            "size": 14,
+            "alignment": "center",
+            "style": []
+          },
+          "media": {
+            "type": "image",
+            "url": "{{base_url}}/images/thumbnail.png",
+            "description": "Waves"
+          },
+          "button_layout": "separate",
+          "buttons": [
+            {
+              "id": "check",
+              "label": {
+                "text": "Check now",
+                "color": "#FFFFFF",
+                "size": 14
+              },
+              "behavior": "dismiss",
+              "background_color": "#1F7A8C",
+              "border_color": "#1F7A8C",
+              "border_radius": 6,
+              "actions": {
+                "deep_link_action": "tidewater://timetable"
+              }
+            }
+          ],
+          "background_color": "#FFFFFF",
+          "dismiss_button_color": "#6B7A86",
+          "border_radius": 8
+        },
+        "source": "remote-data",
+        "display_behavior": "default"
+      }
+    },
+    {
+      "id": "ac545b86-b54b-5384-ac1c-c9a88589b07c",
+      "type": "in_app_message",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 0,
+      "priority": 0,
+      "triggers": [
+        {
+          "id": "1a9fffa7-531a-5c35-961c-496041773707",
+          "type": "chain",
+          "goal": 1,
+          "children": [
+            {
+              "trigger": {
+                "id": "2299158e-a5d7-585a-99f3-3b31b811dc7f",
+                "type": "screen",
+                "goal": 1,
+                "predicate": {
+                  "value": {
+                    "equals": "checkout"
+                  }
+                }
+              },
+              "is_sticky": true
+            },
+            {
+              "trigger": {
+                "id": "babe002e-52e6-590b-8a24-6d48f2dfdc64",
+                "type": "or",
+                "goal": 1,
+                "children": [
+                  {
+                    "trigger": {
+                      "id": "2c0eb108-bd13-5fc6-87ad-e1e93b42d311",
+                      "type": "screen",
+                      "goal": 1,
+                      "predicate": {
+                        "value": {
+                          "equals": "home"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "trigger": {
+                      "id": "9b58d97f-62e8-5175-a7b2-6fd477f35d50",
+                      "type": "custom_event_count",
+                      "goal": 1,
+                      "predicate": {
+                        "and": [
+                          {
+                            "key": "event_name",
+                            "value": {
+                              "equals": "cart_cleared"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "abandoned checkout"
+      },
+      "reporting_context": {
+        "content_types": [
+          "scene"
+        ]
+      },
+      "delay": {
+        "seconds": 1
+      },
+      "message": {
+        "name": "Abandoned checkout",
+        "display_type": "layout",
+        "display": {
+          "layout": {
+            "version": 1,
+            "presentation": {
+              "type": "modal",
+              "dismiss_on_touch_outside": true,
+              "default_placement": {
+                "size": {
+                  "width": "90%",
+                  "height": "auto",
+                  "max_width": 520,
+                  "max_height": 680
+                },
+                "position": {
+                  "horizontal": "center",
+                  "vertical": "center"
+                },
+                "shade_color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#000000",
+                    "alpha": 0.5
+                  }
+                },
+                "border": {
+                  "radius": 16
+                },
+                "background_color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#F4EFE6",
+                    "alpha": 1
+                  }
+                }
+              }
+            },
+            "view": {
+              "type": "container",
+              "items": [
+                {
+                  "position": {
+                    "horizontal": "center",
+                    "vertical": "center"
+                  },
+                  "size": {
+                    "width": "100%",
+                    "height": "auto"
+                  },
+                  "view": {
+                    "type": "linear_layout",
+                    "direction": "vertical",
+                    "items": [
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Still thinking it over?",
+                          "text_appearance": {
+                            "font_size": 22,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#12344D",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [
+                              "bold"
+                            ],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        },
+                        "margin": {
+                          "top": 32,
+                          "start": 24,
+                          "end": 48
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "We hold your fare for another hour.",
+                          "text_appearance": {
+                            "font_size": 15,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#12344D",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        },
+                        "margin": {
+                          "top": 8,
+                          "start": 24,
+                          "end": 24
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": 48
+                        },
+                        "view": {
+                          "type": "label_button",
+                          "identifier": "resume",
+                          "reporting_metadata": {
+                            "button": "resume"
+                          },
+                          "button_click": [
+                            "dismiss"
+                          ],
+                          "background_color": {
+                            "default": {
+                              "type": "hex",
+                              "hex": "#E4572E",
+                              "alpha": 1
+                            }
+                          },
+                          "border": {
+                            "radius": 8,
+                            "stroke_width": 0
+                          },
+                          "label": {
+                            "type": "label",
+                            "text": "Finish booking",
+                            "text_appearance": {
+                              "font_size": 16,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#FFFFFF",
+                                  "alpha": 1
+                                }
+                              },
+                              "alignment": "center",
+                              "styles": [
+                                "bold"
+                              ],
+                              "font_families": [
+                                "sans-serif"
+                              ]
+                            }
+                          },
+                          "actions": {
+                            "deep_link_action": "tidewater://checkout"
+                          }
+                        },
+                        "margin": {
+                          "top": 20,
+                          "bottom": 24,
+                          "start": 24,
+                          "end": 24
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "position": {
+                    "horizontal": "end",
+                    "vertical": "top"
+                  },
+                  "size": {
+                    "width": 48,
+                    "height": 48
+                  },
+                  "view": {
+                    "type": "image_button",
+                    "identifier": "close",
+                    "button_click": [
+                      "dismiss"
+                    ],
+                    "content_description": "Close",
+                    "image": {
+                      "type": "icon",
+                      "icon": "close",
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#12344D",
+                          "alpha": 1
+                        }
+                      },
+                      "scale": 0.5
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "source": "remote-data",
+        "display_behavior": "default"
+      }
+    },
+    {
+      "id": "6cc60362-d315-5496-a01a-0e1b465ab98c",
+      "type": "deferred",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 0,
+      "priority": 0,
+      "triggers": [
+        {
+          "id": "85994435-184b-54c7-b27c-3adb6d49549a",
+          "type": "custom_event_count",
+          "goal": 1,
+          "predicate": {
+            "and": [
+              {
+                "key": "event_name",
+                "value": {
+                  "equals": "points_redeemed"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "loyalty survey"
+      },
+      "reporting_context": {
+        "content_types": [
+          "deferred"
+        ]
+      },
+      "deferred": {
+        "url": "{{base_url}}/deferred/automations/loyalty_survey",
+        "retry_on_timeout": true,
+        "type": "in_app_message"
+      }
+    },
+    {
+      "id": "19aba59c-a97d-584e-a804-0a2cd526b0a7",
+      "type": "actions",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "limit": 1,
+      "priority": 0,
+      "triggers": [
+        {
+          "id": "9f878f0f-5ee8-50b7-bfff-d7f95c4be722",
+          "type": "custom_event_count",
+          "goal": 3,
+          "predicate": {
+            "and": [
+              {
+                "key": "event_name",
+                "value": {
+                  "equals": "route_viewed"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "product_id": "in_app_message",
+      "metadata": {
+        "name": "route watcher"
+      },
+      "reporting_context": {
+        "content_types": [
+          "actions"
+        ]
+      },
+      "actions": {
+        "add_tags_action": {
+          "channel": {
+            "interests": [
+              "frequent_browser"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

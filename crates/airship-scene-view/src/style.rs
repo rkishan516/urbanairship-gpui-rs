@@ -1,0 +1,299 @@
+//! Layout values as GPUI styles.
+
+use airship_layout::model::{
+    CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
+    VerticalPosition,
+};
+use airship_layout::scene::SceneState;
+use gpui::{AlignSelf, BoxShadow, Hsla, Pixels, Styled, point, px, relative};
+
+pub(crate) fn hsla(color: Rgba) -> Hsla {
+    gpui::Rgba {
+        r: f32::from(color.red) / 255.,
+        g: f32::from(color.green) / 255.,
+        b: f32::from(color.blue) / 255.,
+        a: color.alpha.clamp(0., 1.),
+    }
+    .into()
+}
+
+pub(crate) fn points(value: f64) -> Pixels {
+    px(value as f32)
+}
+
+/// How long one side of an element is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Extent {
+    Points(f32),
+    /// A part of the parent, where 1 is all of it.
+    Part(f32),
+    /// As long as the content.
+    Hug,
+}
+
+impl Extent {
+    /// A percentage of a parent that hugs its own content says nothing, so it
+    /// becomes [`Extent::Hug`].
+    pub fn new(dimension: Dimension, is_parent_known: bool) -> Self {
+        match dimension {
+            Dimension::Points(value) => Self::Points(value.max(0.) as f32),
+            Dimension::Percent(value) if is_parent_known => Self::Part(value.max(0.) as f32 / 100.),
+            Dimension::Percent(_) | Dimension::Auto => Self::Hug,
+        }
+    }
+
+    pub fn is_known(self) -> bool {
+        self != Self::Hug
+    }
+
+    fn is_whole(self) -> bool {
+        matches!(self, Self::Part(part) if part >= 1.)
+    }
+
+    /// The same extent for the inside of a wrapper that already has it.
+    pub fn within_wrapper(self) -> Self {
+        if self.is_known() {
+            Self::Part(1.)
+        } else {
+            Self::Hug
+        }
+    }
+
+    fn plus(self, margin: f64) -> Self {
+        match self {
+            Self::Points(value) => Self::Points(value + margin as f32),
+            other => other,
+        }
+    }
+}
+
+/// What a view does when its parent runs out of room.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) enum Shrink {
+    #[default]
+    ToContent,
+    ToNothing,
+    Never,
+}
+
+/// The place that a parent gives to a view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Slot {
+    pub width: Extent,
+    pub height: Extent,
+    pub aspect_ratio: Option<f32>,
+    /// The rounded corners of the parent that this view reaches into. GPUI clips
+    /// to rectangles only, so children have to round themselves.
+    pub corners: CornerRadius,
+    pub shrink: Shrink,
+    /// Where the view sits across the direction of its parent.
+    pub align: Option<AlignSelf>,
+}
+
+impl Slot {
+    pub const FILL: Self = Self {
+        width: Extent::Part(1.),
+        height: Extent::Part(1.),
+        aspect_ratio: None,
+        corners: SQUARE,
+        shrink: Shrink::ToContent,
+        align: None,
+    };
+
+    pub fn new(size: Size, parent: Slot) -> Self {
+        Self {
+            // A width is known in the end even if the parent hugs its content.
+            width: Extent::new(size.width, true),
+            height: Extent::new(size.height, parent.height.is_known()),
+            aspect_ratio: size.aspect_ratio.map(|ratio| ratio as f32),
+            ..Self::FILL
+        }
+    }
+
+    pub fn with_corners(mut self, corners: CornerRadius) -> Self {
+        self.corners = corners;
+        self
+    }
+
+    pub fn within_wrapper(mut self) -> Self {
+        self.width = self.width.within_wrapper();
+        self.height = self.height.within_wrapper();
+        self.shrink = Shrink::ToContent;
+        self.align = None;
+        self
+    }
+
+    /// The slot of the wrapper that adds `margin` around a view.
+    pub fn around(mut self, margin: Margin) -> Self {
+        self.width = self.width.plus(margin.start + margin.end);
+        self.height = self.height.plus(margin.top + margin.bottom);
+        self.aspect_ratio = None;
+        self
+    }
+
+    /// Rounds the corners of `parent` that a view in this slot sits in. `down`
+    /// and `across` say where it is, from 0 to 1.
+    pub fn in_corners_of(mut self, parent: Slot, across: f32, down: f32) -> Self {
+        let is_wide = self.width.is_whole();
+        let is_high = self.height.is_whole();
+        self.corners = Sides {
+            top: is_high || down == 0.,
+            bottom: is_high || down == 1.,
+            left: is_wide || across == 0.,
+            right: is_wide || across == 1.,
+        }
+        .corners(parent.corners);
+        self
+    }
+
+    pub fn is_whole_width(self) -> bool {
+        self.width.is_whole()
+    }
+
+    pub fn apply<E: Styled>(self, element: E) -> E {
+        let element = match self.width {
+            Extent::Points(value) => element.w(px(value)),
+            Extent::Part(part) => element.w(relative(part)).min_w_0(),
+            Extent::Hug => element.min_w_0(),
+        };
+        let element = match self.height {
+            Extent::Points(value) => element.h(px(value)),
+            Extent::Part(part) => element.h(relative(part)).min_h_0(),
+            Extent::Hug => element,
+        };
+        let mut element = match self.shrink {
+            Shrink::ToContent => element,
+            Shrink::ToNothing => element.min_w_0().min_h_0(),
+            Shrink::Never => element.flex_none(),
+        };
+        element.style().align_self = self.align;
+        match self.aspect_ratio {
+            Some(ratio) if ratio > 0. => element.aspect_ratio(ratio),
+            _ => element,
+        }
+    }
+}
+
+pub(crate) const SQUARE: CornerRadius = CornerRadius {
+    top_left: 0.,
+    top_right: 0.,
+    bottom_left: 0.,
+    bottom_right: 0.,
+};
+
+/// The sides on which a view reaches the edge of its parent.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sides {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl Sides {
+    pub fn without_margin(margin: Margin, is_rtl: bool) -> Self {
+        let (left, right) = left_and_right(margin, is_rtl);
+        Self {
+            top: margin.top <= 0.,
+            bottom: margin.bottom <= 0.,
+            left: left <= 0.,
+            right: right <= 0.,
+        }
+    }
+
+    /// The radii of the corners between two of these sides.
+    pub fn corners(self, of: CornerRadius) -> CornerRadius {
+        let keep = |radius, is_reached| if is_reached { radius } else { 0. };
+        CornerRadius {
+            top_left: keep(of.top_left, self.top && self.left),
+            top_right: keep(of.top_right, self.top && self.right),
+            bottom_left: keep(of.bottom_left, self.bottom && self.left),
+            bottom_right: keep(of.bottom_right, self.bottom && self.right),
+        }
+    }
+}
+
+fn left_and_right(margin: Margin, is_rtl: bool) -> (f64, f64) {
+    if is_rtl {
+        (margin.end, margin.start)
+    } else {
+        (margin.start, margin.end)
+    }
+}
+
+pub(crate) fn round<E: Styled>(element: E, corners: CornerRadius) -> E {
+    if corners == SQUARE {
+        return element;
+    }
+    element
+        .rounded_tl(points(corners.top_left))
+        .rounded_tr(points(corners.top_right))
+        .rounded_bl(points(corners.bottom_left))
+        .rounded_br(points(corners.bottom_right))
+}
+
+/// The corners of content inside a border of this width.
+pub(crate) fn inside_border(corners: CornerRadius, width: f64) -> CornerRadius {
+    let inner = |radius: f64| (radius - width).max(0.);
+    CornerRadius {
+        top_left: inner(corners.top_left),
+        top_right: inner(corners.top_right),
+        bottom_left: inner(corners.bottom_left),
+        bottom_right: inner(corners.bottom_right),
+    }
+}
+
+pub(crate) fn has_margin(margin: Margin) -> bool {
+    margin != Margin::default()
+}
+
+pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
+    let (left, right) = left_and_right(margin, is_rtl);
+    element
+        .pt(points(margin.top.max(0.)))
+        .pb(points(margin.bottom.max(0.)))
+        .pl(points(left.max(0.)))
+        .pr(points(right.max(0.)))
+}
+
+/// Where along the window's horizontal axis, from 0 at the left to 1.
+pub(crate) fn across(position: HorizontalPosition, is_rtl: bool) -> f32 {
+    match (position, is_rtl) {
+        (HorizontalPosition::Center, _) => 0.5,
+        (HorizontalPosition::Start, false) | (HorizontalPosition::End, true) => 0.,
+        (HorizontalPosition::End, false) | (HorizontalPosition::Start, true) => 1.,
+    }
+}
+
+pub(crate) fn down(position: VerticalPosition) -> f32 {
+    match position {
+        VerticalPosition::Top => 0.,
+        VerticalPosition::Center => 0.5,
+        VerticalPosition::Bottom => 1.,
+    }
+}
+
+/// Places the children of a row.
+pub(crate) fn place<E: Styled>(row: E, position: Position, is_rtl: bool) -> E {
+    let row = match across(position.horizontal, is_rtl) {
+        0. => row.justify_start(),
+        1. => row.justify_end(),
+        _ => row.justify_center(),
+    };
+    match position.vertical {
+        VerticalPosition::Top => row.items_start(),
+        VerticalPosition::Center => row.items_center(),
+        VerticalPosition::Bottom => row.items_end(),
+    }
+}
+
+pub(crate) fn shadow(shadow: &Shadow, state: &SceneState) -> Option<BoxShadow> {
+    let shadow = shadow.resolve(state.environment())?;
+    Some(BoxShadow {
+        color: hsla(state.color(&shadow.color)),
+        offset: point(points(shadow.offset_x), points(shadow.offset_y)),
+        blur_radius: points(shadow.blur_radius.max(0.)),
+        spread_radius: points(shadow.radius),
+        inset: false,
+    })
+}

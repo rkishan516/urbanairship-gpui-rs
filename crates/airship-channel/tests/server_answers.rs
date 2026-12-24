@@ -1,0 +1,212 @@
+//! What the lanes do with answers that are neither a success nor a plain refusal.
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use airship_core::{Error, Feature, HttpResponse, Result, seams::Identity, testing::json_response};
+use futures::FutureExt;
+use serde_json::json;
+use support::*;
+
+const UPDATE: &str = "/api/web-channels/channel-1";
+
+fn busy(retry_after: &str) -> Result<HttpResponse> {
+    let mut response = json_response(503, json!({}))?;
+    let header = ("Retry-After".into(), retry_after.into());
+    response.headers.push(header);
+    Ok(response)
+}
+
+fn tag_channel(session: &Session) {
+    let editor = session.identity.channel.edit_tags();
+    editor.add("plan", ["gold"]).apply().unwrap();
+}
+
+#[tokio::test]
+async fn an_opt_in_that_is_refused_is_undone_although_nobody_waits() {
+    let session = Session::with_channel().await;
+    session.answer(UPDATE, 400, json!({}));
+    let channel = &session.identity.channel;
+    {
+        let mut opt_in = Box::pin(channel.opt_in(subscription()));
+        assert!((&mut opt_in).now_or_never().is_none());
+    }
+    settle().await;
+    assert!(!channel.is_opted_in());
+    assert_eq!(session.stored("channel.registration")["push"], json!(null));
+}
+
+/// A server that has deleted `channel-1` and hands out `channel-2`.
+async fn session_with_a_deleted_channel() -> Session {
+    let session = Session::with_channel().await;
+    let editor = session.identity.channel.edit_tags();
+    editor.add("device", ["vip"]).apply().unwrap();
+    settle().await;
+    session.harness.transport.clear();
+    session.answer_with(CREATE, |request| {
+        if request.url.ends_with(CREATE) {
+            json_response(200, json!({ "ok": true, "channel_id": "channel-2" }))
+        } else if request.url.ends_with("channel-1") {
+            json_response(409, json!({}))
+        } else {
+            json_response(200, json!({ "ok": true }))
+        }
+    });
+    session
+}
+
+#[tokio::test]
+async fn a_channel_in_conflict_is_replaced_by_a_new_one() {
+    let session = session_with_a_deleted_channel().await;
+    let channel = &session.identity.channel;
+    let mut created = channel.created();
+    channel.opt_in(subscription()).await.unwrap();
+    assert_eq!(channel.id(), Some("channel-2".into()));
+    assert_eq!(created.recv().await, Some("channel-2".into()));
+
+    tag_channel(&session);
+    settle().await;
+    let trace = session.trace();
+    let conflict = ["PUT /api/web-channels/channel-1", "POST /api/web-channels"];
+    assert_eq!(trace[..2], conflict);
+    assert!(trace.contains(&"resolve".to_owned()), "{trace:?}");
+    assert!(trace.contains(&format!("PUT {CHANNEL_EDITS}channel-2")));
+    let bodies = session.bodies("/api/web-channels");
+    assert_eq!(bodies[1]["channel"]["opt_in"], true);
+    assert_eq!(bodies[1]["channel"].get("channel_id"), None);
+    let restored = session.bodies("/api/web-channels/channel-2");
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0]["channel"]["tags"], json!(["vip"]));
+}
+
+#[tokio::test]
+async fn no_channel_replaces_one_in_conflict_while_data_collection_is_off() {
+    let session = Session::with_channel().await;
+    session
+        .identity
+        .channel
+        .opt_in(subscription())
+        .await
+        .unwrap();
+    session.answer(UPDATE, 409, json!({}));
+    session.harness.transport.clear();
+    let privacy = &session.harness.context.privacy;
+    privacy.set_data_collection_enabled(false).unwrap();
+    session.pass(3600).await;
+    let created = session.trace().contains(&format!("POST {CREATE}"));
+    assert!(!created, "{:?}", session.trace());
+}
+
+#[tokio::test]
+async fn a_server_that_never_confirms_a_channel_is_not_asked_forever() {
+    let session = Session::new();
+    session.answer(CREATE, 200, json!({ "ok": false }));
+    let outcome = session.identity.channel.create().await;
+    assert!(matches!(outcome, Err(Error::InvalidResponse(_))));
+    for _ in 0..20 {
+        session.pass(700).await;
+    }
+    assert_eq!(session.sent(CREATE).len(), 3);
+
+    session.recover();
+    session.identity.channel.create().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_request_timeout_is_repeated() {
+    let session = Session::with_channel().await;
+    session.answer(CHANNEL_EDITS, 408, json!({}));
+    session.answer(IDENTIFY, 408, json!({}));
+    tag_channel(&session);
+    session.identity.contact.identify("ann").await.unwrap_err();
+    session.recover();
+    session.pass(5).await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 2);
+    assert_eq!(session.identity.contact.named_user_id(), Some("ann".into()));
+}
+
+#[tokio::test]
+async fn the_server_decides_how_long_a_lane_pauses() {
+    let session = Session::with_channel().await;
+    session.answer_with(CHANNEL_EDITS, |_| busy("120"));
+    session.answer_with(IDENTIFY, |_| busy("2026-01-01T00:02:00Z"));
+    tag_channel(&session);
+    session.identity.contact.identify("ann").await.unwrap_err();
+    session.pass(119).await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
+    assert_eq!(session.sent(IDENTIFY).len(), 1);
+    session.pass(1).await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 2);
+    assert_eq!(session.sent(IDENTIFY).len(), 2);
+}
+
+#[tokio::test]
+async fn an_absurd_pause_is_cut_to_a_day() {
+    let session = Session::with_channel().await;
+    session.answer_with(CHANNEL_EDITS, |_| busy("18446744073709551615"));
+    tag_channel(&session);
+    session.pass(24 * 3600 - 1).await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
+    session.pass(1).await;
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 2);
+}
+
+#[tokio::test]
+async fn asking_for_the_contact_does_not_shorten_a_pause() {
+    for (status, pause) in [(503, 5), (403, 600)] {
+        let session = Session::new();
+        session.answer(IDENTIFY, status, json!({}));
+        session.identity.channel.create().await.unwrap();
+        settle().await;
+        for _ in 0..10 {
+            let error = session.identity.contact().await.unwrap_err();
+            assert_eq!(error.status(), Some(status));
+            settle().await;
+        }
+        assert_eq!(session.sent(IDENTIFY).len(), 1);
+
+        session.recover();
+        session.pass(pause).await;
+        session.identity.contact().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_caller_that_needs_a_token_still_gets_an_attempt() {
+    let session = Session::new();
+    session.answer(IDENTIFY, 503, json!({}));
+    session.identity.channel.create().await.unwrap();
+    settle().await;
+    session.recover();
+    assert_eq!(
+        session.identity.contact_token().await.unwrap(),
+        "token-of-anon"
+    );
+}
+
+#[tokio::test]
+async fn contacts_turned_off_while_the_contact_is_resolved_are_reset() {
+    let session = Session::new();
+    let privacy = session.harness.context.privacy.clone();
+    let once = Arc::new(AtomicBool::new(true));
+    session.answer_with(IDENTIFY, move |request| {
+        if once.swap(false, Ordering::Relaxed) {
+            privacy.disable([Feature::Contacts]).unwrap();
+        }
+        let action = airship_core::testing::json_body(request)["action"]["type"].clone();
+        let id = if action == "reset" { "fresh" } else { "anon" };
+        json_response(200, contact(id, true))
+    });
+    session.identity.channel.create().await.unwrap();
+    settle().await;
+    assert_eq!(
+        session.trace(),
+        ["POST /api/web-channels", "resolve", "reset"]
+    );
+    assert_eq!(session.stored("channel.contact")["confirmed"], false);
+}

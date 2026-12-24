@@ -1,0 +1,273 @@
+use airship_ui::{FocusScope, TextInput, TextInputEvent};
+use gpui::{
+    AppContext, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Styled, TestAppContext,
+    VisualTestContext, div, point, px,
+};
+
+use crate::stage;
+
+const LINE: f32 = 20.;
+
+struct Form {
+    input: Entity<TextInput>,
+    events: Vec<TextInputEvent>,
+}
+
+fn form(
+    cx: &mut TestAppContext,
+    multi_line: bool,
+) -> (
+    Entity<crate::Stage<Form>>,
+    Entity<TextInput>,
+    &mut VisualTestContext,
+) {
+    let (stage, cx) = stage(
+        cx,
+        |window, cx| {
+            let input = cx.new(|cx| {
+                if multi_line {
+                    TextInput::multi_line(window, cx)
+                } else {
+                    TextInput::single_line(window, cx)
+                }
+            });
+            cx.subscribe(&input, |stage: &mut crate::Stage<Form>, _, event, _| {
+                stage.state.events.push(*event);
+            })
+            .detach();
+            window.focus(&input.focus_handle(cx), cx);
+            Form {
+                input,
+                events: Vec::new(),
+            }
+        },
+        |form, _, _| {
+            div()
+                .focus_scope()
+                .w(px(200.))
+                .text_size(px(10.))
+                .line_height(px(LINE))
+                .child(form.input.clone())
+                .into_any_element()
+        },
+    );
+    let input = stage.read_with(cx, |stage, _| stage.state.input.clone());
+    (stage, input, cx)
+}
+
+fn text(input: &Entity<TextInput>, cx: &VisualTestContext) -> String {
+    input.read_with(cx, |input, _| input.text().to_owned())
+}
+
+fn selected(input: &Entity<TextInput>, cx: &VisualTestContext) -> String {
+    input.read_with(cx, |input, _| input.selected_text().to_owned())
+}
+
+/// Where the glyph boundary at UTF-16 `offset` is drawn.
+fn boundary(input: &Entity<TextInput>, offset: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input
+                .bounds_for_range(offset..offset, Default::default(), window, cx)
+                .expect("the input has been drawn")
+                .origin
+        })
+    }) + point(px(1.), px(LINE / 2.))
+}
+
+#[gpui::test]
+fn typing_edits_the_text_and_reports_each_change(cx: &mut TestAppContext) {
+    let (stage, input, cx) = form(cx, false);
+    cx.simulate_input("hi there");
+    cx.simulate_keystrokes("backspace enter");
+    assert_eq!(text(&input, cx), "hi ther");
+    stage.read_with(cx, |stage, _| {
+        let events = &stage.state.events;
+        assert_eq!(events.len(), 10);
+        assert_eq!(events.last(), Some(&TextInputEvent::Submitted));
+    });
+}
+
+#[gpui::test]
+fn keyboard_moves_selects_and_erases(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one two three");
+    cx.simulate_keystrokes("left left shift-left shift-left");
+    assert_eq!(selected(&input, cx), "hr");
+    cx.simulate_input("X");
+    assert_eq!(text(&input, cx), "one two tXee");
+    cx.simulate_keystrokes("home delete shift-end");
+    assert_eq!(selected(&input, cx), "ne two tXee");
+    cx.simulate_keystrokes("right shift-home shift-right");
+    assert_eq!(selected(&input, cx), "e two tXee");
+    cx.simulate_keystrokes("secondary-a backspace");
+    assert_eq!(text(&input, cx), "");
+}
+
+#[gpui::test]
+fn control_moves_by_word(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one two three");
+    cx.simulate_keystrokes("ctrl-left ctrl-backspace");
+    assert_eq!(text(&input, cx), "one three");
+    cx.simulate_keystrokes("ctrl-home ctrl-shift-right");
+    assert_eq!(selected(&input, cx), "one");
+}
+
+#[gpui::test]
+fn clipboard_and_undo(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("secondary-a secondary-x");
+    assert_eq!(text(&input, cx), "");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("abc".into())
+    );
+    cx.write_to_clipboard(ClipboardItem::new_string("two\nlines".into()));
+    cx.simulate_keystrokes("secondary-v");
+    assert_eq!(text(&input, cx), "two lines");
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(text(&input, cx), "");
+    cx.simulate_keystrokes("secondary-z secondary-shift-z secondary-shift-z");
+    assert_eq!(text(&input, cx), "two lines");
+}
+
+#[gpui::test]
+fn an_input_method_composes_then_replaces(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("a😀");
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "ni", Some(1..1), window, cx);
+            assert_eq!(input.marked_text_range(window, cx), Some(3..5));
+            let selection = input.selected_text_range(true, window, cx);
+            assert_eq!(selection.map(|s| s.range), Some(4..4));
+            input.replace_text_in_range(None, "你", window, cx);
+            assert_eq!(input.text(), "a😀你");
+            assert_eq!(input.marked_text_range(window, cx), None);
+            // Reconversion names the range that it replaces.
+            input.replace_text_in_range(Some(1..3), "b", window, cx);
+            assert_eq!(input.text(), "ab你");
+        });
+    });
+}
+
+#[gpui::test]
+fn blur_ends_a_composition_within_the_length_limit(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    input.update(cx, |input, cx| input.set_max_length(Some(3), cx));
+    cx.simulate_input("abcdef");
+    assert_eq!(text(&input, cx), "abc");
+    cx.simulate_keystrokes("backspace");
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, "long", None, window, cx);
+        });
+        window.blur(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&input, cx), "abl");
+}
+
+#[gpui::test]
+fn mouse_places_extends_and_multi_clicks(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one two three");
+    let from = boundary(&input, 4, cx);
+    let to = boundary(&input, 9, cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        to + point(px(0.), px(300.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    assert_eq!(selected(&input, cx), "two t");
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    assert_eq!(selected(&input, cx), "two t");
+
+    let inside = boundary(&input, 7, cx);
+    cx.simulate_click(inside, Modifiers::shift());
+    assert_eq!(selected(&input, cx), "two");
+
+    let click = |click_count| MouseDownEvent {
+        position: from + point(px(8.), px(0.)),
+        button: MouseButton::Left,
+        click_count,
+        ..Default::default()
+    };
+    cx.simulate_event(click(2));
+    assert_eq!(selected(&input, cx), "two");
+    cx.simulate_event(click(3));
+    assert_eq!(selected(&input, cx), "one two three");
+}
+
+#[gpui::test]
+fn multi_line_moves_between_wrapped_and_hard_lines(cx: &mut TestAppContext) {
+    let (stage, input, cx) = form(cx, true);
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("cdef");
+    cx.simulate_keystrokes("up");
+    cx.simulate_input("X");
+    assert_eq!(text(&input, cx), "abX\ncdef");
+    // The column survives a shorter line.
+    cx.simulate_keystrokes("down end up down");
+    cx.simulate_input("Y");
+    assert_eq!(text(&input, cx), "abX\ncdefY");
+    cx.simulate_keystrokes("secondary-enter");
+    stage.read_with(cx, |stage, _| {
+        assert_eq!(stage.state.events.last(), Some(&TextInputEvent::Submitted));
+    });
+
+    input.update(cx, |input, cx| input.set_text(&"word ".repeat(20), cx));
+    cx.run_until_parked();
+    let end = boundary(&input, 100, cx);
+    assert!(end.y > px(LINE * 2.), "the text wraps: {end:?}");
+    cx.simulate_keystrokes("home shift-up");
+    let first = selected(&input, cx);
+    assert!(
+        first.len() > 5 && first.len() < 50 && first.starts_with("word"),
+        "{first:?}"
+    );
+}
+
+#[gpui::test]
+fn long_text_scrolls_to_the_caret(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input(&"x".repeat(100));
+    let caret = boundary(&input, 100, cx);
+    assert!(caret.x <= px(200.), "{caret:?}");
+    cx.simulate_keystrokes("home");
+    assert_eq!(boundary(&input, 0, cx).x, px(1.));
+}
+
+#[gpui::test]
+fn a_fixed_height_scrolls_to_the_caret(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)), cx)
+    });
+    for _ in 0..9 {
+        cx.simulate_keystrokes("enter");
+    }
+    assert_eq!(boundary(&input, 9, cx).y, px(50.));
+}
+
+#[gpui::test]
+fn a_disabled_input_ignores_everything(cx: &mut TestAppContext) {
+    let (stage, input, cx) = form(cx, false);
+    input.update(cx, |input, cx| {
+        input.set_text("fixed", cx);
+        input.set_disabled(true, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+    cx.simulate_input("nope");
+    cx.simulate_keystrokes("tab backspace");
+    assert_eq!(text(&input, cx), "fixed");
+    assert_eq!(selected(&input, cx), "");
+    stage.read_with(cx, |stage, _| assert_eq!(stage.state.events, []));
+}

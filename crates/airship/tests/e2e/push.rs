@@ -1,0 +1,248 @@
+//! Push from the opt-in to the click.
+
+use std::{sync::Arc, time::Duration};
+
+use airship::{
+    Airship, Error, EventStream, Feature, NotificationDefaults, Permission, PermissionStatus,
+    PushEvent, PushMessage,
+};
+use airship_core::testing::TEST_EPOCH_MS;
+use serde_json::{Value, json};
+
+use crate::support::{App, FakePermission, World, field, packed_layout};
+
+impl App {
+    async fn subscribed(self) -> (Self, EventStream<PushEvent>) {
+        let events = self.airship.push().events();
+        self.wait_for(self.airship.push().register()).await.unwrap();
+        self.until_opted_in(true).await;
+        (self, events)
+    }
+
+    async fn until_opted_in(&self, expected: bool) {
+        self.until_true("change of the opt-in", || {
+            self.channel().registration["opt_in"] == expected
+        })
+        .await;
+    }
+
+    async fn push(&self, payload: Value) {
+        let id = self.airship.channel().id().unwrap();
+        self.server.send_push(id.as_str(), payload).await.unwrap();
+    }
+
+    fn clicks(&self) -> Vec<Value> {
+        let events = self.server.web_events().into_iter();
+        events.filter(|it| it["event_type"] == "click").collect()
+    }
+}
+
+async fn shown(app: &App, events: &mut EventStream<PushEvent>) -> Arc<PushMessage> {
+    match app.wait_for(events.recv()).await {
+        Some(PushEvent::Show(push)) => push,
+        other => panic!("expected a notification, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_encrypted_push_becomes_a_notification_with_the_apps_defaults() {
+    let world = World::new().await;
+    let app = world.launch_with(|config| {
+        config.notification_defaults(NotificationDefaults {
+            title: Some("Tidewater".into()),
+            icon: Some("https://tidewater.example/icon.png".into()),
+            action_url: Some("https://tidewater.example/".into()),
+        })
+    });
+    app.create_channel().await;
+    let (app, mut events) = app.subscribed().await;
+    let subscription = &app.channel().registration["web"]["subscription"];
+    assert!(subscription["p256dh"].is_string() && subscription["auth"].is_string());
+
+    app.push(json!({ "send_id": "silent" })).await;
+    let past = TEST_EPOCH_MS / 1000 - 60;
+    app.push(json!({ "send_id": "late", "body": "Too late", "expiry": past }))
+        .await;
+    app.push(json!({ "send_id": "a", "body": "The 9:40 is boarding" }))
+        .await;
+    let push = shown(&app, &mut events).await;
+    assert_eq!(push.push_id, "a", "the others are not for the user");
+    assert_eq!(push.alert.as_deref(), Some("The 9:40 is boarding"));
+    assert_eq!(push.title.as_deref(), Some("Tidewater"));
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_notification_is_taken_down_when_it_expires() {
+    let app = App::registered().await;
+    let (app, mut events) = app.subscribed().await;
+    let soon = app.clock_ms() / 1000 + 30;
+    app.push(json!({ "send_id": "b", "body": "Last call", "expiry": soon }))
+        .await;
+    shown(&app, &mut events).await;
+    app.clock.advance(Duration::from_secs(31));
+    let push_id = "b".to_owned();
+    let event = app.wait_for(events.recv()).await;
+    assert_eq!(event, Some(PushEvent::Close { push_id }));
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_click_changes_the_audience_is_reported_and_leads_somewhere() {
+    let (app, mut events) = App::registered().await.subscribed().await;
+    let scene = json!({ "type": "empty_view" });
+    app.push(json!({
+        "send_id": "send-1",
+        "body": "Fares from $19",
+        "action": {
+            "^u": "https://tidewater.example/deals",
+            "^+t": ["clicked"],
+            "^t": [{ "type": "contact", "action": "add", "group": "loyalty", "tags": ["gold"] }],
+            "^sl": [{ "type": "channel", "action": "subscribe", "list": "sailing_delays" }],
+            "^+e": { "name": "deal_opened", "value": 19 },
+            "^sc": { "dsl": packed_layout(scene), "reporting_context": { "campaign": "deals" } },
+        },
+    }))
+    .await;
+    let push = shown(&app, &mut events).await;
+    app.wait_for(app.airship.push().notification_clicked(&push))
+        .await;
+    let push_id = "send-1".to_owned();
+    let event = app.wait_for(events.recv()).await;
+    assert_eq!(event, Some(PushEvent::Close { push_id }));
+    assert_eq!(app.host.did(), ["opened https://tidewater.example/deals"]);
+
+    let display = app.next_display().await;
+    assert_eq!(display.message.details.id, "send-1");
+    display.open_scene();
+    let displays = app.until_events("in_app_display", 1).await;
+    let campaign = "/data/context/reporting_context/campaign";
+    assert_eq!(field(&displays, campaign), ["deals"]);
+
+    let click = app.until("the click", || app.clicks().pop()).await;
+    assert_eq!(click["send_id"], "send-1");
+    assert_eq!(app.clicks().len(), 1);
+    let tracked = app.until_events("enhanced_custom_event", 1).await;
+    assert_eq!(field(&tracked, "/data/event_name"), ["deal_opened"]);
+    app.until_true("the audience changes", || {
+        let (channel, contact) = (app.channel(), app.contact().unwrap());
+        let has = |tags: Option<&std::collections::BTreeSet<String>>, tag: &str| {
+            tags.is_some_and(|tags| tags.contains(tag))
+        };
+        has(channel.tags.get("device"), "clicked")
+            && has(contact.tags.get("loyalty"), "gold")
+            && channel.subscription_lists.contains("sailing_delays")
+    })
+    .await;
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_button_has_its_own_actions_and_click() {
+    let (app, mut events) = App::registered().await.subscribed().await;
+    app.push(json!({
+        "send_id": "send-2",
+        "body": "Your ferry is late",
+        "action": { "^u": "https://tidewater.example/", "^+t": ["body"] },
+        "buttons": [{
+            "id": "rebook",
+            "label": "Rebook",
+            "actions": {
+                "open": { "type": "url", "content": "https://tidewater.example/rebook" },
+                "add_tag": "rebooked",
+            },
+        }],
+    }))
+    .await;
+    let push = shown(&app, &mut events).await;
+    let clicked = app
+        .airship
+        .push()
+        .notification_button_clicked(&push, "rebook");
+    app.wait_for(clicked).await;
+    assert_eq!(app.host.did(), ["opened https://tidewater.example/rebook"]);
+    app.until_true("the button's tag", || {
+        let tags = app.channel().tags;
+        let device = tags.get("device");
+        device.is_some_and(|it| it.contains("rebooked") && !it.contains("body"))
+    })
+    .await;
+    let clicks = app.until_events("enhanced_custom_event", 1).await;
+    assert_eq!(field(&clicks, "/data/event_name"), ["button--rebook"]);
+    assert_eq!(field(&clicks, "/data/conversion_metadata"), ["send-2"]);
+    assert!(app.clicks().is_empty(), "the body was not clicked");
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn the_opt_in_follows_the_permission_and_the_feature() {
+    let app = App::registered().await;
+    let user = Arc::new(FakePermission::answered_with(PermissionStatus::Denied));
+    let permissions = app.airship.permissions();
+    permissions.set_delegate(Permission::DisplayNotifications, user.clone());
+    let refused = app.wait_for(app.airship.push().register()).await;
+    assert_eq!(refused, Err(Error::UserDeniedPermission));
+    assert!(!app.airship.push().is_opted_in());
+
+    user.change_to(PermissionStatus::Granted);
+    let (app, _events) = app.subscribed().await;
+    let address = app.channel().registration["push_address"].clone();
+
+    user.change_to(PermissionStatus::Denied);
+    app.airship.foreground();
+    app.until_opted_in(false).await;
+    user.change_to(PermissionStatus::Granted);
+    app.airship.foreground();
+    app.until_opted_in(true).await;
+
+    let privacy = app.airship.privacy();
+    privacy.disable([Feature::Push]).unwrap();
+    app.until_opted_in(false).await;
+    let off = app.wait_for(app.airship.push().register()).await;
+    assert_eq!(off, Err(Error::FeatureDisabled(Feature::Push)));
+    privacy.enable([Feature::Push]).unwrap();
+    app.until_opted_in(true).await;
+    assert_eq!(app.channel().registration["push_address"], address);
+
+    app.wait_for(app.airship.push().opt_out()).await.unwrap();
+    app.until_opted_in(false).await;
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_subscription() {
+    let world = World::new().await;
+    let first = world.launch();
+    assert!(first.airship.can_register().await);
+    let id = first.wait_for(first.airship.register()).await.unwrap();
+    first.until_opted_in(true).await;
+    first.finish().await;
+
+    let second = world.launch();
+    let mut events = second.airship.push().events();
+    assert!(second.airship.push().is_opted_in());
+    assert_eq!(second.airship.channel().id(), Some(id));
+    let mut connection = second.airship.push().connection().unwrap();
+    let connected = connection.wait_for(|it| *it == airship::ConnectionState::Connected);
+    second.wait_for(connected).await.unwrap();
+    second.push(json!({ "body": "Good morning" })).await;
+    let push = shown(&second, &mut events).await;
+    assert_eq!(push.alert.as_deref(), Some("Good morning"));
+    second.finish().await;
+}
+
+#[tokio::test]
+async fn without_a_push_service_there_is_no_push() {
+    let world = World::new().await;
+    let airship = Airship::builder_with(world.core(|config| config))
+        .build()
+        .unwrap();
+    airship.start();
+    assert!(!airship.push().is_supported());
+    let refused = airship.push().register().await;
+    assert!(
+        matches!(refused, Err(Error::InvalidConfiguration(_))),
+        "{refused:?}"
+    );
+    crate::support::assert_no_violations(&world.server);
+}

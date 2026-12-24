@@ -1,0 +1,266 @@
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
+
+use airship_core::Error;
+use airship_forms::{
+    Automatic, EmailChannel, FormChannels, FormText, ModalEvent, ModalOptions, SmsChannel,
+    SubscriptionModal, SubscriptionOptions, Timing, Translations,
+};
+use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+
+use crate::support::{Computer, Server, click, fill, press, quit, says, settle, show};
+
+const WEEK: u64 = 7 * 24 * 60 * 60;
+
+/// Appears after 20 s, leaves after 15 s and asks again after a week.
+fn automatic() -> Automatic {
+    Automatic::new(Timing {
+        appear_after: Duration::from_secs(20),
+        disappear_after: Some(Duration::from_secs(15)),
+        ask_again_after: Duration::from_secs(WEEK),
+    })
+}
+
+fn start<'a>(
+    cx: &'a mut TestAppContext,
+    computer: &Computer,
+    server: &Arc<Server>,
+    automatic: Option<Automatic>,
+) -> (Entity<SubscriptionModal>, &'a mut VisualTestContext) {
+    let channels = FormChannels::Email(EmailChannel::default());
+    start_with(cx, computer, server, channels, automatic)
+}
+
+fn start_with<'a>(
+    cx: &'a mut TestAppContext,
+    computer: &Computer,
+    server: &Arc<Server>,
+    channels: FormChannels,
+    automatic: Option<Automatic>,
+) -> (Entity<SubscriptionModal>, &'a mut VisualTestContext) {
+    let texts = Translations::new("en", FormText::new("I accept the terms."));
+    let form = SubscriptionOptions::new(channels, texts);
+    let options = ModalOptions {
+        automatic,
+        ..ModalOptions::default()
+    };
+    let services = server.clone();
+    let environment = computer.environment("en-US");
+    show(cx, |window, cx| {
+        cx.new(|cx| SubscriptionModal::new(form, options, services, environment, window, cx))
+    })
+}
+
+fn is_open(cx: &mut VisualTestContext) -> bool {
+    settle(cx);
+    cx.debug_bounds("panel").is_some()
+}
+
+fn open(modal: &Entity<SubscriptionModal>, cx: &mut VisualTestContext) -> bool {
+    let opened = modal.update(cx, |modal, cx| modal.open(cx));
+    settle(cx);
+    opened
+}
+
+fn sign_up(cx: &mut VisualTestContext) {
+    // The field has focus already.
+    cx.simulate_input("ann@shop.example");
+    click(cx, "terms");
+    click(cx, "submit");
+}
+
+#[gpui::test]
+fn an_ignored_modal_leaves_and_returns_after_a_week(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (_, first) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait_millis(19_999, first);
+    assert!(!is_open(first));
+    computer.wait_millis(1, first);
+    assert!(is_open(first));
+    computer.wait_millis(14_999, first);
+    assert!(is_open(first));
+    computer.wait_millis(1, first);
+    assert!(!is_open(first));
+    quit(first);
+
+    let (_, second) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(60, second);
+    assert!(!is_open(second), "asked a minute ago");
+    computer.wait(WEEK, second);
+    assert!(!is_open(second), "decided once per start");
+    quit(second);
+
+    let (_, third) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, third);
+    assert!(is_open(third));
+}
+
+#[gpui::test]
+fn typing_keeps_the_modal(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (_, cx) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, cx);
+    cx.simulate_input("a");
+    computer.wait(60, cx);
+    assert!(is_open(cx));
+}
+
+#[gpui::test]
+fn a_registered_user_is_not_asked_again(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let (_, first) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, first);
+    sign_up(first);
+    assert_eq!(server.sent().len(), 1);
+    assert!(says(first, "You are signed up"));
+    computer.wait_millis(4_999, first);
+    assert!(is_open(first));
+    computer.wait_millis(1, first);
+    assert!(!is_open(first));
+    quit(first);
+
+    computer.clock.advance(Duration::from_secs(100 * WEEK));
+    let (modal, second) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, second);
+    assert!(!is_open(second));
+    assert!(open(&modal, second), "the app still can");
+}
+
+#[gpui::test]
+fn giving_up_on_the_second_address_ends_the_form(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let both = FormChannels::Both(EmailChannel::default(), SmsChannel::new("15035550100"));
+    let (modal, cx) = start_with(cx, &computer, &server, both, None);
+    open(&modal, cx);
+    cx.simulate_input("ann@shop.example");
+    fill(cx, "phone", "4915550142");
+    click(cx, "terms");
+    server.fail_next(Error::Timeout);
+    click(cx, "submit");
+    computer.wait(60, cx);
+    assert!(is_open(cx), "one address is still open");
+
+    fill(cx, "email", "");
+    click(cx, "submit");
+    assert!(says(cx, "You are signed up"));
+    assert_eq!(server.sent().len(), 2);
+    computer.wait(5, cx);
+    assert!(!is_open(cx));
+}
+
+#[gpui::test]
+fn the_app_can_veto_without_using_up_the_question(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let may_open = Rc::new(Cell::new(false));
+    let automatic = Automatic {
+        predicate: Some(Rc::new({
+            let may_open = may_open.clone();
+            move |_| may_open.get()
+        })),
+        ..automatic()
+    };
+    let (_, first) = start(cx, &computer, &server, Some(automatic.clone()));
+    computer.wait(20, first);
+    assert!(!is_open(first));
+    quit(first);
+
+    may_open.set(true);
+    let (_, second) = start(cx, &computer, &server, Some(automatic));
+    computer.wait(20, second);
+    assert!(is_open(second));
+}
+
+#[gpui::test]
+fn opening_by_hand_cancels_the_timing(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (modal, first) = start(cx, &computer, &server, Some(automatic()));
+    assert!(open(&modal, first));
+    computer.wait(60, first);
+    assert!(is_open(first), "nobody closed it");
+    assert!(modal.update(first, |modal, cx| modal.close(cx)));
+    assert!(!modal.update(first, |modal, cx| modal.close(cx)));
+    computer.wait(60, first);
+    assert!(!is_open(first));
+    drop(modal);
+    quit(first);
+
+    let (_, second) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, second);
+    assert!(is_open(second), "opening by hand does not count as asking");
+}
+
+#[gpui::test]
+fn focus_stays_inside_until_escape(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (modal, cx) = start(cx, &computer, &server, None);
+    let mut events = cx.events(&modal);
+    press(cx, "tab");
+    let host = cx.update(|window, cx| window.focused(cx));
+    assert!(host.is_some());
+    assert!(open(&modal, cx));
+
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let focused = cx.update(|window, cx| window.focused(cx));
+        assert_ne!(focused, host);
+        seen.push(focused);
+        press(cx, "tab");
+    }
+    let focused = cx.update(|window, cx| window.focused(cx));
+    assert_eq!(focused, seen[0], "field, button, terms, close and around");
+
+    press(cx, "escape");
+    assert!(!is_open(cx));
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), host);
+    assert_eq!(events.try_recv().ok(), Some(ModalEvent::Opened));
+    assert_eq!(events.try_recv().ok(), Some(ModalEvent::Closed));
+}
+
+#[gpui::test]
+fn the_cross_and_the_backdrop_close_it(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (modal, cx) = start(cx, &computer, &server, None);
+    open(&modal, cx);
+    click(cx, "close");
+    assert!(!is_open(cx));
+
+    open(&modal, cx);
+    cx.simulate_input("ann");
+    cx.simulate_click(point(px(4.), px(4.)), Modifiers::none());
+    assert!(!is_open(cx));
+    open(&modal, cx);
+    assert!(says(cx, "ann"), "what was typed is still there");
+}
+
+#[gpui::test]
+fn only_one_modal_is_open_at_a_time(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (first, _) = start(cx, &computer, &server, None);
+    let (second, second_cx) = start(cx, &computer, &server, None);
+    assert!(first.update(second_cx, |modal, cx| modal.open(cx)));
+    assert!(!first.update(second_cx, |modal, cx| modal.open(cx)));
+    assert!(!open(&second, second_cx));
+    first.update(second_cx, |modal, cx| modal.close(cx));
+    assert!(open(&second, second_cx));
+    drop(second);
+    quit(second_cx);
+    assert!(cx.update(|cx| first.update(cx, |modal, cx| modal.open(cx))));
+}
+
+#[gpui::test]
+fn a_registration_goes_on_behind_a_closed_modal(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let (modal, cx) = start(cx, &computer, &server, None);
+    open(&modal, cx);
+    let answer = server.hold_next();
+    sign_up(cx);
+    press(cx, "escape");
+    assert!(!is_open(cx));
+    answer.send(()).unwrap();
+    settle(cx);
+    let form = modal.read_with(cx, |modal, _| modal.form().clone());
+    assert!(form.read_with(cx, |form, _| form.is_complete()));
+
+    open(&modal, cx);
+    assert!(!says(cx, "ann@shop.example"), "ready for another address");
+    assert!(cx.debug_bounds("submit").is_some());
+}

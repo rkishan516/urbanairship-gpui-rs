@@ -1,0 +1,79 @@
+# Drawing scenes with GPUI
+
+Which GPUI elements stand for which parts of a layout, and where the picture differs from the web SDK.
+Crate: `airship-scene-view`. The format and the behaviour are in [layout.md](layout.md), and
+`SceneState` of `airship-layout` decides all of it. The view turns input into `SceneEvent`s and carries
+out `SceneEffect`s.
+
+## Where things are
+
+| Path in `src` | Holds |
+| --- | --- |
+| `scene_view/` | the entity, the clock, effects, gestures of a pager |
+| `presentation/` | the box, place, entrance and way out of modal, banner and embedded |
+| `draw/` | one function per view type, starting at `draw` in `draw/mod.rs` |
+| `style.rs` | `Slot`, the size a parent gives to a view, and corners, margins, shadows |
+| `check.rs`, `services.rs`, `event.rs` | what the host asks, provides and hears |
+
+## Presentations
+
+| Presentation | Drawn as |
+| --- | --- |
+| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape and a press on the shade close it if the layout allows. |
+| banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer and during a drag. |
+| embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
+
+A modal and a banner are laid out in the window, wherever the host renders the entity. They come and go
+over 300 ms unless the layout names a transition. The clock sleeps until `SceneState::next_deadline`,
+so a scene that waits for the user draws nothing. While a story indicator moves, it ticks every 100 ms.
+It stops while the window is hidden, while the host says `set_on_page(false)`, and while a banner is
+held. It goes on while the window is visible and inactive.
+
+## View types
+
+| `type` | Drawn as |
+| --- | --- |
+| `container` | a grid of one cell, so that every item lies in it and an `auto` height is that of the tallest |
+| `linear_layout` | a flex row or column. Rows turn round in RTL. |
+| `scroll_layout` | an `overflow_scroll` element with a focus stop and arrow keys once it overflows |
+| `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
+| `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. |
+| `media` | airship-ui `RemoteImage`. Videos: see below. |
+| `stack_image_view` | images, icons and shapes over each other |
+| `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
+| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. A pressed button fades unless its tap effect is `none`. |
+| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |
+| `dropdown_input` | airship-ui `Select` |
+| `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
+| `pager` | the page, and during a drag or a turn its neighbour. Turning takes 300 ms, a swipe needs 60 px or 20% of a narrow pager. |
+| `pager_indicator`, `story_indicator` | shapes and bars that read out their numbers |
+| controllers, `async_view_controller` | their child, or their placeholder |
+| `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
+
+Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
+
+## What GPUI cannot show
+
+GPUI has neither web views nor videos. `SceneServices::provides` says which of them the host has.
+Without one:
+
+- `can_display` refuses an HTML in-app message, because only a web view can offer the bridge that closes
+  it. The same goes for a custom view and for a view type that `airship-layout` does not know.
+- A `web_view` in a scene becomes a button that opens the page in the browser.
+- A video becomes a button that opens it. A background video is left out.
+
+## Known differences
+
+| Topic | Here |
+| --- | --- |
+| Rounded clipping | GPUI clips to rectangles, so a parent hands its corners to the children that reach them. A child that crosses a corner some other way is not cut, for example while it scrolls. |
+| Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
+| Pager with an `auto` height | as high as the current page |
+| Text | no kerning control. Raised and lowered text is only smaller. A highlight has square corners. |
+| Generic font names | `serif` and `monospace` become a common font of the system, `sans-serif` the font of the window |
+| Images | no blend modes and no parallax. An image in its natural size is cut at a box of known height, and else shrinks to the width of its parent. |
+| Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
+| Explode transition | fades and comes a little out of its corner, without scaling |
+| Orientation lock | ignored, as on the web |
+| Assistive technology | GPUI 0.3 has no live regions, so errors and new pages are not announced. It cannot hide a part of the tree either. |
+| Unnamed image buttons | have no name for assistive technology if the layout gives none |

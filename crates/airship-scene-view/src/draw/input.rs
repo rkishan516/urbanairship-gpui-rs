@@ -1,0 +1,340 @@
+use std::collections::HashMap;
+
+use airship_layout::model::{
+    Dropdown, LabelRelation, NodeId, TextAppearance, TextInput as TextInputModel, TextInputType,
+    View,
+};
+use airship_layout::scene::SceneEvent;
+use airship_ui::{
+    InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
+};
+use gpui::{
+    AnyElement, App, BoxShadow, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
+    StyleRefinement, Subscription, Window, div, hsla, point, prelude::*, px,
+};
+
+use super::{Frame, Name, graphic, hugs, part_id};
+use crate::scene_view::SceneView;
+use crate::style::{self, Slot};
+
+/// The room between the border of a field and its text.
+const PADDING: f32 = 10.;
+const MULTILINE_ROWS: f64 = 3.;
+
+/// The fields that keep a caret, a selection or an open list between frames.
+#[derive(Default)]
+pub(crate) struct Controls {
+    texts: HashMap<NodeId, Control<TextInput>>,
+    selects: HashMap<NodeId, Control<Select>>,
+}
+
+impl Controls {
+    /// Whether the caret is in one of the text fields.
+    pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        let mut texts = self.texts.values();
+        texts.any(|it| it.entity.focus_handle(cx).is_focused(window))
+    }
+}
+
+struct Control<T> {
+    entity: Entity<T>,
+    look: Option<Look>,
+    _changes: Subscription,
+}
+
+/// What a control was last told, so that it only hears about changes.
+#[derive(Debug, Clone, PartialEq)]
+struct Look {
+    style: StyleRefinement,
+    focused: StyleRefinement,
+    name: SharedString,
+    placeholder: SharedString,
+    placeholder_color: Hsla,
+    /// Behind the open list of a select.
+    list_color: Hsla,
+    is_disabled: bool,
+    options: Vec<SelectOption>,
+}
+
+impl SceneView {
+    pub(super) fn draw_text_input(
+        &mut self,
+        view: &View,
+        input: &TextInputModel,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_multiline = input.input_type == TextInputType::TextMultiline;
+        let placeholder = input.placeholder.clone().unwrap_or_default();
+        let mut look = self.look(view, &input.text_appearance, placeholder.into(), cx);
+        look.style = look.style.flex_1().min_w_0();
+        if is_multiline && hugs(slot.height) {
+            let line = self.font_size(&input.text_appearance) * 1.25;
+            let height = line * MULTILINE_ROWS + 2. * f64::from(PADDING);
+            look.style = look.style.min_h(style::points(height));
+        }
+        let mut children = Vec::new();
+        if input.input_type == TextInputType::Sms && !input.locales.is_empty() {
+            children.push(self.draw_locales(view, input, &look, window, cx));
+        }
+        children.push(self.sync_text_input(view.id, is_multiline, look, window, cx));
+        if let Some(icon) = self.state.icon(view.id) {
+            let glyph = graphic::Layer::Glyph(graphic::glyph(icon, &self.state));
+            children.push(
+                div()
+                    .flex_none()
+                    .relative()
+                    .size(graphic::DEFAULT_SIDE)
+                    .mx(px(PADDING))
+                    .child(graphic::stack(part_id(view.id, "icon_end"), vec![glyph]))
+                    .into_any_element(),
+            );
+        }
+        self.frame_field(view, slot, children, cx)
+    }
+
+    /// The countries of an SMS input, in front of the number.
+    fn draw_locales(
+        &mut self,
+        view: &View,
+        input: &TextInputModel,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let options = input.locales.iter().enumerate().map(|(index, locale)| {
+            let label = format!("{} {}", locale.country_code, locale.prefix);
+            SelectOption::new(index.to_string(), label)
+        });
+        let look = Look {
+            style: look.style.clone().flex_none().max_w(px(140.)),
+            name: self.words(&["ua_country_code"], "Country code"),
+            options: options.collect(),
+            ..look.clone()
+        };
+        let node = view.id;
+        let selected = self.state.sms_locale(node);
+        self.sync_select(node, Some(selected), look, window, cx, move |index| {
+            SceneEvent::SmsLocaleSelected { input: node, index }
+        })
+    }
+
+    pub(super) fn draw_dropdown(
+        &mut self,
+        view: &View,
+        dropdown: &Dropdown,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let placeholder = dropdown.placeholder.clone().unwrap_or_default();
+        let mut look = self.look(view, &dropdown.text_appearance, placeholder.into(), cx);
+        look.style = look.style.flex_1().min_w_0();
+        let order = self.state.item_order(view.id);
+        look.options = order
+            .into_iter()
+            .filter_map(|index| {
+                let option = dropdown.options.get(index)?;
+                let keys: Vec<&String> = option.refs.iter().chain(&option.r#ref).collect();
+                let label = self.words(&keys, &option.label);
+                Some(SelectOption::new(index.to_string(), label))
+            })
+            .collect();
+        let node = view.id;
+        let selected = self.state.selected_option(node);
+        let select = self.sync_select(node, selected, look, window, cx, move |index| {
+            SceneEvent::OptionSelected {
+                dropdown: node,
+                index,
+            }
+        });
+        self.frame_field(view, slot, vec![select], cx)
+    }
+
+    fn frame_field(
+        &mut self,
+        view: &View,
+        slot: Slot,
+        children: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_rtl = self.is_rtl();
+        let row = div()
+            .flex()
+            .when(is_rtl, |row| row.flex_row_reverse())
+            .items_center()
+            .w_full()
+            .when(!hugs(slot.height), |row| row.h_full())
+            // A press in a field selects text. It is no gesture of the pager.
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .children(children);
+        let mut frame = Frame::column(vec![row.into_any_element()]).with_role(Role::Group);
+        frame.name = Name::Inside;
+        self.frame(view, slot, frame, cx)
+    }
+
+    fn look(
+        &self,
+        view: &View,
+        appearance: &TextAppearance,
+        placeholder: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Look {
+        let name = self
+            .description(view.id)
+            .or_else(|| self.name_from_label(view, LabelRelation::Labels))
+            .unwrap_or_else(|| placeholder.clone());
+        let name = match self.name_from_label(view, LabelRelation::Describes) {
+            Some(more) => format!("{name}. {more}").into(),
+            None => name,
+        };
+        let text = appearance.color.as_ref();
+        let text = text.map_or(gpui::black(), |color| style::hsla(self.state.color(color)));
+        let placeholder_color = appearance.place_holder_color.as_ref();
+        let ring = BoxShadow {
+            color: self.focus_ring(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: true,
+        };
+        Look {
+            style: self.text_style(appearance, cx).p(px(PADDING)),
+            focused: StyleRefinement::default().shadow(vec![ring]),
+            name,
+            placeholder,
+            placeholder_color: placeholder_color.map_or(text.opacity(0.6), |color| {
+                style::hsla(self.state.color(color))
+            }),
+            list_color: if text.l > 0.6 {
+                hsla(0., 0., 0.13, 1.)
+            } else {
+                gpui::white()
+            },
+            is_disabled: !self.state.is_enabled(view.id),
+            options: Vec::new(),
+        }
+    }
+
+    fn sync_text_input(
+        &mut self,
+        node: NodeId,
+        is_multiline: bool,
+        look: Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let control = self.controls.texts.entry(node).or_insert_with(|| {
+            let entity = cx.new(|cx| {
+                if is_multiline {
+                    TextInput::multi_line(window, cx)
+                } else {
+                    TextInput::single_line(window, cx)
+                }
+            });
+            let changes =
+                cx.subscribe_in(&entity, window, move |this, input, event, window, cx| {
+                    if *event == TextInputEvent::Changed {
+                        let text = input.read(cx).text().to_owned();
+                        this.apply(SceneEvent::TextChanged { input: node, text }, window, cx);
+                    }
+                });
+            Control {
+                entity,
+                look: None,
+                _changes: changes,
+            }
+        });
+        let text = self.state.text(node);
+        if control.entity.read(cx).text() != text {
+            control
+                .entity
+                .update(cx, |input, cx| input.set_text(text, cx));
+        }
+        if control.look.as_ref() != Some(&look) {
+            control.entity.update(cx, |input, cx| {
+                input.set_label(look.name.clone(), cx);
+                input.set_placeholder(look.placeholder.clone(), cx);
+                input.set_colors(
+                    InputColors {
+                        placeholder: look.placeholder_color,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                // Disabling ends a selection, so it is only said when it changes.
+                if input.is_disabled() != look.is_disabled {
+                    input.set_disabled(look.is_disabled, cx);
+                }
+                input.set_style(|_| look.style.clone(), cx);
+                input.set_focused_style(|_| look.focused.clone(), cx);
+            });
+            control.look = Some(look);
+        }
+        control.entity.clone().into_any_element()
+    }
+
+    fn sync_select(
+        &mut self,
+        node: NodeId,
+        selected: Option<usize>,
+        look: Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        chosen: impl Fn(usize) -> SceneEvent + 'static,
+    ) -> AnyElement {
+        let ring = self.focus_ring();
+        let control = self.controls.selects.entry(node).or_insert_with(|| {
+            let entity = cx.new(|cx| Select::new(Vec::new(), window, cx));
+            let changes =
+                cx.subscribe_in(&entity, window, move |this, select, event, window, cx| {
+                    let SelectEvent::Changed = event;
+                    let index = select
+                        .read(cx)
+                        .selected()
+                        .and_then(|it| it.value.parse().ok());
+                    if let Some(index) = index {
+                        this.apply(chosen(index), window, cx);
+                    }
+                });
+            Control {
+                entity,
+                look: None,
+                _changes: changes,
+            }
+        });
+        if control.look.as_ref() != Some(&look) {
+            control.entity.update(cx, |select, cx| {
+                if control.look.as_ref().map(|it| &it.options) != Some(&look.options) {
+                    select.set_options(look.options.clone(), cx);
+                }
+                if control.look.as_ref().map(|it| it.is_disabled) != Some(look.is_disabled) {
+                    select.set_disabled(look.is_disabled, cx);
+                }
+                select.set_label(look.name.clone(), cx);
+                select.set_placeholder(look.placeholder.clone(), cx);
+                select.set_colors(
+                    SelectColors {
+                        placeholder: look.placeholder_color,
+                        options: look.list_color,
+                        options_border: look.placeholder_color.opacity(0.4),
+                        highlight: ring.opacity(0.25),
+                    },
+                    cx,
+                );
+                select.set_style(|_| look.style.clone(), cx);
+                select.set_focused_style(|_| look.focused.clone(), cx);
+            });
+            control.look = Some(look);
+        }
+        let wanted = selected.map(|index| index.to_string());
+        let current = control.entity.read(cx).selected();
+        if current.map(|it| it.value.as_ref()) != wanted.as_deref() {
+            control
+                .entity
+                .update(cx, |select, cx| select.set_selected(wanted.as_deref(), cx));
+        }
+        control.entity.clone().into_any_element()
+    }
+}

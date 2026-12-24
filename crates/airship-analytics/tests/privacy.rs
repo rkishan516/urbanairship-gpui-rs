@@ -1,0 +1,249 @@
+//! What is collected and kept when features are off, and metered usage.
+
+mod common;
+
+use std::time::Duration;
+
+use airship_analytics::CustomEvent;
+use airship_core::{
+    Error, Feature, Storage,
+    seams::{EventSink, MeteredUsage},
+    testing::TEST_EPOCH_MS,
+};
+use common::{Fixture, USAGE, WEB_EVENTS, answer, header, settle};
+use serde_json::json;
+
+fn usage(id: &str) -> MeteredUsage {
+    MeteredUsage {
+        event_id: id.into(),
+        usage_type: "in_app_experience_impression".into(),
+        product: "product-1".into(),
+        entity_id: "message-1".into(),
+        reporting_context: Some(json!({"campaign": 1})),
+        contact_id: None,
+        timestamp_ms: TEST_EPOCH_MS,
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_recorded_while_analytics_are_off() {
+    let f = Fixture::new();
+    f.analytics.set_enabled(false).unwrap();
+    assert!(!f.analytics.is_enabled());
+
+    let tracked = f.analytics.track(CustomEvent::new("one")).await;
+    assert_eq!(tracked, Err(Error::AnalyticsDisabled));
+    let screen = f.analytics.track_screen("home").await;
+    assert_eq!(screen, Err(Error::AnalyticsDisabled));
+    let click = f.analytics.notification_clicked("send-1");
+    assert_eq!(click, Err(Error::AnalyticsDisabled));
+    let identifiers = f.analytics.associated_identifiers();
+    let edit = identifiers.edit().add("a", "1").apply().await;
+    assert_eq!(edit, Err(Error::AnalyticsDisabled));
+    assert!(identifiers.list().unwrap().is_empty());
+    f.analytics.app_init();
+    f.analytics.foreground();
+    assert_eq!(f.analytics.session_id(), None);
+    f.advance(Duration::from_secs(3600)).await;
+    assert!(f.requests("").is_empty());
+
+    f.analytics.set_enabled(true).unwrap();
+    f.analytics.track(CustomEvent::new("two")).await.unwrap();
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["two"]);
+}
+
+#[tokio::test]
+async fn turning_analytics_off_discards_queued_reports() {
+    for by_handle in [true, false] {
+        let f = Fixture::new();
+        f.analytics.track_screen("home").await.unwrap();
+        f.analytics.track(CustomEvent::new("one")).await.unwrap();
+        let privacy = &f.harness.context.privacy;
+        if by_handle {
+            f.analytics.set_enabled(false).unwrap();
+        } else {
+            privacy.disable([Feature::Analytics]).unwrap();
+        }
+        // Coming straight back on must not rescue what was queued before.
+        privacy.enable([Feature::Analytics]).unwrap();
+        f.advance(Duration::from_secs(3600)).await;
+        assert!(f.requests("").is_empty(), "by_handle: {by_handle}");
+        assert_eq!(f.analytics.session_id(), None);
+        assert_eq!(f.analytics.current_screen(), None);
+
+        let restarted = Fixture::restart(f.harness.storage.clone());
+        restarted.deliver().await;
+        assert!(restarted.requests("").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn what_happens_right_after_analytics_came_back_is_reported() {
+    let f = Fixture::new();
+    settle().await;
+    f.analytics.set_enabled(false).unwrap();
+    f.analytics.set_enabled(true).unwrap();
+    f.analytics.foreground();
+    f.analytics.notification_clicked("push-1").unwrap();
+    let button = f.analytics.notification_button_clicked("push-1", "yes");
+    button.unwrap();
+    let session = f.analytics.session_id();
+    assert!(session.is_some());
+
+    f.deliver().await;
+    assert_eq!(f.analytics.session_id(), session);
+    assert_eq!(f.sent_names(), ["button--yes"]);
+    let web_events = f.sent(WEB_EVENTS);
+    let types: Vec<_> = web_events.iter().map(|e| &e["event_type"]).collect();
+    assert_eq!(types, ["session", "click"]);
+}
+
+/// The reporter keeps going until it is refused, so the change always arrives in the middle.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_report_survives_a_change_it_raced_with() {
+    let f = Fixture::new();
+    for _ in 0..30 {
+        f.analytics.set_enabled(true).unwrap();
+        let (started, has_started) = std::sync::mpsc::channel();
+        let clicker = f.analytics.clone();
+        let clicks = std::thread::spawn(move || {
+            while clicker.notification_button_clicked("push-1", "yes").is_ok() {
+                let _ = started.send(());
+                std::thread::yield_now();
+            }
+        });
+        has_started.recv().unwrap();
+        f.analytics.set_enabled(false).unwrap();
+        clicks.join().unwrap();
+        assert_eq!(f.analytics.session_id(), None);
+        let stored = f.harness.storage.get("analytics_events").unwrap();
+        assert_eq!(stored, None);
+    }
+}
+
+#[tokio::test]
+async fn reports_left_from_an_earlier_run_are_discarded_when_analytics_are_off() {
+    let f = Fixture::new();
+    f.harness.transport.set_handler(answer(500));
+    f.analytics.track(CustomEvent::new("one")).await.unwrap();
+    f.deliver().await;
+    let storage = f.harness.storage.clone();
+    drop(f.analytics);
+    settle().await;
+    let privacy = f.harness.context.privacy;
+    privacy.disable([Feature::Analytics]).unwrap();
+
+    let restarted = Fixture::restart(storage);
+    restarted.analytics.set_enabled(true).unwrap();
+    restarted.deliver().await;
+    assert!(restarted.requests("").is_empty());
+}
+
+#[tokio::test]
+async fn disabling_data_collection_discards_everything() {
+    let f = Fixture::new();
+    f.analytics.set_metered_usage_enabled(true);
+    let identifiers = f.analytics.associated_identifiers();
+    identifiers.edit().add("a", "1").apply().await.unwrap();
+    f.analytics.track(CustomEvent::new("one")).await.unwrap();
+    f.analytics.record_usage(usage("u-1")).await.unwrap();
+
+    let privacy = f.harness.context.privacy.clone();
+    privacy.set_data_collection_enabled(false).unwrap();
+    let tracked = f.analytics.track(CustomEvent::new("two")).await;
+    assert_eq!(tracked, Err(Error::DataCollectionDisabled));
+    let recorded = f.analytics.record_usage(usage("u-2")).await;
+    assert_eq!(recorded, Err(Error::DataCollectionDisabled));
+    settle().await;
+    privacy.set_data_collection_enabled(true).unwrap();
+    f.advance(Duration::from_secs(3600)).await;
+    assert!(f.requests("").is_empty());
+    assert!(identifiers.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn metered_usage_names_the_channel_and_contact() {
+    let f = Fixture::new();
+    f.analytics.set_metered_usage_enabled(true);
+    f.analytics.record_usage(usage("u-1")).await.unwrap();
+    f.deliver().await;
+
+    let request = &f.requests(USAGE)[0];
+    assert_eq!(header(request, "X-UA-Channel-ID"), Some("channel-1"));
+    assert_eq!(header(request, "X-UA-Device-Family"), Some("web"));
+    assert_eq!(header(request, "X-UA-Appkey"), Some("test-app-key"));
+    assert_eq!(
+        airship_core::testing::json_body(request),
+        json!({"usage": [{
+            "event_id": "u-1",
+            "usage_type": "web_impression",
+            "product": "product-1",
+            "occurred": "2026-01-01T00:00:00",
+            "entity_id": "message-1",
+            "reporting_context": {"campaign": 1},
+            "contact_id": "contact-1",
+        }]})
+    );
+}
+
+#[tokio::test]
+async fn metered_usage_is_sent_anonymously_while_analytics_are_off() {
+    let f = Fixture::new();
+    f.analytics.set_metered_usage_enabled(true);
+    f.analytics
+        .record_usage(usage("queued-before"))
+        .await
+        .unwrap();
+    settle().await;
+    f.analytics.set_enabled(false).unwrap();
+    let after = MeteredUsage {
+        contact_id: Some("contact-1".into()),
+        ..usage("recorded-after")
+    };
+    f.analytics.record_usage(after).await.unwrap();
+    f.deliver().await;
+
+    let request = &f.requests(USAGE)[0];
+    assert_eq!(header(request, "X-UA-Channel-ID"), None);
+    let anonymous = |id: &str| {
+        json!({
+            "event_id": id,
+            "usage_type": "web_impression",
+            "product": "product-1",
+            "occurred": "2026-01-01T00:00:00",
+        })
+    };
+    assert_eq!(
+        f.sent(USAGE),
+        [anonymous("queued-before"), anonymous("recorded-after")]
+    );
+}
+
+#[tokio::test]
+async fn metered_usage_follows_app_config() {
+    let f = Fixture::new();
+    f.analytics.record_usage(usage("early")).await.unwrap();
+    f.advance(Duration::from_secs(3600)).await;
+    assert!(f.requests(USAGE).is_empty());
+
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    restarted.analytics.set_metered_usage_enabled(true);
+    let unnamed = MeteredUsage {
+        product: String::new(),
+        ..usage("no-product")
+    };
+    restarted.analytics.record_usage(unnamed).await.unwrap();
+    restarted.deliver().await;
+    restarted.analytics.set_metered_usage_enabled(false);
+    restarted
+        .analytics
+        .record_usage(usage("late"))
+        .await
+        .unwrap();
+    restarted.analytics.set_metered_usage_enabled(true);
+    restarted.deliver().await;
+    let sent = restarted.sent(USAGE);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["event_id"], "early");
+}

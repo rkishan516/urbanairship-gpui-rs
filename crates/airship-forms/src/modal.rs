@@ -1,0 +1,291 @@
+use std::{rc::Rc, sync::Arc, time::Duration};
+
+use airship_ui::{Button, Modal};
+use gpui::{
+    App, AppContext, Context, Entity, EntityId, EventEmitter, Focusable, Global,
+    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, black, div, px,
+};
+
+use crate::{
+    Environment, FormString, SubscriptionEvent, SubscriptionForm, SubscriptionOptions,
+    SubscriptionServices,
+    timing::{Schedule, Step, Timing},
+};
+
+/// How a modal comes and goes.
+#[derive(Clone)]
+pub struct ModalOptions {
+    /// What the modal is remembered as between runs. Modals with the same id count as one, so
+    /// the user is asked once for all of them. Lowercase letters, digits and `_.-` only.
+    pub id: String,
+    /// Opens the modal without the app calling [`SubscriptionModal::open`].
+    pub automatic: Option<Automatic>,
+    /// How long the success message stays before the modal closes. `None` keeps it open.
+    pub dismiss_after_success: Option<Duration>,
+}
+
+impl Default for ModalOptions {
+    fn default() -> Self {
+        Self {
+            id: "modal".into(),
+            automatic: None,
+            dismiss_after_success: Some(Duration::from_secs(5)),
+        }
+    }
+}
+
+/// Opens a modal once, some time after it was created.
+#[derive(Clone)]
+pub struct Automatic {
+    /// Typing or choosing something in the form keeps it from disappearing.
+    pub timing: Timing,
+    /// Asked right before the modal opens. If it says no, the modal stays closed, and the
+    /// user does not count as asked.
+    pub predicate: Option<DisplayPredicate>,
+}
+
+pub type DisplayPredicate = Rc<dyn Fn(&mut App) -> bool>;
+
+impl Automatic {
+    pub fn new(timing: Timing) -> Self {
+        Self {
+            timing,
+            predicate: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModalEvent {
+    Opened,
+    Closed,
+}
+
+/// The only modal of this crate that is open in the app.
+#[derive(Default)]
+struct OpenModal(Option<EntityId>);
+
+impl Global for OpenModal {}
+
+/// A [`SubscriptionForm`] over the whole window.
+///
+/// Render it anywhere in the window. It draws nothing until it is open. An automatic modal
+/// stays away from a user who registered through one with the same id.
+///
+/// Events of the form come from [`SubscriptionModal::form`]. Closing keeps what was typed, and
+/// a registration under way goes on.
+pub struct SubscriptionModal {
+    form: Entity<SubscriptionForm>,
+    options: ModalOptions,
+    environment: Environment,
+    schedule: Schedule,
+    is_open: bool,
+    timer: Option<Task<()>>,
+    farewell: Option<Task<()>>,
+    _subscriptions: [Subscription; 3],
+}
+
+impl EventEmitter<ModalEvent> for SubscriptionModal {}
+
+impl SubscriptionModal {
+    pub fn new(
+        form: SubscriptionOptions,
+        options: ModalOptions,
+        services: Arc<dyn SubscriptionServices>,
+        environment: Environment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let form =
+            cx.new(|cx| SubscriptionForm::new(form, services, environment.clone(), window, cx));
+        let automatic = options.automatic.as_ref();
+        let mut modal = Self {
+            schedule: Schedule::new(automatic.map(|a| a.timing).unwrap_or_default()),
+            _subscriptions: [
+                cx.subscribe(&form, Self::on_form_event),
+                cx.observe(&form, Self::on_form_change),
+                cx.on_release(|modal, cx| modal.free_the_stage(cx)),
+            ],
+            form,
+            options,
+            environment,
+            is_open: false,
+            timer: None,
+            farewell: None,
+        };
+        if modal.options.automatic.is_some() {
+            modal.schedule.start(modal.environment.clock.now_ms());
+            let follow =
+                modal
+                    .environment
+                    .follow(|modal: &mut Self| &mut modal.schedule, Self::on_step, cx);
+            modal.timer = Some(follow);
+        }
+        modal
+    }
+
+    pub fn form(&self) -> &Entity<SubscriptionForm> {
+        &self.form
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.is_open
+    }
+
+    /// Opens the modal and cancels its automatic timing. Returns whether it opened, which it
+    /// does not if it or another modal of this crate already is open.
+    pub fn open(&mut self, cx: &mut Context<Self>) -> bool {
+        self.schedule.stop();
+        self.show(cx)
+    }
+
+    /// Closes the modal and cancels its automatic timing. Returns whether it was open.
+    pub fn close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.schedule.stop();
+        self.farewell = None;
+        if !self.is_open {
+            return false;
+        }
+        self.free_the_stage(cx);
+        self.is_open = false;
+        cx.emit(ModalEvent::Closed);
+        cx.notify();
+        true
+    }
+
+    fn show(&mut self, cx: &mut Context<Self>) -> bool {
+        let id = cx.entity_id();
+        let open = cx.default_global::<OpenModal>();
+        if open.0.is_some() {
+            return false;
+        }
+        open.0 = Some(id);
+        self.is_open = true;
+        self.form.update(cx, |form, cx| {
+            if form.is_complete() {
+                form.reset(cx);
+            }
+        });
+        cx.emit(ModalEvent::Opened);
+        cx.notify();
+        true
+    }
+
+    fn free_the_stage(&self, cx: &mut App) {
+        if self.is_open {
+            cx.set_global(OpenModal(None));
+        }
+    }
+
+    fn on_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        if step == Step::Disappear {
+            self.close(cx);
+            return;
+        }
+        if !self.may_appear(cx) || !self.show(cx) {
+            self.schedule.stop();
+            return;
+        }
+        let now_ms = self.environment.clock.now_ms();
+        self.environment
+            .change_history(&self.options.id, |history| {
+                history.asked_at_ms = Some(now_ms);
+            });
+    }
+
+    fn may_appear(&self, cx: &mut Context<Self>) -> bool {
+        let Some(automatic) = &self.options.automatic else {
+            return false;
+        };
+        let now_ms = self.environment.clock.now_ms();
+        let history = self.environment.history(&self.options.id);
+        history.may_ask(&automatic.timing, now_ms)
+            && automatic.predicate.as_ref().is_none_or(|may| may(cx))
+    }
+
+    fn on_form_event(
+        &mut self,
+        _: Entity<SubscriptionForm>,
+        event: &SubscriptionEvent,
+        _: &mut Context<Self>,
+    ) {
+        self.schedule.user_reacted();
+        if matches!(event, SubscriptionEvent::Registered(_)) {
+            self.environment
+                .change_history(&self.options.id, |history| history.registered = true);
+        }
+    }
+
+    fn on_form_change(&mut self, form: Entity<SubscriptionForm>, cx: &mut Context<Self>) {
+        cx.notify();
+        if let Some(stay) = self.options.dismiss_after_success
+            && self.is_open
+            && self.farewell.is_none()
+            && form.read(cx).is_complete()
+        {
+            self.farewell = Some(cx.spawn(async move |modal, cx| {
+                cx.background_executor().timer(stay).await;
+                modal.update(cx, |modal, cx| modal.close(cx)).ok();
+            }));
+        }
+    }
+
+    fn close_button(&self, cx: &mut Context<Self>) -> Button {
+        let form = self.form.read(cx);
+        let (palette, name) = (form.palette(), form.string(FormString::Close));
+        Button::new("close")
+            .debug_selector(|| "close".into())
+            .aria_label(name)
+            .absolute()
+            .top_2()
+            .right_2()
+            .size_8()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_lg()
+            .text_color(palette.text)
+            .bg(palette.background)
+            .focus_ring(palette.accent)
+            .hover(|style| style.opacity(0.7))
+            .child("\u{d7}")
+            .on_click(cx.listener(|modal, _, _, cx| {
+                modal.close(cx);
+            }))
+    }
+}
+
+impl Render for SubscriptionModal {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.is_open {
+            return div().into_any_element();
+        }
+        let form = self.form.read(cx);
+        Modal::new("subscription-modal")
+            .label(form.heading())
+            .scrim(black().opacity(0.6))
+            .initial_focus(&form.focus_handle(cx))
+            .on_dismiss(cx.listener(|modal, _, _, cx| {
+                modal.close(cx);
+            }))
+            .p_4()
+            .child(
+                div()
+                    .debug_selector(|| "panel".into())
+                    .relative()
+                    .w(px(400.))
+                    .max_w_full()
+                    .child(
+                        div()
+                            .id("scroll")
+                            .max_h(window.viewport_size().height - px(32.))
+                            .overflow_y_scroll()
+                            .child(self.form.clone()),
+                    )
+                    .child(self.close_button(cx)),
+            )
+            .into_any_element()
+    }
+}

@@ -1,0 +1,378 @@
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+
+use airship_analytics::Analytics;
+use airship_automation::{InAppAutomation, ScheduleState};
+use airship_channel::{Channel, Contact};
+use airship_core::{
+    ChannelId, Config, CoreContext, Error, EventStream, Feature, LocaleManager, PermissionStatus,
+    PermissionsManager, PrivacyManager, Result,
+    runtime::TaskGuard,
+    seams::{ContactInfo, RemoteDataFeed, RemoteDataSource},
+};
+use airship_remote::{FeatureFlags, RemoteData};
+use parking_lot::Mutex;
+use tokio::sync::watch;
+use url::Url;
+
+use crate::{
+    actions::Actions, builder::AirshipBuilder, embedded::EmbeddedViews, navigation::Links,
+    navigation::NavigationHandler, preferences::PreferenceCenters, push::Push, scene::Scenes,
+    schedules::LocalSchedules,
+};
+
+/// The Airship SDK. Clones share one instance, which stops when the last of them is dropped.
+///
+/// Async methods may be awaited on any executor. Work they started goes on if the future is
+/// dropped.
+#[derive(Clone)]
+pub struct Airship(Arc<Inner>);
+
+/// An [`Airship`] that does not keep the SDK running. For handlers and actions the SDK itself
+/// holds on to.
+#[derive(Clone)]
+pub struct WeakAirship(Weak<Inner>);
+
+pub(crate) struct Parts {
+    pub core: CoreContext,
+    pub channel: Channel,
+    pub contact: Contact,
+    pub contact_changes: EventStream<ContactInfo>,
+    pub analytics: Analytics,
+    pub remote: RemoteData,
+    pub schedules: LocalSchedules,
+    pub links: Links,
+    pub actions: Actions,
+    pub scenes: Scenes,
+    pub in_app: InAppAutomation,
+    pub embedded: EmbeddedViews,
+    pub feature_flags: FeatureFlags,
+    pub preference_centers: PreferenceCenters,
+    pub push: Push,
+}
+
+struct Inner {
+    /// First, so that the tasks stop before what they work with is dropped. No task holds this
+    /// struct, or it would never be dropped.
+    phase: Mutex<Phase>,
+    started: watch::Sender<bool>,
+    core: CoreContext,
+    channel: Channel,
+    contact: Contact,
+    analytics: Analytics,
+    remote: RemoteData,
+    schedules: LocalSchedules,
+    links: Links,
+    actions: Actions,
+    scenes: Scenes,
+    in_app: InAppAutomation,
+    embedded: EmbeddedViews,
+    feature_flags: FeatureFlags,
+    preference_centers: PreferenceCenters,
+    push: Push,
+}
+
+enum Phase {
+    Built {
+        contact_changes: EventStream<ContactInfo>,
+    },
+    Running {
+        _tasks: Vec<TaskGuard>,
+    },
+    ShutDown,
+}
+
+impl Airship {
+    /// An SDK that keeps its data in the configured directory and talks to Airship.
+    pub fn builder(config: Config) -> AirshipBuilder {
+        AirshipBuilder::from_config(config)
+    }
+
+    /// For an app that brings its own runtime, clock, storage or HTTP transport.
+    pub fn builder_with(core: CoreContext) -> AirshipBuilder {
+        AirshipBuilder::from_core(core)
+    }
+
+    pub(crate) fn new(parts: Parts) -> Self {
+        Self(Arc::new(Inner {
+            phase: Mutex::new(Phase::Built {
+                contact_changes: parts.contact_changes,
+            }),
+            started: watch::Sender::new(false),
+            core: parts.core,
+            channel: parts.channel,
+            contact: parts.contact,
+            analytics: parts.analytics,
+            remote: parts.remote,
+            schedules: parts.schedules,
+            links: parts.links,
+            actions: parts.actions,
+            scenes: parts.scenes,
+            in_app: parts.in_app,
+            embedded: parts.embedded,
+            feature_flags: parts.feature_flags,
+            preference_centers: parts.preference_centers,
+            push: parts.push,
+        }))
+    }
+
+    /// Starts everything. Returns at once, whether or not the network is there. Later calls do
+    /// nothing.
+    ///
+    /// Set handlers and delegates before this. The channel is only created by
+    /// [`create`](Self::create), [`register`](Self::register) or [`Channel::create`], and known
+    /// from then on.
+    pub fn start(&self) {
+        let inner = &self.0;
+        let mut phase = inner.phase.lock();
+        let contact_changes = match std::mem::replace(&mut *phase, Phase::ShutDown) {
+            Phase::Built { contact_changes } => contact_changes,
+            other => {
+                *phase = other;
+                return;
+            }
+        };
+        let runtime = &inner.core.runtime;
+        let (remote, analytics) = (inner.remote.clone(), inner.analytics.clone());
+        let mut tasks = vec![
+            runtime.spawn(follow_app_config(remote.clone(), analytics)),
+            runtime.spawn(follow_contact(remote, inner.contact.id(), contact_changes)),
+        ];
+        inner.remote.start();
+        inner.in_app.start();
+        inner.analytics.app_init();
+        tasks.extend(inner.push.start());
+        *phase = Phase::Running { _tasks: tasks };
+        drop(phase);
+        self.forget_finished_schedules();
+        inner.started.send_replace(true);
+    }
+
+    /// Resolves once [`start`](Self::start) was called. Does not wait for the network or for a
+    /// channel.
+    pub fn ready(&self) -> impl Future<Output = Result<()>> + Send + use<> {
+        let mut started = self.0.started.subscribe();
+        async move {
+            let is_started = started.wait_for(|is_started| *is_started).await;
+            is_started.map(drop).map_err(|_| Error::Shutdown)
+        }
+    }
+
+    /// Sends what is queued, for at most `limit`, and stops reacting to pushes, contact and
+    /// configuration changes. The app's actions and navigation handler are released.
+    ///
+    /// The other tasks stop when the last handle to the SDK or to one of its parts is dropped.
+    /// What could not be sent is sent in the next run.
+    pub async fn shutdown(self, limit: Duration) -> Result<()> {
+        *self.0.phase.lock() = Phase::ShutDown;
+        self.0.actions.unregister_all();
+        self.0.links.set_handler(None);
+        self.0.analytics.flush(limit).await
+    }
+
+    pub fn downgrade(&self) -> WeakAirship {
+        WeakAirship(Arc::downgrade(&self.0))
+    }
+
+    /// Creates the channel without asking for push, or returns the one there is.
+    pub async fn create(&self) -> Result<ChannelId> {
+        self.0.channel.create().await
+    }
+
+    /// Opts in to push, asking for permission if need be, and creates the channel.
+    pub async fn register(&self) -> Result<ChannelId> {
+        self.0.push.register().await?;
+        self.0.channel.id().ok_or(Error::MissingChannel)
+    }
+
+    /// Whether [`register`](Self::register) has a chance.
+    pub async fn can_register(&self) -> bool {
+        self.0.push.is_supported()
+            && self.0.core.privacy.is_enabled(Feature::Push)
+            && self.0.push.permission().await != PermissionStatus::Denied
+    }
+
+    pub fn is_data_collection_enabled(&self) -> bool {
+        self.0.core.privacy.is_data_collection_enabled()
+    }
+
+    pub fn set_data_collection_enabled(&self, is_enabled: bool) -> Result<()> {
+        self.0.core.privacy.set_data_collection_enabled(is_enabled)
+    }
+
+    /// The app's window became active. Call it at the first activation too.
+    pub fn foreground(&self) {
+        self.0.push.check_again();
+        self.forget_finished_schedules();
+        // Analytics tells the others, once its session is there for their events.
+        self.0.analytics.foreground();
+    }
+
+    pub fn background(&self) {
+        self.0.analytics.background();
+    }
+
+    /// The user sees this screen now.
+    pub async fn track_screen(&self, name: &str) -> Result<()> {
+        self.0.analytics.track_screen(name).await
+    }
+
+    /// The user left the screen for one without a name.
+    pub async fn clear_screen(&self) -> Result<()> {
+        self.0.analytics.clear_screen().await
+    }
+
+    /// Where the user is, for automations that wait for a URL.
+    pub fn set_url(&self, url: &Url) {
+        self.0.in_app.set_url(url);
+    }
+
+    /// Asked first whenever the SDK opens a URL. Links in the text of a scene go to the
+    /// [`AppHost`](crate::AppHost) directly.
+    pub fn set_navigation_handler(&self, handler: Option<Arc<dyn NavigationHandler>>) {
+        self.0.links.set_handler(handler);
+    }
+
+    pub fn channel(&self) -> &Channel {
+        &self.0.channel
+    }
+
+    pub fn contact(&self) -> &Contact {
+        &self.0.contact
+    }
+
+    pub fn analytics(&self) -> &Analytics {
+        &self.0.analytics
+    }
+
+    pub fn privacy(&self) -> &PrivacyManager {
+        &self.0.core.privacy
+    }
+
+    pub fn locale(&self) -> &LocaleManager {
+        &self.0.core.locale
+    }
+
+    pub fn permissions(&self) -> &PermissionsManager {
+        &self.0.core.permissions
+    }
+
+    pub fn push(&self) -> &Push {
+        &self.0.push
+    }
+
+    pub fn actions(&self) -> &Actions {
+        &self.0.actions
+    }
+
+    pub fn scenes(&self) -> &Scenes {
+        &self.0.scenes
+    }
+
+    pub fn feature_flags(&self) -> &FeatureFlags {
+        &self.0.feature_flags
+    }
+
+    pub fn preference_centers(&self) -> &PreferenceCenters {
+        &self.0.preference_centers
+    }
+
+    pub fn in_app(&self) -> &InAppAutomation {
+        &self.0.in_app
+    }
+
+    pub fn embedded(&self) -> &EmbeddedViews {
+        &self.0.embedded
+    }
+
+    /// The same parts, grouped the way the web SDK groups them.
+    pub fn components(&self) -> Components<'_> {
+        Components {
+            embedded_views: self.embedded(),
+            feature_flags: self.feature_flags(),
+            in_app_automation: self.in_app(),
+            preference_centers: self.preference_centers(),
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.0.core.config
+    }
+
+    /// Shared services, for code that extends the SDK.
+    pub fn core(&self) -> &CoreContext {
+        &self.0.core
+    }
+
+    fn forget_finished_schedules(&self) {
+        let (in_app, schedules) = (self.0.in_app.clone(), self.0.schedules.clone());
+        drop(self.0.core.runtime.run(async move {
+            let states = in_app.schedules().await?;
+            let finished: BTreeSet<_> = states
+                .into_iter()
+                .filter(|schedule| schedule.state == ScheduleState::Finished)
+                .map(|schedule| schedule.id)
+                .collect();
+            schedules
+                .prune(&finished)
+                .inspect_err(|error| tracing::warn!(%error, "finished schedules not removed"))
+        }));
+    }
+}
+
+impl WeakAirship {
+    /// `None` once the last [`Airship`] is gone.
+    pub fn upgrade(&self) -> Option<Airship> {
+        self.0.upgrade().map(Airship)
+    }
+}
+
+/// See [`Airship::components`].
+#[derive(Clone, Copy)]
+pub struct Components<'a> {
+    pub embedded_views: &'a EmbeddedViews,
+    pub feature_flags: &'a FeatureFlags,
+    pub in_app_automation: &'a InAppAutomation,
+    pub preference_centers: &'a PreferenceCenters,
+}
+
+/// Usage is held back until the project's configuration is known. Until then "disabled" is only
+/// a default, and passing it on would discard usage from an offline start.
+async fn follow_app_config(remote: RemoteData, analytics: Analytics) {
+    let mut config = remote.app_config();
+    let mut listing = remote.watch();
+    loop {
+        let is_config_known = listing
+            .borrow_and_update()
+            .payloads
+            .iter()
+            .any(|payload| payload.info.source == RemoteDataSource::App);
+        let is_enabled = config.borrow_and_update().metered_usage_enabled;
+        if is_config_known {
+            analytics.set_metered_usage_enabled(is_enabled);
+        }
+        let changed = tokio::select! {
+            changed = config.changed() => changed,
+            changed = listing.changed() => changed,
+        };
+        if changed.is_err() {
+            return;
+        }
+    }
+}
+
+async fn follow_contact(
+    remote: RemoteData,
+    current: Option<airship_core::ContactId>,
+    mut changes: EventStream<ContactInfo>,
+) {
+    if let Some(contact_id) = current {
+        remote.contact_changed(&contact_id);
+    }
+    while let Some(contact) = changes.recv().await {
+        remote.contact_changed(&contact.contact_id);
+    }
+}

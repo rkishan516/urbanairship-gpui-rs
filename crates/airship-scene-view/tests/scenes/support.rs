@@ -1,0 +1,415 @@
+//! A window with a page that shows one scene, and a user.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use airship_layout::model::{AirshipLayout, AsyncViewAuth};
+use airship_layout::scene::{AsyncViewError, InputToValidate, InputVerdict};
+use airship_scene_view::{
+    HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
+};
+use airship_ui::{Button, FocusScope, ImageLoader};
+use futures::FutureExt;
+use futures::channel::oneshot;
+use futures::future::BoxFuture;
+use gpui::{
+    AnyView, App, Background, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
+    Quad, ScrollDelta, ScrollEvent, SharedString, Size, TestAppContext, VisualTestContext, Window,
+    div, point, prelude::*, px, size,
+};
+use serde_json::{Value, json};
+
+const PIXEL: &[u8] = &[
+    0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
+    0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 13, b'I', b'D', b'A', b'T',
+    0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0, 5, 0, 1, 0xff, 0x56, 0xc7, 0x2f, 0x0d, 0, 0,
+    0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+];
+
+type HostViewFactory = Box<dyn Fn(HostView, &mut Window, &mut App) -> Option<AnyView>>;
+
+/// A host whose answers a test gives by hand.
+type LoadAnswer = oneshot::Sender<Result<Value, AsyncViewError>>;
+
+#[derive(Default)]
+pub struct Host {
+    pub words: HashMap<&'static str, &'static str>,
+    pub provides_web_view: bool,
+    pub provides_video: bool,
+    pub custom_view: Option<&'static str>,
+    pub host_view: Option<HostViewFactory>,
+    /// Images never arrive.
+    pub has_no_images: bool,
+    pub inputs: RefCell<Vec<(InputToValidate, oneshot::Sender<InputVerdict>)>>,
+    pub loads: RefCell<Vec<(String, LoadAnswer)>>,
+}
+
+impl SceneServices for Host {
+    fn image_loader(&self) -> ImageLoader {
+        if self.has_no_images {
+            Arc::new(|_| futures::future::pending().boxed())
+        } else {
+            Arc::new(|_| async { Ok(PIXEL.to_vec()) }.boxed())
+        }
+    }
+
+    fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {
+        let (answer, answered) = oneshot::channel();
+        self.inputs.borrow_mut().push((input, answer));
+        async { answered.await.unwrap_or(InputVerdict::Unavailable) }.boxed()
+    }
+
+    fn load_async_view(
+        &self,
+        url: String,
+        _: Option<AsyncViewAuth>,
+    ) -> BoxFuture<'static, Result<Value, AsyncViewError>> {
+        let (answer, answered) = oneshot::channel();
+        self.loads.borrow_mut().push((url, answer));
+        async { answered.await.unwrap_or(Err(AsyncViewError::Client)) }.boxed()
+    }
+
+    fn translate(&self, key: &str) -> Option<SharedString> {
+        self.words.get(key).copied().map(SharedString::from)
+    }
+
+    fn provides(&self, need: HostNeed<'_>) -> bool {
+        match need {
+            HostNeed::CustomView(name) => self.custom_view == Some(name),
+            HostNeed::WebView => self.provides_web_view,
+            HostNeed::Video(_) => self.provides_video,
+        }
+    }
+
+    fn host_view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+        self.host_view.as_ref()?(view, window, cx)
+    }
+}
+
+/// The app around the scene: a button, and the slot that holds the scene.
+pub struct Page {
+    scene: Option<Entity<SceneView>>,
+    slot: Size<Pixels>,
+    pub clicks: usize,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .focus_scope()
+            .child(
+                Button::new("host")
+                    .debug_selector(|| "host".into())
+                    .w(px(100.))
+                    .h(px(30.))
+                    .on_click(cx.listener(|this, _, _, _| this.clicks += 1))
+                    .child("Host"),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "slot".into())
+                    .w(self.slot.width)
+                    .h(self.slot.height)
+                    .children(self.scene.clone()),
+            )
+    }
+}
+
+pub struct Scene<'a> {
+    pub page: Entity<Page>,
+    pub view: Entity<SceneView>,
+    pub host: Rc<Host>,
+    pub cx: &'a mut VisualTestContext,
+    events: Rc<RefCell<Vec<SceneViewEvent>>>,
+    redraws: Rc<Cell<usize>>,
+}
+
+pub fn layout(value: &Value) -> AirshipLayout {
+    AirshipLayout::from_value(value.clone()).unwrap()
+}
+
+/// `view` as a modal that fills the window.
+pub fn full(view: Value) -> AirshipLayout {
+    layout(&json!({
+        "version": 1,
+        "presentation": {
+            "type": "modal",
+            "default_placement": { "size": { "width": "100%", "height": "100%" } },
+        },
+        "view": view,
+    }))
+}
+
+impl<'a> Scene<'a> {
+    pub fn open(cx: &'a mut TestAppContext, layout: AirshipLayout) -> Self {
+        Self::with(cx, layout, Host::default(), |_| {})
+    }
+
+    pub fn with(
+        cx: &'a mut TestAppContext,
+        layout: AirshipLayout,
+        host: Host,
+        adjust: impl FnOnce(&mut SceneOptions) + 'static,
+    ) -> Self {
+        cx.update(airship_scene_view::init);
+        let host = Rc::new(host);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let (page, cx) = cx.add_window_view(|window, _| {
+            window.activate_window();
+            Page {
+                scene: None,
+                slot: size(px(600.), px(400.)),
+                clicks: 0,
+            }
+        });
+        // The user was busy with the app.
+        cx.run_until_parked();
+        let button = cx.debug_bounds("host").unwrap().center();
+        cx.simulate_click(button, Modifiers::none());
+        page.update(cx, |page, _| page.clicks = 0);
+        let services = host.clone();
+        let log = events.clone();
+        let redraws = Rc::new(Cell::new(0));
+        let count = redraws.clone();
+        let view = page.update_in(cx, |page, window, cx| {
+            let mut options = SceneOptions::new("seed", window);
+            adjust(&mut options);
+            let view = cx.new(|cx| SceneView::new(layout.into(), options, services, window, cx));
+            cx.subscribe(&view, move |_, _, event: &SceneViewEvent, _| {
+                log.borrow_mut().push(event.clone());
+            })
+            .detach();
+            cx.observe(&view, move |_, _, _| count.set(count.get() + 1))
+                .detach();
+            page.scene = Some(view.clone());
+            cx.notify();
+            view
+        });
+        cx.run_until_parked();
+        Self {
+            page,
+            view,
+            host,
+            cx,
+            events,
+            redraws,
+        }
+    }
+
+    pub fn has(&mut self, selector: &'static str) -> bool {
+        self.cx.debug_bounds(selector).is_some()
+    }
+
+    pub fn at(&mut self, selector: &'static str) -> gpui::Bounds<Pixels> {
+        self.cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not on screen"))
+    }
+
+    pub fn click(&mut self, selector: &'static str) {
+        let position = self.at(selector).center();
+        self.click_at(position);
+    }
+
+    pub fn click_at(&mut self, position: Point<Pixels>) {
+        self.cx.simulate_click(position, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    /// Presses and releases keys, and types what is a character.
+    pub fn press(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            self.cx.simulate_keystrokes(key);
+            self.cx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+            });
+        }
+        self.cx.run_until_parked();
+    }
+
+    pub fn fill(&mut self, selector: &'static str, text: &str) {
+        self.click(selector);
+        self.cx.simulate_input(text);
+        self.cx.run_until_parked();
+    }
+
+    pub fn drag(&mut self, from: Point<Pixels>, by: Point<Pixels>) {
+        self.start_drag(from, by);
+        self.release(from + by);
+    }
+
+    pub fn release(&mut self, position: Point<Pixels>) {
+        self.cx
+            .simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    pub fn start_drag(&mut self, from: Point<Pixels>, by: Point<Pixels>) {
+        self.cx
+            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        for part in [0.3, 0.6, 1.] {
+            let to = from + point(by.x * part, by.y * part);
+            self.cx
+                .simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        }
+        self.cx.run_until_parked();
+    }
+
+    pub fn hover(&mut self, position: Point<Pixels>) {
+        self.cx
+            .simulate_mouse_move(position, None, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    /// Lets time pass in small steps, with a frame after each as in a real window.
+    pub fn wait(&mut self, seconds: f64) {
+        let mut left = Duration::from_secs_f64(seconds);
+        while !left.is_zero() {
+            let step = left.min(Duration::from_millis(100));
+            self.cx.executor().advance_clock(step);
+            self.cx.run_until_parked();
+            self.cx.update(|window, cx| window.simulate_next_frame(cx));
+            self.cx.run_until_parked();
+            left -= step;
+        }
+    }
+
+    /// How often the scene asked to be drawn since the last time.
+    pub fn redraws(&mut self) -> usize {
+        self.redraws.take()
+    }
+
+    pub fn take_events(&mut self) -> Vec<SceneViewEvent> {
+        self.events.take()
+    }
+
+    /// The reports since the last time as `[event type, body]`. Drops all other
+    /// events of that time.
+    pub fn reports(&mut self) -> Vec<Value> {
+        let events = self.events.take();
+        let reports = events.into_iter().filter_map(|event| match event {
+            SceneViewEvent::Report { report, .. } => {
+                Some(json!([report.event_type(), report.body()]))
+            }
+            _ => None,
+        });
+        reports.collect()
+    }
+
+    /// What the form with the identifier `survey` was handed in with.
+    pub fn answers(&mut self) -> Value {
+        let reports = self.reports();
+        let result = reports.iter().find(|it| it[0] == "in_app_form_result");
+        let children = &result.expect("a form result")[1]["forms"]["survey"]["children"];
+        let children = children.as_object().unwrap().iter();
+        children
+            .map(|(name, answer)| (name.clone(), answer["value"].clone()))
+            .collect()
+    }
+
+    /// The addresses to open since the last time.
+    pub fn urls(&mut self) -> Vec<String> {
+        let events = self.events.take();
+        let urls = events.into_iter().filter_map(|event| match event {
+            SceneViewEvent::OpenUrl(url) => Some(url),
+            _ => None,
+        });
+        urls.collect()
+    }
+
+    pub fn is_dismissed(&self) -> bool {
+        let events = self.events.borrow();
+        events
+            .iter()
+            .any(|event| matches!(event, SceneViewEvent::Dismissed { .. }))
+    }
+
+    pub fn resize_slot(&mut self, width: f32, height: f32) {
+        self.page.update(self.cx, |page, cx| {
+            page.slot = size(px(width), px(height));
+            cx.notify();
+        });
+        self.cx.run_until_parked();
+    }
+
+    pub fn resize_window(&mut self, width: f32, height: f32) {
+        self.cx.simulate_resize(size(px(width), px(height)));
+        self.cx.run_until_parked();
+    }
+
+    pub fn wheel(&mut self, position: Point<Pixels>, by: Point<Pixels>) {
+        self.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(by),
+            ..Default::default()
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn accessibility(&mut self) -> Value {
+        self.cx.simulate_accessibility_activation();
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+        let tree = self.cx.update(|window, _| window.debug_a11y_tree_json());
+        serde_json::from_str(&tree.unwrap()).unwrap()
+    }
+
+    /// The label of what has focus.
+    pub fn focused(&mut self) -> String {
+        let tree = self.accessibility();
+        let node = tree["gpui_focus"].as_str().unwrap_or_default();
+        let label = &tree["nodes"][node]["aria"]["label"];
+        label.as_str().unwrap_or_default().to_owned()
+    }
+
+    /// The colour that fills the bounds of the element.
+    pub fn background_of(&mut self, selector: &'static str) -> Option<Background> {
+        self.quad_of(selector).map(|quad| quad.background)
+    }
+
+    /// The box painted at the bounds of the element.
+    pub fn quad_of(&mut self, selector: &'static str) -> Option<Quad> {
+        let bounds = self.at(selector);
+        self.cx.update(|window, _| {
+            let bounds = bounds.scale(window.scale_factor());
+            let quads = window.painted_quads().into_iter();
+            quads.rev().find(|quad| quad.bounds == bounds)
+        })
+    }
+
+    /// What assistive technology reads, in order.
+    pub fn spoken(&mut self) -> Vec<Value> {
+        let tree = self.accessibility();
+        let mut nodes = Vec::new();
+        let mut open = vec![tree["root"].clone()];
+        while let Some(id) = open.pop() {
+            let node = &tree["nodes"][id.as_str().unwrap()];
+            nodes.push(node["aria"].clone());
+            let children = node["children"].as_array().into_iter().flatten();
+            open.extend(children.rev().cloned());
+        }
+        nodes
+    }
+
+    /// The labels of everything with this role.
+    pub fn names_of(&mut self, role: &str) -> Vec<String> {
+        let nodes = self.spoken().into_iter();
+        nodes
+            .filter(|node| node["role"] == role)
+            .map(|node| node["label"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    /// The only thing that has this name.
+    pub fn named(&mut self, name: &str) -> Value {
+        let nodes = self.spoken();
+        let mut found = nodes.iter().filter(|node| node["label"] == name);
+        let node = found.next();
+        node.unwrap_or_else(|| panic!("nothing is called {name}: {nodes:?}"))
+            .clone()
+    }
+}

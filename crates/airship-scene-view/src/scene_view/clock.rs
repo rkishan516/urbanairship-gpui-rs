@@ -1,0 +1,99 @@
+//! The clock of a scene. `SceneState` knows no time of its own.
+
+use std::time::{Duration, Instant};
+
+use airship_layout::scene::{SceneEffect, SceneEvent};
+use gpui::{Context, Task, Window};
+
+use super::{Phase, SceneView};
+
+/// How often a progress bar moves on.
+const PROGRESS_STEP: Duration = Duration::from_millis(100);
+
+/// Sleeps until time alone changes the scene, so that a scene that waits for
+/// the user costs nothing.
+#[derive(Default)]
+pub(super) struct Clock {
+    /// Up to when the state knows the time. `None` while the clock stands still.
+    told: Option<Instant>,
+    wakes_at: Option<Instant>,
+    timer: Option<Task<()>>,
+}
+
+impl SceneView {
+    /// Starts or stops the clock. It stands still while nobody can see the
+    /// scene, and while the user holds a banner.
+    pub(crate) fn sync_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let runs = matches!(self.phase, Phase::Shown { .. })
+            && self.is_on_page
+            && window.is_visible()
+            && !self.banner.is_kept();
+        let now = cx.background_executor().now();
+        if runs {
+            self.clock.told.get_or_insert(now);
+            self.plan_tick(window, cx);
+        } else if self.clock.told.is_some() {
+            let effects = self.catch_up(now);
+            self.clock = Clock::default();
+            self.perform(effects, window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn apply(&mut self, event: SceneEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mut effects = self.catch_up(cx.background_executor().now());
+        effects.extend(self.state.apply(event));
+        self.perform(effects, window, cx);
+        self.plan_tick(window, cx);
+        cx.notify();
+    }
+
+    /// Tells the state about the time since it last heard of it.
+    fn catch_up(&mut self, now: Instant) -> Vec<SceneEffect> {
+        let Some(told) = &mut self.clock.told else {
+            return Vec::new();
+        };
+        let passed = now.duration_since(std::mem::replace(told, now));
+        if passed.is_zero() {
+            return Vec::new();
+        }
+        self.state.apply(SceneEvent::Tick(passed))
+    }
+
+    pub(super) fn plan_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wakes_at = self.next_tick();
+        if wakes_at == self.clock.wakes_at {
+            return;
+        }
+        self.clock.wakes_at = wakes_at;
+        self.clock.timer = wakes_at.map(|at| {
+            let wait = at.duration_since(cx.background_executor().now());
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update_in(cx, |this, window, cx| {
+                    this.clock.wakes_at = None;
+                    this.apply(SceneEvent::Tick(Duration::ZERO), window, cx);
+                })
+                .ok();
+            })
+        });
+    }
+
+    fn next_tick(&self) -> Option<Instant> {
+        let told = self.clock.told?;
+        let mut wait = self.state.next_deadline()?;
+        if self.draws_progress {
+            wait = wait.min(PROGRESS_STEP);
+        }
+        told.checked_add(wait)
+    }
+
+    /// Draws again when an animation of this length is over, also if the window
+    /// draws no frames in between.
+    pub(crate) fn notify_after(&mut self, duration: Duration, cx: &mut Context<Self>) {
+        self.animation_end = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(duration).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+    }
+}

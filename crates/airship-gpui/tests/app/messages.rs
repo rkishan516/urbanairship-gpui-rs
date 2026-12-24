@@ -1,0 +1,110 @@
+use gpui::{Focusable, TestAppContext, px};
+use serde_json::json;
+
+use crate::support::{World, open_page, resolution_types, way_out};
+
+#[gpui::test]
+fn a_click_on_a_message_closes_it_and_reaches_the_server(cx: &mut TestAppContext) {
+    let button = way_out(json!({ "clipboard_action": "MIDWEEK" }));
+    let mut app = World::with_scene("deals", button).launch(cx);
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    let page = app.page.clone();
+    let has_focus = |app: &mut crate::support::App| {
+        let page = page.clone();
+        app.window
+            .update(|window, cx| page.focus_handle(cx).is_focused(window))
+    };
+    assert!(!has_focus(&mut app), "a dialog takes the focus");
+    app.click("see_deals");
+    app.until_gone("see_deals");
+    assert!(has_focus(&mut app), "and gives it back");
+
+    app.until("copied code", |app| {
+        let copied = app.window.read_from_clipboard()?.text()?;
+        (copied == "MIDWEEK").then_some(())
+    });
+    let taps = app.until_events("in_app_button_tap", 1);
+    assert_eq!(taps[0]["data"]["button_identifier"], "see_deals");
+    let resolutions = app.until_events("in_app_resolution", 1);
+    assert_eq!(resolution_types(&resolutions), ["button_click"]);
+    assert_eq!(app.server.events_of_type("in_app_display").len(), 1);
+
+    app.open_screen("home");
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    app.assert_no_violations();
+}
+
+#[gpui::test]
+fn older_messages_are_drawn_too(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.track("booking_confirmed");
+    app.until_seen("shade");
+    app.until("picture", |app| {
+        let height = app.window.debug_bounds("panel")?.size.height;
+        (height > px(500.)).then_some(())
+    });
+    app.press("escape");
+    app.until_gone("shade");
+    let resolutions = app.until_events("in_app_resolution", 1);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
+}
+
+#[gpui::test]
+fn closing_the_window_closes_the_message_in_it(cx: &mut TestAppContext) {
+    let mut app = World::with_scene("deals", way_out(json!({}))).launch(cx);
+    let (_other_page, mut other) = open_page(cx);
+    app.window.update(|window, _| window.activate_window());
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    assert!(
+        other.debug_bounds("see_deals").is_none(),
+        "it is only in the active window"
+    );
+
+    app.window.update(|window, _| window.remove_window());
+    app.window = other;
+    let resolutions = app.until_events("in_app_resolution", 1);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
+    app.settle();
+    assert_eq!(app.server.events_of_type("in_app_resolution").len(), 1);
+
+    app.open_screen("home");
+    app.open_screen("deals");
+    app.click("see_deals");
+    let resolutions = app.until_events("in_app_resolution", 2);
+    assert_eq!(
+        resolution_types(&resolutions),
+        ["user_dismissed", "button_click"]
+    );
+}
+
+#[gpui::test]
+fn a_message_waits_for_the_first_window(cx: &mut TestAppContext) {
+    let mut app = World::with_scene("deals", way_out(json!({}))).launch(cx);
+    app.window.update(|window, _| window.remove_window());
+    app.open_screen("deals");
+    app.settle();
+    assert!(app.server.events_of_type("in_app_display").is_empty());
+
+    let (page, window) = open_page(cx);
+    (app.page, app.window) = (page, window);
+    app.click("see_deals");
+    let resolutions = app.until_events("in_app_resolution", 1);
+    assert_eq!(resolution_types(&resolutions), ["button_click"]);
+}
+
+#[gpui::test]
+fn shared_text_goes_to_the_clipboard(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    let sharing = json!({ "share_action": "Ferries at half price" });
+    let actions = app.airship.actions().clone();
+    let context = airship_gpui::ActionContext::user_interaction();
+    let sharing = sharing.as_object().unwrap().clone();
+    app.wait_for(async move { actions.run(&sharing, context).await });
+    let copied = app.window.read_from_clipboard().unwrap().text();
+    assert_eq!(copied.as_deref(), Some("Ferries at half price"));
+    app.until_seen("airship-notice");
+    app.until_gone("airship-notice");
+}

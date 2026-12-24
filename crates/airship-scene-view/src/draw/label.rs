@@ -1,0 +1,289 @@
+use std::collections::HashSet;
+
+use airship_layout::markdown::Run;
+use airship_layout::model::{
+    FloatingIcon, Label, LabelRole, NodeId, TextAlignment, TextAppearance, TextStyle, View,
+    ViewKind,
+};
+use airship_layout::scene::{LabelContent, SceneEvent};
+use airship_ui::{RichText, SpanStyle, TextSpan};
+use gpui::{
+    AnyElement, Context, FontWeight, Hsla, Role, SharedString, StyleRefinement, div, font,
+    prelude::*, relative,
+};
+
+use super::{Frame, Name, graphic, part_id};
+use crate::scene_view::SceneView;
+use crate::style::{self, Slot};
+
+const LINE_HEIGHT: f64 = 1.25;
+
+/// Raised and lowered text. GPUI has no baseline shift, so it is only smaller.
+const SHIFTED_SIZE: f64 = 0.7;
+
+impl SceneView {
+    pub(super) fn draw_label(
+        &mut self,
+        view: &View,
+        label: &Label,
+        slot: Slot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let content = self.state.label(view.id, label);
+        let text = self.words(&content.refs, content.text);
+        let appearance = content.appearance.clone();
+        let children = self.draw_words(view.id, &content, &text, cx);
+        let mut frame = Frame::column(children);
+        frame.layout = self.words_layout(&appearance, cx);
+        match label.accessibility_role {
+            Some(LabelRole::Heading { level }) => {
+                frame.role = Role::Heading;
+                frame.level = Some(level.into());
+                frame.name = Name::Else(plain(&self.state.label(view.id, label), &text));
+            }
+            None => frame.role = Role::Label,
+        }
+        self.frame(view, slot, frame, cx)
+    }
+
+    /// The style of a row with words and icons in it.
+    pub(super) fn words_layout(
+        &self,
+        appearance: &TextAppearance,
+        cx: &mut Context<Self>,
+    ) -> StyleRefinement {
+        let layout = self.text_style(appearance, cx).flex().items_center();
+        let layout = match appearance.alignment {
+            Some(TextAlignment::Center) => layout.justify_center(),
+            Some(TextAlignment::End) => layout.justify_end(),
+            Some(TextAlignment::Start) | None => layout.justify_start(),
+        };
+        if self.is_rtl() {
+            layout.flex_row_reverse()
+        } else {
+            layout.flex_row()
+        }
+    }
+
+    /// The text of a label between its icons.
+    pub(super) fn draw_words(
+        &self,
+        node: NodeId,
+        content: &LabelContent<'_>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let spans = content
+            .runs(text)
+            .into_iter()
+            .map(|run| self.span(run, content))
+            .collect::<Vec<_>>();
+        let has_link = spans.iter().any(|span| span.style.link.is_some());
+        let mut words = RichText::new(part_id(node, "text"), spans)
+            .min_w_0()
+            .focus_ring(self.focus_ring());
+        if has_link {
+            words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
+                this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
+            }));
+        }
+        let size = self.font_size(content.appearance);
+        let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
+            let icon = icon?;
+            let glyph = graphic::Layer::Glyph(graphic::glyph(&icon.icon, &self.state));
+            let space = style::points(icon.space.max(0.));
+            let area = div().flex_none().relative().size(style::points(size));
+            let area = if is_first != self.is_rtl() {
+                area.mr(space)
+            } else {
+                area.ml(space)
+            };
+            let glyph = graphic::stack(part_id(node, part), vec![glyph]);
+            Some(area.child(glyph).into_any_element())
+        };
+        let start = icon("icon_start", content.icon_start, true);
+        let end = icon("icon_end", content.icon_end, false);
+        start
+            .into_iter()
+            .chain([words.into_any_element()])
+            .chain(end)
+            .collect()
+    }
+
+    fn span(&self, run: Run, content: &LabelContent<'_>) -> TextSpan {
+        let markdown = &content.markdown.appearance;
+        let mut span = SpanStyle {
+            bold: run.style.bold,
+            italic: run.style.italic,
+            strikethrough: run.style.strikethrough,
+            ..Default::default()
+        };
+        if run.style.highlight {
+            let color = markdown.highlight.as_ref().and_then(|it| it.color.as_ref());
+            span.highlight = Some(match color {
+                Some(color) => style::hsla(self.state.color(color)),
+                None => HIGHLIGHT,
+            });
+        }
+        if let Some(name) = &run.style.color {
+            span.color = self.state.named_color(name).map(style::hsla);
+        }
+        if run.style.baseline_shift != 0. {
+            let size = self.font_size(content.appearance) * SHIFTED_SIZE;
+            span.size = Some(style::points(size));
+        }
+        if let Some(link) = run.style.link {
+            span.link = Some(link.into());
+            match &markdown.anchor {
+                Some(anchor) => {
+                    let color = anchor.color.as_ref();
+                    span.color = color.map(|color| style::hsla(self.state.color(color)));
+                    span.bold |= anchor.styles.contains(&TextStyle::Bold);
+                    span.italic |= anchor.styles.contains(&TextStyle::Italic);
+                    span.underline = anchor.styles.contains(&TextStyle::Underlined);
+                }
+                // Without a look of its own, a link still has to stand out.
+                None => span.underline = true,
+            }
+        }
+        TextSpan::new(run.text, span)
+    }
+
+    pub(super) fn font_size(&self, appearance: &TextAppearance) -> f64 {
+        (appearance.size() * self.text_scale()).max(1.)
+    }
+
+    /// Font, colour and alignment of text.
+    pub(super) fn text_style(
+        &self,
+        appearance: &TextAppearance,
+        cx: &mut Context<Self>,
+    ) -> StyleRefinement {
+        let line_height = LINE_HEIGHT * appearance.line_height_multiplier.unwrap_or(1.).max(0.1);
+        let color = appearance.color.as_ref();
+        let style = StyleRefinement::default()
+            .text_size(style::points(self.font_size(appearance)))
+            .line_height(relative(line_height as f32))
+            .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))));
+        let style = match appearance.font_weight {
+            Some(weight) => style.font_weight(FontWeight(weight.clamp(100., 900.) as f32)),
+            None if appearance.has(TextStyle::Bold) => style.font_weight(FontWeight::BOLD),
+            None => style.font_weight(FontWeight::NORMAL),
+        };
+        let style = match (appearance.alignment, self.is_rtl()) {
+            (Some(TextAlignment::Center), _) => style.text_center(),
+            (Some(TextAlignment::End), false) | (Some(TextAlignment::Start) | None, true) => {
+                style.text_right()
+            }
+            (Some(TextAlignment::End), true) | (Some(TextAlignment::Start) | None, false) => {
+                style.text_left()
+            }
+        };
+        let style = if appearance.has(TextStyle::Italic) {
+            style.italic()
+        } else {
+            style
+        };
+        let style = if appearance.has(TextStyle::Underlined) {
+            style.underline()
+        } else {
+            style
+        };
+        match installed(&appearance.font_families, cx) {
+            Some(family) => style.font_family(family),
+            None => style,
+        }
+    }
+
+    /// What assistive technology calls the whole scene: its first heading, or
+    /// else its first text.
+    pub(crate) fn title(&self) -> SharedString {
+        let mut heading = None;
+        let mut first = None;
+        let mut on_buttons = HashSet::new();
+        self.state.layout().view.walk(&mut |view: &View| {
+            if matches!(view.kind, ViewKind::Button(_)) {
+                view.walk(&mut |part: &View| {
+                    on_buttons.insert(part.id);
+                });
+            }
+            let ViewKind::Label(label) = &view.kind else {
+                return;
+            };
+            let is_title = !on_buttons.contains(&view.id) && self.state.is_shown(view.id);
+            if heading.is_some() || !is_title {
+                return;
+            }
+            let content = self.state.label(view.id, label);
+            let words = plain(&content, &self.words(&content.refs, content.text));
+            if label.accessibility_role.is_some() {
+                heading = Some(words);
+            } else if first.is_none() {
+                first = Some(words);
+            }
+        });
+        let title = heading.or(first);
+        title.unwrap_or_else(|| self.words(&["ua_message"], "Message"))
+    }
+
+    /// The words inside `view`, as one name for a control around them.
+    pub(super) fn spoken(&self, view: &View) -> SharedString {
+        let mut parts: Vec<String> = Vec::new();
+        self.collect_spoken(view, &mut parts);
+        parts.join(" ").into()
+    }
+
+    fn collect_spoken(&self, view: &View, parts: &mut Vec<String>) {
+        if !self.state.is_visible(view.id) || view.common.accessibility_hidden {
+            return;
+        }
+        if let Some(description) = self.description(view.id) {
+            parts.push(description.to_string());
+            return;
+        }
+        if let ViewKind::Label(label) = &view.kind {
+            let content = self.state.label(view.id, label);
+            let text = self.words(&content.refs, content.text);
+            parts.push(plain(&content, &text).to_string());
+        }
+        for child in view.children() {
+            self.collect_spoken(child, parts);
+        }
+    }
+}
+
+/// What a highlight looks like when the layout gives no colour.
+const HIGHLIGHT: Hsla = Hsla {
+    h: 0.139,
+    s: 1.,
+    l: 0.52,
+    a: 0.3,
+};
+
+/// The text without its markdown.
+pub(super) fn plain(content: &LabelContent<'_>, text: &str) -> SharedString {
+    let runs = content.runs(text);
+    runs.into_iter()
+        .map(|run| run.text)
+        .collect::<String>()
+        .into()
+}
+
+/// The first font of the list that this computer has. Generic names stand for
+/// fonts that come with the common systems.
+fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedString> {
+    let text_system = cx.text_system();
+    families.iter().find_map(|family| {
+        let candidates: &[&str] = match family.as_str() {
+            "serif" => &["Georgia", "Times New Roman", "DejaVu Serif"],
+            "monospace" => &["Consolas", "Menlo", "DejaVu Sans Mono"],
+            "cursive" => &["Segoe Script", "Snell Roundhand"],
+            other => &[other],
+        };
+        candidates.iter().find_map(|name| {
+            let wanted = font(SharedString::from(name.to_string()));
+            let found = text_system.get_font_for_id(text_system.resolve_font(&wanted))?;
+            (found.family == wanted.family).then_some(found.family)
+        })
+    })
+}

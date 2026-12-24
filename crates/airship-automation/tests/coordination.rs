@@ -1,0 +1,251 @@
+//! Which message is on screen, and when the next one may follow.
+
+mod common;
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use airship_automation::{
+    CustomMessageDelegate, DisplayDelegate, DisplayOutcome, MessageDetails, PreparedMessage,
+    ScheduleState::*,
+};
+use airship_core::{MemoryStorage, seams::AppEvent, testing::test_config};
+use async_trait::async_trait;
+use common::*;
+use parking_lot::Mutex;
+use serde_json::json;
+
+#[tokio::test]
+async fn one_at_a_time_by_priority_with_a_break_in_between() {
+    let device = Device::with(json!([
+        modal("last", json!({"priority": 2})),
+        modal("first", json!({"priority": -1})),
+        modal("second", json!({"priority": 0})),
+    ]))
+    .await;
+    device
+        .automation
+        .set_display_interval(Duration::from_secs(30));
+    assert_eq!(
+        device.automation.display_interval(),
+        Duration::from_secs(30)
+    );
+    device.custom_event("go").await;
+    assert_eq!(device.screen.shown(), ["first"]);
+    device.pass(600).await;
+    assert_eq!(device.screen.shown(), ["first"]);
+    device.screen.finish().await;
+    device.pass(29).await;
+    assert_eq!(device.screen.shown(), ["first"]);
+    device.pass(1).await;
+    assert_eq!(device.screen.shown(), ["first", "second"]);
+    device.screen.finish().await;
+    device.automation.set_display_interval(Duration::ZERO);
+    settle().await;
+    assert_eq!(device.screen.shown(), ["first", "second", "last"]);
+}
+
+#[tokio::test]
+async fn an_immediate_message_does_not_queue_but_respects_a_pause() {
+    let immediate = json!({"priority": 9, "message": {
+        "display_type": "banner", "display_behavior": "immediate"}});
+    let device = Device::with(json!([modal("m", json!({})), modal("now", immediate)])).await;
+    device.automation.pause();
+    assert!(device.automation.is_paused());
+    device.custom_event("go").await;
+    assert!(device.screen.shown().is_empty());
+    device.automation.resume();
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m", "now"]);
+}
+
+#[tokio::test]
+async fn the_config_can_start_paused() {
+    let config = test_config().start_in_paused_state(true);
+    let device = Device::configured(config, MemoryStorage::default());
+    device.server.list(json!([modal("m", json!({}))]));
+    device.start().await;
+    device.custom_event("go").await;
+    assert_eq!(device.state("m").await, Some(Prepared));
+    device.automation.resume();
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+/// Writes down what it is told.
+#[derive(Default)]
+struct Host {
+    is_ready: AtomicBool,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Host {
+    fn note(&self, call: &str, message: &MessageDetails) {
+        self.calls.lock().push(format!("{call} {}", message.id));
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut self.calls.lock())
+    }
+}
+
+#[async_trait]
+impl DisplayDelegate for Host {
+    async fn is_ready_to_display(&self, message: &MessageDetails) -> bool {
+        self.note("ready?", message);
+        self.is_ready.load(Ordering::Relaxed)
+    }
+
+    async fn will_display(&self, message: &MessageDetails) {
+        self.note("will", message);
+    }
+
+    async fn finished_display(&self, message: &MessageDetails) {
+        self.note("finished", message);
+    }
+}
+
+#[tokio::test]
+async fn the_host_decides_when() {
+    let device = Device::with(json!([modal("m", json!({}))])).await;
+    let host = Arc::new(Host::default());
+    device.automation.set_display_delegate(Some(host.clone()));
+    device.custom_event("go").await;
+    assert_eq!(host.calls(), ["ready? m"]);
+    device.pass(15).await;
+    assert_eq!(host.calls(), ["ready? m"]);
+    device.emit(AppEvent::ScreenView { name: None }).await;
+    assert_eq!(host.calls(), ["ready? m"]);
+    host.is_ready.store(true, Ordering::Relaxed);
+    device.automation.notify_display_conditions_changed();
+    settle().await;
+    assert_eq!(host.calls(), ["ready? m", "will m"]);
+    assert_eq!(device.screen.shown(), ["m"]);
+    device.screen.finish().await;
+    assert_eq!(host.calls(), ["finished m"]);
+}
+
+#[tokio::test]
+async fn a_refused_message_lets_others_pass() {
+    struct Picky;
+    #[async_trait]
+    impl DisplayDelegate for Picky {
+        async fn is_ready_to_display(&self, message: &MessageDetails) -> bool {
+            message.name != "message a"
+        }
+    }
+    let device = Device::with(json!([modal("a", json!({})), modal("b", json!({}))])).await;
+    device
+        .automation
+        .set_display_delegate(Some(Arc::new(Picky)));
+    device.custom_event("go").await;
+    assert_eq!(device.screen.shown(), ["b"]);
+    assert_eq!(device.state("a").await, Some(Prepared));
+}
+
+#[tokio::test]
+async fn a_host_that_panics_harms_only_its_message() {
+    struct Broken;
+    #[async_trait]
+    impl CustomMessageDelegate for Broken {
+        async fn display(&self, _: PreparedMessage) -> DisplayOutcome {
+            panic!("on purpose")
+        }
+    }
+    let custom = json!({"message": {"display_type": "custom", "display": {"custom": 1}}});
+    let device = Device::with(json!([
+        modal("c", custom),
+        modal("m", json!({"priority": 1})),
+    ]))
+    .await;
+    device
+        .automation
+        .set_custom_message_delegate(Some(Arc::new(Broken)));
+    device.custom_event("go").await;
+    assert_eq!(device.state("c").await, Some(Finished));
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn embedded_messages_wait_in_their_view() {
+    let device = Device::with(json!([
+        embedded("b", json!({"priority": 2})),
+        embedded("a", json!({"priority": 1})),
+        modal("m", json!({})),
+    ]))
+    .await;
+    let host = Arc::new(Host::default());
+    host.is_ready.store(true, Ordering::Relaxed);
+    device.automation.set_display_delegate(Some(host.clone()));
+    device.automation.pause();
+    let mut messages = device.automation.embedded_messages("home");
+    let ids = |messages: &tokio::sync::watch::Receiver<Arc<[_]>>| -> Vec<String> {
+        let messages = messages.borrow();
+        let ids = messages
+            .iter()
+            .map(|m: &airship_automation::EmbeddedMessage| m.message.details.id.clone());
+        ids.collect()
+    };
+    device.custom_event("go").await;
+    assert!(messages.has_changed().unwrap());
+    assert_eq!(ids(&messages), ["a", "b"]);
+    assert!(
+        device
+            .automation
+            .embedded_messages("elsewhere")
+            .borrow()
+            .is_empty()
+    );
+    assert!(device.screen.shown().is_empty());
+    host.calls();
+
+    // Once in view, it stays there until it is dismissed.
+    let b = messages.borrow_and_update()[1].clone();
+    b.displayed();
+    b.displayed();
+    settle().await;
+    assert_eq!(ids(&messages), ["b", "a"]);
+    assert_eq!(host.calls(), ["will b"]);
+    assert_eq!(device.reports.take().len(), 2);
+    assert_eq!(device.executions("b").await, 0);
+
+    b.dismiss(DisplayOutcome::Finished);
+    b.dismiss(DisplayOutcome::Finished);
+    settle().await;
+    assert_eq!(ids(&messages), ["a"]);
+    assert_eq!(host.calls(), ["finished b"]);
+    assert_eq!(device.executions("b").await, 1);
+    assert_eq!(device.state("b").await, Some(Idle));
+}
+
+#[tokio::test]
+async fn an_embedded_message_that_leaves_the_listing_goes_unless_in_view() {
+    let device = Device::with(json!([
+        embedded("a", json!({})),
+        embedded("b", json!({})),
+        embedded("c", json!({})),
+    ]))
+    .await;
+    let messages = device.automation.embedded_messages("home");
+    device.custom_event("go").await;
+    messages.borrow()[0].displayed();
+    settle().await;
+    device
+        .server
+        .list(json!([embedded("c", json!({"priority": 3}))]));
+    settle().await;
+    let ids: Vec<_> = {
+        let messages = messages.borrow();
+        messages
+            .iter()
+            .map(|m| (m.message.details.id.clone(), m.message.priority))
+            .collect()
+    };
+    assert_eq!(ids, [("a".to_owned(), 0), ("c".to_owned(), 3)]);
+    assert_eq!(device.state("b").await, Some(Finished));
+}

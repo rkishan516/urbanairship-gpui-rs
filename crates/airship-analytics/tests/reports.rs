@@ -1,0 +1,439 @@
+//! What each call puts on the wire and tells the triggers.
+
+mod common;
+
+use std::time::Duration;
+
+use airship_analytics::CustomEvent;
+use airship_core::{
+    Error,
+    seams::{AnalyticsEvent, AppEvent, EventSink},
+};
+use common::{Fixture, WARP9, WEB_EVENTS, header, take};
+use futures::{FutureExt, StreamExt};
+use serde_json::{Map, Value, json};
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        other => panic!("{other} is not an object"),
+    }
+}
+
+#[tokio::test]
+async fn a_custom_event_is_sent_with_its_envelope_and_headers() {
+    let f = Fixture::new();
+    let event = CustomEvent::new("ate_food")
+        .value(34.5)
+        .property("breakfast", "pancakes")
+        .transaction_id("t-1");
+    let tracked = f.analytics.track(event).await.unwrap();
+    f.deliver().await;
+
+    let requests = f.requests(WARP9);
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.url, "https://aswpapius.com/warp9/");
+    for (name, value) in [
+        ("X-UA-Channel-ID", "channel-1"),
+        ("X-UA-Contact-ID", "contact-1"),
+        ("X-UA-Device-Family", "web"),
+        ("X-UA-Sent-At", "1767225600.500"),
+        ("X-UA-Appkey", "test-app-key"),
+        ("Accept", "application/json"),
+        ("Content-Type", "application/json"),
+        ("Authorization", "Bearer test-token"),
+    ] {
+        assert_eq!(header(request, name), Some(value), "{name}");
+    }
+
+    let sent = f.sent(WARP9);
+    assert_eq!(
+        sent,
+        [json!({
+            "type": "enhanced_custom_event",
+            "event_id": tracked.operation_id,
+            "time": "1767225600.000",
+            "data": {
+                "event_name": "ate_food",
+                "event_value": 34_500_000,
+                "properties": {"breakfast": "pancakes"},
+                "transaction_id": "t-1",
+                "source": "urban-airship",
+                "session_id": f.analytics.session_id().unwrap(),
+                "locale": {"language": "en", "country": "US"},
+                "device": {"channel_id": "channel-1", "contact_id": "contact-1"},
+            },
+        })]
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_event_is_neither_queued_nor_announced() {
+    let f = Fixture::new();
+    let mut events = f.harness.context.app_events.subscribe();
+    let result = f.analytics.track(CustomEvent::new("")).await;
+    assert!(matches!(result, Err(Error::Validation(_))));
+    f.deliver().await;
+    assert!(f.sent(WARP9).is_empty());
+    assert_eq!(events.next().now_or_never(), None);
+}
+
+#[tokio::test]
+async fn a_screen_is_reported_when_the_user_leaves_it() {
+    let f = Fixture::new();
+    f.analytics.track_screen("home").await.unwrap();
+    f.advance(Duration::from_millis(2_250)).await;
+    assert!(f.sent(WARP9).is_empty());
+
+    f.analytics.track_screen("cart").await.unwrap();
+    assert_eq!(f.analytics.current_screen().as_deref(), Some("cart"));
+    f.deliver().await;
+
+    let mut sent = f.sent(WARP9);
+    assert_eq!(sent.len(), 1);
+    take(&mut sent[0], "/event_id");
+    assert_eq!(
+        sent[0],
+        json!({
+            "type": "screen_tracking",
+            "event_id": null,
+            "time": "1767225602.250",
+            "data": {
+                "screen": "home",
+                "entered_time": "1767225600.000",
+                "exited_time": "1767225602.250",
+                "duration": "2.250",
+                "source": "urban-airship",
+                "session_id": f.analytics.session_id().unwrap(),
+                "locale": {"language": "en", "country": "US"},
+                "device": {"channel_id": "channel-1", "contact_id": "contact-1"},
+            },
+        })
+    );
+
+    f.analytics.clear_screen().await.unwrap();
+    f.deliver().await;
+    assert_eq!(f.sent(WARP9)[1]["data"]["screen"], "cart");
+    assert_eq!(f.analytics.current_screen(), None);
+}
+
+#[tokio::test]
+async fn time_in_the_background_does_not_count_toward_a_screen() {
+    let f = Fixture::new();
+    f.analytics.foreground();
+    f.analytics.track_screen("home").await.unwrap();
+    f.advance(Duration::from_secs(5)).await;
+    f.analytics.background();
+    f.advance(Duration::from_secs(60)).await;
+    f.analytics.foreground();
+    assert_eq!(f.analytics.current_screen().as_deref(), Some("home"));
+    f.advance(Duration::from_secs(3)).await;
+    f.analytics.track_screen("cart").await.unwrap();
+    f.deliver().await;
+
+    let sent = f.sent(WARP9);
+    let visits: Vec<_> = sent
+        .iter()
+        .map(|e| (&e["data"]["screen"], &e["data"]["duration"]))
+        .collect();
+    assert_eq!(
+        visits,
+        [
+            (&json!("home"), &json!("5.000")),
+            (&json!("home"), &json!("3.000")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn sibling_reports_keep_the_fields_they_bring() {
+    let f = Fixture::new();
+    let body = json!({
+        "id": {"message_id": "m-1"},
+        "source": "app-defined",
+        "device": {"channel_id": "channel-0", "contact_id": "contact-0"},
+    });
+    let event = AnalyticsEvent {
+        event_type: "in_app_display".into(),
+        body: object(body),
+    };
+    f.analytics.record(event).await.unwrap();
+    f.deliver().await;
+
+    let request = &f.requests(WARP9)[0];
+    assert_eq!(header(request, "X-UA-Channel-ID"), Some("channel-0"));
+    assert_eq!(header(request, "X-UA-Contact-ID"), Some("contact-0"));
+    let sent = f.sent(WARP9);
+    assert_eq!(sent[0]["type"], "in_app_display");
+    assert_eq!(
+        sent[0]["data"],
+        json!({
+            "id": {"message_id": "m-1"},
+            "source": "app-defined",
+            "device": {"channel_id": "channel-0", "contact_id": "contact-0"},
+            "session_id": f.analytics.session_id().unwrap(),
+            "locale": {"language": "en", "country": "US"},
+        })
+    );
+}
+
+#[tokio::test]
+async fn triggers_hear_about_every_countable_event() {
+    let f = Fixture::new();
+    let events = f.harness.context.app_events.subscribe();
+    f.analytics.app_init();
+    f.analytics.foreground();
+    f.analytics.foreground();
+    f.analytics.track_screen("home").await.unwrap();
+    let event = CustomEvent::new("bought").value(5.0).property("size", "L");
+    f.analytics.track(event).await.unwrap();
+    let flag = json!({"flag_name": "dark_mode", "eligible": true});
+    let button = json!({"button_identifier": "yes"});
+    for (event_type, body) in [
+        ("feature_flag_interaction", &flag),
+        ("in_app_button_tap", &button),
+    ] {
+        let event = AnalyticsEvent {
+            event_type: event_type.into(),
+            body: object(body.clone()),
+        };
+        f.analytics.record(event).await.unwrap();
+    }
+    f.analytics.background();
+    f.analytics.background();
+    f.analytics.clear_screen().await.unwrap();
+
+    let heard: Vec<_> = events.take_until(common::settle().boxed()).collect().await;
+    assert_eq!(
+        heard,
+        [
+            AppEvent::AppInit,
+            AppEvent::Foreground,
+            AppEvent::ScreenView {
+                name: Some("home".into())
+            },
+            AppEvent::CustomEvent {
+                name: "bought".into(),
+                value: Some(5.0),
+                body: json!({
+                    "event_name": "bought",
+                    "properties": {"size": "L"},
+                    "event_value": 5,
+                }),
+            },
+            AppEvent::FeatureFlagInteraction { body: flag },
+            AppEvent::InApp {
+                event_type: "in_app_button_tap".into(),
+                body: button,
+            },
+            AppEvent::Background,
+            AppEvent::ScreenView { name: None },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_session_is_reported_when_it_starts() {
+    let f = Fixture::new();
+    f.analytics.app_init();
+    f.analytics.foreground();
+    f.deliver().await;
+
+    let mut sent = f.sent(WEB_EVENTS);
+    assert_eq!(sent.len(), 1);
+    take(&mut sent[0], "/event_id");
+    let timezone = take(&mut sent[0], "/channel/timezone");
+    assert!(timezone.is_string());
+    let web = take(&mut sent[0], "/channel/web");
+    assert_eq!(web["web_sdk_version"], "2.25.2");
+    assert_eq!(web["browser_type"], "desktop");
+    assert_eq!(
+        sent[0],
+        json!({
+            "event_type": "session",
+            "event_id": null,
+            "occurred": "2026-01-01T00:00:00",
+            "session_id": f.analytics.session_id().unwrap(),
+            "channel": {
+                "channel_id": "channel-1",
+                "device_type": "web",
+                "opt_in": true,
+                "app_version": "1.2.3",
+                "locale_language": "en",
+                "locale_country": "US",
+                "timezone": null,
+                "web": null,
+            },
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_session_ends_after_a_thirty_minute_break() {
+    let f = Fixture::new();
+    f.analytics.foreground();
+    let first = f.analytics.session_id();
+    f.advance(Duration::from_secs(3600)).await;
+    f.analytics.background();
+    f.advance(Duration::from_secs(30 * 60)).await;
+    f.analytics.foreground();
+    assert_eq!(f.analytics.session_id(), first);
+    f.analytics.background();
+    f.advance(Duration::from_secs(30 * 60 + 1)).await;
+
+    // A restart alone does not begin a session.
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    assert_eq!(restarted.analytics.session_id(), first);
+    restarted.advance(Duration::from_secs(3600 * 2 + 1)).await;
+    restarted.analytics.app_init();
+    assert_ne!(restarted.analytics.session_id(), first);
+}
+
+#[tokio::test]
+async fn a_notification_click_is_reported_and_credited_with_what_follows() {
+    let f = Fixture::new();
+    f.analytics.foreground();
+    f.analytics.background();
+    f.advance(Duration::from_secs(1)).await;
+    let before = f.analytics.session_id().unwrap();
+
+    f.analytics.notification_clicked("send-1").unwrap();
+    f.advance(Duration::from_secs(2)).await;
+    f.analytics.foreground();
+    f.analytics.track(CustomEvent::new("bought")).await.unwrap();
+    f.deliver().await;
+
+    let session = f.analytics.session_id().unwrap();
+    assert_ne!(session, before);
+    let sent = f.sent(WEB_EVENTS);
+    let click = &sent[1];
+    assert_eq!(click["event_type"], "click");
+    assert_eq!(click["send_id"], "send-1");
+    assert_eq!(click["occurred"], "2026-01-01T00:00:01");
+    assert_eq!(click["channel"]["channel_id"], "channel-1");
+    assert_eq!(click.get("session_id"), None);
+    assert_eq!(sent[2]["event_type"], "session");
+    assert_eq!(sent[2]["session_id"], json!(session));
+    assert_eq!(sent[2]["send_id"], "send-1");
+    assert_eq!(f.sent(WARP9)[0]["data"]["conversion_send_id"], "send-1");
+}
+
+#[tokio::test]
+async fn an_old_notification_click_earns_no_credit() {
+    let f = Fixture::new();
+    f.analytics.foreground();
+    let before = f.analytics.session_id();
+    f.analytics.background();
+    f.analytics.notification_clicked("send-1").unwrap();
+    f.advance(Duration::from_secs(20)).await;
+    f.analytics.foreground();
+    assert_eq!(f.analytics.session_id(), before);
+}
+
+#[tokio::test]
+async fn a_notification_button_is_reported_as_a_custom_event() {
+    let f = Fixture::new();
+    f.analytics
+        .notification_button_clicked("send-1", "Yes")
+        .unwrap();
+    f.deliver().await;
+    assert_eq!(
+        f.sent(WARP9)[0]["data"],
+        json!({
+            "event_name": "button--yes",
+            "interaction_type": "ua_interactive_notification",
+            "conversion_metadata": "send-1",
+            "properties": {},
+            "source": "urban-airship",
+            "session_id": f.analytics.session_id().unwrap(),
+            "locale": {"language": "en", "country": "US"},
+            "device": {"channel_id": "channel-1", "contact_id": "contact-1"},
+        })
+    );
+}
+
+#[tokio::test]
+async fn associated_identifiers_are_saved_and_reported_whole() {
+    let f = Fixture::new();
+    let identifiers = f.analytics.associated_identifiers();
+    let edit = identifiers.edit().add("a", "1").add("b", "2");
+    edit.apply().await.unwrap();
+    let edit = identifiers.edit().remove("a").add("c", "3");
+    edit.apply().await.unwrap();
+    // Changes nothing, so it reports nothing.
+    identifiers.edit().add("c", "3").apply().await.unwrap();
+    f.deliver().await;
+
+    let mut sent = f.sent(WARP9);
+    assert_eq!(sent.len(), 2);
+    take(&mut sent[1], "/event_id");
+    assert_eq!(
+        sent[1],
+        json!({
+            "type": "associate_identifiers",
+            "event_id": null,
+            "time": "1767225600.000",
+            "data": {"b": "2", "c": "3"},
+        })
+    );
+
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    let listed = restarted.analytics.associated_identifiers().list().unwrap();
+    assert_eq!(json!(listed), json!({"b": "2", "c": "3"}));
+}
+
+#[tokio::test]
+async fn clear_and_set_take_effect_before_other_changes() {
+    let f = Fixture::new();
+    let identifiers = f.analytics.associated_identifiers();
+    let edit = identifiers.edit().add("old", "1");
+    edit.apply().await.unwrap();
+    let edit = identifiers.edit().add("kept", "2").clear();
+    edit.apply().await.unwrap();
+    assert_eq!(json!(identifiers.list().unwrap()), json!({"kept": "2"}));
+
+    let edit = identifiers.edit().add("c", "3").remove("a");
+    let edit = edit.set([("a", "1"), ("b", "2")]);
+    edit.apply().await.unwrap();
+    assert_eq!(
+        json!(identifiers.list().unwrap()),
+        json!({"b": "2", "c": "3"})
+    );
+}
+
+#[tokio::test]
+async fn a_refused_identifier_edit_changes_nothing() {
+    let f = Fixture::new();
+    let identifiers = f.analytics.associated_identifiers();
+    let twenty = (0..20).map(|n| (n.to_string(), "id"));
+    identifiers.edit().set(twenty).apply().await.unwrap();
+
+    let edit = identifiers.edit().add("one-more", "id");
+    assert!(matches!(edit.apply().await, Err(Error::Validation(_))));
+    let edit = identifiers.edit().clear().add("", "id");
+    assert!(matches!(edit.apply().await, Err(Error::InvalidValue(_))));
+    let edit = identifiers.edit().clear().add("k", "x".repeat(256));
+    assert!(matches!(edit.apply().await, Err(Error::Validation(_))));
+    assert_eq!(identifiers.list().unwrap().len(), 20);
+}
+
+#[tokio::test]
+async fn a_clock_that_was_set_back_neither_prolongs_a_session_nor_credits_a_push() {
+    let f = Fixture::new();
+    f.advance(Duration::from_secs(24 * 3600)).await;
+    f.analytics.foreground();
+    f.analytics.notification_clicked("push-1").unwrap();
+    f.analytics.background();
+    let earlier = f.analytics.session_id();
+
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    restarted.analytics.foreground();
+    assert_ne!(restarted.analytics.session_id(), earlier);
+    let tracked = restarted.analytics.track(CustomEvent::new("one"));
+    tracked.await.unwrap();
+    restarted.deliver().await;
+    let events = restarted.sent(WARP9);
+    let last = events.last().unwrap();
+    assert_eq!(last["data"].get("conversion_send_id"), None);
+}

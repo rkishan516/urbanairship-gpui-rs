@@ -1,0 +1,226 @@
+use std::{sync::Arc, time::Duration};
+
+use airship_core::Error;
+use airship_forms::{
+    OptInPrompt, OptInStatus, PromptEvent, PromptOptions, PromptString, PromptText, Suppression,
+    ToastAlign, ToastEdge,
+};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
+
+use crate::support::{Computer, Notifications, click, press, quit, says, settle, show};
+
+const TWO_WEEKS: u64 = 14 * 24 * 60 * 60;
+
+fn start<'a>(
+    cx: &'a mut TestAppContext,
+    computer: &Computer,
+    services: &Arc<Notifications>,
+    options: PromptOptions,
+) -> (Entity<OptInPrompt>, &'a mut VisualTestContext) {
+    start_in(cx, computer, services, options, "en-US")
+}
+
+fn start_in<'a>(
+    cx: &'a mut TestAppContext,
+    computer: &Computer,
+    services: &Arc<Notifications>,
+    options: PromptOptions,
+    locale: &str,
+) -> (Entity<OptInPrompt>, &'a mut VisualTestContext) {
+    let services = services.clone();
+    let environment = computer.environment(locale);
+    show(cx, |_, cx| {
+        cx.new(|cx| OptInPrompt::new(options, services, environment, cx))
+    })
+}
+
+/// Asks, and returns everything that happens by the time the prompt has settled.
+fn ask(
+    prompt: &Entity<OptInPrompt>,
+    computer: &Computer,
+    act: impl FnOnce(&mut VisualTestContext),
+    cx: &mut VisualTestContext,
+) -> Vec<PromptEvent> {
+    let mut events = cx.events(prompt);
+    prompt.update(cx, |prompt, cx| prompt.prompt(cx));
+    settle(cx);
+    // It takes a moment to slide in.
+    computer.wait(1, cx);
+    act(cx);
+    computer.wait(1, cx);
+    std::iter::from_fn(|| events.try_recv().ok()).collect()
+}
+
+fn is_shown(cx: &mut VisualTestContext) -> bool {
+    settle(cx);
+    cx.debug_bounds("alert").is_some()
+}
+
+#[gpui::test]
+fn accepting_opts_the_user_in(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    assert!(!is_shown(cx));
+    let accept = |cx: &mut _| click(cx, "accept");
+    let events = ask(&prompt, &computer, accept, cx);
+    assert_eq!(
+        events,
+        [
+            PromptEvent::Shown,
+            PromptEvent::Accepted,
+            PromptEvent::Hidden,
+            PromptEvent::OptedIn
+        ]
+    );
+    assert!(!is_shown(cx));
+    assert_eq!(*services.status.lock(), OptInStatus::OptedIn);
+
+    let events = ask(&prompt, &computer, |_| {}, cx);
+    assert_eq!(events, [PromptEvent::Suppressed(Suppression::OptedIn)]);
+}
+
+#[gpui::test]
+fn denying_leaves_the_user_alone_for_two_weeks(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, first) = start(cx, &computer, &services, PromptOptions::alert());
+    let deny = |cx: &mut _| click(cx, "deny");
+    let events = ask(&prompt, &computer, deny, first);
+    assert_eq!(
+        events,
+        [PromptEvent::Shown, PromptEvent::Denied, PromptEvent::Hidden]
+    );
+    drop(prompt);
+    quit(first);
+
+    let (prompt, second) = start(cx, &computer, &services, PromptOptions::alert());
+    let events = ask(&prompt, &computer, |_| {}, second);
+    assert_eq!(
+        events,
+        [PromptEvent::Suppressed(Suppression::AskedRecently)]
+    );
+    computer.wait(TWO_WEEKS, second);
+    let events = ask(&prompt, &computer, |_| {}, second);
+    assert_eq!(events, [PromptEvent::Shown]);
+}
+
+#[gpui::test]
+fn asks_only_who_can_still_decide(cx: &mut TestAppContext) {
+    for (status, event) in [
+        (
+            OptInStatus::Unavailable,
+            PromptEvent::Suppressed(Suppression::Unavailable),
+        ),
+        (OptInStatus::Permitted, PromptEvent::OptedIn),
+    ] {
+        let computer = Computer::new();
+        let services = Notifications::new(status);
+        let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+        assert_eq!(ask(&prompt, &computer, |_| {}, cx), [event]);
+        assert!(!is_shown(cx));
+    }
+}
+
+#[gpui::test]
+fn appears_and_disappears_by_itself(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.automatic = true;
+    options.timing.appear_after = Duration::from_secs(5);
+    options.timing.disappear_after = Some(Duration::from_secs(10));
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let mut events = cx.events(&prompt);
+    computer.wait_millis(4_999, cx);
+    assert!(!is_shown(cx));
+    computer.wait_millis(1, cx);
+    assert!(is_shown(cx));
+    computer.wait_millis(9_999, cx);
+    assert!(is_shown(cx));
+    computer.wait(1, cx);
+    computer.wait(1, cx);
+    assert!(!is_shown(cx));
+    assert_eq!(events.try_recv().ok(), Some(PromptEvent::Shown));
+    assert_eq!(events.try_recv().ok(), Some(PromptEvent::Hidden));
+}
+
+#[gpui::test]
+fn a_prompt_can_be_called_off(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.timing.appear_after = Duration::from_secs(5);
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let call_off = |cx: &mut VisualTestContext| prompt.update(cx, |prompt, cx| prompt.hide(cx));
+    assert_eq!(ask(&prompt, &computer, call_off, cx), []);
+    computer.wait(60, cx);
+    assert!(!is_shown(cx));
+    let events = ask(&prompt, &computer, |_| {}, cx);
+    assert_eq!(events, [], "on its way again, because nobody saw it");
+    computer.wait(5, cx);
+    assert!(is_shown(cx));
+}
+
+#[gpui::test]
+fn a_refusal_of_the_system_is_reported(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Arc::new(Notifications {
+        status: OptInStatus::Undecided.into(),
+        refusal: Some(Error::UserDeniedPermission),
+    });
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    let accept = |cx: &mut _| click(cx, "accept");
+    let events = ask(&prompt, &computer, accept, cx);
+    assert_eq!(
+        events.last(),
+        Some(&PromptEvent::Failed(Error::UserDeniedPermission))
+    );
+}
+
+#[gpui::test]
+fn a_bell_works_with_the_keyboard(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let options = PromptOptions {
+        edge: ToastEdge::Bottom,
+        align: ToastAlign::End,
+        ..PromptOptions::bell()
+    };
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let events = ask(
+        &prompt,
+        &computer,
+        |cx| {
+            let window = cx.update(|window, _| window.viewport_size());
+            let bell = cx.debug_bounds("bell").unwrap();
+            assert!(bell.right() > window.width - px(40.));
+            assert!(bell.bottom() > window.height - px(40.));
+            assert!(says(cx, "Turn on notifications?"));
+            press(cx, "tab");
+            let before = cx.update(|window, cx| window.focused(cx));
+            press(cx, "tab enter");
+            assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
+        },
+        cx,
+    );
+    assert!(events.contains(&PromptEvent::OptedIn));
+}
+
+#[gpui::test]
+fn texts_follow_the_locale_one_by_one(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.automatic = true;
+    options.text = options.text.with(
+        "fr",
+        PromptText::default().set(PromptString::Title, "Des nouvelles de la boutique ?"),
+    );
+    let (_, french) = start_in(cx, &computer, &services, options.clone(), "fr-BE");
+    assert!(says(french, "Des nouvelles de la boutique ?"));
+    assert!(says(french, "Plus tard"), "built in");
+
+    let (_, german) = start_in(cx, &Computer::new(), &services, options, "de-DE");
+    assert!(says(german, "Not now"));
+}

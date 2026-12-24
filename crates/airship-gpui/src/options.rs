@@ -1,0 +1,207 @@
+use std::{rc::Rc, sync::Arc};
+
+use airship::{Airship, AirshipBuilder, Config, CoreContext, PushTransport};
+use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
+use airship_scene_view::{HostNeed, HostView};
+use gpui::{AnyView, App, SharedString, Window};
+use url::Url;
+
+type BeforeStart = Box<dyn FnOnce(&Airship, &mut App)>;
+type OpenPreferenceCenter = Rc<dyn Fn(&str, &mut App)>;
+type OpenUrl = Rc<dyn Fn(&str, bool, &mut App) -> bool>;
+type Share = Rc<dyn Fn(&str, &mut App)>;
+
+/// What [`init`](crate::init) needs from the app. Only the configuration is required.
+#[must_use]
+pub struct Options {
+    pub(crate) builder: AirshipBuilder,
+    pub(crate) notifications: Notifications,
+    pub(crate) hooks: Hooks,
+    pub(crate) before_start: Option<BeforeStart>,
+}
+
+/// What the app does itself.
+pub(crate) struct Hooks {
+    pub scenes: Rc<dyn SceneExtensions>,
+    pub open_preference_center: Option<OpenPreferenceCenter>,
+    pub open_url: Option<OpenUrl>,
+    pub share: Option<Share>,
+    pub preference_center_theme: PreferenceCenterTheme,
+    pub preference_center_text: PreferenceCenterText,
+    pub words: Words,
+}
+
+/// Who shows the pushes that are not silent.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Notifications {
+    /// Cards in the corner of the window. Nobody sees them while the window is hidden.
+    #[default]
+    InApp,
+    /// The system. The id and the name tell it which app they come from. On macOS the app has
+    /// to run from a bundle.
+    System {
+        app_id: SharedString,
+        app_name: SharedString,
+    },
+    /// The system, for an app with notifications of its own. The app calls
+    /// `App::set_app_identity`, and passes the responses it gets on to
+    /// [`handle_notification_response`](crate::handle_notification_response).
+    SystemSharedWithApp,
+    /// The app, which follows [`Push::events`](crate::Push::events).
+    App,
+}
+
+/// The few words that this crate says itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    /// What assistive technology calls the preference center that opens over the window.
+    pub preferences: SharedString,
+    pub close: SharedString,
+    pub dismiss_notification: SharedString,
+    /// Said when text that a message wanted to share went to the clipboard instead.
+    pub copied: SharedString,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        Self {
+            preferences: "Preferences".into(),
+            close: "Close".into(),
+            dismiss_notification: "Dismiss notification".into(),
+            copied: "Copied to the clipboard".into(),
+        }
+    }
+}
+
+/// What the app adds to messages.
+pub trait SceneExtensions: 'static {
+    /// The text for a localization key such as `ua_dismiss`, or `None` for the English one.
+    fn translate(&self, _key: &str) -> Option<SharedString> {
+        None
+    }
+
+    /// Whether [`Self::view`] has an answer. A message that needs a custom view or, as HTML
+    /// messages do, a web view is not shown without it. Videos open in the browser instead.
+    fn provides(&self, _need: HostNeed<'_>) -> bool {
+        false
+    }
+
+    /// Builds the view, once for each place in a message.
+    fn view(&self, _view: HostView, _window: &mut Window, _cx: &mut App) -> Option<AnyView> {
+        None
+    }
+}
+
+struct NoExtensions;
+
+impl SceneExtensions for NoExtensions {}
+
+impl Options {
+    pub fn new(config: Config) -> Self {
+        Self::from_builder(Airship::builder(config))
+    }
+
+    /// For an app that brings its own runtime, clock, storage or HTTP transport.
+    pub fn with_core(core: CoreContext) -> Self {
+        Self::from_builder(Airship::builder_with(core))
+    }
+
+    fn from_builder(builder: AirshipBuilder) -> Self {
+        Self {
+            builder,
+            notifications: Notifications::default(),
+            hooks: Hooks {
+                scenes: Rc::new(NoExtensions),
+                open_preference_center: None,
+                open_url: None,
+                share: None,
+                preference_center_theme: PreferenceCenterTheme::default(),
+                preference_center_text: PreferenceCenterText::default(),
+                words: Words::default(),
+            },
+            before_start: None,
+        }
+    }
+
+    /// Receives pushes through the autopush server at this `wss` URL.
+    pub fn push_server(mut self, url: Url) -> Self {
+        self.builder = self.builder.push_server(url);
+        self
+    }
+
+    pub fn push_transport(mut self, transport: Arc<dyn PushTransport>) -> Self {
+        self.builder = self.builder.push_transport(transport);
+        self
+    }
+
+    pub fn notifications(mut self, notifications: Notifications) -> Self {
+        self.notifications = notifications;
+        self
+    }
+
+    /// Short for [`Notifications::System`].
+    pub fn system_notifications(
+        self,
+        app_id: impl Into<SharedString>,
+        app_name: impl Into<SharedString>,
+    ) -> Self {
+        self.notifications(Notifications::System {
+            app_id: app_id.into(),
+            app_name: app_name.into(),
+        })
+    }
+
+    pub fn scene_extensions(mut self, extensions: impl SceneExtensions) -> Self {
+        self.hooks.scenes = Rc::new(extensions);
+        self
+    }
+
+    /// Goes to the app's own page when a message or a push opens a preference center by its id.
+    pub fn on_open_preference_center(mut self, open: impl Fn(&str, &mut App) + 'static) -> Self {
+        self.hooks.open_preference_center = Some(Rc::new(open));
+        self
+    }
+
+    /// Sees every URL that an action opens. Returning false leaves it to the system. The flag
+    /// is false when nobody clicked, as with an automation's actions.
+    pub fn on_open_url(mut self, open: impl Fn(&str, bool, &mut App) -> bool + 'static) -> Self {
+        self.hooks.open_url = Some(Rc::new(open));
+        self
+    }
+
+    /// Shares text. GPUI has no share sheet, so the default copies it to the clipboard and says
+    /// so.
+    pub fn on_share(mut self, share: impl Fn(&str, &mut App) + 'static) -> Self {
+        self.hooks.share = Some(Rc::new(share));
+        self
+    }
+
+    /// How preference centers look, unless the app changes the view it got.
+    pub fn preference_center_theme(mut self, theme: PreferenceCenterTheme) -> Self {
+        self.hooks.preference_center_theme = theme;
+        self
+    }
+
+    pub fn preference_center_text(mut self, text: PreferenceCenterText) -> Self {
+        self.hooks.preference_center_text = text;
+        self
+    }
+
+    pub fn words(mut self, words: Words) -> Self {
+        self.hooks.words = words;
+        self
+    }
+
+    /// Runs when everything is there but nothing has happened yet: the moment to register
+    /// actions, delegates and permissions.
+    pub fn before_start(mut self, prepare: impl FnOnce(&Airship, &mut App) + 'static) -> Self {
+        self.before_start = Some(Box::new(prepare));
+        self
+    }
+}
+
+impl From<Config> for Options {
+    fn from(config: Config) -> Self {
+        Self::new(config)
+    }
+}

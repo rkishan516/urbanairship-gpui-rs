@@ -1,0 +1,132 @@
+use gpui::{
+    App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Interactivity,
+    IntoElement, ParentElement, RenderOnce, Role, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
+};
+
+use crate::focus::{clickable, control_focus, with_focus_ring};
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Restyle = Box<dyn FnOnce(StyleRefinement) -> StyleRefinement>;
+
+/// An unstyled push button.
+///
+/// Looks come from the [`Styled`] methods. It is a tab stop, and enter, space and
+/// a mouse click all press it. A disabled button does none of that and is drawn
+/// at half opacity unless the caller sets one.
+///
+/// Assistive technology reads its `aria_label`, or a child made by [`gpui::text!`].
+/// GPUI does not expose a plain string child.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    base: Stateful<Div>,
+    disabled: bool,
+    focus: Option<FocusHandle>,
+    focus_ring: Hsla,
+    hover: Option<Restyle>,
+    pressed: Option<Restyle>,
+    on_click: Option<ClickHandler>,
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        let id = id.into();
+        Self {
+            base: div().id(id.clone()).role(Role::Button),
+            id,
+            disabled: false,
+            focus: None,
+            focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
+            hover: None,
+            pressed: None,
+            on_click: None,
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Uses `handle` for focus, so that the caller can focus the button.
+    pub fn focus_handle(mut self, handle: &FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
+    }
+
+    /// The outline colour while the button has keyboard focus.
+    pub fn focus_ring(mut self, color: Hsla) -> Self {
+        self.focus_ring = color;
+        self
+    }
+
+    /// The style on top of the base while the pointer is over an enabled button.
+    pub fn hover(
+        mut self,
+        style: impl FnOnce(StyleRefinement) -> StyleRefinement + 'static,
+    ) -> Self {
+        self.hover = Some(Box::new(style));
+        self
+    }
+
+    /// The style on top of the base while an enabled button is held down.
+    pub fn active(
+        mut self,
+        style: impl FnOnce(StyleRefinement) -> StyleRefinement + 'static,
+    ) -> Self {
+        self.pressed = Some(Box::new(style));
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl Styled for Button {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl InteractiveElement for Button {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for Button {}
+
+impl ParentElement for Button {
+    fn extend(&mut self, elements: impl IntoIterator<Item = gpui::AnyElement>) {
+        self.base.extend(elements);
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = control_focus(&self.id, self.focus, self.disabled, window, cx);
+        let mut base = self.base;
+        if self.disabled {
+            if base.style().opacity.is_none() {
+                base = base.opacity(0.5);
+            }
+            return base;
+        }
+        with_focus_ring(
+            base.track_focus(&focus)
+                .cursor_pointer()
+                .when_some(self.hover, |base, style| base.hover(style))
+                .when_some(self.pressed, |base, style| base.active(style))
+                .when_some(self.on_click, |base, handler| clickable(base, handler)),
+            &focus,
+            self.focus_ring,
+            window,
+        )
+    }
+}

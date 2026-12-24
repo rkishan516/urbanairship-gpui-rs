@@ -1,0 +1,48 @@
+//! GPUI widgets with no Airship knowledge, shared by every surface of the SDK.
+//!
+//! Everything here works inside any host app: overlays draw above the window
+//! without the host wrapping its root view, and the only global effect is
+//! [`init`], which binds keys in key contexts that only these widgets use.
+
+mod button;
+mod color;
+mod focus;
+mod keys;
+mod modal;
+mod remote_image;
+mod rich_text;
+mod select;
+mod text_input;
+mod toast;
+mod toggle;
+
+pub use button::Button;
+pub use color::{Scheme, parse_hex, parse_hex_alpha};
+pub use focus::FocusScope;
+pub use modal::{DismissReason, Modal};
+pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
+pub use rich_text::{RichText, SpanStyle, TextSpan};
+pub use select::{Select, SelectColors, SelectEvent, SelectOption};
+pub use text_input::{InputColors, TextInput, TextInputEvent};
+pub use toast::{Toast, ToastAlign, ToastDismissal, ToastEdge, ToastEvent, ToastOptions};
+pub use toggle::{Toggle, ToggleStyle};
+
+use gpui::{App, Global};
+
+struct KeysBound;
+
+impl Global for KeysBound {}
+
+/// Binds the keys of these widgets, each in a key context of its own.
+///
+/// Call it once at startup, before opening a window. Later calls do nothing.
+pub fn init(cx: &mut App) {
+    if cx.has_global::<KeysBound>() {
+        return;
+    }
+    cx.set_global(KeysBound);
+    focus::bind_keys(cx);
+    text_input::bind_keys(cx);
+    select::bind_keys(cx);
+    modal::bind_keys(cx);
+}

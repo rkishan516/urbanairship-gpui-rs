@@ -1,0 +1,384 @@
+//! The behaviour of a scene that is on screen.
+//!
+//! [`SceneState::apply`] takes one [`SceneEvent`], moves the state on and
+//! returns what the host has to do as [`SceneEffect`]s. Nothing here reads a
+//! clock, draws or waits. Everything a renderer needs to know about a view is
+//! a question to [`SceneState`], asked with the view's [`NodeId`].
+
+mod appearance;
+mod async_view;
+mod context;
+mod deadline;
+mod field;
+mod form;
+mod gesture;
+mod input;
+mod outcome;
+mod pager;
+mod protocol;
+mod query;
+mod tree;
+mod variables;
+mod video;
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::environment::Environment;
+use crate::model::{AirshipLayout, EventKind, NodeId, Outcome, Palette, ViewKind};
+use crate::predicate::Predicate;
+use crate::report::{LayoutContext, Report, Resolution};
+
+pub use appearance::{Description, LabelContent};
+pub use async_view::AsyncViewPhase;
+pub use field::FieldStatus;
+pub use form::FormStatus;
+pub use protocol::{
+    AsyncViewError, AttributeChange, ChannelRegistration, InputToValidate, InputVerdict,
+    SceneEffect, SceneEvent, Swipe, ValidationRequestId,
+};
+pub use query::{PagerPosition, VideoPlayback};
+
+use async_view::AsyncView;
+use field::Field;
+use form::Form;
+use outcome::{Origin, Work};
+use pager::Pager;
+use tree::{Node, Scope};
+use variables::Variables;
+use video::Videos;
+
+/// The state of one displayed layout.
+///
+/// To continue a scene at its next display, for a layout with a `restore_id`,
+/// keep a clone from before the dismissal. A dismissed state takes no events.
+#[derive(Debug, Clone)]
+pub struct SceneState {
+    layout: Arc<AirshipLayout>,
+    environment: Environment,
+    palette: Palette,
+    /// Decides the order of shuffled items.
+    seed: String,
+
+    nodes: HashMap<NodeId, Node>,
+    /// The first entry is the state that exists outside all controllers.
+    variables: Vec<Variables>,
+    forms: Vec<Form>,
+    fields: Vec<Field>,
+    pagers: Vec<Pager>,
+    videos: Videos,
+    async_views: Vec<AsyncView>,
+    /// Current width of each grid, once it is laid out.
+    grids: Vec<(NodeId, Option<f64>)>,
+    triggers: Vec<Trigger>,
+    toggle_layouts: Vec<(NodeId, bool)>,
+    /// What predicates read, per scope that has any views.
+    contexts: Vec<(Scope, Value)>,
+
+    clock: Duration,
+    first_displayed_at: Option<Duration>,
+    displayed_at: Duration,
+    is_over: bool,
+    next_request: u64,
+    latest_pager: Option<usize>,
+    latest_form: Option<usize>,
+
+    queue: VecDeque<Work>,
+    effects: Vec<SceneEffect>,
+}
+
+#[derive(Debug, Clone)]
+struct Trigger {
+    node: NodeId,
+    index: usize,
+    has_fired: bool,
+}
+
+/// Work one event may cause. Only a layout whose outcomes trigger each other
+/// in a circle reaches it.
+const MAX_STEPS: usize = 1000;
+/// Passes until derived state stops moving. Two or three are normal.
+const MAX_PASSES: usize = 32;
+
+impl SceneState {
+    /// `seed` decides the order of shuffled items. Pass something that stays
+    /// the same when the same message shows again to the same user, such as
+    /// the channel id and the schedule id.
+    pub fn new(layout: Arc<AirshipLayout>, host: Environment, seed: impl Into<String>) -> Self {
+        let mut scene = Self {
+            environment: layout.environment(host),
+            palette: layout.references.colors.clone(),
+            seed: seed.into(),
+            nodes: HashMap::new(),
+            variables: vec![Variables::default()],
+            forms: Vec::new(),
+            fields: Vec::new(),
+            pagers: Vec::new(),
+            videos: Videos::default(),
+            async_views: Vec::new(),
+            grids: Vec::new(),
+            triggers: Vec::new(),
+            toggle_layouts: Vec::new(),
+            contexts: Vec::new(),
+            clock: Duration::ZERO,
+            first_displayed_at: None,
+            displayed_at: Duration::ZERO,
+            is_over: false,
+            next_request: 0,
+            latest_pager: None,
+            latest_form: None,
+            queue: VecDeque::new(),
+            effects: Vec::new(),
+            layout,
+        };
+        let root = scene.layout.view.clone();
+        scene.add_view(&root, None, Scope::default());
+        scene.run_to_rest();
+        scene
+    }
+
+    /// Moves the scene on. After a dismissal it returns nothing.
+    pub fn apply(&mut self, event: SceneEvent) -> Vec<SceneEffect> {
+        if self.is_over {
+            return Vec::new();
+        }
+        self.handle(event);
+        self.run_to_rest();
+        std::mem::take(&mut self.effects)
+    }
+
+    fn handle(&mut self, event: SceneEvent) {
+        match event {
+            SceneEvent::Displayed => {
+                self.first_displayed_at.get_or_insert(self.clock);
+                self.displayed_at = self.clock;
+                self.report(Report::Displayed, &Origin::default());
+            }
+            SceneEvent::Tick(elapsed) => self.tick(elapsed),
+            SceneEvent::EnvironmentChanged(host) => {
+                self.environment = self.layout.environment(host);
+            }
+            SceneEvent::Tapped(node) => self.tap(node),
+            SceneEvent::LinkTapped(url) => self.effects.push(SceneEffect::OpenUrl(url)),
+            SceneEvent::TextChanged { input, text } => self.change_text(input, text),
+            SceneEvent::SmsLocaleSelected { input, index } => self.select_locale(input, index),
+            SceneEvent::OptionSelected { dropdown, index } => self.select_option(dropdown, index),
+            SceneEvent::ScoreSelected { input, score } => self.select_score(input, score),
+            SceneEvent::PagerSwiped { pager, swipe } => self.swipe_pager(pager, swipe),
+            SceneEvent::PagerTapped { pager, x, y } => self.tap_pager(pager, x, y),
+            SceneEvent::PagerHeld { pager, is_pressed } => self.hold_pager(pager, is_pressed),
+            SceneEvent::PageAccessibilityAction { pager, index } => {
+                self.run_page_accessibility_action(pager, index);
+            }
+            SceneEvent::MediaLoading(media) => self.set_media_ready(media, false),
+            SceneEvent::MediaReady(media) => self.set_media_ready(media, true),
+            SceneEvent::VideoPlayingChanged { media, is_playing } => {
+                if let Some((scope, identifier)) = self.video_of(media) {
+                    self.videos
+                        .set_playing(scope, identifier.as_deref(), is_playing);
+                }
+            }
+            SceneEvent::VideoMutedChanged { media, is_muted } => {
+                if let Some((scope, identifier)) = self.video_of(media) {
+                    self.videos
+                        .set_muted(scope, identifier.as_deref(), is_muted);
+                }
+            }
+            SceneEvent::InputValidated { request, verdict } => {
+                self.input_validated(request, verdict);
+            }
+            SceneEvent::AsyncViewLoaded {
+                controller,
+                content,
+            } => self.async_view_loaded(controller, content),
+            SceneEvent::AsyncViewFailed { controller, error } => {
+                self.async_view_failed(controller, error);
+            }
+            SceneEvent::GridResized { grid, width } => {
+                if let Some(entry) = self.grids.iter_mut().find(|(node, _)| *node == grid) {
+                    entry.1 = Some(width);
+                }
+            }
+            SceneEvent::MessageTapped => {
+                if let Some(actions) = self.tap_actions().cloned() {
+                    self.dismiss(Resolution::MessageClick, false);
+                    self.enqueue(&[Outcome::RunActions { actions }], &Origin::default());
+                }
+            }
+            SceneEvent::DismissRequested(resolution) => self.dismiss(resolution, false),
+        }
+    }
+
+    fn tick(&mut self, elapsed: Duration) {
+        self.clock = self.clock.saturating_add(elapsed);
+        let now = self.clock;
+        for variables in &mut self.variables {
+            variables.expire(now);
+        }
+        self.retry_async_views();
+        for pager in 0..self.pagers.len() {
+            self.advance_pager(pager, elapsed);
+        }
+        if self.banner_timeout().is_some_and(|at| at <= now) {
+            self.dismiss(Resolution::TimedOut, false);
+        }
+    }
+
+    /// Runs queued work, with derived state brought up to date in between.
+    fn run_to_rest(&mut self) {
+        self.settle();
+        for _ in 0..MAX_STEPS {
+            let Some(work) = self.queue.pop_front() else {
+                return;
+            };
+            self.run(work);
+            self.settle();
+        }
+        self.queue.clear();
+    }
+
+    /// Brings everything that follows from something else up to date.
+    fn settle(&mut self) {
+        for _ in 0..MAX_PASSES {
+            if self.is_over {
+                return;
+            }
+            let mut has_changed = self.refresh_contexts();
+            has_changed |= self.refresh_pagers();
+            has_changed |= self.refresh_forms();
+            has_changed |= self.refresh_triggers();
+            has_changed |= self.refresh_toggle_layouts();
+            has_changed |= self.refresh_shown();
+            if !has_changed {
+                return;
+            }
+        }
+    }
+
+    fn refresh_triggers(&mut self) -> bool {
+        let mut has_changed = false;
+        for index in 0..self.triggers.len() {
+            let Trigger {
+                node,
+                index: position,
+                has_fired,
+            } = self.triggers[index];
+            let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
+                continue;
+            };
+            let trigger = &view.common.state_triggers[position];
+            let context = self.context(node);
+            let matches = |predicate: &Predicate| predicate.matches(context);
+            let is_armed = !has_fired
+                || trigger
+                    .reset_when_state_matches
+                    .as_ref()
+                    .is_some_and(matches);
+            let fires = is_armed && matches(&trigger.trigger_when_state_matches);
+            let has_fired_now = !is_armed || fires;
+            if fires {
+                self.enqueue(&trigger.on_trigger, &self.origin(node));
+            }
+            // Re-arming and firing again in one pass is no change to settle.
+            has_changed |= has_fired_now != has_fired;
+            self.triggers[index].has_fired = has_fired_now;
+        }
+        has_changed
+    }
+
+    /// Things that happen when a view first comes on screen.
+    fn refresh_shown(&mut self) -> bool {
+        if self.first_displayed_at.is_none() {
+            return false;
+        }
+        let mut has_changed = false;
+        for pager in 0..self.pagers.len() {
+            if !self.pagers[pager].is_page_announced && self.is_shown(self.pagers[pager].node) {
+                self.announce_page(pager);
+                has_changed = true;
+            }
+        }
+        for form in 0..self.forms.len() {
+            let it = &self.forms[form];
+            if !it.is_child && !it.is_display_reported && self.is_shown(it.node) {
+                self.report_form_display(form);
+                has_changed = true;
+            }
+        }
+        for view in 0..self.async_views.len() {
+            let it = &self.async_views[view];
+            if it.phase == AsyncViewPhase::Idle && self.is_shown(it.node) {
+                self.load_async_view(view);
+                has_changed = true;
+            }
+        }
+        has_changed
+    }
+
+    fn dismiss(&mut self, resolution: Resolution, cancel: bool) {
+        let origin = Origin {
+            button: match &resolution {
+                Resolution::ButtonClick { button_identifier } => Some(button_identifier.clone()),
+                _ => None,
+            },
+            ..Origin::default()
+        };
+        let has_timed_out = resolution == Resolution::TimedOut;
+        let report = Report::Resolved {
+            resolution,
+            display_time: self.clock.saturating_sub(self.displayed_at),
+        };
+        self.report(report, &origin);
+        // The web SDK sends no summary for a message that timed out.
+        if !has_timed_out {
+            for pager in 0..self.pagers.len() {
+                if let Some(summary) = self.pagers[pager].summary(self.clock) {
+                    self.report(summary, &origin);
+                }
+            }
+        }
+        self.effects.push(SceneEffect::Dismiss { cancel });
+        self.is_over = true;
+    }
+
+    fn report(&mut self, report: Report, origin: &Origin) {
+        let context = self.layout_context(origin);
+        self.effects.push(SceneEffect::Report { report, context });
+    }
+
+    fn layout_context(&self, origin: &Origin) -> LayoutContext {
+        let pager = origin.scope.pager.or(self.latest_pager);
+        let form = origin.scope.form.or(self.latest_form);
+        LayoutContext {
+            pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
+            button_identifier: origin.button.clone(),
+            form: form.map(|it| self.form_context(it)),
+        }
+    }
+
+    fn tap(&mut self, node: NodeId) {
+        let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
+            return;
+        };
+        if !self.is_enabled(node) {
+            return;
+        }
+        let mut outcomes: Vec<_> = view
+            .common
+            .event_handlers
+            .iter()
+            .filter(|it| it.event == EventKind::Tap)
+            .flat_map(|it| it.outcomes.iter().cloned())
+            .collect();
+        if let ViewKind::Button(button) = &view.kind {
+            outcomes.extend(button.outcomes.iter().cloned());
+            self.tap_button(node, outcomes);
+        } else {
+            self.enqueue(&outcomes, &self.origin(node));
+            self.tap_input(node);
+        }
+    }
+}

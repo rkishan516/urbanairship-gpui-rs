@@ -1,0 +1,550 @@
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AccessibleAction, Action, Anchor, App, Bounds, Context, EventEmitter, FocusHandle, Focusable,
+    Hsla, IntoElement, KeyContext, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels,
+    Render, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, Window,
+    accesskit::ActionData, actions, anchored, canvas, deferred, div, hsla, point, prelude::*, px,
+    white,
+};
+
+use crate::{focus::clickable, keys};
+
+actions!(
+    airship_ui,
+    [
+        /// Opens the options of the focused select.
+        OpenOptions,
+        /// Closes the options without choosing.
+        CloseOptions,
+        /// Chooses the highlighted option.
+        ChooseOption,
+        NextOption,
+        PreviousOption,
+        FirstOption,
+        LastOption
+    ]
+);
+
+const CONTEXT: &str = "AirshipSelect";
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    let closed: [(&str, Box<dyn Action>); 4] = [
+        ("enter", Box::new(OpenOptions)),
+        ("space", Box::new(OpenOptions)),
+        ("down", Box::new(OpenOptions)),
+        ("up", Box::new(OpenOptions)),
+    ];
+    keys::bind(&format!("{CONTEXT} && options == closed"), closed, cx);
+    let open: [(&str, Box<dyn Action>); 6] = [
+        ("enter", Box::new(ChooseOption)),
+        ("escape", Box::new(CloseOptions)),
+        ("down", Box::new(NextOption)),
+        ("up", Box::new(PreviousOption)),
+        ("home", Box::new(FirstOption)),
+        ("end", Box::new(LastOption)),
+    ];
+    keys::bind(&format!("{CONTEXT} && options == open"), open, cx);
+}
+
+/// The [`deferred`] priority that the options draw at, above modals and toasts.
+const OPTIONS_PRIORITY: usize = 1100;
+const MAX_OPTIONS_HEIGHT: Pixels = px(280.);
+/// A pause this long starts a new search by typing.
+const TYPING_PAUSE: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectOption {
+    pub value: SharedString,
+    pub label: SharedString,
+}
+
+impl SelectOption {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+        }
+    }
+}
+
+/// The colours that the style of the control does not cover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelectColors {
+    pub placeholder: Hsla,
+    /// The background of the list of options.
+    pub options: Hsla,
+    pub options_border: Hsla,
+    /// The background of the option that enter chooses.
+    pub highlight: Hsla,
+}
+
+impl Default for SelectColors {
+    fn default() -> Self {
+        Self {
+            placeholder: hsla(0.0, 0.0, 0.5, 1.0),
+            options: white(),
+            options_border: hsla(0.0, 0.0, 0.8, 1.0),
+            highlight: hsla(0.6, 0.9, 0.9, 1.0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectEvent {
+    /// The user chose another option. [`Select::set_selected`] does not emit this.
+    Changed,
+}
+
+/// The open list of options.
+struct Open {
+    highlighted: Option<usize>,
+    scroll: ScrollHandle,
+}
+
+struct Typed {
+    text: String,
+    at: Instant,
+}
+
+/// A drop-down that picks one of many options.
+///
+/// The options open below the control, or above it if there is no room. Besides
+/// the arrow keys, typing the start of a label finds an option.
+pub struct Select {
+    focus: FocusHandle,
+    options: Vec<SelectOption>,
+    selected: Option<usize>,
+    open: Option<Open>,
+    typed: Typed,
+    placeholder: SharedString,
+    label: Option<SharedString>,
+    disabled: bool,
+    colors: SelectColors,
+    style: StyleRefinement,
+    focused_style: StyleRefinement,
+    bounds: Bounds<Pixels>,
+    _blur: Subscription,
+}
+
+impl EventEmitter<SelectEvent> for Select {}
+
+impl Select {
+    pub fn new(options: Vec<SelectOption>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle().tab_stop(true);
+        let blur = cx.on_blur(&focus, window, |select, _, cx| select.close(cx));
+        Self {
+            focus,
+            options,
+            selected: None,
+            open: None,
+            typed: Typed {
+                text: String::new(),
+                at: cx.background_executor().now(),
+            },
+            placeholder: SharedString::default(),
+            label: None,
+            disabled: false,
+            colors: SelectColors::default(),
+            style: StyleRefinement::default(),
+            focused_style: StyleRefinement::default(),
+            bounds: Bounds::default(),
+            _blur: blur,
+        }
+    }
+
+    pub fn selected(&self) -> Option<&SelectOption> {
+        self.options.get(self.selected?)
+    }
+
+    /// Selects the option with this value, or none if there is no such option.
+    /// Emits no event.
+    pub fn set_selected(&mut self, value: Option<&str>, cx: &mut Context<Self>) {
+        self.selected = value.and_then(|value| {
+            self.options
+                .iter()
+                .position(|option| option.value.as_ref() == value)
+        });
+        cx.notify();
+    }
+
+    /// Replaces the options and keeps the selected value if it is still there.
+    pub fn set_options(&mut self, options: Vec<SelectOption>, cx: &mut Context<Self>) {
+        let selected = self.selected().map(|option| option.value.clone());
+        self.options = options;
+        self.open = None;
+        self.set_selected(selected.as_deref(), cx);
+    }
+
+    /// What the control shows while nothing is selected.
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = text.into();
+        cx.notify();
+    }
+
+    /// The name that assistive technology reads for the control.
+    pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.label = Some(label.into());
+        cx.notify();
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.disabled = disabled;
+        self.open = None;
+        cx.notify();
+    }
+
+    pub fn set_colors(&mut self, colors: SelectColors, cx: &mut Context<Self>) {
+        self.colors = colors;
+        cx.notify();
+    }
+
+    /// Replaces the style of the control. The options take its text style.
+    pub fn set_style(
+        &mut self,
+        style: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        cx: &mut Context<Self>,
+    ) {
+        self.style = style(StyleRefinement::default());
+        cx.notify();
+    }
+
+    /// Replaces the style that applies on top while the control has focus.
+    pub fn set_focused_style(
+        &mut self,
+        style: impl FnOnce(StyleRefinement) -> StyleRefinement,
+        cx: &mut Context<Self>,
+    ) {
+        self.focused_style = style(StyleRefinement::default());
+        cx.notify();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        self.open = Some(Open {
+            highlighted: None,
+            scroll: ScrollHandle::new(),
+        });
+        self.typed.text.clear();
+        self.highlight(self.selected.unwrap_or(0), cx);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.open.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn highlight(&mut self, option: usize, cx: &mut Context<Self>) {
+        let Some(last) = self.options.len().checked_sub(1) else {
+            return;
+        };
+        if let Some(open) = &mut self.open {
+            open.highlighted = Some(option.min(last));
+            open.scroll.scroll_to_item(option.min(last));
+            cx.notify();
+        }
+    }
+
+    fn highlighted(&self) -> Option<usize> {
+        self.open.as_ref()?.highlighted
+    }
+
+    fn choose(&mut self, option: Option<usize>, cx: &mut Context<Self>) {
+        self.close(cx);
+        if option.is_some() && option != self.selected {
+            self.selected = option;
+            cx.emit(SelectEvent::Changed);
+        }
+    }
+
+    /// Chooses the option that assistive technology names.
+    fn choose_requested(&mut self, data: Option<&ActionData>, cx: &mut Context<Self>) {
+        let Some(ActionData::Value(wanted)) = data else {
+            return;
+        };
+        let option = self
+            .options
+            .iter()
+            .position(|option| option.label.as_ref() == wanted.as_ref());
+        if option.is_some() {
+            self.choose(option, cx);
+        }
+    }
+
+    fn set_open(&mut self, open: &bool, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if *open {
+            self.open(cx);
+        } else {
+            self.close(cx);
+        }
+    }
+
+    /// Finds an option by what the user types.
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.alt {
+            return;
+        }
+        let Some(typed) = keystroke.key_char.as_deref() else {
+            return;
+        };
+        if typed.chars().any(char::is_control) {
+            return;
+        }
+        let now = cx.background_executor().now();
+        if now.duration_since(self.typed.at) > TYPING_PAUSE {
+            self.typed.text.clear();
+        }
+        if self.typed.text.is_empty() && typed == " " {
+            // Closed, space is bound to opening, so here the options are open.
+            self.choose(self.highlighted(), cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.open.is_none() {
+            self.open(cx);
+        }
+        self.typed.at = now;
+        self.typed.text.push_str(&typed.to_lowercase());
+        let found = self
+            .options
+            .iter()
+            .position(|option| option.label.to_lowercase().starts_with(&self.typed.text));
+        if let Some(found) = found {
+            self.highlight(found, cx);
+        }
+        cx.stop_propagation();
+    }
+
+    fn render_options(&self, open: &Open, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let SelectColors {
+            options,
+            options_border,
+            highlight,
+            ..
+        } = self.colors;
+        let count = self.options.len();
+        let rows = self.options.iter().enumerate().map(|(ix, option)| {
+            let highlighted = open.highlighted == Some(ix);
+            let row = div()
+                .id(ix)
+                .role(Role::ListBoxOption)
+                .aria_label(option.label.clone())
+                .aria_selected(self.selected == Some(ix))
+                .aria_position_in_set(ix + 1)
+                .aria_size_of_set(count)
+                .px_2()
+                .py_1()
+                .flex_none()
+                .cursor_pointer()
+                .when(highlighted, |row| {
+                    row.bg(highlight).aria_active_descendant()
+                })
+                .on_mouse_move(cx.listener(move |select, _, _, cx| {
+                    if let Some(open) = &mut select.open
+                        && open.highlighted != Some(ix)
+                    {
+                        open.highlighted = Some(ix);
+                        cx.notify();
+                    }
+                }))
+                .child(option.label.clone());
+            clickable(
+                row,
+                cx.listener(move |select, _, _, cx| select.choose(Some(ix), cx)),
+            )
+        });
+        let trigger = self.bounds;
+        let list = div()
+            .id("options")
+            .role(Role::ListBox)
+            .occlude()
+            .flex()
+            .flex_col()
+            .w(trigger.size.width)
+            .max_h(MAX_OPTIONS_HEIGHT)
+            .overflow_y_scroll()
+            .track_scroll(&open.scroll)
+            .bg(options)
+            .border_1()
+            .border_color(options_border)
+            .rounded_md()
+            .shadow_md()
+            // A press must not reach what is around the control, nor take focus from it.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_mouse_down_out(cx.listener(move |select, event: &MouseDownEvent, _, cx| {
+                // A press on the control itself closes the options there.
+                if !select.bounds.contains(&event.position) {
+                    select.close(cx);
+                }
+            }))
+            .children(rows);
+        deferred(
+            anchored()
+                .attach(trigger, Anchor::BottomLeft)
+                .snap_to_window_with_margin(px(4.))
+                .child(list),
+        )
+        .with_priority(OPTIONS_PRIORITY)
+    }
+}
+
+impl Focusable for Select {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Select {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected = self.selected().map(|option| option.label.clone());
+        let shown = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .when(selected.is_none(), |shown| {
+                shown.text_color(self.colors.placeholder)
+            })
+            .child(selected.clone().unwrap_or_else(|| self.placeholder.clone()));
+        let entity = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                entity
+                    .update(cx, |select, cx| {
+                        if std::mem::replace(&mut select.bounds, bounds) != bounds
+                            && select.open.is_some()
+                        {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+
+        let mut root = div()
+            .id("select")
+            .role(Role::ComboBox)
+            .when(!self.disabled, |root| {
+                root.aria_expanded(self.open.is_some())
+            })
+            .aria_placeholder(self.placeholder.clone())
+            .when_some(self.label.clone(), |root, label| root.aria_label(label))
+            .when_some(selected, |root, value| root.aria_value(value))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2();
+        root.style().refine(&self.style);
+        let root = root.child(shown).child(chevron()).child(measure);
+        if self.disabled {
+            return root;
+        }
+        let mut root = root;
+        if self.focus.is_focused(window) {
+            root.style().refine(&self.focused_style);
+        }
+        let mut context = KeyContext::default();
+        context.add(CONTEXT);
+        context.set("options", if self.is_open() { "open" } else { "closed" });
+        let expand = cx.listener(Self::set_open);
+        let collapse = cx.listener(Self::set_open);
+        let select = cx.entity();
+        root.key_context(context)
+            .track_focus(&self.focus)
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|select, _, window, cx| {
+                    select.set_open(&!select.is_open(), window, cx)
+                }),
+            )
+            .on_a11y_action(AccessibleAction::Expand, move |_, window, cx| {
+                expand(&true, window, cx)
+            })
+            .on_a11y_action(AccessibleAction::Collapse, move |_, window, cx| {
+                collapse(&false, window, cx)
+            })
+            .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
+                select.update(cx, |select, cx| select.choose_requested(data, cx))
+            })
+            .on_key_down(cx.listener(Self::key_down))
+            .on_action(cx.listener(|select, _: &OpenOptions, _, cx| select.open(cx)))
+            .on_action(cx.listener(|select, _: &CloseOptions, _, cx| select.close(cx)))
+            .on_action(cx.listener(|select, _: &ChooseOption, _, cx| {
+                select.choose(select.highlighted(), cx)
+            }))
+            .on_action(cx.listener(|select, _: &NextOption, _, cx| {
+                select.highlight(select.highlighted().map_or(0, |ix| ix + 1), cx)
+            }))
+            .on_action(cx.listener(|select, _: &PreviousOption, _, cx| {
+                select.highlight(select.highlighted().unwrap_or(0).saturating_sub(1), cx)
+            }))
+            .on_action(cx.listener(|select, _: &FirstOption, _, cx| select.highlight(0, cx)))
+            .on_action(
+                cx.listener(|select, _: &LastOption, _, cx| select.highlight(usize::MAX, cx)),
+            )
+            .when_some(self.open.as_ref(), |root, open| {
+                root.child(self.render_options(open, cx))
+            })
+    }
+}
+
+/// An arrow pointing down, in the text colour.
+fn chevron() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |bounds: Bounds<Pixels>, _, window, _| {
+            let mut path = PathBuilder::stroke(px(1.5));
+            path.move_to(bounds.origin);
+            path.line_to(bounds.origin + point(bounds.size.width / 2., bounds.size.height));
+            path.line_to(bounds.top_right());
+            if let Ok(path) = path.build() {
+                window.paint_path(path, window.text_style().color);
+            }
+        },
+    )
+    .flex_none()
+    .w(px(9.))
+    .h(px(5.))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    /// Tests outside the crate cannot send accessibility requests.
+    #[gpui::test]
+    fn assistive_technology_chooses_by_label(cx: &mut TestAppContext) {
+        let (select, cx) = cx.add_window_view(|window, cx| {
+            let options = vec![
+                SelectOption::new("in", "India"),
+                SelectOption::new("np", "Nepal"),
+            ];
+            Select::new(options, window, cx)
+        });
+        let mut choose = |label: &str| {
+            select.update(cx, |select, cx| {
+                select.choose_requested(Some(&ActionData::Value(label.into())), cx);
+                select.selected().map(|option| option.value.to_string())
+            })
+        };
+        assert_eq!(choose("Nepal").as_deref(), Some("np"));
+        assert_eq!(choose("Atlantis").as_deref(), Some("np"));
+    }
+}

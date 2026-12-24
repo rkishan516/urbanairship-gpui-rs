@@ -1,0 +1,437 @@
+use std::{sync::Arc, time::Duration};
+
+use airship_core::{
+    CoreContext, Error, Feature, FeatureSet, Result, StorageExt,
+    clock::iso8601,
+    privacy::PrivacyObservation,
+    runtime::TaskGuard,
+    seams::{AnalyticsEvent, AppEvent, EventSink, Identity, MeteredUsage},
+};
+use async_trait::async_trait;
+use parking_lot::{Mutex, ReentrantMutex, ReentrantMutexGuard};
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use crate::{
+    custom_event::{self, CustomEvent},
+    delivery::{Delivery, Lane},
+    event::{
+        ASSOCIATE_IDENTIFIERS, SCREEN_TRACKING, add_common_fields, anonymize_usage, app_event,
+        channel_block, envelope, screen_visit, usage_entry,
+    },
+    identifiers::{self, AssociatedIdentifiers, Identifiers},
+    outbox::Record,
+    screen::{Screen, Visit},
+    session::{Activity, Session, Sessions},
+};
+
+/// Proof that an event is queued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tracked {
+    /// The id the event is reported under.
+    pub operation_id: String,
+}
+
+/// Records what the user does and reports it to Airship.
+///
+/// Reports are written to disk before a call returns and are sent in the background. Clones share
+/// one queue. Sending stops when the last clone is dropped and continues in the next run.
+#[derive(Clone)]
+pub struct Analytics {
+    pub(crate) recorder: Arc<Recorder>,
+    _running: Arc<Running>,
+}
+
+/// Stops the background work when dropped.
+struct Running {
+    _tasks: Vec<TaskGuard>,
+    _privacy: PrivacyObservation,
+}
+
+impl Analytics {
+    /// Must be created once per [`CoreContext`], because it owns the stored queues.
+    pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Self {
+        let delivery = Arc::new(Delivery::new(core.clone(), identity.clone()));
+        let recorder = Arc::new(Recorder {
+            sessions: Sessions::open(core.storage.clone()),
+            presence: Mutex::default(),
+            recording: ReentrantMutex::default(),
+            delivery: delivery.clone(),
+            identity,
+            core,
+        });
+
+        let observer = Arc::downgrade(&recorder);
+        let privacy = recorder.core.privacy.observe(move |enabled| {
+            if let Some(recorder) = observer.upgrade() {
+                recorder.apply_privacy(enabled);
+            }
+        });
+        recorder.apply_privacy(&recorder.core.privacy.enabled());
+
+        Self {
+            recorder,
+            _running: Arc::new(Running {
+                _tasks: delivery.start(),
+                _privacy: privacy,
+            }),
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.recorder.core.privacy.is_enabled(Feature::Analytics)
+    }
+
+    /// Turning analytics off discards every report that has not been sent.
+    pub fn set_enabled(&self, enabled: bool) -> Result<()> {
+        let privacy = &self.recorder.core.privacy;
+        if enabled {
+            privacy.enable([Feature::Analytics])
+        } else {
+            privacy.disable([Feature::Analytics])
+        }
+    }
+
+    /// Whether the project reports metered usage, from `metered_usage.enabled` in app config.
+    ///
+    /// Usage recorded earlier waits for this call. It is dropped from then on when disabled.
+    pub fn set_metered_usage_enabled(&self, enabled: bool) {
+        self.recorder.delivery.set_usage_reporting(enabled);
+    }
+
+    /// Validates the event and queues it.
+    pub async fn track(&self, event: CustomEvent) -> Result<Tracked> {
+        let now_ms = self.now_ms();
+        self.run(move |recorder| recorder.track(&event, now_ms))
+            .await
+    }
+
+    /// The user is now looking at `name`. Reports the time spent on the previous screen.
+    pub async fn track_screen(&self, name: impl Into<String>) -> Result<()> {
+        let (name, now_ms) = (name.into(), self.now_ms());
+        self.run(move |recorder| recorder.show_screen(Some(name), now_ms))
+            .await
+    }
+
+    /// The user left the tracked screen without entering another.
+    pub async fn clear_screen(&self) -> Result<()> {
+        let now_ms = self.now_ms();
+        self.run(move |recorder| recorder.show_screen(None, now_ms))
+            .await
+    }
+
+    pub fn current_screen(&self) -> Option<String> {
+        self.recorder.presence.lock().screen.name().map(Into::into)
+    }
+
+    pub fn session_id(&self) -> Option<String> {
+        self.recorder.sessions.current_id()
+    }
+
+    /// The application's own ids for this channel, such as those of another analytics product.
+    pub fn associated_identifiers(&self) -> AssociatedIdentifiers {
+        AssociatedIdentifiers::new(self.clone())
+    }
+
+    /// The application started. Call once per run.
+    pub fn app_init(&self) {
+        let recorder = &self.recorder;
+        recorder.core.app_events.emit(AppEvent::AppInit);
+        recorder.arrive(self.now_ms());
+    }
+
+    /// The application became active. Repeated calls without [`background`](Self::background)
+    /// in between do nothing.
+    pub fn foreground(&self) {
+        let recorder = &self.recorder;
+        let now_ms = self.now_ms();
+        {
+            let mut presence = recorder.presence.lock();
+            if std::mem::replace(&mut presence.is_foreground, true) {
+                return;
+            }
+            presence.screen.resume(now_ms);
+        }
+        recorder.core.app_events.emit(AppEvent::Foreground);
+        recorder.arrive(now_ms);
+    }
+
+    /// The application is no longer active. Ends the current screen visit, which resumes on
+    /// [`foreground`](Self::foreground).
+    pub fn background(&self) {
+        let recorder = &self.recorder;
+        let now_ms = self.now_ms();
+        let visit = {
+            let mut presence = recorder.presence.lock();
+            if !std::mem::take(&mut presence.is_foreground) {
+                return;
+            }
+            presence.screen.suspend(now_ms)
+        };
+        if let Some(visit) = visit
+            && let Err(error) = recorder.report_visit(&visit, now_ms)
+        {
+            tracing::debug!(%error, "screen visit not reported");
+        }
+        recorder.sessions.leave(now_ms);
+        recorder.core.app_events.emit(AppEvent::Background);
+    }
+
+    /// Sends queued reports now, for example before the application quits.
+    ///
+    /// Gives up with [`Error::Timeout`] after `limit`. Whatever is left is sent in the next run.
+    pub async fn flush(&self, limit: Duration) -> Result<()> {
+        let recorder = self.recorder.clone();
+        let flush = async move {
+            tokio::select! {
+                result = recorder.delivery.flush() => result,
+                () = recorder.core.clock.sleep(limit) => Err(Error::Timeout),
+            }
+        };
+        self.recorder.core.runtime.run(flush).await
+    }
+
+    pub(crate) fn now_ms(&self) -> i64 {
+        self.recorder.core.clock.now_ms()
+    }
+
+    /// Runs on the SDK runtime, because recording writes to disk.
+    pub(crate) async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Recorder) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let recorder = self.recorder.clone();
+        let work = async move { work(&recorder) };
+        self.recorder.core.runtime.run(work).await
+    }
+}
+
+#[async_trait]
+impl EventSink for Analytics {
+    async fn record(&self, event: AnalyticsEvent) -> Result<()> {
+        let now_ms = self.now_ms();
+        self.run(move |recorder| {
+            recorder
+                .report(&event.event_type, event.body, now_ms)
+                .map(drop)
+        })
+        .await
+    }
+
+    async fn record_usage(&self, usage: MeteredUsage) -> Result<()> {
+        self.run(move |recorder| recorder.record_usage(&usage))
+            .await
+    }
+}
+
+#[derive(Default)]
+struct Presence {
+    is_foreground: bool,
+    screen: Screen,
+}
+
+/// Turns what happened into queued reports and app events.
+pub(crate) struct Recorder {
+    core: CoreContext,
+    identity: Arc<dyn Identity>,
+    delivery: Arc<Delivery>,
+    pub(crate) sessions: Sessions,
+    presence: Mutex<Presence>,
+    /// Held while something is recorded and while a privacy change discards what was recorded.
+    /// So whatever is accepted after a change outlives it.
+    recording: ReentrantMutex<()>,
+}
+
+impl Recorder {
+    /// Refuses when analytics are off. They cannot be turned off while the guard lives.
+    pub fn require_enabled(&self) -> Result<ReentrantMutexGuard<'_, ()>> {
+        let recording = self.recording.lock();
+        let enabled = self.core.privacy.enabled();
+        if enabled.contains(&Feature::Analytics) {
+            Ok(recording)
+        } else if enabled.is_empty() {
+            Err(Error::DataCollectionDisabled)
+        } else {
+            Err(Error::AnalyticsDisabled)
+        }
+    }
+
+    fn apply_privacy(&self, enabled: &FeatureSet) {
+        let _recording = self.recording.lock();
+        self.delivery.apply_privacy(enabled);
+        if enabled.contains(&Feature::Analytics) {
+            return;
+        }
+        self.sessions.clear();
+        self.presence.lock().screen = Screen::None;
+        if enabled.is_empty()
+            && let Err(error) = self.core.storage.remove(identifiers::KEY)
+        {
+            tracing::warn!(%error, "could not remove associated identifiers");
+        }
+    }
+
+    /// Queues an event with the common fields and tells the triggers.
+    pub fn report(
+        &self,
+        event_type: &str,
+        mut data: Map<String, Value>,
+        now_ms: i64,
+    ) -> Result<Tracked> {
+        let _recording = self.require_enabled()?;
+        if let Some(event) = app_event(event_type, &data) {
+            self.core.app_events.emit(event);
+        }
+        let session = self.session(now_ms);
+        add_common_fields(&mut data, &self.core.locale.get(), &session);
+        if let Some(contact_id) = self.identity.current_contact_id() {
+            data.entry("device")
+                .or_insert_with(|| json!({ "contact_id": contact_id }));
+        }
+        Ok(self.enqueue_event(event_type, data, now_ms))
+    }
+
+    fn enqueue_event(&self, event_type: &str, data: Map<String, Value>, now_ms: i64) -> Tracked {
+        let id = Uuid::new_v4().to_string();
+        self.delivery.enqueue(
+            Lane::Events,
+            Record {
+                body: envelope(event_type, &id, now_ms, data),
+                id: id.clone(),
+                device: None,
+            },
+        );
+        Tracked { operation_id: id }
+    }
+
+    fn track(&self, event: &CustomEvent, now_ms: i64) -> Result<Tracked> {
+        let _recording = self.require_enabled()?;
+        event.validate()?;
+        let mut data = event.data();
+        if let Some(send_id) = self.session(now_ms).send_id {
+            data.insert("conversion_send_id".into(), send_id.into());
+        }
+        self.report(custom_event::EVENT_TYPE, data, now_ms)
+    }
+
+    fn show_screen(&self, name: Option<String>, now_ms: i64) -> Result<()> {
+        let _recording = self.require_enabled()?;
+        self.core
+            .app_events
+            .emit(AppEvent::ScreenView { name: name.clone() });
+        let visit = self.presence.lock().screen.show(name, now_ms);
+        match visit {
+            Some(visit) => self.report_visit(&visit, now_ms),
+            None => Ok(()),
+        }
+    }
+
+    fn report_visit(&self, visit: &Visit, now_ms: i64) -> Result<()> {
+        self.report(SCREEN_TRACKING, screen_visit(visit), now_ms)
+            .map(drop)
+    }
+
+    pub fn identifiers(&self) -> Result<Identifiers> {
+        Ok(self
+            .core
+            .storage
+            .read(identifiers::KEY)?
+            .unwrap_or_default())
+    }
+
+    pub fn edit_identifiers(
+        &self,
+        edit: impl FnOnce(&Identifiers) -> Result<Identifiers>,
+        now_ms: i64,
+    ) -> Result<()> {
+        let _recording = self.require_enabled()?;
+        let before = self.identifiers()?;
+        let after = edit(&before)?;
+        if before == after {
+            return Ok(());
+        }
+        self.core.storage.write(identifiers::KEY, &after)?;
+        let data = after.into_iter().map(|(k, v)| (k, v.into())).collect();
+        self.enqueue_event(ASSOCIATE_IDENTIFIERS, data, now_ms);
+        Ok(())
+    }
+
+    fn record_usage(&self, usage: &MeteredUsage) -> Result<()> {
+        let _recording = self.recording.lock();
+        let enabled = self.core.privacy.enabled();
+        if enabled.is_empty() {
+            return Err(Error::DataCollectionDisabled);
+        }
+        if usage.product.is_empty() || !self.delivery.accepts_usage() {
+            tracing::debug!(usage.event_id, "metered usage not reported");
+            return Ok(());
+        }
+        let mut record = Record {
+            id: usage.event_id.clone(),
+            device: None,
+            body: usage_entry(usage),
+        };
+        if let Some(contact_id) = self.identity.current_contact_id()
+            && let Some(entry) = record.body.as_object_mut()
+        {
+            entry
+                .entry("contact_id")
+                .or_insert_with(|| contact_id.as_str().into());
+        }
+        if !enabled.contains(&Feature::Analytics) {
+            anonymize_usage(&mut record);
+        }
+        self.delivery.enqueue(Lane::Usage, record);
+        Ok(())
+    }
+
+    fn arrive(&self, now_ms: i64) {
+        if let Ok(_recording) = self.require_enabled() {
+            let activity = self.sessions.arrive(now_ms);
+            self.report_start(activity, now_ms);
+        }
+    }
+
+    fn session(&self, now_ms: i64) -> Session {
+        let activity = self.sessions.for_event(now_ms);
+        self.report_start(activity, now_ms)
+    }
+
+    fn report_start(&self, activity: Activity, now_ms: i64) -> Session {
+        let Activity { session, started } = activity;
+        if started {
+            let mut fields = Map::new();
+            fields.insert("session_id".into(), session.id.clone().into());
+            if let Some(send_id) = &session.send_id {
+                fields.insert("send_id".into(), send_id.clone().into());
+            }
+            self.report_web_event("session", fields, now_ms);
+        }
+        session
+    }
+
+    pub fn report_web_event(&self, event_type: &str, fields: Map<String, Value>, now_ms: i64) {
+        let id = Uuid::new_v4().to_string();
+        let mut body = json!({
+            "event_type": event_type,
+            "event_id": id,
+            "occurred": iso8601(now_ms),
+        });
+        if let Value::Object(body) = &mut body {
+            body.extend(fields);
+        }
+        body["channel"] = channel_block(
+            &self.core.locale.get(),
+            self.identity.is_push_opted_in(),
+            &self.core.config.app_version,
+        );
+        self.delivery.enqueue(
+            Lane::WebEvents,
+            Record {
+                id,
+                device: None,
+                body,
+            },
+        );
+    }
+}

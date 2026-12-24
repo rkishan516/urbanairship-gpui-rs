@@ -1,0 +1,32 @@
+[package]
+name = "airship-automation"
+description = "In-app automation engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+airship-core.workspace = true
+airship-audience.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+futures.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+airship-core = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }

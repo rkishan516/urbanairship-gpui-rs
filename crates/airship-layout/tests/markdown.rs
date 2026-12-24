@@ -1,0 +1,287 @@
+//! Label markdown as styled runs. Many cases follow Airship's own tests.
+
+use airship_layout::markdown::{Run, RunStyle, parse, plain};
+
+const URL: &str = "https://www.airship.com";
+
+fn text(text: &str) -> Run {
+    Run {
+        text: text.into(),
+        style: RunStyle::default(),
+    }
+}
+
+fn styled(text: &str, change: impl Fn(&mut RunStyle)) -> Run {
+    let mut style = RunStyle::default();
+    change(&mut style);
+    Run {
+        text: text.into(),
+        style,
+    }
+}
+
+fn bold(text: &str) -> Run {
+    styled(text, |it| it.bold = true)
+}
+
+fn italic(text: &str) -> Run {
+    styled(text, |it| it.italic = true)
+}
+
+fn linked(text: &str, url: &str) -> Run {
+    styled(text, |it| it.link = Some(url.into()))
+}
+
+fn colored(text: &str) -> Run {
+    styled(text, |it| it.color = Some("brand".into()))
+}
+
+fn shifted(text: &str, shift: f64) -> Run {
+    styled(text, |it| it.baseline_shift = shift)
+}
+
+fn assert_literal(sources: &[&str]) {
+    for source in sources {
+        assert_eq!(parse(source), [text(source)], "{source}");
+    }
+}
+
+#[test]
+fn each_marker_styles_what_it_surrounds() {
+    let both = styled("x", |it| (it.bold, it.italic) = (true, true));
+    let strike = styled("x", |it| it.strikethrough = true);
+    let highlight = styled("x", |it| it.highlight = true);
+    for (source, run) in [
+        ("**x**", bold("x")),
+        ("__x__", bold("x")),
+        ("*x*", italic("x")),
+        ("_x_", italic("x")),
+        ("***x***", both),
+        ("~~x~~", strike.clone()),
+        ("~x~", strike),
+        ("==x==", highlight),
+        ("^^x^^", shifted("x", 0.4)),
+        (",{x},", shifted("x", -0.2)),
+        ("[x]{color:brand}", colored("x")),
+        ("[x](https://www.airship.com)", linked("x", URL)),
+    ] {
+        assert_eq!(
+            parse(&format!("a {source} b")),
+            [text("a "), run, text(" b")],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn styles_nest() {
+    assert_eq!(
+        parse("**a _b_** ==c **d**=="),
+        [
+            bold("a "),
+            styled("b", |it| (it.bold, it.italic) = (true, true)),
+            text(" "),
+            styled("c ", |it| it.highlight = true),
+            styled("d", |it| (it.highlight, it.bold) = (true, true)),
+        ]
+    );
+    assert_eq!(
+        parse("^^a,{b},^^"),
+        [shifted("a", 0.4), shifted("b", 0.4 - 0.2)]
+    );
+}
+
+#[test]
+fn a_marker_without_a_partner_stays() {
+    assert_literal(&[
+        "**unclosed bold",
+        "*unclosed",
+        "_unclosed",
+        "~~unclosed",
+        "==unclosed",
+        "^^unclosed",
+        ",{unclosed",
+        "a}, b",
+        "2 * 3 * 4",
+        "snake_case_name",
+        "~~~x~~~",
+        "====",
+        "[]{color:brand}",
+        "[x]{color:not a name}",
+    ]);
+}
+
+#[test]
+fn block_syntax_code_html_and_entities_stay() {
+    assert_literal(&[
+        "# Heading\n- item\n1. item\n> quote",
+        "`code`",
+        "<b>x</b>",
+        "&amp; &#65;",
+        "a\n\n b  c",
+        "| a | b |",
+    ]);
+    assert_eq!(
+        parse("`code **x**`"),
+        [text("`code "), bold("x"), text("`")]
+    );
+}
+
+#[test]
+fn a_backslash_makes_punctuation_literal() {
+    for (source, expected) in [
+        (r"\==not highlight==", "==not highlight=="),
+        (r"\^^not sup^^", "^^not sup^^"),
+        (r"\,{not sub},", ",{not sub},"),
+        (r"\*not italic\* \\", r"*not italic* \"),
+        (r"\[x]{color:brand}", "[x]{color:brand}"),
+        (r"C:\dir", r"C:\dir"),
+        ("end\\", "end\\"),
+    ] {
+        assert_eq!(parse(source), [text(expected)], "{source}");
+    }
+    assert_eq!(parse(r"**a\=b**"), [bold("a=b")]);
+    assert_eq!(parse(r"\[_note_\]"), [text("["), italic("note"), text("]")]);
+    assert_eq!(parse(r"[\[tag\]]{color:brand}"), [colored("[tag]")]);
+}
+
+#[test]
+fn links_carry_the_style_inside_and_around_them() {
+    let run = |text: &str, bold, italic| {
+        styled(text, |it| {
+            it.link = Some(URL.into());
+            it.bold = bold;
+            it.italic = italic;
+        })
+    };
+    assert_eq!(
+        parse("[**bold** _it_ in link](https://www.airship.com)"),
+        [
+            run("bold", true, false),
+            run(" ", false, false),
+            run("it", false, true),
+            run(" in link", false, false),
+        ]
+    );
+    assert_eq!(
+        parse("**[bold _it_](https://www.airship.com)** after"),
+        [
+            run("bold ", true, false),
+            run("it", true, true),
+            text(" after")
+        ]
+    );
+}
+
+#[test]
+fn emphasis_beside_a_link_follows_the_word_rules() {
+    assert_eq!(
+        parse("foo**[x](https://www.airship.com)**bar"),
+        [text("foo**"), linked("x", URL), text("**bar")]
+    );
+    assert_eq!(
+        parse("a *[x](https://www.airship.com)*b"),
+        [text("a *"), linked("x", URL), text("*b")]
+    );
+    assert_eq!(
+        parse("[*a.**](https://www.airship.com)"),
+        [linked("*a.**", URL)]
+    );
+}
+
+#[test]
+fn link_targets() {
+    assert_eq!(
+        parse(r#"[two](https://example.com/a_(b) "title") [m](mailto:a@b.co) [r](/docs)"#),
+        [
+            linked("two", "https://example.com/a_(b)"),
+            text(" "),
+            linked("m", "mailto:a@b.co"),
+            text(" "),
+            linked("r", "/docs"),
+        ]
+    );
+    assert_literal(&["[x] (/docs)", "[x](/docs", "[x]", "x](/docs)"]);
+}
+
+#[test]
+fn a_link_with_a_scheme_that_runs_code_is_text() {
+    assert_eq!(parse("[x](javascript:alert)"), [text("x")]);
+    assert_eq!(parse("[x](file:///etc/passwd) y"), [text("x y")]);
+}
+
+#[test]
+fn a_link_inside_link_text_is_the_link() {
+    assert_eq!(
+        parse("[a [b](https://x.com)](/y)"),
+        [text("[a "), linked("b", "https://x.com"), text("](/y)")]
+    );
+    let depth = 2_000;
+    let source = format!(
+        "{}[b](https://x.com){}",
+        "[a ".repeat(depth),
+        "](/y)".repeat(depth)
+    );
+    let runs = parse(&source);
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[1], linked("b", "https://x.com"));
+}
+
+#[test]
+fn a_color_never_reaches_a_link() {
+    assert_eq!(
+        parse("[[link](https://www.airship.com) in color]{color:brand}"),
+        [linked("link", URL), colored(" in color")]
+    );
+    assert_eq!(
+        parse("[[colored]{color:brand} in link](https://www.airship.com)"),
+        [linked("colored in link", URL)]
+    );
+}
+
+#[test]
+fn plain_addresses_become_links() {
+    assert_eq!(
+        parse("see https://www.airship.com/?a=1&b=2_c_d."),
+        [
+            text("see "),
+            linked(
+                "https://www.airship.com/?a=1&b=2_c_d",
+                "https://www.airship.com/?a=1&b=2_c_d"
+            ),
+            text("."),
+        ]
+    );
+    assert_eq!(
+        parse("(www.airship.com) ==http://a.co=="),
+        [
+            text("("),
+            linked("www.airship.com", "http://www.airship.com"),
+            text(") "),
+            styled("http://a.co", |it| {
+                it.link = Some("http://a.co".into());
+                it.highlight = true;
+            }),
+        ]
+    );
+    assert_eq!(
+        parse("[www.airship.com](https://www.airship.com)"),
+        [linked("www.airship.com", URL)]
+    );
+    assert_literal(&["https://", "http://nodot", "www.", "xhttps://a.co", "how"]);
+}
+
+#[test]
+fn text_beyond_ascii_survives() {
+    assert_eq!(
+        parse("\u{e000} **\u{4f60}\u{597d}** \u{fc}"),
+        [text("\u{e000} "), bold("\u{4f60}\u{597d}"), text(" \u{fc}")]
+    );
+}
+
+#[test]
+fn plain_text_is_one_run_and_empty_text_is_none() {
+    assert_eq!(plain("**x**"), [text("**x**")]);
+    assert_eq!(plain(""), []);
+    assert_eq!(parse(""), []);
+}

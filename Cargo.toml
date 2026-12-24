@@ -1,0 +1,59 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+airship = { path = "crates/airship" }
+airship-core = { path = "crates/airship-core" }
+airship-channel = { path = "crates/airship-channel" }
+airship-analytics = { path = "crates/airship-analytics" }
+airship-audience = { path = "crates/airship-audience" }
+airship-remote = { path = "crates/airship-remote" }
+airship-automation = { path = "crates/airship-automation" }
+airship-layout = { path = "crates/airship-layout" }
+airship-push = { path = "crates/airship-push" }
+airship-ui = { path = "crates/airship-ui" }
+airship-mock-server = { path = "crates/airship-mock-server" }
+airship-scene-view = { path = "crates/airship-scene-view" }
+airship-preference-view = { path = "crates/airship-preference-view" }
+airship-forms = { path = "crates/airship-forms" }
+
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+
+async-trait = "0.1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+futures = "0.3"
+indexmap = { version = "2", features = ["serde"] }
+parking_lot = "0.12"
+rand = "0.9"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+sys-locale = "0.3"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
+tracing = "0.1"
+url = { version = "2", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.dev.package."*"]
+debug = false

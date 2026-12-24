@@ -1,0 +1,208 @@
+mod element;
+mod layout;
+
+use std::rc::Rc;
+
+use gpui::{
+    App, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, hsla, prelude::FluentBuilder, px,
+};
+
+use crate::focus::{clickable, control_focus};
+use element::{Drawn, RichTextElement};
+
+/// How a [`TextSpan`] differs from the text style around the element.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpanStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub color: Option<Hsla>,
+    /// The colour behind the text.
+    pub highlight: Option<Hsla>,
+    pub size: Option<Pixels>,
+    pub font_family: Option<SharedString>,
+    /// Passed to [`RichText::on_link`]. A link looks like any other text unless styled.
+    pub link: Option<SharedString>,
+}
+
+/// Text in one style. It may contain line breaks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextSpan {
+    pub text: SharedString,
+    pub style: SpanStyle,
+}
+
+impl TextSpan {
+    pub fn new(text: impl Into<SharedString>, style: SpanStyle) -> Self {
+        Self {
+            text: text.into(),
+            style,
+        }
+    }
+}
+
+type LinkHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
+/// A paragraph of styled spans with clickable links.
+///
+/// The [`Styled`] methods set the box and the base text style: font, size, line
+/// height, colour and alignment. Rows wrap to the width of the element. Links are
+/// tab stops, and enter opens the focused one.
+#[derive(IntoElement)]
+pub struct RichText {
+    id: ElementId,
+    base: Stateful<Div>,
+    spans: Vec<TextSpan>,
+    max_lines: Option<usize>,
+    focus_ring: Hsla,
+    on_link: Option<LinkHandler>,
+}
+
+impl RichText {
+    pub fn new(id: impl Into<ElementId>, spans: impl IntoIterator<Item = TextSpan>) -> Self {
+        let id = id.into();
+        Self {
+            base: div().id(id.clone()).relative(),
+            id,
+            spans: spans.into_iter().collect(),
+            max_lines: None,
+            focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
+            on_link: None,
+        }
+    }
+
+    /// Cuts the text with an ellipsis after this many rows.
+    pub fn max_lines(mut self, lines: usize) -> Self {
+        self.max_lines = Some(lines.max(1));
+        self
+    }
+
+    /// The outline colour of a link with keyboard focus.
+    pub fn focus_ring(mut self, color: Hsla) -> Self {
+        self.focus_ring = color;
+        self
+    }
+
+    /// Makes links interactive. The handler gets the `link` of the span.
+    pub fn on_link(
+        mut self,
+        handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_link = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl Styled for RichText {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.base.style()
+    }
+}
+
+/// Neighbouring spans with the same target, which act as one link.
+struct Link {
+    target: SharedString,
+    text: String,
+}
+
+impl RenderOnce for RichText {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (links, spans) = join_links(self.spans);
+        let text: SharedString = spans
+            .iter()
+            .map(|(span, _)| span.text.as_ref())
+            .collect::<String>()
+            .into();
+
+        let mut stops = Vec::new();
+        let mut focused_link = None;
+        if let Some(on_link) = &self.on_link {
+            for (ix, link) in links.iter().enumerate() {
+                let id = ElementId::from((self.id.clone(), format!("link-{ix}")));
+                let focus = control_focus(&id, None, false, window, cx);
+                if focus.is_focused(window) && window.last_input_was_keyboard() {
+                    focused_link = Some((ix, self.focus_ring));
+                }
+                let on_link = on_link.clone();
+                let target = link.target.clone();
+                let stop = div()
+                    .id(id)
+                    .absolute()
+                    .size(px(0.))
+                    .role(Role::Link)
+                    .aria_label(link.text.clone())
+                    .track_focus(&focus);
+                stops.push(clickable(stop, move |_, window, cx| {
+                    on_link(&target, window, cx)
+                }));
+            }
+        }
+
+        let drawn = Drawn::default();
+        let element = RichTextElement {
+            drawn: drawn.clone(),
+            text: text.clone(),
+            spans,
+            max_lines: self.max_lines,
+            clickable: self.on_link.is_some(),
+            focused_link,
+        };
+        self.base
+            .role(Role::Label)
+            .aria_value(text)
+            .when_some(self.on_link, |base, on_link| {
+                // `on_click` would tell assistive technology that the whole text can be
+                // clicked. The links in it can.
+                let pressed =
+                    window.use_keyed_state((self.id.clone(), "pressed"), cx, |_, _| None::<usize>);
+                let down = pressed.clone();
+                let under = drawn.clone();
+                base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    let link = under.link_at(event.position);
+                    down.update(cx, |pressed, _| *pressed = link);
+                })
+                .on_mouse_up(MouseButton::Left, move |event, window, cx| {
+                    let pressed = pressed.update(cx, |pressed, _| pressed.take());
+                    if let Some(link) = pressed
+                        && drawn.link_at(event.position) == pressed
+                    {
+                        cx.stop_propagation();
+                        on_link(&links[link].target, window, cx);
+                    }
+                })
+            })
+            .child(element)
+            .children(stops)
+    }
+}
+
+/// The links in `spans`, and each span with the index of the link it is part of.
+fn join_links(spans: Vec<TextSpan>) -> (Vec<Link>, Vec<(TextSpan, Option<usize>)>) {
+    let mut links: Vec<Link> = Vec::new();
+    let mut continues = false;
+    let spans = spans
+        .into_iter()
+        .map(|span| {
+            let Some(target) = span.style.link.clone() else {
+                continues = false;
+                return (span, None);
+            };
+            match links
+                .last_mut()
+                .filter(|link| continues && link.target == target)
+            {
+                Some(link) => link.text.push_str(&span.text),
+                None => links.push(Link {
+                    target,
+                    text: span.text.to_string(),
+                }),
+            }
+            continues = true;
+            (span, Some(links.len() - 1))
+        })
+        .collect();
+    (links, spans)
+}

@@ -1,0 +1,204 @@
+{
+  "feature_flags": [
+    {
+      "flag_id": "4b3a0f66-f499-531d-8d45-c611a72f033c",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "platforms": [
+        "web"
+      ],
+      "flag": {
+        "name": "quick_rebook",
+        "type": "static",
+        "reporting_metadata": {
+          "flag_id": "4b3a0f66-f499-531d-8d45-c611a72f033c"
+        },
+        "variables": {
+          "type": "fixed",
+          "data": {
+            "max_past_trips": 5,
+            "button_label": "Sail again"
+          }
+        }
+      }
+    },
+    {
+      "flag_id": "1582f2bc-808e-58a7-a471-8358bfbd27b8",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "platforms": [
+        "web"
+      ],
+      "flag": {
+        "name": "fare_calendar",
+        "type": "static",
+        "reporting_metadata": {
+          "flag_id": "1582f2bc-808e-58a7-a471-8358bfbd27b8"
+        },
+        "variables": {
+          "type": "variant",
+          "variants": [
+            {
+              "id": "a6ac4572-c547-5f19-8f4d-c6d8a982d630",
+              "reporting_metadata": {
+                "flag_id": "1582f2bc-808e-58a7-a471-8358bfbd27b8",
+                "variant_id": "a6ac4572-c547-5f19-8f4d-c6d8a982d630"
+              },
+              "audience_selector": {
+                "hash": {
+                  "audience_hash": {
+                    "hash_prefix": "1582f2bc-808e-58a7-a471-8358bfbd27b8:",
+                    "num_hash_buckets": 16384,
+                    "hash_identifier": "channel",
+                    "hash_algorithm": "farm_hash"
+                  },
+                  "audience_subset": {
+                    "min_hash_bucket": 0,
+                    "max_hash_bucket": 8191
+                  }
+                }
+              },
+              "data": {
+                "layout": "month",
+                "show_lowest_fare": true
+              }
+            },
+            {
+              "id": "56a29a29-1de7-5c27-ac13-b7564247c453",
+              "reporting_metadata": {
+                "flag_id": "1582f2bc-808e-58a7-a471-8358bfbd27b8",
+                "variant_id": "56a29a29-1de7-5c27-ac13-b7564247c453"
+              },
+              "audience_selector": {
+                "hash": {
+                  "audience_hash": {
+                    "hash_prefix": "1582f2bc-808e-58a7-a471-8358bfbd27b8:",
+                    "num_hash_buckets": 16384,
+                    "hash_identifier": "channel",
+                    "hash_algorithm": "farm_hash"
+                  },
+                  "audience_subset": {
+                    "min_hash_bucket": 8192,
+                    "max_hash_bucket": 16383
+                  }
+                }
+              },
+              "data": {
+                "layout": "week",
+                "show_lowest_fare": false
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "flag_id": "37d621c8-a4ea-5a44-86a0-4b430ea0e727",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "platforms": [
+        "web"
+      ],
+      "flag": {
+        "name": "loyalty_offer",
+        "type": "deferred",
+        "reporting_metadata": {
+          "flag_id": "37d621c8-a4ea-5a44-86a0-4b430ea0e727"
+        },
+        "deferred": {
+          "url": "{{base_url}}/deferred/flags/loyalty_offer"
+        },
+        "evaluation_options": {
+          "ttl": 60000,
+          "disallow_stale_value": false
+        }
+      }
+    },
+    {
+      "flag_id": "1ee9a1f2-fc62-5458-b096-2273fffc6152",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "platforms": [
+        "web"
+      ],
+      "flag": {
+        "name": "live_seat_map",
+        "type": "static",
+        "reporting_metadata": {
+          "flag_id": "1ee9a1f2-fc62-5458-b096-2273fffc6152"
+        },
+        "variables": {
+          "type": "fixed",
+          "data": {
+            "refresh_seconds": 15
+          }
+        },
+        "control": {
+          "type": "flag",
+          "reporting_metadata": {
+            "flag_id": "1ee9a1f2-fc62-5458-b096-2273fffc6152",
+            "control": true
+          },
+          "compound_audience": {
+            "selector": {
+              "type": "atomic",
+              "audience": {
+                "hash": {
+                  "audience_hash": {
+                    "hash_prefix": "1ee9a1f2-fc62-5458-b096-2273fffc6152:",
+                    "num_hash_buckets": 16384,
+                    "hash_identifier": "channel",
+                    "hash_algorithm": "farm_hash"
+                  },
+                  "audience_subset": {
+                    "min_hash_bucket": 0,
+                    "max_hash_bucket": 16383
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "flag_id": "863a84fb-6586-566f-9be8-3b737c6154ee",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "platforms": [
+        "web"
+      ],
+      "flag": {
+        "name": "crew_tools",
+        "type": "static",
+        "reporting_metadata": {
+          "flag_id": "863a84fb-6586-566f-9be8-3b737c6154ee"
+        },
+        "audience_selector": {
+          "tags": {
+            "tag": "crew"
+          }
+        }
+      }
+    },
+    {
+      "flag_id": "fe8c070b-8e94-5dd1-86a0-4960e2e3c417",
+      "created": "2026-01-05T09:00:00",
+      "last_updated": "2026-02-11T14:30:00",
+      "platforms": [
+        "web"
+      ],
+      "flag": {
+        "name": "regatta_2025",
+        "type": "static",
+        "reporting_metadata": {
+          "flag_id": "fe8c070b-8e94-5dd1-86a0-4960e2e3c417"
+        },
+        "time_criteria": {
+          "start_timestamp": 1748736000000,
+          "end_timestamp": 1756684800000
+        }
+      }
+    }
+  ]
+}
