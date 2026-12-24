@@ -1,13 +1,15 @@
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
-use airship::{DisplayOutcome, EmbeddedMessage, MessageDetails, SceneSession};
-use airship_scene_view::{SceneView, SceneViewEvent};
+use airship::{EmbeddedMessage, MessageDetails};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, Styled,
-    Subscription, Task, Window, div,
+    Subscription, Window, div,
 };
 
-use crate::{scene, sdk::AirshipExt};
+use crate::{
+    presence::{Presence, Present, presence_marker},
+    slot::{Slot, is_same, slot},
+};
 
 type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
@@ -16,21 +18,23 @@ type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// Shows the most important message, and after it is closed the next one. The view is as wide
 /// as its parent. Its height is that of the message, or of the parent for a message whose
 /// height is a percentage.
+///
+/// A message counts as displayed when the view is first drawn with it. While the app does not
+/// draw the view, for example because it is in a hidden tab, a story in it stands still.
+///
+/// Of several views with the same id in a window, the one that was drawn first shows the
+/// message. When it leaves the page, the message moves on to the next, as it is. Two windows
+/// each show the message, and each of them counts as a display.
 pub struct EmbeddedView {
     id: String,
     placeholder: Option<Placeholder>,
-    showing: Option<Showing>,
-    /// Closed here, but the SDK still lists it.
-    closed: Option<EmbeddedMessage>,
-    _follow: Task<()>,
-}
-
-struct Showing {
-    message: EmbeddedMessage,
-    session: SceneSession,
-    view: Entity<SceneView>,
-    is_displayed: bool,
-    _events: Subscription,
+    slot: Option<Entity<Slot>>,
+    message: Option<EmbeddedMessage>,
+    /// The message that the app heard of last, while it is still there or its successor has yet
+    /// to be drawn.
+    announced: Option<EmbeddedMessage>,
+    presence: Presence,
+    _subscriptions: Vec<Subscription>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,39 +43,41 @@ struct Showing {
     reason = "one event per message, and easier to match on"
 )]
 pub enum EmbeddedViewEvent {
-    /// A message came into view.
+    /// A message came into view. It may be the one after another that was just closed.
     Shown(MessageDetails),
-    /// There is no message any more, and the placeholder shows.
+    /// The last message that came into view is gone, no other follows, and the placeholder shows.
     Emptied,
 }
 
 impl EventEmitter<EmbeddedViewEvent> for EmbeddedView {}
 
 impl EmbeddedView {
+    /// Shows only the placeholder if [`init`](crate::init) failed, or was not called yet.
     pub fn new(id: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let id = id.into();
-        let messages = cx.try_airship().map(|it| it.embedded().messages(&id));
-        let follow = cx.spawn_in(window, async move |this, cx| {
-            let Some(mut messages) = messages else {
-                return;
-            };
-            loop {
-                let current = messages.borrow_and_update().clone();
-                let shown = this.update_in(cx, |this, window, cx| {
-                    this.show_first(&current, window, cx);
-                });
-                if shown.is_err() || messages.changed().await.is_err() {
-                    return;
-                }
-            }
-        });
-        Self {
+        let slot = slot(&id, window, cx);
+        let mut subscriptions = Vec::new();
+        if let Some(slot) = &slot {
+            subscriptions.push(cx.observe(slot, |this, slot, cx| this.sync(&slot, cx)));
+            let view = cx.entity_id();
+            let slot = slot.clone();
+            subscriptions.push(cx.on_release_in(window, move |_, window, cx| {
+                slot.update(cx, |slot, cx| slot.forget(view, window, cx));
+            }));
+        }
+        let mut this = Self {
             id,
             placeholder: None,
-            showing: None,
-            closed: None,
-            _follow: follow,
+            slot,
+            message: None,
+            announced: None,
+            presence: Presence::default(),
+            _subscriptions: subscriptions,
+        };
+        if let Some(slot) = this.slot.clone() {
+            this.sync(&slot, cx);
         }
+        this
     }
 
     /// What to show while there is no message. Nothing by default.
@@ -90,101 +96,66 @@ impl EmbeddedView {
         &self.id
     }
 
-    /// The message in view.
+    /// The message in this view, also if the app does not draw the view yet.
     pub fn message(&self) -> Option<&MessageDetails> {
-        let showing = self.showing.as_ref()?;
-        Some(&showing.message.message.details)
+        Some(&self.message.as_ref()?.message.details)
     }
 
-    fn show_first(
-        &mut self,
-        current: &[EmbeddedMessage],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let is_listed =
-            |message: &EmbeddedMessage| current.iter().any(|other| is_same(message, other));
-        self.closed = self.closed.take().filter(is_listed);
-        let next = current
-            .iter()
-            .find(|message| !self.closed.as_ref().is_some_and(|it| is_same(it, message)));
-        match (&self.showing, next) {
-            (Some(showing), Some(next)) if is_same(&showing.message, next) => return,
-            (None, None) => return,
-            _ => {}
-        }
-        if let Some(gone) = self.showing.take()
-            && gone.is_displayed
-            && !is_listed(&gone.message)
+    fn sync(&mut self, slot: &Entity<Slot>, cx: &mut Context<Self>) {
+        let view = cx.entity_id();
+        let slot = slot.read(cx);
+        let showing = slot.showing_in(view);
+        self.message = showing.map(|it| it.message.clone());
+        let displayed = showing.filter(|it| it.is_displayed && slot.is_on_page(view));
+        let displayed = displayed.map(|it| it.message.clone());
+        if self.message.is_none() {
+            if self.announced.take().is_some() {
+                cx.emit(EmbeddedViewEvent::Emptied);
+            }
+        } else if let Some(message) = displayed
+            && !(self.announced.as_ref()).is_some_and(|it| is_same(it, &message))
         {
-            scene::report_closed(&gone.view, &gone.session, cx);
-        }
-        match next {
-            Some(next) => self.show(next.clone(), window, cx),
-            None => cx.emit(EmbeddedViewEvent::Emptied),
+            cx.emit(EmbeddedViewEvent::Shown(message.message.details.clone()));
+            self.announced = Some(message);
         }
         cx.notify();
     }
 
-    fn show(&mut self, message: EmbeddedMessage, window: &mut Window, cx: &mut Context<Self>) {
-        let layout = match scene::layout_of(&message.message.message) {
-            Ok(layout) => Arc::new(layout),
-            Err(reason) => {
-                message.dismiss(DisplayOutcome::NotDisplayable(reason));
-                self.closed = Some(message);
-                return;
-            }
-        };
-        let view = scene::open(layout, &message.message.details, window, cx);
-        self.showing = Some(Showing {
-            session: cx.airship().scenes().embedded_session(&message),
-            _events: cx.subscribe(&view, Self::follow),
-            message,
-            view,
-            is_displayed: false,
-        });
+    /// A message counts as displayed when it is first rendered. A view that the app renders
+    /// hidden has to keep it back until then.
+    fn draw_message(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let slot = self.slot.as_ref()?.read(cx);
+        let view = cx.entity_id();
+        let showing = slot.showing_in(view)?;
+        (showing.is_displayed || slot.is_on_page(view))
+            .then(|| showing.view.clone().into_any_element())
+    }
+}
+
+impl Present for EmbeddedView {
+    fn presence(&mut self) -> &mut Presence {
+        &mut self.presence
     }
 
-    fn follow(&mut self, view: Entity<SceneView>, event: &SceneViewEvent, cx: &mut Context<Self>) {
-        let Some(showing) = self.showing.as_mut().filter(|it| it.view == view) else {
-            return;
-        };
-        scene::pass_on(event, &showing.session);
-        let outcome = match event {
-            SceneViewEvent::Displayed => {
-                showing.is_displayed = true;
-                let details = showing.message.message.details.clone();
-                cx.emit(EmbeddedViewEvent::Shown(details));
-                return;
-            }
-            SceneViewEvent::NotDisplayable(reason) => {
-                DisplayOutcome::NotDisplayable(reason.to_string())
-            }
-            SceneViewEvent::Dismissed { cancel: true } => DisplayOutcome::Cancelled,
-            SceneViewEvent::Dismissed { cancel: false } => DisplayOutcome::Finished,
-            _ => return,
-        };
-        if let Some(Showing { message, .. }) = self.showing.take() {
-            message.dismiss(outcome);
-            self.closed = Some(message);
-            cx.emit(EmbeddedViewEvent::Emptied);
-            cx.notify();
+    fn presence_changed(&mut self, is_on_page: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity_id();
+        if let Some(slot) = self.slot.clone() {
+            slot.update(cx, |slot, cx| {
+                if is_on_page {
+                    slot.came_on_page(view, window, cx);
+                } else {
+                    slot.left_page(view, window, cx);
+                }
+            });
         }
     }
 }
 
-/// The same run of the same message. A later run is another one.
-fn is_same(one: &EmbeddedMessage, other: &EmbeddedMessage) -> bool {
-    Arc::ptr_eq(&one.message.message, &other.message.message)
-}
-
 impl Render for EmbeddedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match (&self.showing, &self.placeholder) {
-            (Some(showing), _) => Some(showing.view.clone().into_any_element()),
-            (None, Some(placeholder)) => Some(placeholder(window, cx)),
-            (None, None) => None,
-        };
-        div().w_full().children(content)
+        let content = self
+            .draw_message(cx)
+            .or_else(|| self.placeholder.as_ref().map(|draw| draw(window, cx)));
+        div().w_full().children(content).child(presence_marker(cx))
     }
 }

@@ -11,6 +11,10 @@ use gpui::{App, AppContext, Entity, Window};
 use crate::sdk::{AirshipExt, Sdk};
 
 /// A form that registers an email address or a phone number with the contact.
+///
+/// # Panics
+///
+/// Before [`init`](crate::init) succeeded.
 pub fn subscription_form(
     options: SubscriptionOptions,
     window: &mut Window,
@@ -23,6 +27,10 @@ pub fn subscription_form(
 
 /// The form in a dialog that the app opens, or that opens by itself after a while. Render the
 /// entity anywhere in the window.
+///
+/// # Panics
+///
+/// Before [`init`](crate::init) succeeded.
 pub fn subscription_modal(
     options: SubscriptionOptions,
     modal: ModalOptions,
@@ -35,6 +43,10 @@ pub fn subscription_modal(
 }
 
 /// Asks the user to turn on notifications. Render the entity anywhere in the window.
+///
+/// # Panics
+///
+/// Before [`init`](crate::init) succeeded.
 pub fn opt_in_prompt(options: PromptOptions, cx: &mut App) -> Entity<OptInPrompt> {
     let services = Arc::new(OptIn(cx.airship().clone()));
     let environment = environment(cx);

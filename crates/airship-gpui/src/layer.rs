@@ -2,14 +2,16 @@ use airship::DisplayOutcome;
 use airship_preference_view::PreferenceCenterView;
 use airship_scene_view::{SceneView, SceneViewEvent};
 use airship_ui::{Button, Modal, Scheme, Toast, ToastEdge, ToastEvent, ToastOptions};
+use futures::channel::oneshot;
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString,
+    App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString,
     Styled, Subscription, Window, div, prelude::*, px, relative, rgb,
 };
 
 use crate::{
     lifecycle,
     preferences::preference_center,
+    presence::{Presence, Present, presence_marker},
     scene,
     sdk::Sdk,
     stage::{self, Display},
@@ -20,16 +22,22 @@ const NOTICE_TIME: std::time::Duration = std::time::Duration::from_secs(4);
 /// Where in-app messages, in-app notifications and preference centers appear in a window.
 ///
 /// Render it anywhere in the window's root view. It takes no room itself and draws over
-/// everything else. Of several windows with a layer, the one that was active last is used. When
-/// a window closes, a message that the user has seen counts as closed, and others move on to
-/// the next window.
+/// everything else. Of several windows that draw a layer, the one that was active last is used.
+/// When a window closes, a message that the user has seen counts as closed, and others move on
+/// to the next window.
 ///
-/// The layer also tells the SDK when the window becomes active, which is how it learns about
-/// foreground and background. It shows nothing if [`init`](crate::init) failed.
+/// A layer that the app keeps but does not draw gets no messages. One that is open in it stands
+/// still until the app draws the layer again, and the next message waits for it to close.
+///
+/// The layer tells the SDK at once when its window becomes active, and with that the app comes
+/// to the foreground. For a window without a layer the SDK finds out within a second.
+///
+/// It shows nothing if [`init`](crate::init) failed.
 pub struct AirshipLayer {
     scenes: Vec<Scene>,
     preference_center: Option<OpenPreferenceCenter>,
     notice: Option<(Entity<Toast>, Subscription)>,
+    presence: Presence,
     _subscriptions: [Subscription; 2],
 }
 
@@ -43,6 +51,32 @@ struct Scene {
 struct OpenPreferenceCenter {
     view: Entity<PreferenceCenterView>,
     focus: FocusHandle,
+    /// The messages that were open before it, one of which may have opened it.
+    covers: Vec<u64>,
+}
+
+impl Scene {
+    /// Only the end of the exit animation tells whether the message may come again. Its timer
+    /// does not need the window.
+    fn answer_when_gone(self, cx: &mut App) {
+        let Self { display, view, .. } = self;
+        let (gone, is_gone) = oneshot::channel();
+        let mut gone = Some(gone);
+        let events = cx.subscribe(&view, move |_, event, _| {
+            if let Some(outcome) = scene::outcome(event)
+                && let Some(gone) = gone.take()
+            {
+                let _ = gone.send(outcome);
+            }
+        });
+        cx.spawn(async move |_| {
+            if let Ok(outcome) = is_gone.await {
+                let _ = display.done.send(outcome);
+            }
+            drop((view, events));
+        })
+        .detach();
+    }
 }
 
 impl AirshipLayer {
@@ -57,6 +91,7 @@ impl AirshipLayer {
             scenes: Vec::new(),
             preference_center: None,
             notice: None,
+            presence: Presence::default(),
             _subscriptions: [
                 cx.observe_window_activation(window, |_, window, cx| {
                     if window.is_window_active() {
@@ -91,19 +126,11 @@ impl AirshipLayer {
             return;
         };
         scene::pass_on(event, &scene.display.session);
-        let outcome = match event {
-            SceneViewEvent::Displayed => {
-                scene.is_displayed = true;
-                return;
-            }
-            SceneViewEvent::NotDisplayable(reason) => {
-                DisplayOutcome::NotDisplayable(reason.to_string())
-            }
-            SceneViewEvent::Dismissed { cancel: true } => DisplayOutcome::Cancelled,
-            SceneViewEvent::Dismissed { cancel: false } => DisplayOutcome::Finished,
-            _ => return,
-        };
-        if let Some(scene) = self.take(id, cx) {
+        if matches!(event, SceneViewEvent::Displayed) {
+            scene.is_displayed = true;
+        } else if let Some(outcome) = scene::outcome(event)
+            && let Some(scene) = self.take(id, cx)
+        {
             let _ = scene.display.done.send(outcome);
         }
     }
@@ -129,14 +156,22 @@ impl AirshipLayer {
         cx.notify();
     }
 
-    fn close_scenes(&mut self, cx: &mut gpui::App) {
-        let (displayed, unseen): (Vec<_>, Vec<_>) =
-            self.scenes.drain(..).partition(|scene| scene.is_displayed);
-        for Scene { display, view, .. } in displayed {
-            scene::report_closed(&view, &display.session, cx);
-            let _ = display.done.send(DisplayOutcome::Finished);
+    fn close_scenes(&mut self, cx: &mut App) {
+        self.hand_back_unseen(cx);
+        for scene in self.scenes.drain(..) {
+            if scene::is_leaving(&scene.view, cx) && !stage::is_closed(cx) {
+                scene.answer_when_gone(cx);
+                continue;
+            }
+            scene::report_closed(&scene.view, &scene.display.session, cx);
+            let _ = scene.display.done.send(DisplayOutcome::Finished);
         }
-        stage::present_again(unseen.into_iter().map(|scene| scene.display).collect(), cx);
+    }
+
+    /// For the next layer that is drawn.
+    fn hand_back_unseen(&mut self, cx: &mut App) {
+        let unseen = self.scenes.extract_if(.., |scene| !scene.is_displayed);
+        stage::present_again(unseen.map(|scene| scene.display).collect(), cx);
     }
 
     pub(crate) fn open_preference_center(
@@ -147,7 +182,11 @@ impl AirshipLayer {
     ) {
         let view = preference_center(id, window, cx);
         let focus = view.focus_handle(cx);
-        self.preference_center = Some(OpenPreferenceCenter { view, focus });
+        self.preference_center = Some(OpenPreferenceCenter {
+            view,
+            focus,
+            covers: self.scenes.iter().map(|scene| scene.display.id).collect(),
+        });
         cx.notify();
     }
 
@@ -233,9 +272,32 @@ impl AirshipLayer {
     }
 }
 
+impl Present for AirshipLayer {
+    fn presence(&mut self) -> &mut Presence {
+        &mut self.presence
+    }
+
+    fn presence_changed(&mut self, is_on_page: bool, window: &mut Window, cx: &mut Context<Self>) {
+        for scene in &self.scenes {
+            scene
+                .view
+                .update(cx, |view, cx| view.set_on_page(is_on_page, window, cx));
+        }
+        stage::set_on_page(cx.entity_id(), is_on_page, cx);
+        if !is_on_page {
+            self.hand_back_unseen(cx);
+        }
+    }
+}
+
 impl Render for AirshipLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let preference_center = self.preference_center.as_ref().map(|open| {
+        let open = self.preference_center.as_ref();
+        let (below, above): (Vec<_>, Vec<_>) = self
+            .scenes
+            .iter()
+            .partition(|scene| open.is_some_and(|it| it.covers.contains(&scene.display.id)));
+        let preference_center = open.map(|open| {
             self.draw_preference_center(open, window, cx)
                 .into_any_element()
         });
@@ -243,8 +305,10 @@ impl Render for AirshipLayer {
             stage::is_front(cx.entity_id(), cx).then(|| cx.global::<Sdk>().notifier.cards.clone());
         div()
             .absolute()
+            .child(presence_marker(cx))
+            .children(below.into_iter().map(|scene| scene.view.clone()))
             .children(preference_center)
-            .children(self.scenes.iter().map(|scene| scene.view.clone()))
+            .children(above.into_iter().map(|scene| scene.view.clone()))
             .children(cards)
             .children(self.notice.as_ref().map(|(toast, _)| toast.clone()))
     }

@@ -80,7 +80,7 @@ What to know about these lines:
 - `create` registers the app as a channel. Airship counts a channel as a user, which may affect your bill, so you choose when to call it.
 - `storage_dir` is where the SDK keeps the channel, queued events and settings. Give it a directory that belongs to your app. Without one, everything is forgotten when the app quits, and each start creates a new channel.
 - For a project in Airship's EU data center, add `.site(Site::Eu)`.
-- `AirshipLayer` takes no room in the layout. It draws messages above everything else in the window, and tells the SDK when the app is in the foreground.
+- `AirshipLayer` takes no room in the layout. It draws messages above everything else in the window, and tells the SDK at once when the user comes to the window. Render it for as long as the window is open: a layer that is not drawn gets no messages.
 
 `cx.airship()` returns the SDK everywhere else in the app. The trait `AirshipExt` provides it. Its futures run in any GPUI task, and you do not need tokio.
 
@@ -278,6 +278,8 @@ fn with_store_map(options: Options) -> Options {
 
 The same trait supplies a web view and a video player. This SDK has neither.
 
+Scenes and preference centers are light or dark as the window is. If your app has a theme of its own, choose with `Options::scheme`.
+
 ## Embedded views
 
 An `EmbeddedView` shows the messages for one place in your app. Its id is the one that you give to the embedded content in the Airship dashboard.
@@ -308,6 +310,8 @@ impl Render for Home {
 ```
 
 The view is as wide as its parent. It is as high as the message, or as the parent if the message's height is a percentage.
+
+You can keep the view while another tab of your app is open. A message counts as displayed when the user first sees it, and a story in it stands still while the view is not drawn. If a window has two views with the same id, one of them shows the message.
 
 ## Preference center
 
@@ -402,11 +406,12 @@ impl Action for AddToCart {
 fn with_cart(options: Options) -> Options {
     options.before_start(|airship, _| {
         airship.actions().register("add_to_cart", Arc::new(AddToCart));
+        Ok(())
     })
 }
 ```
 
-This one needs the crates `async-trait` and `serde_json`.
+This one needs the crates `async-trait` and `serde_json`. If `before_start` returns an error, the SDK does not start, and `init` returns that error.
 
 An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel` and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`.
 

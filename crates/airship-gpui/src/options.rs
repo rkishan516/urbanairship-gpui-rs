@@ -1,12 +1,16 @@
 use std::{rc::Rc, sync::Arc};
 
-use airship::{Airship, AirshipBuilder, Config, CoreContext, PushTransport};
+use airship::{
+    Airship, AirshipBuilder, Config, CoreContext, PushTransport, Result,
+    layout::environment::Breakpoints,
+};
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
 use airship_scene_view::{HostNeed, HostView};
+use airship_ui::Scheme;
 use gpui::{AnyView, App, SharedString, Window};
 use url::Url;
 
-type BeforeStart = Box<dyn FnOnce(&Airship, &mut App)>;
+type BeforeStart = Box<dyn FnOnce(&Airship, &mut App) -> Result<()>>;
 type OpenPreferenceCenter = Rc<dyn Fn(&str, &mut App)>;
 type OpenUrl = Rc<dyn Fn(&str, bool, &mut App) -> bool>;
 type Share = Rc<dyn Fn(&str, &mut App)>;
@@ -29,6 +33,9 @@ pub(crate) struct Hooks {
     pub preference_center_theme: PreferenceCenterTheme,
     pub preference_center_text: PreferenceCenterText,
     pub words: Words,
+    /// The app's own, or `None` to follow the window.
+    pub scheme: Option<Scheme>,
+    pub breakpoints: Breakpoints,
 }
 
 /// Who shows the pushes that are not silent.
@@ -80,8 +87,11 @@ pub trait SceneExtensions: 'static {
         None
     }
 
-    /// Whether [`Self::view`] has an answer. A message that needs a custom view or, as HTML
-    /// messages do, a web view is not shown without it. Videos open in the browser instead.
+    /// Whether [`Self::view`] has an answer to this need. The answer for a need must not change.
+    ///
+    /// Asked before a message shows. A message with a custom view that the app does not provide
+    /// is not shown at all, and neither is an HTML message without a web view. For a web page or
+    /// a video inside a scene, false puts a button there which opens it in the browser.
     fn provides(&self, _need: HostNeed<'_>) -> bool {
         false
     }
@@ -118,6 +128,8 @@ impl Options {
                 preference_center_theme: PreferenceCenterTheme::default(),
                 preference_center_text: PreferenceCenterText::default(),
                 words: Words::default(),
+                scheme: None,
+                breakpoints: Breakpoints::default(),
             },
             before_start: None,
         }
@@ -187,14 +199,34 @@ impl Options {
         self
     }
 
+    /// Draws messages and preference centers light or dark, whatever the window is. For an app
+    /// with a theme of its own. Forms have one in their options.
+    ///
+    /// A scheme in the [preference center theme](Self::preference_center_theme) counts more.
+    pub fn scheme(mut self, scheme: Scheme) -> Self {
+        self.hooks.scheme = Some(scheme);
+        self
+    }
+
+    /// The window widths at which messages change to their medium and large designs. They are
+    /// 1024 and 1920 by default, as in the web SDK.
+    pub fn display_breakpoints(mut self, breakpoints: Breakpoints) -> Self {
+        self.hooks.breakpoints = breakpoints;
+        self
+    }
+
     pub fn words(mut self, words: Words) -> Self {
         self.hooks.words = words;
         self
     }
 
     /// Runs when everything is there but nothing has happened yet: the moment to register
-    /// actions, delegates and permissions.
-    pub fn before_start(mut self, prepare: impl FnOnce(&Airship, &mut App) + 'static) -> Self {
+    /// actions, delegates and permissions, or to switch features off. After an error Airship
+    /// does not start, and [`init`](crate::init) returns the error.
+    pub fn before_start(
+        mut self,
+        prepare: impl FnOnce(&Airship, &mut App) -> Result<()> + 'static,
+    ) -> Self {
         self.before_start = Some(Box::new(prepare));
         self
     }
