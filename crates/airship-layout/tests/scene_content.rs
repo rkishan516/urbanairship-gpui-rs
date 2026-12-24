@@ -5,7 +5,7 @@
 mod support;
 
 use airship_layout::environment::Environment;
-use airship_layout::model::{NodeId, Rgba, ViewKind};
+use airship_layout::model::{NodeId, Rgba, View, ViewKind};
 use airship_layout::scene::{
     AsyncViewError, AsyncViewPhase, SceneEffect, SceneEvent, VideoPlayback,
 };
@@ -365,4 +365,24 @@ fn a_stack_image_button_changes_its_layers() {
     assert_eq!(stage.scene.stack_items(node).len(), 1);
     stage.tap("heart");
     assert_eq!(stage.scene.stack_items(node).len(), 2);
+}
+
+#[test]
+fn content_counts_the_views_around_it() {
+    // Every answer brings the next controller, which would never end.
+    let mut stage = Stage::new(async_view(json!({})));
+    let mut controller = stage.id("offer");
+    let mut answers = 0;
+    while stage.scene.async_view(controller) == Some(AsyncViewPhase::Loading) {
+        stage.send(SceneEvent::AsyncViewLoaded {
+            controller,
+            content: with_state(async_view(json!({}))),
+        });
+        answers += 1;
+        if let Some(content) = stage.scene.async_content(controller) {
+            let inside = content.children();
+            controller = inside.first().map_or(controller, |it| it.id);
+        }
+    }
+    assert_eq!(answers, View::MAX_DEPTH / 2);
 }

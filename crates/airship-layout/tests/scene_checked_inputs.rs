@@ -7,6 +7,7 @@ mod support;
 use airship_layout::model::{
     AttributeName, AttributeValue, EmailOptIn, EmailRegistration, SmsRegistration,
 };
+use airship_layout::report::Cause;
 use airship_layout::scene::{
     AttributeChange, ChannelRegistration, FormStatus, InputToValidate, InputVerdict, SceneEffect,
     SceneEvent,
@@ -139,6 +140,10 @@ fn a_button_waits_for_the_host_and_then_goes_on() {
     assert!(!stage.is_enabled("send"), "one tap is enough");
     assert_eq!(stage.effects.len(), 2, "{:?}", stage.effects);
     stage.answer_check(InputVerdict::Valid("a@b.co".into()));
+    let SceneEffect::Report { context, .. } = &stage.effects[0] else {
+        panic!("{:?}", stage.effects);
+    };
+    assert_eq!(context.cause, Cause::User, "the tap, not the verdict");
     assert_eq!(
         stage.take_report_types(),
         ["in_app_button_tap", "in_app_form_result"]

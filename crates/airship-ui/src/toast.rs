@@ -5,12 +5,16 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt, AnyView, Context, EventEmitter, IntoElement, Pixels, Render, Role,
-    Task, Window, anchored, deferred, div, ease_out_quint, point, prelude::*, px,
+    Animation, AnimationExt, AnyView, Context, EventEmitter, FocusHandle, IntoElement, Pixels,
+    Render, Role, Subscription, Task, Window, anchored, deferred, div, ease_out_quint, point,
+    prelude::*, px,
 };
 
 /// The [`deferred`] priority that toasts draw at, below modals.
 const TOAST_PRIORITY: usize = 900;
+
+/// The clock cannot add up every duration.
+const LONGEST_DELAY: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 /// The window edge that a [`Toast`] slides in from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -79,7 +83,8 @@ enum Phase {
 /// Slides a view in over the window's edge, and out again after a while.
 ///
 /// Only the view itself blocks clicks. Render the entity anywhere in the window.
-/// The time on screen does not run while the pointer is over it.
+/// The time on screen does not run while the pointer is over it, or while
+/// keyboard focus is inside.
 pub struct Toast {
     content: AnyView,
     options: ToastOptions,
@@ -92,6 +97,11 @@ pub struct Toast {
     /// When the time on screen last started to run.
     running_since: Option<Instant>,
     timer: Option<Task<()>>,
+    is_hovered: bool,
+    /// Contains the content.
+    focus: FocusHandle,
+    /// Made with the first frame, as only a window has focus.
+    focus_watch: Option<[Subscription; 2]>,
 }
 
 impl EventEmitter<ToastEvent> for Toast {}
@@ -103,10 +113,15 @@ impl Toast {
             phase: Phase::Shown,
             progress: Rc::new(Cell::new(0.)),
             distance: None,
-            remaining: options.duration.map(|duration| duration + options.slide),
+            remaining: options
+                .duration
+                .map(|duration| duration.saturating_add(options.slide)),
             options,
             running_since: None,
             timer: None,
+            is_hovered: false,
+            focus: cx.focus_handle(),
+            focus_watch: None,
         };
         toast.run(cx);
         toast
@@ -115,6 +130,26 @@ impl Toast {
     /// Slides the toast out. Does nothing if it is already leaving.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         self.leave(ToastDismissal::Requested, cx);
+    }
+
+    fn watch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_watch.is_none() {
+            let focus = self.focus.clone();
+            self.focus_watch = Some([
+                cx.on_focus_in(&focus, window, Self::run_or_pause),
+                cx.on_focus_out(&focus, window, |toast, _, window, cx| {
+                    toast.run_or_pause(window, cx)
+                }),
+            ]);
+        }
+    }
+
+    fn run_or_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_hovered || self.focus.contains_focused(window, cx) {
+            self.pause(cx);
+        } else {
+            self.run(cx);
+        }
     }
 
     fn run(&mut self, cx: &mut Context<Self>) {
@@ -143,7 +178,7 @@ impl Toast {
         self.phase = Phase::Leaving {
             from: self.progress.get(),
         };
-        // From here on, the pointer neither pauses nor resumes anything.
+        // From here on, neither the pointer nor focus pauses or resumes anything.
         self.remaining = None;
         let slide = if cx.reduce_motion() {
             Duration::ZERO
@@ -165,7 +200,9 @@ impl Toast {
         then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
         self.timer = Some(cx.spawn(async move |toast, cx| {
-            cx.background_executor().timer(delay).await;
+            cx.background_executor()
+                .timer(delay.min(LONGEST_DELAY))
+                .await;
             toast.update(cx, then).ok();
         }));
     }
@@ -178,6 +215,7 @@ impl Render for Toast {
             Phase::Leaving { from } => ("out", Some(from)),
             Phase::Gone => return div().into_any_element(),
         };
+        self.watch_focus(window, cx);
         let viewport = window.viewport_size();
         // The first frame is drawn out of sight, whatever the height turns out to be.
         let distance = self.distance.unwrap_or(viewport.height);
@@ -192,12 +230,12 @@ impl Render for Toast {
             .relative()
             .max_w_full()
             .occlude()
-            .on_hover(cx.listener(|toast, hovered: &bool, _, cx| {
-                if *hovered {
-                    toast.pause(cx);
-                } else {
-                    toast.run(cx);
-                }
+            .track_focus(&self.focus)
+            // A click must not take focus from what the user works on.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_hover(cx.listener(|toast, is_hovered: &bool, window, cx| {
+                toast.is_hovered = *is_hovered;
+                toast.run_or_pause(window, cx);
             }))
             .child(self.content.clone())
             .with_animation(

@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use airship_layout::legacy::DisplayContent;
-use airship_layout::model::AirshipLayout;
+use airship_layout::model::{AirshipLayout, View};
 use airship_layout::report::Resolution;
 use airship_layout::scene::AsyncViewError;
 use airship_scene_view::{
@@ -108,6 +108,20 @@ fn a_missing_custom_view_stops_the_display(cx: &mut TestAppContext) {
         matches!(events.as_slice(), [SceneViewEvent::NotDisplayable(it)] if *it == reason),
         "{events:?}"
     );
+}
+
+#[gpui::test]
+fn only_layouts_within_the_deepest_view_show(cx: &mut TestAppContext) {
+    let nested = |depth: usize| {
+        let content = label("Deep");
+        full((1..depth).fold(content, |view, _| column(vec![view])))
+    };
+    let deepest = nested(View::MAX_DEPTH);
+    assert_eq!(can_display(&deepest, &Host::default()), Ok(()));
+    let mut scene = Scene::open(cx, deepest);
+    assert!(scene.has("Deep"));
+    let refused = can_display(&nested(View::MAX_DEPTH + 1), &Host::default());
+    assert_eq!(refused.unwrap_err().obstacles.len(), 1);
 }
 
 #[gpui::test]
@@ -224,6 +238,58 @@ fn content_that_never_comes_is_given_up(cx: &mut TestAppContext) {
     assert!(scene.has("Loading"));
     scene.wait(2.);
     assert!(scene.has("again"));
+}
+
+/// Says which address it was made for.
+struct Clip(String);
+
+impl Render for Clip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let is_second = self.0.ends_with("second.mp4");
+        div()
+            .size_full()
+            .debug_selector(move || if is_second { "second" } else { "first" }.into())
+    }
+}
+
+#[gpui::test]
+fn a_new_address_gets_a_new_player(cx: &mut TestAppContext) {
+    let host = Host {
+        provides_video: true,
+        host_view: Some(Box::new(|wanted, _, cx| {
+            let HostView::Video(video) = wanted else {
+                return None;
+            };
+            Some(AnyView::from(cx.new(|_| Clip(video.url))))
+        })),
+        ..Host::default()
+    };
+    let clip = json!({
+        "type": "media", "media_type": "video", "media_fit": "center_inside",
+        "url": "https://example.com/first.mp4",
+        "view_overrides": { "url": [{
+            "when_state_matches": { "key": "more", "value": { "equals": true } },
+            "value": "https://example.com/second.mp4",
+        }] },
+    });
+    let view = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(200), clip),
+            sized(json!("100%"), json!(30), setter("go", "more", json!(true))),
+            sized(
+                json!("100%"),
+                json!(30),
+                setter("back", "more", json!(false)),
+            ),
+        ],
+    );
+    let mut scene = Scene::with(cx, full(with_state(view)), host, |_| {});
+    assert!(scene.has("first"));
+    scene.click("go");
+    assert!(scene.has("second") && !scene.has("first"));
+    scene.click("back");
+    assert!(scene.has("first") && !scene.has("second"));
 }
 
 /// A video player that says what it was told.

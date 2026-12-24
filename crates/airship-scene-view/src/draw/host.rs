@@ -2,6 +2,7 @@
 //! leads to it.
 
 use airship_layout::model::{CustomView, Media, MediaType, View, WebView};
+use airship_layout::scene::SceneEvent;
 use airship_ui::Button;
 use gpui::{
     AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, hsla,
@@ -15,7 +16,14 @@ use crate::scene_view::SceneView;
 use crate::services::{HostNeed, HostView, VideoPlayer};
 use crate::style::Slot;
 
-pub(crate) enum Hosted {
+/// The answer of the host for one place in the scene.
+pub(crate) struct Hosted {
+    /// The address or the name that it was asked for. Overrides can change it.
+    source: String,
+    answer: Answer,
+}
+
+enum Answer {
     Requested,
     Drawn(AnyView),
     Refused,
@@ -128,34 +136,50 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        match self.hosted.get(&view.id) {
-            Some(Hosted::Drawn(hosted)) => {
+        let node = view.id;
+        let source = wanted.source().to_owned();
+        let known = self.hosted.get(&node).filter(|it| it.source == source);
+        match known.map(|it| &it.answer) {
+            Some(Answer::Drawn(hosted)) => {
                 return Some(div().size_full().child(hosted.clone()).into_any_element());
             }
-            Some(Hosted::Requested) => return Some(div().size_full().into_any_element()),
-            Some(Hosted::Refused) => return None,
+            Some(Answer::Requested) => return Some(div().size_full().into_any_element()),
+            Some(Answer::Refused) => return None,
             None => {}
         }
-        if !self.services.provides(need) {
-            self.hosted.insert(view.id, Hosted::Refused);
+        let is_provided = self.services.provides(need);
+        let hosted = Hosted {
+            source: source.clone(),
+            answer: if is_provided {
+                Answer::Requested
+            } else {
+                Answer::Refused
+            },
+        };
+        if self.hosted.insert(node, hosted).is_some() {
+            // The page need not wait for a video that is gone.
+            self.later.push(SceneEvent::MediaReady(node));
+        }
+        if !is_provided {
             return None;
         }
-        self.hosted.insert(view.id, Hosted::Requested);
-        let node = view.id;
         let services = self.services.clone();
         let scene = cx.weak_entity();
         window.defer(cx, move |window, cx| {
             if scene.upgrade().is_none() {
                 return;
             }
-            let hosted = match services.host_view(wanted, window, cx) {
-                Some(view) => Hosted::Drawn(view),
-                None => Hosted::Refused,
+            let answer = match services.host_view(wanted, window, cx) {
+                Some(view) => Answer::Drawn(view),
+                None => Answer::Refused,
             };
             scene
                 .update(cx, |scene, cx| {
-                    scene.hosted.insert(node, hosted);
-                    cx.notify();
+                    let hosted = scene.hosted.get_mut(&node);
+                    if let Some(hosted) = hosted.filter(|it| it.source == source) {
+                        hosted.answer = answer;
+                        cx.notify();
+                    }
                 })
                 .ok();
         });

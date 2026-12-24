@@ -6,7 +6,7 @@ use airship_layout::scene::SceneEvent;
 use airship_ui::FocusScope;
 use gpui::{AnyElement, ClickEvent, Context, Role, Window, deferred, div, prelude::*};
 
-use super::{Panel, over_window};
+use super::{Panel, over_window, room_within};
 use crate::scene_view::SceneView;
 use crate::style;
 
@@ -35,11 +35,13 @@ impl SceneView {
             background: placement.background_color.clone(),
             shadow: placement.shadow.clone(),
             has_height: true,
+            room: Some(room_within(viewport, placement.margin)),
         };
         let panel = self
             .draw_panel(panel, window, cx)
             .occlude()
             .role(Role::Dialog)
+            .a11y_synthetic_children(|dialog| dialog.parent_node().set_modal())
             .aria_label(self.title())
             .left(appearance.shift.x)
             .top(appearance.shift.y);

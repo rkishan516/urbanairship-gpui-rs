@@ -1,8 +1,10 @@
 //! The view tree.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
@@ -37,6 +39,12 @@ impl NodeId {
     pub fn as_u64(self) -> u64 {
         self.0
     }
+}
+
+thread_local! {
+    /// How many views are around the one that is being decoded. The lossy
+    /// decoders start afresh for every value, so it cannot travel along.
+    static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Debug, Clone)]
@@ -215,7 +223,20 @@ pub struct Unsupported {
 }
 
 impl View {
-    pub(crate) fn from_object(mut object: Map<String, Value>) -> Self {
+    /// The most views from the top of a scene down to its innermost view. Every
+    /// step takes a view from its parent, so without an end a layout from the
+    /// server could use up the stack. The deepest known scene has 18.
+    pub const MAX_DEPTH: usize = 32;
+
+    /// `depth` is the number of views around this one.
+    pub(crate) fn at_depth(depth: usize, object: Map<String, Value>) -> Self {
+        let outside = DEPTH.replace(depth);
+        let view = Self::from_object(object);
+        DEPTH.set(outside);
+        view
+    }
+
+    pub(super) fn from_object(mut object: Map<String, Value>) -> Self {
         let mut common: Map<String, Value> = Common::KEYS
             .iter()
             .filter_map(|key| Some(((*key).to_owned(), object.shift_remove(*key)?)))
@@ -289,6 +310,14 @@ impl<'de> Deserialize<'de> for View {
 
 impl ViewKind {
     fn from_object(object: Map<String, Value>) -> Self {
+        let depth = DEPTH.get();
+        DEPTH.set(depth + 1);
+        let kind = Self::decode_object(object, depth);
+        DEPTH.set(depth);
+        kind
+    }
+
+    fn decode_object(object: Map<String, Value>, depth: usize) -> Self {
         let Some(view_type) = object.get("type").and_then(Value::as_str) else {
             return Self::Unsupported(Unsupported {
                 view_type: String::new(),
@@ -296,6 +325,12 @@ impl ViewKind {
             });
         };
         let view_type = view_type.to_owned();
+        if depth >= View::MAX_DEPTH {
+            return Self::Unsupported(Unsupported {
+                view_type,
+                reason: format!("it is inside more than {} views", View::MAX_DEPTH - 1),
+            });
+        }
         Self::decode(&view_type, Value::Object(object)).unwrap_or_else(|reason| {
             Self::Unsupported(Unsupported {
                 view_type,
@@ -305,48 +340,55 @@ impl ViewKind {
     }
 
     fn decode(view_type: &str, value: Value) -> serde_json::Result<Self> {
-        use serde_json::from_value;
-        Ok(match view_type {
-            "container" => Self::Container(from_value(value)?),
-            "linear_layout" => Self::LinearLayout(from_value(value)?),
-            "grid_layout" => Self::Grid(from_value(value)?),
-            "scroll_layout" => Self::ScrollLayout(from_value(value)?),
-            "media" => Self::Media(from_value(value)?),
-            "label" => Self::Label(from_value(value)?),
+        match view_type {
+            "container" => read(value, Self::Container),
+            "linear_layout" => read(value, Self::LinearLayout),
+            "grid_layout" => read(value, Self::Grid),
+            "scroll_layout" => read(value, Self::ScrollLayout),
+            "media" => read(value, Self::Media),
+            "label" => read(value, Self::Label),
             "label_button" | "image_button" | "stack_image_button" | "button_layout" => {
-                Self::Button(from_value(value)?)
+                read(value, Self::Button)
             }
-            "stack_image_view" => Self::StackImageView(from_value(value)?),
-            "icon_view" => Self::IconView(from_value(value)?),
-            "web_view" => Self::WebView(from_value(value)?),
-            "custom_view" => Self::CustomView(from_value(value)?),
-            "empty_view" => Self::Empty,
-            "pager" => Self::Pager(from_value(value)?),
-            "pager_controller" => Self::PagerController(from_value(value)?),
-            "pager_indicator" => Self::PagerIndicator(from_value(value)?),
-            "story_indicator" => Self::StoryIndicator(from_value(value)?),
-            "form_controller" | "nps_form_controller" => Self::FormController(from_value(value)?),
-            "state_controller" => Self::StateController(from_value(value)?),
-            "video_controller" => Self::VideoController(from_value(value)?),
-            "async_view_controller" => Self::AsyncViewController(from_value(value)?),
-            "checkbox_controller" => Self::CheckboxController(from_value(value)?),
-            "radio_input_controller" => Self::RadioController(from_value(value)?),
-            "score_controller" => Self::ScoreController(from_value(value)?),
-            "checkbox" => Self::Checkbox(from_value(value)?),
-            "radio_input" => Self::RadioInput(from_value(value)?),
-            "toggle" => Self::Toggle(from_value(value)?),
+            "stack_image_view" => read(value, Self::StackImageView),
+            "icon_view" => read(value, Self::IconView),
+            "web_view" => read(value, Self::WebView),
+            "custom_view" => read(value, Self::CustomView),
+            "empty_view" => Ok(Self::Empty),
+            "pager" => read(value, Self::Pager),
+            "pager_controller" => read(value, Self::PagerController),
+            "pager_indicator" => read(value, Self::PagerIndicator),
+            "story_indicator" => read(value, Self::StoryIndicator),
+            "form_controller" | "nps_form_controller" => read(value, Self::FormController),
+            "state_controller" => read(value, Self::StateController),
+            "video_controller" => read(value, Self::VideoController),
+            "async_view_controller" => read(value, Self::AsyncViewController),
+            "checkbox_controller" => read(value, Self::CheckboxController),
+            "radio_input_controller" => read(value, Self::RadioController),
+            "score_controller" => read(value, Self::ScoreController),
+            "checkbox" => read(value, Self::Checkbox),
+            "radio_input" => read(value, Self::RadioInput),
+            "toggle" => read(value, Self::Toggle),
             "basic_toggle_layout"
             | "checkbox_toggle_layout"
             | "radio_input_toggle_layout"
-            | "score_toggle_layout" => Self::ToggleLayout(from_value(value)?),
-            "score" => Self::Score(from_value(value)?),
-            "text_input" => Self::TextInput(from_value(value)?),
-            "dropdown_input" => Self::Dropdown(from_value(value)?),
-            other => {
-                return Err(serde::de::Error::custom(format!(
-                    "unknown view type {other}"
-                )));
-            }
-        })
+            | "score_toggle_layout" => read(value, Self::ToggleLayout),
+            "score" => read(value, Self::Score),
+            "text_input" => read(value, Self::TextInput),
+            "dropdown_input" => read(value, Self::Dropdown),
+            other => Err(serde::de::Error::custom(format!(
+                "unknown view type {other}"
+            ))),
+        }
     }
+}
+
+/// Views decode views, so what one level takes from the stack counts. A call of
+/// its own keeps the room for one kind from being taken for all of them.
+#[inline(never)]
+fn read<T: DeserializeOwned>(
+    value: Value,
+    kind: impl FnOnce(T) -> ViewKind,
+) -> serde_json::Result<ViewKind> {
+    serde_json::from_value(value).map(kind)
 }

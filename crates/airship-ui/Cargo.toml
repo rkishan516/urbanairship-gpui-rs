@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 futures.workspace = true
 gpui.workspace = true
+# The version and the formats that GPUI decodes with.
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 unicode-segmentation = "1.10"
 
 [dev-dependencies]

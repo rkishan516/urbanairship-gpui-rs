@@ -10,7 +10,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Role, Window, canvas, deferred, div, prelude::*, px,
 };
 
-use super::{Panel, ease, over_window};
+use super::{Panel, ease, over_window, room_within};
 use crate::scene_view::{Phase, SceneView};
 use crate::style;
 
@@ -77,6 +77,7 @@ impl SceneView {
             background: placement.background_color.clone(),
             shadow: placement.shadow.clone(),
             has_height: true,
+            room: Some(room_within(viewport, margin)),
         };
         let is_tappable = self.state.is_message_tappable();
         let is_open = matches!(self.phase, Phase::Shown { .. });
@@ -101,6 +102,8 @@ impl SceneView {
                 this.banner.is_hovered = *is_hovered;
                 this.sync_clock(window, cx);
             }))
+            // A click must not take focus from what the user works on.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

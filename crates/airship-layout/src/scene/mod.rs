@@ -30,7 +30,7 @@ use serde_json::Value;
 use crate::environment::Environment;
 use crate::model::{AirshipLayout, EventKind, NodeId, Outcome, Palette, ViewKind};
 use crate::predicate::Predicate;
-use crate::report::{LayoutContext, Report, Resolution};
+use crate::report::{Cause, LayoutContext, Report, Resolution};
 
 pub use appearance::{Description, LabelContent};
 pub use async_view::AsyncViewPhase;
@@ -78,6 +78,8 @@ pub struct SceneState {
     /// What predicates read, per scope that has any views.
     contexts: Vec<(Scope, Value)>,
 
+    /// Of the event that is being handled.
+    cause: Cause,
     clock: Duration,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
@@ -123,6 +125,7 @@ impl SceneState {
             triggers: Vec::new(),
             toggle_layouts: Vec::new(),
             contexts: Vec::new(),
+            cause: Cause::Scene,
             clock: Duration::ZERO,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
@@ -145,6 +148,7 @@ impl SceneState {
         if self.is_over {
             return Vec::new();
         }
+        self.cause = event.cause();
         self.handle(event);
         self.run_to_rest();
         std::mem::take(&mut self.effects)
@@ -353,6 +357,7 @@ impl SceneState {
         let pager = origin.scope.pager.or(self.latest_pager);
         let form = origin.scope.form.or(self.latest_form);
         LayoutContext {
+            cause: self.cause,
             pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
             button_identifier: origin.button.clone(),
             form: form.map(|it| self.form_context(it)),

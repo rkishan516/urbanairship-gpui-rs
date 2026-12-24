@@ -4,7 +4,7 @@ use gpui::{
     StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
 };
 
-use crate::focus::{clickable, control_focus, with_focus_ring};
+use crate::focus::{clickable, control_focus, keep_place, with_focus_ring};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type Restyle = Box<dyn FnOnce(StyleRefinement) -> StyleRefinement>;
@@ -116,7 +116,7 @@ impl RenderOnce for Button {
             if base.style().opacity.is_none() {
                 base = base.opacity(0.5);
             }
-            return base;
+            return keep_place(base, &focus, window);
         }
         with_focus_ring(
             base.track_focus(&focus)

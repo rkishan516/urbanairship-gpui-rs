@@ -8,6 +8,8 @@ use crate::scene_view::{Phase, SceneView};
 use crate::style;
 
 const DEFAULT_DURATION: u64 = 300;
+/// The app cannot be used while a modal leaves, so that may not take forever.
+const LONGEST_DURATION: u64 = 3000;
 /// How far out of its corner an exploding scene starts, as a part of its size.
 const EXPLODE_SHIFT: f32 = 0.15;
 
@@ -43,7 +45,8 @@ fn of(state: &SceneState) -> Option<Transition> {
 }
 
 fn duration(effect: TransitionEffect) -> Duration {
-    Duration::from_millis(effect.duration_milliseconds.unwrap_or(DEFAULT_DURATION))
+    let duration = effect.duration_milliseconds.unwrap_or(DEFAULT_DURATION);
+    Duration::from_millis(duration.min(LONGEST_DURATION))
 }
 
 pub(crate) fn exit_duration(state: &SceneState) -> Duration {

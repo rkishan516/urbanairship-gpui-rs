@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, BoxShadow, Context, Div, FocusHandle, KeyDownEvent,
-    KeyUpEvent, MouseButton, Pixels, Role, Window, canvas, div, point, prelude::*, px, relative,
+    KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, canvas, div, point, prelude::*,
+    px, relative,
 };
 
 use super::{Frame, part_id};
@@ -22,6 +23,7 @@ pub(crate) struct PagerMotion {
     page: Option<(usize, usize)>,
     pub press: Option<Press>,
     pub focus: Option<FocusHandle>,
+    _blur: Option<Subscription>,
     /// Whether the scene knows that the pager is held.
     pub is_held: bool,
     /// How far the pointer dragged the page to the right.
@@ -79,12 +81,9 @@ impl SceneView {
         let count = position.as_ref().map_or(0, |it| it.path.len());
         let (offset, other) = self.move_pages(view.id, (page, place), window, cx);
 
+        let focus = self.pager_focus(view.id, window, cx);
         let motion = self.pagers.entry(view.id).or_default();
         let area = motion.area.clone();
-        let focus = motion
-            .focus
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone();
         let mut pages = div()
             .id(part_id(view.id, "pages"))
             .debug_selector(|| "pages".into())
@@ -177,6 +176,24 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+
+    fn pager_focus(
+        &mut self,
+        node: NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        let motion = self.pagers.entry(node).or_default();
+        let focus = motion.focus.get_or_insert_with(|| {
+            let focus = cx.focus_handle();
+            // The key that holds the pager then comes up somewhere else.
+            motion._blur = Some(cx.on_blur(&focus, window, move |this, window, cx| {
+                this.release_pager(node, window, cx);
+            }));
+            focus
+        });
+        focus.clone()
     }
 
     /// How far the page is from its place right now, and the page next to it

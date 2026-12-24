@@ -73,6 +73,8 @@ impl SceneView {
             let line = self.font_size(&input.text_appearance) * 1.25;
             let height = line * MULTILINE_ROWS + 2. * f64::from(PADDING);
             look.style = look.style.min_h(style::points(height));
+        } else if is_multiline {
+            look.style = look.style.h_full();
         }
         let mut children = Vec::new();
         if input.input_type == TextInputType::Sms && !input.locales.is_empty() {

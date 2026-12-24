@@ -2,7 +2,7 @@
 
 use airship_layout::scene::{ChannelRegistration, InputToValidate, InputVerdict};
 use airship_scene_view::SceneViewEvent;
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -211,4 +211,42 @@ fn a_score_is_handed_in_as_an_nps_form(cx: &mut TestAppContext) {
     assert_eq!(survey["type"], "nps");
     assert_eq!(survey["score_id"], "rating");
     assert_eq!(survey["children"]["rating"]["value"], 9);
+}
+
+#[gpui::test]
+fn a_field_for_many_lines_is_filled_from_the_top(cx: &mut TestAppContext) {
+    let field = text_input(
+        "story",
+        "text_multiline",
+        json!({ "content_description": "Story" }),
+    );
+    let single = text_input("name", "text", json!({}));
+    let items = vec![
+        sized(json!("100%"), json!(200), field),
+        sized(json!("100%"), json!(200), single),
+    ];
+    let mut scene = Scene::open(cx, full(form(vec![list("vertical", items)])));
+    scene.wait(0.5);
+    let caret = |scene: &mut Scene<'_>, field: &'static str| {
+        let top = scene.at(field).top();
+        scene.click(field);
+        scene.cx.simulate_input("a");
+        scene.cx.run_until_parked();
+        let carets = scene.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let quads = window.painted_quads().into_iter();
+            let is_caret = |quad: &gpui::Quad| quad.bounds.size.width.as_f32() == 2. * scale;
+            quads
+                .filter(is_caret)
+                .map(|quad| px(quad.bounds.origin.y.as_f32() / scale))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(carets.len(), 1, "{carets:?}");
+        carets[0] - top
+    };
+    assert_eq!(caret(&mut scene, "story"), px(10.));
+    assert!(
+        caret(&mut scene, "name") > px(80.),
+        "one line sits in the middle"
+    );
 }

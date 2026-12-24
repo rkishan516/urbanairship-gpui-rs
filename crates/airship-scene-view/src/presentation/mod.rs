@@ -7,8 +7,8 @@ mod modal;
 mod transition;
 
 use airship_layout::model::{
-    AccessibilityActionKind, Border, ConstrainedSize, Dimension, LayoutColor, Presentation, Shadow,
-    Size,
+    AccessibilityActionKind, Border, ConstrainedSize, Dimension, LayoutColor, Margin, Presentation,
+    Shadow, Size,
 };
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
@@ -20,7 +20,7 @@ use gpui::{
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::{ease, exit_duration};
 
-use crate::scene_view::SceneView;
+use crate::scene_view::{Phase, SceneView};
 use crate::style::{self, Extent, Slot};
 
 /// The box that a placement puts around the layout.
@@ -31,6 +31,9 @@ struct Panel {
     shadow: Option<Shadow>,
     /// Whether a percentage of the height means something here.
     has_height: bool,
+    /// What it may take of the window. An embedded scene has the room that the
+    /// app gives it.
+    room: Option<gpui::Size<Pixels>>,
 }
 
 impl SceneView {
@@ -51,6 +54,10 @@ impl SceneView {
                 self.present_embedded(placement, window, cx)
             }
         }
+    }
+
+    pub(crate) fn is_banner(&self) -> bool {
+        matches!(self.state.layout().presentation, Presentation::Banner(_))
     }
 
     pub(crate) fn is_modal(&self) -> bool {
@@ -93,10 +100,13 @@ impl SceneView {
             .max_w_full()
             .max_h_full();
         let limits = element.style();
-        limits.min_size.width = size.min_width.map(length).or(limits.min_size.width);
-        limits.min_size.height = size.min_height.map(length).or(limits.min_size.height);
-        limits.max_size.width = size.max_width.map(length).or(limits.max_size.width);
-        limits.max_size.height = size.max_height.map(length).or(limits.max_size.height);
+        let within_width = |it| limit(it, panel.room.map(|room| room.width));
+        let within_height = |it| limit(it, panel.room.map(|room| room.height));
+        limits.min_size.width = size.min_width.and_then(within_width);
+        limits.min_size.height = size.min_height.and_then(within_height);
+        limits.max_size.width = (size.max_width.and_then(within_width)).or(limits.max_size.width);
+        limits.max_size.height =
+            (size.max_height.and_then(within_height)).or(limits.max_size.height);
         if let Some(color) = &panel.background {
             element = element.bg(style::hsla(self.state.color(color)));
         }
@@ -122,6 +132,8 @@ impl SceneView {
     fn measure_frame(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let scene = cx.weak_entity();
         let known = self.state.environment().frame;
+        // A scene that leaves takes no news, and would ask again in each frame.
+        let is_shown = matches!(self.phase, Phase::Shown { .. });
         canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
                 let frame = crate::scene_view::extent(bounds.size);
@@ -129,7 +141,7 @@ impl SceneView {
                     (known.width - frame.width).abs() < 0.5
                         && (known.height - frame.height).abs() < 0.5
                 });
-                if is_same {
+                if is_same || !is_shown {
                     return;
                 }
                 window.defer(cx, move |window, cx| {
@@ -185,11 +197,26 @@ impl SceneView {
     }
 }
 
-fn length(dimension: Dimension) -> Length {
+/// `dimension`, but no longer than `room`.
+fn limit(dimension: Dimension, room: Option<Pixels>) -> Option<Length> {
     match dimension {
-        Dimension::Points(value) => style::points(value).into(),
-        Dimension::Percent(value) => relative(value as f32 / 100.).into(),
-        Dimension::Auto => Length::Auto,
+        Dimension::Points(value) => {
+            let length = style::points(value);
+            Some(room.map_or(length, |room| length.min(room)).into())
+        }
+        Dimension::Percent(value) => Some(relative((value as f32 / 100.).min(1.)).into()),
+        Dimension::Auto => None,
+    }
+}
+
+/// What the margin leaves of the window.
+fn room_within(viewport: gpui::Size<Pixels>, margin: Margin) -> gpui::Size<Pixels> {
+    let left = |whole: Pixels, before: f64, after: f64| {
+        (whole - style::points(before.max(0.) + after.max(0.))).max(px(0.))
+    };
+    gpui::Size {
+        width: left(viewport.width, margin.start, margin.end),
+        height: left(viewport.height, margin.top, margin.bottom),
     }
 }
 

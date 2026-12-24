@@ -1,5 +1,8 @@
 //! Checks the statements in `docs/gpui-notes.md` against the GPUI in use.
 
+// GPUI knows no element by name in a release build. See "Headless tests" in docs/gpui-notes.md.
+#![cfg(debug_assertions)]
+
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::BoxFuture};

@@ -136,6 +136,16 @@ fn arrow_keys_and_the_wheel_turn_the_pages(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_button_that_ends_with_the_pages_keeps_its_place(cx: &mut TestAppContext) {
+    let buttons = vec![turner("next", "pager_next"), button("more", json!({}))];
+    let mut scene = Scene::open(cx, full(tour(json!({}), three(), buttons)));
+    scene.press("tab tab enter enter");
+    assert_eq!(shown(&mut scene), ["three text"]);
+    scene.press("tab");
+    assert_eq!(scene.focused(), "more label");
+}
+
+#[gpui::test]
 fn a_pager_can_forbid_swipes(cx: &mut TestAppContext) {
     let mut scene = Scene::open(
         cx,
@@ -214,6 +224,70 @@ fn a_story_stands_still_while_it_is_held(cx: &mut TestAppContext) {
     assert_eq!(shown(&mut scene), ["one text"]);
     scene.release(middle);
     scene.wait(2.);
+    assert_eq!(shown(&mut scene), ["two text"]);
+}
+
+/// The key that comes up goes to whatever has the keyboard by then.
+#[gpui::test]
+fn a_held_story_goes_on_when_the_keyboard_moves_away(cx: &mut TestAppContext) {
+    let hold = |scene: &mut Scene<'_>| {
+        scene.press("tab");
+        scene.cx.simulate_keystrokes("space");
+        scene.wait(5.);
+        assert_eq!(shown(scene), ["one text"]);
+    };
+    let view = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(300), story()),
+            sized(json!("100%"), json!(30), button("more", json!({}))),
+        ],
+    );
+    let mut other = cx.clone();
+    let mut scene = Scene::open(&mut other, full(view));
+    hold(&mut scene);
+    scene.press("tab");
+    assert_eq!(scene.focused(), "more label");
+    scene.wait(2.);
+    assert_eq!(shown(&mut scene), ["two text"]);
+
+    let mut scene = Scene::open(cx, full(story()));
+    hold(&mut scene);
+    scene.cx.deactivate_window();
+    scene.wait(2.);
+    assert_eq!(shown(&mut scene), ["two text"]);
+}
+
+/// The page with a picture that is still on its way.
+fn waits_for_a_picture() -> Vec<Value> {
+    let picture = json!({
+        "type": "media", "media_type": "image", "media_fit": "center_inside",
+        "url": "https://example.com/a.png",
+    });
+    let view = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(30), label("one text")),
+            sized(json!(50), json!(50), picture),
+        ],
+    );
+    vec![
+        merged(json!({ "identifier": "one", "view": view }), lasts(2.)),
+        page("two", json!({})),
+    ]
+}
+
+#[gpui::test]
+fn a_page_waits_for_its_picture_but_not_forever(cx: &mut TestAppContext) {
+    let host = Host {
+        has_no_images: true,
+        ..Host::default()
+    };
+    let layout = full(tour(json!({}), waits_for_a_picture(), vec![]));
+    let mut scene = Scene::with(cx, layout, host, |_| {});
+    scene.wait(29.);
+    assert_eq!(shown(&mut scene), ["one text"]);
+    scene.wait(3.);
     assert_eq!(shown(&mut scene), ["two text"]);
 }
 

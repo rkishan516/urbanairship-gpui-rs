@@ -207,6 +207,7 @@ impl RenderOnce for Modal {
             })
             .id(self.id.clone())
             .role(Role::Dialog)
+            .a11y_synthetic_children(|dialog| dialog.parent_node().set_modal())
             .when_some(self.label, |layer, label| layer.aria_label(label))
             .w(viewport.width)
             .h(viewport.height)

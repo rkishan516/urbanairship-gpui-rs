@@ -1,11 +1,15 @@
+mod decode;
+
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 use gpui::{
-    AnyElement, App, Bounds, Context, EventEmitter, Image, ImageFormat, IntoElement, Pixels,
-    Render, RenderImage, Role, SMOOTH_SVG_SCALE_FACTOR, SharedString, Size, StyleRefinement,
-    Subscription, SvgRenderer, Task, Window, canvas, div, point, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, EventEmitter, IntoElement, Pixels, Render, RenderImage, Role,
+    SharedString, Size, StyleRefinement, Subscription, Task, Window, canvas, div, point,
+    prelude::*, px, size,
 };
+
+use decode::{Decoded, decode};
 
 /// Fetches the bytes of an image. The entity polls the future on GPUI's
 /// executor, so a loader that needs tokio has to spawn there itself.
@@ -84,7 +88,8 @@ type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// An image that loads its bytes through the caller.
 ///
 /// PNG, JPEG, WebP, GIF and SVG are recognised by their content, and animations
-/// play. The decoded image lives as long as the entity.
+/// play. The decoded image lives as long as the entity, and is never larger than
+/// 128 MB: a larger image fails, and a longer animation loses its last frames.
 ///
 /// Size the box with [`set_style`](Self::set_style). With only a width, or none,
 /// the height follows the proportions of the image.
@@ -206,10 +211,18 @@ impl RemoteImage {
         Load::Loading { _task: task }
     }
 
-    fn finish(&mut self, result: gpui::Result<Picture>, cx: &mut Context<Self>) {
+    fn finish(&mut self, result: gpui::Result<Decoded>, cx: &mut Context<Self>) {
         match result {
-            Ok(picture) => {
-                self.load = Load::Ready(picture);
+            Ok(Decoded {
+                image,
+                natural_size,
+            }) => {
+                self.load = Load::Ready(Picture {
+                    image,
+                    natural_size,
+                    frame: 0,
+                    next_frame: None,
+                });
                 cx.emit(RemoteImageEvent::Loaded);
             }
             Err(error) => {
@@ -314,45 +327,6 @@ impl Render for RemoteImage {
     }
 }
 
-fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> gpui::Result<Picture> {
-    let format = sniff(&bytes).ok_or_else(|| std::io::Error::other("unknown image format"))?;
-    let image = Image::from_bytes(format, bytes).to_image_data(svg)?;
-    if image.frame_count() == 0 {
-        return Err(std::io::Error::other("the image has no frames").into());
-    }
-    let density = if format == ImageFormat::Svg {
-        SMOOTH_SVG_SCALE_FACTOR
-    } else {
-        1.
-    };
-    let natural_size = image
-        .size(0)
-        .map(|pixels| px(i32::from(pixels) as f32 / density));
-    Ok(Picture {
-        image,
-        natural_size,
-        frame: 0,
-        next_frame: None,
-    })
-}
-
-fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
-    let starts = |magic: &[u8]| bytes.starts_with(magic);
-    if starts(b"\x89PNG\r\n\x1a\n") {
-        Some(ImageFormat::Png)
-    } else if starts(b"\xff\xd8\xff") {
-        Some(ImageFormat::Jpeg)
-    } else if starts(b"GIF8") {
-        Some(ImageFormat::Gif)
-    } else if starts(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        Some(ImageFormat::Webp)
-    } else {
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
-        let head = head.trim_start_matches('\u{feff}').trim_start();
-        (head.starts_with('<') && head.contains("<svg")).then_some(ImageFormat::Svg)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,16 +351,5 @@ mod tests {
             place(ImageFit::Crop { x: 1., y: 1. }),
             bounds(-290., 0., 400., 100.)
         );
-    }
-
-    #[test]
-    fn formats_are_told_by_content() {
-        assert_eq!(
-            sniff(b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<svg/>"),
-            Some(ImageFormat::Svg)
-        );
-        assert_eq!(sniff(b"<!DOCTYPE html><html></html>"), None);
-        assert_eq!(sniff(b"RIFF\0\0\0\0WAVE"), None);
-        assert_eq!(sniff(b""), None);
     }
 }

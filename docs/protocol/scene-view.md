@@ -20,14 +20,22 @@ out `SceneEffect`s.
 | Presentation | Drawn as |
 | --- | --- |
 | modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape and a press on the shade close it if the layout allows. |
-| banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer and during a drag. |
+| banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer, during a drag and while it has keyboard focus. |
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 
 A modal and a banner are laid out in the window, wherever the host renders the entity. They come and go
-over 300 ms unless the layout names a transition. The clock sleeps until `SceneState::next_deadline`,
-so a scene that waits for the user draws nothing. While a story indicator moves, it ticks every 100 ms.
-It stops while the window is hidden, while the host says `set_on_page(false)`, and while a banner is
-held. It goes on while the window is visible and inactive.
+over 300 ms unless the layout names a transition, which may take 3 s at most.
+
+The clock sleeps until `SceneState::next_deadline`, so a scene that waits for the user draws nothing.
+While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden, while the
+host says `set_on_page(false)`, and while a banner is held. It goes on while the window is visible and
+inactive.
+
+A scene does not wait forever for the host. A page goes on without an image or a video after 30 s. A
+check of an address and an async view are given up after 60 s.
+
+A modal or banner is never larger than the window without its margin, whatever `min_width` and
+`min_height` say.
 
 ## View types
 

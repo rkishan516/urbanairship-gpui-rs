@@ -127,6 +127,12 @@ impl SceneState {
         }
     }
 
+    /// How many views there are from the top down to `node`.
+    pub(super) fn depth(&self, node: NodeId) -> usize {
+        let parent = |node: &NodeId| self.nodes.get(node)?.parent;
+        std::iter::successors(Some(node), parent).count()
+    }
+
     fn add_field(&mut self, view: &View, scope: Scope) -> Option<usize> {
         self.fields.push(Field::for_view(view, scope)?);
         Some(self.fields.len() - 1)

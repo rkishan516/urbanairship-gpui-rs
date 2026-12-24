@@ -16,7 +16,8 @@ use crate::scene_view::SceneView;
 pub trait SceneServices: 'static {
     fn image_loader(&self) -> ImageLoader;
 
-    /// Asks Airship whether an address can be reached.
+    /// Asks Airship whether an address can be reached. The scene gives up after
+    /// a minute, and asks again.
     fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {
         let _ = input;
         async { InputVerdict::Unavailable }.boxed()
@@ -47,7 +48,8 @@ pub trait SceneServices: 'static {
     }
 
     /// Builds what GPUI has no element for. Called once for each place in the
-    /// scene, which keeps the view until it closes.
+    /// scene, which keeps the view until it closes, or until the state of the
+    /// scene puts a video with another address there.
     fn host_view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         let _ = (view, window, cx);
         None
@@ -72,6 +74,17 @@ pub enum HostView {
         url: String,
     },
     Video(VideoPlayer),
+}
+
+impl HostView {
+    /// What tells it from another view at the same place.
+    pub(crate) fn source(&self) -> &str {
+        match self {
+            Self::Custom { name, .. } => name,
+            Self::Web { url } => url,
+            Self::Video(video) => &video.url,
+        }
+    }
 }
 
 /// A video that the host plays, and its connection to the scene around it.
@@ -118,7 +131,8 @@ impl VideoPlayer {
         );
     }
 
-    /// Holds the clock of the page until [`Self::ready`].
+    /// Holds the clock of the page until [`Self::ready`], but for no longer than
+    /// half a minute.
     pub fn loading(&self, window: &mut Window, cx: &mut App) {
         self.tell(SceneEvent::MediaLoading(self.node), window, cx);
     }

@@ -4,7 +4,7 @@ use gpui::{
     TestAppContext, VisualTestContext, div, point, prelude::FluentBuilder, px,
 };
 
-use crate::{Stage, click, press, stage};
+use crate::{Stage, click, focus, press, stage};
 
 struct Host {
     open: bool,
@@ -142,4 +142,17 @@ fn a_control_that_disappears_leaves_focus_in_the_modal(cx: &mut TestAppContext) 
     press(cx, "tab enter escape");
     assert_eq!(presses(&stage, cx), ["second", "first"]);
     assert_eq!(dismissed(&stage, cx), [DismissReason::Escape]);
+}
+
+/// The app, or assistive technology, can focus what the modal covers.
+#[gpui::test]
+fn tab_goes_into_the_modal_from_what_it_covers(cx: &mut TestAppContext) {
+    let (stage, cx) = host(cx);
+    change(&stage, cx, |host| host.open = true);
+    let below = stage.read_with(cx, |stage, _| stage.state.below.clone());
+    focus(cx, &below);
+    press(cx, "tab enter");
+    focus(cx, &below);
+    press(cx, "shift-tab enter");
+    assert_eq!(presses(&stage, cx), ["first", "second"]);
 }

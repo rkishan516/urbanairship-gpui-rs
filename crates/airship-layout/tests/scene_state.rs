@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use airship_layout::environment::Environment;
 use airship_layout::model::{Rgba, ViewKind};
+use airship_layout::report::Cause;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use serde_json::{Map, Value, json};
 use support::stage::{Stage, button, column, key_equals, label, layout, setter, with_state};
@@ -379,4 +380,59 @@ fn shuffled_items_keep_their_order_for_one_seed_and_obey_order() {
     let mut all = order("a");
     all.sort_unstable();
     assert_eq!(all, [0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn actions_say_whether_the_user_is_behind_them() {
+    let causes = |stage: &mut Stage| -> Vec<Cause> {
+        let effects = stage.take().into_iter();
+        let causes = effects.filter_map(|it| match it {
+            SceneEffect::RunActions { context, .. } => Some(context.cause),
+            _ => None,
+        });
+        causes.collect()
+    };
+    let acts = json!({ "actions": { "share": "x" } });
+    let words = label(
+        "words",
+        json!({ "event_handlers": [{ "type": "tap", "actions": { "share": "x" } }] }),
+    );
+    let page = json!({
+        "identifier": "one",
+        "view": words,
+        "display_actions": { "share": "x" },
+        "automated_actions": [{ "identifier": "later", "delay": 1, "actions": { "share": "x" } }],
+    });
+    let pager = json!({
+        "type": "pager",
+        "items": [page],
+        "gestures": [{
+            "identifier": "anywhere", "type": "tap", "location": "any", "behavior": acts,
+        }],
+    });
+    let pages = json!({ "type": "pager_controller", "identifier": "tour", "view": pager });
+    let mut set = setter("set", "is_set", json!(true));
+    set["state_triggers"] = json!([{
+        "identifier": "follows",
+        "trigger_when_state_matches": key_equals("is_set", json!(true)),
+        "on_trigger": acts,
+    }]);
+    let scene = with_state(column(vec![pages, button("buy", acts), set]));
+
+    let mut stage = Stage::waiting(scene);
+    stage.send(SceneEvent::Displayed);
+    assert_eq!(causes(&mut stage), [Cause::Scene], "the page came up");
+    stage.wait(1.);
+    assert_eq!(causes(&mut stage), [Cause::Scene], "the page went on");
+    for name in ["buy", "words", "set"] {
+        stage.tap(name);
+        assert_eq!(causes(&mut stage), [Cause::User], "{name}");
+    }
+    let pager = stage.id("pager");
+    stage.send(SceneEvent::PagerTapped {
+        pager,
+        x: 0.5,
+        y: 0.5,
+    });
+    assert_eq!(causes(&mut stage), [Cause::User], "a gesture");
 }

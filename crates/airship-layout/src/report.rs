@@ -296,11 +296,24 @@ impl FormAnswer {
 /// event, next to what the sender adds.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LayoutContext {
+    /// Not part of [`LayoutContext::to_json`].
+    pub cause: Cause,
     pub pager: Option<PagerContext>,
     /// Set when a tap on this button is the cause. Not part of [`LayoutContext::to_json`],
     /// because the web SDK does not send it.
     pub button_identifier: Option<String>,
     pub form: Option<FormContext>,
+}
+
+/// What set something off. All that follows from an event has the cause of
+/// that event, also when it takes a state trigger or a new page to get there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cause {
+    /// A click, a key, a gesture, or an answer that the user gave.
+    User,
+    /// The scene came up, time went by, or something finished loading.
+    #[default]
+    Scene,
 }
 
 #[derive(Debug, Clone, PartialEq)]

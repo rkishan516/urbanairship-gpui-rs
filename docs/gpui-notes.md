@@ -165,6 +165,8 @@ img("https://example.com/red.png")     // through the app's http client
 - `Image::to_image_data(cx.svg_renderer())` decodes to `Arc<RenderImage>`, one frame per gif frame.
   It draws svg at twice its size. `window.paint_image(..)` paints a frame and panics on a frame
   index that does not exist.
+- `Image::to_image_data` has no limit, and a small gif can hold gigabytes of frames. `RemoteImage`
+  keeps at most 128 MB.
 - Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
 - A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
   the texture atlas. GPUI's `img` has the same fringe. (W)
@@ -196,6 +198,8 @@ div().with_animation(
 - To focus something in the frame that first shows it, use `window.defer(cx, ..)`. (T)
 - `cx.on_focus(&handle, window, ..)` and `cx.on_blur(..)` fire only in the active window.
   Deactivating a window fires blur, and activating it fires focus. (T)
+- Key up is lost when focus or the window goes elsewhere while the key is down. End whatever a held key
+  does in `cx.on_blur(..)`.
 - `.on_click` on a focused element also fires for enter and space, on key up. (T)
 - `.focus_visible(..)` styles focus that came from the keyboard.
 
@@ -241,7 +245,10 @@ div().id("save").role(Role::Button).on_click(..).child(gpui::text!("Save changes
   that point, and misses an element that is scrolled away. Add
   `.on_a11y_action(AccessibleAction::Click, ..)`, as `focus::clickable` does. (W)
 - An element with `.aria_expanded(..)` gets `Expand` and `Collapse` requests instead of `Click`. (W)
-- There is no `aria_disabled`. Remove the click handler and the tab stop.
+- There is no `aria_disabled`. Remove the click handler and the tab stop. Keep `.track_focus(..)` on a
+  control that has focus when it is turned off, or the keyboard loses its place. (T)
+- There is no `aria_modal`. `.a11y_synthetic_children(|it| it.parent_node().set_modal())` on the dialog
+  marks it. (T)
 - Every `.on_click(..)` tells assistive technology that the element can be clicked. Use mouse events
   where only a part of the element reacts, such as the links in a text. (T)
 - UI Automation offers to set the value of every text input and combo box that has a value. Add
@@ -321,6 +328,9 @@ fn the_button_reports_a_click(cx: &mut TestAppContext) {
 
 - Give an element a name with `.debug_selector(|| "save".into())`. `debug_bounds` returns its bounds,
   or `None` when it is not drawn.
+- A release build ignores `.debug_selector(..)`, also with `test-support`, so tests that find elements
+  by name are left out of it with `#![cfg(debug_assertions)]`. To run them optimised, set
+  `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` for `cargo test --release`.
 - Call `window.activate_window()` in the setup, or focus listeners stay silent.
 - Type with `cx.simulate_input("abc")`. Press keys with `cx.simulate_keystrokes("shift-left tab")`.
 - `simulate_keystrokes` sends key down only. To press a focused button, also send the key up event.

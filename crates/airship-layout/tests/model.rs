@@ -11,7 +11,7 @@ use airship_layout::model::{
 };
 use airship_layout::predicate::Predicate;
 use serde_json::{Value, json};
-use support::stage::{column, label};
+use support::stage::{column, label, with_state};
 
 fn document(view: Value) -> Value {
     json!({
@@ -362,4 +362,85 @@ fn versions_match_exactly_by_prefix_and_by_range() {
     for constraint in ["", "(,)", "[1.0", "[a,b]", "beta"] {
         assert_eq!(VersionMatcher::parse(constraint), None, "{constraint}");
     }
+}
+
+/// `view` inside `depth` others.
+fn nested(depth: usize, view: Value) -> Value {
+    (0..depth).fold(view, |view, _| with_state(view))
+}
+
+#[test]
+fn a_view_that_is_too_deep_is_left_out() {
+    let deepest = View::MAX_DEPTH - 1;
+    let words = label("deep", json!({}));
+    let layout = AirshipLayout::from_value(document(nested(deepest, words.clone()))).unwrap();
+    assert_eq!(layout.unsupported_views(), Vec::<&_>::new());
+
+    // As deep as JSON text can get, with the stack of a main thread on Windows.
+    let decode = move || {
+        let layout = AirshipLayout::from_value(document(nested(120, words))).unwrap();
+        let left_out = layout.unsupported_views();
+        assert_eq!(left_out.len(), 1);
+        assert_eq!(left_out[0].view_type, "state_controller");
+        // The next one starts at the top again.
+        let layout = AirshipLayout::from_value(document(nested(deepest, json!({}))));
+        assert_eq!(layout.unwrap().unsupported_views()[0].view_type, "");
+    };
+    let thread = std::thread::Builder::new().stack_size(1024 * 1024);
+    thread.spawn(decode).unwrap().join().unwrap();
+}
+
+#[test]
+fn no_known_layout_comes_near_the_deepest_view() {
+    fn depth(view: &View) -> usize {
+        let children = view.children().into_iter();
+        1 + children.map(|child| depth(child)).max().unwrap_or(0)
+    }
+    for path in support::fixture_paths("scenes") {
+        let document = support::read(&path);
+        for layout in [
+            &document["display"]["layout"],
+            &document["layout"],
+            &document,
+        ] {
+            if let Ok(layout) = AirshipLayout::from_value(layout.clone()) {
+                let depth = depth(&layout.view);
+                assert!(
+                    depth * 3 < View::MAX_DEPTH * 2,
+                    "{depth}: {}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_banner_can_count_in_milliseconds() {
+    let seconds = |extra: Value| {
+        let mut layout = document(json!({ "type": "empty_view" }));
+        layout["presentation"] = json!({
+            "type": "banner",
+            "default_placement": {
+                "position": { "horizontal": "center", "vertical": "top" },
+                "size": { "width": "100%", "height": "auto" },
+            },
+        });
+        let presentation = layout["presentation"].as_object_mut().unwrap();
+        presentation.extend(extra.as_object().unwrap().clone());
+        match AirshipLayout::from_value(layout).unwrap().presentation {
+            Presentation::Banner(banner) => banner.duration_seconds,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(seconds(json!({})), None);
+    assert_eq!(seconds(json!({ "duration_milliseconds": 7500 })), Some(7.5));
+    assert_eq!(seconds(json!({ "duration_milliseconds": "7500" })), None);
+    let both = json!({ "duration_seconds": 3, "duration_milliseconds": 7500 });
+    assert_eq!(seconds(both), Some(3.));
+    let broken = json!({ "duration_seconds": "3", "duration_milliseconds": 7500 });
+    assert_eq!(seconds(broken), Some(7.5));
+    let zero = json!({ "duration_seconds": 0, "duration_milliseconds": 7500 });
+    assert_eq!(seconds(zero), Some(7.5));
+    assert_eq!(seconds(json!({ "duration_seconds": -5 })), None);
 }

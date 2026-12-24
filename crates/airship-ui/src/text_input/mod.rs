@@ -17,6 +17,7 @@ use gpui::{
     accesskit::ActionData, div, hsla, prelude::*, px,
 };
 
+use crate::focus::keep_place;
 pub(crate) use actions::bind_keys;
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
@@ -374,7 +375,8 @@ impl Render for TextInput {
             .when(!multi_line, |root| root.justify_center());
         root.style().refine(&self.style);
         if self.disabled {
-            return root.child(TextElement(cx.entity()));
+            let focus = self.focus.clone().tab_stop(false);
+            return keep_place(root, &focus, window).child(TextElement(cx.entity()));
         }
         if self.focus.is_focused(window) {
             root.style().refine(&self.focused_style);

@@ -2,13 +2,16 @@ use std::time::Duration;
 
 use airship_ui::{Button, Toast, ToastDismissal, ToastEdge, ToastEvent, ToastOptions};
 use gpui::{
-    AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement,
-    Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, div, point, px,
+    AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, Modifiers,
+    ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, div, point,
+    px,
 };
 
-use crate::{Stage, click, stage};
+use crate::{Stage, click, focus, stage};
 
-struct Message;
+struct Message {
+    undo: FocusHandle,
+}
 
 impl Render for Message {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -16,11 +19,13 @@ impl Render for Message {
             .debug_selector(|| "message".into())
             .w(px(200.))
             .h(px(40.))
+            .child(Button::new("undo").focus_handle(&self.undo))
     }
 }
 
 struct Host {
     toast: Entity<Toast>,
+    undo: FocusHandle,
     dismissed: Vec<ToastDismissal>,
     clicks: usize,
 }
@@ -39,7 +44,8 @@ fn host(
                 slide: Duration::from_millis(200),
                 ..Default::default()
             };
-            let message = cx.new(|_| Message);
+            let undo = cx.focus_handle();
+            let message = cx.new(|_| Message { undo: undo.clone() });
             let toast = cx.new(|cx| Toast::new(message, options, cx));
             cx.subscribe(&toast, |stage: &mut Stage<Host>, _, event, _| {
                 let ToastEvent::Dismissed(dismissal) = event;
@@ -48,6 +54,7 @@ fn host(
             .detach();
             Host {
                 toast,
+                undo,
                 dismissed: Vec::new(),
                 clicks: 0,
             }
@@ -152,4 +159,51 @@ fn reduced_motion_skips_the_slide(cx: &mut TestAppContext) {
     toast.update(cx, |toast, cx| toast.dismiss(cx));
     wait(cx, 0);
     assert_eq!(message(cx), None);
+}
+
+#[gpui::test]
+fn the_longest_duration_there_is_keeps_it(cx: &mut TestAppContext) {
+    let (stage, cx) = host(cx, Some(Duration::MAX));
+    wait(cx, 3_600_000);
+    assert!(message(cx).is_some());
+    assert!(dismissed(&stage, cx).is_empty());
+}
+
+#[gpui::test]
+fn stays_while_it_has_the_keyboard(cx: &mut TestAppContext) {
+    let (stage, cx) = host(cx, Some(Duration::from_secs(1)));
+    wait(cx, 700);
+    let undo = stage.read_with(cx, |stage, _| stage.state.undo.clone());
+    focus(cx, &undo);
+    wait(cx, 60_000);
+    assert!(message(cx).is_some());
+
+    // Neither does it go when the pointer passes by.
+    let over = message(cx).expect("drawn").center();
+    cx.simulate_mouse_move(over, None, Modifiers::none());
+    cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    wait(cx, 60_000);
+    assert!(message(cx).is_some());
+
+    cx.update(|window, cx| window.blur(cx));
+    wait(cx, 400);
+    assert!(dismissed(&stage, cx).is_empty());
+    wait(cx, 100);
+    wait(cx, 200);
+    assert_eq!(dismissed(&stage, cx), [ToastDismissal::Timeout]);
+}
+
+#[gpui::test]
+fn a_click_on_it_leaves_the_keyboard_where_it_is(cx: &mut TestAppContext) {
+    let (stage, cx) = host(cx, None);
+    wait(cx, 200);
+    let below = cx.update(|window, cx| {
+        stage.update(cx, |_, cx| {
+            let handle = cx.focus_handle();
+            window.focus(&handle, cx);
+            handle
+        })
+    });
+    click(cx, "message");
+    assert!(cx.update(|window, _| below.is_focused(window)));
 }

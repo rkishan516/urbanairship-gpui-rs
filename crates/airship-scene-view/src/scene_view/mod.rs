@@ -100,6 +100,7 @@ pub struct SceneView {
     pub(crate) images: HashMap<(NodeId, usize), RetainedImage>,
     /// The media that the page waits for.
     pub(crate) held_media: HashSet<NodeId>,
+    media_timeouts: HashMap<NodeId, Task<()>>,
     pub(crate) controls: Controls,
     pub(crate) hosted: HashMap<NodeId, Hosted>,
     pub(crate) grid_widths: GridWidths,
@@ -135,7 +136,12 @@ impl SceneView {
                 cx.emit(SceneViewEvent::NotDisplayable(reason));
             });
         }
+        let focus = cx.focus_handle();
         let mut subscriptions = vec![
+            cx.on_focus_in(&focus, window, Self::sync_clock),
+            cx.on_focus_out(&focus, window, |this, _, window, cx| {
+                this.sync_clock(window, cx);
+            }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 let environment = this.state.environment().clone();
                 this.set_environment(environment, window, cx);
@@ -161,7 +167,7 @@ impl SceneView {
             services,
             phase,
             is_on_page: true,
-            focus: cx.focus_handle(),
+            focus,
             previous_focus: None,
             banner: BannerMotion::default(),
             is_press_taken: false,
@@ -169,6 +175,7 @@ impl SceneView {
             radials: HashMap::new(),
             images: HashMap::new(),
             held_media: HashSet::new(),
+            media_timeouts: HashMap::new(),
             controls: Controls::default(),
             hosted: HashMap::new(),
             grid_widths: GridWidths::new(),
@@ -248,6 +255,7 @@ impl SceneView {
         };
         self.sync_clock(window, cx);
         self.jobs.clear();
+        self.media_timeouts.clear();
         self.restore_focus(window, cx);
         let duration = if cx.reduce_motion() || !window.is_visible() {
             Duration::ZERO
