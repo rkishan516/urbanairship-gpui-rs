@@ -64,11 +64,25 @@ fn enter_scope(
     if start.as_ref().is_some_and(|it| it.is_rendered(window)) {
         return false;
     }
-    step_unless_modal(step, window, cx);
-    let contexts = window.context_stack();
-    let is_inside = contexts
-        .iter()
-        .any(|it| (it.contains(CONTEXT) || it.contains(MODAL_CONTEXT)) && may_enter(it));
+    let mut first = None;
+    let is_inside = loop {
+        step_unless_modal(step, window, cx);
+        let contexts = window.context_stack();
+        let mut scopes = contexts
+            .iter()
+            .filter(|it| it.contains(CONTEXT) || it.contains(MODAL_CONTEXT))
+            .peekable();
+        let is_in_scope = scopes.peek().is_some();
+        if scopes.any(may_enter) {
+            break true;
+        }
+        let reached = window.focused(cx);
+        // Only a scope that may not be entered is stepped over.
+        if !is_in_scope || reached.is_none() || reached == first {
+            break false;
+        }
+        first = first.or(reached);
+    };
     if !is_inside {
         leave_to(start, window, cx);
     }

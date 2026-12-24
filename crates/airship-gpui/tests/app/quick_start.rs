@@ -1,6 +1,9 @@
 //! The window of the quick start in the README, in which nothing has the keyboard at first.
 
-use airship_gpui::{AirshipLayer, ui::FocusScope};
+use airship_gpui::{
+    AirshipLayer,
+    ui::{Button, FocusScope},
+};
 use gpui::{
     AppContext, Entity, Global, IntoElement, KeyBinding, Render, TestAppContext, actions, div,
     prelude::*,
@@ -35,11 +38,18 @@ impl Render for Shop {
 }
 
 fn shop_with_card(is_scope: bool, cx: &mut TestAppContext) -> App {
+    window_with_card(cx, |airship| Shop { is_scope, airship })
+}
+
+fn window_with_card<V: Render>(
+    cx: &mut TestAppContext,
+    view: impl FnOnce(Entity<AirshipLayer>) -> V,
+) -> App {
     let mut app = World::new().launch(cx);
     app.window.update(|window, _| window.remove_window());
-    let (_, window) = cx.add_window_view(|window, cx| Shop {
-        is_scope,
-        airship: cx.new(|cx| AirshipLayer::new(window, cx)),
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let airship = cx.new(|cx| AirshipLayer::new(window, cx));
+        view(airship)
     });
     window.update(|window, _| window.activate_window());
     app.window = window.clone();
@@ -87,4 +97,35 @@ fn a_card_leaves_tab_to_an_app_that_handles_it(cx: &mut TestAppContext) {
         app.press(key);
     }
     app.until_gone(CARD);
+}
+
+/// A window whose focus scope is beside the layer and not around it.
+struct Aside {
+    airship: Entity<AirshipLayer>,
+}
+
+impl Render for Aside {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(
+                div()
+                    .focus_scope()
+                    .child(Button::new("own").child("Your button")),
+            )
+            .child(self.airship.clone())
+    }
+}
+
+#[gpui::test]
+fn tab_passes_a_card_on_the_way_to_a_scope_beside_the_layer(cx: &mut TestAppContext) {
+    let mut app = window_with_card(cx, |airship| Aside { airship });
+    for key in ["tab", "shift-tab"] {
+        app.press(key);
+        let own = app.focused();
+        assert!(own.is_some(), "{key}");
+        app.press("f6");
+        assert_ne!(app.focused(), own, "{key} went to the card");
+        app.window.update(|window, cx| window.blur(cx));
+    }
 }
