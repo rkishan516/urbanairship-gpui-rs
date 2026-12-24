@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     emitter::{Emitter, EventStream},
     error::{Error, Result},
+    privacy::{PrivacyManager, PrivacyObservation},
     storage::{Storage, StorageExt},
 };
 
@@ -123,29 +124,64 @@ impl From<StoredChoice> for Choice {
 
 struct Inner {
     storage: Arc<dyn Storage>,
+    privacy: PrivacyManager,
     system: Locale,
     choice: RwLock<Choice>,
     changes: Emitter<Locale>,
 }
 
+impl Inner {
+    /// Without the consent to data collection only a document that is there already is written.
+    fn save(&self, choice: &Choice) -> Result<()> {
+        if *choice == Choice::default() {
+            return self.storage.remove(KEY);
+        }
+        if !self.privacy.is_data_collection_enabled() && self.storage.get(KEY)?.is_none() {
+            return Ok(());
+        }
+        self.storage.write(KEY, choice)
+    }
+}
+
 /// The locale used for targeting and content. The host may override the language, the country, or
 /// both. A part without an override follows the system.
 #[derive(Clone)]
-pub struct LocaleManager(Arc<Inner>);
+pub struct LocaleManager {
+    inner: Arc<Inner>,
+    /// Stores a choice from before the consent once the consent is there.
+    _consent: Arc<PrivacyObservation>,
+}
 
 impl LocaleManager {
-    pub fn new(storage: Arc<dyn Storage>, system: Locale) -> Result<Self> {
+    pub fn new(
+        storage: Arc<dyn Storage>,
+        system: Locale,
+        privacy: &PrivacyManager,
+    ) -> Result<Self> {
         let choice = storage.read(KEY)?.unwrap_or_default();
-        Ok(Self(Arc::new(Inner {
+        let inner = Arc::new(Inner {
             storage,
+            privacy: privacy.clone(),
             system,
             choice: RwLock::new(choice),
             changes: Emitter::default(),
-        })))
+        });
+        let consent = privacy.observe({
+            let inner = inner.clone();
+            move |_| {
+                if let Err(error) = inner.save(&inner.choice.read()) {
+                    tracing::warn!(%error, "could not store the locale");
+                }
+            }
+        });
+        Ok(Self {
+            inner,
+            _consent: Arc::new(consent),
+        })
     }
 
     pub fn get(&self) -> Locale {
-        self.resolve(&self.0.choice.read())
+        self.resolve(&self.inner.choice.read())
     }
 
     /// Overrides the language, and the country if `locale` has one. The country stays as it is
@@ -175,11 +211,11 @@ impl LocaleManager {
     }
 
     pub fn changes(&self) -> EventStream<Locale> {
-        self.0.changes.subscribe()
+        self.inner.changes.subscribe()
     }
 
     fn resolve(&self, choice: &Choice) -> Locale {
-        let system = &self.0.system;
+        let system = &self.inner.system;
         Locale {
             language: (choice.language.as_ref())
                 .unwrap_or(&system.language)
@@ -189,19 +225,15 @@ impl LocaleManager {
     }
 
     fn change(&self, edit: impl FnOnce(&mut Choice)) -> Result<()> {
-        let mut choice = self.0.choice.write();
+        let mut choice = self.inner.choice.write();
         let mut edited = choice.clone();
         edit(&mut edited);
-        if edited == Choice::default() {
-            self.0.storage.remove(KEY)?;
-        } else {
-            self.0.storage.write(KEY, &edited)?;
-        }
+        self.inner.save(&edited)?;
         let before = self.resolve(&choice);
         let after = self.resolve(&edited);
         *choice = edited;
         if before != after {
-            self.0.changes.emit(after);
+            self.inner.changes.emit(after);
         }
         Ok(())
     }

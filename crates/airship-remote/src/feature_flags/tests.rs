@@ -579,6 +579,50 @@ async fn disabled_features_stop_evaluation_and_reports() {
 }
 
 #[tokio::test]
+async fn an_opt_out_removes_the_answers_of_the_server() {
+    let is_kept = |fixture: &Fixture| {
+        let documents = fixture.harness.storage.documents();
+        documents.contains_key("feature_flags.deferred")
+    };
+    for feature in [Feature::FeatureFlags, Feature::Contacts] {
+        let fixture = Fixture::new(&[cool_deferred(json!({}))]);
+        fixture.answer([found(json!({}))]);
+        fixture.cool().await;
+        let privacy = &fixture.harness.context.privacy;
+        privacy.set_remotely_disabled([feature].into());
+        assert!(is_kept(&fixture), "{feature:?} is only paused");
+        privacy.set_remotely_disabled([].into());
+        privacy.disable([feature]).unwrap();
+        assert!(!is_kept(&fixture), "{feature:?}");
+
+        privacy.enable([feature]).unwrap();
+        fixture.cool().await;
+        assert_eq!(fixture.asked(), 2, "{feature:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_comes_after_the_opt_out_is_not_kept() {
+    let fixture = Fixture::new(&[cool_deferred(json!({}))]);
+    let privacy = fixture.harness.context.privacy.clone();
+    let rows = json!([payload(
+        "feature_flags",
+        json!({ "feature_flags": [cool_deferred(json!({}))] })
+    )]);
+    fixture.harness.transport.set_handler(move |request| {
+        if request.url.contains(APP_PATH) {
+            return listing(rows.clone());
+        }
+        privacy.disable([Feature::FeatureFlags]).unwrap();
+        found(json!({}))
+    });
+    let _ = fixture.flags.get("cool").await;
+    assert_eq!(fixture.asked(), 1);
+    let documents = fixture.harness.storage.documents();
+    assert!(!documents.contains_key("feature_flags.deferred"));
+}
+
+#[tokio::test]
 async fn flag_interactions_are_not_metered() {
     let fixture = Fixture::new(&[cool(json!({}))]);
     let flag = fixture.cool().await;

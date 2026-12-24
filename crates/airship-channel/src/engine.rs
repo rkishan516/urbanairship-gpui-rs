@@ -34,6 +34,8 @@ pub(crate) struct Document<T> {
     value: T,
     /// False for a new document, as nothing may be stored before the user consents.
     is_saved: bool,
+    /// Storage refused the last write, so what it has is out of date.
+    is_overdue: bool,
     storage: Arc<dyn Storage>,
 }
 
@@ -47,6 +49,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> Document<T> {
         Ok(Self {
             key,
             is_saved: stored.is_some(),
+            is_overdue: false,
             value: stored.unwrap_or_else(initial),
             storage: storage.clone(),
         })
@@ -60,6 +63,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> Document<T> {
             self.storage.write(self.key, &next)?;
             self.value = next;
             self.is_saved = true;
+            self.is_overdue = false;
         }
         Ok(result)
     }
@@ -87,10 +91,18 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> Document<T> {
     /// Writes what storage does not have yet.
     fn save(&mut self) -> Result<()> {
         if !self.is_saved {
+            self.is_overdue = true;
             self.storage.write(self.key, &self.value)?;
             self.is_saved = true;
+            self.is_overdue = false;
         }
         Ok(())
+    }
+
+    fn save_overdue(&mut self) {
+        if self.is_overdue && self.save().is_ok() {
+            tracing::info!(key = self.key, "state was saved late");
+        }
     }
 }
 
@@ -263,7 +275,7 @@ impl Owner {
     pub fn start(core: CoreContext) -> Result<Arc<Self>> {
         let engine = Arc::new(Engine::load(core)?);
         let privacy = observe_privacy(&engine);
-        engine.apply_privacy(&engine.core.privacy.enabled())?;
+        engine.apply_privacy(&engine.core.privacy.chosen())?;
         let tasks = [
             engine
                 .core
@@ -356,6 +368,9 @@ impl Engine {
     pub fn notify(&self) {
         let (opt_in, contact) = {
             let mut state = self.state();
+            state.channel.save_overdue();
+            state.contact.save_overdue();
+            state.subscriptions.save_overdue();
             let opted_in = self.is_opted_in(&state);
             let opt_in = replace_if_new(&mut state.announced_opt_in, opted_in);
             // A change made while contacts are off is announced once they are back on.
@@ -406,9 +421,14 @@ impl Engine {
         }
     }
 
-    /// Tag and attribute edits that are queued or were accepted only lately.
+    /// Tag and attribute edits that are queued or were accepted only lately, as far as the
+    /// features in effect let them be used.
     pub fn audience_overrides(&self) -> AudienceOverrides {
         let now_ms = self.now_ms();
+        let enabled = self.core.privacy.enabled();
+        if !enabled.contains(&Feature::TagsAndAttributes) {
+            return AudienceOverrides::default();
+        }
         let state = self.state();
         let (channel, contact) = (&*state.channel, &*state.contact);
         let mut edits = AudienceEdits::default();
@@ -416,13 +436,15 @@ impl Engine {
         for recent in channel.recent.iter(now_ms).chain(queued) {
             edits.merge(recent.clone());
         }
-        let latest = contact.latest_id();
-        if *latest == contact.id {
-            for recent in contact.recent.iter(now_ms) {
-                edits.merge(recent.clone());
+        if enabled.contains(&Feature::Contacts) {
+            let latest = contact.latest_id();
+            if *latest == contact.id {
+                for recent in contact.recent.iter(now_ms) {
+                    edits.merge(recent.clone());
+                }
             }
+            edits.merge(contact.pending_edits(latest));
         }
-        edits.merge(contact.pending_edits(latest));
         AudienceOverrides {
             tags: edits.tags.to_json(),
             attributes: edits.attributes.iter().map(|a| a.to_json()).collect(),
@@ -455,14 +477,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Forgets what the enabled features no longer allow. Running it again changes nothing.
+    /// Forgets what the chosen features no longer allow. Running it again changes nothing.
     ///
     /// Everything is forgotten in memory even if some of it cannot be saved.
-    fn apply_privacy(&self, enabled: &FeatureSet) -> Result<()> {
+    fn apply_privacy(&self, chosen: &FeatureSet) -> Result<()> {
         let mut state = self.state();
         state.refused = None;
         let mut saved = Vec::new();
-        if !enabled.contains(&Feature::TagsAndAttributes) {
+        if !chosen.contains(&Feature::TagsAndAttributes) {
             saved.push(state.channel.enforce(|channel| {
                 // An edit on its way may still reach the server.
                 let edits_device_tags =
@@ -479,15 +501,20 @@ impl Engine {
                 |cache: &mut SubscriptionCache| *cache = SubscriptionCache::default();
             saved.push(state.subscriptions.enforce(forget_lists));
         }
-        if !enabled.contains(&Feature::Contacts) {
+        if !chosen.contains(&Feature::Contacts) {
             let channel_exists = state.channel.id.is_some();
             let seq = state.next_seq();
-            let turn_off = |contact: &mut ContactRecord| contact.turn_off(channel_exists, seq);
+            let turn_off = |contact: &mut ContactRecord| {
+                contact.turn_off(channel_exists, seq);
+                if chosen.is_empty() {
+                    contact.forget_earlier();
+                }
+            };
             saved.push(state.contact.enforce(turn_off));
             state.contact_waiters.clear();
         }
         let mut saved = saved.into_iter().try_for_each(|((), saved)| saved);
-        if !enabled.is_empty() {
+        if !chosen.is_empty() {
             saved = saved
                 .and(state.channel.save())
                 .and(state.contact.save())
@@ -516,11 +543,11 @@ fn replace_if_new<T: Clone + PartialEq>(known: &mut T, now: T) -> Option<T> {
 /// after a feature came back is kept.
 fn observe_privacy(engine: &Arc<Engine>) -> PrivacyObservation {
     let observer = Arc::downgrade(engine);
-    engine.core.privacy.observe(move |enabled| {
+    engine.core.privacy.observe(move |chosen| {
         let Some(engine) = observer.upgrade() else {
             return;
         };
-        if let Err(error) = engine.apply_privacy(enabled) {
+        if let Err(error) = engine.apply_privacy(chosen) {
             tracing::error!(%error, "the privacy change was not saved");
         }
         // An opt-out must not wait for anything.

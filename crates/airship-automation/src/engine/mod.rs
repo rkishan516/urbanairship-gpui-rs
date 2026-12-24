@@ -71,6 +71,9 @@ pub(crate) enum Command {
     /// Whatever made the host refuse a message may be over.
     AskAgain,
     Observe(TriggerEvent),
+    /// The features in effect or [chosen](airship_core::PrivacyManager::chosen) changed. Holds
+    /// the chosen ones.
+    Privacy(FeatureSet),
     Status(oneshot::Sender<Vec<ScheduleStatus>>),
 }
 
@@ -86,7 +89,6 @@ pub(crate) struct Parts {
     pub commands: mpsc::UnboundedReceiver<Command>,
     pub embedded_calls: mpsc::UnboundedReceiver<EmbeddedCall>,
     pub app_events: EventStream<AppEvent>,
-    pub privacy_changes: EventStream<FeatureSet>,
 }
 
 struct Engine {
@@ -160,7 +162,6 @@ pub(crate) async fn run(parts: Parts) {
         mut commands,
         mut embedded_calls,
         mut app_events,
-        mut privacy_changes,
     } = parts;
     let mut listings = feed.watch();
     listings.mark_changed();
@@ -209,7 +210,12 @@ pub(crate) async fn run(parts: Parts) {
     };
     engine.spawn_aside(run_hooks(engine.core.clock.clone(), queued_hooks));
     engine.recover();
-    if !engine.is_enabled {
+    if !engine
+        .core
+        .privacy
+        .chosen()
+        .contains(&Feature::InAppAutomation)
+    {
         engine.stand_down();
     }
 
@@ -235,7 +241,6 @@ pub(crate) async fn run(parts: Parts) {
             },
             Some(call) = embedded_calls.recv() => engine.on_embedded_call(call),
             Some(event) = app_events.recv() => engine.on_app_event(event),
-            Some(_) = privacy_changes.recv() => engine.on_privacy_change(),
             Ok(()) = listings.changed() => has_new_listing = true,
             Some(done) = engine.tasks.join_next() => {
                 // The only error is that the task was stopped.
@@ -291,6 +296,7 @@ impl Engine {
             Command::Refresh => {}
             Command::AskAgain => self.forget_refusals(),
             Command::Observe(event) => self.observe(event),
+            Command::Privacy(chosen) => self.on_privacy_change(&chosen),
             Command::Status(reply) => {
                 let statuses = self.entries.values().map(|entry| self.status(entry));
                 let _ = reply.send(statuses.collect());
@@ -364,11 +370,22 @@ impl Engine {
         }
     }
 
-    fn on_privacy_change(&mut self) {
+    fn on_privacy_change(&mut self, chosen: &FeatureSet) {
         let was_enabled = self.is_enabled;
         self.is_enabled = self.core.privacy.is_enabled(Feature::InAppAutomation);
-        if was_enabled && !self.is_enabled {
+        if !chosen.contains(&Feature::InAppAutomation) {
             self.stand_down();
+        } else if was_enabled && !self.is_enabled {
+            self.hold_back();
+        }
+    }
+
+    /// Takes back what is prepared or on offer. It is prepared again once the feature is back.
+    fn hold_back(&mut self) {
+        let ids: Vec<_> = self.entries.keys().cloned().collect();
+        for id in ids {
+            self.withdraw(&id);
+            self.apply(&id, Transition::Invalidate);
         }
     }
 

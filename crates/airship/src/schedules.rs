@@ -79,15 +79,15 @@ impl LocalSchedules {
         inner.merge(&inner.stored.lock());
 
         let this = Arc::downgrade(&inner);
-        let withdrawal = inner.core.privacy.observe(move |enabled| {
-            if !enabled.contains(&Feature::InAppAutomation)
+        let withdrawal = inner.core.privacy.observe(move |chosen| {
+            if !chosen.contains(&Feature::InAppAutomation)
                 && let Some(inner) = this.upgrade()
             {
                 inner.forget_schedules();
             }
         });
         *inner.withdrawal.lock() = Some(withdrawal);
-        if !inner.core.privacy.is_enabled(Feature::InAppAutomation) {
+        if !(inner.core.privacy.chosen()).contains(&Feature::InAppAutomation) {
             inner.forget_schedules();
         }
 
@@ -444,6 +444,26 @@ mod tests {
             Err(Error::FeatureDisabled(Feature::InAppAutomation))
         );
         privacy.enable([Feature::InAppAutomation]).expect("on");
+        assert!(ids(&schedules).is_empty());
+    }
+
+    #[tokio::test]
+    async fn schedules_outlast_a_remote_switch_off_and_a_restart_during_it() {
+        let harness = harness();
+        let feed = Arc::new(Feed(watch::Sender::new(listing(json!([])))));
+        let schedules = open(&harness, &feed);
+        let mine = json!({ "id": "mine", "triggers": [] });
+        schedules.add(mine).expect("a schedule");
+
+        let privacy = &harness.context.privacy;
+        privacy.set_remotely_disabled([Feature::InAppAutomation].into());
+        assert_eq!(ids(&schedules), ["mine"]);
+        drop(schedules);
+        let schedules = open(&harness, &feed);
+        assert_eq!(ids(&schedules), ["mine"]);
+
+        // The user's own opt-out counts during the switch-off too.
+        privacy.disable([Feature::InAppAutomation]).expect("off");
         assert!(ids(&schedules).is_empty());
     }
 

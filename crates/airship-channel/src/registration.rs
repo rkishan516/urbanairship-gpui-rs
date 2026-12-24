@@ -189,9 +189,13 @@ impl Engine {
             return Plan::UpToDate(None);
         }
         let last = channel.reported.as_ref();
-        if self.core.privacy.enabled().is_empty() {
+        let enabled = self.core.privacy.enabled();
+        // Tags are only sent while their feature is in effect. Clearing them is always due.
+        let replace_tags = channel.replace_tags
+            && (channel.device_tags.is_empty() || enabled.contains(&Feature::TagsAndAttributes));
+        if enabled.is_empty() {
             let told_opted_in = last.is_some_and(|r| r.payload.get("opt_in") == Some(&json!(true)));
-            let owes_opt_out = channel.id.is_some() && (channel.replace_tags || told_opted_in);
+            let owes_opt_out = channel.id.is_some() && (replace_tags || told_opted_in);
             if !owes_opt_out {
                 return Plan::Blocked;
             }
@@ -209,7 +213,7 @@ impl Engine {
             .into_iter()
             .flatten()
             .find(|report| report.payload == payload && remaining(report) > 0);
-        let tags_due = channel.replace_tags && state.refused.is_none();
+        let tags_due = replace_tags && state.refused.is_none();
         match current {
             Some(report) if channel.id.is_some() && !tags_due => {
                 Plan::UpToDate(Some(Duration::from_millis(remaining(report) as u64)))
@@ -218,8 +222,7 @@ impl Engine {
                 channel_id: channel.id.clone(),
                 payload,
                 // A creation does not carry tags. The update after it does.
-                tags: (channel.id.is_some() && channel.replace_tags)
-                    .then(|| channel.device_tags.clone()),
+                tags: (channel.id.is_some() && replace_tags).then(|| channel.device_tags.clone()),
             }),
         }
     }

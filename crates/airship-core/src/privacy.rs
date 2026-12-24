@@ -148,16 +148,20 @@ impl PrivacyManager {
         })))
     }
 
-    /// The features in effect, after data collection and remote switches are applied.
+    /// The features in effect, after data collection and remote switches are applied. They decide
+    /// what may be collected, used and sent.
     pub fn enabled(&self) -> FeatureSet {
         let state = self.0.state.read();
-        if !self.data_collection(&state) {
-            return FeatureSet::new();
-        }
-        self.available(&state)
-            .difference(&state.remotely_disabled)
-            .copied()
-            .collect()
+        let mut features = self.chosen_in(&state);
+        features.retain(|feature| !state.remotely_disabled.contains(feature));
+        features
+    }
+
+    /// The features the app and the user chose, none without data collection. They decide what may
+    /// stay stored: a feature that Airship switched off remotely is still chosen, because that
+    /// switch may be lifted by the next app config.
+    pub fn chosen(&self) -> FeatureSet {
+        self.chosen_in(&self.0.state.read())
     }
 
     pub fn is_enabled(&self, feature: Feature) -> bool {
@@ -220,10 +224,10 @@ impl PrivacyManager {
         self.0.changes.subscribe()
     }
 
-    /// Runs `observer` with the features in effect during each change, before the call that made
-    /// the change returns. Data accepted after a feature came back on is then never mistaken for
-    /// data from before it went off. The observer must not change privacy settings, and must not
-    /// drop its own observation.
+    /// Runs `observer` with the [chosen](Self::chosen) features during each change of them or of
+    /// the ones in effect, before the call that made the change returns. Data accepted after a
+    /// feature came back on is then never mistaken for data from before it went off. The observer
+    /// must not change privacy settings, and must not drop its own observation.
     pub fn observe(
         &self,
         observer: impl Fn(&FeatureSet) + Send + Sync + 'static,
@@ -253,6 +257,14 @@ impl PrivacyManager {
             .unwrap_or_else(|| self.0.default_enabled.clone())
     }
 
+    fn chosen_in(&self, state: &State) -> FeatureSet {
+        if self.data_collection(state) {
+            self.available(state)
+        } else {
+            FeatureSet::new()
+        }
+    }
+
     /// What the user chose, as far as the configuration allows it.
     fn available(&self, state: &State) -> FeatureSet {
         let mut features = self.locally_enabled(state);
@@ -273,15 +285,17 @@ impl PrivacyManager {
 
     fn change(&self, apply: impl FnOnce(&mut State) -> Result<()>) -> Result<()> {
         let observers = self.0.observers.lock();
-        let before = self.enabled();
+        let (chosen_before, before) = (self.chosen(), self.enabled());
         let mut next = self.0.state.read().clone();
         apply(&mut next)?;
         *self.0.state.write() = next;
-        let after = self.enabled();
-        if before != after {
+        let (chosen, after) = (self.chosen(), self.enabled());
+        if chosen_before != chosen || before != after {
             for observer in observers.by_id.values() {
-                observer(&after);
+                observer(&chosen);
             }
+        }
+        if before != after {
             self.0.changes.emit(after);
         }
         Ok(())

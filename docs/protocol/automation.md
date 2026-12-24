@@ -175,8 +175,14 @@ What was prepared for one contact is not shown to the next. After a change of co
 schedule is prepared again, with audience, deferred content and limits asked anew. An embedded
 message is taken back within about a second. A message that covers the app stays, as on Android.
 
-Switching the `in_app_automation` feature off gives up every trigger that has fired, also on disk.
-Trigger counts stay. The end of a message still on screen is reported if privacy allows it.
+An app or user that turns the `in_app_automation` feature off gives up every trigger that has fired,
+also on disk. Trigger counts stay. The end of a message still on screen is reported if privacy
+allows it. While only Airship switches the feature off, nothing counts and nothing new shows, but
+what has fired is prepared again afterwards.
+
+The state of a schedule is stored right before its trigger counts. A crash between the two keeps the
+message but not the restart of the count, so the next time a trigger with a goal above one fires after
+a single event. The other order would lose the message instead.
 
 An embedded message that no view has shown yet is taken back when its schedule was edited, left the
 listing, or ended. After an edit it is prepared again. Taken back or offered again, it is charged to

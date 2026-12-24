@@ -237,6 +237,14 @@ impl ContactRecord {
         }
         if has_channel && (self.confirmed || self.asked) {
             self.remember(self.id.clone(), None);
+            self.leave();
+            self.token = None;
+            if self.confirmed {
+                self.id = local_id();
+                self.confirmed = false;
+                // The server ties the channel to the contact until the reset arrives.
+                self.asked = true;
+            }
             if matches!(&self.ops[..], [only] if matches!(only.op, ContactOp::Reset { .. })) {
                 return;
             }
@@ -248,6 +256,11 @@ impl ContactRecord {
         } else if !self.is_untouched() {
             self.start_over();
         }
+    }
+
+    /// Forgets which contacts were in use. Reports that name one must be gone by then.
+    pub fn forget_earlier(&mut self) {
+        self.aliases.clear();
     }
 
     /// The named user, unless it was set longer than `ttl` ago. A time just as far in the future

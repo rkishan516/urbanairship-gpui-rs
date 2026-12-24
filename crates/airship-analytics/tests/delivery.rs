@@ -8,7 +8,7 @@ use airship_analytics::CustomEvent;
 use airship_core::{
     Error, Result,
     seams::{EventSink, MeteredUsage},
-    testing::json_response,
+    testing::{json_body, json_response},
 };
 use common::{Fixture, USAGE, WARP9, WEB_EVENTS, accept_all, answer, header, settle};
 use serde_json::{Value, json};
@@ -151,6 +151,65 @@ async fn a_rejected_batch_is_dropped_and_the_rest_continues() {
     f.track("good").await;
     f.deliver().await;
     assert_eq!(f.sent_names(), ["good"]);
+}
+
+#[tokio::test]
+async fn a_refusal_that_is_not_about_the_reports_keeps_them() {
+    for status in [401, 403, 404, 407] {
+        let f = Fixture::new();
+        f.harness.transport.set_handler(answer(status));
+        f.track("one").await;
+        f.deliver().await;
+        // Each pause is twice as long as the one before, up to an hour.
+        for (pause, attempts) in [(61, 2), (122, 3), (244, 4)] {
+            f.advance(Duration::from_secs(pause - 1)).await;
+            f.deliver().await;
+            assert_eq!(f.requests(WARP9).len(), attempts - 1, "{status}: too early");
+            f.advance(Duration::from_millis(500)).await;
+            f.deliver().await;
+            assert_eq!(f.requests(WARP9).len(), attempts, "{status}: too late");
+        }
+        f.harness.transport.clear();
+        f.harness.transport.set_handler(accept_all);
+        f.advance(Duration::from_secs(3600)).await;
+        f.deliver().await;
+        assert_eq!(f.sent_names(), ["one"], "after {status}");
+    }
+}
+
+#[tokio::test]
+async fn a_batch_that_is_too_large_is_sent_in_parts() {
+    let f = Fixture::new();
+    f.harness.transport.set_handler(|request| {
+        let body = json_body(request);
+        let is_too_large = body.as_array().is_some_and(|events| {
+            events.len() > 2 || events.iter().any(|it| it["data"]["event_name"] == "huge")
+        });
+        json_response(if is_too_large { 413 } else { 200 }, json!({}))
+    });
+    for name in ["1", "2", "huge", "3", "4"] {
+        f.track(name).await;
+    }
+    f.deliver().await;
+    let batches: Vec<Vec<Value>> = (f.requests(WARP9).iter())
+        .map(|request| {
+            let events = json_body(request);
+            let events = events.as_array().unwrap();
+            let names = events.iter().map(|it| it["data"]["event_name"].clone());
+            names.collect()
+        })
+        .collect();
+    let expected = json!([
+        ["1", "2", "huge", "3", "4"],
+        ["1", "2"],
+        ["huge", "3"],
+        ["huge"],
+        ["3"],
+        ["4"]
+    ]);
+    assert_eq!(json!(batches), expected);
+    f.advance(Duration::from_secs(3600)).await;
+    assert_eq!(f.requests(WARP9).len(), 6);
 }
 
 #[tokio::test]

@@ -232,6 +232,25 @@ async fn a_shutdown_without_a_network_ends_in_time() {
 }
 
 #[tokio::test]
+async fn a_shutdown_while_offline_fails_at_once_and_keeps_what_is_queued() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    app.settle().await;
+    world.network.disconnect();
+    let track = app.airship.analytics().track(CustomEvent::new("last"));
+    app.wait_for(track).await.unwrap();
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(60));
+    let outcome = app.wait_for(quitting).await;
+    assert!(matches!(outcome, Err(Error::Network(_))), "{outcome:?}");
+
+    world.network.connect();
+    let next = world.launch();
+    next.until_events("enhanced_custom_event", 1).await;
+    next.finish().await;
+}
+
+#[tokio::test]
 async fn an_app_that_is_shut_down_before_its_start_never_gets_ready() {
     let world = World::new().await;
     let app = world.app(|config| config, |builder| builder);

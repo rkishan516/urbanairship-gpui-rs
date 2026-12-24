@@ -38,11 +38,16 @@ holds for metered usage.
 | Answer | Web | Here |
 | --- | --- | --- |
 | success | remove the batch | same |
-| 4xx | drop the batch | same, except 408 and 429, which are retried |
+| 400, 413, 422 | drop the batch | same, but a 413 to several records is retried with half of them |
+| 401, 403, 404 and other 4xx | drop the batch | keep it, retry after 61 s, doubling up to 1 h |
+| 408, 429 | drop the batch | keep it, retry after 61 s |
 | anything else, no answer | retry after 61 s | same |
 
+The refusals in the second 4xx row are about the credential, the address or a proxy, not about the
+reports. They end when that is repaired, for example once a new token arrives. A flush returns them.
+
 A longer pause that the server asks for with `Retry-After` (seconds, an HTTP date or an ISO 8601 date) is kept, up to a day.
-Without the header the pause does not grow, as on web.
+Without the header only the pause after such a refusal grows. The others stay the same, as on web.
 
 Reports are gathered for 500 ms before a request. Queues here hold up to 1000 records and 2 MiB
 each, and the oldest are dropped first. A request holds at most 100 records and 500 KiB. These size
@@ -205,5 +210,6 @@ header goes and `occurred` stays. That the server takes web usage without a chan
 
 | State | Events | Usage | Identifiers |
 | --- | --- | --- | --- |
-| analytics off | refused, queue discarded | sent anonymously, queued entries included | kept, as on web |
+| analytics off | refused, queue discarded | sent anonymously, queued entries included | removed, as on Android. Web keeps them |
+| analytics switched off remotely | refused, queue waits | sent anonymously, queued entries included | kept |
 | data collection off | refused, queue discarded | refused, queue discarded | removed |

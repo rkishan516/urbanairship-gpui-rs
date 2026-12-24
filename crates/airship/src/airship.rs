@@ -169,11 +169,14 @@ impl Airship {
     }
 
     /// Sends the edits and events that are queued, those of a message still on screen among them,
-    /// and stops reacting to pushes, contact and
-    /// configuration changes. The app's actions and navigation handler are released.
+    /// and stops reacting to pushes, contact and configuration changes. The app's actions and
+    /// navigation handler are released.
     ///
-    /// Gives up with [`Error::Timeout`] after `limit`. What could not be sent is sent in the next
-    /// run, and a push that arrives from now on is delivered to the next run.
+    /// The app is shut down whatever this returns. An error only tells why something could not be
+    /// sent: [`Error::Timeout`] once `limit` has passed, [`Error::Network`] at once while offline,
+    /// and [`Error::Http`] when the server refuses. That is sent in the next run, unless the
+    /// server rejected it for what it says. A push that arrives from now on is delivered to the
+    /// next run.
     ///
     /// The other tasks stop when the last handle to the SDK or to one of its parts is dropped.
     pub async fn shutdown(self, limit: Duration) -> Result<()> {

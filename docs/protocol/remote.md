@@ -168,6 +168,7 @@ superseded, latest first.
 | 409 means the listing is outdated: fetch it, evaluate once more, then fail | mobile |
 | `Retry-After` up to 5 s is waited out once, a longer one fails until it has passed | mobile |
 | An expired answer covers a failure for 72 hours, unless `disallow_stale_value` | ours |
+| Turning `feature_flags` or `contacts` off erases the answers, which name the contact | ours |
 | The previous listing is used after a failed fetch | web |
 | Not so when an entry for the flag has `disallow_stale_value` | mobile |
 

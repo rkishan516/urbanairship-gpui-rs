@@ -232,8 +232,11 @@ Unconfirmed: what the server answers if the contact does not have the channel.
 | --- | --- |
 | `push` | The channel reports `opt_in: false`. The stored push address is used again if the feature comes back. |
 | `tags_and_attributes` | Pending edits, cached lists and device tags are forgotten. Device tags are cleared on the server. |
-| `contacts` | The contact queue is replaced by one reset, if the server may tie the channel to it. That includes an identify that was sent and never answered, also before a restart. After it, the contact is a new local one. |
+| `contacts` | The named user, the contact id and its token are forgotten at once, and the contact is a new local one. The contact queue is replaced by one reset, if the server may tie the channel to the old contact. That includes an identify that was sent and never answered, also before a restart. |
 | `analytics` | Registration leaves out the app version and user agent details. |
 | Data collection | All of the above, then no more requests. |
 
 The channel, contact and list records are first stored once a feature is on (ours).
+
+This is about a choice of the app or the user. A remote switch only holds edits, device tags and
+lists back, see [airship.md](airship.md#switched-off-by-choice-or-from-afar).

@@ -4,7 +4,8 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use airship_audience::{DeferredOutcome, DeferredRequest, DeferredResolver};
 use airship_core::{
-    ChannelId, ContactId, CoreContext, Error, Result, StorageExt,
+    ChannelId, ContactId, CoreContext, Error, Feature, FeatureSet, PrivacyObservation, Result,
+    Storage, StorageExt,
     seams::{ContactInfo, Identity},
 };
 use parking_lot::Mutex;
@@ -79,15 +80,28 @@ struct Turn {
 pub(super) struct DeferredFlags {
     core: CoreContext,
     resolver: DeferredResolver,
-    kept: Mutex<HashMap<String, Kept>>,
+    kept: Arc<Mutex<HashMap<String, Kept>>>,
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Turn>>>>,
+    _privacy: PrivacyObservation,
 }
 
 impl DeferredFlags {
     pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Self {
         let kept = core.storage.read(STORAGE_KEY).ok().flatten();
+        let kept = Arc::new(Mutex::new(kept.unwrap_or_default()));
+        if !are_flags_chosen(&core.privacy.chosen()) {
+            forget(&*core.storage, &kept);
+        }
+        let (storage, observed) = (core.storage.clone(), kept.clone());
+        let privacy = core.privacy.observe(move |chosen| {
+            // The answers name the contact.
+            if !are_flags_chosen(chosen) || !chosen.contains(&Feature::Contacts) {
+                forget(&*storage, &observed);
+            }
+        });
         Self {
-            kept: Mutex::new(kept.unwrap_or_default()),
+            kept,
+            _privacy: privacy,
             turns: Mutex::default(),
             resolver: DeferredResolver::new(core.clone(), identity),
             core,
@@ -197,6 +211,9 @@ impl DeferredFlags {
     fn keep(&self, row: &Row, question: Question, response: Option<Value>) {
         let now_ms = self.core.clock.now_ms();
         let mut kept = self.kept.lock();
+        if !are_flags_chosen(&self.core.privacy.chosen()) {
+            return;
+        }
         kept.retain(|_, kept| now_ms < kept.expires_at_ms.saturating_add(MAX_FALLBACK_AGE_MS));
         kept.insert(
             row.flag_id.clone(),
@@ -209,5 +226,17 @@ impl DeferredFlags {
         if let Err(error) = self.core.storage.write(STORAGE_KEY, &*kept) {
             tracing::warn!(%error, "could not keep a deferred flag");
         }
+    }
+}
+
+fn are_flags_chosen(chosen: &FeatureSet) -> bool {
+    chosen.contains(&Feature::FeatureFlags)
+}
+
+fn forget(storage: &dyn Storage, kept: &Mutex<HashMap<String, Kept>>) {
+    let mut kept = kept.lock();
+    kept.clear();
+    if let Err(error) = storage.remove(STORAGE_KEY) {
+        tracing::warn!(%error, "could not forget the deferred flags");
     }
 }

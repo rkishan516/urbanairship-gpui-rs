@@ -88,7 +88,8 @@ A ramp needs both timestamps. Each bound is `floor(start + (end - start) * progr
 Sticky: the first verdict, hit or miss, and its metadata are stored by identifier kind, identifier
 and sticky id. Later evaluations return them whatever the buckets say. `last_access_ttl` is in
 milliseconds and restarts at every use. Without it the verdict is kept for good. Metadata is
-reported only for sticky hashes. Storage key: `audience.sticky`.
+reported only for sticky hashes. Storage key: `audience.sticky`. The verdicts are erased once both
+`feature_flags` and `in_app_automation` are turned off (ours).
 
 ## Predicates
 
@@ -184,7 +185,8 @@ config, `enabled: false` or an effective `bypass: true` passes without a request
 ```
 
 Response: `{"allowed": true, "cache_seconds": 600}`. The answer is stored by URL and reused for
-`cache_seconds` while the whole request stays identical. Storage key: `audience.additional_check`.
+`cache_seconds` while the whole request stays identical. Storage key: `audience.additional_check`. It
+names the contact, so it is erased when `in_app_automation` or `contacts` is turned off (ours).
 Automations that ask the same at the same time share one request. Different questions do not wait for
 each other.
 

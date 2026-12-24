@@ -40,8 +40,8 @@ centers carry one. All actions of a map run, whatever the others do, and in no o
 - `share_action` and `clipboard_action` need a user interaction.
 - `"all"` cancels schedules of type `actions` only.
 - `rate_app_action` exists on mobile only. This SDK skips it like any unknown action.
-- `schedule_actions` and `scene_action` fail while the `in_app_automation` feature is off. Turning
-  the feature off erases what they stored (ours).
+- `schedule_actions` and `scene_action` fail while the `in_app_automation` feature is off. A choice
+  to turn it off erases what they stored (ours).
 - Remote data may list a cancelled id later, or again. Cancelled ids are therefore kept for good,
   also without consent, until the app schedules the same id again (ours).
 
@@ -118,7 +118,27 @@ the features decide what (ours). While nothing is on, no request is made and no 
 user is stored.
 
 `shutdown` stops taking pushes first, then sends pending channel and contact edits and pending
-events, those of an open message included, within the limit the app gives. What is left is sent in the next session (ours).
+events, those of an open message included, within the limit the app gives. Offline it fails at once.
+What is left is sent in the next session (ours).
+
+## Switched off by choice or from afar
+
+A feature is in effect when the app and the user chose it and Airship does not list it in
+`disabled_features`. The two ways to be off differ in what happens to stored data (ours):
+
+| Off because | Collecting, using, sending | Stored data |
+| --- | --- | --- |
+| the app or the user chose so, or data collection is off | stops | erased at once, or at the next start |
+| only Airship switched it off | stops | kept until Airship lifts the switch or the choice changes |
+
+A remote switch lasts until the next app config, so it must not destroy what cannot be fetched
+again. During one the SDK keeps events, the user and pending edits, device tags, schedules of the
+device and what already fired. It offers no message, and it sends none of this. A choice made during
+the switch counts at once: an opt-out erases, and still tells the server to clear device tags and to
+leave the contact. Contact remote data is dropped in both cases, because it is fetched again.
+
+Android treats both ways alike. A remote switch there deletes events, identifiers and tags, and
+signs the user out. Only its in-app automation is merely paused.
 
 ## Web push needs a push service
 

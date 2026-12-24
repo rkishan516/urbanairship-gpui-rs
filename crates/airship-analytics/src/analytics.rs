@@ -69,12 +69,12 @@ impl Analytics {
         });
 
         let observer = Arc::downgrade(&recorder);
-        let privacy = recorder.core.privacy.observe(move |enabled| {
+        let privacy = recorder.core.privacy.observe(move |chosen| {
             if let Some(recorder) = observer.upgrade() {
-                recorder.apply_privacy(enabled);
+                recorder.apply_privacy(chosen);
             }
         });
-        recorder.apply_privacy(&recorder.core.privacy.enabled());
+        recorder.apply_privacy(&recorder.core.privacy.chosen());
 
         Self {
             recorder,
@@ -89,7 +89,8 @@ impl Analytics {
         self.recorder.core.privacy.is_enabled(Feature::Analytics)
     }
 
-    /// Turning analytics off discards every report that has not been sent.
+    /// Turning analytics off discards every report that has not been sent, and the associated
+    /// identifiers.
     pub fn set_enabled(&self, enabled: bool) -> Result<()> {
         let privacy = &self.recorder.core.privacy;
         if enabled {
@@ -268,17 +269,16 @@ impl Recorder {
         }
     }
 
-    fn apply_privacy(&self, enabled: &FeatureSet) {
+    /// Discards what was collected under a choice that is no longer among `chosen`.
+    fn apply_privacy(&self, chosen: &FeatureSet) {
         let _recording = self.recording.lock();
-        self.delivery.apply_privacy(enabled);
-        if enabled.contains(&Feature::Analytics) {
+        self.delivery.apply_privacy(chosen);
+        if chosen.contains(&Feature::Analytics) {
             return;
         }
         self.sessions.clear();
         self.presence.lock().screen = Screen::None;
-        if enabled.is_empty()
-            && let Err(error) = self.core.storage.remove(identifiers::KEY)
-        {
+        if let Err(error) = self.core.storage.remove(identifiers::KEY) {
             tracing::warn!(%error, "could not remove associated identifiers");
         }
     }

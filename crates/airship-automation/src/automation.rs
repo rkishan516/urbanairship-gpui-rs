@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use airship_core::{
-    CoreContext, Result,
+    CoreContext, PrivacyObservation, Result,
     runtime::TaskGuard,
     seams::{EventSink, Identity, RemoteDataFeed},
 };
@@ -29,6 +29,7 @@ struct Inner {
     commands: mpsc::UnboundedSender<Command>,
     outbox: Outbox,
     engine: Mutex<EngineTask>,
+    _privacy: PrivacyObservation,
 }
 
 enum EngineTask {
@@ -61,7 +62,6 @@ impl InAppAutomation {
         let engine = if core.config.in_app_automation_enabled {
             EngineTask::Waiting(Box::new(Parts {
                 app_events: core.app_events.subscribe(),
-                privacy_changes: core.privacy.changes(),
                 core: core.clone(),
                 identity,
                 feed: remote_feed,
@@ -75,6 +75,10 @@ impl InAppAutomation {
         } else {
             EngineTask::Off
         };
+        let privacy_changes = command_sender.clone();
+        let privacy = core.privacy.observe(move |chosen| {
+            let _ = privacy_changes.send(Command::Privacy(chosen.clone()));
+        });
         // It ends by itself. A guard would cut the last reports off.
         drop(core.runtime.run(async move {
             delivery.await;
@@ -87,6 +91,7 @@ impl InAppAutomation {
             commands: command_sender,
             outbox,
             engine: Mutex::new(engine),
+            _privacy: privacy,
         }))
     }
 

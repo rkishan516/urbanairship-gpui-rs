@@ -137,8 +137,8 @@ impl Outbox {
         }
     }
 
-    /// The oldest sendable records that share a device.
-    pub fn next_batch(&self) -> Option<Batch> {
+    /// The oldest sendable records that share a device, at most `limit` of them.
+    pub fn next_batch(&self, limit: usize) -> Option<Batch> {
         let entries = self.entries.lock();
         let mut batch: Option<Batch> = None;
         let mut bytes = 0;
@@ -151,7 +151,8 @@ impl Outbox {
                 records: Vec::new(),
             });
             bytes += entry.bytes;
-            let full = batch.records.len() == MAX_BATCH_RECORDS || bytes > MAX_BATCH_BYTES;
+            let full =
+                batch.records.len() >= limit.min(MAX_BATCH_RECORDS) || bytes > MAX_BATCH_BYTES;
             if !batch.records.is_empty() && (full || batch.device != *device) {
                 break;
             }
@@ -232,16 +233,16 @@ mod tests {
         outbox.push(record("b", Some("one")));
         outbox.push(record("c", Some("two")));
         outbox.push(record("d", Some("one")));
-        let first = outbox.next_batch().unwrap();
+        let first = outbox.next_batch(usize::MAX).unwrap();
         outbox.remove(&first);
         assert_eq!(ids(Some(first)), ["a", "b"]);
-        assert_eq!(ids(outbox.next_batch()), ["c"]);
+        assert_eq!(ids(outbox.next_batch(usize::MAX)), ["c"]);
 
         outbox.clear();
         for n in 0..101 {
             outbox.push(record(n, Some("one")));
         }
-        assert_eq!(outbox.next_batch().unwrap().records.len(), 100);
+        assert_eq!(outbox.next_batch(usize::MAX).unwrap().records.len(), 100);
     }
 
     #[test]
@@ -258,11 +259,11 @@ mod tests {
             ..record("huge", Some("one"))
         });
         for expected in ["0", "1", "2", "huge"] {
-            let batch = outbox.next_batch().unwrap();
+            let batch = outbox.next_batch(usize::MAX).unwrap();
             outbox.remove(&batch);
             assert_eq!(ids(Some(batch)), [expected]);
         }
-        assert!(outbox.next_batch().is_none());
+        assert!(outbox.next_batch(usize::MAX).is_none());
     }
 
     #[test]
@@ -271,7 +272,7 @@ mod tests {
         for n in 0..MAX_RECORDS + 1 {
             outbox.push(record(n, Some("one")));
         }
-        assert_eq!(outbox.next_batch().unwrap().records[0].id, "1");
+        assert_eq!(outbox.next_batch(usize::MAX).unwrap().records[0].id, "1");
 
         outbox.clear();
         for n in 0..3 {
@@ -280,7 +281,7 @@ mod tests {
                 ..record(n, Some("one"))
             });
         }
-        assert_eq!(outbox.next_batch().unwrap().records[0].id, "2");
+        assert_eq!(outbox.next_batch(usize::MAX).unwrap().records[0].id, "2");
     }
 
     #[test]
@@ -293,6 +294,6 @@ mod tests {
         stored.as_array_mut().unwrap().insert(1, json!({"id": 7}));
         storage.set("outbox", stored).unwrap();
 
-        assert_eq!(ids(outbox(&storage).next_batch()), ["a", "b"]);
+        assert_eq!(ids(outbox(&storage).next_batch(usize::MAX)), ["a", "b"]);
     }
 }

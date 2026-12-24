@@ -189,7 +189,7 @@ impl Engine {
         let outcome = self.ask_identity(&request).await;
 
         let mut state = self.state();
-        let contacts_enabled = self.core.privacy.is_enabled(Feature::Contacts);
+        let is_given_up = !(self.core.privacy.chosen()).contains(&Feature::Contacts);
         let (step, conflict) = match outcome {
             Ok(answer) => {
                 let contact = ServerContact {
@@ -201,7 +201,7 @@ impl Engine {
                         expires_at_ms: sent_ms.saturating_add(answer.token_expires_in),
                     },
                 };
-                let conflict = accept(&mut state, &request, contact, contacts_enabled, sent_ms);
+                let conflict = accept(&mut state, &request, contact, is_given_up, sent_ms);
                 if state.channel.id.as_ref() != Some(&request.channel) {
                     // The answer is about a channel that was replaced meanwhile.
                     state.renew_contact_token();
@@ -210,7 +210,7 @@ impl Engine {
             }
             Err(error) if is_refusal(&error) => {
                 tracing::warn!(%error, "the contact request was refused");
-                (refuse(&mut state, &request, contacts_enabled, error), None)
+                (refuse(&mut state, &request, is_given_up, error), None)
             }
             Err(error) => {
                 state.fail_contact(error.clone());
@@ -219,7 +219,9 @@ impl Engine {
         };
         drop(state);
         self.notify();
-        if let Some(conflict) = conflict.filter(|_| contacts_enabled) {
+        if let Some(conflict) = conflict
+            && self.core.privacy.is_enabled(Feature::Contacts)
+        {
             self.conflicts.emit(conflict);
         }
         step
@@ -288,7 +290,7 @@ fn accept(
     state: &mut State,
     request: &IdentityRequest,
     answer: ServerContact,
-    contacts_enabled: bool,
+    is_given_up: bool,
     now_ms: i64,
 ) -> Option<crate::ContactConflict> {
     let (seq, conflict) = match &request.action {
@@ -325,7 +327,7 @@ fn accept(
             let conflict = state.contact.settle(|contact| {
                 contact.remove_op(*seq);
                 let conflict = contact.was_reset(stand_in, answer);
-                if !contacts_enabled {
+                if is_given_up {
                     contact.become_provisional();
                 }
                 conflict
@@ -338,12 +340,7 @@ fn accept(
     conflict
 }
 
-fn refuse(
-    state: &mut State,
-    request: &IdentityRequest,
-    contacts_enabled: bool,
-    error: Error,
-) -> Step {
+fn refuse(state: &mut State, request: &IdentityRequest, is_given_up: bool, error: Error) -> Step {
     let (seq, stand_in) = match &request.action {
         Action::Resolve => {
             if !state.contact.confirmed {
@@ -361,7 +358,7 @@ fn refuse(
     };
     state.contact.settle(|contact| {
         contact.abandon(seq, stand_in);
-        if !contacts_enabled {
+        if is_given_up {
             contact.become_provisional();
         }
     });

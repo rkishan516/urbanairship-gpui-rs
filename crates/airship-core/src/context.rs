@@ -56,10 +56,11 @@ impl CoreContext {
         system_locale: Locale,
     ) -> Result<Self> {
         let config = Arc::new(config);
+        let privacy = PrivacyManager::new(storage.clone(), &config)?;
         Ok(Self {
             api: ApiClient::new(config.clone(), transport.clone()),
-            privacy: PrivacyManager::new(storage.clone(), &config)?,
-            locale: LocaleManager::new(storage.clone(), system_locale)?,
+            locale: LocaleManager::new(storage.clone(), system_locale, &privacy)?,
+            privacy,
             permissions: PermissionsManager::default(),
             app_events: Emitter::default(),
             config,

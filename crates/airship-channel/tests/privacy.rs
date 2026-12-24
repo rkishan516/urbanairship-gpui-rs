@@ -3,7 +3,10 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use airship_core::{
     CoreContext, Error, Feature, MemoryStorage, Result, Storage,
@@ -128,10 +131,111 @@ async fn clearing_device_tags_late_keeps_those_added_since() {
     assert_eq!(accepted["tags"], json!(["new"]));
 }
 
-/// Fails to write one document.
+#[tokio::test]
+async fn a_remote_switch_off_holds_the_user_and_the_edits_back_and_keeps_them() {
+    let session = Session::with_channel().await;
+    session.identity.contact.identify("ann").await.unwrap();
+    session.pass(600).await;
+    session.answer("/api/contacts", 503, json!({}));
+    session.answer(CHANNEL_EDITS, 503, json!({}));
+    tag(&session, "plan", "gold");
+    let contact_tags = session.identity.contact.edit_tags();
+    contact_tags.add("crm", ["vip"]).apply().unwrap();
+    settle().await;
+    session.recover();
+    session.harness.transport.clear();
+
+    let privacy = session.harness.context.privacy.clone();
+    let paused = [Feature::Contacts, Feature::TagsAndAttributes];
+    privacy.set_remotely_disabled(paused.into());
+    assert_eq!(session.identity.contact.named_user_id(), None);
+    assert!(session.identity.audience_overrides().tags.is_empty());
+    session.pass(3600).await;
+    assert_eq!(session.trace(), Vec::<String>::new());
+
+    let session = session.restart().await;
+    let privacy = session.harness.context.privacy.clone();
+    privacy.set_remotely_disabled(paused.into());
+    session.pass(3600).await;
+    privacy.set_remotely_disabled(Default::default());
+    assert_eq!(session.identity.contact.named_user_id(), Some("ann".into()));
+    session.pass(600).await;
+    let trace = session.trace();
+    assert!(!trace.iter().any(|request| request == "reset"), "{trace:?}");
+    let sent = |path: &str, group: &str| {
+        let bodies = session.bodies(path);
+        bodies.iter().any(|it| it["tags"]["add"][group].is_array())
+    };
+    assert!(sent(CHANNEL_EDITS, "plan"));
+    assert!(sent("/api/contacts/contact-ann", "crm"));
+}
+
+#[tokio::test]
+async fn an_opt_out_during_a_remote_switch_off_still_signs_the_user_out() {
+    let session = Session::with_channel().await;
+    session.identity.contact.identify("ann").await.unwrap();
+    session.pass(600).await;
+    let privacy = session.harness.context.privacy.clone();
+    privacy.set_remotely_disabled([Feature::Contacts].into());
+    privacy.disable([Feature::Contacts]).unwrap();
+    session.pass(600).await;
+    assert_eq!(session.trace().last().unwrap(), "reset");
+    assert_eq!(session.stored("channel.contact")["named_user"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_withdrawal_forgets_the_user_before_the_server_can_be_told() {
+    let session = Session::with_channel().await;
+    session.identity.contact.identify("ann").await.unwrap();
+    session.pass(600).await;
+    session.answer_with(IDENTIFY, |_| Err(Error::Network("offline".into())));
+    let names_ann = |session: &Session| {
+        let stored = session.stored("channel.contact").to_string();
+        ["\"ann\"", "contact-ann"]
+            .iter()
+            .any(|it| stored.contains(it))
+    };
+    assert!(names_ann(&session));
+    let privacy = session.harness.context.privacy.clone();
+    privacy.set_data_collection_enabled(false).unwrap();
+    assert!(!names_ann(&session));
+
+    let session = session.restart().await;
+    session.pass(3600).await;
+    assert_eq!(session.trace().last().unwrap(), "reset");
+    let asked = session.trace().len();
+    session.pass(3600).await;
+    assert_eq!(session.trace().len(), asked);
+    assert!(!names_ann(&session));
+}
+
+#[tokio::test]
+async fn device_tags_owed_to_a_new_channel_wait_for_a_remote_switch_off_to_end() {
+    let session = Session::with_channel().await;
+    tag(&session, "device", "vip");
+    settle().await;
+    let privacy = session.harness.context.privacy.clone();
+    privacy.set_remotely_disabled([Feature::TagsAndAttributes].into());
+    session.answer(UPDATE, 409, json!({}));
+    let _ = session.identity.channel.opt_in(subscription()).await;
+    session.recover();
+    session.pass(600).await;
+    let tagged = |session: &Session| {
+        let updates = session.bodies("/api/web-channels");
+        let tagged = updates.iter().filter(|it| !it["channel"]["tags"].is_null());
+        tagged.count()
+    };
+    assert_eq!(tagged(&session), 0);
+    privacy.set_remotely_disabled(Default::default());
+    session.pass(600).await;
+    assert_eq!(tagged(&session), 1);
+}
+
+/// Fails to write one document until it is mended.
 struct BrokenStorage {
     inner: MemoryStorage,
     broken_key: &'static str,
+    is_mended: Arc<AtomicBool>,
 }
 
 impl Storage for BrokenStorage {
@@ -140,7 +244,8 @@ impl Storage for BrokenStorage {
     }
 
     fn set(&self, key: &str, value: Value) -> Result<()> {
-        if key == self.broken_key && self.inner.get(key)?.is_some() {
+        let is_broken = key == self.broken_key && !self.is_mended.load(Ordering::Relaxed);
+        if is_broken && self.inner.get(key)?.is_some() {
             return Err(Error::Storage("disk full".into()));
         }
         self.inner.set(key, value)
@@ -155,8 +260,8 @@ impl Storage for BrokenStorage {
     }
 }
 
-#[tokio::test]
-async fn a_failed_write_does_not_keep_the_other_documents() {
+fn with_broken_storage(broken_key: &'static str) -> (Session, Arc<AtomicBool>) {
+    let is_mended = Arc::new(AtomicBool::new(false));
     let mut harness = harness_with(test_config(), MemoryStorage::default());
     harness.context = CoreContext::with_services(
         test_config().build().unwrap(),
@@ -164,13 +269,36 @@ async fn a_failed_write_does_not_keep_the_other_documents() {
         Arc::new(harness.clock.clone()),
         Arc::new(BrokenStorage {
             inner: harness.storage.clone(),
-            broken_key: "channel.registration",
+            broken_key,
+            is_mended: is_mended.clone(),
         }),
         harness.transport.clone(),
         "en-US".parse().unwrap(),
     )
     .unwrap();
-    let session = Session::from_harness(harness);
+    (Session::from_harness(harness), is_mended)
+}
+
+#[tokio::test]
+async fn a_failed_write_is_made_up_for_without_another_change() {
+    let (session, is_mended) = with_broken_storage("channel.contact");
+    is_mended.store(true, Ordering::Relaxed);
+    let editor = session.identity.contact.edit_tags();
+    editor.add("plan", ["gold"]).apply().unwrap();
+    is_mended.store(false, Ordering::Relaxed);
+    let privacy = session.harness.context.privacy.clone();
+    privacy.disable([Feature::Contacts]).unwrap();
+    let stored = || session.stored("channel.contact").to_string();
+    assert!(stored().contains("gold"));
+
+    is_mended.store(true, Ordering::Relaxed);
+    let _ = session.identity.flush().await;
+    assert!(!stored().contains("gold"));
+}
+
+#[tokio::test]
+async fn a_failed_write_does_not_keep_the_other_documents() {
+    let (session, _) = with_broken_storage("channel.registration");
     let editor = session.identity.contact.edit_tags();
     editor.add("plan", ["gold"]).apply().unwrap();
     assert_ne!(session.stored("channel.contact")["ops"], json!([]));

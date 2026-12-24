@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use airship_core::{
-    CoreContext, Result,
+    CoreContext, PrivacyObservation, Result,
     seams::{ContactInfo, Identity},
 };
 use serde::{Deserialize, Serialize};
@@ -83,11 +83,16 @@ impl AudienceMatch {
 pub struct AudienceEvaluator {
     core: CoreContext,
     identity: Arc<dyn Identity>,
+    _privacy: Arc<PrivacyObservation>,
 }
 
 impl AudienceEvaluator {
     pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Self {
-        Self { core, identity }
+        Self {
+            _privacy: Arc::new(sticky::observe_privacy(&core)),
+            core,
+            identity,
+        }
     }
 
     /// No audience matches everyone. One that this SDK cannot understand matches nobody.

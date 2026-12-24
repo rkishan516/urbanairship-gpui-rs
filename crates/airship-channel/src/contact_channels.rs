@@ -122,6 +122,8 @@ impl Engine {
         channel_id: &str,
     ) -> Result<()> {
         required(channel_id, "channel id")?;
+        // Consent may have gone since the contact was chosen or the channel was registered.
+        self.core.privacy.require(Feature::Contacts)?;
         let request = ApiRequest::post(format!("{CONTACTS_PATH}/{contact}")).json(&json!({
             "associate": [{ "channel_id": channel_id, "device_type": platform }],
         }))?;

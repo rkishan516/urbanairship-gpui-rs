@@ -167,6 +167,25 @@ async fn observers_run_before_the_change_returns() {
     assert_eq!(seen.lock().len(), 2);
 }
 
+#[tokio::test]
+async fn an_observer_tells_an_opt_out_from_a_remote_switch() {
+    let privacy = harness().context.privacy;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let _observation = privacy.observe({
+        let (seen, privacy) = (seen.clone(), privacy.clone());
+        move |chosen| {
+            let is_chosen = chosen.contains(&Feature::Push);
+            seen.lock()
+                .push((is_chosen, privacy.is_enabled(Feature::Push)));
+        }
+    });
+    privacy.set_remotely_disabled([Feature::Push].into());
+    privacy.disable([Feature::Push]).unwrap();
+    privacy.set_remotely_disabled(Default::default());
+    privacy.enable([Feature::Push]).unwrap();
+    assert_eq!(*seen.lock(), [(true, false), (false, false), (true, true)]);
+}
+
 #[test]
 fn a_damaged_privacy_choice_counts_as_an_opt_out() {
     for (document, expected) in [
@@ -318,6 +337,31 @@ async fn each_part_of_the_locale_has_its_own_override() {
         assert!(locale.set_language(Some(invalid)).is_err(), "{invalid:?}");
         assert!(locale.set_country(Some(invalid)).is_err(), "{invalid:?}");
     }
+}
+
+#[tokio::test]
+async fn a_locale_from_before_the_consent_is_stored_with_it() {
+    let h = harness_with(
+        test_config().data_collection_opt_in(true),
+        Default::default(),
+    );
+    let locale = &h.context.locale;
+    locale.set("fr-CA".parse().unwrap()).unwrap();
+    assert_eq!(locale.get().to_string(), "fr-CA");
+    assert_eq!(h.storage.get("locale").unwrap(), None);
+    h.context.privacy.set_data_collection_enabled(true).unwrap();
+    assert!(h.storage.get("locale").unwrap().is_some());
+
+    h.context
+        .privacy
+        .set_data_collection_enabled(false)
+        .unwrap();
+    locale.set_language(Some("de")).unwrap();
+    let restarted = harness_with(
+        test_config().data_collection_opt_in(true),
+        h.storage.clone(),
+    );
+    assert_eq!(restarted.context.locale.get().to_string(), "de-CA");
 }
 
 #[tokio::test]

@@ -404,6 +404,48 @@ async fn the_event_behind_a_message_is_forgotten_when_the_feature_is_switched_of
 }
 
 #[tokio::test]
+async fn a_remote_switch_off_holds_messages_back_and_keeps_what_fired() {
+    let device = Device::with(json!([
+        modal("m", json!({"delay": {"seconds": 60}})),
+        embedded("e", json!({})),
+    ]))
+    .await;
+    device.emit(purchase()).await;
+    let messages = device.automation.embedded_messages("home");
+    assert_eq!(messages.borrow().len(), 1);
+
+    let privacy = &device.harness.context.privacy;
+    privacy.set_remotely_disabled([Feature::InAppAutomation].into());
+    device.pass(90).await;
+    device.custom_event("other").await;
+    assert_eq!(messages.borrow().len(), 0);
+    assert!(device.screen.shown().is_empty());
+    assert!(remembers_the_purchase(&device));
+
+    privacy.set_remotely_disabled([].into());
+    settle().await;
+    assert_eq!(messages.borrow().len(), 1);
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn an_opt_out_during_a_remote_switch_off_forgets_what_fired() {
+    let device = Device::with(json!([modal("m", json!({"delay": {"seconds": 60}}))])).await;
+    device.emit(purchase()).await;
+    let privacy = &device.harness.context.privacy;
+    privacy.set_remotely_disabled([Feature::InAppAutomation].into());
+    settle().await;
+    privacy.disable([Feature::InAppAutomation]).unwrap();
+    privacy.enable([Feature::InAppAutomation]).unwrap();
+    settle().await;
+    assert!(!remembers_the_purchase(&device));
+
+    privacy.set_remotely_disabled([].into());
+    device.pass(90).await;
+    assert!(device.screen.shown().is_empty());
+}
+
+#[tokio::test]
 async fn an_event_is_forgotten_when_the_app_starts_with_the_feature_off() {
     let device = Device::with(json!([modal("m", json!({"delay": {"seconds": 60}}))])).await;
     device.emit(purchase()).await;

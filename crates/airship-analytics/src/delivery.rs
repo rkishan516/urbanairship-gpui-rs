@@ -19,6 +19,8 @@ use crate::{
 /// Lets reports that happen together leave together.
 const GATHER: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(61);
+/// The longest pause between attempts that the server refuses for a reason outside the reports.
+const LONGEST_REFUSAL_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// The longest pause a server can ask for.
 const LONGEST_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -139,18 +141,18 @@ impl Delivery {
         self.usage_reporting.load(Ordering::Relaxed) != UsageReporting::Off as u8
     }
 
-    /// Discards what may not be sent when only `enabled` features are on.
-    pub fn apply_privacy(&self, enabled: &FeatureSet) {
-        if enabled.contains(&Feature::Analytics) {
-            return;
+    /// Discards what was collected under a choice that is no longer among `chosen`. The rest waits
+    /// for [`is_allowed`](Self::is_allowed).
+    pub fn apply_privacy(&self, chosen: &FeatureSet) {
+        if !chosen.contains(&Feature::Analytics) {
+            self.events.outbox.clear();
+            self.web_events.outbox.clear();
         }
-        self.events.outbox.clear();
-        self.web_events.outbox.clear();
-        if enabled.is_empty() {
+        if chosen.is_empty() {
             self.usage.outbox.clear();
-            return;
+        } else if !self.core.privacy.is_enabled(Feature::Analytics) {
+            self.usage.outbox.edit(anonymize_usage);
         }
-        self.usage.outbox.edit(anonymize_usage);
         self.changed.notify_waiters();
     }
 
@@ -176,10 +178,19 @@ impl Delivery {
         }
     }
 
+    fn is_allowed(&self, lane: Lane) -> bool {
+        let enabled = self.core.privacy.enabled();
+        match lane {
+            Lane::Events | Lane::WebEvents => enabled.contains(&Feature::Analytics),
+            Lane::Usage => {
+                let reporting = self.usage_reporting.load(Ordering::Relaxed);
+                !enabled.is_empty() && reporting == UsageReporting::On as u8
+            }
+        }
+    }
+
     fn is_sendable(&self, lane: Lane) -> bool {
-        let allowed = lane != Lane::Usage
-            || self.usage_reporting.load(Ordering::Relaxed) == UsageReporting::On as u8;
-        allowed && self.route(lane).outbox.has_sendable()
+        self.is_allowed(lane) && self.route(lane).outbox.has_sendable()
     }
 
     fn needs_attribution(&self) -> bool {
@@ -291,13 +302,22 @@ impl Delivery {
     }
 
     async fn send_loop(self: Arc<Self>, lane: Lane) {
+        let mut refusal_pause = RETRY;
         loop {
             self.wait_until(|| self.is_sendable(lane)).await;
             self.core.clock.sleep(GATHER).await;
-            if let Err(Failure { error, pause }) = self.send(lane).await {
+            let Err(Failure { error, mut pause }) = self.send(lane).await else {
+                refusal_pause = RETRY;
+                continue;
+            };
+            if is_rejection(&error) {
+                pause = pause.max(refusal_pause);
+                refusal_pause = (refusal_pause * 2).min(LONGEST_REFUSAL_PAUSE);
+                tracing::warn!(?lane, %error, ?pause, "reports refused, will retry");
+            } else {
                 tracing::debug!(?lane, %error, ?pause, "will retry reports");
-                self.core.clock.sleep(pause).await;
             }
+            self.core.clock.sleep(pause).await;
         }
     }
 
@@ -305,11 +325,12 @@ impl Delivery {
     async fn send(&self, lane: Lane) -> Result<(), Failure> {
         let route = self.route(lane);
         let _sending = route.sending.lock().await;
+        let mut limit = usize::MAX;
         loop {
             if !self.is_sendable(lane) {
                 return Ok(());
             }
-            let Some(batch) = route.outbox.next_batch() else {
+            let Some(batch) = route.outbox.next_batch(limit) else {
                 return Ok(());
             };
             let request = lane.request(&batch, self.core.clock.now_ms())?;
@@ -317,10 +338,15 @@ impl Delivery {
             let asked = response
                 .retry_after(self.core.clock.now_ms())
                 .unwrap_or_default();
+            let count = batch.records.len();
             match response.into_success() {
                 Ok(_) => route.outbox.remove(&batch),
-                Err(error) if is_rejection(&error) => {
-                    tracing::warn!(?lane, %error, count = batch.records.len(), "reports rejected");
+                Err(error) if error.status() == Some(413) && count > 1 => {
+                    tracing::debug!(?lane, count, "too many reports for one request");
+                    limit = count / 2;
+                }
+                Err(error) if is_about_the_reports(&error) => {
+                    tracing::warn!(?lane, %error, count, "reports rejected");
                     route.outbox.remove(&batch);
                 }
                 Err(error) => {
@@ -349,7 +375,13 @@ impl From<Error> for Failure {
     }
 }
 
-/// The server will never accept these reports.
+/// The server will never accept these reports. Any other refusal is about the credentials, the
+/// address or a proxy, and says nothing about them.
+fn is_about_the_reports(error: &Error) -> bool {
+    matches!(error.status(), Some(400 | 413 | 422))
+}
+
+/// Trying again unchanged is not expected to help.
 fn is_rejection(error: &Error) -> bool {
     error.is_client_error() && !error.is_retryable()
 }

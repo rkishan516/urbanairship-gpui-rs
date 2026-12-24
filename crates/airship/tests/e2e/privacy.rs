@@ -79,34 +79,12 @@ async fn airship_can_turn_features_off_from_afar() {
     let app = App::registered().await;
     let flags = app.airship.feature_flags();
     app.wait_for(flags.get("quick_rebook")).await.unwrap();
-    let mut changes = app.airship.privacy().changes();
-    let config = |disabled: &[&str]| {
-        json!({
-            "airship_config": {
-                "device_api_url": app.server.url(),
-                "analytics_url": app.server.url(),
-                "metered_usage_url": app.server.url(),
-            },
-            "disabled_features": disabled,
-        })
-    };
-    let refresh = async || {
-        app.airship.background();
-        app.clock.advance(Duration::from_secs(6 * 60));
-        app.airship.foreground();
-    };
-
-    let server = &app.server;
-    server.set_remote_data_payload("app_config", config(&["analytics"]));
-    refresh().await;
-    app.wait_for(changes.recv()).await.unwrap();
+    app.switch_off_remotely(&[Feature::Analytics]).await;
     let error = app.airship.analytics().track(CustomEvent::new("no")).await;
     assert!(error.is_err());
     assert!(!app.airship.privacy().is_enabled(Feature::Analytics));
 
-    server.set_remote_data_payload("app_config", config(&[]));
-    refresh().await;
-    app.wait_for(changes.recv()).await.unwrap();
+    app.switch_off_remotely(&[]).await;
     let track = app.airship.analytics().track(CustomEvent::new("yes"));
     app.wait_for(track).await.unwrap();
     app.until_events("enhanced_custom_event", 1).await;
@@ -137,7 +115,9 @@ async fn without_data_collection_there_is_no_channel() {
 #[tokio::test]
 async fn nothing_is_stored_before_the_user_consents() {
     let world = World::new().await;
-    let app = world.launch_with(|config| config.data_collection_opt_in(true));
+    let app = world.launch_with(|config| config.data_collection_opt_in(true).app_version("1.2.3"));
+    app.airship.locale().set("fr-FR".parse().unwrap()).unwrap();
+    app.airship.in_app().pause();
     app.settle().await;
     assert_eq!(world.server.requests(), []);
     let documents = world.storage.documents();
@@ -167,6 +147,101 @@ impl App {
         self.wait_for(self.airship.actions().run(actions, context))
             .await;
     }
+
+    /// Has Airship switch exactly these features off, and waits until the app knows.
+    async fn switch_off_remotely(&self, disabled: &[Feature]) {
+        let url = self.server.url();
+        let names: Vec<_> = disabled.iter().map(|feature| feature.as_str()).collect();
+        self.server.set_remote_data_payload(
+            "app_config",
+            json!({
+                "airship_config": {
+                    "device_api_url": url, "analytics_url": url, "metered_usage_url": url,
+                },
+                "disabled_features": names,
+            }),
+        );
+        let privacy = self.airship.privacy();
+        let is_done = || {
+            let mut features = Feature::ALL.into_iter();
+            features.all(|it| privacy.is_enabled(it) != disabled.contains(&it))
+        };
+        for _ in 0..20 {
+            // A refresh under way when the server changed its mind counts as the latest one.
+            self.airship.background();
+            self.clock.advance(Duration::from_secs(6 * 60));
+            self.airship.foreground();
+            self.settle().await;
+            if is_done() {
+                return;
+            }
+        }
+        panic!("the app never heard of {names:?}");
+    }
+}
+
+#[tokio::test]
+async fn schedules_of_the_device_outlast_a_remote_switch_off() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    app.click_for(on_screen("menu")).await;
+    app.switch_off_remotely(&[Feature::InAppAutomation]).await;
+    app.finish().await;
+
+    let app = world.launch();
+    app.switch_off_remotely(&[]).await;
+    app.wait_for(app.airship.track_screen("menu"))
+        .await
+        .unwrap();
+    app.until_true("the tag", || app.channel().tags.contains_key("seen"))
+        .await;
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_outlasts_a_remote_switch_off() {
+    let app = App::registered().await;
+    let contact = app.airship.contact();
+    app.wait_for(contact.identify("ada")).await.unwrap();
+    app.settle().await;
+    app.switch_off_remotely(&[Feature::Contacts]).await;
+    app.switch_off_remotely(&[]).await;
+    assert_eq!(contact.named_user_id().unwrap().as_str(), "ada");
+    let edit = contact.edit_tags().add("trips", ["island"]);
+    edit.apply().unwrap();
+    app.until_true("the tag", || {
+        app.contact().unwrap().tags.contains_key("trips")
+    })
+    .await;
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn nothing_names_the_user_after_a_withdrawal() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    app.wait_for(app.airship.contact().identify("ada-lovelace"))
+        .await
+        .unwrap();
+    app.settle().await;
+    let flags = app.airship.feature_flags();
+    app.wait_for(flags.get("loyalty_offer")).await.unwrap();
+    let id = app.airship.contact().id().unwrap().to_string();
+    let naming_the_user = || {
+        let documents = world.storage.documents().into_iter();
+        let naming = documents.filter(|(_, document)| {
+            let document = document.to_string();
+            document.contains(&id) || document.contains("ada-lovelace")
+        });
+        naming.map(|(key, _)| key).collect::<Vec<_>>()
+    };
+    assert!(naming_the_user().contains(&"feature_flags.deferred".to_owned()));
+    app.airship.set_data_collection_enabled(false).unwrap();
+    app.settle().await;
+    let naming = naming_the_user();
+    assert!(naming.is_empty(), "{naming:?}");
 }
 
 #[tokio::test]

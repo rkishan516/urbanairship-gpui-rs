@@ -7,7 +7,10 @@ mod support;
 use airship_channel::{
     ChannelPlatform, CommercialConsent, EmailOptions, SmsSender, SmsValidation, TrackingConsent,
 };
-use airship_core::{Error, Feature, testing::TEST_EPOCH_MS};
+use airship_core::{
+    Error, Feature,
+    testing::{TEST_EPOCH_MS, json_response},
+};
 use serde_json::{Value, json};
 use support::{Session, settle};
 
@@ -189,6 +192,20 @@ async fn contact_channels_need_the_contacts_feature() {
     assert_eq!(contact.register_sms("1", "2").await, Err(off.clone()));
     assert_eq!(contact.validate_sms("1", sender).await, Err(off));
     assert_eq!(session.trace(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_channel_registered_while_contacts_go_off_is_not_tied_to_the_user() {
+    let session = session().await;
+    let privacy = session.harness.context.privacy.clone();
+    session.answer_with(REGISTER, move |_| {
+        privacy.disable([Feature::Contacts]).unwrap();
+        json_response(200, json!({ "ok": true, "channel_id": "sms-1" }))
+    });
+    let outcome = session.identity.contact.register_sms("1503", "1").await;
+    assert_eq!(outcome, Err(Error::FeatureDisabled(Feature::Contacts)));
+    assert_eq!(session.sent(REGISTER).len(), 1);
+    assert_eq!(session.sent("/api/contacts/contact").len(), 0);
 }
 
 #[tokio::test]

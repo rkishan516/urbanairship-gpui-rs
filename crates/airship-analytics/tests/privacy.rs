@@ -141,6 +141,50 @@ async fn reports_left_from_an_earlier_run_are_discarded_when_analytics_are_off()
 }
 
 #[tokio::test]
+async fn turning_analytics_off_removes_the_associated_identifiers() {
+    let f = Fixture::new();
+    let identifiers = f.analytics.associated_identifiers();
+    identifiers.edit().add("a", "1").apply().await.unwrap();
+    f.analytics.set_enabled(false).unwrap();
+    assert!(identifiers.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_remote_switch_off_holds_reports_back_and_keeps_them() {
+    let f = Fixture::new();
+    f.analytics.set_metered_usage_enabled(true);
+    let identifiers = f.analytics.associated_identifiers();
+    identifiers.edit().add("a", "1").apply().await.unwrap();
+    f.analytics.track(CustomEvent::new("one")).await.unwrap();
+    let session = f.analytics.session_id();
+    let privacy = f.harness.context.privacy.clone();
+    privacy.set_remotely_disabled(Feature::ALL.into());
+    assert!(f.analytics.track(CustomEvent::new("two")).await.is_err());
+    f.advance(Duration::from_secs(3600)).await;
+    f.analytics.flush(Duration::from_secs(5)).await.unwrap();
+    assert!(f.requests("").is_empty());
+    assert_eq!(f.analytics.session_id(), session);
+    assert_eq!(identifiers.list().unwrap().len(), 1);
+
+    privacy.set_remotely_disabled(Default::default());
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one"]);
+}
+
+#[tokio::test]
+async fn an_opt_out_during_a_remote_switch_off_discards_reports() {
+    let f = Fixture::new();
+    f.analytics.track(CustomEvent::new("one")).await.unwrap();
+    let privacy = f.harness.context.privacy.clone();
+    privacy.set_remotely_disabled([Feature::Analytics].into());
+    f.analytics.set_enabled(false).unwrap();
+    f.analytics.set_enabled(true).unwrap();
+    privacy.set_remotely_disabled(Default::default());
+    f.advance(Duration::from_secs(3600)).await;
+    assert!(f.requests("").is_empty());
+}
+
+#[tokio::test]
 async fn disabling_data_collection_discards_everything() {
     let f = Fixture::new();
     f.analytics.set_metered_usage_enabled(true);

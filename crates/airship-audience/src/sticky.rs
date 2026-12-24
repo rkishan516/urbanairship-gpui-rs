@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use airship_core::{CoreContext, Result, storage::StorageExt};
+use airship_core::{
+    CoreContext, Feature, FeatureSet, PrivacyObservation, Result, Storage, storage::StorageExt,
+};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,6 +47,32 @@ pub(crate) fn evaluate(
     });
     verdict.expires_at_ms = sticky.last_access_ttl_ms.map(|ttl| now.saturating_add(ttl));
     let result = (verdict.is_match, verdict.reporting_metadata.clone());
-    core.storage.write(KEY, &verdicts)?;
+    if is_used(&core.privacy.chosen()) {
+        core.storage.write(KEY, &verdicts)?;
+    }
     Ok(result)
+}
+
+/// Removes the verdicts once nothing that evaluates audiences is left on.
+pub(crate) fn observe_privacy(core: &CoreContext) -> PrivacyObservation {
+    if !is_used(&core.privacy.chosen()) {
+        forget(&*core.storage);
+    }
+    let observed = core.storage.clone();
+    core.privacy.observe(move |chosen| {
+        if !is_used(chosen) {
+            forget(&*observed);
+        }
+    })
+}
+
+fn is_used(chosen: &FeatureSet) -> bool {
+    chosen.contains(&Feature::InAppAutomation) || chosen.contains(&Feature::FeatureFlags)
+}
+
+fn forget(storage: &dyn Storage) {
+    let _guard = DOCUMENT.lock();
+    if let Err(error) = storage.remove(KEY) {
+        tracing::warn!(%error, "could not forget the sticky audiences");
+    }
 }

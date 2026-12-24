@@ -4,7 +4,7 @@ use std::{
 };
 
 use airship_core::{
-    ApiRequest, CoreContext, Result, StorageExt,
+    ApiRequest, CoreContext, Feature, FeatureSet, PrivacyObservation, Result, Storage, StorageExt,
     seams::{ContactInfo, Identity},
 };
 use parking_lot::Mutex;
@@ -44,6 +44,7 @@ pub struct AdditionalAudienceChecker {
     questions: Arc<Mutex<HashMap<String, Question>>>,
     /// Held while the stored answers are changed.
     storing: Arc<Mutex<()>>,
+    _privacy: Arc<PrivacyObservation>,
 }
 
 type Question = Arc<tokio::sync::Mutex<()>>;
@@ -64,11 +65,23 @@ struct CheckResponse {
 
 impl AdditionalAudienceChecker {
     pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Self {
+        let storing = Arc::<Mutex<()>>::default();
+        if !is_automation_chosen(&core.privacy.chosen()) {
+            forget(&*core.storage, &storing);
+        }
+        let (storage, observed) = (core.storage.clone(), storing.clone());
+        let privacy = core.privacy.observe(move |chosen| {
+            // The answers name the contact.
+            if !is_automation_chosen(chosen) || !chosen.contains(&Feature::Contacts) {
+                forget(&*storage, &observed);
+            }
+        });
         Self {
             core,
             identity,
             questions: Arc::default(),
-            storing: Arc::default(),
+            storing,
+            _privacy: Arc::new(privacy),
         }
     }
 
@@ -149,9 +162,11 @@ impl AdditionalAudienceChecker {
             expires_at_ms: self.core.clock.now_ms().saturating_add(ttl_ms),
         };
         let _storing = self.storing.lock();
-        let mut answers = self.answers()?;
-        answers.insert(url, answer);
-        self.core.storage.write(KEY, &answers)?;
+        if is_automation_chosen(&self.core.privacy.chosen()) {
+            let mut answers = self.answers()?;
+            answers.insert(url, answer);
+            self.core.storage.write(KEY, &answers)?;
+        }
         Ok(response.allowed)
     }
 
@@ -169,5 +184,16 @@ impl AdditionalAudienceChecker {
             self.core.storage.read(KEY)?.unwrap_or_default();
         answers.retain(|_, answer| now < answer.expires_at_ms);
         Ok(answers)
+    }
+}
+
+fn is_automation_chosen(chosen: &FeatureSet) -> bool {
+    chosen.contains(&Feature::InAppAutomation)
+}
+
+fn forget(storage: &dyn Storage, storing: &Mutex<()>) {
+    let _storing = storing.lock();
+    if let Err(error) = storage.remove(KEY) {
+        tracing::warn!(%error, "could not forget the audience checks");
     }
 }
