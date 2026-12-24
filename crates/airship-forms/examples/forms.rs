@@ -131,7 +131,7 @@ impl Page {
         let email = || FormChannels::Email(EmailChannel::default());
         let double = FormChannels::Email(EmailChannel {
             commercial: CommercialOptIn::Double { properties: None },
-            transactional: true,
+            ..EmailChannel::default()
         });
         let banner = form_text()
             .set(FormString::Heading, "Ten percent off")

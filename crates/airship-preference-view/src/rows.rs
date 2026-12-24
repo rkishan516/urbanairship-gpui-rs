@@ -1,12 +1,14 @@
 //! The preference center as the flat list of rows that is on screen.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use airship_remote::preference_center::{
-    AlertButton, ContactSubscriptionGroup, Display, GroupComponent, Item, PreferenceCenterState,
-    Scope, Section, Toggle,
+    AlertButton, ContactManagement, ContactSubscriptionGroup, Display, GroupComponent, Item,
+    ManagementAction, PreferenceCenterState, Registration, Resend, Scope, Section, Toggle,
 };
 use gpui::SharedString;
+
+use crate::services::{ContactChannel, ContactChannelKind};
 
 pub(crate) enum Row {
     Title(Heading),
@@ -43,6 +45,40 @@ pub(crate) enum Content {
         icon: Option<SharedString>,
         button: Option<AlertControl>,
     },
+    Addresses(Addresses),
+}
+
+/// The contact's email addresses or phone numbers.
+pub(crate) struct Addresses {
+    pub(crate) channels: Vec<Address>,
+    /// Shown if there are none.
+    pub(crate) empty: Option<SharedString>,
+    pub(crate) add: Option<Box<AddControl>>,
+}
+
+pub(crate) struct Address {
+    pub(crate) channel: ContactChannel,
+    /// Says that the address is not confirmed yet.
+    pub(crate) pending: Option<SharedString>,
+    pub(crate) resend: Option<ResendControl>,
+    pub(crate) remove: Option<RemoveControl>,
+}
+
+#[derive(Clone)]
+pub(crate) struct AddControl {
+    pub(crate) key: SharedString,
+    pub(crate) action: ManagementAction,
+    pub(crate) registration: Registration,
+}
+
+pub(crate) struct ResendControl {
+    pub(crate) key: SharedString,
+    pub(crate) resend: Resend,
+}
+
+pub(crate) struct RemoveControl {
+    pub(crate) key: SharedString,
+    pub(crate) action: ManagementAction,
 }
 
 pub(crate) struct Control {
@@ -67,7 +103,17 @@ impl Row {
             Row::Item(item, _) => match &item.content {
                 Content::Switch(control) => std::slice::from_ref(control),
                 Content::Chips(chips) => chips,
-                Content::Alert { .. } => &[],
+                Content::Alert { .. } | Content::Addresses(_) => &[],
+            },
+            Row::Title(_) | Row::Break(_) | Row::SectionTitle(..) | Row::Empty => &[],
+        }
+    }
+
+    pub(crate) fn addresses(&self) -> &[Address] {
+        match self {
+            Row::Item(item, _) => match &item.content {
+                Content::Addresses(addresses) => &addresses.channels,
+                Content::Switch(_) | Content::Chips(_) | Content::Alert { .. } => &[],
             },
             Row::Title(_) | Row::Break(_) | Row::SectionTitle(..) | Row::Empty => &[],
         }
@@ -77,13 +123,20 @@ impl Row {
     pub(crate) fn control_keys(&self) -> impl Iterator<Item = &SharedString> {
         let button = match self {
             Row::Item(item, _) => match &item.content {
-                Content::Alert { button, .. } => button.as_ref(),
+                Content::Alert { button, .. } => button.as_ref().map(|button| &button.key),
+                Content::Addresses(addresses) => addresses.add.as_ref().map(|add| &add.key),
                 Content::Switch(_) | Content::Chips(_) => None,
             },
             _ => None,
         };
+        let addresses = self.addresses().iter().flat_map(|address| {
+            let resend = address.resend.as_ref().map(|resend| &resend.key);
+            resend
+                .into_iter()
+                .chain(address.remove.as_ref().map(|it| &it.key))
+        });
         let toggles = self.toggles().iter().map(|control| &control.key);
-        toggles.chain(button.map(|button| &button.key))
+        toggles.chain(addresses).chain(button)
     }
 }
 
@@ -110,7 +163,8 @@ impl Heading {
     }
 }
 
-pub(crate) fn rows(state: &PreferenceCenterState) -> Vec<Row> {
+/// `channels` are the contact's addresses, or `None` if the host does not manage them.
+pub(crate) fn rows(state: &PreferenceCenterState, channels: Option<&[ContactChannel]>) -> Vec<Row> {
     let mut keys = Keys::default();
     let mut rows = Vec::new();
     let title = Heading::new(&state.center().display);
@@ -128,13 +182,16 @@ pub(crate) fn rows(state: &PreferenceCenterState) -> Vec<Row> {
                 let items: Vec<ItemRow> = section
                     .items
                     .iter()
-                    .filter_map(|item| item_row(&section.id, item, state, &mut keys))
+                    .filter_map(|item| item_row(&section.id, item, state, channels, &mut keys))
                     .collect();
                 let count = items.len();
+                if count == 0 {
+                    continue;
+                }
                 if has_title {
                     let edges = Edges {
                         first: true,
-                        last: count == 0,
+                        last: false,
                     };
                     rows.push(Row::SectionTitle(title, edges));
                 }
@@ -158,6 +215,7 @@ fn item_row(
     section_id: &str,
     item: &Item,
     state: &PreferenceCenterState,
+    channels: Option<&[ContactChannel]>,
     keys: &mut Keys,
 ) -> Option<ItemRow> {
     let mut key = |suffix: &str| keys.unique(format!("{section_id}/{}{suffix}", item.id()));
@@ -191,13 +249,60 @@ fn item_row(
             };
             return Some(ItemRow { heading, content });
         }
-        // Not part of a preference center on the web.
-        Item::ContactManagement(_) => return None,
+        Item::ContactManagement(item) => (
+            &item.display,
+            Content::Addresses(addresses(item, channels?, key)),
+        ),
     };
     Some(ItemRow {
         heading: Heading::new(display),
         content,
     })
+}
+
+fn addresses(
+    item: &ContactManagement,
+    channels: &[ContactChannel],
+    mut key: impl FnMut(&str) -> SharedString,
+) -> Addresses {
+    let (kind, resend, can_add) = match &item.registration {
+        Registration::Email(options) => (ContactChannelKind::Email, &options.resend, true),
+        Registration::Sms(options) => {
+            let can_add = !options.senders.is_empty();
+            (ContactChannelKind::Sms, &options.resend, can_add)
+        }
+    };
+    let address = |channel: &ContactChannel| {
+        let id = &channel.channel_id;
+        let resend = resend.as_ref().filter(|_| !channel.is_opted_in);
+        Address {
+            pending: resend.map(|resend| resend.message.clone().into()),
+            resend: resend.map(|resend| ResendControl {
+                key: key(&format!("/{id}/resend")),
+                resend: resend.clone(),
+            }),
+            remove: item.remove.as_ref().map(|action| RemoveControl {
+                key: key(&format!("/{id}/remove")),
+                action: action.clone(),
+            }),
+            channel: channel.clone(),
+        }
+    };
+    Addresses {
+        channels: channels
+            .iter()
+            .filter(|channel| channel.kind == kind)
+            .map(address)
+            .collect(),
+        empty: item.empty_message.clone().map(SharedString::from),
+        add: item.add.as_ref().filter(|_| can_add).map(|action| {
+            Box::new(AddControl {
+                key: key("/add"),
+                action: action.clone(),
+                registration: item.registration.clone(),
+            })
+        }),
+    }
 }
 
 fn switch(
@@ -250,16 +355,34 @@ fn chip(
 
 /// Keeps keys apart even if the definition repeats an id, because GPUI needs unique ones.
 #[derive(Default)]
-struct Keys(HashSet<SharedString>);
+struct Keys {
+    taken: HashSet<SharedString>,
+    /// How often each key was asked for. Starting to count again for every item would take
+    /// quadratic time in a center that repeats one id.
+    copies: HashMap<String, usize>,
+}
 
 impl Keys {
     fn unique(&mut self, wanted: String) -> SharedString {
         let mut key = SharedString::from(wanted.clone());
-        let mut copy = 1;
-        while !self.0.insert(key.clone()) {
-            copy += 1;
+        let copy = self.copies.entry(wanted.clone()).or_insert(1);
+        while !self.taken.insert(key.clone()) {
+            *copy += 1;
             key = format!("{wanted}#{copy}").into();
         }
         key
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Keys;
+
+    #[test]
+    fn repeated_ids_get_keys_of_their_own() {
+        let mut keys = Keys::default();
+        let wanted = ["a", "a", "a#3", "a", "b", "a#2"];
+        let keys = wanted.map(|key| keys.unique(key.into()));
+        assert_eq!(keys, ["a", "a#2", "a#3", "a#4", "b", "a#2#2"]);
     }
 }

@@ -205,3 +205,80 @@ fn a_merged_channel_subscription_is_switched_off_with_the_contact(cx: &mut TestA
     assert!(!screen.is_on("Offers"));
     assert!(fake.server().channel_lists.is_empty());
 }
+
+fn device_and_person() -> Fake {
+    Fake::new(center(json!([
+        channel("sport", "Sport"),
+        contact("offers", "Offers", &["email"]),
+        contact("events", "Events", &["email"]),
+    ])))
+}
+
+#[gpui::test]
+fn what_one_contact_chose_is_never_saved_for_the_next(cx: &mut TestAppContext) {
+    let fake = device_and_person();
+    let mut screen = open(&fake, cx);
+    fake.hold();
+    // The first choice is on its way when the contact changes, and the other two wait for it.
+    screen.click("Offers");
+    screen.click("Events");
+    screen.click("Sport");
+    screen.update(|view, cx| view.contact_changed(cx));
+    fake.answer();
+    screen.cx.run_until_parked();
+    fake.server().contact_lists.clear();
+    fake.flow();
+
+    assert!(!screen.is_on("Offers"));
+    assert!(!screen.is_on("Events"));
+    assert!(screen.is_on("Sport"), "the device kept its own choice");
+    let server = fake.server();
+    assert!(
+        server.contact_lists.is_empty(),
+        "{:?}",
+        server.contact_lists
+    );
+    assert_eq!(server.channel_lists, ["sport"]);
+}
+
+#[gpui::test]
+fn what_one_contact_chose_is_never_shown_to_the_next(cx: &mut TestAppContext) {
+    let fake = device_and_person();
+    fake.server().contact_lists = [("offers".to_owned(), [Scope::Email].into())].into();
+    let mut screen = open(&fake, cx);
+    fake.server().offline = true;
+    screen.click("Events");
+    assert!(screen.says(UNDONE));
+
+    screen.update(|view, cx| view.contact_changed(cx));
+    assert!(!screen.says(UNDONE));
+    assert!(
+        screen.find("Offers").is_none(),
+        "their choices are still here"
+    );
+
+    fake.server().offline = false;
+    fake.server().contact_lists.clear();
+    screen.click("Try again");
+    assert!(!screen.is_on("Offers"));
+}
+
+#[gpui::test]
+fn the_next_contact_can_choose_while_the_last_choice_of_another_is_saved(cx: &mut TestAppContext) {
+    let fake = device_and_person();
+    let mut screen = open(&fake, cx);
+    fake.hold();
+    screen.click("Offers");
+    // Later calls go through, so only the save above is left waiting.
+    fake.server().release_later_calls();
+    screen.update(|view, cx| view.contact_changed(cx));
+    assert!(!screen.is_on("Offers"));
+    screen.click("Events");
+    assert_eq!(fake.server().saves.len(), 1, "one save at a time");
+
+    fake.answer();
+    screen.cx.run_until_parked();
+    assert!(!screen.is_on("Offers"));
+    assert!(screen.is_on("Events"));
+    assert_eq!(fake.server().saves.len(), 2);
+}

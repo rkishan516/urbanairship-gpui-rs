@@ -5,7 +5,7 @@ use async_trait::async_trait;
 /// Registers addresses with Airship.
 ///
 /// The futures are polled on GPUI's executor, so they must not rely on a tokio context.
-/// Dropping a form drops them.
+/// They run to their end even if the form is dropped.
 #[async_trait]
 pub trait SubscriptionServices: Send + Sync {
     /// Returns the id of the email channel.

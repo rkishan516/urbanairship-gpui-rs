@@ -51,6 +51,9 @@ Both answer `{ "ok": true, "channel_id": "2f6f4a52-0000-4000-8000-000000000001" 
 
 - `properties` personalise the confirmation email. The web form asks for them only with double
   opt-in.
+- Since version 2.25.0 the web SDK can also send consent to email tracking, as `optedIn` or
+  `optedOut` with a date. The body then holds `open_tracking_opted_in` or `open_tracking_opted_out`,
+  and the same for `click_tracking`. A flag that is left out sends neither.
 - **unconfirmed**: the status and body the server answers for an address it does not like. This SDK
   takes 400 and 422 for a refused address, and every other failure for a problem that is not the
   user's.
@@ -63,6 +66,7 @@ Both answer `{ "ok": true, "channel_id": "2f6f4a52-0000-4000-8000-000000000001" 
 | `platform` | `FormChannels`, which also offers both in one form |
 | `size`: `small` (default), `large` | `FormSize` |
 | `doubleOptIn`, `getProperties` | `CommercialOptIn::Double { properties }` |
+| none documented | `EmailChannel::{open_tracking, click_tracking}`, dated when the form is submitted |
 | `senderId` | `SmsChannel::new` |
 | `country`: `US`, `CA` | `SmsChannel::country`, any calling code. Several make a list to choose from |
 | `defaultTranslation`, `i18n` | `Translations<FormText>` |
@@ -92,7 +96,8 @@ underline and line breaks, and keeps the text of other tags.
 
 - It asks again only once more than the delay has passed.
 - Only an automatic opening is remembered. A predicate that says no is not.
-- Opening or closing by hand cancels the timers.
+- Opening or closing by hand cancels the timers. Here an opening that is refused leaves them alone.
+- Here a submit counts as touching the form, so the modal stays while mistakes are corrected.
 - One modal is open at a time.
 - The web SDK keeps the last opening under one browser storage key for all modals.
 
@@ -133,6 +138,8 @@ One JSON record per modal id, and per prompt type.
 - A prompt counts as asked when it appears, and its disappear delay starts then. The web SDK counts
   both from the moment the prompt is scheduled.
 - Escape closes a modal.
+- What was submitted is registered even if the form, its modal or the window goes away, and the
+  modal remembers it.
 - A form for both kinds of address registers one after the other. If one fails, the next attempt
   sends only that one.
 - There are no per-call options for a prompt, no HTML templates and no "powered by" line.

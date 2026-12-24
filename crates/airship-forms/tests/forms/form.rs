@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use airship_channel::{CommercialConsent, EmailOptions};
+use airship_channel::{CommercialConsent, EmailOptions, TrackingConsent};
 use airship_core::{Error, testing::TEST_EPOCH_MS};
 use airship_forms::{
     CommercialOptIn, Country, EmailChannel, FormChannels, FormSize, FormString, FormText,
@@ -176,16 +176,15 @@ fn submitting_twice_sends_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn closing_the_window_stops_a_registration(cx: &mut TestAppContext) {
+fn a_registration_outlives_the_window(cx: &mut TestAppContext) {
     let page = open(cx, options(email()));
     fill(page.cx, "email", "ann@shop.example");
     click(page.cx, "terms");
     let answer = page.server.hold_next();
     click(page.cx, "submit");
-    assert!(!answer.is_canceled());
     drop(page.form);
     quit(page.cx);
-    assert!(answer.is_canceled());
+    assert!(!answer.is_canceled());
 }
 
 #[gpui::test]
@@ -199,7 +198,7 @@ fn a_confirmation_email_gets_its_properties(cx: &mut TestAppContext) {
                 async move { Ok(given) }.boxed()
             })),
         },
-        transactional: true,
+        ..EmailChannel::default()
     };
     let page = open(cx, options(FormChannels::Email(channel)));
     fill(page.cx, "email", "ann@shop.example");
@@ -216,6 +215,29 @@ fn a_confirmation_email_gets_its_properties(cx: &mut TestAppContext) {
         [Sent::Email("ann@shop.example".into(), consent)]
     );
     assert!(says(page.cx, "to confirm your address"));
+}
+
+#[gpui::test]
+fn consent_to_tracking_is_dated_when_the_form_is_submitted(cx: &mut TestAppContext) {
+    let channel = EmailChannel {
+        open_tracking: Some(true),
+        click_tracking: Some(false),
+        ..EmailChannel::default()
+    };
+    let page = open(cx, options(FormChannels::Email(channel)));
+    fill(page.cx, "email", "ann@shop.example");
+    click(page.cx, "terms");
+    click(page.cx, "submit");
+    let sent = page.server.sent();
+    let [Sent::Email(_, options)] = sent.as_slice() else {
+        panic!("not one email address: {sent:?}");
+    };
+    let (yes, no) = (
+        TrackingConsent::OptedIn(TEST_EPOCH_MS),
+        TrackingConsent::OptedOut(TEST_EPOCH_MS),
+    );
+    assert_eq!(options.open_tracking, Some(yes));
+    assert_eq!(options.click_tracking, Some(no));
 }
 
 #[gpui::test]

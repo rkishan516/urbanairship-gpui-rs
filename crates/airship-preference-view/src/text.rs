@@ -12,9 +12,23 @@ pub struct PreferenceCenterText {
     pub empty: SharedString,
     /// Shown above the names of the items that went back.
     pub save_failed: SharedString,
-    /// Shown when the button of an alert did not work.
+    /// Shown when a button did not work.
     pub action_failed: SharedString,
     pub dismiss: SharedString,
+    /// Closes a dialog, unless the preference center has its own word for it.
+    pub cancel: SharedString,
+    /// Removes an address, unless the preference center has its own word for it.
+    pub remove: SharedString,
+    /// Names the field for a new email address, unless the preference center does.
+    pub email: SharedString,
+    /// Names the field for a new phone number, unless the preference center does.
+    pub phone: SharedString,
+    /// Names the choice of a country, unless the preference center does.
+    pub country: SharedString,
+    /// Shown when an address cannot be right, unless the preference center has its own words.
+    pub invalid_address: SharedString,
+    /// Read out in place of the asterisks that hide a part of an address.
+    pub hidden: SharedString,
 }
 
 impl Default for PreferenceCenterText {
@@ -28,6 +42,13 @@ impl Default for PreferenceCenterText {
             save_failed: "Your change could not be saved and was undone.".into(),
             action_failed: "That did not work. Please try again.".into(),
             dismiss: "Dismiss".into(),
+            cancel: "Cancel".into(),
+            remove: "Remove".into(),
+            email: "Email address".into(),
+            phone: "Phone number".into(),
+            country: "Country".into(),
+            invalid_address: "That is not a valid address. Please check it.".into(),
+            hidden: "hidden".into(),
         }
     }
 }

@@ -11,7 +11,8 @@ use std::{
 
 use airship_core::{Error, Result};
 use airship_preference_view::{
-    ConditionState, ContactLists, PreferenceCenter, PreferenceCenterServices,
+    AddedChannel, ConditionState, ContactChannel, ContactChannelKind, ContactChannelServices,
+    ContactLists, NewContactChannel, PreferenceCenter, PreferenceCenterServices,
     PreferenceCenterTheme, PreferenceCenterView, Scope, SubscriptionEdit,
 };
 use airship_ui::{Button, ImageLoader, Scheme, Toggle};
@@ -55,6 +56,37 @@ fn channel(list: &str, name: &str, description: &str) -> Value {
     json!({
         "type": "channel_subscription", "id": list, "subscription_id": list,
         "display": { "name": name, "description": description }
+    })
+}
+
+fn prompt(title: &str, submit: &str, done: &str) -> Value {
+    json!({
+        "type": "prompt",
+        "display": { "title": title, "footer": "Read our [privacy policy](https://example.com)." },
+        "submit_button": { "text": submit },
+        "on_submit": { "name": done, "button": { "text": "OK" } }
+    })
+}
+
+/// The contact's addresses on one platform.
+fn addresses(platform: &str, name: &str, options: Value) -> Value {
+    let mut options = options;
+    options["resend"] = json!({
+        "interval": 10, "message": "Not confirmed yet", "button": { "text": "Send again" },
+        "on_success": { "name": "We sent it again", "button": { "text": "OK" } }
+    });
+    json!({
+        "type": "contact_management", "id": platform, "platform": platform,
+        "display": { "name": name }, "empty_message": "Nothing here yet",
+        "add": {
+            "button": { "text": "Add" },
+            "view": prompt("Where can we reach you?", "Add", "Check your messages")
+        },
+        "remove": {
+            "button": { "text": "Remove" },
+            "view": prompt("Stop sending there?", "Remove", "It is removed")
+        },
+        "registration_options": options
     })
 }
 
@@ -103,6 +135,18 @@ fn rich_center(updated: bool) -> Value {
             "This topic was added while you were here.",
         ));
     }
+    let email = json!({ "type": "double_opt_in", "placeholder_text": "you@example.com" });
+    let sms = json!({
+        "type": "opt_in",
+        "senders": [
+            { "sender_id": "1", "country_calling_code": "+44", "display_name": "United Kingdom" },
+            { "sender_id": "2", "country_calling_code": "+49", "display_name": "Germany" }
+        ]
+    });
+    let (email, sms) = (
+        addresses("email", "Email", email),
+        addresses("sms", "Text messages", sms),
+    );
     json!({
         "id": "rich",
         "display": {
@@ -119,6 +163,10 @@ fn rich_center(updated: bool) -> Value {
             {
                 "type": "section", "id": "contact", "items": [offers, events],
                 "display": { "name": "Everywhere", "description": "On every device you use." }
+            },
+            {
+                "type": "section", "id": "addresses", "items": [email, sms],
+                "display": { "name": "Where we reach you" }
             }
         ]
     })
@@ -138,6 +186,7 @@ struct Pretend {
 struct Lists {
     channel: Vec<String>,
     contact: ContactLists,
+    addresses: Vec<ContactChannel>,
 }
 
 impl Pretend {
@@ -149,6 +198,12 @@ impl Pretend {
         let lists = Lists {
             channel: vec!["breaking".into()],
             contact: [("events".into(), [Scope::App, Scope::Email].into())].into(),
+            addresses: vec![ContactChannel {
+                channel_id: "first".into(),
+                kind: ContactChannelKind::Email,
+                address: "a***@example.com".into(),
+                is_opted_in: false,
+            }],
         };
         Self {
             scene,
@@ -225,6 +280,51 @@ impl PreferenceCenterServices for Pretend {
         self.actions
             .unbounded_send(actions)
             .map_err(|_| Error::Shutdown)
+    }
+
+    fn contact_channels(&self) -> Option<&dyn ContactChannelServices> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl ContactChannelServices for Pretend {
+    async fn list(&self) -> Result<Vec<ContactChannel>> {
+        Ok(self.lists().addresses.clone())
+    }
+
+    /// Takes everything but `no@example.com`.
+    async fn add(&self, channel: NewContactChannel) -> Result<AddedChannel> {
+        self.executor.timer(Duration::from_millis(900)).await;
+        println!("added {channel:?}");
+        let (kind, address) = match channel {
+            NewContactChannel::Email { address, .. } => (ContactChannelKind::Email, address),
+            NewContactChannel::Sms { number, .. } => (ContactChannelKind::Sms, number),
+        };
+        if address == "no@example.com" {
+            return Ok(AddedChannel::Invalid);
+        }
+        self.lists().addresses.push(ContactChannel {
+            channel_id: address.clone(),
+            kind,
+            address,
+            is_opted_in: false,
+        });
+        Ok(AddedChannel::Added)
+    }
+
+    async fn resend_opt_in(&self, channel: ContactChannel) -> Result<()> {
+        println!("sent another confirmation to {}", channel.address);
+        Ok(())
+    }
+
+    async fn remove(&self, channel: ContactChannel) -> Result<()> {
+        self.executor.timer(Duration::from_millis(900)).await;
+        let mut lists = self.lists();
+        lists
+            .addresses
+            .retain(|it| it.channel_id != channel.channel_id);
+        Ok(())
     }
 }
 

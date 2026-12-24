@@ -264,3 +264,60 @@ fn a_registration_goes_on_behind_a_closed_modal(cx: &mut TestAppContext) {
     assert!(!says(cx, "ann@shop.example"), "ready for another address");
     assert!(cx.debug_bounds("submit").is_some());
 }
+
+#[gpui::test]
+fn correcting_mistakes_keeps_the_modal(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let (_, cx) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, cx);
+    computer.wait(14, cx);
+    click(cx, "submit");
+    assert!(says(cx, "Enter an email address like"));
+    computer.wait(60, cx);
+    assert!(is_open(cx), "the mistakes are still on screen");
+}
+
+#[gpui::test]
+fn a_refused_opening_keeps_the_timing(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (other, _) = start(cx, &computer, &server, None);
+    let (modal, cx) = start(cx, &computer, &server, Some(automatic()));
+    assert!(other.update(cx, |other, cx| other.open(cx)));
+    assert!(!open(&modal, cx), "another modal is open");
+    other.update(cx, |other, cx| other.close(cx));
+    computer.wait(20, cx);
+    assert!(is_open(cx), "it still comes by itself");
+}
+
+#[gpui::test]
+fn opening_an_open_modal_keeps_it(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (modal, cx) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, cx);
+    assert!(!open(&modal, cx), "it is open already");
+    computer.wait(60, cx);
+    assert!(is_open(cx), "the app wants it open");
+}
+
+#[gpui::test]
+fn a_registration_outlives_the_modal(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let both = FormChannels::Both(EmailChannel::default(), SmsChannel::new("15035550100"));
+    let (_, first) = start_with(cx, &computer, &server, both, Some(automatic()));
+    computer.wait(20, first);
+    first.simulate_input("ann@shop.example");
+    fill(first, "phone", "4915550142");
+    click(first, "terms");
+    let answer = server.hold_next();
+    click(first, "submit");
+    assert_eq!(server.sent().len(), 1);
+    quit(first);
+    answer.send(()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(server.sent().len(), 2, "the user asked for both addresses");
+
+    computer.clock.advance(Duration::from_secs(2 * WEEK));
+    let (_, second) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, second);
+    assert!(!is_open(second), "signed up already");
+}

@@ -9,7 +9,7 @@ use gpui::{
 
 use super::{LoadFailure, Notice, PreferenceCenterView, Screen};
 use crate::{
-    rows::{AlertControl, Content, Control, Edges, Heading, ItemRow, Row, rows},
+    rows::{AlertControl, Content, Control, Edges, Heading, ItemRow, Row},
     theme::PreferenceCenterColors,
 };
 
@@ -27,7 +27,7 @@ impl Render for PreferenceCenterView {
 
         let content = match (&self.screen, &self.ledger) {
             (Screen::Ready, Some(ledger)) => {
-                let rows = rows(ledger.read(cx).shown());
+                let rows = self.rows(ledger, cx);
                 drawn.extend(rows.iter().flat_map(Row::control_keys).cloned());
                 self.reveal_focused(&rows, window);
                 self.list(rows, &colors, cx)
@@ -64,6 +64,7 @@ impl Render for PreferenceCenterView {
             })
             .child(content)
             .children(notice)
+            .children(self.dialog(&colors, window, cx))
     }
 }
 
@@ -83,8 +84,10 @@ impl PreferenceCenterView {
         colors: &PreferenceCenterColors,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let focus = self.control_focus(&RETRY, cx);
         let retry = self
-            .filled_button(RETRY, self.text.retry.clone(), colors, cx)
+            .filled_button(RETRY, self.text.retry.clone(), colors)
+            .focus_handle(&focus)
             .on_click(cx.listener(|view, _, _, cx| view.refresh(cx)));
         self.centred()
             .child(
@@ -284,6 +287,13 @@ impl PreferenceCenterView {
                             .children(button),
                     )
             }
+            Content::Addresses(addresses) => div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(self.theme.spacing.chip)
+                .child(self.item_text(heading, colors))
+                .children(self.addresses(addresses, colors, cx)),
         }
     }
 
@@ -381,7 +391,9 @@ impl PreferenceCenterView {
         cx: &mut Context<Self>,
     ) -> Button {
         let AlertControl { key, button } = control;
-        self.filled_button(key.clone(), button.text.clone().into(), colors, cx)
+        let focus = self.control_focus(&key, cx);
+        self.filled_button(key.clone(), button.text.clone().into(), colors)
+            .focus_handle(&focus)
             .when_some(button.content_description.clone(), |element, spoken| {
                 element.aria_label(spoken)
             })
@@ -390,21 +402,31 @@ impl PreferenceCenterView {
             }))
     }
 
-    fn filled_button(
-        &mut self,
+    pub(super) fn plain_button(
+        &self,
         key: SharedString,
         label: SharedString,
         colors: &PreferenceCenterColors,
-        cx: &mut Context<Self>,
     ) -> Button {
-        let focus = self.control_focus(&key, cx);
+        self.filled_button(key, label, colors)
+            .border_1()
+            .border_color(colors.accent)
+            .bg(colors.surface)
+            .text_color(colors.accent)
+    }
+
+    pub(super) fn filled_button(
+        &self,
+        key: SharedString,
+        label: SharedString,
+        colors: &PreferenceCenterColors,
+    ) -> Button {
         let selector = key.to_string();
         self.theme
             .fonts
             .label
             .on(Button::new(key))
             .debug_selector(|| selector)
-            .focus_handle(&focus)
             .focus_ring(colors.text)
             .max_w_full()
             .px(px(16.))
