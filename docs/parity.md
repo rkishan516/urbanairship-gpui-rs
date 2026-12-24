@@ -262,6 +262,7 @@ The Web SDK documents these as features of the browser and its service worker.
 | Push while no page is open | | no | Pushes arrive only while the app runs |
 | The browser asks for permission | `airship_gpui::opt_in_prompt` | different | The question is drawn by the SDK. `register` opts in without asking |
 | The browser shows the notification | `Options::notifications` | different | Cards in the window by default, or system notifications |
+| A click opens the site if no tab is open | `Options::on_open_window` | different | The app opens its own window. Without the hook, only a URL opens |
 | Title, text and buttons | Shown | yes | |
 | Image, sound and badge | | no | GPUI has none for notifications |
 | Report of a dismissed notification | `Push::notification_dismissed` | different | Windows does not tell the app about it |

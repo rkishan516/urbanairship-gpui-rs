@@ -1,278 +1,370 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::PushMessage;
-use airship_ui::{Button, ImageFit, RemoteImage, Scheme};
+use airship_ui::{FocusScope, Scheme, ToastAlign, ToastEdge};
 use gpui::{
-    Anchor, Animation, AnimationExt, AppContext, Context, Entity, FontWeight, Hsla, IntoElement,
-    Render, Role, SharedString, Task, Window, anchored, deferred, div, ease_out_quint, point,
-    prelude::*, px, rgb,
+    App, Context, FocusHandle, IntoElement, KeyBinding, Pixels, Point, Render, ScrollHandle,
+    SharedString, Subscription, Task, Window, WindowId, actions, anchored, deferred, div, point,
+    prelude::*, px,
 };
 
-use crate::sdk::Sdk;
+use super::card::{Card, Colors};
 
-/// Below modals, like every toast.
-const PRIORITY: usize = 900;
+/// Above a modal, as a notification says something new while the user is busy with a message.
+/// Below the open list of a select field.
+const PRIORITY: usize = 1050;
+const MARGIN: Pixels = px(16.);
+const WIDTH: Pixels = px(360.);
+/// As many as the notification center of Windows keeps for an app.
+const MAX_CARDS: usize = 20;
+
 const TIME_ON_SCREEN: Duration = Duration::from_secs(8);
-const SLIDE: Duration = Duration::from_millis(250);
+const TICK: Duration = Duration::from_millis(500);
 
-/// The notifications in the corner of the window, the newest at the bottom.
-#[derive(Default)]
-pub(crate) struct Cards(Vec<Card>);
+actions!(
+    airship_gpui,
+    [
+        /// Moves the keyboard to the newest notification in the window, and from the
+        /// notifications back to where it was.
+        ///
+        /// F6 does this wherever [`FocusScope`](crate::ui::FocusScope) moves focus with tab. Bind
+        /// the action to use another key. The key goes on to the app while there are no
+        /// notifications.
+        FocusNotifications
+    ]
+);
+actions!(airship_gpui, [NextInNotifications, PreviousInNotifications]);
 
-struct Card {
-    tag: SharedString,
-    push: Arc<PushMessage>,
-    icon: Option<Entity<RemoteImage>>,
-    image: Option<Entity<RemoteImage>>,
-    timer: Option<Task<()>>,
+const CONTEXT: &str = "AirshipNotifications";
+/// The contexts of `airship-ui`, and this one.
+const ANYWHERE: &str = "AirshipFocusScope || AirshipModal || AirshipNotifications";
+
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("f6", FocusNotifications, Some(ANYWHERE)),
+        KeyBinding::new("escape", FocusNotifications, Some(CONTEXT)),
+        KeyBinding::new("tab", NextInNotifications, Some(CONTEXT)),
+        KeyBinding::new("shift-tab", PreviousInNotifications, Some(CONTEXT)),
+    ]);
 }
 
-struct Colors {
-    surface: Hsla,
-    border: Hsla,
-    text: Hsla,
-    secondary: Hsla,
-    hovered: Hsla,
-    accent: Hsla,
+/// The notifications at the edge of the window.
+pub(crate) struct Cards {
+    /// The oldest comes first.
+    cards: Vec<Card>,
+    edge: ToastEdge,
+    align: ToastAlign,
+    /// Contains the cards.
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    /// Whether a card came that no frame has shown yet.
+    has_new: bool,
+    /// Runs while the user can see cards that leave by themselves.
+    clock: Option<Task<()>>,
+    place: Option<Place>,
 }
 
-impl Colors {
-    fn new(scheme: Scheme) -> Self {
-        Self {
-            surface: scheme.pick(rgb(0xffffff), rgb(0x23262d)).into(),
-            border: scheme.pick(rgb(0xd9dce3), rgb(0x3b404b)).into(),
-            text: scheme.pick(rgb(0x1a1d23), rgb(0xf2f4f8)).into(),
-            secondary: scheme.pick(rgb(0x565d6b), rgb(0xaeb5c2)).into(),
-            hovered: scheme.pick(rgb(0xf1f3f7), rgb(0x2f343d)).into(),
-            accent: scheme.pick(rgb(0x1d4ed8), rgb(0x93b4ff)).into(),
-        }
-    }
+/// The user in the window that the cards are in.
+struct Place {
+    window: WindowId,
+    /// The card below the pointer.
+    hovered: Option<SharedString>,
+    /// The card that has the keyboard.
+    focused: Option<SharedString>,
+    /// What had the keyboard before.
+    previous: Option<FocusHandle>,
+    _focus_lost: Subscription,
 }
 
 impl Cards {
+    pub fn new((edge, align): (ToastEdge, ToastAlign), cx: &mut Context<Self>) -> Self {
+        Self {
+            cards: Vec::new(),
+            edge,
+            align,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            has_new: false,
+            clock: None,
+            place: None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cards.is_empty()
+    }
+
     pub fn show(&mut self, tag: SharedString, push: Arc<PushMessage>, cx: &mut Context<Self>) {
-        self.0.retain(|card| card.tag != tag);
-        self.0.push(Card {
-            icon: push.icon.clone().map(|url| picture(url, cx)),
-            image: push.image.clone().map(|url| picture(url, cx)),
-            timer: None,
-            tag: tag.clone(),
-            push,
-        });
-        self.run_timer(&tag, cx);
-        cx.notify();
+        self.remove(&tag, cx);
+        if self.cards.len() == MAX_CARDS {
+            let oldest = self.cards[0].tag.clone();
+            self.dismiss(&oldest, cx);
+        }
+        self.cards.push(Card::new(tag, push, cx));
+        self.has_new = true;
     }
 
     pub fn remove(&mut self, tag: &SharedString, cx: &mut Context<Self>) {
-        self.0.retain(|card| card.tag != *tag);
+        self.cards.retain(|card| card.tag != *tag);
+        self.hover(tag, false);
         cx.notify();
     }
 
-    fn run_timer(&mut self, tag: &SharedString, cx: &mut Context<Self>) {
-        let Some(card) = self.0.iter_mut().find(|card| card.tag == *tag) else {
-            return;
-        };
-        if card.push.require_interaction {
-            return;
-        }
-        let tag = tag.clone();
-        card.timer = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TIME_ON_SCREEN).await;
-            this.update(cx, |this, cx| this.dismiss(&tag, cx)).ok();
-        }));
-    }
-
-    fn pause_timer(&mut self, tag: &SharedString) {
-        if let Some(card) = self.0.iter_mut().find(|card| card.tag == *tag) {
-            card.timer = None;
-        }
-    }
-
-    fn dismiss(&mut self, tag: &SharedString, cx: &mut Context<Self>) {
+    pub fn dismiss(&mut self, tag: &SharedString, cx: &mut Context<Self>) {
         self.remove(tag, cx);
         super::dismissed(tag, cx);
     }
 
-    fn respond(&mut self, tag: &SharedString, button: Option<&str>, cx: &mut Context<Self>) {
+    pub fn respond(&mut self, tag: &SharedString, button: Option<&str>, cx: &mut Context<Self>) {
         self.remove(tag, cx);
         super::respond(tag, button, cx);
     }
-}
 
-fn picture(url: String, cx: &mut Context<Cards>) -> Entity<RemoteImage> {
-    let loader = cx.global::<Sdk>().images.clone();
-    cx.new(|cx| {
-        let mut image = RemoteImage::new(url, loader, cx);
-        image.set_fit(ImageFit::Contain, cx);
-        image.set_style(|style| style.size_full().rounded_md(), cx);
-        image
-    })
+    pub fn hover(&mut self, tag: &SharedString, is_hovered: bool) {
+        if let Some(place) = &mut self.place {
+            if is_hovered {
+                place.hovered = Some(tag.clone());
+            } else if place.hovered.as_ref() == Some(tag) {
+                place.hovered = None;
+            }
+        }
+    }
+
+    fn has_timed_card(&self) -> bool {
+        self.cards.iter().any(|card| !card.push.require_interaction)
+    }
+
+    fn run_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clock.is_some() || !window.is_window_active() || !self.has_timed_card() {
+            return;
+        }
+        self.clock = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut is_running = true;
+            while is_running {
+                cx.background_executor().timer(TICK).await;
+                let ticked = this.update_in(cx, |this, window, cx| this.tick(window, cx));
+                is_running = ticked.unwrap_or(false);
+            }
+            // If the cards are in another window by now, it starts the clock again.
+            this.update(cx, |this, cx| {
+                this.clock = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Returns false once the user sees no card that leaves by itself.
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !window.is_window_active() || !self.focus.is_rendered(window) {
+            return false;
+        }
+        let place = self.place.as_ref();
+        if place.is_some_and(|place| place.hovered.is_some() || place.focused.is_some()) {
+            for card in &mut self.cards {
+                card.seen = Duration::ZERO;
+            }
+            return self.has_timed_card();
+        }
+        let mut done = Vec::new();
+        for index in 0..self.cards.len() {
+            let is_in_view = self.is_in_view(index);
+            let card = &mut self.cards[index];
+            if is_in_view && !card.push.require_interaction {
+                card.seen += TICK;
+                if card.seen >= TIME_ON_SCREEN {
+                    done.push(card.tag.clone());
+                }
+            }
+        }
+        for tag in done {
+            self.dismiss(&tag, cx);
+        }
+        self.has_timed_card()
+    }
+
+    fn is_in_view(&self, index: usize) -> bool {
+        let bounds = self.scroll.bounds_for_item(self.slot(index));
+        bounds.is_some_and(|bounds| {
+            let center = bounds.center() + self.scroll.offset();
+            self.scroll.bounds().contains(&center)
+        })
+    }
+
+    /// Where a card is, counted from the top. The newest is next to the edge of the window.
+    fn slot(&self, index: usize) -> usize {
+        match self.edge {
+            ToastEdge::Top => self.cards.len() - 1 - index,
+            ToastEdge::Bottom => index,
+        }
+    }
+
+    /// Notes who has the keyboard, and scrolls to the card that got it or that is new.
+    fn follow_user(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = window.window_handle().window_id();
+        let place = match self.place.take().filter(|place| place.window == id) {
+            Some(place) => place,
+            None => Place {
+                window: id,
+                hovered: None,
+                focused: None,
+                previous: None,
+                _focus_lost: cx.on_focus_lost(window, Self::keep_focus),
+            },
+        };
+        let place = self.place.insert(place);
+
+        if self.focus.contains_focused(window, cx) {
+            let focused = |card: &Card| card.focus.contains_focused(window, cx);
+            // There is none if the card was just removed. Then `keep_focus` comes next.
+            if let Some(index) = self.cards.iter().position(focused) {
+                let tag = Some(self.cards[index].tag.clone());
+                if place.focused != tag {
+                    place.focused = tag;
+                    self.scroll.scroll_to_item(self.slot(index));
+                }
+            }
+        } else {
+            place.focused = None;
+            place.previous = window.focused(cx).or(place.previous.take());
+            let is_reading = place.hovered.is_some();
+            if self.has_new && !is_reading {
+                match self.edge {
+                    ToastEdge::Top => self.scroll.set_offset(Point::default()),
+                    ToastEdge::Bottom => self.scroll.scroll_to_bottom(),
+                }
+            }
+        }
+        self.has_new = false;
+    }
+
+    /// The control that had the keyboard is gone, perhaps with its card.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.place.as_mut().and_then(|place| place.focused.take());
+        if focused.is_some() {
+            // An open message wants the keyboard too when it hears of this.
+            cx.defer_in(window, |this, window, cx| this.enter(window, cx));
+        }
+    }
+
+    pub fn switch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.contains_focused(window, cx) {
+            self.leave(window, cx);
+        } else {
+            self.enter(window, cx);
+        }
+    }
+
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(newest) = self.cards.last() else {
+            return self.leave(window, cx);
+        };
+        window.focus(&newest.focus, cx);
+        window.focus_next(cx);
+    }
+
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.place.as_mut().and_then(|place| place.previous.take());
+        match previous.filter(|previous| previous.is_rendered(window)) {
+            Some(previous) => window.focus(&previous, cx),
+            None => window.focus_next(cx),
+        }
+    }
+
+    fn step(
+        &mut self,
+        step: fn(&mut Window, &mut App),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start = window.focused(cx);
+        step(window, cx);
+        if self.focus.contains_focused(window, cx) {
+            return;
+        }
+        // The focus scope around the cards knows the way out, also when a message is open.
+        if let Some(start) = start {
+            window.focus(&start, cx);
+        }
+        cx.propagate();
+    }
+
+    /// Where a card comes from, seen from its place.
+    fn away(&self) -> Point<Pixels> {
+        let distance = px(48.);
+        match (self.align, self.edge) {
+            (ToastAlign::Start, _) => point(-distance, px(0.)),
+            (ToastAlign::End, _) => point(distance, px(0.)),
+            (ToastAlign::Center, ToastEdge::Top) => point(px(0.), -distance),
+            (ToastAlign::Center, ToastEdge::Bottom) => point(px(0.), distance),
+        }
+    }
 }
 
 impl Render for Cards {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.0.is_empty() {
+        if self.cards.is_empty() {
             return div().into_any_element();
         }
+        self.follow_user(window, cx);
+        self.run_clock(window, cx);
+
         let viewport = window.viewport_size();
-        let margin = px(16.);
         let colors = Colors::new(Scheme::from(window.appearance()));
-        let cards = self
-            .0
+        let away = self.away();
+        let mut cards: Vec<_> = self
+            .cards
             .iter()
-            .map(|card| card.draw(&colors, cx).into_any_element());
-        let column = div()
+            .map(|card| card.draw(&colors, away, cx).into_any_element())
+            .collect();
+        if self.edge == ToastEdge::Top {
+            cards.reverse();
+        }
+        let list = div()
+            .id("airship-notifications")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NextInNotifications, window, cx| {
+                this.step(Window::focus_next, window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &PreviousInNotifications, window, cx| {
+                    this.step(Window::focus_prev, window, cx)
+                }),
+            )
             .flex()
             .flex_col()
             .gap_2()
-            .w(px(360.).min(viewport.width - margin * 2.))
+            .p(MARGIN)
+            .w((WIDTH + MARGIN * 2.).min(viewport.width))
+            .max_h_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .children(cards);
-        let corner = point(viewport.width - margin, viewport.height - margin);
-        deferred(
-            anchored()
-                .anchor(Anchor::BottomRight)
-                .position(corner)
-                .child(column),
-        )
-        .with_priority(PRIORITY)
-        .into_any_element()
-    }
-}
-
-impl Card {
-    fn draw(&self, colors: &Colors, cx: &mut Context<Cards>) -> impl IntoElement {
-        let tag = self.tag.clone();
-        let close_label = cx.global::<Sdk>().hooks.words.dismiss_notification.clone();
-        let hovered = colors.hovered;
-        div()
-            .id(self.tag.clone())
-            .role(Role::Status)
-            .debug_selector(|| "airship-notification".into())
-            .relative()
-            .occlude()
-            .flex()
-            .flex_col()
-            .rounded_xl()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.surface)
-            .shadow_lg()
-            .overflow_hidden()
-            .text_color(colors.text)
-            .on_hover(cx.listener({
-                let tag = tag.clone();
-                move |this, is_hovered: &bool, _, cx| {
-                    if *is_hovered {
-                        this.pause_timer(&tag);
-                    } else {
-                        this.run_timer(&tag, cx);
-                    }
+        let layer = div()
+            .focus_scope()
+            // The app below must not scroll along.
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if this.place.as_ref().is_some_and(|it| it.hovered.is_some()) {
+                    cx.stop_propagation();
                 }
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .p_1()
-                    .child(self.draw_body(colors, cx))
-                    .child(
-                        Button::new("dismiss")
-                            .debug_selector(|| "airship-notification-dismiss".into())
-                            .aria_label(close_label)
-                            .flex_none()
-                            .size_7()
-                            .rounded_full()
-                            .text_color(colors.secondary)
-                            .hover(move |style| style.bg(hovered))
-                            .on_click(cx.listener({
-                                let tag = tag.clone();
-                                move |this, _, _, cx| this.dismiss(&tag, cx)
-                            }))
-                            .child("\u{2715}"),
-                    ),
-            )
-            .children((!self.push.buttons.is_empty()).then(|| self.draw_buttons(colors, cx)))
-            .with_animation(
-                "arrive",
-                Animation::new(SLIDE).with_easing(ease_out_quint()),
-                |card, shown| card.left(px(48.) * (1. - shown)).opacity(shown),
-            )
-    }
-
-    fn draw_body(&self, colors: &Colors, cx: &mut Context<Cards>) -> impl IntoElement {
-        let tag = self.tag.clone();
-        let hovered = colors.hovered;
-        let title = self.push.title.clone().map(|title| {
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(gpui::text!(SharedString::from(title)))
-        });
-        let alert = self.push.alert.clone().unwrap_or_default();
-        let texts = div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .text_sm()
-            .children(title)
-            .child(
-                div()
-                    .text_color(colors.secondary)
-                    .child(gpui::text!(SharedString::from(alert))),
-            );
-        let icon = self.icon.clone();
-        let image = self.image.clone();
-        Button::new("open")
-            .debug_selector(|| "airship-notification-open".into())
-            .flex_1()
-            .min_w_0()
-            .p_3()
-            .rounded_lg()
-            .hover(move |style| style.bg(hovered))
-            .on_click(cx.listener(move |this, _, _, cx| this.respond(&tag, None, cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap_3()
-                            .children(icon.map(|icon| div().flex_none().size_10().child(icon)))
-                            .child(texts),
-                    )
-                    .children(image.map(|image| div().w_full().h(px(150.)).child(image))),
-            )
-    }
-
-    fn draw_buttons(&self, colors: &Colors, cx: &mut Context<Cards>) -> impl IntoElement {
-        let hovered = colors.hovered;
-        let buttons = self.push.buttons.iter().enumerate().map(|(index, button)| {
-            let (tag, id) = (self.tag.clone(), button.id.clone());
-            let selector = format!("airship-notification-{id}");
-            Button::new(("button", index))
-                .debug_selector(move || selector.clone())
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_center()
-                .px_2()
-                .py_2()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colors.accent)
-                .hover(move |style| style.bg(hovered))
-                .on_click(cx.listener(move |this, _, _, cx| this.respond(&tag, Some(&id), cx)))
-                .child(gpui::text!(SharedString::from(button.label.clone())))
-        });
-        div()
-            .flex()
-            .border_t_1()
-            .border_color(colors.border)
-            .children(buttons)
+            .w(viewport.width)
+            .h(viewport.height)
+            .map(|layer| match self.edge {
+                ToastEdge::Top => layer.justify_start(),
+                ToastEdge::Bottom => layer.justify_end(),
+            })
+            .map(|layer| match self.align {
+                ToastAlign::Start => layer.items_start(),
+                ToastAlign::Center => layer.items_center(),
+                ToastAlign::End => layer.items_end(),
+            })
+            .child(list);
+        deferred(anchored().position(Point::default()).child(layer))
+            .with_priority(PRIORITY)
+            .into_any_element()
     }
 }

@@ -198,10 +198,16 @@ Pushes arrive only while the app runs. `Options::notifications` says who shows t
 
 | `Notifications` | Shown by |
 | --- | --- |
-| `InApp` (default) | Cards in the corner of the window. Nobody sees them while the window is hidden |
+| `InApp` (default) | Cards in the corner of the window. They wait while the window is hidden or another app is in front |
 | `System { app_id, app_name }` | The operating system. `system_notifications` is short for it |
 | `SystemSharedWithApp` | The operating system, for an app that sends notifications of its own |
 | `App` | Your code, which follows `airship.push().events()` |
+
+Cards leave after eight seconds in view, unless the push requires an interaction. `Options::notification_position` moves them to another edge or corner. F6 takes the keyboard to the cards and back, wherever `FocusScope` moves it with tab. For another key, bind the action `FocusNotifications`.
+
+If your app can run without a window, set `Options::on_open_window`. It runs when the user clicks a system notification and no window is open. The click takes effect as soon as the new window has an `AirshipLayer`.
+
+All notifications go when the Push feature is switched off.
 
 Desktop systems have no permission dialog that GPUI can open. Ask the user yourself, and call `airship.register()` when the answer is yes. The opt-in prompt does both:
 

@@ -6,12 +6,13 @@ use airship::{
 };
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
 use airship_scene_view::{HostNeed, HostView};
-use airship_ui::Scheme;
+use airship_ui::{Scheme, ToastAlign, ToastEdge};
 use gpui::{AnyView, App, SharedString, Window};
 use url::Url;
 
 type BeforeStart = Box<dyn FnOnce(&Airship, &mut App) -> Result<()>>;
 type OpenPreferenceCenter = Rc<dyn Fn(&str, &mut App)>;
+type OpenWindow = Rc<dyn Fn(&mut App)>;
 type OpenUrl = Rc<dyn Fn(&str, bool, &mut App) -> bool>;
 type Share = Rc<dyn Fn(&str, &mut App)>;
 
@@ -20,6 +21,7 @@ type Share = Rc<dyn Fn(&str, &mut App)>;
 pub struct Options {
     pub(crate) builder: AirshipBuilder,
     pub(crate) notifications: Notifications,
+    pub(crate) notification_position: (ToastEdge, ToastAlign),
     pub(crate) hooks: Hooks,
     pub(crate) before_start: Option<BeforeStart>,
 }
@@ -29,6 +31,7 @@ pub(crate) struct Hooks {
     pub scenes: Rc<dyn SceneExtensions>,
     pub open_preference_center: Option<OpenPreferenceCenter>,
     pub open_url: Option<OpenUrl>,
+    pub open_window: Option<OpenWindow>,
     pub share: Option<Share>,
     pub preference_center_theme: PreferenceCenterTheme,
     pub preference_center_text: PreferenceCenterText,
@@ -41,7 +44,12 @@ pub(crate) struct Hooks {
 /// Who shows the pushes that are not silent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Notifications {
-    /// Cards in the corner of the window. Nobody sees them while the window is hidden.
+    /// Cards in the corner of the window, in the front [`AirshipLayer`](crate::AirshipLayer).
+    ///
+    /// A card leaves after eight seconds, unless the push requires an interaction. Only time in
+    /// which the user can see it counts: a push that comes while the window is hidden or another
+    /// app is in front waits. The time starts again when the pointer or the keyboard was on the
+    /// cards. There are at most 20, and the oldest gives way.
     #[default]
     InApp,
     /// The system. The id and the name tell it which app they come from. On macOS the app has
@@ -120,10 +128,12 @@ impl Options {
         Self {
             builder,
             notifications: Notifications::default(),
+            notification_position: (ToastEdge::Bottom, ToastAlign::End),
             hooks: Hooks {
                 scenes: Rc::new(NoExtensions),
                 open_preference_center: None,
                 open_url: None,
+                open_window: None,
                 share: None,
                 preference_center_theme: PreferenceCenterTheme::default(),
                 preference_center_text: PreferenceCenterText::default(),
@@ -161,6 +171,23 @@ impl Options {
             app_id: app_id.into(),
             app_name: app_name.into(),
         })
+    }
+
+    /// Where the cards of [`Notifications::InApp`] are. The default is the bottom right corner.
+    /// The newest is next to the edge.
+    pub fn notification_position(mut self, edge: ToastEdge, align: ToastAlign) -> Self {
+        self.notification_position = (edge, align);
+        self
+    }
+
+    /// Opens a window of the app. Runs when the user clicks a system notification and the app
+    /// has none.
+    ///
+    /// The click counts as soon as the new window has an [`AirshipLayer`](crate::AirshipLayer),
+    /// so that a message it leads to appears there. A click that opens a URL needs no window.
+    pub fn on_open_window(mut self, open: impl Fn(&mut App) + 'static) -> Self {
+        self.hooks.open_window = Some(Rc::new(open));
+        self
     }
 
     pub fn scene_extensions(mut self, extensions: impl SceneExtensions) -> Self {

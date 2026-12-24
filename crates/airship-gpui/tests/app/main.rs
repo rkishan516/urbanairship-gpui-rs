@@ -7,6 +7,7 @@ mod embedded;
 mod forms;
 mod lifecycle;
 mod messages;
+mod notifications;
 mod places;
 mod preferences;
 mod push;

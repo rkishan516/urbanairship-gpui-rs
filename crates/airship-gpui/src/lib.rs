@@ -17,23 +17,62 @@
 //!     }
 //! }
 //!
-//! fn open(cx: &mut App) -> airship_gpui::Result<()> {
+//! fn start(cx: &mut App) -> airship_gpui::Result<()> {
 //!     let config = Config::builder("app key", Credential::Token("token".into()))
 //!         .storage_dir("airship-data")
 //!         .build()?;
-//!     airship_gpui::init(
-//!         Options::new(config).system_notifications("com.example.shop", "Shop"),
-//!         cx,
-//!     )?;
+//!     airship_gpui::init(config, cx)?;
+//!     open_window(cx);
+//!     Ok(())
+//! }
+//!
+//! fn open_window(cx: &mut App) {
 //!     cx.open_window(WindowOptions::default(), |window, cx| {
 //!         cx.new(|cx| Shop {
 //!             airship: cx.new(|cx| AirshipLayer::new(window, cx)),
 //!         })
 //!     })
 //!     .detach();
-//!     Ok(())
 //! }
 //! ```
+//!
+//! That is enough for everything but pushes.
+//!
+//! # Pushes
+//!
+//! They need three more things: the VAPID public key of the Airship project, a push server that
+//! speaks Mozilla's autopush protocol, and the user's consent. There is no default server, and
+//! nobody has confirmed yet that Airship delivers to one of your choice.
+//!
+//! ```no_run
+//! use airship_gpui::{AirshipExt, Config, Credential, Options};
+//! # fn open_window(_: &mut gpui::App) {}
+//!
+//! fn start(cx: &mut gpui::App) -> Result<(), Box<dyn std::error::Error>> {
+//!     let config = Config::builder("app key", Credential::Token("token".into()))
+//!         .vapid_public_key("VAPID public key")
+//!         .storage_dir("airship-data")
+//!         .build()?;
+//!     let options = Options::new(config)
+//!         .push_server("wss://push.example.com".parse()?)
+//!         .system_notifications("com.example.shop", "Shop")
+//!         .on_open_window(open_window);
+//!     airship_gpui::init(options, cx)?;
+//!     open_window(cx);
+//!     Ok(())
+//! }
+//!
+//! /// Once the user has said yes. [`opt_in_prompt`](airship_gpui::opt_in_prompt) asks.
+//! fn notify_me(cx: &mut gpui::App) {
+//!     let airship = cx.airship().clone();
+//!     cx.spawn(async move |_| airship.push().register().await).detach();
+//! }
+//! ```
+//!
+//! Pushes arrive only while the app runs. Without `system_notifications` they are cards in the
+//! window, see [`Notifications`]. F6 moves the keyboard to the cards and back, wherever
+//! [`FocusScope`](ui::FocusScope) moves it with tab. [`FocusNotifications`] is the action, for
+//! another key.
 //!
 //! # Using the SDK
 //!
@@ -95,7 +134,7 @@ pub use airship_ui as ui;
 pub use embedded::{EmbeddedView, EmbeddedViewEvent};
 pub use forms_wiring::{opt_in_prompt, subscription_form, subscription_modal};
 pub use layer::AirshipLayer;
-pub use notifications::handle_notification_response;
+pub use notifications::{FocusNotifications, handle_notification_response};
 pub use options::{Notifications, Options, SceneExtensions, Words};
 pub use preferences::{open_preference_center, preference_center};
 pub use sdk::{AirshipExt, init};
