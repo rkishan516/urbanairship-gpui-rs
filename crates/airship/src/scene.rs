@@ -130,6 +130,7 @@ pub struct SceneSession {
 }
 
 impl SceneSession {
+    /// Sends what the scene reports about itself. Call it for each report among its effects.
     pub fn report(&self, report: &Report, context: &LayoutContext) {
         if let (Report::Displayed, Some(embedded)) = (report, &self.embedded) {
             return embedded.displayed();

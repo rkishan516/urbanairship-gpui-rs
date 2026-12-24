@@ -8,6 +8,7 @@ use airship_remote::preference_center::{
 };
 use futures::Stream;
 
+/// Reads preference centers, and saves what the user chooses in them.
 #[derive(Clone)]
 pub struct PreferenceCenters {
     pub(crate) centers: model::PreferenceCenters,
@@ -16,6 +17,7 @@ pub struct PreferenceCenters {
 }
 
 impl PreferenceCenters {
+    /// All preference centers of the project.
     pub async fn list(&self) -> Result<Vec<PreferenceCenter>> {
         self.centers.list().await
     }

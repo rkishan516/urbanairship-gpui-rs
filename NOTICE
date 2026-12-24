@@ -20,6 +20,15 @@ Licensed under the Apache License, Version 2.0.
     Test cases for hash checks, JSON predicates, version matching and
     deferred resolution.
 
+  airship-channel
+    The requests that list the email addresses and phone numbers of a contact,
+    send a confirmation again and remove a channel, with the shapes of their
+    JSON, in src/contact_channel_list.rs. The masking of addresses and numbers
+    in the same file.
+
+  airship-mock-server
+    The answers to those three requests.
+
   airship-automation
     The tiers by which the ledger is compacted.
     The rules and test sequences of compound triggers.
@@ -38,6 +47,8 @@ Licensed under the Apache License, Version 2.0.
 
   airship-preference-view
     The default look of a preference center.
+    How the addresses and numbers of a contact are listed, with those that
+    wait for a confirmation.
 
 
 Airship iOS SDK

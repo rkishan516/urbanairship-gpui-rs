@@ -18,6 +18,8 @@ pub(crate) use parse::Cancellation;
 /// What the app does when a payload names the action.
 #[async_trait]
 pub trait Action: Send + Sync + 'static {
+    /// `value` is what the payload gives the action. An error is reported as
+    /// [`ActionOutcome::Failed`] and does not stop the other actions.
     async fn run(&self, value: &Value, context: &ActionContext) -> Result<()>;
 }
 
@@ -36,7 +38,7 @@ pub(crate) struct SceneOrigin {
 }
 
 impl ActionContext {
-    /// The user clicked something.
+    /// The user started the actions, with a click, a key, or a gesture for example.
     pub fn user_interaction() -> Self {
         Self {
             is_user_interaction: true,
@@ -59,6 +61,7 @@ impl ActionContext {
         }
     }
 
+    /// False when the actions run by themselves, as when a scene opens or a time is over.
     pub fn is_user_interaction(&self) -> bool {
         self.is_user_interaction
     }
@@ -73,9 +76,12 @@ impl ActionContext {
     }
 }
 
+/// How one action of an action map ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ActionOutcome {
+    /// The action ran without an error.
     Done,
+    /// The action returned this error.
     Failed(Error),
     /// Neither the SDK nor the app knows the action.
     Unknown,
