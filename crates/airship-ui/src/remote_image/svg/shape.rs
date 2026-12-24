@@ -137,8 +137,9 @@ impl Lengths {
                     Some(factor) => self.growth *= factor.max(1.),
                     None => self.largest = self.largest.max(absolute(length)),
                 },
-                // Such as `larger`, or `xx-large`.
-                Err(_) if name == "font-size" => self.growth *= 2.,
+                Err(_) if matches!(value.trim(), "large" | "x-large" | "xx-large" | "larger") => {
+                    self.growth *= 2.;
+                }
                 Err(_) => {}
             },
             _ => {}

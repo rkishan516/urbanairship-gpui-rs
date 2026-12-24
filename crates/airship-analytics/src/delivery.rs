@@ -357,6 +357,7 @@ impl Delivery {
                     tracing::warn!(?lane, %error, "a report was rejected");
                     route.outbox.remove(&batch);
                     dropped += 1;
+                    largest = usize::MAX;
                 }
                 Err(error) => {
                     return Err(Failure {
@@ -384,8 +385,8 @@ impl From<Error> for Failure {
     }
 }
 
-/// The server will never accept one of these reports, or not all of them at once. Any other refusal is about the credentials, the
-/// address or a proxy, and says nothing about them.
+/// The server will never accept one of these reports, or not all of them at once. Any other
+/// refusal is about the credentials, the address or a proxy, and says nothing about them.
 fn is_about_the_reports(error: &Error) -> bool {
     matches!(error.status(), Some(400 | 413 | 422))
 }

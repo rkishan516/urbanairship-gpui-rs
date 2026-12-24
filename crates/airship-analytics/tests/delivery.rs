@@ -249,7 +249,7 @@ async fn a_batch_that_is_too_large_is_sent_in_parts() {
         });
         json_response(if is_too_large { 413 } else { 200 }, json!({}))
     });
-    for name in ["1", "2", "huge", "3", "4"] {
+    for name in ["1", "2", "huge", "3", "4", "5", "6"] {
         f.track(name).await;
     }
     f.deliver().await;
@@ -262,16 +262,18 @@ async fn a_batch_that_is_too_large_is_sent_in_parts() {
         })
         .collect();
     let expected = json!([
-        ["1", "2", "huge", "3", "4"],
-        ["1", "2"],
-        ["huge", "3"],
+        ["1", "2", "huge", "3", "4", "5", "6"],
+        ["1", "2", "huge"],
+        ["1"],
+        ["2"],
         ["huge"],
         ["3"],
-        ["4"]
+        ["4", "5"],
+        ["6"]
     ]);
     assert_eq!(json!(batches), expected);
     f.advance(Duration::from_secs(3600)).await;
-    assert_eq!(f.requests(WARP9).len(), 6);
+    assert_eq!(f.requests(WARP9).len(), 8);
 }
 
 #[tokio::test]

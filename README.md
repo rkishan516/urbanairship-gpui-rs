@@ -410,7 +410,7 @@ The SDK remembers the choice for the next start. The features are `Push`, `InApp
 
 What happens to the data depends on who switches a feature off:
 
-- When your app switches a feature off, the SDK deletes what it stored for it: queued events and identifiers, unsent edits, and what it knows about the contact. A new contact follows.
+- When your app switches a feature off, the SDK deletes what it stored for it: queued events and identifiers, unsent edits, and what it knows about the contact. Switching off `Contacts` also starts a new contact.
 - When someone switches a feature off for the whole project at Airship, the SDK stops using it and keeps the data. It goes on when the feature is back.
 
 For an app that must never send analytics, `Config::builder(..).disable_analytics(true)` turns them off for good.
@@ -460,7 +460,7 @@ The demo has a page for every part of the SDK, and shows the requests that the S
 
 With `-- --system-notifications` at the end, pushes appear as system notifications.
 
-To run the demo against your Airship project, set these environment variables. Each start registers a new channel there, and channels may affect your bill.
+To run the demo against your Airship project, set these environment variables. The first start registers a channel there, which may affect your bill. Later starts use the same channel. The demo keeps it in the directory `airship-gpui-demo-<hash of the app key>` in the system's temporary directory. Delete the directory to start with a new channel.
 
 | Variable | Value |
 | --- | --- |
@@ -537,7 +537,7 @@ Different because of GPUI:
 
 Limits that this SDK sets itself:
 
-- An image can take 128 MB of memory once it is decoded. Larger ones are not shown.
+- An image can take 128 MB of memory once it is decoded. A longer animation is cut to the frames that fit, and a larger SVG is drawn smaller. Other images above the limit are not shown.
 - An SVG image cannot read files or load anything from the network, so pictures and styles that it links to are missing.
 - Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.
 

@@ -291,6 +291,10 @@ fn arcs_of_endless_length_are_refused() {
         slice.repeat(2000),
         dots.repeat(2000)
     ))));
+    let texts = ["medium", "inherit", "1rem", "small"]
+        .map(|size| format!(r#"<text font-size="{size}">a</text>"#).repeat(25));
+    let boxes = r#"<rect rx="50%" width="1" height="1"/>"#.repeat(40);
+    assert!(shows_something(svg(&format!("{}{boxes}", texts.concat()))));
 }
 
 #[test]

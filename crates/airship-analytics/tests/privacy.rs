@@ -239,6 +239,32 @@ async fn an_opt_out_during_a_remote_switch_off_discards_reports() {
 }
 
 #[tokio::test]
+async fn a_screen_shown_during_a_remote_switch_off_counts_from_its_end() {
+    let f = Fixture::new();
+    let privacy = f.harness.context.privacy.clone();
+    f.analytics.track_screen("a").await.unwrap();
+    f.advance(Duration::from_secs(10)).await;
+    privacy.set_remotely_disabled([Feature::Analytics].into());
+    let shown = f.analytics.track_screen("b").await;
+    assert_eq!(shown, Err(Error::AnalyticsDisabled));
+    f.advance(Duration::from_secs(100)).await;
+    privacy.set_remotely_disabled(Default::default());
+    f.advance(Duration::from_secs(300)).await;
+    f.analytics.track_screen("c").await.unwrap();
+    f.deliver().await;
+    let visits: Vec<_> = (f.sent(WARP9).iter())
+        .filter(|event| event["type"] == "screen_tracking")
+        .map(|event| {
+            (
+                event["data"]["screen"].clone(),
+                event["data"]["duration"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(visits, [(json!("b"), json!("300.000"))]);
+}
+
+#[tokio::test]
 async fn disabling_data_collection_discards_everything() {
     let f = Fixture::new();
     f.analytics.set_metered_usage_enabled(true);
