@@ -4,6 +4,7 @@ use airship::{
     Airship, AirshipBuilder, Config, CoreContext, PushTransport, Result,
     layout::environment::Breakpoints,
 };
+use airship_forms::Registration;
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
 use airship_scene_view::{HostNeed, HostView};
 use airship_ui::{Scheme, ToastAlign, ToastEdge};
@@ -14,6 +15,7 @@ type BeforeStart = Box<dyn FnOnce(&Airship, &mut App) -> Result<()>>;
 type OpenPreferenceCenter = Rc<dyn Fn(&str, &mut App)>;
 type OpenWindow = Rc<dyn Fn(&mut App)>;
 type OpenUrl = Rc<dyn Fn(&str, bool, &mut App) -> bool>;
+type OnRegistration = Rc<dyn Fn(&Registration, &mut App)>;
 type Share = Rc<dyn Fn(&str, &mut App)>;
 
 /// What [`init`](crate::init) needs from the app. Only the configuration is required.
@@ -33,6 +35,7 @@ pub(crate) struct Hooks {
     pub open_url: Option<OpenUrl>,
     pub open_window: Option<OpenWindow>,
     pub share: Option<Share>,
+    pub registration: Option<OnRegistration>,
     pub preference_center_theme: PreferenceCenterTheme,
     pub preference_center_text: PreferenceCenterText,
     pub words: Words,
@@ -135,6 +138,7 @@ impl Options {
                 open_url: None,
                 open_window: None,
                 share: None,
+                registration: None,
                 preference_center_theme: PreferenceCenterTheme::default(),
                 preference_center_text: PreferenceCenterText::default(),
                 words: Words::default(),
@@ -201,10 +205,18 @@ impl Options {
         self
     }
 
-    /// Sees every URL that an action opens. Returning false leaves it to the system. The flag
-    /// is false when nobody clicked, as with an automation's actions.
+    /// Sees every URL that an action opens, and every link in a form or a preference center.
+    /// Returning false leaves it to the system. The flag is false when nobody clicked, as with
+    /// an automation's actions.
     pub fn on_open_url(mut self, open: impl Fn(&str, bool, &mut App) -> bool + 'static) -> Self {
         self.hooks.open_url = Some(Rc::new(open));
+        self
+    }
+
+    /// Hears of every address that a form or a form dialog of this crate registered. The events
+    /// of the form itself come as well.
+    pub fn on_registration(mut self, hear: impl Fn(&Registration, &mut App) + 'static) -> Self {
+        self.hooks.registration = Some(Rc::new(hear));
         self
     }
 
@@ -226,10 +238,11 @@ impl Options {
         self
     }
 
-    /// Draws messages and preference centers light or dark, whatever the window is. For an app
-    /// with a theme of its own. Forms have one in their options.
+    /// Draws messages, preference centers, forms and prompts light or dark, whatever the window
+    /// is. For an app with a theme of its own.
     ///
-    /// A scheme in the [preference center theme](Self::preference_center_theme) counts more.
+    /// A scheme in the [preference center theme](Self::preference_center_theme), or in the
+    /// theme of a form or prompt, counts more.
     pub fn scheme(mut self, scheme: Scheme) -> Self {
         self.hooks.scheme = Some(scheme);
         self

@@ -22,7 +22,11 @@ pub fn open<'a>(fake: &Fake, cx: &'a mut TestAppContext) -> Screen<'a> {
     let services = std::sync::Arc::new(fake.clone());
     let server = fake.clone();
     let images: airship_ui::ImageLoader = std::sync::Arc::new(move |url| {
-        let offline = server.server().icons_offline;
+        let offline = {
+            let mut server = server.server();
+            server.icon_loads += 1;
+            server.icons_offline
+        };
         Box::pin(async move {
             match url.as_str() {
                 ICON if !offline => Ok(SVG.to_vec()),

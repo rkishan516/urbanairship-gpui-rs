@@ -18,6 +18,10 @@ const DISMISS: SharedString = SharedString::new_static("dismiss");
 
 impl Render for PreferenceCenterView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.was_drawn {
+            self.was_drawn = true;
+            self.refresh(cx);
+        }
         let scheme = self
             .theme
             .scheme

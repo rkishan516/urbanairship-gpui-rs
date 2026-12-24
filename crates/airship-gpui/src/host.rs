@@ -3,14 +3,21 @@
 use std::sync::Arc;
 
 use airship::{
-    AppHost, Error, NavigationHandler, PermissionDelegate, PermissionStatus, Result, Storage,
+    ActionContext, AppHost, Error, NavigationHandler, PermissionDelegate, PermissionStatus, Result,
+    Storage,
 };
 use airship_core::StorageExt;
 use async_trait::async_trait;
 use gpui::{App, ClipboardItem};
+use serde_json::{Map, Value};
 use url::Url;
 
-use crate::{foreground::Foreground, preferences::open_preference_center, sdk::Sdk, stage};
+use crate::{
+    foreground::Foreground,
+    preferences::open_preference_center,
+    sdk::{AirshipExt, Sdk},
+    stage,
+};
 
 pub(crate) struct Desktop(pub Foreground);
 
@@ -49,6 +56,14 @@ fn share(text: String, cx: &mut App) {
     if let Some(front) = stage::front(cx) {
         front.update(cx, |layer, _, cx| layer.say(copied, cx)).ok();
     }
+}
+
+/// Opens a link that the user clicked in a form or a preference center, the way actions do: the
+/// app sees it first, and only addresses that are safe to hand to the system go there.
+pub(crate) fn open_link(url: &str, cx: &mut App) {
+    let open = Map::from_iter([("open_external_url_action".to_owned(), Value::from(url))]);
+    let actions = cx.airship().actions();
+    drop(actions.run(&open, ActionContext::user_interaction()));
 }
 
 /// Asks the hook of the app before a URL leaves it.

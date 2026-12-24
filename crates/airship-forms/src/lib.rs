@@ -20,7 +20,7 @@ mod theme;
 mod timing;
 
 pub use address::Country;
-pub use environment::Environment;
+pub use environment::{Environment, OpenUrl};
 pub use form::{Registration, SubscriptionEvent, SubscriptionForm};
 pub use i18n::Translations;
 pub use modal::{Automatic, DisplayPredicate, ModalEvent, ModalOptions, SubscriptionModal};
@@ -34,4 +34,4 @@ pub use text::{FormString, FormText, PromptString, PromptText};
 pub use theme::{Palette, Theme};
 pub use timing::Timing;
 
-pub use airship_ui::{ToastAlign, ToastEdge};
+pub use airship_ui::{Scheme, ToastAlign, ToastEdge};

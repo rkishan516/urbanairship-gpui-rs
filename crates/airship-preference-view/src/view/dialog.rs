@@ -65,7 +65,7 @@ impl PreferenceCenterView {
         let mut form = None;
         let (sheet, first) = match dialog {
             Dialog::Add(add) => {
-                add.paint(colors, cx);
+                add.paint(&self.text, colors, cx);
                 form = Some(&**add);
                 (
                     Sheet::prompt(&add.action.view, &self.text),
@@ -161,7 +161,7 @@ impl PreferenceCenterView {
             }))
             .children(sheet.description.map(muted))
             .children(form.map(|form| self.fields(form, colors)))
-            .children(sheet.footer.map(|footer| footer_text(&footer, colors)))
+            .children(sheet.footer.map(|footer| self.footer_text(&footer, colors)))
             .child(buttons);
         Some(
             Modal::new("dialog")
@@ -196,7 +196,7 @@ impl PreferenceCenterView {
             .children(form.country.clone())
             .child(name(form.name(&self.text)))
             .child(form.input.clone())
-            .children(form.error.clone().map(|error| {
+            .children(form.error(&self.text).map(|error| {
                 div()
                     .id("dialog/error")
                     .role(Role::Alert)
@@ -204,38 +204,39 @@ impl PreferenceCenterView {
                     .child(text!(error))
             }))
     }
+
+    /// The small print, which can have links.
+    fn footer_text(&self, source: &str, colors: &PreferenceCenterColors) -> AnyElement {
+        let services = self.services.clone();
+        let accent: Hsla = colors.accent;
+        let spans = markdown::parse(source).into_iter().map(|run| {
+            let link = run.style.link.map(SharedString::from);
+            TextSpan::new(
+                run.text,
+                SpanStyle {
+                    bold: run.style.bold,
+                    italic: run.style.italic,
+                    strikethrough: run.style.strikethrough,
+                    underline: link.is_some(),
+                    color: link.is_some().then_some(accent),
+                    link,
+                    ..SpanStyle::default()
+                },
+            )
+        });
+        div()
+            .text_color(colors.secondary_text)
+            .child(
+                RichText::new("dialog/footer", spans)
+                    .focus_ring(accent)
+                    .on_link(move |link, _, cx| services.open_url(link, cx)),
+            )
+            .into_any_element()
+    }
 }
 
 fn dialog_button(element: Button, button: PromptButton) -> Button {
     element.when_some(button.content_description, |element, spoken| {
         element.aria_label(spoken)
     })
-}
-
-/// The small print, which can have links.
-fn footer_text(source: &str, colors: &PreferenceCenterColors) -> AnyElement {
-    let accent: Hsla = colors.accent;
-    let spans = markdown::parse(source).into_iter().map(|run| {
-        let link = run.style.link.map(SharedString::from);
-        TextSpan::new(
-            run.text,
-            SpanStyle {
-                bold: run.style.bold,
-                italic: run.style.italic,
-                strikethrough: run.style.strikethrough,
-                underline: link.is_some(),
-                color: link.is_some().then_some(accent),
-                link,
-                ..SpanStyle::default()
-            },
-        )
-    });
-    div()
-        .text_color(colors.secondary_text)
-        .child(
-            RichText::new("dialog/footer", spans)
-                .focus_ring(accent)
-                .on_link(|link, _, cx| cx.open_url(link)),
-        )
-        .into_any_element()
 }

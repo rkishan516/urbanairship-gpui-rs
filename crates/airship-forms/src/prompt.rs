@@ -5,9 +5,9 @@ use airship_ui::{
     Button, FocusScope, RemoteImage, Toast, ToastAlign, ToastEdge, ToastEvent, ToastOptions,
 };
 use gpui::{
-    AnyElement, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Hsla,
-    InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Task, WeakEntity, WeakFocusHandle, Window, canvas, div,
+    AnyElement, AnyWindowHandle, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, Task, WeakFocusHandle, Window, canvas, div,
     point, prelude::FluentBuilder, px, text,
 };
 
@@ -120,7 +120,8 @@ pub struct OptInPrompt {
     timer: Option<Task<()>>,
     opt_in: Option<Task<()>>,
     toast: Option<Entity<Toast>>,
-    is_shown: bool,
+    /// What waits for an answer. The toast keeps showing it while it slides out.
+    face: Option<Entity<Face>>,
 }
 
 impl EventEmitter<PromptEvent> for OptInPrompt {}
@@ -152,7 +153,7 @@ impl OptInPrompt {
             timer: None,
             opt_in: None,
             toast: None,
-            is_shown: false,
+            face: None,
         };
         if prompt.options.automatic {
             prompt.prompt(cx);
@@ -165,7 +166,7 @@ impl OptInPrompt {
     /// shown.
     pub fn prompt(&mut self, cx: &mut Context<Self>) {
         let is_waiting = self.schedule.is_waiting();
-        if self.check.is_some() || self.opt_in.is_some() || is_waiting || self.is_shown {
+        if self.check.is_some() || self.opt_in.is_some() || is_waiting || self.is_shown() {
             return;
         }
         let services = self.services.clone();
@@ -181,19 +182,26 @@ impl OptInPrompt {
     }
 
     pub fn is_shown(&self) -> bool {
-        self.is_shown
+        self.face.is_some()
     }
 
-    /// Hides the prompt and opts the user in, as if they had clicked the button.
+    /// Hides the prompt and opts the user in, as if they had clicked the button. Does nothing
+    /// while no prompt is shown, so only the first answer counts.
     pub fn accept(&mut self, cx: &mut Context<Self>) {
+        if !self.is_shown() {
+            return;
+        }
         cx.emit(PromptEvent::Accepted);
         self.hide(cx);
         self.start_opt_in(cx);
     }
 
     /// Hides the prompt until the ask-again delay has passed, as if the user had clicked the
-    /// button.
+    /// button. Does nothing while no prompt is shown.
     pub fn deny(&mut self, cx: &mut Context<Self>) {
+        if !self.is_shown() {
+            return;
+        }
         cx.emit(PromptEvent::Denied);
         self.hide(cx);
     }
@@ -202,10 +210,10 @@ impl OptInPrompt {
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.check = None;
         self.schedule.stop();
-        if !self.is_shown {
+        let Some(face) = self.face.take() else {
             return;
-        }
-        self.is_shown = false;
+        };
+        face.update(cx, Face::retire);
         if let Some(toast) = &self.toast {
             toast.update(cx, |toast, cx| toast.dismiss(cx));
         }
@@ -258,9 +266,9 @@ impl OptInPrompt {
             theme: self.options.theme.clone(),
             strings: self.strings.clone(),
             logo: self.logo.clone(),
-            prompt: cx.weak_entity(),
             focus: cx.focus_handle(),
             came_from: None,
+            is_retired: false,
         };
         let options = ToastOptions {
             edge: self.options.edge,
@@ -269,7 +277,12 @@ impl OptInPrompt {
             ..ToastOptions::default()
         };
         let face = cx.new(|_| face);
-        let toast = cx.new(|cx| Toast::new(face, options, cx));
+        cx.subscribe(&face, |prompt, _, answer, cx| match answer {
+            Answer::Accept => prompt.accept(cx),
+            Answer::Deny => prompt.deny(cx),
+        })
+        .detach();
+        let toast = cx.new(|cx| Toast::new(face.clone(), options, cx));
         cx.subscribe(&toast, |prompt, gone, ToastEvent::Dismissed(_), cx| {
             if prompt.toast.as_ref() == Some(&gone) {
                 prompt.toast = None;
@@ -278,7 +291,7 @@ impl OptInPrompt {
         })
         .detach();
         self.toast = Some(toast);
-        self.is_shown = true;
+        self.face = Some(face);
         cx.emit(PromptEvent::Shown);
         cx.notify();
     }
@@ -309,22 +322,33 @@ impl Render for OptInPrompt {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Answer {
+    Accept,
+    Deny,
+}
+
 /// What slides in.
 struct Face {
     kind: PromptKind,
     theme: Theme,
     strings: Strings<PromptString>,
     logo: Option<Entity<RemoteImage>>,
-    prompt: WeakEntity<OptInPrompt>,
     focus: FocusHandle,
     /// What had focus before the user tabbed in here.
-    came_from: Option<WeakFocusHandle>,
+    came_from: Option<(AnyWindowHandle, WeakFocusHandle)>,
+    /// The prompt is over, and this is only sliding out.
+    is_retired: bool,
 }
+
+impl EventEmitter<Answer> for Face {}
 
 impl Render for Face {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.focus.contains_focused(window, cx) {
-            self.came_from = window.focused(cx).map(|focused| focused.downgrade());
+            self.came_from = window
+                .focused(cx)
+                .map(|focused| (window.window_handle(), focused.downgrade()));
         }
         let face = match self.kind {
             PromptKind::Alert => self.alert(window, cx),
@@ -339,17 +363,31 @@ impl Render for Face {
 }
 
 impl Face {
-    fn answer(
-        &mut self,
-        answer: fn(&mut OptInPrompt, &mut Context<OptInPrompt>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let came_from = self.came_from.as_ref().and_then(|focus| focus.upgrade());
-        if let Some(focus) = came_from.filter(|_| self.focus.contains_focused(window, cx)) {
-            window.focus(&focus, cx);
+    fn answer(&self, answer: Answer, cx: &mut Context<Self>) {
+        if !self.is_retired {
+            cx.emit(answer);
         }
-        self.prompt.update(cx, answer).ok();
+    }
+
+    /// Takes no more answers and gives focus back.
+    fn retire(&mut self, cx: &mut Context<Self>) {
+        self.is_retired = true;
+        let Some((window, came_from)) = self.came_from.take() else {
+            return;
+        };
+        let here = self.focus.clone();
+        // The window may be the one that handles the click right now.
+        cx.defer(move |cx| {
+            window
+                .update(cx, |_, window, cx| {
+                    if here.contains_focused(window, cx)
+                        && let Some(came_from) = came_from.upgrade()
+                    {
+                        window.focus(&came_from, cx);
+                    }
+                })
+                .ok();
+        });
     }
 
     fn alert(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -408,17 +446,15 @@ impl Face {
                             .flex_wrap()
                             .justify_end()
                             .gap_2()
-                            .child(button("deny", PromptString::Deny).on_click(cx.listener(
-                                |face, _, window, cx| {
-                                    face.answer(OptInPrompt::deny, window, cx);
-                                },
-                            )))
+                            .child(button("deny", PromptString::Deny).on_click(
+                                cx.listener(|face, _, _, cx| face.answer(Answer::Deny, cx)),
+                            ))
                             .child(
                                 button("accept", PromptString::Accept)
                                     .bg(palette.accent)
                                     .text_color(palette.on_accent)
-                                    .on_click(cx.listener(|face, _, window, cx| {
-                                        face.answer(OptInPrompt::accept, window, cx);
+                                    .on_click(cx.listener(|face, _, _, cx| {
+                                        face.answer(Answer::Accept, cx);
                                     })),
                             ),
                     ),
@@ -440,9 +476,7 @@ impl Face {
             .hover(|style| style.opacity(0.85))
             .active(|style| style.opacity(0.7))
             .child(bell_shape(palette.on_accent).size_full())
-            .on_click(cx.listener(|face, _, window, cx| {
-                face.answer(OptInPrompt::accept, window, cx);
-            }))
+            .on_click(cx.listener(|face, _, _, cx| face.answer(Answer::Accept, cx)))
             .into_any_element()
     }
 }

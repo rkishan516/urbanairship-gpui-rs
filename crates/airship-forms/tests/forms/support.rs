@@ -37,6 +37,7 @@ impl Computer {
             storage: Arc::new(self.storage.clone()),
             locale: locale.parse().expect("a valid locale"),
             images: Arc::new(|_| async { Err(std::io::Error::other("offline").into()) }.boxed()),
+            open_url: Arc::new(|url, cx| cx.open_url(url)),
         }
     }
 

@@ -1,8 +1,6 @@
 //! The fields that ask for a new email address or phone number.
 
-use airship_remote::preference_center::{
-    ErrorMessages, ManagementAction, Registration, SmsOptions, SmsSender,
-};
+use airship_remote::preference_center::{ManagementAction, Registration, SmsOptions, SmsSender};
 use airship_ui::{
     InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
 };
@@ -17,13 +15,22 @@ use crate::{
     theme::PreferenceCenterColors,
 };
 
+/// Why the address is not added yet.
+#[derive(Clone, Copy)]
+pub(super) enum Mistake {
+    /// It cannot be an address, or Airship refused it.
+    Invalid,
+    /// Something else went wrong, and the same address may work next time.
+    Failed,
+}
+
 pub(super) struct AddressForm {
     pub(super) action: ManagementAction,
     registration: Registration,
     pub(super) input: Entity<TextInput>,
     /// Only if there is something to choose.
     pub(super) country: Option<Entity<Select>>,
-    pub(super) error: Option<SharedString>,
+    pub(super) error: Option<Mistake>,
     pub(super) sending: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -31,7 +38,6 @@ pub(super) struct AddressForm {
 impl AddressForm {
     pub(super) fn new(
         control: AddControl,
-        text: &PreferenceCenterText,
         window: &mut Window,
         cx: &mut Context<PreferenceCenterView>,
     ) -> Self {
@@ -47,8 +53,7 @@ impl AddressForm {
         let mut subscriptions = vec![on_input];
         let country = match &control.registration {
             Registration::Sms(options) if options.senders.len() > 1 => {
-                let label = or(&options.country_label, &text.country);
-                let country = countries(options, label, window, cx);
+                let country = countries(options, window, cx);
                 subscriptions.push(cx.subscribe(&country, |view, _, _: &SelectEvent, cx| {
                     view.address_changed(cx)
                 }));
@@ -56,7 +61,7 @@ impl AddressForm {
             }
             _ => None,
         };
-        let mut form = Self {
+        Self {
             action: control.action,
             registration: control.registration,
             input,
@@ -64,9 +69,7 @@ impl AddressForm {
             error: None,
             sending: false,
             _subscriptions: subscriptions,
-        };
-        form.set_error(None, text, cx);
-        form
+        }
     }
 
     pub(super) fn country_name(&self, text: &PreferenceCenterText) -> Option<SharedString> {
@@ -120,41 +123,31 @@ impl AddressForm {
         options.senders.get(country.unwrap_or(0))
     }
 
-    pub(super) fn reject(&mut self, text: &PreferenceCenterText, cx: &mut App) {
-        let error = or(&self.error_messages().invalid, &text.invalid_address);
-        self.set_error(Some(error), text, cx);
-    }
-
-    pub(super) fn tell_failed(&mut self, text: &PreferenceCenterText, cx: &mut App) {
-        let error = or(&self.error_messages().other, &text.action_failed);
-        self.set_error(Some(error), text, cx);
-    }
-
-    fn error_messages(&self) -> &ErrorMessages {
-        match &self.registration {
+    /// What to tell the user about the last attempt.
+    pub(super) fn error(&self, text: &PreferenceCenterText) -> Option<SharedString> {
+        let messages = match &self.registration {
             Registration::Email(options) => &options.error_messages,
             Registration::Sms(options) => &options.error_messages,
-        }
+        };
+        Some(match self.error? {
+            Mistake::Invalid => or(&messages.invalid, &text.invalid_address),
+            Mistake::Failed => or(&messages.other, &text.action_failed),
+        })
     }
 
-    /// Also puts the error into the name of the field, because GPUI cannot link the two.
-    pub(super) fn set_error(
-        &mut self,
-        error: Option<SharedString>,
+    /// Dresses the fields and names them for assistive technology.
+    pub(super) fn paint(
+        &self,
         text: &PreferenceCenterText,
+        colors: &PreferenceCenterColors,
         cx: &mut App,
     ) {
-        self.error = error;
         let name = self.name(text);
-        let label = match &self.error {
+        // GPUI cannot link the error to the field, so the name of the field has it too.
+        let label = match self.error(text) {
             Some(error) => format!("{name}. {error}").into(),
             None => name,
         };
-        self.input
-            .update(cx, |input, cx| input.set_label(label, cx));
-    }
-
-    pub(super) fn paint(&self, colors: &PreferenceCenterColors, cx: &mut App) {
         let placeholder = match &self.registration {
             Registration::Email(options) => options.placeholder_text.clone(),
             Registration::Sms(options) => self
@@ -166,6 +159,7 @@ impl AddressForm {
             None => colors.control,
         };
         self.input.update(cx, |input, cx| {
+            input.set_label(label, cx);
             input.set_placeholder(placeholder.unwrap_or_default(), cx);
             input.set_style(|style| boxed(style, colors).border_color(border), cx);
             input.set_focused_style(|style| style.border_color(colors.accent), cx);
@@ -176,10 +170,11 @@ impl AddressForm {
             };
             input.set_colors(colors, cx);
         });
-        let Some(country) = &self.country else {
+        let (Some(country), Some(name)) = (&self.country, self.country_name(text)) else {
             return;
         };
         country.update(cx, |country, cx| {
+            country.set_label(name, cx);
             country.set_style(|style| boxed(style, colors), cx);
             country.set_focused_style(|style| style.border_color(colors.accent), cx);
             let colors = SelectColors {
@@ -193,12 +188,7 @@ impl AddressForm {
     }
 }
 
-fn countries(
-    options: &SmsOptions,
-    label: SharedString,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<Select> {
+fn countries(options: &SmsOptions, window: &mut Window, cx: &mut App) -> Entity<Select> {
     // One number can send to several countries, so only the position tells them apart.
     let countries = options.senders.iter().enumerate().map(|(ix, sender)| {
         let label = format!("{} ({})", sender.display_name, sender.country_calling_code);
@@ -206,7 +196,6 @@ fn countries(
     });
     cx.new(|cx| {
         let mut select = Select::new(countries.collect(), window, cx);
-        select.set_label(label, cx);
         select.set_selected(Some("0"), cx);
         select
     })

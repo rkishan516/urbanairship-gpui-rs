@@ -10,9 +10,12 @@ use airship_remote::preference_center::{ActionMessage, ManagementAction, Resend}
 use futures::future::BoxFuture;
 use gpui::{AppContext, Context, EntityId, SharedString, Task, Window};
 
-use super::{Notice, PreferenceCenterEvent, PreferenceCenterView, address_form::AddressForm};
+use super::{
+    Notice, PreferenceCenterEvent, PreferenceCenterView,
+    address_form::{AddressForm, Mistake},
+};
 use crate::{
-    rows::{AddControl, Content, Row},
+    rows::{AddControl, Content, KnownChannels, Row},
     services::{AddedChannel, ContactChannel, ContactChannelServices},
     text::PreferenceCenterText,
 };
@@ -23,8 +26,9 @@ const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// Belongs to one contact, and is replaced as a whole when the contact changes.
 #[derive(Default)]
 pub(super) struct Addresses {
-    /// `None` if the host does not manage them.
+    /// `None` if the host does not manage them, or if they never loaded.
     channels: Option<Vec<ContactChannel>>,
+    load_failed: bool,
     /// The ids of the channels that are being removed, which are off the screen already.
     removing: HashSet<String>,
     /// The buttons that send another confirmation and are not available yet.
@@ -42,10 +46,16 @@ pub(super) enum Dialog {
 }
 
 impl Addresses {
-    pub(super) fn shown(&self) -> Option<Vec<ContactChannel>> {
-        let channels = self.channels.as_ref()?.iter();
+    pub(super) fn shown(&self) -> Option<KnownChannels> {
+        if self.channels.is_none() && !self.load_failed {
+            return None;
+        }
+        let channels = self.channels.iter().flatten();
         let stays = |channel: &&ContactChannel| !self.removing.contains(&channel.channel_id);
-        Some(channels.filter(stays).cloned().collect())
+        Some(KnownChannels {
+            channels: channels.filter(stays).cloned().collect(),
+            load_failed: self.load_failed,
+        })
     }
 
     pub(super) fn hold_back_resends(&self, rows: &mut [Row]) {
@@ -63,14 +73,27 @@ impl Addresses {
 }
 
 impl PreferenceCenterView {
-    /// Takes the loaded channels. As far as we know, one that was not here before has just got
-    /// its confirmation message, so the button for another one has to wait.
+    /// Takes the loaded channels, or `None` if there are none to show here.
+    ///
+    /// One that joins those on screen has probably just got its confirmation message, so the
+    /// button for another one has to wait. Those of the first list may have been waiting for days.
     pub(super) fn channels_loaded(
         &mut self,
-        channels: Option<Vec<ContactChannel>>,
+        channels: Option<Result<Vec<ContactChannel>>>,
         cx: &mut Context<Self>,
     ) {
-        let known = std::mem::replace(&mut self.addresses.channels, channels).unwrap_or_default();
+        let channels = match channels.transpose() {
+            Ok(channels) => channels,
+            Err(error) => {
+                self.addresses.load_failed = true;
+                cx.emit(PreferenceCenterEvent::ContactChannelFailed(error));
+                return;
+            }
+        };
+        self.addresses.load_failed = false;
+        let Some(known) = std::mem::replace(&mut self.addresses.channels, channels) else {
+            return;
+        };
         let known: HashSet<String> = known.into_iter().map(|it| it.channel_id).collect();
         let Some(ledger) = &self.ledger else {
             return;
@@ -89,7 +112,7 @@ impl PreferenceCenterView {
         if let Some(Dialog::Add(form)) = &mut self.addresses.dialog
             && form.error.is_some()
         {
-            form.set_error(None, &self.text, cx);
+            form.error = None;
             cx.notify();
         }
     }
@@ -172,7 +195,7 @@ impl PreferenceCenterView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let form = AddressForm::new(control, &self.text, window, cx);
+        let form = AddressForm::new(control, window, cx);
         self.open(Dialog::Add(Box::new(form)), window, cx);
     }
 
@@ -200,11 +223,11 @@ impl PreferenceCenterView {
         }
         cx.notify();
         let Some(address) = form.address(cx) else {
-            form.reject(&self.text, cx);
+            form.error = Some(Mistake::Invalid);
             window.focus(&form.focus_handle(cx), cx);
             return;
         };
-        form.set_error(None, &self.text, cx);
+        form.error = None;
         form.sending = true;
         let form = form.id();
         self.manage(
@@ -244,14 +267,14 @@ impl PreferenceCenterView {
             }
             Ok(AddedChannel::Invalid) => {
                 if let Some(open) = open {
-                    open.reject(&self.text, cx);
+                    open.error = Some(Mistake::Invalid);
                     window.focus(&open.focus_handle(cx), cx);
                 }
             }
             Err(error) => {
                 match open {
                     Some(open) => {
-                        open.tell_failed(&self.text, cx);
+                        open.error = Some(Mistake::Failed);
                         window.focus(&open.focus_handle(cx), cx);
                     }
                     None => self.notify_user(Notice::ActionFailed, cx),

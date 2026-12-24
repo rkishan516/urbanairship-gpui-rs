@@ -3,6 +3,7 @@ use airship_remote::preference_center::{
     ContactLists, PreferenceCenter, SmsSender, SubscriptionEdit,
 };
 use async_trait::async_trait;
+use gpui::App;
 use serde_json::{Map, Value};
 
 /// What a preference center needs from the rest of the SDK.
@@ -30,6 +31,12 @@ pub trait PreferenceCenterServices: Send + Sync + 'static {
 
     /// Runs the actions of an alert's button, keyed by action name.
     async fn run_actions(&self, actions: Map<String, Value>) -> Result<()>;
+
+    /// Opens a link in the small print of a dialog. By default the system opens it, whatever its
+    /// scheme.
+    fn open_url(&self, url: &str, cx: &mut App) {
+        cx.open_url(url);
+    }
 
     /// Manages the contact's email addresses and phone numbers. `None`, the default, leaves the
     /// items that show them out of the preference center.

@@ -14,14 +14,15 @@ use gpui::{App, AppContext, AsyncApp, Entity, Subscription, Task, WeakEntity, Wi
 use serde_json::{Map, Value};
 
 use crate::{
+    host::open_link,
     sdk::{AirshipExt, Sdk},
     stage,
 };
 
 /// The preference center `id`, for a page or a window of the app.
 ///
-/// It follows its definition, the notification opt-in and the contact. Give it a parent with a
-/// height: it fills it and scrolls.
+/// It loads when it is drawn for the first time, and follows its definition, the notification
+/// opt-in and the contact. Give it a parent with a height: it fills it and scrolls.
 ///
 /// # Panics
 ///
@@ -39,13 +40,13 @@ pub fn preference_center(
     let text = sdk.hooks.preference_center_text.clone();
     let view = cx.new(|cx| {
         let services = Arc::new(Services(airship.clone()));
-        let mut view = PreferenceCenterView::new(id, services, images, window, cx);
+        let mut view = PreferenceCenterView::new(id.clone(), services, images, window, cx);
         view.set_theme(theme, cx);
         view.set_text(text, cx);
         view.set_conditions(airship.preference_centers().conditions(), cx);
         view
     });
-    let follow = follow(view.downgrade(), airship, cx);
+    let follow = follow(view.downgrade(), id, airship, cx);
     keep(follow, &view, cx).detach();
     view
 }
@@ -79,16 +80,24 @@ fn keep(task: Task<()>, view: &Entity<PreferenceCenterView>, cx: &mut App) -> Su
     cx.observe_release(view, move |_, _| drop(task))
 }
 
-fn follow(view: WeakEntity<PreferenceCenterView>, airship: Airship, cx: &mut App) -> Task<()> {
+fn follow(
+    view: WeakEntity<PreferenceCenterView>,
+    id: String,
+    airship: Airship,
+    cx: &mut App,
+) -> Task<()> {
     enum Change {
         OptIn,
         Contact,
-        Definition,
+        Definition(Option<PreferenceCenter>),
     }
     let opt_in = airship.push().opt_in_changes().map(|_| Change::OptIn);
     let contact = airship.contact().changes().map(|_| Change::Contact);
     let definitions = airship.preference_centers().changes();
-    let definitions = definitions.map(|_| Change::Definition);
+    let definitions = definitions.map(move |centers| {
+        let mut centers = centers.into_iter();
+        Change::Definition(centers.find(|center| center.id == id))
+    });
     let mut changes = stream::select(stream::select(opt_in, contact), definitions);
     cx.spawn(async move |cx: &mut AsyncApp| {
         let centers = airship.preference_centers();
@@ -99,7 +108,9 @@ fn follow(view: WeakEntity<PreferenceCenterView>, airship: Airship, cx: &mut App
                     view.update(cx, |view, cx| view.set_conditions(conditions, cx))
                 }
                 Change::Contact => view.update(cx, |view, cx| view.contact_changed(cx)),
-                Change::Definition => view.update(cx, |view, cx| view.refresh(cx)),
+                Change::Definition(center) => {
+                    view.update(cx, |view, cx| view.definition_changed(center, cx))
+                }
             };
             if is_open.is_err() {
                 return;
@@ -140,6 +151,10 @@ impl PreferenceCenterServices for Services {
             }
         }
         Ok(())
+    }
+
+    fn open_url(&self, url: &str, cx: &mut App) {
+        open_link(url, cx);
     }
 
     fn contact_channels(&self) -> Option<&dyn ContactChannelServices> {

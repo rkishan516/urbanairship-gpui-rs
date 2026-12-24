@@ -49,6 +49,12 @@ impl App {
         id
     }
 
+    fn address_lists_asked_for(&self) -> usize {
+        self.server
+            .requests_to("/api/contacts/associated_types/*")
+            .len()
+    }
+
     /// The dialog that reports a success.
     fn close_message(&mut self) {
         self.click("dialog/submit");
@@ -88,6 +94,45 @@ fn the_preference_center_follows_the_opt_in(cx: &mut TestAppContext) {
     app.until_seen(BOARDING);
     assert!(!app.sees(TURN_ON));
     assert!(app.airship.push().is_opted_in());
+}
+
+#[gpui::test]
+fn preferences_on_a_page_that_is_not_open_yet_ask_for_nothing(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    let window = &mut app.window;
+    let view = window.update(|window, cx| preference_center("tidewater_preferences", window, cx));
+    app.settle();
+    assert_eq!(app.address_lists_asked_for(), 0);
+    drop(view);
+}
+
+#[gpui::test]
+fn the_preference_center_asks_for_the_addresses_once(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.place_preferences();
+    app.until_seen(selector(format!("{EMAILS}/add")));
+    app.settle();
+    assert_eq!(app.address_lists_asked_for(), 1);
+}
+
+#[gpui::test]
+fn the_app_opens_the_links_of_a_preference_dialog(cx: &mut TestAppContext) {
+    let world = World::new();
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let seen = opened.clone();
+    let options = world.options().on_open_url(move |url, _, _| {
+        seen.borrow_mut().push(url.to_string());
+        true
+    });
+    let mut app = world.launch_with(options, cx);
+    app.place_preferences();
+    app.click(selector(format!("{EMAILS}/add")));
+    app.until_seen("dialog/panel");
+    app.press("tab");
+    app.press("enter");
+    app.until("link", |_| opened.borrow().first().cloned());
+    assert_eq!(*opened.borrow(), ["https://example.com/terms"]);
+    assert_eq!(app.window.opened_url(), None);
 }
 
 #[gpui::test]

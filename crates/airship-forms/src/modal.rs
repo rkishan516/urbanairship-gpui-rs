@@ -259,10 +259,11 @@ impl SubscriptionModal {
         if form.read(cx).was_submitted() {
             self.schedule.user_reacted();
         }
-        if let Some(stay) = self.options.dismiss_after_success
+        if !form.read(cx).is_complete() {
+            self.farewell = None;
+        } else if let Some(stay) = self.options.dismiss_after_success
             && self.is_open
             && self.farewell.is_none()
-            && form.read(cx).is_complete()
         {
             self.farewell = Some(cx.spawn(async move |modal, cx| {
                 cx.background_executor().timer(stay).await;

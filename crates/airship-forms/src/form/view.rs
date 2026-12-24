@@ -129,7 +129,7 @@ impl SubscriptionForm {
                     .map(|problem| self.error("problem", problem, palette)),
             )
             .when(!footer.is_empty(), |form| {
-                form.child(div().text_color(palette.muted).child(rich_text(
+                form.child(div().text_color(palette.muted).child(self.rich_text(
                     "footer",
                     &footer,
                     palette.accent,
@@ -194,7 +194,7 @@ impl SubscriptionForm {
                 form.accepts_terms = *accepts;
                 form.edited(None, cx);
             }))
-            .child(div().flex_1().min_w_0().mt(px(-2.)).child(rich_text(
+            .child(div().flex_1().min_w_0().mt(px(-2.)).child(self.rich_text(
                 "terms-text",
                 &self.terms,
                 palette.accent,
@@ -236,10 +236,11 @@ impl SubscriptionForm {
             .text_color(palette.error)
             .child(message)
     }
-}
 
-fn rich_text(id: &'static str, markup: &str, link_color: Hsla) -> RichText {
-    RichText::new(id, markup::parse(markup, link_color))
-        .focus_ring(link_color)
-        .on_link(|link, _, cx| cx.open_url(link))
+    fn rich_text(&self, id: &'static str, markup: &str, link_color: Hsla) -> RichText {
+        let open_url = self.environment.open_url.clone();
+        RichText::new(id, markup::parse(markup, link_color))
+            .focus_ring(link_color)
+            .on_link(move |link, _, cx| open_url(link, cx))
+    }
 }
