@@ -365,6 +365,7 @@ dependencies = [
  "airship-core",
  "async-trait",
  "chrono",
+ "futures",
  "parking_lot",
  "rand 0.9.5",
  "serde",

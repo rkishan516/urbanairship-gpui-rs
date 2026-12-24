@@ -57,7 +57,7 @@ impl Error {
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Network(_) | Self::Timeout => true,
-            Self::Http { status, .. } => *status == 429 || *status >= 500,
+            Self::Http { status, .. } => matches!(status, 408 | 429 | 500..),
             _ => false,
         }
     }

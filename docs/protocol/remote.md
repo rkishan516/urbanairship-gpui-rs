@@ -18,7 +18,7 @@ for a `web` channel.
 | Query | Value |
 | --- | --- |
 | `sdk_version` | `2.25.2` |
-| `random_value` | 0 to 9999, drawn once and stored |
+| `random_value` | 0 to 9999, drawn once, stored with the first request |
 | `language`, `country` | sent together, only when the country is known |
 
 `If-Modified-Since` makes the request conditional. A 304 keeps the stored listing. A 304 without a

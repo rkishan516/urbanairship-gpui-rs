@@ -9,7 +9,7 @@ use std::{
 };
 
 use airship_core::{
-    CoreContext, Error, Result, StorageExt,
+    CoreContext, Error, Feature, PrivacyObservation, Result, StorageExt,
     clock::{iso8601, parse_iso8601},
     runtime::TaskGuard,
     seams::{
@@ -52,13 +52,15 @@ struct Inner {
     stored: Mutex<Stored>,
     merged: watch::Sender<Arc<RemoteDataSnapshot>>,
     following: Mutex<Option<TaskGuard>>,
+    withdrawal: Mutex<Option<PrivacyObservation>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
     schedules: Vec<Value>,
-    /// Ids of remote schedules that must not run any more.
+    /// Ids that must not run any more. Never forgotten, as remote data may list a schedule for the
+    /// first time or again later. They say nothing about the user, so they stay without consent.
     cancelled: BTreeSet<String>,
 }
 
@@ -69,25 +71,40 @@ impl LocalSchedules {
             stored: Mutex::new(core.storage.read(KEY)?.unwrap_or_default()),
             merged: watch::Sender::default(),
             following: Mutex::default(),
+            withdrawal: Mutex::default(),
             core,
             remote,
         });
         updates.mark_unchanged();
         inner.merge(&inner.stored.lock());
+
+        let this = Arc::downgrade(&inner);
+        let withdrawal = inner.core.privacy.observe(move |enabled| {
+            if !enabled.contains(&Feature::InAppAutomation)
+                && let Some(inner) = this.upgrade()
+            {
+                inner.forget_schedules();
+            }
+        });
+        *inner.withdrawal.lock() = Some(withdrawal);
+        if !inner.core.privacy.is_enabled(Feature::InAppAutomation) {
+            inner.forget_schedules();
+        }
+
         let this = Arc::downgrade(&inner);
         *inner.following.lock() = Some(inner.core.runtime.spawn(async move {
             while updates.changed().await.is_ok() {
                 let Some(inner) = Weak::upgrade(&this) else {
                     break;
                 };
-                inner.remote_changed();
+                inner.merge(&inner.stored.lock());
             }
         }));
         Ok(Self(inner))
     }
 
     /// Adds a schedule in the format remote data uses, or replaces the one with the same id.
-    /// Returns its id.
+    /// Returns its id. Fails while the user has not agreed to in-app automation.
     pub fn add(&self, mut schedule: Value) -> Result<String> {
         let inner = &self.0;
         if !schedule["triggers"].is_array() {
@@ -105,12 +122,15 @@ impl LocalSchedules {
             schedule["created"] = iso8601(inner.core.clock.now_ms()).into();
         }
         inner.change(|stored| {
+            // Under the lock, so that nothing is added behind the back of `forget_schedules`.
+            inner.core.privacy.require(Feature::InAppAutomation)?;
             stored.cancelled.remove(&id);
             stored
                 .schedules
                 .retain(|known| id_of(known) != Some(id.as_str()));
             stored.schedules.push(schedule);
             stored.drop_surplus_push_scenes();
+            Ok(())
         })?;
         Ok(id)
     }
@@ -146,6 +166,8 @@ impl LocalSchedules {
         self.add(schedule)
     }
 
+    /// Schedules that are only named by their group or as actions must be known by now. Ids may be
+    /// cancelled ahead of the schedule.
     pub fn cancel(&self, which: &Cancellation) -> Result<()> {
         let is_meant = |schedule: &Value| match which {
             Cancellation::AllActions => schedule["type"] == "actions",
@@ -163,6 +185,10 @@ impl LocalSchedules {
             stored
                 .cancelled
                 .extend(cancelled.filter_map(id_of).map(Into::into));
+            if let Cancellation::Some { ids, .. } = which {
+                stored.cancelled.extend(ids.iter().cloned());
+            }
+            Ok(())
         })
     }
 
@@ -177,6 +203,7 @@ impl LocalSchedules {
                     .is_some_and(|end_ms| end_ms <= now_ms);
                 !has_ended && !id_of(schedule).is_some_and(|id| finished.contains(id))
             });
+            Ok(())
         })
     }
 }
@@ -199,10 +226,10 @@ impl RemoteDataFeed for LocalSchedules {
 }
 
 impl Inner {
-    fn change(&self, edit: impl FnOnce(&mut Stored)) -> Result<()> {
+    fn change(&self, edit: impl FnOnce(&mut Stored) -> Result<()>) -> Result<()> {
         let mut stored = self.stored.lock();
         let mut next = stored.clone();
-        edit(&mut next);
+        edit(&mut next)?;
         if next == *stored {
             return Ok(());
         }
@@ -212,20 +239,17 @@ impl Inner {
         Ok(())
     }
 
-    /// Forgets cancelled ids that remote data no longer lists, then passes the news on.
-    fn remote_changed(&self) {
-        let remote = self.remote.watch().borrow().clone();
-        let forget_unlisted = |stored: &mut Stored| {
-            let listed = BTreeSet::from_iter(remote_schedules(&remote).filter_map(id_of));
-            stored.cancelled.retain(|id| listed.contains(id.as_str()));
-        };
-        // Without a listing nothing can be said about what is on it.
-        if remote_schedules(&remote).next().is_some()
-            && let Err(error) = self.change(forget_unlisted)
-        {
-            tracing::warn!(%error, "cancelled schedules not cleaned up");
+    /// What was scheduled for the user goes with the consent, even if that cannot be saved.
+    fn forget_schedules(&self) {
+        let mut stored = self.stored.lock();
+        if stored.schedules.is_empty() {
+            return;
         }
-        self.merge(&self.stored.lock());
+        stored.schedules.clear();
+        if let Err(error) = self.core.storage.write(KEY, &*stored) {
+            tracing::warn!(%error, "schedules left in storage without consent");
+        }
+        self.merge(&stored);
     }
 
     /// The borrow of `stored` keeps two merges from overtaking each other.
@@ -354,7 +378,7 @@ mod tests {
     async fn local_and_cancelled_schedules_survive_a_restart_and_a_new_listing() {
         let harness = harness();
         let remote = json!([{ "id": "a" }, { "id": "b", "group": "tips" }, { "id": "c" }]);
-        let feed = Arc::new(Feed(watch::Sender::new(listing(remote))));
+        let feed = Arc::new(Feed(watch::Sender::new(listing(remote.clone()))));
         let schedules = open(&harness, &feed);
         assert_eq!(ids(&schedules), ["a", "b", "c"]);
 
@@ -376,8 +400,51 @@ mod tests {
             .send_replace(listing(json!([{ "id": "a" }, { "id": "d" }])));
         updates.changed().await.expect("an update");
         assert_eq!(ids(&schedules), ["d", "mine"]);
-        assert!(schedules.0.stored.lock().cancelled.contains("a"));
-        assert!(!schedules.0.stored.lock().cancelled.contains("b"));
+
+        // Listed again, for example for another locale.
+        feed.0.send_replace(listing(remote));
+        updates.changed().await.expect("an update");
+        assert_eq!(ids(&schedules), ["c", "mine"]);
+    }
+
+    #[tokio::test]
+    async fn an_id_can_be_cancelled_ahead_and_scheduled_again() {
+        let harness = harness();
+        let feed = Arc::new(Feed(watch::Sender::new(listing(json!([])))));
+        let schedules = open(&harness, &feed);
+        schedules.cancel(&some_ids(&["a"])).expect("cancel");
+        let mine = json!({ "id": "mine", "triggers": [] });
+        schedules.add(mine.clone()).expect("a schedule");
+        schedules.cancel(&some_ids(&["mine"])).expect("cancel");
+        assert!(ids(&schedules).is_empty());
+
+        schedules.add(mine).expect("a schedule");
+        let mut updates = schedules.watch();
+        feed.0
+            .send_replace(listing(json!([{ "id": "a" }, { "id": "b" }])));
+        updates.changed().await.expect("an update");
+        assert_eq!(ids(&schedules), ["b", "mine"]);
+    }
+
+    #[tokio::test]
+    async fn schedules_go_with_the_feature_and_cancellations_stay() {
+        let harness = harness();
+        let feed = Arc::new(Feed(watch::Sender::new(listing(json!([{ "id": "a" }])))));
+        let schedules = open(&harness, &feed);
+        let mine = json!({ "id": "mine", "triggers": [] });
+        schedules.add(mine.clone()).expect("a schedule");
+        schedules.cancel(&some_ids(&["a"])).expect("cancel");
+
+        let privacy = &harness.context.privacy;
+        privacy.disable([Feature::InAppAutomation]).expect("off");
+        assert!(ids(&schedules).is_empty());
+        let refused = schedules.add(mine);
+        assert_eq!(
+            refused,
+            Err(Error::FeatureDisabled(Feature::InAppAutomation))
+        );
+        privacy.enable([Feature::InAppAutomation]).expect("on");
+        assert!(ids(&schedules).is_empty());
     }
 
     #[tokio::test]

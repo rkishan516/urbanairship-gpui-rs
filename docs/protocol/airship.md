@@ -40,6 +40,10 @@ centers carry one. All actions of a map run, whatever the others do, and in no o
 - `share_action` and `clipboard_action` need a user interaction.
 - `"all"` cancels schedules of type `actions` only.
 - `rate_app_action` exists on mobile only. This SDK skips it like any unknown action.
+- `schedule_actions` and `scene_action` fail while the `in_app_automation` feature is off. Turning
+  the feature off erases what they stored (ours).
+- Remote data may list a cancelled id later, or again. Cancelled ids are therefore kept for good,
+  also without consent, until the app schedules the same id again (ours).
 
 This SDK hands only `http`, `https`, `mailto`, `tel` and `sms` URLs to the system. Any other scheme
 needs a navigation handler, because it could start whatever program the user has installed.
@@ -100,6 +104,21 @@ The scene counts its own pages, forms and time. Bodies are in `layout.md`, the e
   from mobile.
 - Submitting the form registers the addresses with the contact. Commercial consent is only claimed
   if the form's `commercial_opted_in` is true.
+
+## Consent and shutdown
+
+| Web configuration | Here |
+| --- | --- |
+| `dataCollectionOptInEnabled` | `data_collection_opt_in`: every feature is off until the user agrees |
+| `enabledFeatures` | `enabled_features`: what is on for a new user |
+| `disableAnalytics` | `disable_analytics`: analytics stays off, and turning it on fails |
+
+Web refuses the first two together. Here both may be set: consent decides whether anything is on,
+the features decide what (ours). While nothing is on, no request is made and no record about the
+user is stored.
+
+`shutdown` stops taking pushes first, then sends pending channel and contact edits and pending
+events, within the limit the app gives. What is left is sent in the next session (ours).
 
 ## Web push needs a push service
 

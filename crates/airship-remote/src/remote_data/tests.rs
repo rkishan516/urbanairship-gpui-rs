@@ -5,7 +5,7 @@ use std::{
 };
 
 use airship_core::{
-    Feature, HttpRequest, HttpResponse, PARITY_VERSION, Storage, SystemClock,
+    Feature, HttpRequest, HttpResponse, MemoryStorage, PARITY_VERSION, Storage, SystemClock,
     seams::AppEvent,
     testing::{TEST_EPOCH_MS, TestHarness, harness, harness_with, json_response, test_config},
 };
@@ -552,4 +552,23 @@ impl Wake for Unpark {
     fn wake(self: Arc<Self>) {
         self.0.unpark();
     }
+}
+
+#[tokio::test]
+async fn nothing_is_stored_before_the_user_allows_a_request() {
+    let harness = harness_with(
+        test_config().data_collection_opt_in(true),
+        MemoryStorage::default(),
+    );
+    serve(&harness, "feature_flags", json!({}));
+    let remote = remote_data(&harness);
+    assert!(remote.latest().await.is_err());
+    assert!(harness.storage.documents().is_empty());
+
+    let privacy = &harness.context.privacy;
+    privacy.set_data_collection_enabled(true).unwrap();
+    remote.refresh().await.unwrap();
+    let sent = query(&harness.transport.requests()[0])[1].1.to_owned();
+    let stored = harness.storage.get("remote_data.random_value").unwrap();
+    assert_eq!(stored.unwrap().to_string(), sent);
 }

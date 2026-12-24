@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    config::Config,
     emitter::{Emitter, EventStream},
     error::{Error, Result},
     storage::{Storage, StorageExt},
@@ -97,6 +98,7 @@ struct Inner {
     storage: Arc<dyn Storage>,
     default_enabled: FeatureSet,
     opt_in_required: bool,
+    analytics_allowed: bool,
     state: RwLock<State>,
     changes: Emitter<FeatureSet>,
     /// Held for a whole change, so observers see changes in order.
@@ -129,17 +131,14 @@ impl Drop for PrivacyObservation {
 pub struct PrivacyManager(Arc<Inner>);
 
 impl PrivacyManager {
-    pub fn new(
-        storage: Arc<dyn Storage>,
-        default_enabled: FeatureSet,
-        opt_in_required: bool,
-    ) -> Result<Self> {
+    pub fn new(storage: Arc<dyn Storage>, config: &Config) -> Result<Self> {
         let stored = storage.get(KEY)?;
         let stored = stored.as_ref().map(Stored::parse).unwrap_or_default();
         Ok(Self(Arc::new(Inner {
             storage,
-            default_enabled,
-            opt_in_required,
+            default_enabled: config.enabled_features.clone(),
+            opt_in_required: config.data_collection_opt_in,
+            analytics_allowed: !config.disable_analytics,
             state: RwLock::new(State {
                 stored,
                 remotely_disabled: FeatureSet::new(),
@@ -155,7 +154,7 @@ impl PrivacyManager {
         if !self.data_collection(&state) {
             return FeatureSet::new();
         }
-        self.locally_enabled(&state)
+        self.available(&state)
             .difference(&state.remotely_disabled)
             .copied()
             .collect()
@@ -177,8 +176,14 @@ impl PrivacyManager {
     }
 
     /// A feature that is switched off remotely takes effect once that switch is lifted.
+    ///
+    /// Fails with `AnalyticsDisabled`, and changes nothing, when `features` has analytics but the
+    /// configuration rules them out.
     pub fn enable(&self, features: impl IntoIterator<Item = Feature>) -> Result<()> {
         let features: FeatureSet = features.into_iter().collect();
+        if !self.0.analytics_allowed && features.contains(&Feature::Analytics) {
+            return Err(Error::AnalyticsDisabled);
+        }
         self.update(|enabled| enabled.extend(features))
     }
 
@@ -194,7 +199,7 @@ impl PrivacyManager {
     /// Fails with `FeatureCannotEnable` when it is turned on while no feature is enabled.
     pub fn set_data_collection_enabled(&self, enabled: bool) -> Result<()> {
         self.change(|state| {
-            if enabled && self.locally_enabled(state).is_empty() {
+            if enabled && self.available(state).is_empty() {
                 return Err(Error::FeatureCannotEnable);
             }
             state.stored.data_collection = Some(enabled);
@@ -246,6 +251,15 @@ impl PrivacyManager {
             .enabled
             .clone()
             .unwrap_or_else(|| self.0.default_enabled.clone())
+    }
+
+    /// What the user chose, as far as the configuration allows it.
+    fn available(&self, state: &State) -> FeatureSet {
+        let mut features = self.locally_enabled(state);
+        if !self.0.analytics_allowed {
+            features.remove(&Feature::Analytics);
+        }
+        features
     }
 
     fn update(&self, edit: impl FnOnce(&mut FeatureSet)) -> Result<()> {

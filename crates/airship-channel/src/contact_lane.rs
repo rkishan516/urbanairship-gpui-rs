@@ -212,8 +212,8 @@ impl Engine {
                 (refuse(&mut state, &request, contacts_enabled, error), None)
             }
             Err(error) => {
-                state.fail_contact(error);
-                (Step::Failed, None)
+                state.fail_contact(error.clone());
+                (Step::Failed(error), None)
             }
         };
         drop(state);
@@ -254,8 +254,8 @@ impl Engine {
         state.contact_edits_in_flight = None;
         let delivered = match outcome {
             Err(error) if !is_refusal(&error) => {
-                state.fail_contact(error);
-                return Step::Failed;
+                state.fail_contact(error.clone());
+                return Step::Failed(error);
             }
             Err(error) => {
                 tracing::warn!(%error, "contact edits were refused and dropped");
@@ -345,8 +345,8 @@ fn refuse(
     let (seq, stand_in) = match &request.action {
         Action::Resolve => {
             if !state.contact.confirmed {
-                state.fail_contact(error);
-                return Step::Refused;
+                state.fail_contact(error.clone());
+                return Step::Refused(error);
             }
             state.answer_contact_waiters(|_| true, &Err(error));
             // The contact is still usable without a token.

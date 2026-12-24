@@ -3,10 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::{
-    Airship, Error, EventStream, Feature, NotificationDefaults, Permission, PermissionStatus,
-    PushEvent, PushMessage,
+    ActionContext, Airship, Error, EventStream, Feature, MemoryStorage, NotificationDefaults,
+    Permission, PermissionStatus, PushEvent, PushMessage, Result, Storage,
 };
-use airship_core::testing::TEST_EPOCH_MS;
+use airship_core::{Method, testing::TEST_EPOCH_MS};
 use serde_json::{Value, json};
 
 use crate::support::{App, FakePermission, World, field, packed_layout};
@@ -42,6 +42,11 @@ async fn shown(app: &App, events: &mut EventStream<PushEvent>) -> Arc<PushMessag
         Some(PushEvent::Show(push)) => push,
         other => panic!("expected a notification, got {other:?}"),
     }
+}
+
+fn opt_out(app: &App) -> impl Future<Output = Result<()>> + Send + use<> {
+    let push = app.airship.push().clone();
+    async move { push.opt_out().await }
 }
 
 #[tokio::test]
@@ -245,4 +250,96 @@ async fn without_a_push_service_there_is_no_push() {
         "{refused:?}"
     );
     crate::support::assert_no_violations(&world.server);
+}
+
+#[tokio::test]
+async fn an_opt_out_stands_when_the_app_comes_forward_meanwhile() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let (app, _events) = app.subscribed().await;
+    app.settle().await;
+    world.network.hold(Method::Put, "/web-channels/");
+    let opt_out = tokio::spawn(opt_out(&app));
+    app.until_true("a held request", || world.network.is_holding())
+        .await;
+    app.airship.foreground();
+    app.settle().await;
+    world.network.release();
+    app.wait_for(opt_out).await.unwrap().unwrap();
+    app.settle().await;
+    assert!(!app.airship.push().is_opted_in());
+    assert_eq!(app.channel().registration["opt_in"], false);
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn an_opt_out_outlives_an_app_that_quits_before_the_server_answers() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let (app, _events) = app.subscribed().await;
+    app.settle().await;
+    world.network.hold(Method::Put, "/web-channels/");
+    let opt_out = tokio::spawn(opt_out(&app));
+    app.until_true("a held request", || world.network.is_holding())
+        .await;
+    // The request never arrives, as if the process had ended here.
+    drop(opt_out);
+    let storage = MemoryStorage::default();
+    for (key, value) in world.storage.documents() {
+        storage.set(&key, value).unwrap();
+    }
+    let next = World {
+        server: world.server.clone(),
+        clock: world.clock.clone(),
+        storage,
+        network: Arc::default(),
+    }
+    .launch();
+    next.until_opted_in(false).await;
+    assert!(!next.airship.push().is_opted_in());
+}
+
+#[tokio::test]
+async fn a_push_sent_after_the_shutdown_waits_for_the_next_run() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let (app, _events) = app.subscribed().await;
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(1));
+    app.wait_for(quitting).await.unwrap();
+    app.push(json!({ "send_id": "a", "body": "The 9:40 is boarding" }))
+        .await;
+    app.settle().await;
+
+    let next = world.launch();
+    let mut events = next.airship.push().events();
+    assert_eq!(shown(&next, &mut events).await.push_id, "a");
+    next.finish().await;
+}
+
+/// The permission was granted long ago, so only `enable_airship_usage` can bring push back.
+#[tokio::test]
+async fn a_prompt_can_end_an_opt_out() {
+    let app = App::registered().await;
+    let user = Arc::new(FakePermission::answered_with(PermissionStatus::Granted));
+    user.change_to(PermissionStatus::Granted);
+    let permissions = app.airship.permissions();
+    permissions.set_delegate(Permission::DisplayNotifications, user);
+    let (app, _events) = app.subscribed().await;
+    app.wait_for(app.airship.push().opt_out()).await.unwrap();
+    app.until_opted_in(false).await;
+    let prompt = json!({ "prompt_permission_action": {
+        "permission": "display_notifications",
+        "enable_airship_usage": true,
+    } });
+    let context = ActionContext::user_interaction();
+    let run = app
+        .airship
+        .actions()
+        .run(prompt.as_object().unwrap(), context);
+    app.wait_for(run).await;
+    app.until_opted_in(true).await;
+    app.finish().await;
 }

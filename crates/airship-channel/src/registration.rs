@@ -160,7 +160,7 @@ impl Engine {
                 let outcome = self.send_registration(registration).await;
                 self.notify();
                 let step = match &outcome {
-                    Err(error) if !is_refusal(error) => Step::Failed,
+                    Err(error) if !is_refusal(error) => Step::Failed(error.clone()),
                     _ => Step::Worked,
                 };
                 answer(outcome);
@@ -328,7 +328,7 @@ impl Engine {
         match outcome {
             Err(error) if !is_refusal(&error) => {
                 tracing::debug!(%error, "channel edits will be sent again");
-                return Step::Failed;
+                return Step::Failed(error);
             }
             Err(error) => tracing::warn!(%error, "channel edits were refused and dropped"),
             // Edits that are gone were forgotten with the tags feature, so they stay forgotten.

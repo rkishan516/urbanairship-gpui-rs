@@ -4,10 +4,17 @@
 
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use airship_channel::Scope;
-use airship_core::{Error, Feature, testing::json_response};
+use airship_core::{
+    Error, Feature, MemoryStorage, Result, Storage,
+    testing::{harness_with, json_response, test_config},
+};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use support::{Session, settle};
 
@@ -198,4 +205,49 @@ async fn lists_fetched_for_a_contact_that_was_replaced_meanwhile_are_dropped() {
     });
     let shown = session.identity.contact.subscriptions().list().await;
     assert_eq!(shown.unwrap(), scoped(json!({ "hers": ["app"] })));
+}
+
+/// Refuses to write one document, once told which.
+struct Full(MemoryStorage, Mutex<&'static str>);
+
+impl Storage for Full {
+    fn get(&self, key: &str) -> Result<Option<Value>> {
+        self.0.get(key)
+    }
+
+    fn set(&self, key: &str, value: Value) -> Result<()> {
+        if key == *self.1.lock() {
+            return Err(Error::Storage("the disk is full".into()));
+        }
+        self.0.set(key, value)
+    }
+
+    fn remove(&self, key: &str) -> Result<()> {
+        self.0.remove(key)
+    }
+
+    fn clear(&self) -> Result<()> {
+        self.0.clear()
+    }
+}
+
+#[tokio::test]
+async fn edits_that_belong_together_are_kept_together_or_not_at_all() {
+    for full in ["channel.registration", "channel.contact"] {
+        let storage = MemoryStorage::default();
+        let storage_full = Arc::new(Full(storage.clone(), Mutex::default()));
+        let mut harness = harness_with(test_config(), storage.clone());
+        harness.context.storage = storage_full.clone();
+        let session = Session::from_harness(harness);
+        let (channel, contact) = (&session.identity.channel, &session.identity.contact);
+        *storage_full.1.lock() = full;
+        let edit = channel.subscriptions().edit().subscribe("news");
+        let scoped = contact.subscriptions().edit().subscribe("news", Scope::App);
+        assert!(matches!(
+            edit.apply_together(scoped),
+            Err(Error::Storage(_))
+        ));
+        let stored = format!("{:?}", storage.documents());
+        assert!(!stored.contains("news"), "{full}: {stored}");
+    }
 }

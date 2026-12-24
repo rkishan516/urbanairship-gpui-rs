@@ -50,10 +50,11 @@ pub use airship_automation::{
     Resolution, ScheduleState, ScheduleStatus,
 };
 pub use airship_channel::{
-    AssociatedChannel, AttributeEditor, AttributeValue, Channel, ChannelPlatform,
-    ChannelSubscriptions, CommercialConsent, Contact, ContactConflict, ContactSubscriptions,
-    EmailOptions, Scope, ScopedSubscriptionListEditor, SmsSender, SmsValidation,
-    SubscriptionListEditor, TagEditor, TrackingConsent,
+    AssociatedChannel, AttributeEditor, AttributeMutation, AttributeValue, AudienceEdits, Channel,
+    ChannelPlatform, ChannelSubscriptions, CommercialConsent, Contact, ContactConflict,
+    ContactSubscriptions, EmailOptions, Scope, ScopedSubscriptionListEditor, SmsSender,
+    SmsValidation, SubscriptionAction, SubscriptionListEditor, SubscriptionMutation, TagEditor,
+    TagGroupMutation, TagMutations, TrackingConsent,
 };
 pub use airship_core::{
     ChannelId, Clock, Config, ConfigBuilder, ContactId, CoreContext, Error, EventStream, Feature,

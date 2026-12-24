@@ -70,10 +70,13 @@ pub struct Config {
     /// Directory for SDK state. `None` keeps state in memory only.
     pub storage_dir: Option<PathBuf>,
     pub notification_defaults: NotificationDefaults,
-    /// When true nothing is collected until `set_data_collection_enabled(true)`.
+    /// When true, nothing is collected, sent or stored until `set_data_collection_enabled(true)`.
+    /// `enabled_features` then says what the user's consent turns on.
     pub data_collection_opt_in: bool,
     /// Features that are on before the user changes anything.
     pub enabled_features: FeatureSet,
+    /// Keeps `Feature::Analytics` off for good. Nothing can turn it on at runtime.
+    pub disable_analytics: bool,
     pub in_app_automation_enabled: bool,
     pub start_in_paused_state: bool,
     pub display_interval: Duration,
@@ -101,6 +104,7 @@ impl Config {
                 notification_defaults: NotificationDefaults::default(),
                 data_collection_opt_in: false,
                 enabled_features: Feature::ALL.into_iter().collect(),
+                disable_analytics: false,
                 in_app_automation_enabled: true,
                 start_in_paused_state: false,
                 display_interval: Duration::ZERO,
@@ -138,6 +142,7 @@ impl ConfigBuilder {
         notification_defaults: NotificationDefaults,
         data_collection_opt_in: bool,
         enabled_features: FeatureSet,
+        disable_analytics: bool,
         in_app_automation_enabled: bool,
         start_in_paused_state: bool,
         display_interval: Duration,

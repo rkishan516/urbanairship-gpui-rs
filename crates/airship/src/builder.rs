@@ -157,7 +157,6 @@ impl AirshipBuilder {
             centers: airship_remote::PreferenceCenters::new(remote.clone()),
             channel: channel.clone(),
             contact: contact.clone(),
-            privacy: core.privacy.clone(),
         };
 
         let transport: Option<Arc<dyn PushTransport>> = match self.push {
@@ -179,6 +178,7 @@ impl AirshipBuilder {
 
         Ok(Airship::new(Parts {
             core,
+            identity,
             channel,
             contact,
             contact_changes,

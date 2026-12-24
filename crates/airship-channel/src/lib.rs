@@ -58,6 +58,13 @@ impl AirshipIdentity {
             contact: Contact::new(owner),
         })
     }
+
+    /// Tries to deliver everything that is queued, without waiting for a retry delay to end.
+    ///
+    /// Fails with the first reason why something stays queued. Bound the wait yourself.
+    pub async fn flush(&self) -> Result<()> {
+        self.channel.engine().flush().await
+    }
 }
 
 #[async_trait]

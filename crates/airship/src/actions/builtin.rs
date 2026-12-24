@@ -94,16 +94,15 @@ impl BuiltIns {
     }
 
     async fn request(&self, permission: Permission, enable_usage: bool, context: &ActionContext) {
-        let before = self.permissions.check(&permission).await;
-        let after = self
+        let change = self
             .permissions
-            .request(permission.clone(), enable_usage)
+            .request_change(permission, enable_usage)
             .await;
         if let Some(scene) = &context.scene {
             let body = json!({
-                "permission": permission,
-                "starting_permission_status": before,
-                "ending_permission_status": after,
+                "permission": change.permission,
+                "starting_permission_status": change.before,
+                "ending_permission_status": change.status,
             });
             scene
                 .reporter

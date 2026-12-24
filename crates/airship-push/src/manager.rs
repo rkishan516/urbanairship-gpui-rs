@@ -47,6 +47,8 @@ struct Shared {
     opted_in: watch::Sender<bool>,
     /// Signals each opt-out to the opt-ins that began before it.
     opt_outs: watch::Sender<()>,
+    /// Set for good when the app quits.
+    closed: watch::Sender<bool>,
     /// Held while the subscription is being changed, so that opt in, opt out and the background
     /// task take turns.
     subscribing: Arc<AsyncMutex<()>>,
@@ -78,6 +80,7 @@ impl PushManager {
             messages: Emitter::default(),
             opted_in: watch::Sender::new(stored.opted_in),
             opt_outs: watch::Sender::default(),
+            closed: watch::Sender::default(),
             stored: Mutex::new(stored),
             subscribing,
         });
@@ -122,6 +125,12 @@ impl PushManager {
         })
     }
 
+    /// Goes offline for good. A push that arrives from now on stays with the push service, which
+    /// delivers it to the next run. No push is emitted once this returns.
+    pub fn close(&self) {
+        self.0.shared.closed.send_replace(true);
+    }
+
     /// The user's choice. It stands while the `push` feature is off.
     pub fn is_opted_in(&self) -> bool {
         *self.0.shared.opted_in.borrow()
@@ -150,6 +159,9 @@ impl PushManager {
 impl Shared {
     async fn opt_in(&self, mut opted_out: watch::Receiver<()>) -> Result<PushSubscription> {
         self.core.privacy.require(Feature::Push)?;
+        if *self.closed.borrow() {
+            return Err(Error::Shutdown);
+        }
         let vapid_public_key = self.vapid_public_key()?;
         self.require_permission().await?;
 
@@ -176,6 +188,9 @@ impl Shared {
         };
         // Privacy may have changed during the wait.
         self.core.privacy.require(Feature::Push)?;
+        if *self.closed.borrow() {
+            return Err(Error::Shutdown);
+        }
         let mut stored = self.stored.lock();
         if opted_out.has_changed().unwrap_or(true) {
             return Err(Error::UserDeniedPermission);
@@ -202,6 +217,9 @@ impl Shared {
     }
 
     fn set_opted_in(&self, stored: &mut Stored, opted_in: bool) -> Result<()> {
+        if stored.opted_in == opted_in {
+            return Ok(());
+        }
         let before = std::mem::replace(&mut stored.opted_in, opted_in);
         if let Err(error) = self.core.storage.write(KEY, stored) {
             stored.opted_in = before;
@@ -253,6 +271,7 @@ impl Shared {
     async fn keep_connected(self: Arc<Self>, first_turn: Option<OwnedMutexGuard<()>>) {
         let mut privacy = self.core.privacy.changes();
         let mut opted_in = self.opted_in.subscribe();
+        let mut closed = self.closed.subscribe();
         // Left behind if an opt-in was interrupted before it was recorded.
         if !*opted_in.borrow_and_update()
             && self.transport.subscription().borrow().is_some()
@@ -267,7 +286,9 @@ impl Shared {
             let act = async {
                 match wanted {
                     Wanted::Online => self.stay_subscribed().await,
-                    Wanted::Offline if *self.opted_in.borrow() => self.transport.disconnect().await,
+                    Wanted::Offline if *self.opted_in.borrow() || *self.closed.borrow() => {
+                        self.transport.disconnect().await;
+                    }
                     Wanted::Offline => {}
                 }
                 std::future::pending::<()>().await;
@@ -277,6 +298,7 @@ impl Shared {
                     tokio::select! {
                         Some(_) = privacy.recv() => {}
                         Ok(()) = opted_in.changed() => {}
+                        Ok(()) = closed.changed() => {}
                     }
                 }
             };
@@ -288,11 +310,15 @@ impl Shared {
     }
 
     fn wanted(&self) -> Wanted {
-        if *self.opted_in.borrow() && self.core.privacy.is_enabled(Feature::Push) {
+        if self.may_receive() && !*self.closed.borrow() {
             Wanted::Online
         } else {
             Wanted::Offline
         }
+    }
+
+    fn may_receive(&self) -> bool {
+        *self.opted_in.borrow() && self.core.privacy.is_enabled(Feature::Push)
     }
 
     /// Subscribes with the current VAPID key, however long that takes, and again whenever the push
@@ -337,8 +363,13 @@ impl Shared {
 
     async fn receive(self: Arc<Self>, mut raw_pushes: EventStream<RawPush>) {
         while let Some(raw) = raw_pushes.recv().await {
+            // Has `close` wait until this push is through.
+            let closed = self.closed.borrow();
+            if *closed {
+                return;
+            }
             let id = raw.id.clone();
-            if self.wanted() == Wanted::Online {
+            if self.may_receive() {
                 self.accept(raw);
             }
             // Last, so that the push service repeats a push that a crash kept from the app.

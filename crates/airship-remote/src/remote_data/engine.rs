@@ -35,6 +35,7 @@ pub(super) struct Engine {
     pub core: CoreContext,
     pub identity: Arc<dyn Identity>,
     random_value: u16,
+    is_random_value_stored: AtomicBool,
     app: Source,
     contact: Source,
     is_foreground: AtomicBool,
@@ -45,8 +46,10 @@ pub(super) struct Engine {
 
 impl Engine {
     pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Result<Self> {
+        let random_value = core.storage.read(RANDOM_VALUE_KEY).unwrap_or_default();
         let engine = Self {
-            random_value: random_value(&core)?,
+            is_random_value_stored: AtomicBool::new(random_value.is_some()),
+            random_value: random_value.unwrap_or_else(|| rand::random_range(0..RANDOM_VALUES)),
             core,
             identity,
             app: Source::default(),
@@ -258,6 +261,22 @@ impl Engine {
         .await
     }
 
+    /// The value places this installation in a stable slot for server-side percentage rollouts. It
+    /// is stored with the first request that carries it, and not before the user allows one.
+    fn keep_random_value(&self) {
+        if self.is_random_value_stored.load(Ordering::Relaxed) {
+            return;
+        }
+        match self
+            .core
+            .storage
+            .write(RANDOM_VALUE_KEY, &self.random_value)
+        {
+            Ok(()) => self.is_random_value_stored.store(true, Ordering::Relaxed),
+            Err(error) => tracing::warn!(%error, "random value for remote data not stored"),
+        }
+    }
+
     async fn fetch_listing(
         &self,
         source_id: String,
@@ -269,6 +288,7 @@ impl Engine {
             Some(_) => RemoteDataSource::Contact,
             None => RemoteDataSource::App,
         };
+        self.keep_random_value();
         let key = RecordKey {
             source_id,
             sdk_version: PARITY_VERSION.to_owned(),
@@ -483,14 +503,4 @@ fn storage_key(source: RemoteDataSource) -> &'static str {
         RemoteDataSource::App => "remote_data.app",
         RemoteDataSource::Contact => "remote_data.contact",
     }
-}
-
-/// Places this installation in a stable slot for server-side percentage rollouts.
-fn random_value(core: &CoreContext) -> Result<u16> {
-    if let Ok(Some(value)) = core.storage.read(RANDOM_VALUE_KEY) {
-        return Ok(value);
-    }
-    let value = rand::random_range(0..RANDOM_VALUES);
-    core.storage.write(RANDOM_VALUE_KEY, &value)?;
-    Ok(value)
 }

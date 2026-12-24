@@ -15,6 +15,7 @@ use airship_push::{
     AutopushTransport, ConnectionState, PushManager, PushSubscription, PushTransport, RawPush,
 };
 use async_trait::async_trait;
+use futures::FutureExt;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use support::{clock::StepClock, next, server::FakeAutopush, soon};
@@ -567,4 +568,22 @@ async fn works_end_to_end_over_autopush() {
     peer.notify(&channel_id, "v2", &subscription, text.as_bytes())
         .await;
     assert_eq!(next(&mut messages).await.push_id, "b");
+}
+
+#[tokio::test]
+async fn a_push_that_arrives_after_the_close_stays_with_the_push_service() {
+    let app = opted_in().await;
+    let mut messages = app.push.messages();
+    app.push.close();
+    app.transport.push("late", payload("late"));
+    app.transport.expect_calls(&["disconnect"]).await;
+    assert!(app.transport.acknowledged.borrow().is_empty());
+    assert_eq!(soon(app.push.opt_in()).await, Err(Error::Shutdown));
+    assert!(app.push.is_opted_in(), "the choice stands");
+
+    let next_run = start(config(), app.storage.clone(), FakeTransport::default());
+    let mut next_messages = next_run.push.messages();
+    next_run.transport.push("late", payload("late"));
+    assert_eq!(next(&mut next_messages).await.push_id, "late");
+    assert_eq!(messages.recv().now_or_never(), None);
 }

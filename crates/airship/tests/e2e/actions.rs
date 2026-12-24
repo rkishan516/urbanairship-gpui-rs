@@ -1,6 +1,6 @@
 //! The action maps of messages, pushes and preference centers.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use airship::{
     Action, ActionContext, ActionOutcome, DisplayOutcome, Error, Permission, PermissionStatus,
@@ -233,6 +233,38 @@ async fn schedules_can_be_added_and_cancelled() {
     app.finish().await;
 }
 
+/// A push can cancel a message before the app has heard of it.
+#[tokio::test]
+async fn a_message_cancelled_before_it_is_known_stays_cancelled() {
+    let world = World::new().await;
+    let app = world.launch();
+    let centers = app.airship.preference_centers();
+    app.create_channel().await;
+    // Loads remote data if it is not there or too old.
+    let listing = async || app.wait_for(centers.list()).await.unwrap();
+    listing().await;
+    app.click(json!({ "cancel_scheduled_actions": { "ids": "scene-on-pier" } }))
+        .await;
+    let scenes =
+        ["pier", "dock"].map(|screen| scene_on_screen(screen, json!({ "type": "empty_view" })));
+    let messages = json!({ "in_app_messages": scenes });
+    world
+        .server
+        .set_remote_data_payload("in_app_messages", messages);
+    app.clock.advance(Duration::from_secs(6 * 60));
+    listing().await;
+    for screen in ["pier", "dock"] {
+        app.wait_for(app.airship.track_screen(screen))
+            .await
+            .unwrap();
+    }
+    let display = app.next_display().await;
+    assert_eq!(display.message.details.id, "scene-on-dock");
+    display.close(DisplayOutcome::Finished);
+    assert!(!app.has_display().await);
+    app.finish().await;
+}
+
 #[tokio::test]
 async fn a_scene_can_be_a_landing_page() {
     let app = App::registered().await;
@@ -249,4 +281,16 @@ async fn a_scene_can_be_a_landing_page() {
     assert_eq!(usage["entity_id"], json!(id));
     assert_eq!(usage["product"], "scene_page");
     app.finish().await;
+}
+
+#[tokio::test]
+async fn a_landing_page_does_not_need_remote_data() {
+    let world = World::new().await;
+    world.server.fail_next("/api/remote-data", 1000, 503);
+    let app = world.launch();
+    app.create_channel().await;
+    let packed = packed_layout(json!({ "type": "empty_view" }));
+    app.click(json!({ "scene_action": { "dsl": packed } }))
+        .await;
+    app.next_display().await.close(DisplayOutcome::Finished);
 }

@@ -186,7 +186,7 @@ fn a_damaged_privacy_choice_counts_as_an_opt_out() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("privacy.json"), document).unwrap();
         let storage = Arc::new(FileStorage::open(dir.path()).unwrap());
-        let privacy = PrivacyManager::new(storage, Feature::ALL.into(), false).unwrap();
+        let privacy = PrivacyManager::new(storage, &test_config().build().unwrap()).unwrap();
         let enabled: Vec<_> = privacy.enabled().into_iter().collect();
         assert_eq!(enabled, expected, "{document}");
     }
@@ -215,6 +215,59 @@ async fn opt_in_mode_blocks_every_feature_until_consent() {
     );
     privacy.set_data_collection_enabled(true).unwrap();
     assert_eq!(privacy.enabled().len(), Feature::ALL.len());
+}
+
+#[tokio::test]
+async fn consent_turns_on_the_configured_features() {
+    let config = test_config()
+        .data_collection_opt_in(true)
+        .enabled_features([Feature::Push].into());
+    let privacy = harness_with(config, Default::default()).context.privacy;
+    assert!(privacy.enabled().is_empty());
+    privacy.set_data_collection_enabled(true).unwrap();
+    assert_eq!(privacy.enabled(), [Feature::Push].into());
+}
+
+#[tokio::test]
+async fn analytics_ruled_out_by_the_configuration_stay_off() {
+    let config = || test_config().disable_analytics(true);
+    let h = harness_with(config(), Default::default());
+    let privacy = &h.context.privacy;
+    assert_eq!(privacy.enabled().len(), Feature::ALL.len() - 1);
+    assert_eq!(privacy.enable(Feature::ALL), Err(Error::AnalyticsDisabled));
+    privacy.disable(Feature::ALL).unwrap();
+    privacy.enable([Feature::Contacts]).unwrap();
+    assert_eq!(privacy.enabled(), [Feature::Contacts].into());
+}
+
+#[test]
+fn a_server_can_ask_to_be_left_alone() {
+    let wait = |value: &str| {
+        let response = HttpResponse {
+            status: 503,
+            headers: vec![("retry-after".into(), value.into())],
+            body: Vec::new(),
+        };
+        response.retry_after(1_700_000_000_000)
+    };
+    assert_eq!(wait(" 30 "), Some(Duration::from_secs(30)));
+    let date = "2023-11-14T22:14:00Z";
+    assert_eq!(wait(date), Some(Duration::from_secs(40)));
+    assert_eq!(wait("2020-01-01T00:00:00Z"), Some(Duration::ZERO));
+    assert_eq!(wait("soon"), None);
+    assert_eq!(HttpResponse::default().retry_after(0), None);
+}
+
+#[test]
+fn a_request_that_took_too_long_is_worth_repeating() {
+    let is_retryable = |status| {
+        let body = String::new();
+        Error::Http { status, body }.is_retryable()
+    };
+    let worth_it = [408, 429, 500, 503];
+    let pointless = [400, 401, 404, 409, 413];
+    assert!(worth_it.into_iter().all(is_retryable));
+    assert!(!pointless.into_iter().any(is_retryable));
 }
 
 #[tokio::test]

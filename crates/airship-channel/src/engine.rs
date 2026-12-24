@@ -17,9 +17,8 @@ use tokio::sync::{oneshot, watch};
 
 use crate::{
     contact_state::{ContactConflict, ContactRecord},
-    editors::Target,
     edits::{AudienceEdits, DEVICE_GROUP, RecentEdits},
-    lanes::{Lane, Pauses, run_lane},
+    lanes::{Flushes, Lane, Pauses, run_lane},
     lists::SubscriptionCache,
     registration::{ChannelRecord, Report},
 };
@@ -32,6 +31,8 @@ const LISTS_KEY: &str = "channel.subscriptions";
 pub(crate) struct Document<T> {
     key: &'static str,
     value: T,
+    /// False for a new document, as nothing may be stored before the user consents.
+    is_saved: bool,
     storage: Arc<dyn Storage>,
 }
 
@@ -41,17 +42,11 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> Document<T> {
         key: &'static str,
         initial: impl FnOnce() -> T,
     ) -> Result<Self> {
-        let value = match storage.read(key)? {
-            Some(value) => value,
-            None => {
-                let value = initial();
-                storage.write(key, &value)?;
-                value
-            }
-        };
+        let stored = storage.read(key)?;
         Ok(Self {
             key,
-            value,
+            is_saved: stored.is_some(),
+            value: stored.unwrap_or_else(initial),
             storage: storage.clone(),
         })
     }
@@ -63,27 +58,38 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> Document<T> {
         if next != self.value {
             self.storage.write(self.key, &next)?;
             self.value = next;
+            self.is_saved = true;
         }
         Ok(result)
     }
 
     /// Records something that already happened, so it counts even if storage fails.
     pub fn settle<R>(&mut self, edit: impl FnOnce(&mut T) -> R) -> R {
-        let result = edit(&mut self.value);
-        if let Err(error) = self.storage.write(self.key, &self.value) {
+        let (result, saved) = self.enforce(edit);
+        if let Err(error) = saved {
             tracing::error!(key = self.key, %error, "state was not saved");
         }
         result
     }
 
     /// Like [`Self::settle`], but returns the storage failure.
-    fn enforce(&mut self, edit: impl FnOnce(&mut T)) -> Result<()> {
+    fn enforce<R>(&mut self, edit: impl FnOnce(&mut T) -> R) -> (R, Result<()>) {
         let before = self.value.clone();
-        edit(&mut self.value);
+        let result = edit(&mut self.value);
         if self.value == before {
-            return Ok(());
+            return (result, Ok(()));
         }
-        self.storage.write(self.key, &self.value)
+        self.is_saved = false;
+        (result, self.save())
+    }
+
+    /// Writes what storage does not have yet.
+    fn save(&mut self) -> Result<()> {
+        if !self.is_saved {
+            self.storage.write(self.key, &self.value)?;
+            self.is_saved = true;
+        }
+        Ok(())
     }
 }
 
@@ -162,6 +168,31 @@ impl State {
         answer
     }
 
+    fn queue_channel_edits(&mut self, edits: AudienceEdits) -> Result<()> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let seq = self.next_seq();
+        let in_flight = self.channel_edits_in_flight;
+        self.channel.update(|channel| {
+            channel.device_tags = edits.tags.apply_to(DEVICE_GROUP, &channel.device_tags);
+            match channel.edits.last_mut() {
+                Some(last) if Some(last.seq) != in_flight => last.op.merge(edits),
+                _ => channel.edits.push(Queued { seq, op: edits }),
+            }
+        })
+    }
+
+    fn queue_contact_edits(&mut self, edits: AudienceEdits) -> Result<()> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let seq = self.next_seq();
+        let in_flight = self.contact_edits_in_flight;
+        self.contact
+            .update(|contact| contact.queue_edits(edits, seq, in_flight))
+    }
+
     /// The contact lane pauses because of `error`.
     pub fn fail_contact(&mut self, error: Error) {
         self.contact_failure = Some(error.clone());
@@ -190,6 +221,7 @@ pub(crate) struct Engine {
     /// Bumped to end a retry delay early.
     pub urgent: watch::Sender<u64>,
     pub pauses: Pauses,
+    pub flushes: Flushes,
     pub created: Emitter<ChannelId>,
     pub opt_in_changes: Emitter<bool>,
     pub contact_changes: Emitter<ContactInfo>,
@@ -283,6 +315,7 @@ impl Engine {
             changed: watch::Sender::new(0),
             urgent: watch::Sender::new(0),
             pauses: Pauses::default(),
+            flushes: Flushes::default(),
             created: Emitter::default(),
             opt_in_changes: Emitter::default(),
             contact_changes: Emitter::default(),
@@ -375,38 +408,26 @@ impl Engine {
         }
     }
 
-    pub fn queue_edits(&self, target: Target, edits: AudienceEdits) -> Result<()> {
+    /// Queues all of the edits, or none of them if one is not allowed or cannot be stored.
+    pub fn queue_edits(
+        &self,
+        channel: Option<AudienceEdits>,
+        contact: Option<AudienceEdits>,
+    ) -> Result<()> {
         {
             // Privacy is checked under the lock, so a change is applied either before the check
             // or after the edits are queued.
             let mut state = self.state();
-            if target == Target::Contact {
+            if contact.is_some() {
                 self.core.privacy.require(Feature::Contacts)?;
             }
             self.core.privacy.require(Feature::TagsAndAttributes)?;
-            if edits.is_empty() {
-                return Ok(());
-            }
             state.ensure_open()?;
-            let seq = state.next_seq();
-            match target {
-                Target::Channel => {
-                    let in_flight = state.channel_edits_in_flight;
-                    state.channel.update(|channel| {
-                        channel.device_tags =
-                            edits.tags.apply_to(DEVICE_GROUP, &channel.device_tags);
-                        match channel.edits.last_mut() {
-                            Some(last) if Some(last.seq) != in_flight => last.op.merge(edits),
-                            _ => channel.edits.push(Queued { seq, op: edits }),
-                        }
-                    })?;
-                }
-                Target::Contact => {
-                    let in_flight = state.contact_edits_in_flight;
-                    state
-                        .contact
-                        .update(|contact| contact.queue_edits(edits, seq, in_flight))?;
-                }
+            let before = state.channel.clone();
+            state.queue_channel_edits(channel.unwrap_or_default())?;
+            if let Err(error) = state.queue_contact_edits(contact.unwrap_or_default()) {
+                state.channel.settle(|channel| *channel = before);
+                return Err(error);
             }
         }
         self.notify();
@@ -450,7 +471,14 @@ impl Engine {
             }));
             state.contact_waiters.clear();
         }
-        saved.into_iter().collect()
+        let mut saved = saved.into_iter().try_for_each(|((), saved)| saved);
+        if !enabled.is_empty() {
+            saved = saved
+                .and(state.channel.save())
+                .and(state.contact.save())
+                .and(state.subscriptions.save());
+        }
+        saved
     }
 
     /// A revoked permission ends the opt-in, as the platform no longer shows anything.

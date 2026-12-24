@@ -6,6 +6,7 @@ use airship::{
     Action, ActionContext, ActionOutcome, Airship, Config, Credential, CustomEvent, Error, Result,
     Site,
 };
+use airship_core::Method;
 use airship_mock_server::MockServer;
 use async_trait::async_trait;
 use futures::{FutureExt, executor::block_on};
@@ -166,4 +167,59 @@ fn an_app_without_tokio_can_use_the_default_services() {
     assert_eq!(second.channel().id(), Some(id));
     assert_eq!(second.contact().named_user_id().unwrap().as_str(), "ada");
     assert_no_violations(&server);
+}
+
+#[tokio::test]
+async fn a_shutdown_sends_what_is_waiting() {
+    let app = App::registered().await;
+    app.settle().await;
+    let (channel, contact) = (app.airship.channel(), app.airship.contact());
+    channel.edit_tags().add("trips", ["ferry"]).apply().unwrap();
+    contact
+        .edit_tags()
+        .add("trips", ["island"])
+        .apply()
+        .unwrap();
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(60));
+    app.wait_for(quitting).await.unwrap();
+    assert!(app.channel().tags["trips"].contains("ferry"));
+    assert!(app.contact().unwrap().tags["trips"].contains("island"));
+}
+
+#[tokio::test]
+async fn a_shutdown_without_a_network_ends_in_time() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    app.settle().await;
+    world.network.hold(Method::Put, "/channels/sdk/batch/");
+    let edit = app.airship.channel().edit_tags().add("trips", ["ferry"]);
+    edit.apply().unwrap();
+    let started = app.clock_ms();
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(5));
+    let outcome = app.wait_for(quitting).await;
+    assert!(matches!(outcome, Err(Error::Timeout)), "{outcome:?}");
+    assert!(app.clock_ms() - started < 60_000, "waited too long");
+
+    world.network.release();
+    let next = world.launch();
+    next.until_true("the tag", || next.channel().tags.contains_key("trips"))
+        .await;
+    next.finish().await;
+}
+
+#[tokio::test]
+async fn an_app_that_is_shut_down_before_its_start_never_gets_ready() {
+    let world = World::new().await;
+    let app = world.app(|config| config, |builder| builder);
+    let ready = tokio::spawn({
+        let airship = app.airship.clone();
+        async move { airship.ready().await }
+    });
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(5));
+    app.wait_for(quitting).await.unwrap();
+    let waited = app.wait_for(ready).await.unwrap();
+    assert!(matches!(waited, Err(Error::Shutdown)), "{waited:?}");
+    let asked_late = app.wait_for(app.airship.ready()).await;
+    assert!(matches!(asked_late, Err(Error::Shutdown)), "{asked_late:?}");
 }

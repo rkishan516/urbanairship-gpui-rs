@@ -3,7 +3,10 @@ use std::{fmt, time::Duration};
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 
-use crate::error::{Error, Result};
+use crate::{
+    clock::parse_iso8601,
+    error::{Error, Result},
+};
 
 /// The largest response, after decompression, that is read into memory. The big ones are remote
 /// data listings, which are a few megabytes at most. The limit only stops a broken server or a
@@ -69,6 +72,17 @@ impl HttpResponse {
 
     pub fn header(&self, name: &str) -> Option<&str> {
         find_header(&self.headers, name)
+    }
+
+    /// How long the server asks to be left alone. `Retry-After` is a number of seconds or an
+    /// ISO 8601 date.
+    pub fn retry_after(&self, now_ms: i64) -> Option<Duration> {
+        let value = self.header("Retry-After")?.trim();
+        if let Ok(seconds) = value.parse() {
+            return Some(Duration::from_secs(seconds));
+        }
+        let wait_ms = parse_iso8601(value)?.saturating_sub(now_ms);
+        Some(Duration::from_millis(wait_ms.try_into().unwrap_or(0)))
     }
 
     pub fn json<T: DeserializeOwned>(&self) -> Result<T> {

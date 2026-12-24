@@ -189,6 +189,7 @@ The phone number check takes `{"msisdn": "...", "sender": "..."}` or `{"msisdn":
 - Contact operations are sent one at a time in the order they were made. Each edit is sent to the contact that was current when it was made.
 - Network errors, timeouts, unreadable answers, 408, 429 and 5xx are repeated after 5 seconds, doubling up to 10 minutes. A longer pause that the server asks for with `Retry-After` (seconds or an ISO 8601 date) is kept, up to a day. Any other 4xx drops the edit. A refused identify or reset also drops the edits made for the contact it would have led to. A refused resolve of a contact the server has not confirmed is repeated after 10 minutes.
 - The web SDK drops edits on 408 and 429 as well.
+- A flush, as at shutdown, tries at once whatever the pause and reports the first failure.
 - Contact channel requests and phone number checks are sent once and report failure to the caller.
 
 ## Privacy
@@ -200,3 +201,5 @@ The phone number check takes `{"msisdn": "...", "sender": "..."}` or `{"msisdn":
 | `contacts` | The contact queue is replaced by one reset, if the server may know the contact. After it, the contact is a new local one. |
 | `analytics` | Registration leaves out the app version and user agent details. |
 | Data collection | All of the above, then no more requests. |
+
+The channel, contact and list records are first stored once a feature is on (ours).

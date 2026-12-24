@@ -1,8 +1,9 @@
 use airship_core::testing::{harness, json_response};
+use futures::{FutureExt, StreamExt};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::testing::{remote_data, serve};
+use crate::testing::{listing, payload, remote_data, serve};
 
 fn center(sections: Value) -> PreferenceCenter {
     serde_json::from_value(json!({ "id": "prefs", "sections": sections })).unwrap()
@@ -341,4 +342,35 @@ fn switching_off_a_merged_toggle_also_leaves_the_channel_list() {
     assert!(!state.is_on(&app));
     assert_eq!(state.set(&app, true).len(), 1);
     assert!(state.is_on(&app));
+}
+
+#[tokio::test]
+async fn a_change_of_the_centers_is_told_once() {
+    let harness = harness();
+    let form = |name: &str| json!({ "preference_forms": [{ "form": { "id": "news", "display": { "name": name } } }] });
+    let answer = |name: &str, extra: Value| {
+        let forms = payload("preference_forms", form(name));
+        harness
+            .transport
+            .set_handler(move |_| listing(json!([forms, extra])));
+    };
+    let remote = remote_data(&harness);
+    let mut changes = PreferenceCenters::new(remote.clone()).changes();
+    let mut next_name = async || {
+        let centers = changes.next().await.unwrap();
+        centers[0].display.name.clone().unwrap()
+    };
+
+    answer("News", json!({}));
+    remote.refresh().await.unwrap();
+    assert_eq!(next_name().await, "News");
+    // Something else changed.
+    answer("News", payload("feature_flags", json!({})));
+    remote.refresh().await.unwrap();
+    assert!(next_name().now_or_never().is_none());
+    answer("Letters", json!({}));
+    remote.refresh().await.unwrap();
+    assert_eq!(next_name().await, "Letters");
+    drop(remote);
+    assert!(changes.next().await.is_none());
 }

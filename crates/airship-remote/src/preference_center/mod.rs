@@ -5,7 +5,14 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use airship_core::Result;
+use std::sync::Arc;
+
+use airship_core::{
+    Result,
+    seams::{RemoteDataFeed, RemoteDataSnapshot},
+};
+use futures::{Stream, stream};
+use tokio::sync::watch;
 
 use crate::remote_data::RemoteData;
 
@@ -17,6 +24,8 @@ pub use model::{
     Registration, Resend, Scope, Section, SmsOptions, SmsSender,
 };
 pub use state::{ConditionState, PreferenceCenterState, SubscriptionEdit, Toggle, is_visible};
+
+type Snapshots = watch::Receiver<Arc<RemoteDataSnapshot>>;
 
 /// The preference centers configured for this project.
 #[derive(Clone)]
@@ -31,6 +40,29 @@ impl PreferenceCenters {
 
     pub async fn list(&self) -> Result<Vec<PreferenceCenter>> {
         Ok(model::preference_centers(&*self.remote.latest().await?))
+    }
+
+    /// The preference centers known now, and again each time one is added, edited or removed.
+    ///
+    /// Ends when the last handle to the remote data is dropped, and does not keep it alive.
+    pub fn changes(&self) -> impl Stream<Item = Vec<PreferenceCenter>> + Send + Unpin + use<> {
+        let next = |(mut snapshots, known): (Snapshots, Option<Vec<PreferenceCenter>>)| async move {
+            loop {
+                let current = {
+                    let snapshot = snapshots.borrow_and_update();
+                    snapshot
+                        .is_loaded
+                        .then(|| model::preference_centers(&snapshot))
+                };
+                if current.is_some() && current != known {
+                    return current
+                        .clone()
+                        .map(|centers| (centers, (snapshots, current)));
+                }
+                snapshots.changed().await.ok()?;
+            }
+        };
+        Box::pin(stream::unfold((self.remote.watch(), None), next))
     }
 
     /// `None` when no preference center has this id.

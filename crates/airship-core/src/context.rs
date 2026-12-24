@@ -58,11 +58,7 @@ impl CoreContext {
         let config = Arc::new(config);
         Ok(Self {
             api: ApiClient::new(config.clone(), transport.clone()),
-            privacy: PrivacyManager::new(
-                storage.clone(),
-                config.enabled_features.clone(),
-                config.data_collection_opt_in,
-            )?,
+            privacy: PrivacyManager::new(storage.clone(), &config)?,
             locale: LocaleManager::new(storage.clone(), system_locale)?,
             permissions: PermissionsManager::default(),
             app_events: Emitter::default(),

@@ -1,23 +1,29 @@
 //! Preference centers and the subscriptions behind their toggles.
 
 use airship_channel::{Channel, Contact};
-use airship_core::{Feature, PrivacyManager, Result};
+use airship_core::Result;
 use airship_remote::preference_center::{
     self as model, ConditionState, ContactLists, PreferenceCenter, PreferenceCenterState, Scope,
     SubscriptionEdit,
 };
+use futures::Stream;
 
 #[derive(Clone)]
 pub struct PreferenceCenters {
     pub(crate) centers: model::PreferenceCenters,
     pub(crate) channel: Channel,
     pub(crate) contact: Contact,
-    pub(crate) privacy: PrivacyManager,
 }
 
 impl PreferenceCenters {
     pub async fn list(&self) -> Result<Vec<PreferenceCenter>> {
         self.centers.list().await
+    }
+
+    /// The preference centers known now, and again each time one is added, edited or removed at
+    /// Airship. Ends with the SDK, and does not keep it running.
+    pub fn changes(&self) -> impl Stream<Item = Vec<PreferenceCenter>> + Send + Unpin + use<> {
+        self.centers.changes()
     }
 
     /// `None` when no preference center has this id.
@@ -62,13 +68,9 @@ impl PreferenceCenters {
             .collect())
     }
 
-    /// Applies the edits in order, or none of them if one is not allowed.
+    /// Applies the edits in order, or none of them if one is not allowed or cannot be
+    /// stored.
     pub fn save(&self, edits: &[SubscriptionEdit]) -> Result<()> {
-        let is_contact = |edit: &SubscriptionEdit| matches!(edit, SubscriptionEdit::Contact { .. });
-        self.privacy.require(Feature::TagsAndAttributes)?;
-        if edits.iter().any(is_contact) {
-            self.privacy.require(Feature::Contacts)?;
-        }
         let mut channel = self.channel.subscriptions().edit();
         let mut contact = self.contact.subscriptions().edit();
         for edit in edits {
@@ -95,13 +97,7 @@ impl PreferenceCenters {
                 }
             }
         }
-        if edits.iter().any(|edit| !is_contact(edit)) {
-            channel.apply()?;
-        }
-        if edits.iter().any(is_contact) {
-            contact.apply()?;
-        }
-        Ok(())
+        channel.apply_together(contact)
     }
 }
 

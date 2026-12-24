@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use airship::{CustomEvent, Error, Feature};
-use serde_json::json;
+use airship::{ActionContext, CustomEvent, Error, Feature, Storage};
+use serde_json::{Value, json};
 
-use crate::support::{App, World};
+use crate::support::{App, World, packed_layout};
 
 #[tokio::test]
 async fn an_app_that_starts_with_everything_off_stays_silent_until_it_is_allowed() {
@@ -131,5 +131,72 @@ async fn without_data_collection_there_is_no_channel() {
     app.airship.set_data_collection_enabled(true).unwrap();
     assert!(app.airship.can_register().await);
     app.create_channel().await;
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn nothing_is_stored_before_the_user_consents() {
+    let world = World::new().await;
+    let app = world.launch_with(|config| config.data_collection_opt_in(true));
+    app.settle().await;
+    assert_eq!(world.server.requests(), []);
+    let documents = world.storage.documents();
+    assert!(documents.is_empty(), "{documents:#?}");
+
+    app.airship.set_data_collection_enabled(true).unwrap();
+    let id = app.create_channel().await;
+    app.finish().await;
+    let next = world.launch_with(|config| config.data_collection_opt_in(true));
+    assert_eq!(next.create_channel().await, id);
+    next.finish().await;
+}
+
+/// Actions to run the next time the user opens this screen.
+fn on_screen(screen: &str) -> Value {
+    json!({ "schedule_actions": {
+        "id": screen,
+        "triggers": [{ "type": "screen", "goal": 1, "predicate": { "value": { "equals": screen } } }],
+        "actions": { "add_tags_action": { "channel": { "seen": [screen] } } },
+    } })
+}
+
+impl App {
+    async fn click_for(&self, actions: Value) {
+        let actions = actions.as_object().unwrap();
+        let context = ActionContext::user_interaction();
+        self.wait_for(self.airship.actions().run(actions, context))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn schedules_do_not_outlive_the_consent_to_them() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let stored = || {
+        let document = world.storage.get("airship.schedules").unwrap();
+        document.map_or(0, |it| it["schedules"].as_array().unwrap().len())
+    };
+    app.click_for(on_screen("early")).await;
+    assert_eq!(stored(), 1);
+    app.airship.set_data_collection_enabled(false).unwrap();
+    assert_eq!(stored(), 0, "kept after the withdrawal");
+
+    app.click_for(on_screen("late")).await;
+    let page = packed_layout(json!({ "type": "empty_view" }));
+    app.click_for(json!({ "scene_action": { "dsl": page } }))
+        .await;
+    assert_eq!(stored(), 0, "added without consent");
+
+    app.airship.set_data_collection_enabled(true).unwrap();
+    app.create_channel().await;
+    for screen in ["early", "late"] {
+        app.wait_for(app.airship.track_screen(screen))
+            .await
+            .unwrap();
+    }
+    assert!(!app.has_display().await);
+    assert!(!app.channel().tags.contains_key("seen"));
     app.finish().await;
 }

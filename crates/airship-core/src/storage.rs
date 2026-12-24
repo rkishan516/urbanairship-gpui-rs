@@ -55,6 +55,13 @@ impl<S: Storage + ?Sized> StorageExt for S {
 #[derive(Clone, Default)]
 pub struct MemoryStorage(Arc<Mutex<HashMap<String, Value>>>);
 
+#[cfg(any(test, feature = "testing"))]
+impl MemoryStorage {
+    pub fn documents(&self) -> HashMap<String, Value> {
+        self.0.lock().clone()
+    }
+}
+
 impl Storage for MemoryStorage {
     fn get(&self, key: &str) -> Result<Option<Value>> {
         Ok(self.0.lock().get(key).cloned())

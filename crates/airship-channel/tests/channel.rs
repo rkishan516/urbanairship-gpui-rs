@@ -429,3 +429,21 @@ fn a_push_subscription_does_not_print_its_secrets() {
         assert!(!printed.contains(secret), "{printed}");
     }
 }
+
+#[tokio::test]
+async fn a_flush_tries_at_once_and_says_how_it_went() {
+    let session = Session::with_channel().await;
+    session.identity.flush().await.unwrap();
+    assert!(session.trace().is_empty(), "there was nothing to send");
+
+    session.answer(support::CHANNEL_EDITS, 503, Value::Null);
+    let edit = session.identity.channel.edit_tags().add("trips", ["ferry"]);
+    edit.apply().unwrap();
+    settle().await;
+    // The lane waits before its second attempt, and the flush does not wait with it.
+    let failed = session.identity.flush().await.unwrap_err();
+    assert_eq!(failed.status(), Some(503));
+    session.recover();
+    session.identity.flush().await.unwrap();
+    assert_eq!(session.sent(support::CHANNEL_EDITS).len(), 3);
+}

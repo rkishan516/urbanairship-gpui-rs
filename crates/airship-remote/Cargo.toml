@@ -12,6 +12,7 @@ airship-core.workspace = true
 airship-audience.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
+futures.workspace = true
 parking_lot.workspace = true
 rand.workspace = true
 serde.workspace = true

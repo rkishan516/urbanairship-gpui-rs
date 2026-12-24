@@ -86,24 +86,33 @@ impl Push {
             let manager = this.manager()?;
             this.0.core.privacy.require(Feature::Push)?;
             let subscription = manager.opt_in().await?;
-            this.opt_channel_in(subscription).await
+            let mut registered = this.0.registered.lock().await;
+            if !manager.is_opted_in() {
+                // An opt-out came in meanwhile.
+                return Err(Error::UserDeniedPermission);
+            }
+            this.opt_channel_in(&mut registered, subscription).await
         };
         self.0.core.runtime.run(register).await
     }
 
-    pub async fn opt_out(&self) -> Result<()> {
+    /// Ends push. The choice is stored before this returns the future, which waits until the
+    /// server and the push service know.
+    pub fn opt_out(&self) -> impl Future<Output = Result<()>> + Send + use<> {
+        let transport = self.0.manager.as_ref().map(PushManager::opt_out);
         let this = self.clone();
-        let opt_out = async move {
-            let mut registered = this.0.registered.lock().await;
-            *registered = None;
-            let channel = this.0.channel.opt_out().await;
-            let transport = match &this.0.manager {
-                Some(manager) => manager.opt_out().await,
+        self.0.core.runtime.run(async move {
+            let channel = {
+                let mut registered = this.0.registered.lock().await;
+                *registered = None;
+                this.0.channel.opt_out().await
+            };
+            let transport = match transport {
+                Some(dropped) => dropped.await,
                 None => Ok(()),
             };
             channel.and(transport)
-        };
-        self.0.core.runtime.run(opt_out).await
+        })
     }
 
     /// False while the push feature is disabled.
@@ -115,12 +124,12 @@ impl Push {
         self.0.channel.opt_in_changes()
     }
 
-    /// `NotDetermined` when the app has no delegate for the permission.
+    /// `NotSupported` when the app has no delegate for the permission. Push needs none then.
     pub async fn permission(&self) -> PermissionStatus {
         let permissions = self.0.core.permissions.clone();
         let check = async move { Ok(permissions.check(&Permission::DisplayNotifications).await) };
         let status = self.0.core.runtime.run(check).await;
-        status.unwrap_or(PermissionStatus::NotDetermined)
+        status.unwrap_or(PermissionStatus::NotSupported)
     }
 
     /// Notifications to show and to close. Silent and expired pushes never get here.
@@ -182,6 +191,13 @@ impl Push {
         self.0.check_again.notify_one();
     }
 
+    /// Leaves the pushes that arrive from now on to the next run.
+    pub(crate) fn stop_receiving(&self) {
+        if let Some(manager) = &self.0.manager {
+            manager.close();
+        }
+    }
+
     /// The tasks behind the promises above. They stop when the guards are dropped.
     pub(crate) fn start(&self) -> Vec<TaskGuard> {
         let runtime = &self.0.core.runtime;
@@ -218,33 +234,32 @@ impl Push {
 
     async fn reconcile(&self, manager: &PushManager) -> Result<()> {
         let is_push_enabled = self.0.core.privacy.is_enabled(Feature::Push);
-        if !is_push_enabled || !manager.is_opted_in() {
+        if !is_push_enabled {
             // The channel reports itself opted out while the feature is off.
             return Ok(());
         }
-        let permissions = self.0.core.permissions.check_all().await;
-        match permissions.get(&Permission::DisplayNotifications) {
-            // The app never asks, so nothing speaks against it.
-            None | Some(PermissionStatus::Granted) => {
-                let subscription = manager.subscription().borrow().clone();
-                match subscription {
-                    Some(subscription) => self.opt_channel_in(subscription).await,
-                    None => Ok(()),
-                }
-            }
-            Some(_) => {
-                let mut registered = self.0.registered.lock().await;
-                *registered = None;
-                if self.0.channel.is_opted_in() {
-                    return self.0.channel.opt_out().await;
-                }
-                Ok(())
-            }
+        let permissions = &self.0.core.permissions;
+        let status = permissions.check(&Permission::DisplayNotifications).await;
+        let mut registered = self.0.registered.lock().await;
+        if manager.is_opted_in() && allows_notifications(status) {
+            let subscription = manager.subscription().borrow().clone();
+            return match subscription {
+                Some(subscription) => self.opt_channel_in(&mut registered, subscription).await,
+                None => Ok(()),
+            };
         }
+        *registered = None;
+        if self.0.channel.is_opted_in() {
+            return self.0.channel.opt_out().await;
+        }
+        Ok(())
     }
 
-    async fn opt_channel_in(&self, subscription: PushSubscription) -> Result<()> {
-        let mut registered = self.0.registered.lock().await;
+    async fn opt_channel_in(
+        &self,
+        registered: &mut Option<PushSubscription>,
+        subscription: PushSubscription,
+    ) -> Result<()> {
         if registered.as_ref() == Some(&subscription) && self.0.channel.is_opted_in() {
             return Ok(());
         }
@@ -273,7 +288,7 @@ impl Push {
                 continue;
             }
             if change.enable_usage_on_grant
-                && change.status == PermissionStatus::Granted
+                && allows_notifications(change.status)
                 && let Err(error) = self.register().await
             {
                 tracing::warn!(%error, "push was allowed but could not be set up");
@@ -347,4 +362,12 @@ impl Push {
         let push_id = push_id.to_owned();
         self.0.events.emit(PushEvent::Close { push_id });
     }
+}
+
+/// Without a delegate the platform is taken to need no permission.
+fn allows_notifications(status: PermissionStatus) -> bool {
+    matches!(
+        status,
+        PermissionStatus::Granted | PermissionStatus::NotSupported
+    )
 }

@@ -6,7 +6,7 @@ use std::{
 
 use airship_analytics::Analytics;
 use airship_automation::{InAppAutomation, ScheduleState};
-use airship_channel::{Channel, Contact};
+use airship_channel::{AirshipIdentity, Channel, Contact};
 use airship_core::{
     ChannelId, Config, CoreContext, Error, EventStream, Feature, LocaleManager, PermissionStatus,
     PermissionsManager, PrivacyManager, Result,
@@ -38,6 +38,7 @@ pub struct WeakAirship(Weak<Inner>);
 
 pub(crate) struct Parts {
     pub core: CoreContext,
+    pub identity: Arc<AirshipIdentity>,
     pub channel: Channel,
     pub contact: Contact,
     pub contact_changes: EventStream<ContactInfo>,
@@ -58,8 +59,10 @@ struct Inner {
     /// First, so that the tasks stop before what they work with is dropped. No task holds this
     /// struct, or it would never be dropped.
     phase: Mutex<Phase>,
-    started: watch::Sender<bool>,
+    /// `None` until the app decided. `Ok` once started.
+    started: watch::Sender<Option<Result<()>>>,
     core: CoreContext,
+    identity: Arc<AirshipIdentity>,
     channel: Channel,
     contact: Contact,
     analytics: Analytics,
@@ -101,8 +104,9 @@ impl Airship {
             phase: Mutex::new(Phase::Built {
                 contact_changes: parts.contact_changes,
             }),
-            started: watch::Sender::new(false),
+            started: watch::Sender::default(),
             core: parts.core,
+            identity: parts.identity,
             channel: parts.channel,
             contact: parts.contact,
             analytics: parts.analytics,
@@ -146,31 +150,57 @@ impl Airship {
         inner.analytics.app_init();
         tasks.extend(inner.push.start());
         *phase = Phase::Running { _tasks: tasks };
+        // Under the lock, so that a shutdown has the last word.
+        inner.started.send_replace(Some(Ok(())));
         drop(phase);
         self.forget_finished_schedules();
-        inner.started.send_replace(true);
     }
 
     /// Resolves once [`start`](Self::start) was called. Does not wait for the network or for a
-    /// channel.
+    /// channel. Fails with [`Error::Shutdown`] after a [`shutdown`](Self::shutdown).
     pub fn ready(&self) -> impl Future<Output = Result<()>> + Send + use<> {
         let mut started = self.0.started.subscribe();
         async move {
-            let is_started = started.wait_for(|is_started| *is_started).await;
-            is_started.map(drop).map_err(|_| Error::Shutdown)
+            match started.wait_for(Option::is_some).await.as_deref() {
+                Ok(Some(outcome)) => outcome.clone(),
+                _ => Err(Error::Shutdown),
+            }
         }
     }
 
-    /// Sends what is queued, for at most `limit`, and stops reacting to pushes, contact and
+    /// Sends the edits and events that are queued, and stops reacting to pushes, contact and
     /// configuration changes. The app's actions and navigation handler are released.
     ///
+    /// Gives up with [`Error::Timeout`] after `limit`. What could not be sent is sent in the next
+    /// run, and a push that arrives from now on is delivered to the next run.
+    ///
     /// The other tasks stop when the last handle to the SDK or to one of its parts is dropped.
-    /// What could not be sent is sent in the next run.
     pub async fn shutdown(self, limit: Duration) -> Result<()> {
-        *self.0.phase.lock() = Phase::ShutDown;
-        self.0.actions.unregister_all();
-        self.0.links.set_handler(None);
-        self.0.analytics.flush(limit).await
+        let inner = &self.0;
+        // First, while the tasks that pass on the pushes received so far still run.
+        inner.push.stop_receiving();
+        let phase = {
+            let mut phase = inner.phase.lock();
+            inner.started.send_replace(Some(Err(Error::Shutdown)));
+            std::mem::replace(&mut *phase, Phase::ShutDown)
+        };
+        inner.actions.unregister_all();
+        inner.links.set_handler(None);
+
+        let (identity, analytics) = (inner.identity.clone(), inner.analytics.clone());
+        let clock = inner.core.clock.clone();
+        let flush = async move {
+            let _running = phase;
+            let edits = async {
+                tokio::select! {
+                    result = identity.flush() => result,
+                    () = clock.sleep(limit) => Err(Error::Timeout),
+                }
+            };
+            let (edits, events) = tokio::join!(edits, analytics.flush(limit));
+            edits.and(events)
+        };
+        inner.core.runtime.run(flush).await
     }
 
     pub fn downgrade(&self) -> WeakAirship {

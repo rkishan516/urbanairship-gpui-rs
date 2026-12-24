@@ -53,7 +53,11 @@ impl Draft {
     }
 
     fn apply(self) -> Result<()> {
-        self.owner.engine.queue_edits(self.target, self.edits?)
+        let edits = Some(self.edits?);
+        match self.target {
+            Target::Channel => self.owner.engine.queue_edits(edits, None),
+            Target::Contact => self.owner.engine.queue_edits(None, edits),
+        }
     }
 }
 
@@ -307,6 +311,17 @@ impl SubscriptionListEditor {
     /// Stores the edits durably. Delivery happens in the background.
     pub fn apply(self) -> Result<()> {
         self.0.apply()
+    }
+
+    /// Like [`Self::apply`], for edits of the channel and the contact that belong together. If
+    /// one of them is not allowed or cannot be stored, neither is queued.
+    pub fn apply_together(self, contact: ScopedSubscriptionListEditor) -> Result<()> {
+        let is_edited = |edits: &AudienceEdits| !edits.is_empty();
+        let contact = Some(contact.0.edits?).filter(is_edited);
+        self.0
+            .owner
+            .engine
+            .queue_edits(Some(self.0.edits?), contact)
     }
 }
 
