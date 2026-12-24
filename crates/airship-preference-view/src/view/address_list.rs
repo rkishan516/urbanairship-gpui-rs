@@ -24,6 +24,7 @@ impl PreferenceCenterView {
         let Addresses {
             channels,
             empty,
+            retry,
             add,
         } = addresses;
         let empty = empty.filter(|_| channels.is_empty()).map(|empty| {
@@ -35,8 +36,35 @@ impl PreferenceCenterView {
             .map(|address| self.address(address, colors, cx).into_any_element())
             .collect();
         elements.extend(empty.map(IntoElement::into_any_element));
+        elements.extend(retry.map(|key| self.load_failed(key, colors, cx)));
         elements.extend(add.map(|add| self.add_button(*add, colors, cx)));
         elements
+    }
+
+    fn load_failed(
+        &mut self,
+        retry: SharedString,
+        colors: &PreferenceCenterColors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focus = self.control_focus(&retry, cx);
+        let message = self.text.addresses_failed.clone();
+        let words = self.theme.fonts.body.on(div());
+        let words = words.flex_1().min_w_0().text_color(colors.error);
+        let button = self.plain_button(retry, self.text.retry.clone(), colors);
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(self.theme.spacing.chip)
+            .child(words.child(text!(message)))
+            .child(
+                button
+                    .focus_handle(&focus)
+                    .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
+            )
+            .into_any_element()
     }
 
     fn address(

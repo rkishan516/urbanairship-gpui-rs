@@ -126,6 +126,26 @@ fn a_registered_user_is_not_asked_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_reset_form_stays_open(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (modal, cx) = start(cx, &computer, &server, None);
+    open(&modal, cx);
+    sign_up(cx);
+    computer.wait(1, cx);
+    let form = modal.read_with(cx, |modal, _| modal.form().clone());
+    form.update(cx, |form, cx| form.reset(cx));
+    settle(cx);
+    computer.wait(60, cx);
+    assert!(is_open(cx), "the user may add another address");
+
+    fill(cx, "email", "bob@shop.example");
+    click(cx, "terms");
+    click(cx, "submit");
+    computer.wait(60, cx);
+    assert!(!is_open(cx));
+}
+
+#[gpui::test]
 fn giving_up_on_the_second_address_ends_the_form(cx: &mut TestAppContext) {
     let (computer, server) = (Computer::new(), Arc::new(Server::default()));
     let both = FormChannels::Both(EmailChannel::default(), SmsChannel::new("15035550100"));

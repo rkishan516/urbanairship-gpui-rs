@@ -70,11 +70,13 @@ Both answer `{ "ok": true, "channel_id": "2f6f4a52-0000-4000-8000-000000000001" 
 | `senderId` | `SmsChannel::new` |
 | `country`: `US`, `CA` | `SmsChannel::country`, any calling code. Several make a list to choose from |
 | `defaultTranslation`, `i18n` | `Translations<FormText>` |
-| `onRegister`, `registration` event | `SubscriptionEvent::Registered` |
-| form stylesheet | `Theme` |
+| `onRegister`, `registration` event of a form | `SubscriptionEvent::Registered` |
+| `registration` event of the plugin | `airship_gpui::Options::on_registration`, for all forms at once |
+| form stylesheet | `Theme`, with fixed colours if `Theme::scheme` is set |
 
 Texts: only `terms` is required. It and `footer` may hold HTML. This SDK draws links, bold, italic,
-underline and line breaks, and keeps the text of other tags.
+underline and line breaks, and keeps the text of other tags. `Environment::open_url` opens the links.
+In `airship-gpui` that is the open URL action, so `Options::on_open_url` hears of them first.
 
 | Rule | Web | Here |
 | --- | --- | --- |
@@ -92,12 +94,13 @@ underline and line breaks, and keeps the text of other tags.
 | `disappearDelay` | ms | never | from opening to closing, unless the user touched the form |
 | `askAgainDelay` | ms | 0 | from the last automatic opening to the next |
 | `displayPredicate` | | yes | asked right before opening |
-| `dismissAfterSubmitDelay` | ms | 5000 | from success to closing, 0 keeps it open. Not documented |
+| `dismissAfterSubmitDelay` | ms | 5000 | from success to closing, 0 keeps it open |
 
 - It asks again only once more than the delay has passed.
 - Only an automatic opening is remembered. A predicate that says no is not.
 - Opening or closing by hand cancels the timers. Here an opening that is refused leaves them alone.
 - Here a submit counts as touching the form, so the modal stays while mistakes are corrected.
+- Here a form that is reset after a success stays open too, because the user is filling it in again.
 - One modal is open at a time.
 - The web SDK keeps the last opening under one browser storage key for all modals.
 
@@ -138,6 +141,8 @@ One JSON record per modal id, and per prompt type.
 - A prompt counts as asked when it appears, and its disappear delay starts then. The web SDK counts
   both from the moment the prompt is scheduled.
 - Escape closes a modal.
+- Only the first answer to a prompt counts, also while it slides out. Then focus goes back to where it
+  was, also when the prompt leaves by itself.
 - What was submitted is registered even if the form, its modal or the window goes away, and the
   modal remembers it.
 - A form for both kinds of address registers one after the other. If one fails, the next attempt

@@ -9,6 +9,7 @@ use airship_preference_view::{
 };
 use async_trait::async_trait;
 use futures::channel::oneshot;
+use gpui::App;
 use serde_json::{Map, Value};
 
 #[derive(Default)]
@@ -18,6 +19,12 @@ pub struct Server {
     pub contact_lists: ContactLists,
     pub offline: bool,
     pub icons_offline: bool,
+    pub addresses_offline: bool,
+    /// How often a definition was asked for.
+    pub loads: usize,
+    /// How often an icon was asked for.
+    pub icon_loads: usize,
+    pub opened_links: Vec<String>,
     /// Every batch that arrived, in order, whether or not it succeeded.
     pub saves: Vec<Vec<SubscriptionEdit>>,
     pub saving_now: usize,
@@ -101,11 +108,11 @@ impl Fake {
 #[async_trait]
 impl PreferenceCenterServices for Fake {
     async fn center(&self, id: &str) -> Result<Option<PreferenceCenter>> {
-        let center = self
-            .server()
-            .center
-            .clone()
-            .filter(|center| center.id == id);
+        let center = {
+            let mut server = self.server();
+            server.loads += 1;
+            server.center.clone().filter(|center| center.id == id)
+        };
         self.arrive().await?;
         Ok(center)
     }
@@ -163,6 +170,10 @@ impl PreferenceCenterServices for Fake {
         self.arrive().await
     }
 
+    fn open_url(&self, url: &str, _: &mut App) {
+        self.server().opened_links.push(url.into());
+    }
+
     fn contact_channels(&self) -> Option<&dyn ContactChannelServices> {
         self.server().addresses.is_some().then_some(self)
     }
@@ -173,6 +184,9 @@ impl ContactChannelServices for Fake {
     async fn list(&self) -> Result<Vec<ContactChannel>> {
         let addresses = self.server().addresses.clone();
         self.arrive().await?;
+        if self.server().addresses_offline {
+            return Err(down());
+        }
         Ok(addresses.unwrap_or_default())
     }
 

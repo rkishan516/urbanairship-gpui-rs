@@ -71,6 +71,31 @@ fn a_new_definition_shows_without_reopening(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_definition_that_is_on_screen_already_is_not_loaded_again(cx: &mut TestAppContext) {
+    let fake = Fake::new(center(json!([channel("sport", "Sport")])));
+    fake.hold();
+    let mut screen = open(&fake, cx);
+    let mut announce = |fake: &Fake| {
+        let definition = fake.server().center.clone();
+        screen.update(|view, cx| view.definition_changed(definition, cx));
+        fake.server().loads
+    };
+    assert_eq!(announce(&fake), 1, "the load under way may bring it");
+    fake.flow();
+    assert_eq!(announce(&fake), 1);
+
+    // The definition changes after the load under way has read it.
+    fake.hold();
+    fake.define(center(json!([channel("music", "Music")])));
+    assert_eq!(announce(&fake), 2);
+    fake.define(center(json!([channel("films", "Films")])));
+    assert_eq!(announce(&fake), 2);
+    fake.flow();
+    assert!(screen.find("Films").is_some());
+    assert_eq!(fake.server().loads, 3);
+}
+
+#[gpui::test]
 fn a_failed_refresh_keeps_the_screen(cx: &mut TestAppContext) {
     let fake = Fake::new(center(json!([channel("sport", "Sport")])));
     let mut screen = open(&fake, cx);

@@ -2,9 +2,12 @@ use std::{sync::Arc, time::Duration};
 
 use airship_core::{Clock, Locale, Storage, StorageExt};
 use airship_ui::ImageLoader;
-use gpui::{Context, Task};
+use gpui::{App, Context, Task};
 
 use crate::timing::{History, Schedule, Step};
+
+/// Opens a link that the user followed.
+pub type OpenUrl = Arc<dyn Fn(&str, &mut App) + Send + Sync>;
 
 /// What every view of this crate needs besides its own service.
 #[derive(Clone)]
@@ -16,6 +19,8 @@ pub struct Environment {
     pub locale: Locale,
     /// Fetches banners and logos.
     pub images: ImageLoader,
+    /// Opens a link in the terms or the footer of a form.
+    pub open_url: OpenUrl,
 }
 
 impl Environment {

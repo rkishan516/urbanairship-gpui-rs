@@ -6,6 +6,8 @@ use gpui::{Hsla, Pixels, SharedString, Window, px, rgb};
 pub struct Theme {
     pub light: Palette,
     pub dark: Palette,
+    /// Always use these colours. `None` follows the window.
+    pub scheme: Option<Scheme>,
     /// Defaults to the font around the view.
     pub font_family: Option<SharedString>,
     pub corner_radius: Pixels,
@@ -29,7 +31,9 @@ pub struct Palette {
 
 impl Theme {
     pub(crate) fn palette(&self, window: &Window) -> Palette {
-        Scheme::from(window.appearance()).pick(self.light, self.dark)
+        self.scheme
+            .unwrap_or_else(|| Scheme::from(window.appearance()))
+            .pick(self.light, self.dark)
     }
 }
 
@@ -57,6 +61,7 @@ impl Default for Theme {
                 border: color(0x94a3b8),
                 error: color(0xfca5a5),
             },
+            scheme: None,
             font_family: None,
             corner_radius: px(8.),
         }

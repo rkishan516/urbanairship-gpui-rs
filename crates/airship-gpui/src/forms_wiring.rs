@@ -3,12 +3,15 @@ use std::sync::Arc;
 use airship::{Airship, Result};
 use airship_forms::{
     Environment, ModalOptions, OptInPrompt, OptInServices, OptInStatus, PromptOptions,
-    SubscriptionForm, SubscriptionModal, SubscriptionOptions,
+    SubscriptionEvent, SubscriptionForm, SubscriptionModal, SubscriptionOptions, Theme,
 };
 use async_trait::async_trait;
 use gpui::{App, AppContext, Entity, Window};
 
-use crate::sdk::{AirshipExt, Sdk};
+use crate::{
+    host::open_link,
+    sdk::{AirshipExt, Sdk},
+};
 
 /// A form that registers an email address or a phone number with the contact.
 ///
@@ -16,13 +19,16 @@ use crate::sdk::{AirshipExt, Sdk};
 ///
 /// Before [`init`](crate::init) succeeded.
 pub fn subscription_form(
-    options: SubscriptionOptions,
+    mut options: SubscriptionOptions,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SubscriptionForm> {
     let contact = Arc::new(cx.airship().contact().clone());
     let environment = environment(cx);
-    cx.new(|cx| SubscriptionForm::new(options, contact, environment, window, cx))
+    follow_scheme(&mut options.theme, cx);
+    let form = cx.new(|cx| SubscriptionForm::new(options, contact, environment, window, cx));
+    announce_registrations(&form, cx);
+    form
 }
 
 /// The form in a dialog that the app opens, or that opens by itself after a while. Render the
@@ -32,14 +38,18 @@ pub fn subscription_form(
 ///
 /// Before [`init`](crate::init) succeeded.
 pub fn subscription_modal(
-    options: SubscriptionOptions,
+    mut options: SubscriptionOptions,
     modal: ModalOptions,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SubscriptionModal> {
     let contact = Arc::new(cx.airship().contact().clone());
     let environment = environment(cx);
-    cx.new(|cx| SubscriptionModal::new(options, modal, contact, environment, window, cx))
+    follow_scheme(&mut options.theme, cx);
+    let modal =
+        cx.new(|cx| SubscriptionModal::new(options, modal, contact, environment, window, cx));
+    announce_registrations(&modal.read(cx).form().clone(), cx);
+    modal
 }
 
 /// Asks the user to turn on notifications. Render the entity anywhere in the window.
@@ -47,9 +57,10 @@ pub fn subscription_modal(
 /// # Panics
 ///
 /// Before [`init`](crate::init) succeeded.
-pub fn opt_in_prompt(options: PromptOptions, cx: &mut App) -> Entity<OptInPrompt> {
+pub fn opt_in_prompt(mut options: PromptOptions, cx: &mut App) -> Entity<OptInPrompt> {
     let services = Arc::new(OptIn(cx.airship().clone()));
     let environment = environment(cx);
+    follow_scheme(&mut options.theme, cx);
     cx.new(|cx| OptInPrompt::new(options, services, environment, cx))
 }
 
@@ -61,7 +72,24 @@ fn environment(cx: &App) -> Environment {
         storage: core.storage.clone(),
         locale: core.locale.get(),
         images: sdk.images.clone(),
+        open_url: Arc::new(open_link),
     }
+}
+
+fn follow_scheme(theme: &mut Theme, cx: &App) {
+    theme.scheme = theme.scheme.or(cx.global::<Sdk>().hooks.scheme);
+}
+
+fn announce_registrations(form: &Entity<SubscriptionForm>, cx: &mut App) {
+    let Some(hear) = cx.global::<Sdk>().hooks.registration.clone() else {
+        return;
+    };
+    cx.subscribe(form, move |_, event, cx| {
+        if let SubscriptionEvent::Registered(registration) = event {
+            hear(registration, cx);
+        }
+    })
+    .detach();
 }
 
 struct OptIn(Airship);

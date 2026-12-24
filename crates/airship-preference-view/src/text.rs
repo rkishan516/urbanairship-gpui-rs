@@ -12,6 +12,8 @@ pub struct PreferenceCenterText {
     pub empty: SharedString,
     /// Shown above the names of the items that went back.
     pub save_failed: SharedString,
+    /// Shown in place of the contact's addresses when only they could not be loaded.
+    pub addresses_failed: SharedString,
     /// Shown when a button did not work.
     pub action_failed: SharedString,
     pub dismiss: SharedString,
@@ -40,6 +42,7 @@ impl Default for PreferenceCenterText {
             retry: "Try again".into(),
             empty: "There is nothing to choose here right now.".into(),
             save_failed: "Your change could not be saved and was undone.".into(),
+            addresses_failed: "This list could not be loaded.".into(),
             action_failed: "That did not work. Please try again.".into(),
             dismiss: "Dismiss".into(),
             cancel: "Cancel".into(),

@@ -12,7 +12,8 @@ use std::{
 
 use airship_core::{Error, Result};
 use airship_remote::preference_center::{
-    AlertButton, ConditionState, PreferenceCenterState, SubscriptionEdit, Toggle,
+    AlertButton, ConditionState, Item, PreferenceCenter, PreferenceCenterState, Section,
+    SubscriptionEdit, Toggle,
 };
 use airship_ui::{ImageLoader, ImageState, RemoteImage};
 use gpui::{
@@ -53,7 +54,8 @@ pub enum PreferenceCenterEvent {
     },
     /// The actions of an alert's button failed. The user has been told.
     ActionsFailed(Error),
-    /// An address of the contact could not be added, confirmed or removed. The user has been told.
+    /// The addresses of the contact could not be loaded, or one could not be added, confirmed or
+    /// removed. The user has been told.
     ContactChannelFailed(Error),
 }
 
@@ -89,6 +91,11 @@ pub struct PreferenceCenterView {
     /// The control that had focus in the last frame.
     focused: Option<SharedString>,
     scroll: ScrollHandle,
+    /// Nothing is loaded for a page that nobody has opened.
+    was_drawn: bool,
+    is_loading: bool,
+    /// The definition that the view has been told of and has not compared with its own yet.
+    announced: Option<Option<PreferenceCenter>>,
     /// Replacing it cancels the load before.
     _load: Task<()>,
     _appearance: Subscription,
@@ -115,7 +122,8 @@ impl Focusable for PreferenceCenterView {
 }
 
 impl PreferenceCenterView {
-    /// Starts to load the preference center `id` right away. `images` loads the icons of alerts.
+    /// Shows the preference center `id`, which loads when the view is drawn for the first time.
+    /// `images` loads the icons of alerts.
     pub fn new(
         id: impl Into<String>,
         services: Arc<dyn PreferenceCenterServices>,
@@ -124,7 +132,7 @@ impl PreferenceCenterView {
         cx: &mut Context<Self>,
     ) -> Self {
         airship_ui::init(cx);
-        let mut view = Self {
+        Self {
             id: id.into(),
             services,
             images,
@@ -147,11 +155,12 @@ impl PreferenceCenterView {
             controls: HashMap::new(),
             focused: None,
             scroll: ScrollHandle::new(),
+            was_drawn: false,
+            is_loading: false,
+            announced: None,
             _load: Task::ready(()),
             _appearance: cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
-        };
-        view.refresh(cx);
-        view
+        }
     }
 
     pub fn set_theme(&mut self, theme: PreferenceCenterTheme, cx: &mut Context<Self>) {
@@ -177,20 +186,54 @@ impl PreferenceCenterView {
     /// saved yet.
     ///
     /// Call it when either may have changed. What is on screen stays there until the answer comes.
+    /// It does nothing before the view was drawn for the first time.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.was_drawn {
+            return;
+        }
         if let Some(ledger) = &self.ledger {
             ledger.update(cx, |ledger, _| ledger.load_began());
         }
         if matches!(self.screen, Screen::Failed(_)) {
             self.screen = Screen::Loading;
         }
+        self.is_loading = true;
         let load = cx.background_spawn(load(self.services.clone(), self.id.clone()));
         self._load = cx.spawn(async move |view, cx| {
             let loaded = load.await;
             // Fails only once the view is gone, and then nobody waits for the answer.
-            let _ = view.update(cx, |view, cx| view.load_finished(loaded, cx));
+            let _ = view.update(cx, |view, cx| {
+                view.is_loading = false;
+                view.load_finished(loaded, cx);
+                view.catch_up(cx);
+            });
         });
         cx.notify();
+    }
+
+    /// Loads again unless `center` is what the view has already. Call it with the current
+    /// definition, or `None` if there is none, when it may have changed.
+    pub fn definition_changed(&mut self, center: Option<PreferenceCenter>, cx: &mut Context<Self>) {
+        self.announced = Some(center);
+        if !self.is_loading {
+            self.catch_up(cx);
+        }
+    }
+
+    fn catch_up(&mut self, cx: &mut Context<Self>) {
+        let Some(announced) = self.announced.take() else {
+            return;
+        };
+        let is_up_to_date = match (&self.screen, &self.ledger) {
+            (Screen::Ready, Some(ledger)) => {
+                announced.as_ref() == Some(ledger.read(cx).shown().center())
+            }
+            (Screen::Failed(LoadFailure::NotFound), _) => announced.is_none(),
+            _ => false,
+        };
+        if !is_up_to_date {
+            self.refresh(cx);
+        }
     }
 
     /// Loads the preference center for another contact. Call it when one takes the place of
@@ -216,14 +259,16 @@ impl PreferenceCenterView {
                 channels,
             })) => {
                 state.set_conditions(self.conditions);
+                let used_icons = icons(state.center());
                 match &self.ledger {
                     Some(ledger) => ledger.update(cx, |ledger, _| ledger.load_finished(state)),
                     None => self.ledger = Some(cx.new(|_| Ledger::new(state))),
                 }
                 self.channels_loaded(channels, cx);
-                // A refresh is another chance for an icon that did not load.
-                self.icons
-                    .retain(|_, icon| icon.read(cx).state() != ImageState::Failed);
+                self.icons.retain(|url, icon| {
+                    // A refresh is another chance for an icon that did not load.
+                    used_icons.contains(url) && icon.read(cx).state() != ImageState::Failed
+                });
                 self.screen = Screen::Ready;
                 cx.emit(PreferenceCenterEvent::Loaded);
                 cx.notify();
@@ -290,8 +335,8 @@ impl PreferenceCenterView {
     }
 
     fn rows(&self, ledger: &Entity<Ledger>, cx: &App) -> Vec<Row> {
-        let channels = self.addresses.shown();
-        let mut rows = rows(ledger.read(cx).shown(), channels.as_deref());
+        let known = self.addresses.shown();
+        let mut rows = rows(ledger.read(cx).shown(), known.as_ref());
         self.addresses.hold_back_resends(&mut rows);
         rows
     }
@@ -342,10 +387,24 @@ impl PreferenceCenterView {
     }
 }
 
+/// The addresses of all icons of `center`, also of alerts that are hidden for now.
+fn icons(center: &PreferenceCenter) -> HashSet<SharedString> {
+    let items = center.sections.iter().flat_map(|section| match section {
+        Section::Items(section) => section.items.as_slice(),
+        Section::LabeledSectionBreak(_) => &[],
+    });
+    items
+        .filter_map(|item| match item {
+            Item::Alert(alert) => alert.display.icon.clone().map(SharedString::from),
+            _ => None,
+        })
+        .collect()
+}
+
 struct Loaded {
     state: PreferenceCenterState,
     /// `None` if the center does not show them or the host does not manage them.
-    channels: Option<Vec<ContactChannel>>,
+    channels: Option<Result<Vec<ContactChannel>>>,
 }
 
 async fn load(services: Arc<dyn PreferenceCenterServices>, id: String) -> Result<Option<Loaded>> {
@@ -367,12 +426,14 @@ async fn load(services: Arc<dyn PreferenceCenterServices>, id: String) -> Result
     };
     let channels = async {
         match services.contact_channels() {
-            Some(services) if state.uses_contact_channels() => services.list().await.map(Some),
-            _ => Ok(None),
+            Some(services) if state.uses_contact_channels() => Some(services.list().await),
+            _ => None,
         }
     };
-    let (channel_lists, contact_lists, channels) =
-        futures::try_join!(channel_lists, contact_lists, channels)?;
+    // The addresses are only one part of the center, so it works without them.
+    let lists = async { futures::try_join!(channel_lists, contact_lists) };
+    let (lists, channels) = futures::join!(lists, channels);
+    let (channel_lists, contact_lists) = lists?;
     state.set_channel_lists(channel_lists);
     state.set_contact_lists(contact_lists);
     Ok(Some(Loaded { state, channels }))

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use airship_preference_view::{
     ContactChannel, ContactChannelKind, NewContactChannel, PreferenceCenterEvent,
+    PreferenceCenterText,
 };
 use gpui::TestAppContext;
 use serde_json::{Value, json};
@@ -13,6 +14,7 @@ use crate::{
 };
 
 const FAILED: &str = "That did not work. Please try again.";
+const NOT_LOADED: &str = "This list could not be loaded.";
 
 fn prompt(title: &str, submit: &str, done: &str) -> Value {
     json!({
@@ -274,19 +276,16 @@ fn another_confirmation_can_be_asked_for_after_a_while(cx: &mut TestAppContext) 
     );
     let mut screen = open(&fake, cx);
     assert!(screen.says("Not confirmed yet"));
-    assert!(screen.find(AGAIN).is_none(), "one may have just been sent");
-    wait(&mut screen, 29);
-    assert!(screen.find(AGAIN).is_none());
-    // A refresh does not start the wait again.
-    screen.update(|view, cx| view.refresh(cx));
-    wait(&mut screen, 1);
-
     screen.click(AGAIN);
     assert_eq!(fake.server().resent, ["a"]);
     assert!(screen.says("Sent again"));
     screen.click("Fine");
     assert!(screen.find(AGAIN).is_none());
-    wait(&mut screen, 30);
+    wait(&mut screen, 29);
+    assert!(screen.find(AGAIN).is_none());
+    // A refresh does not start the wait again.
+    screen.update(|view, cx| view.refresh(cx));
+    wait(&mut screen, 1);
 
     fake.server().offline = true;
     screen.click(AGAIN);
@@ -298,13 +297,110 @@ fn another_confirmation_can_be_asked_for_after_a_while(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_new_address_has_just_got_its_message(cx: &mut TestAppContext) {
+    const AGAIN: &str = "Send again, me@example.com";
+    let fake = with(json!([emails(30)]), Vec::new());
+    let mut screen = open(&fake, cx);
+    screen.click("Add mail");
+    screen.cx.simulate_input("me@example.com");
+    screen.click("Save");
+    screen.click("Fine");
+    assert!(screen.says("Not confirmed yet"));
+    wait(&mut screen, 29);
+    assert!(screen.find(AGAIN).is_none());
+    wait(&mut screen, 1);
+    assert!(screen.find(AGAIN).is_some());
+}
+
+#[gpui::test]
 fn an_absurd_wait_is_survived(cx: &mut TestAppContext) {
     let fake = with(
         json!([emails(u64::MAX)]),
         vec![mail("a", "me@example.com", false)],
     );
     let mut screen = open(&fake, cx);
-    assert!(screen.says("Not confirmed yet"));
+    screen.click("Send again, me@example.com");
+    assert!(screen.says("Sent again"));
+}
+
+#[gpui::test]
+fn addresses_that_do_not_load_leave_the_rest_usable(cx: &mut TestAppContext) {
+    let fake = with(
+        json!([channel("sport", "Sport"), emails(30)]),
+        vec![mail("a", "me@example.com", false)],
+    );
+    fake.server().addresses_offline = true;
+    let mut screen = open(&fake, cx);
+    assert!(screen.says(NOT_LOADED));
+    assert!(!screen.says("No mail yet"), "nobody knows that");
+    for name in ["Sport", "Try again", "Add mail"] {
+        screen.press("tab");
+        assert_eq!(screen.focused().as_deref(), Some(name));
+    }
+    screen.click("Sport");
+    assert_eq!(fake.server().channel_lists, ["sport"]);
+
+    let mut events = screen.events();
+    screen.click("Try again");
+    assert!(screen.says(NOT_LOADED));
+    fake.server().addresses_offline = false;
+    screen.click("Try again");
+    assert!(!screen.says(NOT_LOADED));
+    assert!(screen.find("Send again, me@example.com").is_some());
+    let events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert_eq!(
+        events,
+        [
+            PreferenceCenterEvent::ContactChannelFailed(down()),
+            PreferenceCenterEvent::Loaded,
+            PreferenceCenterEvent::Loaded
+        ]
+    );
+}
+
+#[gpui::test]
+fn addresses_stay_if_they_cannot_be_loaded_again(cx: &mut TestAppContext) {
+    let fake = with(json!([emails(5)]), vec![mail("a", "me@example.com", true)]);
+    let mut screen = open(&fake, cx);
+    fake.server().addresses_offline = true;
+    screen.update(|view, cx| view.refresh(cx));
+    assert!(screen.says("me@example.com"));
+    assert!(screen.says(NOT_LOADED));
+}
+
+#[gpui::test]
+fn the_app_opens_the_links_of_a_dialog(cx: &mut TestAppContext) {
+    let fake = with(json!([emails(5)]), Vec::new());
+    let mut screen = open(&fake, cx);
+    screen.click("Add mail");
+    screen.press("tab enter");
+    assert_eq!(fake.server().opened_links, ["https://example.com/terms"]);
+}
+
+#[gpui::test]
+fn an_open_dialog_takes_new_words(cx: &mut TestAppContext) {
+    let mut phones = phones(json!([
+        sender("1", "+44", "United Kingdom"),
+        sender("1", "+49", "Germany")
+    ]));
+    let options = phones["registration_options"].as_object_mut().unwrap();
+    options.remove("country_label");
+    options.remove("error_messages");
+    let mut screen = open(&with(json!([phones]), Vec::new()), cx);
+    screen.click("Add phone");
+    screen.click("Save");
+    screen.update(|view, cx| {
+        let text = PreferenceCenterText {
+            phone: "Telefon".into(),
+            country: "Land".into(),
+            invalid_address: "Bitte pruefen".into(),
+            ..PreferenceCenterText::default()
+        };
+        view.set_text(text, cx);
+    });
+    assert_eq!(screen.focused().as_deref(), Some("Telefon. Bitte pruefen"));
+    screen.press("shift-tab");
+    assert_eq!(screen.focused().as_deref(), Some("Land"));
 }
 
 #[gpui::test]

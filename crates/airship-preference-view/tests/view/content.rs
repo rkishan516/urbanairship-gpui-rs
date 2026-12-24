@@ -132,6 +132,24 @@ fn the_user_hears_that_an_action_failed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_icon_that_no_alert_uses_any_more_is_let_go(cx: &mut TestAppContext) {
+    let with_alert = center(json!([alert("No notifications", "opt_out")]));
+    let fake = Fake::new(with_alert.clone());
+    let mut screen = open(&fake, cx);
+    assert!(screen.shows_an_image());
+    screen.update(|view, cx| view.refresh(cx));
+    assert!(screen.shows_an_image());
+    assert_eq!(fake.server().icon_loads, 1);
+
+    fake.define(center(json!([channel("sport", "Sport")])));
+    screen.update(|view, cx| view.refresh(cx));
+    fake.define(with_alert);
+    screen.update(|view, cx| view.refresh(cx));
+    assert!(screen.shows_an_image());
+    assert_eq!(fake.server().icon_loads, 2, "it was not kept meanwhile");
+}
+
+#[gpui::test]
 fn a_refresh_brings_an_icon_that_did_not_load(cx: &mut TestAppContext) {
     let fake = Fake::new(center(json!([alert("Notifications are off", "opt_out")])));
     fake.server().icons_offline = true;

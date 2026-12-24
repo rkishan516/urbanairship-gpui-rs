@@ -75,6 +75,7 @@ fn environment(locale: &str) -> Environment {
         storage: Arc::new(MemoryStorage::default()),
         locale: locale.parse().expect("a valid locale"),
         images: Arc::new(|_| async { Ok(BANNER.as_bytes().to_vec()) }.boxed()),
+        open_url: Arc::new(|url, cx| cx.open_url(url)),
     }
 }
 

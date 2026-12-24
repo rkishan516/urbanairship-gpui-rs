@@ -5,7 +5,7 @@ use airship_forms::{
     OptInPrompt, OptInStatus, PromptEvent, PromptOptions, PromptString, PromptText, Suppression,
     ToastAlign, ToastEdge,
 };
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
+use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px};
 
 use crate::support::{Computer, Notifications, click, press, quit, says, settle, show};
 
@@ -103,6 +103,60 @@ fn denying_leaves_the_user_alone_for_two_weeks(cx: &mut TestAppContext) {
     computer.wait(TWO_WEEKS, second);
     let events = ask(&prompt, &computer, |_| {}, second);
     assert_eq!(events, [PromptEvent::Shown]);
+}
+
+#[gpui::test]
+fn only_the_first_answer_counts(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    let change_of_mind = |cx: &mut VisualTestContext| {
+        let accept = cx.debug_bounds("accept").expect("it is shown").center();
+        click(cx, "deny");
+        // The prompt is still sliding out.
+        computer.wait_millis(20, cx);
+        cx.simulate_click(accept, Modifiers::none());
+    };
+    let events = ask(&prompt, &computer, change_of_mind, cx);
+    assert_eq!(
+        events,
+        [PromptEvent::Shown, PromptEvent::Denied, PromptEvent::Hidden]
+    );
+    assert_eq!(*services.status.lock(), OptInStatus::Undecided);
+}
+
+#[gpui::test]
+fn a_prompt_that_nobody_sees_takes_no_answer(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    let mut events = cx.events(&prompt);
+    prompt.update(cx, |prompt, cx| {
+        prompt.accept(cx);
+        prompt.deny(cx);
+    });
+    settle(cx);
+    assert!(events.try_recv().is_err());
+    assert_eq!(*services.status.lock(), OptInStatus::Undecided);
+}
+
+#[gpui::test]
+fn focus_returns_when_the_time_is_up(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.timing.disappear_after = Some(Duration::from_secs(15));
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let ignore = |cx: &mut VisualTestContext| {
+        press(cx, "tab");
+        let before = cx.update(|window, cx| window.focused(cx));
+        press(cx, "tab");
+        assert_ne!(cx.update(|window, cx| window.focused(cx)), before);
+        computer.wait(15, cx);
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
+    };
+    let events = ask(&prompt, &computer, ignore, cx);
+    assert_eq!(events, [PromptEvent::Shown, PromptEvent::Hidden]);
 }
 
 #[gpui::test]

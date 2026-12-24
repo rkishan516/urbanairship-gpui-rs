@@ -48,11 +48,20 @@ pub(crate) enum Content {
     Addresses(Addresses),
 }
 
+/// What the view knows of the contact's email addresses and phone numbers.
+pub(crate) struct KnownChannels {
+    pub(crate) channels: Vec<ContactChannel>,
+    /// There may be others, because the last attempt to load them failed.
+    pub(crate) load_failed: bool,
+}
+
 /// The contact's email addresses or phone numbers.
 pub(crate) struct Addresses {
     pub(crate) channels: Vec<Address>,
     /// Shown if there are none.
     pub(crate) empty: Option<SharedString>,
+    /// The key of the button that loads them again. Only if they could not be loaded.
+    pub(crate) retry: Option<SharedString>,
     pub(crate) add: Option<Box<AddControl>>,
 }
 
@@ -121,13 +130,16 @@ impl Row {
 
     /// The keys of everything here that can have focus.
     pub(crate) fn control_keys(&self) -> impl Iterator<Item = &SharedString> {
-        let button = match self {
+        let (retry, button) = match self {
             Row::Item(item, _) => match &item.content {
-                Content::Alert { button, .. } => button.as_ref().map(|button| &button.key),
-                Content::Addresses(addresses) => addresses.add.as_ref().map(|add| &add.key),
-                Content::Switch(_) | Content::Chips(_) => None,
+                Content::Alert { button, .. } => (None, button.as_ref().map(|button| &button.key)),
+                Content::Addresses(addresses) => (
+                    addresses.retry.as_ref(),
+                    addresses.add.as_ref().map(|add| &add.key),
+                ),
+                Content::Switch(_) | Content::Chips(_) => (None, None),
             },
-            _ => None,
+            _ => (None, None),
         };
         let addresses = self.addresses().iter().flat_map(|address| {
             let resend = address.resend.as_ref().map(|resend| &resend.key);
@@ -136,7 +148,7 @@ impl Row {
                 .chain(address.remove.as_ref().map(|it| &it.key))
         });
         let toggles = self.toggles().iter().map(|control| &control.key);
-        toggles.chain(addresses).chain(button)
+        toggles.chain(addresses).chain(retry).chain(button)
     }
 }
 
@@ -163,8 +175,8 @@ impl Heading {
     }
 }
 
-/// `channels` are the contact's addresses, or `None` if the host does not manage them.
-pub(crate) fn rows(state: &PreferenceCenterState, channels: Option<&[ContactChannel]>) -> Vec<Row> {
+/// `known` are the contact's addresses, or `None` if the host does not manage them.
+pub(crate) fn rows(state: &PreferenceCenterState, known: Option<&KnownChannels>) -> Vec<Row> {
     let mut keys = Keys::default();
     let mut rows = Vec::new();
     let title = Heading::new(&state.center().display);
@@ -182,7 +194,7 @@ pub(crate) fn rows(state: &PreferenceCenterState, channels: Option<&[ContactChan
                 let items: Vec<ItemRow> = section
                     .items
                     .iter()
-                    .filter_map(|item| item_row(&section.id, item, state, channels, &mut keys))
+                    .filter_map(|item| item_row(&section.id, item, state, known, &mut keys))
                     .collect();
                 let count = items.len();
                 if count == 0 {
@@ -215,7 +227,7 @@ fn item_row(
     section_id: &str,
     item: &Item,
     state: &PreferenceCenterState,
-    channels: Option<&[ContactChannel]>,
+    known: Option<&KnownChannels>,
     keys: &mut Keys,
 ) -> Option<ItemRow> {
     let mut key = |suffix: &str| keys.unique(format!("{section_id}/{}{suffix}", item.id()));
@@ -251,7 +263,7 @@ fn item_row(
         }
         Item::ContactManagement(item) => (
             &item.display,
-            Content::Addresses(addresses(item, channels?, key)),
+            Content::Addresses(addresses(item, known?, key)),
         ),
     };
     Some(ItemRow {
@@ -262,7 +274,7 @@ fn item_row(
 
 fn addresses(
     item: &ContactManagement,
-    channels: &[ContactChannel],
+    known: &KnownChannels,
     mut key: impl FnMut(&str) -> SharedString,
 ) -> Addresses {
     let (kind, resend, can_add) = match &item.registration {
@@ -289,12 +301,18 @@ fn addresses(
         }
     };
     Addresses {
-        channels: channels
+        channels: known
+            .channels
             .iter()
             .filter(|channel| channel.kind == kind)
             .map(address)
             .collect(),
-        empty: item.empty_message.clone().map(SharedString::from),
+        empty: item
+            .empty_message
+            .clone()
+            .filter(|_| !known.load_failed)
+            .map(SharedString::from),
+        retry: known.load_failed.then(|| key("/retry")),
         add: item.add.as_ref().filter(|_| can_add).map(|action| {
             Box::new(AddControl {
                 key: key("/add"),
