@@ -23,15 +23,22 @@ pub const USAGE: &str = "/api/metered-usage";
 /// Channel and contact that a test can change or withhold.
 pub struct FakeIdentity {
     pub channel: watch::Sender<Option<ChannelId>>,
-    /// `None` while the lookup is in progress.
-    pub contact: watch::Sender<Option<Result<ContactId>>>,
-    /// What the server calls a contact, if not by its own id.
-    pub settled: watch::Sender<BTreeMap<ContactId, Result<Option<ContactId>>>>,
+    /// `None` while contacts are turned off.
+    pub contact: watch::Sender<Option<ContactId>>,
+    /// What the server calls a contact, if not by its own id. `None` until it answers.
+    pub settled: watch::Sender<BTreeMap<ContactId, Option<Result<Option<ContactId>>>>>,
 }
 
 impl FakeIdentity {
-    pub fn set_contact(&self, contact: Result<&str>) {
-        self.contact.send_replace(Some(contact.map(Into::into)));
+    pub fn set_contact(&self, contact: &str) {
+        self.contact.send_replace(Some(contact.into()));
+    }
+
+    /// What the server says about a contact from now on.
+    pub fn settle(&self, contact: &str, answer: Option<Result<Option<ContactId>>>) {
+        self.settled.send_modify(|settled| {
+            settled.insert(contact.into(), answer);
+        });
     }
 }
 
@@ -51,24 +58,19 @@ impl Identity for FakeIdentity {
     }
 
     fn current_contact_id(&self) -> Option<ContactId> {
-        self.contact.borrow().clone()?.ok()
+        self.contact.borrow().clone()
     }
 
     async fn settled_contact_id(&self, id: &ContactId) -> Result<Option<ContactId>> {
-        let settled = self.settled.borrow().get(id).cloned();
-        settled.unwrap_or_else(|| Ok(Some(id.clone())))
+        let mut settled = self.settled.subscribe();
+        let answers = settled.wait_for(|answers| answers.get(id).is_none_or(Option::is_some));
+        let answers = answers.await.map_err(|_| Error::Shutdown)?;
+        let answer = answers.get(id).cloned().flatten();
+        answer.unwrap_or_else(|| Ok(Some(id.clone())))
     }
 
     async fn contact(&self) -> Result<ContactInfo> {
-        let mut contact = self.contact.subscribe();
-        let settled = contact.wait_for(Option::is_some).await;
-        let settled = settled.map_err(|_| Error::Shutdown)?.clone();
-        let settled = settled.unwrap_or(Err(Error::Shutdown));
-        settled.map(|contact_id| ContactInfo {
-            contact_id,
-            named_user_id: None,
-            is_anonymous: true,
-        })
+        Err(Error::MissingChannel)
     }
 
     async fn contact_token(&self) -> Result<String> {
@@ -115,7 +117,7 @@ impl Fixture {
         harness.transport.set_handler(accept_all);
         let identity = Arc::new(FakeIdentity {
             channel: watch::Sender::new(Some("channel-1".into())),
-            contact: watch::Sender::new(Some(Ok("contact-1".into()))),
+            contact: watch::Sender::new(Some("contact-1".into())),
             settled: watch::Sender::default(),
         });
         let analytics = Analytics::new(harness.context.clone(), identity.clone());

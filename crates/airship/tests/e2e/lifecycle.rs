@@ -88,6 +88,30 @@ async fn shutting_down_sends_what_is_queued() {
     assert_eq!(server.events_of_type("enhanced_custom_event").len(), 1);
 }
 
+/// The login that failed offline goes through during the shutdown, and its events after it.
+#[tokio::test]
+async fn a_shutdown_back_online_sends_the_events_of_the_new_user() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    app.settle().await;
+    world.network.disconnect();
+    let failure = app.wait_for(app.airship.contact().identify("ada")).await;
+    assert!(failure.is_err());
+    app.wait_for(app.airship.analytics().track(CustomEvent::new("boarded")))
+        .await
+        .unwrap();
+    app.settle().await;
+
+    world.network.connect();
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(30));
+    app.wait_for(quitting).await.unwrap();
+    let named = app.contact().and_then(|it| it.named_user_id.clone());
+    assert_eq!(named.as_deref(), Some("ada"));
+    let sent = world.server.events_of_type("enhanced_custom_event");
+    assert_eq!(sent.len(), 1);
+}
+
 struct Quiet;
 
 #[async_trait]

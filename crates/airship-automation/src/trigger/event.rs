@@ -45,6 +45,11 @@ impl TriggerEvent {
         }
     }
 
+    /// Whether it tells something about who uses the app, not just that the app started.
+    pub fn is_personal(&self) -> bool {
+        !self.body().is_null()
+    }
+
     /// The schedule whose own message reported this event.
     pub fn reporting_schedule(&self) -> Option<&str> {
         match self {

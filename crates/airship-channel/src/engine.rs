@@ -244,6 +244,7 @@ pub(crate) struct Engine {
     pub insistent: [watch::Sender<u64>; 2],
     pub pauses: Pauses,
     pub flushes: Flushes,
+    pub channel_id: watch::Sender<Option<ChannelId>>,
     pub created: Emitter<ChannelId>,
     pub opt_in_changes: Emitter<bool>,
     pub contact_changes: Emitter<ContactInfo>,
@@ -314,6 +315,7 @@ impl Engine {
             .max()
             .unwrap_or(0);
         let announced_contact = contact.info(now_ms, core.config.named_user_ttl);
+        let channel_id = watch::Sender::new(channel.id.clone());
         let engine = Self {
             state: Mutex::new(State {
                 channel,
@@ -339,6 +341,7 @@ impl Engine {
             insistent: Default::default(),
             pauses: Pauses::default(),
             flushes: Flushes::default(),
+            channel_id,
             created: Emitter::default(),
             opt_in_changes: Emitter::default(),
             contact_changes: Emitter::default(),
@@ -371,6 +374,9 @@ impl Engine {
             state.channel.save_overdue();
             state.contact.save_overdue();
             state.subscriptions.save_overdue();
+            self.channel_id.send_if_modified(|known| {
+                replace_if_new(known, state.channel.id.clone()).is_some()
+            });
             let opted_in = self.is_opted_in(&state);
             let opt_in = replace_if_new(&mut state.announced_opt_in, opted_in);
             // A change made while contacts are off is announced once they are back on.

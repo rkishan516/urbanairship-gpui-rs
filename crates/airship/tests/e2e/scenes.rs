@@ -156,6 +156,37 @@ async fn a_scene_shares_only_what_the_user_clicked() {
     app.finish().await;
 }
 
+#[tokio::test]
+async fn a_link_in_a_scene_goes_to_the_app_before_the_system() {
+    let world = World::new().await;
+    let words = json!({
+        "type": "label", "text": "Read more", "text_appearance": { "font_size": 14 },
+    });
+    let messages = json!({ "in_app_messages": [scene_on_screen("news", words)] });
+    world
+        .server
+        .set_remote_data_payload("in_app_messages", messages);
+    let app = world.launch();
+    app.airship.set_navigation_handler(Some(app.host.clone()));
+    app.create_channel().await;
+    app.wait_for(app.airship.track_screen("news"))
+        .await
+        .unwrap();
+    let mut scene = app.next_display().await.open_scene();
+    for url in ["tidewater://deals", "https://tidewater.example/deals"] {
+        let before = app.host.did().len();
+        scene.send(SceneEvent::LinkTapped(url.into()));
+        app.until_true("the link is open", || app.host.did().len() > before)
+            .await;
+    }
+    let expected = [
+        "went to tidewater://deals",
+        "opened https://tidewater.example/deals",
+    ];
+    assert_eq!(app.host.did(), expected);
+    app.finish().await;
+}
+
 /// Lets the user stop typing, and the SDK check what is there.
 async fn answer_check(app: &App, scene: &mut OpenScene) -> InputVerdict {
     scene.wait(15);

@@ -199,11 +199,12 @@ impl SceneSession {
         }));
     }
 
-    /// Opens a link in a text of the scene, in the background and outside the app.
+    /// Opens a link in a text of the scene, in the background. The
+    /// [`NavigationHandler`](crate::NavigationHandler) is asked first.
     pub fn open_url(&self, url: &str) {
         let (links, url) = (self.scenes.links.clone(), url.to_owned());
         drop(self.scenes.core.runtime.run(async move {
-            let outcome = links.open_outside(&url).await;
+            let outcome = links.open(&url, true).await;
             outcome.inspect_err(|error| tracing::warn!(%error, "a link was not opened"))
         }));
     }

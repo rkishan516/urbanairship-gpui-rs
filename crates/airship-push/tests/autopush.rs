@@ -491,3 +491,20 @@ async fn only_accepts_encrypted_servers_beyond_loopback() {
         assert_eq!(transport.is_ok(), accepted, "{url}");
     }
 }
+
+#[tokio::test]
+async fn an_unregister_that_met_a_server_error_is_tried_again() {
+    let server = FakeAutopush::start().await;
+    let (client, mut peer, channel_id, _) = subscribed(&server).await;
+    soon(client.transport.unsubscribe()).await.unwrap();
+    let unregister = peer.receive().await;
+    let answer =
+        |status| json!({"messageType": "unregister", "channelID": channel_id, "status": status});
+    peer.send(answer(503)).await;
+    client.clock.finish_sleep(backoff(1)).await;
+
+    let mut peer = server.greet(Some("uaid-1"), "uaid-1").await;
+    assert_eq!(peer.receive().await, unregister);
+    peer.send(answer(200)).await;
+    assert_eq!(peer.try_receive().await, None, "nothing is left to do");
+}

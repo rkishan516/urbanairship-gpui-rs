@@ -13,7 +13,9 @@ use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc, time::Durat
 use airship_audience::AdditionalAudienceCheckConfig;
 use airship_core::{
     Clock, ContactId, CoreContext, EventStream, Feature, FeatureSet,
-    seams::{AppEvent, Identity, RemoteDataFeed},
+    seams::{
+        AppEvent, Identity, RemoteDataFeed, RemoteDataPayload, RemoteDataSnapshot, RemoteDataSource,
+    },
 };
 use futures::{FutureExt, future::BoxFuture};
 use serde_json::Value;
@@ -227,7 +229,7 @@ pub(crate) async fn run(parts: Parts) {
         if engine.is_enabled && std::mem::take(&mut has_new_listing) {
             let snapshot = listings.borrow_and_update().clone();
             engine.apply_listing(&snapshot);
-            let is_from_server = snapshot.is_loaded && !Arc::ptr_eq(&snapshot, &first_listing);
+            let is_from_server = app_payloads(&snapshot).ne(app_payloads(&first_listing));
             engine.version.note(&engine.core, is_from_server);
         }
         engine.turn();
@@ -251,6 +253,12 @@ pub(crate) async fn run(parts: Parts) {
             () = engine.core.clock.sleep(nap) => {}
         }
     }
+}
+
+/// Not the ones for the contact, which change without a word about the app.
+fn app_payloads(snapshot: &RemoteDataSnapshot) -> impl Iterator<Item = &RemoteDataPayload> {
+    let payloads = snapshot.payloads.iter();
+    payloads.filter(|payload| payload.info.source == RemoteDataSource::App)
 }
 
 impl Engine {
@@ -356,9 +364,9 @@ impl Engine {
             return;
         }
         self.observe_with_all(&event);
-        let contact = self.settled_contact();
+        let doer = self.present_doer();
         self.recent_events
-            .push(event, contact, self.core.clock.now_ms());
+            .push(event, doer, self.core.clock.now_ms());
     }
 
     fn observe_with_all(&mut self, event: &TriggerEvent) {

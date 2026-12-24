@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use airship::{
-    PreferenceCenterState,
+    Clock, PreferenceCenterState,
     preference_center::{Item, Section, Toggle},
 };
 use serde_json::{Value, json};
@@ -128,6 +128,22 @@ async fn a_change_of_contact_brings_the_remote_data_of_the_new_one() {
     app.wait_for(contact.reset()).await.unwrap();
     app.wait_for(contact.settled()).await.unwrap();
     assert!(!app.wait_for(get()).await.unwrap().exists);
+    app.finish().await;
+}
+
+/// An app that asks for consent first shows its preference center before there is a channel.
+#[tokio::test]
+async fn whoever_has_no_channel_gets_an_answer_at_once() {
+    let app = World::new().await.launch();
+    app.settle().await;
+    let start = app.clock.now_ms();
+    let centers = app.airship.preference_centers();
+    let center = app.wait_for(centers.open("tidewater_preferences")).await;
+    assert!(center.unwrap().is_some());
+    let unknown = app.airship.feature_flags().get("nope");
+    assert!(!app.wait_for(unknown).await.unwrap().exists);
+    let waited = app.clock.now_ms() - start;
+    assert!(waited < 5_000, "{waited} ms");
     app.finish().await;
 }
 

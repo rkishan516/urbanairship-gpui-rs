@@ -88,8 +88,8 @@ pub(crate) struct Delivery {
     web_events: Route,
     usage: Route,
     usage_reporting: AtomicU8,
-    /// How many reports were queued in this run.
-    queued: AtomicUsize,
+    /// Counts what may let an attribution go through that failed: a new report or contact.
+    news: AtomicUsize,
     /// Signalled when there may be new work for a loop.
     changed: Notify,
 }
@@ -105,7 +105,7 @@ impl Delivery {
             web_events: route("analytics_web_events"),
             usage: route("analytics_usage"),
             usage_reporting: AtomicU8::new(UsageReporting::Unknown as u8),
-            queued: AtomicUsize::new(0),
+            news: AtomicUsize::new(0),
             changed: Notify::new(),
             core,
             identity,
@@ -120,10 +120,15 @@ impl Delivery {
         tasks
     }
 
-    /// A record without a device gets the current channel and contact.
+    /// A record without a device gets the current channel, and the contact that it names.
     pub fn enqueue(&self, lane: Lane, record: Record) {
         self.route(lane).outbox.push(record);
-        self.queued.fetch_add(1, Ordering::Relaxed);
+        self.attribute_again();
+    }
+
+    /// Ends the pause after an attribution that failed.
+    pub fn attribute_again(&self) {
+        self.news.fetch_add(1, Ordering::Relaxed);
         self.changed.notify_waiters();
     }
 
@@ -214,13 +219,12 @@ impl Delivery {
     async fn attribute_loop(self: Arc<Self>) {
         loop {
             self.wait_until(|| self.needs_attribution()).await;
-            let queued = self.queued.load(Ordering::Relaxed);
+            let news = self.news.load(Ordering::Relaxed);
             if let Err(error) = self.attribute().await {
                 tracing::debug!(%error, "reports wait for a channel and contact");
-                // What is queued meanwhile may have happened under a contact that is known.
                 tokio::select! {
                     () = self.core.clock.sleep(RETRY) => {}
-                    () = self.wait_until(|| self.queued.load(Ordering::Relaxed) != queued) => {}
+                    () = self.wait_until(|| self.news.load(Ordering::Relaxed) != news) => {}
                 }
             }
         }
@@ -248,8 +252,6 @@ impl Delivery {
                 contacts.push(contact);
             }
         }
-        // Without a recorded contact the latest one is taken, which may take longest to settle.
-        contacts.sort_by_key(|contact| contact.is_none());
         let mut result = Ok(());
         for contact in contacts {
             let contact_id = match self.settled_contact(contact.as_ref()).await {
@@ -278,22 +280,14 @@ impl Delivery {
         result
     }
 
-    /// What the server calls the contact that was recorded. `None` if there is none to report.
+    /// What the server calls the contact that was recorded. `None` if there is none to report, as
+    /// for what happened while contacts were turned off.
     async fn settled_contact(&self, recorded: Option<&ContactId>) -> Result<Option<ContactId>> {
-        let (outcome, is_final) = match recorded {
-            Some(id) => {
-                let outcome = self.identity.settled_contact_id(id).await;
-                let is_final = outcome.as_ref().is_err_and(is_rejection);
-                (outcome, is_final)
-            }
-            None => {
-                let outcome = self.identity.contact().await;
-                let is_final = outcome.as_ref().is_err_and(|error| !error.is_retryable());
-                (outcome.map(|contact| Some(contact.contact_id)), is_final)
-            }
+        let Some(recorded) = recorded else {
+            return Ok(None);
         };
-        match outcome {
-            Err(error) if is_final => {
+        match self.identity.settled_contact_id(recorded).await {
+            Err(error) if is_rejection(&error) => {
                 tracing::debug!(%error, "reporting without a contact");
                 Ok(None)
             }

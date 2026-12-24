@@ -30,7 +30,8 @@ An identify or reset takes effect when the app asks for it, before the server an
 belongs to the contact that the last such request before it leads to. So with "identify Ada, event,
 identify Bob" the event is Ada's, also if all of it happens offline or the app restarts in between.
 It waits for the answer that names Ada's contact, not for Bob's. If the identify is refused, the
-event belongs to the contact that stayed. If contacts are turned off first, it names none. The same
+event belongs to the contact that stayed. If contacts are turned off first, or were off when it
+happened, it names none. The same
 holds for metered usage.
 
 ## Delivery

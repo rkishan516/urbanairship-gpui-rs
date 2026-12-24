@@ -8,7 +8,9 @@ use serde_json::{Map, Value};
 
 use super::{
     Engine,
+    contact::settled,
     entry::{Entry, Stage},
+    recent::Doer,
 };
 use crate::{
     experiments::Experiment,
@@ -39,10 +41,11 @@ impl Engine {
                 .collect(),
         );
 
-        let contact = self.settled_contact();
+        let (present, identity) = (self.present_doer(), self.identity.clone());
+        let is_present = |doer: &Doer| *doer == present || settled(&*identity, doer) == present;
         let recent_events = self
             .recent_events
-            .for_listing(contact.as_ref(), self.core.clock.now_ms());
+            .for_listing(is_present, self.core.clock.now_ms());
         let mut listed = HashSet::new();
         for (json, info, timestamp_ms) in items(snapshot, PAYLOAD, PAYLOAD) {
             let Some(schedule) = self.parse(json, timestamp_ms) else {

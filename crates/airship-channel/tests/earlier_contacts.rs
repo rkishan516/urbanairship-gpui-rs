@@ -133,3 +133,31 @@ async fn a_contact_that_the_server_never_saw_is_unknown_after_a_reset() {
     assert_eq!(settled(&session, &first).await, Ok(None));
     assert_eq!(settled(&session, &second).await, named("anon"));
 }
+
+#[tokio::test]
+async fn an_id_that_was_forgotten_is_not_taken_for_one_of_the_server() {
+    let session = Session::new();
+    let contact = &session.identity.contact;
+    contact.identify("ann").await.unwrap();
+    contact.reset().await.unwrap();
+    // Known only here: the reset that made it was never sent on its own.
+    let stand_in = current(&session);
+    for n in 0..120 {
+        contact.identify(&format!("user-{n}")).await.unwrap();
+        contact.reset().await.unwrap();
+    }
+    session.identity.channel.create().await.unwrap();
+    contact.settled().await.unwrap();
+    assert_eq!(settled(&session, &stand_in).await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_contact_that_was_left_keeps_the_id_the_server_gave_it() {
+    let session = Session::with_channel().await;
+    session.identity.contact.identify("ann").await.unwrap();
+    session.identity.contact.reset().await.unwrap();
+    let session = session.restart().await;
+    for id in ["anon", "contact-ann", "fresh"] {
+        assert_eq!(settled(&session, &id.into()).await, named(id));
+    }
+}

@@ -293,6 +293,20 @@ async fn an_update_is_news_until_a_listing_came_that_can_react_to_it() {
 }
 
 #[tokio::test]
+async fn an_update_stays_news_when_only_the_listing_of_the_contact_changes() {
+    let old = json!([modal("old", json!({}))]);
+    let device = run_version("1.0", Some(&old), None).await;
+    let device = run_version("2.0", Some(&old), Some(device)).await;
+    device.server.list_for_contact(json!([]));
+    settle().await;
+
+    let device = run_version("2.0", Some(&old), Some(device)).await;
+    device.server.list(json!([whats_new("m")]));
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
 async fn nothing_is_stored_while_the_feature_is_off() {
     let harness = harness_with(test_config().app_version("1.0"), MemoryStorage::default());
     let privacy = &harness.context.privacy;

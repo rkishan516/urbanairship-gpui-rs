@@ -292,6 +292,23 @@ impl FakeFeed {
         );
     }
 
+    /// Adds a listing of the contact and leaves that of the app alone.
+    pub fn list_for_contact(&self, schedules: Value) {
+        self.snapshot.send_modify(|snapshot| {
+            Arc::make_mut(snapshot).payloads.push(RemoteDataPayload {
+                payload_type: "in_app_messages".into(),
+                timestamp_ms: TEST_EPOCH_MS,
+                data: json!({ "in_app_messages": schedules }),
+                info: RemoteDataInfo {
+                    url: "https://remote-data.test/contact".into(),
+                    last_modified: Some("v1".into()),
+                    source: RemoteDataSource::Contact,
+                    contact_id: Some("a contact".into()),
+                },
+            });
+        });
+    }
+
     pub fn publish(&self, version: &str, messages: Value, experiments: Value, config: Value) {
         let payload = |payload_type: &str, data| RemoteDataPayload {
             payload_type: payload_type.into(),

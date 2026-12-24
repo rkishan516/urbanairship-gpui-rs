@@ -113,7 +113,7 @@ async fn serve_socket(backend: Arc<Backend>, mut socket: WebSocket) {
                 let body = serde_json::from_str(&text).unwrap_or_else(|_| text.as_str().into());
                 let problems = receive(&backend, &mut connection, &body);
                 let refusal = problems.first().cloned();
-                backend.log(LoggedRequest {
+                let request = LoggedRequest {
                     method: "WS".into(),
                     path: AUTOPUSH_PATH.into(),
                     query: Vec::new(),
@@ -121,7 +121,8 @@ async fn serve_socket(backend: Arc<Backend>, mut socket: WebSocket) {
                     body,
                     status: 0,
                     violations: problems,
-                });
+                };
+                backend.log(backend.state.lock(), request);
                 if let Some(reason) = refusal {
                     let frame = CloseFrame {
                         code: POLICY_VIOLATION,

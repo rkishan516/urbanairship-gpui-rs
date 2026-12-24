@@ -117,7 +117,8 @@ are unconfirmed for web. Progress is stored by trigger id.
 A schedule that is new in a listing also counts events of the last 30 seconds, at most 100. This rule
 comes from Android. The first listing after a start counts everything since the start. Neither
 counts what another contact did (ours). An event from between two logins that the server has not
-confirmed yet has no known owner, and counts.
+confirmed yet has no known owner. It counts for 30 seconds, and then only for the same contact. That
+the app started or came to the foreground counts for whoever it is.
 
 ## Delay
 

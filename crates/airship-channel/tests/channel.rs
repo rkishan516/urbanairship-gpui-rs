@@ -281,6 +281,42 @@ async fn a_caller_waiting_for_the_id_gets_it_when_the_channel_is_created() {
 }
 
 #[tokio::test]
+async fn whoever_follows_the_id_hears_of_each_channel_and_of_the_one_from_storage() {
+    let session = Session::new();
+    let mut ids = session.identity.channel.id_changes();
+    assert_eq!(ids.recv().await, Some(None));
+    session.identity.channel.create().await.unwrap();
+    assert_eq!(ids.recv().await, Some(Some("channel-1".into())));
+    session.pass(1).await;
+    assert_eq!(ids.recv().now_or_never(), None, "the id is still the same");
+
+    let session = session.restart().await;
+    let mut ids = session.identity.channel.id_changes();
+    assert_eq!(ids.recv().await, Some(Some("channel-1".into())));
+    session.answer(
+        CREATE,
+        200,
+        json!({ "ok": true, "channel_id": "channel-2" }),
+    );
+    session.answer(UPDATE, 409, json!({}));
+    session
+        .identity
+        .channel
+        .opt_in(subscription())
+        .await
+        .unwrap();
+    let replacement = loop {
+        if let Some(id) = ids.recv().await.unwrap() {
+            break id;
+        }
+    };
+    assert_eq!(replacement, "channel-2".into());
+    drop(session);
+    assert_eq!(ids.recv().await, None);
+    assert_eq!(ids.recv().await, None, "asking again after the end is fine");
+}
+
+#[tokio::test]
 async fn the_installation_date_is_kept() {
     let session = Session::new();
     session.pass(1000).await;

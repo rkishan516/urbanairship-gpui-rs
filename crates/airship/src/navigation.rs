@@ -135,7 +135,7 @@ impl Links {
         self.open_outside(url).await
     }
 
-    pub async fn open_outside(&self, url: &str) -> Result<()> {
+    async fn open_outside(&self, url: &str) -> Result<()> {
         let url = Url::parse(url)
             .map_err(|error| Error::InvalidValue(format!("cannot open {url:?}: {error}")))?;
         if !EXTERNAL_SCHEMES.contains(&url.scheme()) {

@@ -143,7 +143,12 @@ impl Airship {
         let (remote, analytics) = (inner.remote.clone(), inner.analytics.clone());
         let mut tasks = vec![
             runtime.spawn(follow_app_config(remote.clone(), analytics)),
-            runtime.spawn(follow_contact(remote, inner.contact.id(), contact_changes)),
+            runtime.spawn(follow_contact(
+                remote,
+                inner.analytics.clone(),
+                inner.contact.id(),
+                contact_changes,
+            )),
         ];
         inner.remote.start();
         inner.in_app.start();
@@ -196,24 +201,18 @@ impl Airship {
         let in_app_reports = inner.in_app.flush();
         let flush = async move {
             let _running = phase;
-            let edits = async {
-                tokio::select! {
-                    result = identity.flush() => result,
-                    () = clock.sleep(limit) => Err(Error::Timeout),
-                }
+            let send = async {
+                let reports = in_app_reports.await;
+                let edits = identity.flush().await;
+                // Last, because an event waits for the contact it belongs to.
+                let events = analytics.flush(limit).await;
+                reports.and(edits).and(events)
             };
-            let events = async {
-                let started_at_ms = clock.now_ms();
-                tokio::select! {
-                    result = in_app_reports => result?,
-                    () = clock.sleep(limit) => return Err(Error::Timeout),
-                }
-                let spent_ms = clock.now_ms().saturating_sub(started_at_ms);
-                let spent = Duration::from_millis(spent_ms.try_into().unwrap_or_default());
-                analytics.flush(limit.saturating_sub(spent)).await
-            };
-            let (edits, events) = tokio::join!(edits, events);
-            edits.and(events)
+            tokio::select! {
+                biased;
+                result = send => result,
+                () = clock.sleep(limit) => Err(Error::Timeout),
+            }
         };
         inner.core.runtime.run(flush).await
     }
@@ -286,8 +285,8 @@ impl Airship {
         self.0.in_app.set_url(url);
     }
 
-    /// Asked first whenever the SDK opens a URL. Links in the text of a scene go to the
-    /// [`AppHost`](crate::AppHost) directly.
+    /// Asked first whenever the SDK opens a URL. What it refuses goes to the
+    /// [`AppHost`](crate::AppHost).
     pub fn set_navigation_handler(&self, handler: Option<Arc<dyn NavigationHandler>>) {
         self.0.links.set_handler(handler);
     }
@@ -440,6 +439,7 @@ async fn follow_app_config(remote: RemoteData, analytics: Analytics) {
 
 async fn follow_contact(
     remote: RemoteData,
+    analytics: Analytics,
     current: Option<airship_core::ContactId>,
     mut changes: EventStream<ContactInfo>,
 ) {
@@ -448,5 +448,6 @@ async fn follow_contact(
     }
     while let Some(contact) = changes.recv().await {
         remote.contact_changed(&contact.contact_id);
+        analytics.contact_changed();
     }
 }

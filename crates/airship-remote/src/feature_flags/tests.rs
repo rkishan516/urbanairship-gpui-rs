@@ -1,4 +1,5 @@
 mod dates;
+mod no_channel;
 
 use std::time::Duration;
 
@@ -70,6 +71,7 @@ fn compound(audience: Value) -> Value {
 
 struct Fixture {
     harness: TestHarness,
+    identity: Arc<FakeIdentity>,
     flags: FeatureFlags,
     sink: Arc<RecordingSink>,
     answers: Arc<Mutex<Vec<Result<HttpResponse>>>>,
@@ -97,14 +99,16 @@ impl Fixture {
             }
         });
         let sink = Arc::new(RecordingSink::default());
+        let identity = FakeIdentity::new();
         let flags = FeatureFlags::new(
             harness.context.clone(),
-            FakeIdentity::new(),
+            identity.clone(),
             remote_data(&harness),
             sink.clone(),
         );
         Self {
             harness,
+            identity,
             flags,
             sink,
             answers,

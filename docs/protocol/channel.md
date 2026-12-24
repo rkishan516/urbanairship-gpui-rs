@@ -221,6 +221,7 @@ Unconfirmed: what the server answers if the contact does not have the channel.
 
 - Nothing is sent in the background before the app asks for a channel. Contact channel requests and phone number checks are sent when the app makes them.
 - Contact operations are sent one at a time in the order they were made. Each edit is sent to the contact that was current when it was made.
+- The queue has no limit: every identify and reset made offline is sent. The server ids of the last 100 contacts are remembered. An event of an older one names no contact.
 - Network errors, timeouts, unreadable answers, 408, 429 and 5xx are repeated after 5 seconds, doubling up to 10 minutes. A longer pause that the server asks for with `Retry-After` (seconds, an HTTP date or an ISO 8601 date) is kept, up to a day. An identify or reset does not end that pause. It is queued, and the caller gets the failure at once. A change of the privacy settings and a flush do end it. Any other 4xx drops the edit. A refused identify or reset also drops the edits made for the contact it would have led to. A refused resolve of a contact the server has not confirmed is repeated after 10 minutes.
 - The web SDK drops edits on 408 and 429 as well.
 - A flush, as at shutdown, tries at once whatever the pause and reports the first failure.

@@ -244,7 +244,7 @@ async fn unsent_events_survive_a_restart() {
         .collect();
 
     let restarted = Fixture::restart(f.harness.storage.clone());
-    restarted.identity.set_contact(Ok("contact-2"));
+    restarted.identity.set_contact("contact-2");
     restarted.deliver().await;
     let sent = restarted.sent(WARP9);
     assert_eq!(sent.len(), 1);
@@ -278,7 +278,7 @@ async fn each_event_keeps_the_contact_it_happened_under() {
     let f = Fixture::new();
     f.track("before").await;
     settle().await;
-    f.identity.set_contact(Ok("contact-2"));
+    f.identity.set_contact("contact-2");
     f.track("after").await;
     f.deliver().await;
 
@@ -300,19 +300,19 @@ async fn a_contact_the_server_has_yet_to_name_holds_up_only_its_own_reports() {
     };
     let unreadable = Error::InvalidResponse("a login page".into());
     f.identity.settled.send_replace(BTreeMap::from([
-        ("ann".into(), Err(unreadable)),
-        ("bob".into(), Ok(Some("contact-bob".into()))),
-        ("cid".into(), Ok(None)),
-        ("dan".into(), Err(refused)),
+        ("ann".into(), Some(Err(unreadable))),
+        ("bob".into(), Some(Ok(Some("contact-bob".into())))),
+        ("cid".into(), Some(Ok(None))),
+        ("dan".into(), Some(Err(refused))),
     ]));
     f.analytics.set_metered_usage_enabled(true);
     for name in ["ann", "bob", "cid", "dan"] {
-        f.identity.set_contact(Ok(name));
+        f.identity.set_contact(name);
         f.track(name).await;
         let used = usage(name);
         f.analytics.record_usage(used).await.unwrap();
     }
-    f.identity.set_contact(Ok("eve"));
+    f.identity.set_contact("eve");
     f.deliver().await;
 
     let contacts = |f: &Fixture| -> Vec<(String, Value)> {
@@ -333,9 +333,7 @@ async fn a_contact_the_server_has_yet_to_name_holds_up_only_its_own_reports() {
     assert_eq!(contacts(&f), [known.clone(), known].concat());
 
     let named = Ok(Some("contact-ann".into()));
-    f.identity.settled.send_modify(|settled| {
-        settled.insert("ann".into(), named);
-    });
+    f.identity.settle("ann", Some(named));
     f.advance(Duration::from_secs(61)).await;
     f.deliver().await;
     let ann = ("ann".to_owned(), json!("contact-ann"));
@@ -344,16 +342,26 @@ async fn a_contact_the_server_has_yet_to_name_holds_up_only_its_own_reports() {
 }
 
 #[tokio::test]
-async fn an_unreachable_contact_delays_events_and_a_missing_one_does_not() {
+async fn an_event_that_waits_for_its_contact_leaves_as_soon_as_the_contact_changes() {
     let f = Fixture::new();
-    f.identity.set_contact(Err(Error::Timeout));
+    f.identity.settle("contact-1", Some(Err(Error::Timeout)));
     f.track("one").await;
     f.deliver().await;
     assert!(f.requests(WARP9).is_empty());
 
-    f.identity
-        .set_contact(Err(Error::FeatureDisabled(airship_core::Feature::Contacts)));
-    f.advance(Duration::from_secs(61)).await;
+    let named = Ok(Some("contact-ann".into()));
+    f.identity.settle("contact-1", Some(named));
+    f.analytics.contact_changed();
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one"]);
+}
+
+#[tokio::test]
+async fn what_happened_while_contacts_were_off_names_no_contact() {
+    let f = Fixture::new();
+    f.identity.contact.send_replace(None);
+    f.track("one").await;
+    f.identity.set_contact("contact-2");
     f.deliver().await;
     assert_eq!(f.sent_names(), ["one"]);
     assert_eq!(header(&f.requests(WARP9)[0], "X-UA-Contact-ID"), None);
@@ -396,7 +404,7 @@ async fn flush_leaves_events_that_have_no_channel_yet() {
 #[tokio::test]
 async fn flush_gives_up_at_its_limit_and_keeps_the_events() {
     let f = Fixture::new();
-    f.identity.contact.send_replace(None);
+    f.identity.settle("contact-1", None);
     f.track("one").await;
     let analytics = f.analytics.clone();
     let limit = Duration::from_secs(5);
@@ -405,7 +413,7 @@ async fn flush_gives_up_at_its_limit_and_keeps_the_events() {
     assert_eq!(flush.await.unwrap(), Err(Error::Timeout));
     assert!(f.requests(WARP9).is_empty());
 
-    f.identity.set_contact(Ok("contact-1"));
+    f.identity.settle("contact-1", Some(Ok(None)));
     f.deliver().await;
     assert_eq!(f.sent_names(), ["one"]);
 }
@@ -456,7 +464,7 @@ async fn what_happened_before_there_was_a_channel_keeps_its_contact() {
     f.track("one").await;
     f.analytics.set_metered_usage_enabled(true);
     f.analytics.record_usage(usage("use-1")).await.unwrap();
-    f.identity.set_contact(Ok("contact-2"));
+    f.identity.set_contact("contact-2");
     f.track("two").await;
     f.identity.channel.send_replace(Some("channel-1".into()));
     f.deliver().await;

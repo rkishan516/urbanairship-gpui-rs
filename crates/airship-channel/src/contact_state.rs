@@ -122,7 +122,7 @@ pub(crate) enum Fate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Alias {
     from: ContactId,
-    /// `None` if the contact was given up.
+    /// The same id if it came from the server, `None` if the contact was given up.
     to: Option<ContactId>,
 }
 
@@ -188,35 +188,41 @@ impl ContactRecord {
         self.asked |= !self.confirmed;
     }
 
-    /// What became of `id`, which was the latest contact at some time.
+    /// What became of `id`, which was the latest contact at some time. An id that was forgotten
+    /// counts as given up, because it may be one that the server never heard of.
     pub fn fate_of(&self, id: &ContactId) -> Fate {
         let mut id = id;
         // One alias may lead to another, but never through more than there are.
         for _ in 0..self.aliases.len() {
             match self.aliases.iter().find(|alias| alias.from == *id) {
+                Some(Alias { to: Some(to), .. }) if to == id => return Fate::Known(id.clone()),
                 Some(Alias { to: Some(to), .. }) => id = to,
                 Some(Alias { to: None, .. }) => return Fate::Gone,
                 None => break,
             }
         }
         let is_pending = |op: IdentityOp<'_>| op.contact == id;
-        if self.ops.iter().filter_map(IdentityOp::of).any(is_pending)
-            || (*id == self.id && !self.confirmed)
-        {
-            return Fate::Pending;
+        match *id == self.id {
+            true if self.confirmed => Fate::Known(id.clone()),
+            true => Fate::Pending,
+            false if self.ops.iter().filter_map(IdentityOp::of).any(is_pending) => Fate::Pending,
+            false => Fate::Gone,
         }
-        Fate::Known(id.clone())
     }
 
     /// The first answer counts, so what was given up stays given up.
     fn remember(&mut self, from: ContactId, to: Option<ContactId>) {
-        if to.as_ref() == Some(&from) || self.aliases.iter().any(|alias| alias.from == from) {
+        if self.aliases.iter().any(|alias| alias.from == from) {
             return;
         }
         if self.aliases.len() == MOST_ALIASES {
             self.aliases.remove(0);
         }
         self.aliases.push(Alias { from, to });
+    }
+
+    fn remember_known(&mut self) {
+        self.remember(self.id.clone(), Some(self.id.clone()));
     }
 
     /// Forgets the contact and everything queued for it, as the server need not hear of it.
@@ -475,6 +481,10 @@ impl ContactRecord {
             None
         };
         if moved {
+            if *asked == self.id {
+                // The server learned of it with this request at the latest.
+                self.remember_known();
+            }
             self.leave();
         }
         self.rebind(stand_in, &answer.id);
@@ -524,6 +534,9 @@ impl ContactRecord {
     }
 
     fn leave(&mut self) {
+        if self.confirmed {
+            self.remember_known();
+        }
         self.named_user = None;
         self.delivered = AudienceEdits::default();
         self.recent = RecentEdits::default();

@@ -185,6 +185,19 @@ async fn the_first_listing_counts_the_start_although_the_server_names_the_user_l
     assert_eq!(device.screen.shown(), ["m"]);
 }
 
+#[tokio::test]
+async fn the_first_listing_does_not_count_what_another_user_did_before_the_server_named_anyone() {
+    for (next, state) in [("ada", Idle), ("someone", Executing)] {
+        let device = Device::new(MemoryStorage::default());
+        device.identity.enter_unconfirmed("someone");
+        device.start().await;
+        device.custom_event("paid").await;
+        device.pass(60).await;
+        device.identity.enter(next);
+        assert_eq!(state_after_listing(&device, "paid").await, state, "{next}");
+    }
+}
+
 /// Not what [`Identity`](airship_core::seams::Identity) promises, but no reason to spin.
 #[tokio::test]
 async fn an_identity_that_contradicts_itself_is_asked_ever_more_slowly() {

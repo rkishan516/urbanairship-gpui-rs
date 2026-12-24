@@ -4,7 +4,10 @@ use std::{
 };
 
 use futures::{Stream, StreamExt, stream::BoxStream};
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::{
+    broadcast::{self, error::RecvError},
+    watch,
+};
 
 const CAPACITY: usize = 256;
 
@@ -48,7 +51,7 @@ impl<T: Clone + Send + 'static> Emitter<T> {
             }
         });
         EventStream {
-            inner: stream.boxed(),
+            inner: stream.fuse().boxed(),
         }
     }
 }
@@ -61,6 +64,21 @@ pub struct EventStream<T> {
 impl<T> EventStream<T> {
     pub async fn recv(&mut self) -> Option<T> {
         self.inner.next().await
+    }
+}
+
+/// Starts with the current value. Leaves out one that was replaced before anybody took it.
+impl<T: Clone + Send + Sync + 'static> From<watch::Receiver<T>> for EventStream<T> {
+    fn from(mut values: watch::Receiver<T>) -> Self {
+        values.mark_changed();
+        let stream = futures::stream::unfold(values, |mut values| async move {
+            values.changed().await.ok()?;
+            let value = values.borrow_and_update().clone();
+            Some((value, values))
+        });
+        Self {
+            inner: stream.fuse().boxed(),
+        }
     }
 }
 

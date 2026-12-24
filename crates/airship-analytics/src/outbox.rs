@@ -26,7 +26,8 @@ pub(crate) struct Record {
     /// `None` until the channel and contact are known. Such a record is not sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<Device>,
-    /// The contact it happened under, which the server may not know by this id.
+    /// The contact it happened under, which the server may not know by this id. `None` while
+    /// contacts were turned off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contact: Option<ContactId>,
     pub body: Value,

@@ -11,7 +11,7 @@ use crate::request::{Credentials, Request};
 use crate::state::{IdentifyAction, State};
 use crate::time;
 use crate::webpush::{Vapid, verify_vapid};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -34,13 +34,14 @@ impl Backend {
     /// Answers one request and says how long to hold the answer back.
     pub fn answer(&self, request: &Request) -> (Reply, Duration) {
         let mut delay = Duration::ZERO;
-        let result = self.route(request, &mut self.state.lock(), &mut delay);
+        let mut state = self.state.lock();
+        let result = self.route(request, &mut state, &mut delay);
         let (reply, violations) = match result {
             Ok(reply) => (reply, Vec::new()),
             Err(rejection) if rejection.is_violation => (rejection.reply(), rejection.reasons),
             Err(rejection) => (rejection.reply(), Vec::new()),
         };
-        self.log(LoggedRequest {
+        let request = LoggedRequest {
             method: request.method.clone(),
             path: request.path.clone(),
             query: request.query.clone(),
@@ -48,15 +49,13 @@ impl Backend {
             body: request.body_for_log(),
             status: reply.status,
             violations,
-        });
+        };
+        self.log(state, request);
         (reply, delay)
     }
 
-    pub fn log(&self, request: LoggedRequest) {
-        if let Some(observer) = &self.observer {
-            observer(&request);
-        }
-        let mut state = self.state.lock();
+    /// Takes the lock over, so that nobody sees what a request did before the request itself.
+    pub fn log(&self, mut state: MutexGuard<State>, request: LoggedRequest) {
         for reason in &request.violations {
             state.violations.push(Violation {
                 method: request.method.clone(),
@@ -65,8 +64,13 @@ impl Backend {
                 reason: reason.clone(),
             });
         }
-        state.requests.push(request);
-        self.logged.send_replace(state.requests.len());
+        state.requests.push(request.clone());
+        let count = state.requests.len();
+        drop(state);
+        if let Some(observer) = &self.observer {
+            observer(&request);
+        }
+        self.logged.send_replace(count);
     }
 
     fn route(

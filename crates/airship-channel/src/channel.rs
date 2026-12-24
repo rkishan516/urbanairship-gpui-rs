@@ -27,6 +27,11 @@ impl Channel {
         self.engine().state().channel.id.clone()
     }
 
+    pub(crate) fn is_expected(&self) -> bool {
+        let state = self.engine().state();
+        state.channel.id.is_some() || state.channel.wanted
+    }
+
     /// Waits until the channel exists. Does not create it.
     pub async fn wait_for_id(&self) -> Result<ChannelId> {
         self.engine()
@@ -57,6 +62,13 @@ impl Channel {
             .update(|channel| channel.wanted = true)?;
         engine.register().await?;
         self.id().ok_or(Error::MissingChannel)
+    }
+
+    /// Yields the id at once, also when it was restored from storage, and again whenever it
+    /// changes: when the channel is created, and when Airship replaces it. `None` means that
+    /// there is no channel.
+    pub fn id_changes(&self) -> EventStream<Option<ChannelId>> {
+        self.engine().channel_id.subscribe().into()
     }
 
     /// Emits the id when a channel is newly created, not when it is restored from storage.

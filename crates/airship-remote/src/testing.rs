@@ -39,6 +39,8 @@ pub struct FakeIdentity {
     pub token: Mutex<String>,
     /// While set, the contact never settles.
     pub is_offline: Mutex<bool>,
+    /// While set, nobody asked for a channel, and what needs one waits.
+    pub has_no_channel: Mutex<bool>,
 }
 
 impl FakeIdentity {
@@ -47,6 +49,7 @@ impl FakeIdentity {
             contact_id: Mutex::new("contact-1".into()),
             token: Mutex::new("token-1".into()),
             is_offline: Mutex::new(false),
+            has_no_channel: Mutex::new(false),
         })
     }
 }
@@ -54,15 +57,22 @@ impl FakeIdentity {
 #[async_trait]
 impl Identity for FakeIdentity {
     fn current_channel_id(&self) -> Option<ChannelId> {
-        Some("channel-1".into())
+        (!*self.has_no_channel.lock()).then(|| "channel-1".into())
+    }
+
+    fn is_channel_expected(&self) -> bool {
+        !*self.has_no_channel.lock()
     }
 
     async fn channel_id(&self) -> Result<ChannelId> {
+        if *self.has_no_channel.lock() {
+            std::future::pending::<()>().await;
+        }
         Ok("channel-1".into())
     }
 
     async fn contact(&self) -> Result<ContactInfo> {
-        if *self.is_offline.lock() {
+        if *self.is_offline.lock() || *self.has_no_channel.lock() {
             std::future::pending::<()>().await;
         }
         Ok(ContactInfo {

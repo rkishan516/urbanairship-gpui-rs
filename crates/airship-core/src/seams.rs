@@ -89,6 +89,11 @@ pub struct AudienceOverrides {
 #[async_trait]
 pub trait Identity: Send + Sync + 'static {
     fn current_channel_id(&self) -> Option<ChannelId>;
+    /// Whether there is a channel, or one is being created. Without that, whoever waits for the
+    /// channel or a contact may wait for as long as the app runs.
+    fn is_channel_expected(&self) -> bool {
+        true
+    }
     /// Waits for registration to finish.
     async fn channel_id(&self) -> Result<ChannelId>;
     /// The contact that what happens now belongs to. `None` only while contacts are turned off.

@@ -107,6 +107,11 @@ impl Analytics {
         self.recorder.delivery.set_usage_reporting(enabled);
     }
 
+    /// Call when the contact changes. Events that wait for it are then sent at once.
+    pub fn contact_changed(&self) {
+        self.recorder.delivery.attribute_again();
+    }
+
     /// Validates the event and queues it.
     pub async fn track(&self, event: CustomEvent) -> Result<Tracked> {
         let now = self.moment();

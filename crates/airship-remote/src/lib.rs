@@ -7,6 +7,7 @@ mod app_config;
 pub mod feature_flags;
 mod json;
 pub mod preference_center;
+mod prompt_identity;
 mod remote_data;
 mod wait;
 

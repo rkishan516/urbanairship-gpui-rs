@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
-use airship_core::ContactId;
+use airship_core::{ContactId, seams::Identity};
 use futures::FutureExt;
 
 use super::{
     Engine,
     entry::{Entry, Stage},
+    recent::Doer,
 };
 use crate::state::Transition;
 
@@ -21,11 +22,15 @@ impl Engine {
         contact.is_some_and(|id| self.identity.current_contact_id().as_ref() != Some(id))
     }
 
-    /// The contact, once the server has confirmed it and nothing is about to replace it.
-    pub(super) fn settled_contact(&self) -> Option<ContactId> {
-        self.identity.current_contact_id()?;
-        let contact = self.identity.contact().now_or_never()?.ok()?;
-        Some(contact.contact_id)
+    /// Settled once the server has confirmed the contact and nothing is about to replace it.
+    pub(super) fn present_doer(&self) -> Doer {
+        let Some(id) = self.identity.current_contact_id() else {
+            return Doer::Unsettled(None);
+        };
+        match self.identity.contact().now_or_never() {
+            Some(Ok(contact)) => Doer::Contact(contact.contact_id),
+            _ => Doer::Unsettled(Some(id)),
+        }
     }
 
     /// Takes back what was prepared for a contact who left. What covers the app stays.
@@ -48,6 +53,17 @@ impl Engine {
             let now_ms = self.core.clock.now_ms();
             self.wake_at(now_ms.saturating_add(CONTACT_CHECK.as_millis() as i64));
         }
+    }
+}
+
+/// With what the server has said since about who did something.
+pub(super) fn settled(identity: &dyn Identity, doer: &Doer) -> Doer {
+    let Doer::Unsettled(Some(id)) = doer else {
+        return doer.clone();
+    };
+    match identity.settled_contact_id(id).now_or_never() {
+        Some(Ok(Some(contact))) => Doer::Contact(contact),
+        _ => doer.clone(),
     }
 }
 

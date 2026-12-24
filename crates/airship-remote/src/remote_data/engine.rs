@@ -24,6 +24,7 @@ use super::{
 };
 use crate::{
     app_config::AppConfig,
+    prompt_identity::PromptIdentity,
     wait::{time_left, within_limit},
 };
 
@@ -51,7 +52,7 @@ impl Engine {
             is_random_value_stored: AtomicBool::new(random_value.is_some()),
             random_value: random_value.unwrap_or_else(|| rand::random_range(0..RANDOM_VALUES)),
             core,
-            identity,
+            identity: Arc::new(PromptIdentity(identity)),
             app: Source::default(),
             contact: Source::default(),
             is_foreground: AtomicBool::new(true),

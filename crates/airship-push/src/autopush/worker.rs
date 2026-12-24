@@ -290,8 +290,7 @@ impl Worker {
             }
             ServerMessage::Unregister(reply) => {
                 unanswered.remove(&reply.channel_id);
-                self.unregistered(&reply);
-                Ok(())
+                self.unregistered(&reply)
             }
             ServerMessage::Notification(notification) => {
                 match self.deliver(&notification) {
@@ -350,12 +349,22 @@ impl Worker {
         }
     }
 
-    fn unregistered(&mut self, reply: &Unregistered) {
+    /// An error means that the channel is dropped again on the next connection. A subscription
+    /// in use is worth more than that, so it keeps its connection.
+    fn unregistered(&mut self, reply: &Unregistered) -> Result<()> {
         if reply.status != 200 {
             tracing::warn!(reply.status, "the push service kept a dropped channel");
+            let error = Error::Http {
+                status: reply.status,
+                body: "the push service kept a dropped channel".into(),
+            };
+            if error.is_retryable() && self.state.registration.is_none() {
+                return Err(error);
+            }
         }
         self.state.retired.retain(|id| *id != reply.channel_id);
         self.save_or_warn();
+        Ok(())
     }
 
     /// Fails with the code that tells the server why nobody will get the message.

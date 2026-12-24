@@ -26,6 +26,30 @@ async fn an_app_that_starts_with_everything_off_stays_silent_until_it_is_allowed
 }
 
 #[tokio::test]
+async fn an_event_made_while_contacts_were_off_is_not_tied_to_a_later_user() {
+    let world = World::new().await;
+    let app = world.launch();
+    let privacy = app.airship.privacy();
+    privacy.disable([Feature::Contacts]).unwrap();
+    app.wait_for(app.airship.analytics().track(CustomEvent::new("private")))
+        .await
+        .unwrap();
+    app.settle().await;
+    privacy.enable([Feature::Contacts]).unwrap();
+    app.airship.contact().identify("ada").await.unwrap();
+    app.create_channel().await;
+    app.until_events("enhanced_custom_event", 1).await;
+    let ada = app.airship.contact().id().unwrap();
+    let requests = app.server.requests_to("/warp9/");
+    let mut private = requests
+        .iter()
+        .filter(|request| request.body.to_string().contains("private"))
+        .peekable();
+    assert!(private.peek().is_some());
+    assert!(private.all(|request| request.header("x-ua-contact-id") != Some(ada.as_str())));
+}
+
+#[tokio::test]
 async fn switching_off_drops_what_was_not_sent() {
     let app = App::registered().await;
     app.wait_for(app.airship.push().register()).await.unwrap();

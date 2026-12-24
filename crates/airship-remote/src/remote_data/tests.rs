@@ -412,6 +412,22 @@ async fn readers_do_not_wait_for_ever_for_a_contact() {
 }
 
 #[tokio::test]
+async fn readers_do_not_wait_for_a_contact_without_a_channel() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let identity = FakeIdentity::new();
+    *identity.has_no_channel.lock() = true;
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    remote.start();
+    assert_eq!(remote.latest().await.unwrap().payloads.len(), 1);
+
+    *identity.has_no_channel.lock() = false;
+    remote.contact_changed(&"contact-1".into());
+    settle().await;
+    assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
+}
+
+#[tokio::test]
 async fn disabling_contacts_deletes_contact_content() {
     let harness = harness();
     serve_with_contact(&harness);

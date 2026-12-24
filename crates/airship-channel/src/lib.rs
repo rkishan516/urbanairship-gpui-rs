@@ -75,6 +75,10 @@ impl Identity for AirshipIdentity {
         self.channel.id()
     }
 
+    fn is_channel_expected(&self) -> bool {
+        self.channel.is_expected()
+    }
+
     async fn channel_id(&self) -> Result<ChannelId> {
         self.channel.wait_for_id().await
     }
