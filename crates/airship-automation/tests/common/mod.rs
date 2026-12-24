@@ -30,6 +30,7 @@ pub struct Device {
     pub automation: InAppAutomation,
     pub harness: TestHarness,
     pub server: Arc<FakeFeed>,
+    pub identity: Arc<FakeIdentity>,
     pub screen: Arc<FakeScreen>,
     pub reports: Arc<Reports>,
 }
@@ -54,11 +55,12 @@ impl Device {
 
     pub fn on(harness: TestHarness) -> Self {
         let server = Arc::new(FakeFeed::default());
+        let identity = Arc::new(FakeIdentity::default());
         let screen = Arc::new(FakeScreen::default());
         let reports = Arc::new(Reports::default());
         let automation = InAppAutomation::new(
             harness.context.clone(),
-            Arc::new(FakeIdentity),
+            identity.clone(),
             reports.clone(),
             server.clone(),
             screen.clone(),
@@ -67,6 +69,7 @@ impl Device {
             automation,
             harness,
             server,
+            identity,
             screen,
             reports,
         }
@@ -229,6 +232,8 @@ impl Renderer for FakeScreen {
 pub struct Reports {
     pub events: Mutex<Vec<AnalyticsEvent>>,
     pub usage: Mutex<Vec<MeteredUsage>>,
+    /// Lock it to make reports wait.
+    pub disk: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Reports {
@@ -243,6 +248,7 @@ impl Reports {
 #[async_trait]
 impl EventSink for Reports {
     async fn record(&self, event: AnalyticsEvent) -> Result<()> {
+        let _written = self.disk.lock().await;
         self.events.lock().push(event);
         Ok(())
     }
@@ -257,6 +263,8 @@ pub struct FakeFeed {
     pub snapshot: watch::Sender<Arc<RemoteDataSnapshot>>,
     pub is_stale: AtomicBool,
     pub outdated: Mutex<Vec<RemoteDataInfo>>,
+    /// Runs the next time the listing is checked.
+    interruption: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Default for FakeFeed {
@@ -265,11 +273,16 @@ impl Default for FakeFeed {
             snapshot: watch::channel(Arc::default()).0,
             is_stale: AtomicBool::new(false),
             outdated: Mutex::default(),
+            interruption: Mutex::default(),
         }
     }
 }
 
 impl FakeFeed {
+    pub fn when_asked(&self, interrupt: impl FnOnce() + Send + 'static) {
+        *self.interruption.lock() = Some(Box::new(interrupt));
+    }
+
     pub fn list(&self, schedules: Value) {
         self.publish(
             "v1",
@@ -309,6 +322,10 @@ impl RemoteDataFeed for FakeFeed {
     }
 
     async fn is_current(&self, _: &RemoteDataInfo) -> bool {
+        let interrupt = self.interruption.lock().take();
+        if let Some(interrupt) = interrupt {
+            interrupt();
+        }
         !self.is_stale.load(Ordering::Relaxed)
     }
 
@@ -317,7 +334,37 @@ impl RemoteDataFeed for FakeFeed {
     }
 }
 
-pub struct FakeIdentity;
+/// The user in front of the device.
+pub struct FakeIdentity(watch::Sender<User>);
+
+#[derive(Clone)]
+enum User {
+    /// An identify or reset is on its way.
+    Changing,
+    /// Known by an id that the server has yet to replace with its own.
+    Unconfirmed(ContactId),
+    Known(ContactId),
+}
+
+impl Default for FakeIdentity {
+    fn default() -> Self {
+        Self(watch::Sender::new(User::Known("a contact".into())))
+    }
+}
+
+impl FakeIdentity {
+    pub fn leave(&self) {
+        self.0.send_replace(User::Changing);
+    }
+
+    pub fn enter(&self, contact: &str) {
+        self.0.send_replace(User::Known(contact.into()));
+    }
+
+    pub fn enter_unconfirmed(&self, contact: &str) {
+        self.0.send_replace(User::Unconfirmed(contact.into()));
+    }
+}
 
 #[async_trait]
 impl Identity for FakeIdentity {
@@ -329,9 +376,19 @@ impl Identity for FakeIdentity {
         Ok(ChannelId::from("a channel"))
     }
 
+    fn current_contact_id(&self) -> Option<ContactId> {
+        match self.0.borrow().clone() {
+            User::Changing => None,
+            User::Unconfirmed(contact) | User::Known(contact) => Some(contact),
+        }
+    }
+
     async fn contact(&self) -> Result<ContactInfo> {
+        let mut user = self.0.subscribe();
+        let known = user.wait_for(|user| matches!(user, User::Known(_))).await;
+        drop(known.expect("the identity is alive"));
         Ok(ContactInfo {
-            contact_id: ContactId::from("a contact"),
+            contact_id: self.current_contact_id().expect("a known contact"),
             named_user_id: None,
             is_anonymous: true,
         })

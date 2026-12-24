@@ -53,7 +53,8 @@ struct Outputs {
 impl AutopushTransport {
     /// `server` is a `wss` URL. Plain `ws` is accepted for a loopback address only.
     ///
-    /// Does not connect. That happens on the first [`subscribe`](PushTransport::subscribe).
+    /// Connects on the first [`subscribe`](PushTransport::subscribe). Before that it connects only
+    /// to tell the server about an unsubscribe that did not reach it in the last run.
     pub fn new(core: &CoreContext, server: Url) -> Result<Self> {
         let is_loopback = match server.host() {
             Some(Host::Domain(name)) => name == "localhost",
@@ -102,7 +103,8 @@ impl PushTransport for AutopushTransport {
         .await
     }
 
-    /// Takes effect at once. The server is told now, or at the next connection.
+    /// Takes effect at once. The server is told as soon as it can be reached, in a later run if
+    /// need be, and the connection is closed after that.
     async fn unsubscribe(&self) -> Result<()> {
         self.ask(|reply| Command::Unsubscribe { reply }).await
     }

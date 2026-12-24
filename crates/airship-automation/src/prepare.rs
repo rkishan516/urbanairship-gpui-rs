@@ -7,7 +7,7 @@ use airship_audience::{
     DeferredOutcome, DeferredRequest, DeferredResolver,
 };
 use airship_core::{
-    CoreContext, Result,
+    ContactId, CoreContext, Result,
     seams::{ContactInfo, Identity, RemoteDataFeed, RemoteDataInfo},
 };
 use serde::{Deserialize, Serialize};
@@ -147,45 +147,54 @@ impl Preparer {
         }
     }
 
-    pub async fn prepare(&self, job: Job) -> Preparation {
-        let id = job.schedule.id.clone();
-        let preparation = self.check(&job).await.unwrap_or_else(|error| {
-            tracing::warn!(schedule = id, %error, "cannot prepare a schedule yet");
+    /// The outcome, and the contact it is about if it is about one.
+    pub async fn prepare(&self, job: Job) -> (Option<ContactId>, Preparation) {
+        let mut contact = None;
+        let checked = match self.may_run(&job).await {
+            Some(refusal) => Ok(refusal),
+            None => self.check(&job, &mut contact).await,
+        };
+        let preparation = checked.unwrap_or_else(|error| {
+            tracing::warn!(schedule = job.schedule.id, %error, "cannot prepare a schedule yet");
             Preparation::Held(None)
         });
         if preparation == Preparation::Outdated {
             self.feed.mark_outdated(&job.info).await;
         }
-        preparation
+        (contact.map(|contact| contact.contact_id), preparation)
     }
 
-    /// Any error means that the answer is not known yet.
-    async fn check(&self, job: &Job) -> Result<Preparation> {
+    /// What stands in the way whoever the user is.
+    async fn may_run(&self, job: &Job) -> Option<Preparation> {
         let schedule = &*job.schedule;
         if !self.feed.is_current(&job.info).await {
-            return Ok(Preparation::Outdated);
+            return Some(Preparation::Outdated);
         }
         match self.limits.check(&job.firing.uncharged(schedule)) {
-            Allowance::Allowed => {}
-            Allowance::Exceeded => return Ok(Preparation::Skipped),
+            Allowance::Allowed => None,
+            Allowance::Exceeded => Some(Preparation::Skipped),
             Allowance::Unknown if job.is_known_outdated => {
                 tracing::warn!(
                     schedule = schedule.id,
                     "skipped, for a frequency constraint is missing"
                 );
-                return Ok(Preparation::Skipped);
+                Some(Preparation::Skipped)
             }
-            Allowance::Unknown => return Ok(Preparation::Outdated),
+            Allowance::Unknown => Some(Preparation::Outdated),
         }
+    }
 
+    /// Any error means that the answer is not known yet.
+    async fn check(&self, job: &Job, asked: &mut Option<ContactInfo>) -> Result<Preparation> {
+        let schedule = &*job.schedule;
         // Asked once, so that everything below is about the same person.
-        let contact = match self.identity.contact().await {
+        *asked = match self.identity.contact().await {
             Ok(contact) => Some(contact),
             Err(error) if error.is_retryable() => return Err(error),
             // There is nobody to ask about, which the audience may still accept.
             Err(_) => None,
         };
-        let contact = contact.as_ref();
+        let contact = asked.as_ref();
         let audience = self
             .evaluator
             .evaluate(schedule.audience.as_ref(), schedule.created_ms, contact)

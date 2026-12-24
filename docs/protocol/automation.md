@@ -99,7 +99,8 @@ The answer is `{"audience_match": true, "message": {...}}` (or `actions`), or
 | `and`, `or`, `chain` | `children` | |
 
 An unknown type never counts. `region_enter` and `region_exit` are among them, as on web. That the
-first run of an app does not fire `version` is unconfirmed.
+first run of an app does not fire `version` is unconfirmed. An update is news until a listing that is
+not the cached one has arrived, in a later run if need be (ours).
 
 ```json
 { "type": "chain", "id": "c", "goal": 1, "children": [
@@ -114,7 +115,9 @@ counts only after those before it. When the parent counts, children start over u
 are unconfirmed for web. Progress is stored by trigger id.
 
 A schedule that is new in a listing also counts events of the last 30 seconds, at most 100. This rule
-comes from Android. The first listing after a start counts everything since the start.
+comes from Android. The first listing after a start counts everything since the start. Neither
+counts what another contact did (ours). An event from between two logins that the server has not
+confirmed yet has no known owner, and counts.
 
 ## Delay
 
@@ -165,7 +168,15 @@ interval runs from the end of a display. Embedded messages and actions take no t
 a pause.
 
 After a restart, a schedule that was waiting is prepared again. One that was on screen counts as
-executed and reports `interrupted`; an embedded one is offered again instead.
+executed and reports `interrupted`; an embedded one is offered again instead. An execution that was
+counted right before a crash is neither counted nor shown a second time.
+
+What was prepared for one contact is not shown to the next. After a change of contact the waiting
+schedule is prepared again, with audience, deferred content and limits asked anew. An embedded
+message is taken back within about a second. A message that covers the app stays, as on Android.
+
+Switching the `in_app_automation` feature off gives up every trigger that has fired, also on disk.
+Trigger counts stay. The end of a message still on screen is reported if privacy allows it.
 
 An embedded message that no view has shown yet is taken back when its schedule was edited, left the
 listing, or ended. After an edit it is prepared again. Taken back or offered again, it is charged to
@@ -216,6 +227,9 @@ common. Those on screen or on offer in an embedded view count as if they had end
 Sources are `own_schedule`, `other_schedules`, `schedule` with `schedule_id`, and `any`;
 `self` rules have no source. A match may name `time_bounds`, `shared_group`, `variant_audience`
 and `trigger_id`. An unknown source or match excludes nothing.
+
+An `execution` also carries the `session_id` of the trigger it belongs to (ours), which is how a
+restart recognises one that was counted before a crash.
 
 Events over a year old are folded by month, over two years by year. Above 10,000 rows, whole
 histories are folded, oldest first.

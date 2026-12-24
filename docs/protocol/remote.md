@@ -48,6 +48,10 @@ stored listing is an error.
 | return to the foreground, at most every 5 minutes | web |
 | start, every 5 minutes while in the foreground, a privacy change | ours |
 | failure: again after 5 s, doubling to 5 minutes | ours |
+| failure with `Retry-After`: not before that, whatever else happens, up to a day | ours |
+
+A contact change refreshes the app listing as well as the contact listing. The first contact of a
+run is not a change.
 
 Nothing is fetched in the background or while data collection is off. A listing older than 72 hours
 counts as outdated (web). A failed fetch leaves the previous listing in use. Readers wait at most

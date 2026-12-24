@@ -59,6 +59,33 @@ async fn a_message_drawn_by_the_app_reports_its_resolution() {
 }
 
 #[tokio::test]
+async fn a_message_prepared_for_one_user_is_not_shown_to_the_next() {
+    let app = App::registered().await;
+    let contact = app.airship.contact();
+    app.wait_for(contact.identify("ada")).await.unwrap();
+    app.wait_for(contact.settled()).await.unwrap();
+    app.custom_event("booking_confirmed").await;
+    let first = app.next_display().await;
+    let survey = "/deferred/automations/loyalty_survey";
+    app.custom_event("points_redeemed").await;
+    app.until_true("a survey for ada", || {
+        !app.server.requests_to(survey).is_empty()
+    })
+    .await;
+    app.settle().await;
+
+    app.wait_for(contact.identify("bob")).await.unwrap();
+    let bob = app.wait_for(contact.settled()).await.unwrap();
+    first.close(DisplayOutcome::Finished);
+    let display = app.next_display().await;
+    assert_eq!(display.message.message.name, "Loyalty survey");
+    let asked = app.server.requests_to(survey);
+    let asked_for = &asked.last().unwrap().body["contact_id"];
+    assert_eq!(*asked_for, json!(bob.contact_id.as_str()));
+    app.finish().await;
+}
+
+#[tokio::test]
 async fn a_screen_shows_a_scene_whose_button_opens_a_link() {
     let world = World::new().await;
     let banner = json!({

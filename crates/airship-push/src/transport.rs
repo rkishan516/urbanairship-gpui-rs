@@ -60,7 +60,8 @@ pub enum ConnectionState {
 
 /// A way to receive Web Push messages. Implement it to use a push service of your own.
 ///
-/// A new transport stays offline until [`subscribe`](Self::subscribe) is called.
+/// A new transport stays offline until [`subscribe`](Self::subscribe) is called, except to finish an
+/// unsubscribe that the last run could not.
 /// [`PushManager`](crate::PushManager) calls it at every start while the user is opted in.
 #[async_trait]
 pub trait PushTransport: Send + Sync + 'static {

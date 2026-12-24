@@ -86,17 +86,37 @@ pub(super) fn save(core: &CoreContext, entries: &BTreeMap<String, Entry>, dirty:
     }
 }
 
-/// The running app version, if another one ran before it. Remembers it for the next time.
-pub(super) fn new_app_version(core: &CoreContext) -> Option<String> {
-    let version = core.config.app_version.clone();
-    if version == NO_VERSION {
-        return None;
+/// The app versions that `version` triggers compare.
+pub(super) struct AppVersion {
+    running: String,
+    /// The last one whose arrival the triggers of a listing could count.
+    last: Option<String>,
+}
+
+impl AppVersion {
+    pub fn load(core: &CoreContext) -> Self {
+        Self {
+            running: core.config.app_version.clone(),
+            last: read(core, VERSION),
+        }
     }
-    let last: Option<String> = read(core, VERSION);
-    if last.as_ref() != Some(&version) {
-        write(core, VERSION, &version);
+
+    /// The running version, if another one ran before it.
+    pub fn new_one(&self) -> Option<String> {
+        let is_new = self.running != NO_VERSION
+            && self.last.as_ref().is_some_and(|last| *last != self.running);
+        is_new.then(|| self.running.clone())
     }
-    last.filter(|last| *last != version).map(|_| version)
+
+    /// Remembers the running version. An update stays news to later runs unless it `was_seen`.
+    pub fn note(&mut self, core: &CoreContext, was_seen: bool) {
+        let is_noted = self.last.as_ref() == Some(&self.running);
+        if self.running == NO_VERSION || is_noted || self.last.is_some() && !was_seen {
+            return;
+        }
+        write(core, VERSION, &self.running);
+        self.last = Some(self.running.clone());
+    }
 }
 
 fn read<T: DeserializeOwned + Default>(core: &CoreContext, key: &str) -> T {

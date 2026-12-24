@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::{
-    Action, ActionContext, ActionOutcome, Airship, Config, Credential, CustomEvent, Error, Result,
-    Site,
+    Action, ActionContext, ActionOutcome, Airship, Config, Credential, CustomEvent, Error,
+    Resolution, Result, Site,
 };
 use airship_core::Method;
 use airship_mock_server::MockServer;
@@ -184,6 +184,29 @@ async fn a_shutdown_sends_what_is_waiting() {
     app.wait_for(quitting).await.unwrap();
     assert!(app.channel().tags["trips"].contains("ferry"));
     assert!(app.contact().unwrap().tags["trips"].contains("island"));
+}
+
+#[tokio::test]
+async fn a_shutdown_keeps_what_an_open_message_just_reported() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let booked = app
+        .airship
+        .analytics()
+        .track(CustomEvent::new("booking_confirmed"));
+    app.wait_for(booked).await.unwrap();
+    let reporter = app.next_display().await.message.reporter.clone();
+    world.network.disconnect();
+    for _ in 0..50 {
+        reporter.button_tapped("add_to_trips", None);
+    }
+    reporter.resolved(Resolution::UserDismissed);
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(60));
+    app.wait_for(quitting).await.unwrap_err();
+    let events = world.storage.documents()["analytics_events"].to_string();
+    assert_eq!(events.matches("in_app_button_tap").count(), 50);
+    assert_eq!(events.matches("in_app_resolution").count(), 1);
 }
 
 #[tokio::test]

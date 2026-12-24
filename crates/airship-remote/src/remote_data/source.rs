@@ -13,6 +13,8 @@ use crate::wait::time_left;
 const MAX_AGE_MS: i64 = 72 * 60 * 60 * 1000;
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const MAX_RETRY: Duration = Duration::from_secs(5 * 60);
+/// The longest wait a server can ask for.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Freshness {
@@ -36,7 +38,7 @@ pub(super) struct Source {
 pub(super) struct State {
     pub record: Option<Record>,
     /// Counts the events that made the listing stale.
-    pub demand: u64,
+    demand: u64,
     /// The demand the last refresh met. `None` until a refresh succeeds in this process.
     met: Option<u64>,
     /// The server rejected content from the current record, so a 304 is not good enough.
@@ -44,6 +46,8 @@ pub(super) struct State {
     failures: u32,
     failed_at_ms: i64,
     retry_after: Duration,
+    /// How long the server asked to be left alone with its last refusal.
+    asked_wait: Duration,
     last_error: Option<Error>,
     /// The contact the listing must belong to, once known.
     pub contact_id: Option<ContactId>,
@@ -65,7 +69,13 @@ impl State {
         }
     }
 
-    /// Asks for a refresh now, whatever the backoff says.
+    /// Starts an attempt. Returns the demand it is going to meet.
+    pub fn begin(&mut self) -> u64 {
+        self.asked_wait = Duration::ZERO;
+        self.demand
+    }
+
+    /// Asks for a refresh now, whatever the backoff says. Only a wait the server asked for stands.
     pub fn mark_stale(&mut self) {
         self.demand += 1;
         self.retry_after = Duration::ZERO;
@@ -83,7 +93,8 @@ impl State {
     }
 
     fn retry_wait(&self, now_ms: i64) -> Duration {
-        time_left(self.failed_at_ms, self.retry_after, now_ms)
+        let wait = self.retry_after.max(self.asked_wait);
+        time_left(self.failed_at_ms, wait, now_ms)
     }
 
     /// The contact settled and the listing is still current, so nothing is left to retry.
@@ -99,6 +110,11 @@ impl State {
             self.refetch_whole = false;
         }
         self.recovered();
+    }
+
+    /// The server refused, and named the time to come back.
+    pub fn asked_to_wait(&mut self, wait: Duration) {
+        self.asked_wait = wait.min(LONGEST_WAIT);
     }
 
     pub fn failed(&mut self, error: Error, now_ms: i64) {

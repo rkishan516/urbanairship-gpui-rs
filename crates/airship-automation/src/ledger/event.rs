@@ -10,6 +10,9 @@ pub struct LedgerEvent {
     pub shared_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_id: Option<String>,
+    /// The trigger session of an execution, so that it is recognised after a crash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant_audience_id: Option<String>,
     #[serde(rename = "timestamp")]

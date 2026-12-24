@@ -77,8 +77,9 @@ impl Worker {
             storage: core.storage.clone(),
             commands,
             outputs,
+            // Finishes an unsubscribe that the last run could not tell the server about.
+            may_connect: state.registration.is_none(),
             state,
-            may_connect: false,
             waiting: Vec::new(),
             delivered: Vec::new(),
             accepted: Vec::new(),
@@ -150,6 +151,7 @@ impl Worker {
             }
             Command::Unsubscribe { reply } => {
                 self.cancel_waiting();
+                self.may_connect = true;
                 self.state.retire();
                 self.publish_subscription();
                 let _ = reply.send(self.save());

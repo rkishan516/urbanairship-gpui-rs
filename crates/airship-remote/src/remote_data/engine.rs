@@ -153,7 +153,7 @@ impl Engine {
         if let Some(error) = slot.state.lock().backing_off(self.core.clock.now_ms()) {
             return Err(error);
         }
-        let demand = slot.state.lock().demand;
+        let demand = slot.state.lock().begin();
         let settled = match source {
             RemoteDataSource::App => Ok(()),
             RemoteDataSource::Contact => self.settle_contact().await,
@@ -332,7 +332,10 @@ impl Engine {
                 ..previous
             });
         }
-        let response: HttpResponse = response.into_success()?;
+        let asked_wait = response.retry_after(fetched_at_ms).unwrap_or_default();
+        let response: HttpResponse = response.into_success().inspect_err(|_| {
+            self.source(source).state.lock().asked_to_wait(asked_wait);
+        })?;
         let query: Vec<String> = query
             .iter()
             .map(|(name, value)| format!("{name}={value}"))
@@ -355,14 +358,18 @@ impl Engine {
         })
     }
 
-    /// Notes who the contact is now and discards a listing that belongs to someone else.
+    /// Notes who the contact is now and discards a listing that belongs to someone else. The app
+    /// listing is looked at again too, because the next user must not act on an old one.
     pub fn expect_contact(&self, contact_id: &ContactId) -> bool {
         let mut state = self.contact.state.lock();
         if state.contact_id.as_ref() == Some(contact_id) {
             return false;
         }
-        state.contact_id = Some(contact_id.clone());
+        let previous = state.contact_id.replace(contact_id.clone());
         self.drop_contact_record(state);
+        if previous.is_some() {
+            self.mark_stale(RemoteDataSource::App);
+        }
         true
     }
 
