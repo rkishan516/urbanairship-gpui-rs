@@ -1,6 +1,6 @@
 //! Turns checked requests into answers.
 
-use crate::audience::Batch;
+use crate::audience::{AssociatedChannel, Batch};
 use crate::autopush::{PUSH_PATH, Push};
 use crate::endpoint::Endpoint;
 use crate::images;
@@ -168,6 +168,23 @@ fn apply(
         Endpoint::ContactSubscriptions(id) => {
             let lists = contact_subscriptions(&state.contact_mut(id)?.subscription_lists);
             Reply::json(200, &json!({ "ok": true, "subscription_lists": lists }))
+        }
+        Endpoint::ContactChannels(id) => {
+            let channels = state.contact_channels(id)?;
+            Reply::json(200, &json!({ "ok": true, "channels": channels }))
+        }
+        Endpoint::DisassociateChannel(id) => {
+            let member = |name: &str| body[name].as_str().unwrap_or_default().to_owned();
+            let gone = AssociatedChannel {
+                channel_id: member("channel_id"),
+                device_type: member("channel_type"),
+            };
+            state.disassociate(id, &gone)?;
+            Reply::json(200, &json!({ "ok": true, "channel_id": gone.channel_id }))
+        }
+        Endpoint::ResendOptIn => {
+            state.check_restricted(body["channel_id"].as_str().unwrap_or_default())?;
+            ok()
         }
         Endpoint::AppRemoteData(_) => serve_document(&state.app_remote_data, request),
         Endpoint::ContactRemoteData(id) => serve_document(state.contact_remote_data(id), request),

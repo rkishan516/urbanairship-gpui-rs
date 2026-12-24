@@ -2,7 +2,7 @@
 
 What `airship-channel` sends and expects. All values in the examples are invented. "Unconfirmed" marks what could not be checked against a real server or an official SDK.
 
-Every request here carries the app credential and is JSON. Timestamps are UTC in the form `2026-01-31T09:30:00`. Unknown response fields are ignored.
+Every request here is JSON and carries the app credential, except for two that carry the contact token (see Contact channels). Timestamps are UTC in the form `2026-01-31T09:30:00`. Unknown response fields are ignored.
 
 | Purpose | Request |
 | --- | --- |
@@ -16,6 +16,9 @@ Every request here carries the app credential and is JSON. Timestamps are UTC in
 | Contact subscription lists | `GET /api/subscription_lists/contacts/{contact_id}` |
 | Register an email, SMS or open channel | `POST /api/channels/restricted/{email,sms,open}` |
 | Check a phone number | `POST /api/channels/sms/format` |
+| List the addresses of a contact | `GET /api/contacts/associated_types/{contact_id}` |
+| Ask again to confirm an address | `POST /api/channels/resend` |
+| Take an address from a contact | `POST /api/contacts/disassociate/{contact_id}` |
 
 ## Registration
 
@@ -109,7 +112,7 @@ The channel and contact endpoints take the same body. Empty sections are left ou
 - Before the first answer the contact has a locally made UUID, which is sent as `contact_id`.
 - An anonymous contact is sent along with an identify, and the server may answer with the same id or another one. If the contact already has a different named user, a new local UUID is sent instead.
 - A named user counts as current for 30 days after the identify, after which the same name is sent again.
-- A conflict is reported when the contact id changes or the name is lost, and something was known about the old contact: a named user, delivered or pending edits, or associated channels. Replacing one named user with another by identify is not a conflict.
+- A conflict is reported when the contact id changes or the name is lost, and something was known about the old contact: a named user, delivered or pending edits, or associated channels. Replacing one named user with another by identify is not a conflict. The old name is reported also when it is older than 30 days.
 
 Associating a channel:
 
@@ -169,6 +172,37 @@ Open:
 
 The phone number check takes `{"msisdn": "...", "sender": "..."}` or `{"msisdn": "...", "prefix": "+1"}` and answers `{"valid": true, "msisdn": "15035550100"}` or `{"valid": false}`. The shape comes from the mobile SDKs. Unconfirmed: whether the server accepts it with web app credentials.
 
+### List, resend, remove
+
+The web SDK has none of these. The facts come from the Android SDK, and nothing was checked against a real server with web app credentials. All three send `Accept: application/vnd.urbanairship+json; version=3;`. Listing and removing carry the contact token as bearer. After a 401 the token is replaced and the request is repeated once. Resending carries the app credential.
+
+The list:
+
+```json
+{ "ok": true, "channels": [
+  { "type": "email", "channel_id": "ch-9", "email_address": "a**@s***.example", "commercial_opted_in": "2026-01-31T09:30:00" },
+  { "type": "sms", "channel_id": "ch-10", "msisdn": "*******0100", "sender": "54321", "opt_in": false }
+] }
+```
+
+- An email address counts as confirmed if `commercial_opted_in` is later than `commercial_opted_out`, a phone number if `opt_in` is true. Entries of another type or without an id are skipped.
+- The list is asked for each time. The Android SDK keeps it for 10 minutes.
+- The server may take a while to show a change. For 10 minutes an address that was registered here is listed also if the answer lacks it, and one that was removed here is left out. This is kept in memory only. Until the server lists such an address, all but the first letter of its name, or all but the last four digits, are masked here.
+
+Resend, for email and SMS only:
+
+```json
+{ "channel_id": "ch-9", "channel_type": "email" }
+```
+
+Remove, which also opts the address out:
+
+```json
+{ "channel_id": "ch-9", "channel_type": "email", "opt_out": true }
+```
+
+Unconfirmed: what the server answers if the contact does not have the channel.
+
 ## Subscription lists
 
 ```json
@@ -187,7 +221,7 @@ The phone number check takes `{"msisdn": "...", "sender": "..."}` or `{"msisdn":
 
 - Nothing is sent in the background before the app asks for a channel. Contact channel requests and phone number checks are sent when the app makes them.
 - Contact operations are sent one at a time in the order they were made. Each edit is sent to the contact that was current when it was made.
-- Network errors, timeouts, unreadable answers, 408, 429 and 5xx are repeated after 5 seconds, doubling up to 10 minutes. A longer pause that the server asks for with `Retry-After` (seconds or an ISO 8601 date) is kept, up to a day. Any other 4xx drops the edit. A refused identify or reset also drops the edits made for the contact it would have led to. A refused resolve of a contact the server has not confirmed is repeated after 10 minutes.
+- Network errors, timeouts, unreadable answers, 408, 429 and 5xx are repeated after 5 seconds, doubling up to 10 minutes. A longer pause that the server asks for with `Retry-After` (seconds, an HTTP date or an ISO 8601 date) is kept, up to a day. An identify or reset does not end that pause. It is queued, and the caller gets the failure at once. A change of the privacy settings and a flush do end it. Any other 4xx drops the edit. A refused identify or reset also drops the edits made for the contact it would have led to. A refused resolve of a contact the server has not confirmed is repeated after 10 minutes.
 - The web SDK drops edits on 408 and 429 as well.
 - A flush, as at shutdown, tries at once whatever the pause and reports the first failure.
 - Contact channel requests and phone number checks are sent once and report failure to the caller.
@@ -198,7 +232,7 @@ The phone number check takes `{"msisdn": "...", "sender": "..."}` or `{"msisdn":
 | --- | --- |
 | `push` | The channel reports `opt_in: false`. The stored push address is used again if the feature comes back. |
 | `tags_and_attributes` | Pending edits, cached lists and device tags are forgotten. Device tags are cleared on the server. |
-| `contacts` | The contact queue is replaced by one reset, if the server may know the contact. After it, the contact is a new local one. |
+| `contacts` | The contact queue is replaced by one reset, if the server may tie the channel to it. That includes an identify that was sent and never answered, also before a restart. After it, the contact is a new local one. |
 | `analytics` | Registration leaves out the app version and user agent details. |
 | Data collection | All of the above, then no more requests. |
 

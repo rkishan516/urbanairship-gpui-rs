@@ -251,8 +251,9 @@ fn a_server_can_ask_to_be_left_alone() {
         response.retry_after(1_700_000_000_000)
     };
     assert_eq!(wait(" 30 "), Some(Duration::from_secs(30)));
-    let date = "2023-11-14T22:14:00Z";
-    assert_eq!(wait(date), Some(Duration::from_secs(40)));
+    for date in ["2023-11-14T22:14:00Z", "Tue, 14 Nov 2023 22:14:00 GMT"] {
+        assert_eq!(wait(date), Some(Duration::from_secs(40)));
+    }
     assert_eq!(wait("2020-01-01T00:00:00Z"), Some(Duration::ZERO));
     assert_eq!(wait("soon"), None);
     assert_eq!(HttpResponse::default().retry_after(0), None);

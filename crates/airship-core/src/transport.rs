@@ -74,14 +74,18 @@ impl HttpResponse {
         find_header(&self.headers, name)
     }
 
-    /// How long the server asks to be left alone. `Retry-After` is a number of seconds or an
-    /// ISO 8601 date.
+    /// How long the server asks to be left alone. `Retry-After` is a number of seconds, an HTTP
+    /// date or an ISO 8601 date.
     pub fn retry_after(&self, now_ms: i64) -> Option<Duration> {
         let value = self.header("Retry-After")?.trim();
         if let Ok(seconds) = value.parse() {
             return Some(Duration::from_secs(seconds));
         }
-        let wait_ms = parse_iso8601(value)?.saturating_sub(now_ms);
+        let until_ms = match chrono::DateTime::parse_from_rfc2822(value) {
+            Ok(date) => date.timestamp_millis(),
+            Err(_) => parse_iso8601(value)?,
+        };
+        let wait_ms = until_ms.saturating_sub(now_ms);
         Some(Duration::from_millis(wait_ms.try_into().unwrap_or(0)))
     }
 

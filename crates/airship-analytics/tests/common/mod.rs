@@ -1,6 +1,10 @@
 #![allow(dead_code)]
 
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use airship_analytics::Analytics;
 use airship_core::{
@@ -21,6 +25,8 @@ pub struct FakeIdentity {
     pub channel: watch::Sender<Option<ChannelId>>,
     /// `None` while the lookup is in progress.
     pub contact: watch::Sender<Option<Result<ContactId>>>,
+    /// What the server calls a contact, if not by its own id.
+    pub settled: watch::Sender<BTreeMap<ContactId, Result<Option<ContactId>>>>,
 }
 
 impl FakeIdentity {
@@ -46,6 +52,11 @@ impl Identity for FakeIdentity {
 
     fn current_contact_id(&self) -> Option<ContactId> {
         self.contact.borrow().clone()?.ok()
+    }
+
+    async fn settled_contact_id(&self, id: &ContactId) -> Result<Option<ContactId>> {
+        let settled = self.settled.borrow().get(id).cloned();
+        settled.unwrap_or_else(|| Ok(Some(id.clone())))
     }
 
     async fn contact(&self) -> Result<ContactInfo> {
@@ -105,6 +116,7 @@ impl Fixture {
         let identity = Arc::new(FakeIdentity {
             channel: watch::Sender::new(Some("channel-1".into())),
             contact: watch::Sender::new(Some(Ok("contact-1".into()))),
+            settled: watch::Sender::default(),
         });
         let analytics = Analytics::new(harness.context.clone(), identity.clone());
         Self {

@@ -448,21 +448,33 @@ async fn a_caller_waiting_for_the_contact_is_told_when_contacts_are_turned_off()
 }
 
 #[tokio::test]
-async fn a_contact_that_is_about_to_be_replaced_is_not_named() {
-    let session = Session::new();
-    let identity = &session.identity;
-    let local = identity.contact.id();
-    assert!(local.is_some());
-    assert_eq!(identity.current_contact_id(), local);
+async fn the_name_of_a_user_who_moves_on_after_thirty_days_is_still_reported() {
+    let session = Session::with_channel().await;
+    let contact = &session.identity.contact;
+    contact.identify("ann").await.unwrap();
+    add_tag(&session, "vip");
+    session.pass(31 * 24 * 3600).await;
+    assert_eq!(contact.named_user_id(), None);
+    let mut conflicts = contact.conflicts();
+    contact.identify("bob").await.unwrap();
+    let conflict = conflicts.recv().await.unwrap();
+    assert_eq!(conflict.named_user_id, Some("ann".into()));
+    assert_eq!(only_tag(&conflict.edits), ["vip"]);
+}
 
+#[tokio::test]
+async fn a_contact_that_changed_while_contacts_were_off_is_announced_when_they_are_back() {
+    let session = Session::with_channel().await;
+    let contact = &session.identity.contact;
+    contact.identify("ann").await.unwrap();
+    let mut changes = contact.changes();
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::Contacts]).unwrap();
-    assert_eq!(identity.current_contact_id(), None);
-    privacy.enable([Feature::Contacts]).unwrap();
+    session.pass(600).await;
+    assert!(changes.recv().now_or_never().is_none());
 
-    identity.contact.identify("ann").await.unwrap();
-    assert_eq!(identity.current_contact_id(), None);
-    identity.channel.create().await.unwrap();
-    let info = identity.contact().await.unwrap();
-    assert_eq!(identity.current_contact_id(), Some(info.contact_id));
+    privacy.enable([Feature::Contacts]).unwrap();
+    let change = changes.recv().now_or_never().flatten().unwrap();
+    assert_eq!(change.named_user_id, None);
+    assert_ne!(change.contact_id.as_str(), "contact-ann");
 }

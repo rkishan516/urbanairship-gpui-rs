@@ -51,6 +51,33 @@ async fn an_identify_made_right_after_contacts_came_back_is_sent() {
 }
 
 #[tokio::test]
+async fn opting_out_after_a_lost_answer_unties_the_channel_from_the_user() {
+    for restarts in [false, true] {
+        let session = Session::new();
+        session.answer_with(IDENTIFY, |_| {
+            Err(Error::Network("the answer is lost".into()))
+        });
+        session.identity.contact.identify("ann").await.unwrap();
+        session.identity.channel.create().await.unwrap();
+        settle().await;
+        assert_eq!(session.trace().last().unwrap(), "identify");
+
+        let session = match restarts {
+            true => session.restart().await,
+            false => session,
+        };
+        let privacy = &session.harness.context.privacy;
+        privacy.disable([Feature::Contacts]).unwrap();
+        session.recover();
+        session.pass(3600).await;
+        assert_eq!(session.trace().last().unwrap(), "reset");
+        let asked = session.trace().len();
+        session.pass(3600).await;
+        assert_eq!(session.trace().len(), asked);
+    }
+}
+
+#[tokio::test]
 async fn features_turned_off_without_a_background_task_running_are_forgotten_at_once() {
     let session = Session::with_channel().await;
     tag(&session, "device", "vip");

@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use airship_core::{
-    CoreContext, Error, Feature, FeatureSet, Result, StorageExt,
+    ContactId, CoreContext, Error, Feature, FeatureSet, Result, StorageExt,
     clock::iso8601,
     privacy::PrivacyObservation,
     runtime::TaskGuard,
@@ -30,6 +30,13 @@ use crate::{
 pub struct Tracked {
     /// The id the event is reported under.
     pub operation_id: String,
+}
+
+/// When something happened, and to whom.
+#[derive(Debug, Clone)]
+pub(crate) struct Moment {
+    pub now_ms: i64,
+    pub contact: Option<ContactId>,
 }
 
 /// Records what the user does and reports it to Airship.
@@ -101,22 +108,21 @@ impl Analytics {
 
     /// Validates the event and queues it.
     pub async fn track(&self, event: CustomEvent) -> Result<Tracked> {
-        let now_ms = self.now_ms();
-        self.run(move |recorder| recorder.track(&event, now_ms))
-            .await
+        let now = self.moment();
+        self.run(move |recorder| recorder.track(&event, &now)).await
     }
 
     /// The user is now looking at `name`. Reports the time spent on the previous screen.
     pub async fn track_screen(&self, name: impl Into<String>) -> Result<()> {
-        let (name, now_ms) = (name.into(), self.now_ms());
-        self.run(move |recorder| recorder.show_screen(Some(name), now_ms))
+        let (name, now) = (name.into(), self.moment());
+        self.run(move |recorder| recorder.show_screen(Some(name), &now))
             .await
     }
 
     /// The user left the tracked screen without entering another.
     pub async fn clear_screen(&self) -> Result<()> {
-        let now_ms = self.now_ms();
-        self.run(move |recorder| recorder.show_screen(None, now_ms))
+        let now = self.moment();
+        self.run(move |recorder| recorder.show_screen(None, &now))
             .await
     }
 
@@ -137,43 +143,43 @@ impl Analytics {
     pub fn app_init(&self) {
         let recorder = &self.recorder;
         recorder.core.app_events.emit(AppEvent::AppInit);
-        recorder.arrive(self.now_ms());
+        recorder.arrive(&self.moment());
     }
 
     /// The application became active. Repeated calls without [`background`](Self::background)
     /// in between do nothing.
     pub fn foreground(&self) {
         let recorder = &self.recorder;
-        let now_ms = self.now_ms();
+        let now = self.moment();
         {
             let mut presence = recorder.presence.lock();
             if std::mem::replace(&mut presence.is_foreground, true) {
                 return;
             }
-            presence.screen.resume(now_ms);
+            presence.screen.resume(now.now_ms);
         }
         recorder.core.app_events.emit(AppEvent::Foreground);
-        recorder.arrive(now_ms);
+        recorder.arrive(&now);
     }
 
     /// The application is no longer active. Ends the current screen visit, which resumes on
     /// [`foreground`](Self::foreground).
     pub fn background(&self) {
         let recorder = &self.recorder;
-        let now_ms = self.now_ms();
+        let now = self.moment();
         let visit = {
             let mut presence = recorder.presence.lock();
             if !std::mem::take(&mut presence.is_foreground) {
                 return;
             }
-            presence.screen.suspend(now_ms)
+            presence.screen.suspend(now.now_ms)
         };
         if let Some(visit) = visit
-            && let Err(error) = recorder.report_visit(&visit, now_ms)
+            && let Err(error) = recorder.report_visit(&visit, &now)
         {
             tracing::debug!(%error, "screen visit not reported");
         }
-        recorder.sessions.leave(now_ms);
+        recorder.sessions.leave(now.now_ms);
         recorder.core.app_events.emit(AppEvent::Background);
     }
 
@@ -191,8 +197,13 @@ impl Analytics {
         self.recorder.core.runtime.run(flush).await
     }
 
-    pub(crate) fn now_ms(&self) -> i64 {
-        self.recorder.core.clock.now_ms()
+    /// Taken when the app calls, because recording may happen after the contact has changed.
+    pub(crate) fn moment(&self) -> Moment {
+        let recorder = &self.recorder;
+        Moment {
+            now_ms: recorder.core.clock.now_ms(),
+            contact: recorder.identity.current_contact_id(),
+        }
     }
 
     /// Runs on the SDK runtime, because recording writes to disk.
@@ -209,17 +220,18 @@ impl Analytics {
 #[async_trait]
 impl EventSink for Analytics {
     async fn record(&self, event: AnalyticsEvent) -> Result<()> {
-        let now_ms = self.now_ms();
+        let now = self.moment();
         self.run(move |recorder| {
             recorder
-                .report(&event.event_type, event.body, now_ms)
+                .report(&event.event_type, event.body, &now)
                 .map(drop)
         })
         .await
     }
 
     async fn record_usage(&self, usage: MeteredUsage) -> Result<()> {
-        self.run(move |recorder| recorder.record_usage(&usage))
+        let now = self.moment();
+        self.run(move |recorder| recorder.record_usage(&usage, &now))
             .await
     }
 }
@@ -276,58 +288,55 @@ impl Recorder {
         &self,
         event_type: &str,
         mut data: Map<String, Value>,
-        now_ms: i64,
+        now: &Moment,
     ) -> Result<Tracked> {
         let _recording = self.require_enabled()?;
         if let Some(event) = app_event(event_type, &data) {
             self.core.app_events.emit(event);
         }
-        let session = self.session(now_ms);
+        let session = self.session(now);
         add_common_fields(&mut data, &self.core.locale.get(), &session);
-        if let Some(contact_id) = self.identity.current_contact_id() {
-            data.entry("device")
-                .or_insert_with(|| json!({ "contact_id": contact_id }));
-        }
-        Ok(self.enqueue_event(event_type, data, now_ms))
+        Ok(self.enqueue_event(event_type, data, now))
     }
 
-    fn enqueue_event(&self, event_type: &str, data: Map<String, Value>, now_ms: i64) -> Tracked {
+    fn enqueue_event(&self, event_type: &str, data: Map<String, Value>, now: &Moment) -> Tracked {
         let id = Uuid::new_v4().to_string();
         self.delivery.enqueue(
             Lane::Events,
             Record {
-                body: envelope(event_type, &id, now_ms, data),
+                body: envelope(event_type, &id, now.now_ms, data),
                 id: id.clone(),
                 device: None,
+                contact: now.contact.clone(),
             },
         );
         Tracked { operation_id: id }
     }
 
-    fn track(&self, event: &CustomEvent, now_ms: i64) -> Result<Tracked> {
+    fn track(&self, event: &CustomEvent, now: &Moment) -> Result<Tracked> {
         let _recording = self.require_enabled()?;
         event.validate()?;
         let mut data = event.data();
-        if let Some(send_id) = self.session(now_ms).send_id {
+        if let Some(send_id) = self.session(now).send_id {
             data.insert("conversion_send_id".into(), send_id.into());
         }
-        self.report(custom_event::EVENT_TYPE, data, now_ms)
+        self.report(custom_event::EVENT_TYPE, data, now)
     }
 
-    fn show_screen(&self, name: Option<String>, now_ms: i64) -> Result<()> {
+    fn show_screen(&self, name: Option<String>, now: &Moment) -> Result<()> {
         let _recording = self.require_enabled()?;
         self.core
             .app_events
             .emit(AppEvent::ScreenView { name: name.clone() });
-        let visit = self.presence.lock().screen.show(name, now_ms);
+        let visit = self.presence.lock().screen.show(name, now.now_ms);
         match visit {
-            Some(visit) => self.report_visit(&visit, now_ms),
+            Some(visit) => self.report_visit(&visit, now),
             None => Ok(()),
         }
     }
 
-    fn report_visit(&self, visit: &Visit, now_ms: i64) -> Result<()> {
-        self.report(SCREEN_TRACKING, screen_visit(visit), now_ms)
+    fn report_visit(&self, visit: &Visit, now: &Moment) -> Result<()> {
+        self.report(SCREEN_TRACKING, screen_visit(visit), now)
             .map(drop)
     }
 
@@ -342,7 +351,7 @@ impl Recorder {
     pub fn edit_identifiers(
         &self,
         edit: impl FnOnce(&Identifiers) -> Result<Identifiers>,
-        now_ms: i64,
+        now: &Moment,
     ) -> Result<()> {
         let _recording = self.require_enabled()?;
         let before = self.identifiers()?;
@@ -352,11 +361,11 @@ impl Recorder {
         }
         self.core.storage.write(identifiers::KEY, &after)?;
         let data = after.into_iter().map(|(k, v)| (k, v.into())).collect();
-        self.enqueue_event(ASSOCIATE_IDENTIFIERS, data, now_ms);
+        self.enqueue_event(ASSOCIATE_IDENTIFIERS, data, now);
         Ok(())
     }
 
-    fn record_usage(&self, usage: &MeteredUsage) -> Result<()> {
+    fn record_usage(&self, usage: &MeteredUsage, now: &Moment) -> Result<()> {
         let _recording = self.recording.lock();
         let enabled = self.core.privacy.enabled();
         if enabled.is_empty() {
@@ -369,15 +378,9 @@ impl Recorder {
         let mut record = Record {
             id: usage.event_id.clone(),
             device: None,
+            contact: usage.contact_id.clone().or_else(|| now.contact.clone()),
             body: usage_entry(usage),
         };
-        if let Some(contact_id) = self.identity.current_contact_id()
-            && let Some(entry) = record.body.as_object_mut()
-        {
-            entry
-                .entry("contact_id")
-                .or_insert_with(|| contact_id.as_str().into());
-        }
         if !enabled.contains(&Feature::Analytics) {
             anonymize_usage(&mut record);
         }
@@ -385,19 +388,19 @@ impl Recorder {
         Ok(())
     }
 
-    fn arrive(&self, now_ms: i64) {
+    fn arrive(&self, now: &Moment) {
         if let Ok(_recording) = self.require_enabled() {
-            let activity = self.sessions.arrive(now_ms);
-            self.report_start(activity, now_ms);
+            let activity = self.sessions.arrive(now.now_ms);
+            self.report_start(activity, now);
         }
     }
 
-    fn session(&self, now_ms: i64) -> Session {
-        let activity = self.sessions.for_event(now_ms);
-        self.report_start(activity, now_ms)
+    fn session(&self, now: &Moment) -> Session {
+        let activity = self.sessions.for_event(now.now_ms);
+        self.report_start(activity, now)
     }
 
-    fn report_start(&self, activity: Activity, now_ms: i64) -> Session {
+    fn report_start(&self, activity: Activity, now: &Moment) -> Session {
         let Activity { session, started } = activity;
         if started {
             let mut fields = Map::new();
@@ -405,17 +408,17 @@ impl Recorder {
             if let Some(send_id) = &session.send_id {
                 fields.insert("send_id".into(), send_id.clone().into());
             }
-            self.report_web_event("session", fields, now_ms);
+            self.report_web_event("session", fields, now);
         }
         session
     }
 
-    pub fn report_web_event(&self, event_type: &str, fields: Map<String, Value>, now_ms: i64) {
+    pub fn report_web_event(&self, event_type: &str, fields: Map<String, Value>, now: &Moment) {
         let id = Uuid::new_v4().to_string();
         let mut body = json!({
             "event_type": event_type,
             "event_id": id,
-            "occurred": iso8601(now_ms),
+            "occurred": iso8601(now.now_ms),
         });
         if let Value::Object(body) = &mut body {
             body.extend(fields);
@@ -430,6 +433,7 @@ impl Recorder {
             Record {
                 id,
                 device: None,
+                contact: None,
                 body,
             },
         );

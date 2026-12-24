@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use airship::{
-    ActionContext, ActionOutcome, Airship, Error, Result, preference_center::ContactLists,
+    ActionContext, ActionOutcome, Airship, ChannelPlatform, CommercialConsent, EmailOptions, Error,
+    Result, SmsSender, SmsValidation, preference_center::ContactLists,
 };
 use airship_preference_view::{
+    AddedChannel, ContactChannel, ContactChannelKind, ContactChannelServices, NewContactChannel,
     PreferenceCenter, PreferenceCenterServices, PreferenceCenterView, SubscriptionEdit,
 };
 use async_trait::async_trait;
@@ -134,5 +136,96 @@ impl PreferenceCenterServices for Services {
             }
         }
         Ok(())
+    }
+
+    fn contact_channels(&self) -> Option<&dyn ContactChannelServices> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl ContactChannelServices for Services {
+    async fn list(&self) -> Result<Vec<ContactChannel>> {
+        let channels = self.0.contact().channels().await?;
+        Ok(channels.into_iter().filter_map(shown).collect())
+    }
+
+    async fn add(&self, channel: NewContactChannel) -> Result<AddedChannel> {
+        let added = match channel {
+            NewContactChannel::Email {
+                address,
+                properties,
+            } => {
+                let options = EmailOptions {
+                    commercial: CommercialConsent::DoubleOptIn,
+                    properties,
+                    ..EmailOptions::default()
+                };
+                let contact = self.0.contact();
+                contact.register_email(&address, options).await.map(|_| ())
+            }
+            NewContactChannel::Sms { number, sender } => {
+                self.add_number(&number, sender.sender_id).await
+            }
+        };
+        match added {
+            Ok(()) => Ok(AddedChannel::Added),
+            Err(error) if matches!(error.status(), Some(400 | 422)) => Ok(AddedChannel::Invalid),
+            Err(Error::Validation(_)) => Ok(AddedChannel::Invalid),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn resend_opt_in(&self, channel: ContactChannel) -> Result<()> {
+        let contact = self.0.contact();
+        contact
+            .resend_opt_in(platform(channel.kind), &channel.channel_id)
+            .await
+    }
+
+    async fn remove(&self, channel: ContactChannel) -> Result<()> {
+        let contact = self.0.contact();
+        contact
+            .disassociate_channel(platform(channel.kind), &channel.channel_id)
+            .await
+    }
+}
+
+impl Services {
+    async fn add_number(&self, number: &str, sender: String) -> Result<()> {
+        let contact = self.0.contact();
+        let owner = contact.named_user_id();
+        let from = SmsSender::Sender(sender.clone());
+        let SmsValidation::Valid { msisdn } = contact.validate_sms(number, from).await? else {
+            return Err(Error::Validation("not a phone number".into()));
+        };
+        if contact.named_user_id() != owner {
+            // Somebody else has logged in. The number is not theirs.
+            return Err(Error::UnsupportedContext(
+                "the contact changed meanwhile".into(),
+            ));
+        }
+        contact.register_sms(&msisdn, &sender).await.map(|_| ())
+    }
+}
+
+fn shown(channel: airship::ContactChannel) -> Option<ContactChannel> {
+    let kind = match channel.platform {
+        ChannelPlatform::Email => ContactChannelKind::Email,
+        ChannelPlatform::Sms => ContactChannelKind::Sms,
+        _ => return None,
+    };
+    Some(ContactChannel {
+        channel_id: channel.channel_id,
+        kind,
+        address: channel.address,
+        is_opted_in: channel.is_opted_in,
+    })
+}
+
+fn platform(kind: ContactChannelKind) -> ChannelPlatform {
+    match kind {
+        ContactChannelKind::Email => ChannelPlatform::Email,
+        ContactChannelKind::Sms => ChannelPlatform::Sms,
     }
 }

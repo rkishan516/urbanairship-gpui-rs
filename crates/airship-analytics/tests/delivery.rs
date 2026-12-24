@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use airship_analytics::CustomEvent;
 use airship_core::{
@@ -11,12 +11,24 @@ use airship_core::{
     testing::json_response,
 };
 use common::{Fixture, USAGE, WARP9, WEB_EVENTS, accept_all, answer, header, settle};
-use serde_json::json;
+use serde_json::{Value, json};
 
 impl Fixture {
     async fn track(&self, name: &str) {
         let tracked = self.analytics.track(CustomEvent::new(name)).await;
         tracked.expect("the event is recorded");
+    }
+}
+
+fn usage(id: &str) -> MeteredUsage {
+    MeteredUsage {
+        event_id: id.into(),
+        usage_type: "web_impression".into(),
+        product: "product-1".into(),
+        entity_id: "message-1".into(),
+        reporting_context: None,
+        contact_id: None,
+        timestamp_ms: 0,
     }
 }
 
@@ -221,6 +233,58 @@ async fn each_event_keeps_the_contact_it_happened_under() {
 }
 
 #[tokio::test]
+async fn a_contact_the_server_has_yet_to_name_holds_up_only_its_own_reports() {
+    let f = Fixture::new();
+    let refused = Error::Http {
+        status: 403,
+        body: String::new(),
+    };
+    let unreadable = Error::InvalidResponse("a login page".into());
+    f.identity.settled.send_replace(BTreeMap::from([
+        ("ann".into(), Err(unreadable)),
+        ("bob".into(), Ok(Some("contact-bob".into()))),
+        ("cid".into(), Ok(None)),
+        ("dan".into(), Err(refused)),
+    ]));
+    f.analytics.set_metered_usage_enabled(true);
+    for name in ["ann", "bob", "cid", "dan"] {
+        f.identity.set_contact(Ok(name));
+        f.track(name).await;
+        let used = usage(name);
+        f.analytics.record_usage(used).await.unwrap();
+    }
+    f.identity.set_contact(Ok("eve"));
+    f.deliver().await;
+
+    let contacts = |f: &Fixture| -> Vec<(String, Value)> {
+        let events = f.sent(WARP9).into_iter().map(|event| {
+            let name = event["data"]["event_name"].as_str().unwrap().to_owned();
+            (name, event["data"]["device"]["contact_id"].clone())
+        });
+        let used = f.sent(USAGE).into_iter().map(|used| {
+            let name = used["event_id"].as_str().unwrap().to_owned();
+            (name, used["contact_id"].clone())
+        });
+        events.chain(used).collect()
+    };
+    let bob = ("bob".to_owned(), json!("contact-bob"));
+    let cid = ("cid".to_owned(), Value::Null);
+    let dan = ("dan".to_owned(), Value::Null);
+    let known = [bob, cid, dan];
+    assert_eq!(contacts(&f), [known.clone(), known].concat());
+
+    let named = Ok(Some("contact-ann".into()));
+    f.identity.settled.send_modify(|settled| {
+        settled.insert("ann".into(), named);
+    });
+    f.advance(Duration::from_secs(61)).await;
+    f.deliver().await;
+    let ann = ("ann".to_owned(), json!("contact-ann"));
+    let all = contacts(&f);
+    assert_eq!((&all[3], &all[7]), (&ann, &ann));
+}
+
+#[tokio::test]
 async fn an_unreachable_contact_delays_events_and_a_missing_one_does_not() {
     let f = Fixture::new();
     f.identity.set_contact(Err(Error::Timeout));
@@ -331,17 +395,8 @@ async fn what_happened_before_there_was_a_channel_keeps_its_contact() {
     let f = Fixture::new();
     f.identity.channel.send_replace(None);
     f.track("one").await;
-    let usage = MeteredUsage {
-        event_id: "use-1".into(),
-        usage_type: "web_impression".into(),
-        product: "product-1".into(),
-        entity_id: "message-1".into(),
-        reporting_context: None,
-        contact_id: None,
-        timestamp_ms: 0,
-    };
     f.analytics.set_metered_usage_enabled(true);
-    f.analytics.record_usage(usage).await.unwrap();
+    f.analytics.record_usage(usage("use-1")).await.unwrap();
     f.identity.set_contact(Ok("contact-2"));
     f.track("two").await;
     f.identity.channel.send_replace(Some("channel-1".into()));

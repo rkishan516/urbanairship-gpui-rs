@@ -10,11 +10,13 @@ use airship_core::{
 use tokio::sync::oneshot;
 
 use crate::{
+    contact_channel_list::ContactChannel,
     contact_channels::{ChannelPlatform, EmailOptions, SmsSender, SmsValidation},
-    contact_state::{ContactConflict, ContactRecord},
+    contact_state::{ContactConflict, ContactRecord, Fate},
     editors::{AttributeEditor, ScopedSubscriptionListEditor, TagEditor, Target},
     edits::Scope,
     engine::{ContactWait, Engine, Owner, State},
+    lanes::Lane,
 };
 
 /// The person using this installation.
@@ -54,13 +56,29 @@ impl Contact {
         self.current().ok().map(|info| info.contact_id)
     }
 
-    /// The current contact, unless an identify or reset is about to replace it.
-    pub(crate) fn unreplaced_id(&self) -> Option<ContactId> {
+    /// The contact that the last queued identify or reset leads to, or else the current one.
+    pub(crate) fn latest_id(&self) -> Option<ContactId> {
         let engine = self.engine();
         engine.core.privacy.require(Feature::Contacts).ok()?;
-        let state = engine.state();
-        let is_replaced = state.contact.pending_identity().is_some();
-        (!is_replaced).then(|| state.contact.id.clone())
+        Some(engine.state().contact.latest_id().clone())
+    }
+
+    /// What the server calls the contact that [`Self::latest_id`] returned earlier.
+    pub(crate) async fn settled_id(&self, id: &ContactId) -> Result<Option<ContactId>> {
+        self.engine()
+            .wait_until(|engine| {
+                let state = engine.state();
+                if !engine.core.privacy.is_enabled(Feature::Contacts) {
+                    return Ok(Some(None));
+                }
+                match (state.contact.fate_of(id), &state.contact_failure) {
+                    (Fate::Known(id), _) => Ok(Some(Some(id))),
+                    (Fate::Gone, _) => Ok(Some(None)),
+                    (Fate::Pending, Some(error)) => Err(error.clone()),
+                    (Fate::Pending, None) => Ok(None),
+                }
+            })
+            .await
     }
 
     pub fn named_user_id(&self) -> Option<NamedUserId> {
@@ -77,7 +95,8 @@ impl Contact {
     /// Ties the contact to `named_user`. Does nothing if it already is.
     ///
     /// Without a channel this returns at once and the change is sent once a channel exists. After
-    /// a failure that may pass, it is tried again in the background.
+    /// a failure that may pass, it is tried again in the background. While the server asks to be
+    /// left alone, that failure is returned at once.
     pub async fn identify(&self, named_user: &str) -> Result<()> {
         if named_user.trim().is_empty() {
             return Err(Error::Validation("a named user must not be blank".into()));
@@ -101,7 +120,7 @@ impl Contact {
                     contact.queue_reset(seq);
                 } else {
                     // The server has never heard of this contact.
-                    *contact = ContactRecord::provisional();
+                    contact.start_over();
                 }
             })
             .await
@@ -120,14 +139,13 @@ impl Contact {
 
     /// Bearer token for contact endpoints, refreshed when it is about to expire.
     pub async fn token(&self) -> Result<String> {
-        self.engine().contact_token().await
+        let (_, token) = self.engine().contact_token().await?;
+        Ok(token)
     }
 
     /// Drops `token` because a server rejected it.
     pub fn expire_token(&self, token: &str) {
-        self.engine().state().contact.settle(|contact| {
-            contact.token.take_if(|current| current.value == token);
-        });
+        self.engine().expire_token(token);
     }
 
     pub fn edit_tags(&self) -> TagEditor {
@@ -189,6 +207,34 @@ impl Contact {
         .await
     }
 
+    /// The email addresses and phone numbers of the contact.
+    ///
+    /// Asks the server each time. What was registered or removed here is taken into account
+    /// although the server may take some minutes to do so.
+    pub async fn channels(&self) -> Result<Vec<ContactChannel>> {
+        self.run(async move |engine: Arc<Engine>| engine.contact_channels().await)
+            .await
+    }
+
+    /// Sends the message again that asks the person to confirm an email address or phone number.
+    pub async fn resend_opt_in(&self, platform: ChannelPlatform, channel_id: &str) -> Result<()> {
+        let channel_id = channel_id.to_owned();
+        self.run(async move |engine: Arc<Engine>| engine.resend_opt_in(platform, &channel_id).await)
+            .await
+    }
+
+    /// Opts a channel out and takes it from the contact. Fails with
+    /// [`Error::MissingChannel`] before this installation has a channel of its own.
+    pub async fn disassociate_channel(
+        &self,
+        platform: ChannelPlatform,
+        channel_id: &str,
+    ) -> Result<()> {
+        let channel_id = channel_id.to_owned();
+        self.run(async move |engine: Arc<Engine>| engine.disassociate(platform, &channel_id).await)
+            .await
+    }
+
     /// Asks Airship whether `msisdn` is a phone number that messages can be sent to.
     pub async fn validate_sms(&self, msisdn: &str, sender: SmsSender) -> Result<SmsValidation> {
         let msisdn = msisdn.to_owned();
@@ -242,23 +288,36 @@ impl Engine {
         Ok(self.info(&self.state()))
     }
 
-    /// Like [`Self::contact_info`], but ends such a pause.
+    /// Like [`Self::contact_info`], but ends such a pause unless the server asked for it.
     pub(crate) async fn contact_info_now(&self) -> Result<ContactInfo> {
-        let paused = self.state().contact_failure.take().is_some();
-        if paused {
+        let is_paused = {
+            let mut state = self.state();
+            self.held(Lane::Contact).is_none() && state.contact_failure.take().is_some()
+        };
+        if is_paused {
             self.notify_urgent();
         }
         self.contact_info().await
     }
 
-    async fn contact_token(&self) -> Result<String> {
+    pub(crate) fn expire_token(&self, token: &str) {
+        self.state().contact.settle(|contact| {
+            contact.token.take_if(|current| current.value == token);
+        });
+    }
+
+    /// The contact and a token for it.
+    pub(crate) async fn contact_token(&self) -> Result<(ContactId, String)> {
         self.contact_info_now().await?;
         let refreshed = {
             let now_ms = self.now_ms();
             let mut state = self.state();
             state.ensure_open()?;
             if let Some(token) = state.contact.token.as_ref().filter(|t| t.is_fresh(now_ms)) {
-                return Ok(token.value.clone());
+                return Ok((state.contact.id.clone(), token.value.clone()));
+            }
+            if let Some(error) = self.held(Lane::Contact) {
+                return Err(error);
             }
             state.token_wanted = true;
             state.wait_for_contact(ContactWait::Settled)
@@ -266,11 +325,14 @@ impl Engine {
         self.notify_urgent();
         self.answer(refreshed).await?;
         let state = self.state();
-        let token = state.contact.token.as_ref().map(|t| t.value.clone());
-        token.ok_or_else(|| Error::InvalidResponse("the contact has no token".into()))
+        match &state.contact.token {
+            Some(token) => Ok((state.contact.id.clone(), token.value.clone())),
+            None => Err(Error::InvalidResponse("the contact has no token".into())),
+        }
     }
 
-    /// Queues an identify or reset and waits for the server's answer if there is a channel.
+    /// Queues an identify or reset and waits for the server's answer if there is a channel and
+    /// the server did not ask to be left alone.
     async fn change_contact<R>(
         &self,
         change: impl FnOnce(&mut ContactRecord, u64) -> R,
@@ -279,10 +341,18 @@ impl Engine {
             let mut state = self.state();
             self.core.privacy.require(Feature::Contacts)?;
             state.ensure_open()?;
-            state.contact_failure = None;
             let seq = state.next_seq();
             state.contact.update(|contact| change(contact, seq))?;
             let pending = state.contact.pending_identity();
+            match self.held(Lane::Contact) {
+                Some(error) if pending.is_some() => {
+                    drop(state);
+                    self.notify();
+                    return Err(error);
+                }
+                Some(_) => {}
+                None => state.contact_failure = None,
+            }
             pending
                 .filter(|_| state.channel.id.is_some())
                 .map(|seq| state.wait_for_contact(ContactWait::Operation(seq)))

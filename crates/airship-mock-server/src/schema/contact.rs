@@ -1,7 +1,7 @@
 //! Contact identification and the contact mutation batch.
 
 use super::audience::{Target, attributes, contact_subscriptions, tags};
-use super::{Report, filled_array, object, one_of, text};
+use super::{Report, filled_array, literal_true, object, one_of, text};
 use serde_json::Value;
 
 const ASSOCIATED_TYPES: &[&str] = &["web", "email", "sms", "open", "ios", "android", "amazon"];
@@ -43,6 +43,14 @@ fn association(value: &Value, report: &mut Report) {
     object(value, report, |f| {
         f.required("channel_id", text);
         f.required("device_type", one_of(ASSOCIATED_TYPES));
+    });
+}
+
+pub fn disassociation(value: &Value, report: &mut Report) {
+    object(value, report, |f| {
+        f.required("channel_id", text);
+        f.required("channel_type", one_of(ASSOCIATED_TYPES));
+        f.required("opt_out", literal_true);
     });
 }
 

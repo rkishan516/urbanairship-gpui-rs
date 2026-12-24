@@ -18,6 +18,9 @@ pub enum Endpoint<'a> {
     IdentifyContact,
     ChangeContact(&'a str),
     ContactSubscriptions(&'a str),
+    ContactChannels(&'a str),
+    DisassociateChannel(&'a str),
+    ResendOptIn,
     AppRemoteData(&'a str),
     ContactRemoteData(&'a str),
     Analytics,
@@ -62,6 +65,9 @@ impl<'a> Endpoint<'a> {
                 ("POST", Self::RegisterRestricted(RestrictedKind::Open))
             }
             ["api", "contacts", "identify", "v2_web"] => ("POST", Self::IdentifyContact),
+            ["api", "channels", "resend"] => ("POST", Self::ResendOptIn),
+            ["api", "contacts", "associated_types", id] => ("GET", Self::ContactChannels(id)),
+            ["api", "contacts", "disassociate", id] => ("POST", Self::DisassociateChannel(id)),
             ["api", "contacts", id] if !id.is_empty() => ("POST", Self::ChangeContact(id)),
             ["api", "subscription_lists", "channels", id] => {
                 ("GET", Self::ChannelSubscriptions(id))
@@ -85,7 +91,9 @@ impl<'a> Endpoint<'a> {
 
     pub fn auth(&self) -> Auth<'a> {
         match self {
-            Self::ContactRemoteData(id) => Auth::Contact(id),
+            Self::ContactRemoteData(id)
+            | Self::ContactChannels(id)
+            | Self::DisassociateChannel(id) => Auth::Contact(id),
             _ => Auth::App,
         }
     }
@@ -123,6 +131,8 @@ impl<'a> Endpoint<'a> {
             Self::RegisterRestricted(RestrictedKind::Open) => Box::new(channel::restricted_open),
             Self::IdentifyContact => Box::new(contact::identify),
             Self::ChangeContact(_) => Box::new(contact::batch),
+            Self::DisassociateChannel(_) => Box::new(contact::disassociation),
+            Self::ResendOptIn => Box::new(channel::resend),
             Self::Analytics => Box::new(events::analytics),
             Self::WebEvents => Box::new(web_events::web_events),
             Self::MeteredUsage => Box::new(usage::metered_usage),
@@ -131,6 +141,7 @@ impl<'a> Endpoint<'a> {
             Self::AudienceCheck => Box::new(deferred::audience_check),
             Self::ChannelSubscriptions(_)
             | Self::ContactSubscriptions(_)
+            | Self::ContactChannels(_)
             | Self::AppRemoteData(_)
             | Self::ContactRemoteData(_) => return None,
         })

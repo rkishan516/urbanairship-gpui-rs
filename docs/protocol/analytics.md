@@ -26,7 +26,12 @@ Extra headers:
 
 One request holds events of one channel and contact, because the headers name them.
 An event names the contact that was current when it happened, also when there was no channel yet.
-While an identify or reset is pending it names the contact that follows.
+An identify or reset takes effect when the app asks for it, before the server answers. An event
+belongs to the contact that the last such request before it leads to. So with "identify Ada, event,
+identify Bob" the event is Ada's, also if all of it happens offline or the app restarts in between.
+It waits for the answer that names Ada's contact, not for Bob's. If the identify is refused, the
+event belongs to the contact that stayed. If contacts are turned off first, it names none. The same
+holds for metered usage.
 
 ## Delivery
 
@@ -36,7 +41,7 @@ While an identify or reset is pending it names the contact that follows.
 | 4xx | drop the batch | same, except 408 and 429, which are retried |
 | anything else, no answer | retry after 61 s | same |
 
-A longer pause that the server asks for with `Retry-After` (seconds or an ISO 8601 date) is kept, up to a day.
+A longer pause that the server asks for with `Retry-After` (seconds, an HTTP date or an ISO 8601 date) is kept, up to a day.
 Without the header the pause does not grow, as on web.
 
 Reports are gathered for 500 ms before a request. Queues here hold up to 1000 records and 2 MiB

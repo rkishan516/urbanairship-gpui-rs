@@ -44,6 +44,9 @@ A refusal looks like this. The shape is the mock's own.
 | POST `/api/channels/restricted/{email,sms,open}` | | 201 `{ok, channel_id}` |
 | POST `/api/contacts/identify/v2_web` | `X-UA-Channel-ID` | 200, see Contacts |
 | POST `/api/contacts/{id}` | | 200 `{ok}` |
+| GET `/api/contacts/associated_types/{id}` | contact token as bearer, `Accept` | 200 `{ok, channels}` |
+| POST `/api/contacts/disassociate/{id}` | contact token as bearer, `Accept` | 200 `{ok}` |
+| POST `/api/channels/resend` | `Accept` | 200 `{ok}` |
 | GET `/api/subscription_lists/channels/{id}` | | 200 `{ok, list_ids}` |
 | GET `/api/subscription_lists/contacts/{id}` | | 200 `{ok, subscription_lists: [{scope, list_ids}]}` |
 | GET `/api/remote-data/app/{app key}/web/` | | 200 or 304 |
@@ -117,7 +120,7 @@ Answer:
   "token": "contact-token-...", "token_expires_in": 3600000 }
 ```
 
-`token_expires_in` is in milliseconds. The token authorises only that contact's remote data. An expired token answers 401 without a violation, because every client meets one. A made-up token, or one of another contact, answers 401 with a violation.
+`token_expires_in` is in milliseconds. The token authorises only that contact's remote data, its list of addresses, and removing one. An expired token answers 401 without a violation, because every client meets one. A made-up token, or one of another contact, answers 401 with a violation.
 
 Which contact an action leads to (unconfirmed, inferred from what the SDKs expect):
 
@@ -147,6 +150,8 @@ Restricted registrations all carry `timezone`, `locale_country` and `locale_lang
 ```
 
 `opt_in_mode` is present only for double opt-in, which excludes `commercial_opted_in`. Registering an address again returns the same channel id (unconfirmed).
+
+The list holds the email and SMS channels of the contact with masked addresses. A phone number is never confirmed, because nobody replies to the text. Resend takes `{"channel_id", "channel_type"}`, remove the same with `opt_out: true`. Resending to a channel that was never registered is a violation. Removing one that the contact does not have answers 404 without a violation (the mock's own choice).
 
 ## Remote data
 

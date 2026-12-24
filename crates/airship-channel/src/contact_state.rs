@@ -2,7 +2,8 @@
 //!
 //! Every queued edit names the contact it was made for. A contact that the server has not
 //! confirmed yet has a local id, and its edits follow it once the server answers with the real
-//! one. That is the only way an edit changes hands.
+//! one. That is the only way an edit changes hands. What became of a local id is remembered,
+//! because others may have kept it, such as analytics for events that wait to be sent.
 
 use std::time::Duration;
 
@@ -19,6 +20,8 @@ use crate::{
 /// A token closer to its expiry than this is refreshed instead of handed out.
 const TOKEN_MARGIN_MS: i64 = 30_000;
 const SHORTEST_NAMED_USER_TTL: Duration = Duration::from_secs(60 * 60);
+/// How many contacts of the past are remembered.
+const MOST_ALIASES: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct NamedUser {
@@ -104,6 +107,25 @@ impl<'a> IdentityOp<'a> {
     }
 }
 
+/// What became of an id that was handed out as the current contact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fate {
+    /// The server knows the contact by this id.
+    Known(ContactId),
+    /// The server has yet to answer.
+    Pending,
+    /// The contact was given up.
+    Gone,
+}
+
+/// Remembers which contact an id that is no longer in use stood for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Alias {
+    from: ContactId,
+    /// `None` if the contact was given up.
+    to: Option<ContactId>,
+}
+
 /// The server's answer to identify, resolve and reset.
 pub(crate) struct ServerContact {
     pub id: ContactId,
@@ -124,6 +146,11 @@ pub(crate) struct ContactRecord {
     pub recent: RecentEdits,
     pub associated_channels: Vec<AssociatedChannel>,
     pub ops: Vec<Queued<ContactOp>>,
+    /// The server was asked to tie the channel to a contact, and its answer never arrived.
+    #[serde(default)]
+    asked: bool,
+    #[serde(default)]
+    aliases: Vec<Alias>,
 }
 
 fn local_id() -> ContactId {
@@ -146,12 +173,81 @@ impl ContactRecord {
             recent: RecentEdits::default(),
             associated_channels: Vec::new(),
             ops: Vec::new(),
+            asked: false,
+            aliases: Vec::new(),
         }
     }
 
     /// Whether nothing has happened to this contact since it was made up locally.
-    pub fn is_untouched(&self) -> bool {
-        !self.confirmed && self.ops.is_empty() && self.associated_channels.is_empty()
+    fn is_untouched(&self) -> bool {
+        !self.confirmed && !self.asked && self.ops.is_empty() && self.associated_channels.is_empty()
+    }
+
+    /// An identify, resolve or reset is about to be sent.
+    pub fn note_request(&mut self) {
+        self.asked |= !self.confirmed;
+    }
+
+    /// What became of `id`, which was the latest contact at some time.
+    pub fn fate_of(&self, id: &ContactId) -> Fate {
+        let mut id = id;
+        // One alias may lead to another, but never through more than there are.
+        for _ in 0..self.aliases.len() {
+            match self.aliases.iter().find(|alias| alias.from == *id) {
+                Some(Alias { to: Some(to), .. }) => id = to,
+                Some(Alias { to: None, .. }) => return Fate::Gone,
+                None => break,
+            }
+        }
+        let is_pending = |op: IdentityOp<'_>| op.contact == id;
+        if self.ops.iter().filter_map(IdentityOp::of).any(is_pending)
+            || (*id == self.id && !self.confirmed)
+        {
+            return Fate::Pending;
+        }
+        Fate::Known(id.clone())
+    }
+
+    /// The first answer counts, so what was given up stays given up.
+    fn remember(&mut self, from: ContactId, to: Option<ContactId>) {
+        if to.as_ref() == Some(&from) || self.aliases.iter().any(|alias| alias.from == from) {
+            return;
+        }
+        if self.aliases.len() == MOST_ALIASES {
+            self.aliases.remove(0);
+        }
+        self.aliases.push(Alias { from, to });
+    }
+
+    /// Forgets the contact and everything queued for it, as the server need not hear of it.
+    pub fn start_over(&mut self) {
+        let old = std::mem::replace(self, Self::provisional());
+        self.aliases = old.aliases;
+        self.remember(old.id, None);
+        for op in old.ops.iter().filter_map(IdentityOp::of) {
+            self.remember(op.contact.clone(), None);
+        }
+    }
+
+    /// Gives up the contact because the feature was turned off. All that may be left to do is one
+    /// reset, which unties the channel from the user on the server.
+    pub fn turn_off(&mut self, has_channel: bool, seq: u64) {
+        for alias in &mut self.aliases {
+            alias.to = None;
+        }
+        if has_channel && (self.confirmed || self.asked) {
+            self.remember(self.id.clone(), None);
+            if matches!(&self.ops[..], [only] if matches!(only.op, ContactOp::Reset { .. })) {
+                return;
+            }
+            let given_up = std::mem::take(&mut self.ops);
+            for op in given_up.iter().filter_map(IdentityOp::of) {
+                self.remember(op.contact.clone(), None);
+            }
+            self.queue_reset(seq);
+        } else if !self.is_untouched() {
+            self.start_over();
+        }
     }
 
     /// The named user, unless it was set longer than `ttl` ago. A time just as far in the future
@@ -229,14 +325,6 @@ impl ContactRecord {
         });
     }
 
-    /// Replaces the whole queue with one reset, unless that is what it already holds.
-    pub fn reset_only(&mut self, seq: u64) {
-        if !matches!(&self.ops[..], [only] if matches!(only.op, ContactOp::Reset { .. })) {
-            self.ops.clear();
-            self.queue_reset(seq);
-        }
-    }
-
     pub fn queue_edits(&mut self, edits: AudienceEdits, seq: u64, in_flight: Option<u64>) {
         let contact = self.latest_id().clone();
         if let Some(Queued {
@@ -296,6 +384,18 @@ impl ContactRecord {
         }
     }
 
+    pub fn forget_association(
+        &mut self,
+        contact: &ContactId,
+        platform: ChannelPlatform,
+        channel_id: &str,
+    ) {
+        if *contact == self.id {
+            self.associated_channels
+                .retain(|known| known.platform != platform || known.channel_id != channel_id);
+        }
+    }
+
     /// Applies the answer to a resolve that was sent for `asked`.
     pub fn resolved(
         &mut self,
@@ -352,7 +452,12 @@ impl ContactRecord {
         let moved = answer.id != self.id;
         // Moving on from another named user is what the app asked for, not a conflict.
         let conflict = if moved && *asked == self.id {
-            self.conflict(None)
+            // The name may be older than its lifetime, and says whose data this is all the same.
+            let last_name = self.named_user.as_ref().map(|user| user.id.clone());
+            self.conflict(None).map(|known| ContactConflict {
+                named_user_id: last_name,
+                ..known
+            })
         } else {
             None
         };
@@ -378,6 +483,10 @@ impl ContactRecord {
         } else {
             None
         };
+        if !self.confirmed {
+            // The server never heard of this contact.
+            self.remember(self.id.clone(), None);
+        }
         self.leave();
         self.rebind(stand_in, &answer.id);
         self.enter(answer);
@@ -386,9 +495,9 @@ impl ContactRecord {
 
     /// Starts over with a contact the server has not seen, keeping queued operations.
     pub fn become_provisional(&mut self) {
-        let ops = std::mem::take(&mut self.ops);
-        *self = Self::provisional();
-        self.ops = ops;
+        let old = std::mem::replace(self, Self::provisional());
+        self.ops = old.ops;
+        self.aliases = old.aliases;
     }
 
     /// Drops a refused identify or reset together with the edits meant for its contact.
@@ -397,6 +506,8 @@ impl ContactRecord {
         self.ops.retain(
             |queued| !matches!(&queued.op, ContactOp::Edit { contact, .. } if contact == stand_in),
         );
+        // The contact that would have been left stays in use.
+        self.remember(stand_in.clone(), Some(self.id.clone()));
     }
 
     fn leave(&mut self) {
@@ -407,13 +518,17 @@ impl ContactRecord {
     }
 
     fn enter(&mut self, contact: ServerContact) {
+        // The server may lead back to a contact that was given up.
+        self.aliases.retain(|alias| alias.from != contact.id);
         self.id = contact.id;
         self.confirmed = true;
+        self.asked = false;
         self.is_anonymous = contact.is_anonymous;
         self.token = Some(contact.token);
     }
 
     fn rebind(&mut self, from: &ContactId, to: &ContactId) {
+        self.remember(from.clone(), Some(to.clone()));
         for queued in &mut self.ops {
             if let ContactOp::Edit { contact, .. } = &mut queued.op
                 && contact == from

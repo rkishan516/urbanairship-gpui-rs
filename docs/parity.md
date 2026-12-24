@@ -80,7 +80,7 @@ Names without a path are in the crate `airship`, and `airship-gpui` re-exports t
 | Event `conflict`, `ConflictEvent` | `Contact::conflicts`, `ContactConflict` | different | The data is the same. `airship` does not export the type of the field `edits`, so an app can read the field and cannot name its type |
 | `AssociatedChannel` | `AssociatedChannel` | yes | |
 
-`Contact` also has `named_user_id`, `changes` and `validate_sms`, which the Web SDK does not document.
+`Contact` also has `named_user_id`, `changes` and `validate_sms`, which the Web SDK does not document. `channels`, `resend_opt_in` and `disassociate_channel` manage the email addresses and phone numbers of the contact, as in the mobile SDKs.
 
 ## Editors
 

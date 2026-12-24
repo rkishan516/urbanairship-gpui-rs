@@ -11,7 +11,7 @@ use crate::reply::Rejection;
 use crate::script::Scripts;
 use crate::time;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -70,6 +70,45 @@ pub struct RestrictedChannel {
     pub kind: RestrictedKind,
     /// The whole registration body.
     pub registration: Value,
+}
+
+impl RestrictedChannel {
+    /// Addresses are masked. A phone number is never opted in, because nobody answers the
+    /// message that asks for it.
+    fn listed(&self) -> Option<Value> {
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        match self.kind {
+            RestrictedKind::Email => {
+                let channel = &self.registration["channel"];
+                let address = text(&channel["address"]);
+                let (name, domain) = address.split_once('@')?;
+                let shown = name.chars().take(1).collect::<String>();
+                let hidden = "*".repeat(name.chars().count() - shown.chars().count());
+                let mut listed = json!({
+                    "type": "email",
+                    "channel_id": self.id,
+                    "email_address": format!("{shown}{hidden}@{domain}"),
+                });
+                if let Some(at) = channel.get("commercial_opted_in") {
+                    listed["commercial_opted_in"] = at.clone();
+                }
+                Some(listed)
+            }
+            RestrictedKind::Sms => {
+                let digits = text(&self.registration["msisdn"]);
+                let hidden = digits.chars().count().saturating_sub(4);
+                let shown = digits.chars().skip(hidden).collect::<String>();
+                Some(json!({
+                    "type": "sms",
+                    "channel_id": self.id,
+                    "msisdn": "*".repeat(hidden) + &shown,
+                    "opt_in": false,
+                    "sender": self.registration["sender"],
+                }))
+            }
+            RestrictedKind::Open => None,
+        }
+    }
 }
 
 struct ContactToken {
@@ -139,7 +178,7 @@ impl State {
             contact_remote_data: HashMap::new(),
             default_contact_remote_data: Document::new(Vec::new()),
             deferred: fixtures::deferred_responses(base_url),
-            audience_check: serde_json::json!({ "allowed": true, "cache_seconds": 600 }),
+            audience_check: json!({ "allowed": true, "cache_seconds": 600 }),
             autopush: Autopush::default(),
         }
     }
@@ -280,6 +319,38 @@ impl State {
         id
     }
 
+    /// The email addresses and phone numbers of a contact as the wire lists them.
+    pub fn contact_channels(&mut self, contact_id: &str) -> Result<Vec<Value>, Rejection> {
+        let associated = self.contact_mut(contact_id)?.channels.clone();
+        let restricted = associated
+            .iter()
+            .filter_map(|channel| self.restricted.get(&channel.channel_id));
+        Ok(restricted.filter_map(RestrictedChannel::listed).collect())
+    }
+
+    pub fn disassociate(
+        &mut self,
+        contact_id: &str,
+        gone: &AssociatedChannel,
+    ) -> Result<(), Rejection> {
+        let channels = &mut self.contact_mut(contact_id)?.channels;
+        let before = channels.len();
+        channels.retain(|channel| channel != gone);
+        if channels.len() == before {
+            let reason = format!("the contact has no channel \"{}\"", gone.channel_id);
+            return Err(Rejection::expected(404, reason));
+        }
+        Ok(())
+    }
+
+    pub fn check_restricted(&self, channel_id: &str) -> Result<(), Rejection> {
+        if self.restricted.contains_key(channel_id) || self.adopt_unknown_ids {
+            return Ok(());
+        }
+        let reason = format!("unknown channel \"{channel_id}\"");
+        Err(Rejection::violation(404, reason))
+    }
+
     pub fn identify(
         &mut self,
         channel_id: &str,
@@ -387,7 +458,7 @@ impl State {
     }
 
     pub fn snapshot(&self) -> Value {
-        serde_json::json!({
+        json!({
             "time": time::utc_seconds(),
             "channels": self.channels,
             "contacts": self.contacts,

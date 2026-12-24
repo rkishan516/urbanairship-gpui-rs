@@ -88,10 +88,10 @@ impl AssociatedIdentifiersEditor {
             base,
             changes,
         } = self;
-        let now_ms = analytics.now_ms();
+        let now = analytics.moment();
         analytics
             .run(move |recorder| {
-                recorder.edit_identifiers(|current| edited(current, base, changes), now_ms)
+                recorder.edit_identifiers(|current| edited(current, base, changes), &now)
             })
             .await
     }
