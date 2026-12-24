@@ -49,7 +49,7 @@ fn world_with_message() -> World {
 
 impl App {
     /// Lets time pass for the user, second by second.
-    fn wait(&mut self, seconds: u64) {
+    fn wait_seconds(&mut self, seconds: u64) {
         for _ in 0..seconds {
             self.window.executor().advance_clock(Duration::from_secs(1));
             self.window.run_until_parked();
@@ -108,12 +108,12 @@ fn a_card_waits_for_the_first_window(cx: &mut TestAppContext) {
     app.opt_in();
     app.close_window();
     app.push(note("early"));
-    app.wait(9);
+    app.wait_seconds(9);
     (app.page, app.window) = open_page(cx);
     app.until_seen(CARD);
-    app.wait(6);
+    app.wait_seconds(6);
     assert!(app.sees(CARD), "it had only six seconds");
-    app.wait(3);
+    app.wait_seconds(3);
     assert!(!app.sees(CARD));
 }
 
@@ -123,12 +123,12 @@ fn a_card_waits_while_the_user_is_in_another_app(cx: &mut TestAppContext) {
     app.opt_in();
     app.window.deactivate_window();
     app.show(note("away"));
-    app.wait(30);
+    app.wait_seconds(30);
     assert!(app.sees(CARD));
     app.window.update(|window, _| window.activate_window());
-    app.wait(4);
+    app.wait_seconds(4);
     assert!(app.sees(CARD));
-    app.wait(5);
+    app.wait_seconds(5);
     assert!(!app.sees(CARD));
 }
 
@@ -137,12 +137,12 @@ fn time_goes_on_in_the_next_window(cx: &mut TestAppContext) {
     let mut app = World::new().launch(cx);
     app.opt_in();
     app.show(note("moving"));
-    app.wait(4);
+    app.wait_seconds(4);
     app.close_window();
-    app.wait(30);
+    app.wait_seconds(30);
     (app.page, app.window) = open_page(cx);
     app.until_seen(CARD);
-    app.wait(9);
+    app.wait_seconds(9);
     assert!(!app.sees(CARD));
 }
 
@@ -155,12 +155,12 @@ fn cards_stay_under_the_pointer(cx: &mut TestAppContext) {
     let on_it = app.until_seen(button_of("second")).center();
     let window = &mut app.window;
     window.simulate_mouse_move(on_it, None, Modifiers::none());
-    app.wait(20);
+    app.wait_seconds(20);
     assert!(app.sees(button_of("first")) && app.sees(button_of("second")));
     let beside = point(px(5.), px(5.));
     let window = &mut app.window;
     window.simulate_mouse_move(beside, None, Modifiers::none());
-    app.wait(9);
+    app.wait_seconds(9);
     assert!(!app.sees(CARD));
 }
 
@@ -199,7 +199,7 @@ fn the_keyboard_goes_from_a_message_to_the_cards_and_back(cx: &mut TestAppContex
     app.show(note("second"));
     app.press("f6");
     assert_ne!(app.focused(), in_message);
-    app.wait(20);
+    app.wait_seconds(20);
     assert!(app.sees(button_of("first")), "somebody is reading them");
     app.press("escape");
     assert_eq!(app.focused(), in_message);
@@ -256,7 +256,7 @@ fn the_keyboard_keeps_a_place_when_the_last_card_goes(cx: &mut TestAppContext) {
     // Back from the first button of the page is the last one of the card.
     app.press("shift-tab");
     assert_ne!(app.focused(), app.own_button());
-    app.wait(9);
+    app.wait_seconds(9);
     assert!(app.sees(CARD), "somebody is on it");
     app.press("enter");
     app.until_gone(CARD);
@@ -310,7 +310,7 @@ fn only_cards_in_view_run_out_of_time(cx: &mut TestAppContext) {
     }
     app.settle();
     assert!(!app.is_in_view(button_of("early")));
-    app.wait(20);
+    app.wait_seconds(20);
     assert!(app.sees(button_of("early")));
 }
 
