@@ -13,9 +13,9 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 121 |
+| yes | 122 |
 | different | 37 |
-| no | 9 |
+| no | 8 |
 | no, browser only | 9 |
 | All | 176 |
 <!-- /counts -->
@@ -133,7 +133,7 @@ In all of them, `apply` stores the change and returns. Delivery happens in the b
 | `enable()`, `disable()` | `PrivacyManager::enable`, `PrivacyManager::disable` | yes | |
 | `'all'` | `Feature::ALL` | yes | |
 | `PrivacyManagerFeature` | `Feature` | yes | The same six features |
-| Features disabled for the whole project | Applied from remote data | yes | |
+| Features disabled for the whole project | Applied from remote data | yes | What is stored stays until the feature is back |
 
 ## `AnalyticsManager`
 
@@ -218,7 +218,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Permission requests from scenes | Action `prompt_permission_action` | yes | Needs a delegate for each permission except notifications |
 | Email tracking consent in scenes | Sent with the registration | yes | |
 | Text input redaction | Applied to reports | yes | |
-| Live announcements for screen readers | | no | GPUI has no live regions |
+| Live announcements for screen readers | Made by the SDK | different | Errors, notifications and new pages are live regions. Nobody has tried it with a screen reader |
 
 ## Embedded views
 
@@ -317,7 +317,7 @@ The Web SDK loads `AirshipSubscriptionFormFactory` as a plugin. Its options `Ema
 | `SubscriptionPluginModalForm` `open`, `close`, `destroy` | `SubscriptionModal::open`, `close`, dropping it | yes | Escape closes it as well |
 | Events `open`, `close`, `ModalEvents` | `ModalEvent::Opened`, `ModalEvent::Closed` | yes | |
 | `onRegister`, `EmailRegistrationEvent`, `SmsRegistrationEvent` | `SubscriptionEvent::Registered`, `Registration` | yes | Carries the channel id as well. `SubscriptionEvent::Failed` reports an error |
-| Event `registration` of the factory | `SubscriptionEvent::Registered` | different | On the web, one event covers all forms. Here each form and each modal emits its own, so subscribe to each |
+| Event `registration` of the factory | `Options::on_registration` | yes | One callback for all forms and dialogs. Each also emits its own `SubscriptionEvent::Registered` |
 | `platform` | `FormChannels` | yes | Email, SMS or both |
 | `size` | `FormSize` | yes | |
 | `i18n`, `defaultTranslation`, `Translation`, `Translations` | `Translations`, `FormText`, `FormString` | different | The terms and the footer may contain links, bold, italic and underlined text and line breaks. Other HTML is not drawn |

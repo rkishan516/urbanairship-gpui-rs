@@ -26,6 +26,7 @@ airship-core = { workspace = true, features = ["testing"] }
 airship-mock-server.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
+tracing-subscriber = "0.3"
 
 [lints]
 workspace = true

@@ -22,14 +22,18 @@ Depend on the crate in your copy of this repository:
 
 ```toml
 [dependencies]
-airship-gpui = { path = "../airship-gpui/crates/airship-gpui" }
+airship-gpui = { path = "path/to/this/repository/crates/airship-gpui" }
 gpui = "=0.3.0"
-gpui_platform = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+tracing-subscriber = "0.3"
 ```
+
+The features of `gpui_platform` are for macOS and Linux. Without them, GPUI draws no text on macOS and opens no window on Linux.
 
 This is a whole program. It starts the SDK, and puts an `AirshipLayer` into the root view of its window. Each window that may show messages needs one:
 
 ```rust,no_run
+use airship_gpui::ui::FocusScope;
 use airship_gpui::{AirshipLayer, Config, Credential, Options};
 use gpui::{App, Context, Entity, Window, WindowOptions, div, prelude::*};
 
@@ -39,23 +43,20 @@ struct Shop {
 
 impl Render for Shop {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child("Your app").child(self.airship.clone())
+        div()
+            .focus_scope()
+            .size_full()
+            .child("Your app")
+            .child(self.airship.clone())
     }
 }
 
-fn open(cx: &mut App) -> airship_gpui::Result<()> {
+fn start_airship(cx: &mut App) -> airship_gpui::Result<()> {
     let config = Config::builder("your app key", Credential::Token("your token".into()))
         .storage_dir("airship-data")
         .app_version("1.2.0")
         .build()?;
     let airship = airship_gpui::init(Options::new(config), cx)?;
-
-    cx.open_window(WindowOptions::default(), |window, cx| {
-        cx.new(|cx| Shop {
-            airship: cx.new(|cx| AirshipLayer::new(window, cx)),
-        })
-    })
-    .detach();
 
     cx.spawn(async move |_| match airship.create().await {
         Ok(channel) => println!("Airship channel: {channel}"),
@@ -66,10 +67,17 @@ fn open(cx: &mut App) -> airship_gpui::Result<()> {
 }
 
 fn main() {
+    tracing_subscriber::fmt::init();
     gpui_platform::application().run(|cx: &mut App| {
-        if let Err(error) = open(cx) {
+        if let Err(error) = start_airship(cx) {
             eprintln!("Airship did not start: {error}");
         }
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            cx.new(|cx| Shop {
+                airship: cx.new(|cx| AirshipLayer::new(window, cx)),
+            })
+        })
+        .detach();
     });
 }
 ```
@@ -81,6 +89,7 @@ What to know about these lines:
 - `storage_dir` is where the SDK keeps the channel, queued events, and settings. Give it a directory that belongs to your app. Without one, everything is forgotten when the app quits, and each start creates a new channel.
 - For a project in Airship's EU data center, add `.site(Site::Eu)`.
 - `AirshipLayer` takes no room in the layout. It draws messages above everything else in the window, and tells the SDK at once when the user comes to the window. Render it for as long as the window is open: a layer that is not drawn gets no messages.
+- `focus_scope` makes tab move the keyboard focus, and F6 reach notifications. GPUI does neither by itself. Leave it out if your app handles tab already.
 
 `cx.airship()` returns the SDK everywhere else in the app. The trait `AirshipExt` provides it. Its futures run in any GPUI task, and you do not need tokio.
 
@@ -93,7 +102,7 @@ To see all three without an account, [run the demo](#run-the-demo) first. Then t
 3. **A preference center.** Make one in the dashboard, and copy its id. Call `airship_gpui::open_preference_center("the id", cx)` from a button or a menu item. [Preference center](#preference-center) shows how to put it on a page instead.
 4. **A push.** This step needs a push server that you choose, so it is the hardest. Set the server and your VAPID public key as in [Push notifications](#push-notifications), call `airship.register()` once the user agrees, and send a push to your channel from Airship. It is unconfirmed that Airship delivers to such a server.
 
-If nothing appears, read the log of the SDK. It writes the log with the crate `tracing`, so any `tracing` subscriber shows it.
+If nothing appears, read the log of the SDK. It writes the log with the crate `tracing`, and the program above prints it. Set the environment variable `RUST_LOG` to `debug` to see more.
 
 ## Identify a contact
 
@@ -297,7 +306,7 @@ fn with_store_map(options: Options) -> Options {
 
 The same trait supplies a web view and a video player. This SDK has neither, so it shows no HTML and no video by itself.
 
-Scenes and preference centers are light or dark as the window is. If your app has a theme of its own, choose with `Options::scheme`.
+Scenes and preference centers are light or dark as the window is. If your app has a theme of its own, choose with `Options::scheme`. It applies to forms and prompts too.
 
 ## Embedded views
 
@@ -399,6 +408,11 @@ fn turn_off_analytics(airship: &Airship) -> airship_gpui::Result<()> {
 
 The SDK remembers the choice for the next start. The features are `Push`, `InAppAutomation`, `TagsAndAttributes`, `Contacts`, `FeatureFlags`, and `Analytics`. Calls that need a disabled feature return an error.
 
+What happens to the data depends on who switches a feature off:
+
+- When your app switches a feature off, the SDK deletes what it stored for it: queued events and identifiers, unsent edits, and what it knows about the contact. A new contact follows.
+- When someone switches a feature off for the whole project at Airship, the SDK stops using it and keeps the data. It goes on when the feature is back.
+
 For an app that must never send analytics, `Config::builder(..).disable_analytics(true)` turns them off for good.
 
 Informing your users and collecting their consent is your responsibility.
@@ -446,7 +460,7 @@ The demo has a page for every part of the SDK, and shows the requests that the S
 
 With `-- --system-notifications` at the end, pushes appear as system notifications.
 
-To run the demo against your Airship project, set these environment variables. This registers a real channel there.
+To run the demo against your Airship project, set these environment variables. Each start registers a new channel there, and channels may affect your bill.
 
 | Variable | Value |
 | --- | --- |
@@ -518,7 +532,14 @@ Different because of GPUI:
 
 - Views clip to rectangles. Rounded corners are drawn by rounding the content next to them, so content that scrolls through a corner is not cut.
 - Blend modes and parallax are not drawn.
-- Screen readers are not told when an error appears or a scene changes its page, because GPUI has no live regions.
+- The SDK tells screen readers the names, states and errors of its controls, and announces new pages and messages. Nobody has tried it with a screen reader. The app behind a dialog stays visible to them, because GPUI cannot hide it.
+- Each star or number of a score is a tab stop of its own. The arrow keys do not move between them.
+
+Limits that this SDK sets itself:
+
+- An image can take 128 MB of memory once it is decoded. Larger ones are not shown.
+- An SVG image cannot read files or load anything from the network, so pictures and styles that it links to are missing.
+- Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.
 
 [docs/parity.md](docs/parity.md) has the full list.
 
