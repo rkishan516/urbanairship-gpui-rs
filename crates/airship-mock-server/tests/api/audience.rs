@@ -3,7 +3,7 @@
 use crate::client::{AT, TestClient, answer, event, registration};
 use airship_mock_server::RestrictedKind;
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -213,6 +213,79 @@ async fn registering_the_same_address_twice_gives_the_same_channel() {
     kinds.sort_by_key(|kind| *kind != RestrictedKind::Sms);
     assert_eq!(kinds, [RestrictedKind::Sms, RestrictedKind::Open]);
     client.assert_no_violations();
+}
+
+#[tokio::test]
+async fn a_contact_lists_its_addresses_masked_and_can_give_them_up() {
+    let client = TestClient::start().await;
+    let web = client.register().await;
+    let ada = client.identify(&web, json!({ "type": "resolve" })).await;
+    let place =
+        json!({ "timezone": "Europe/Berlin", "locale_country": "DE", "locale_language": "de" });
+    let with_place = |mut body: Value| {
+        let members = body.as_object_mut().unwrap();
+        members.extend(place.as_object().unwrap().clone());
+        body
+    };
+    let email = json!({
+        "channel": with_place(json!({
+            "type": "email", "address": "ada@example.com", "commercial_opted_in": AT
+        })),
+        "operation_metadata": { "source": "SDK" }
+    });
+    let sms = with_place(json!({ "msisdn": "4915112345678", "sender": "12345" }));
+    let register = async |kind: &str, body: Value| {
+        let path = format!("/api/channels/restricted/{kind}");
+        let (_, body) = client.post(&path, body).await;
+        let id = body["channel_id"].as_str().unwrap().to_owned();
+        let batch = json!({ "associate": [{ "channel_id": id, "device_type": kind }] });
+        let path = format!("/api/contacts/{}", ada.contact_id);
+        assert_eq!(client.post(&path, batch).await.0, 200);
+        id
+    };
+    let email = register("email", email).await;
+    let sms = register("sms", sms).await;
+    let as_ada = async |method, path: &str, body: Option<Value>| {
+        let request = client
+            .bare(method, &format!("/api/contacts/{path}/{}", ada.contact_id))
+            .header("Accept", crate::client::ACCEPT)
+            .bearer_auth(&ada.token);
+        let request = match body {
+            Some(body) => request.json(&body),
+            None => request,
+        };
+        answer(request).await
+    };
+
+    let (_, listed) = as_ada(Method::GET, "associated_types", None).await;
+    let phone = json!({
+        "type": "sms", "channel_id": sms, "msisdn": "*********5678", "opt_in": false,
+        "sender": "12345"
+    });
+    assert_eq!(
+        listed["channels"],
+        json!([
+            { "type": "email", "channel_id": email, "email_address": "a**@example.com",
+              "commercial_opted_in": AT },
+            phone,
+        ])
+    );
+
+    let resend = json!({ "channel_id": sms, "channel_type": "sms" });
+    assert_eq!(client.post("/api/channels/resend", resend).await.0, 200);
+
+    let gone = json!({ "channel_id": email, "channel_type": "email", "opt_out": true });
+    let (status, _) = as_ada(Method::POST, "disassociate", Some(gone.clone())).await;
+    assert_eq!(status, 200);
+    let (_, listed) = as_ada(Method::GET, "associated_types", None).await;
+    assert_eq!(listed["channels"], json!([phone]));
+    let (status, _) = as_ada(Method::POST, "disassociate", Some(gone)).await;
+    assert_eq!(status, 404);
+    client.assert_no_violations();
+
+    let unknown = json!({ "channel_id": "made-up", "channel_type": "sms" });
+    assert_eq!(client.post("/api/channels/resend", unknown).await.0, 404);
+    assert_eq!(client.server.violations().len(), 1);
 }
 
 #[tokio::test]

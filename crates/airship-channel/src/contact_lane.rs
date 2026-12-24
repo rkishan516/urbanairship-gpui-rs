@@ -97,7 +97,9 @@ impl Engine {
             return Plan::Idle;
         };
         let plan = self.next_contact_request(&mut state, channel, contacts_enabled, now_ms);
-        state.contact_request_in_flight = !matches!(plan, Plan::Idle);
+        if matches!(plan, Plan::Identity(_)) {
+            state.contact.settle(ContactRecord::note_request);
+        }
         plan
     }
 
@@ -188,7 +190,6 @@ impl Engine {
 
         let mut state = self.state();
         let contacts_enabled = self.core.privacy.is_enabled(Feature::Contacts);
-        state.contact_request_in_flight = false;
         let (step, conflict) = match outcome {
             Ok(answer) => {
                 let contact = ServerContact {
@@ -250,11 +251,12 @@ impl Engine {
 
         let now_ms = self.now_ms();
         let mut state = self.state();
-        state.contact_request_in_flight = false;
         state.contact_edits_in_flight = None;
         let delivered = match outcome {
             Err(error) if !is_refusal(&error) => {
                 state.fail_contact(error.clone());
+                drop(state);
+                self.notify();
                 return Step::Failed(error);
             }
             Err(error) => {

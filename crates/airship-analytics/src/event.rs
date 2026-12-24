@@ -168,8 +168,9 @@ pub(crate) fn attribute_usage(entry: &mut Value, current: &Device) -> Device {
 /// Removes everything that could tie usage to a person. Returns whether anything changed.
 pub(crate) fn anonymize_usage(record: &mut Record) -> bool {
     let nobody = Some(Device::default());
-    let mut changed = record.device != nobody;
+    let mut changed = record.device != nobody || record.contact.is_some();
     record.device = nobody;
+    record.contact = None;
     if let Some(entry) = record.body.as_object_mut() {
         for key in ["contact_id", "entity_id", "reporting_context"] {
             changed |= entry.remove(key).is_some();

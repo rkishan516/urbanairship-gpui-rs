@@ -26,6 +26,9 @@ pub(crate) struct Record {
     /// `None` until the channel and contact are known. Such a record is not sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device: Option<Device>,
+    /// The contact it happened under, which the server may not know by this id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<ContactId>,
     pub body: Value,
 }
 
@@ -98,13 +101,13 @@ impl Outbox {
         self.save(&entries);
     }
 
-    /// Ids of the records whose device is not known yet.
-    pub fn unattributed(&self) -> Vec<String> {
+    /// The records whose device is not known yet, with the contact each one happened under.
+    pub fn unattributed(&self) -> Vec<(String, Option<ContactId>)> {
         self.entries
             .lock()
             .iter()
             .filter(|entry| entry.record.device.is_none())
-            .map(|entry| entry.record.id.clone())
+            .map(|entry| (entry.record.id.clone(), entry.record.contact.clone()))
             .collect()
     }
 
@@ -210,6 +213,7 @@ mod tests {
                 channel_id: Some("channel".into()),
                 contact_id: Some(contact.into()),
             }),
+            contact: None,
             body: json!({"n": id.to_string()}),
         }
     }

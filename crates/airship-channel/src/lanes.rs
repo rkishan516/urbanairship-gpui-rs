@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use airship_core::{ApiRequest, Error, HttpResponse, Result};
 use parking_lot::Mutex;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::engine::{Engine, Reply};
 
@@ -34,9 +34,16 @@ pub(crate) enum Step {
     Refused(Error),
 }
 
-/// The pause each lane was asked for in the last answer it got.
+/// The server asked a lane to leave it alone, together with the failure it answered.
+#[derive(Clone)]
+struct Pause {
+    length: Duration,
+    error: Error,
+}
+
+/// The pause each lane was asked for in the last answer it got. Present until the lane goes on.
 #[derive(Default)]
-pub(crate) struct Pauses(Mutex<[Duration; 2]>);
+pub(crate) struct Pauses(Mutex<[Option<Pause>; 2]>);
 
 /// Callers waiting for each lane to run out of work.
 #[derive(Default)]
@@ -49,7 +56,7 @@ impl Engine {
         for lane in [Lane::Channel, Lane::Contact] {
             let (reply, answer) = oneshot::channel();
             self.flushes.0.lock()[lane as usize].push(reply);
-            self.notify_urgent();
+            self.notify_insistent(lane);
             answer.await.unwrap_or(Err(Error::Shutdown))?;
         }
         Ok(())
@@ -57,22 +64,80 @@ impl Engine {
 
     /// Sends a request on behalf of a lane, which waits as long as the server asks if it fails.
     pub(crate) async fn send(&self, lane: Lane, request: ApiRequest) -> Result<HttpResponse> {
-        self.pauses.0.lock()[lane as usize] = Duration::ZERO;
+        self.end_pause(lane);
         let response = self.core.api.send(request).await?;
-        let pause = response.retry_after(self.now_ms()).unwrap_or_default();
-        self.pauses.0.lock()[lane as usize] = pause.min(LONGEST_PAUSE);
-        response.into_success()
+        let asked = response.retry_after(self.now_ms());
+        let outcome = response.into_success();
+        if let (Err(error), Some(asked)) = (&outcome, asked)
+            && !is_refusal(error)
+            && !asked.is_zero()
+        {
+            self.pauses.0.lock()[lane as usize] = Some(Pause {
+                length: asked.min(LONGEST_PAUSE),
+                error: error.clone(),
+            });
+        }
+        outcome
+    }
+
+    /// Why the server asked `lane` to leave it alone, while it does. What the app asks for
+    /// meanwhile is queued, and waiting for its answer could take a day.
+    pub(crate) fn held(&self, lane: Lane) -> Option<Error> {
+        let pauses = self.pauses.0.lock();
+        pauses[lane as usize]
+            .as_ref()
+            .map(|pause| pause.error.clone())
+    }
+
+    fn end_pause(&self, lane: Lane) {
+        self.pauses.0.lock()[lane as usize] = None;
+    }
+
+    /// Waits before a lane repeats what failed. A pause that the server asked for only ends early
+    /// for a flush or a privacy change. The rest of `delay` ends as soon as anything is urgent.
+    async fn rest(&self, lane: Lane, delay: Duration, signals: &mut Signals) {
+        let pause = self.pauses.0.lock()[lane as usize].clone();
+        let mut asked = Duration::ZERO;
+        if let Some(Pause { length, error }) = pause {
+            asked = length;
+            if matches!(lane, Lane::Channel) {
+                self.state().answer_registration_waiters(&error);
+            }
+            tokio::select! {
+                _ = signals.insistent.changed() => {
+                    self.end_pause(lane);
+                    return;
+                }
+                () = self.core.clock.sleep(length) => self.end_pause(lane),
+            }
+        }
+        tokio::select! {
+            _ = signals.insistent.changed() => {}
+            _ = signals.urgent.changed() => {}
+            () = self.core.clock.sleep(delay.saturating_sub(asked)) => {}
+        }
     }
 }
 
+/// What ends the wait of a lane early.
+struct Signals {
+    changed: watch::Receiver<u64>,
+    urgent: watch::Receiver<u64>,
+    insistent: watch::Receiver<u64>,
+}
+
 pub(crate) async fn run_lane(engine: Arc<Engine>, lane: Lane) {
-    let mut changed = engine.changed.subscribe();
-    let mut urgent = engine.urgent.subscribe();
+    let mut signals = Signals {
+        changed: engine.changed.subscribe(),
+        urgent: engine.urgent.subscribe(),
+        insistent: engine.insistent[lane as usize].subscribe(),
+    };
     let mut retry = FIRST_RETRY;
     let mut flushes = Vec::new();
     loop {
-        changed.mark_unchanged();
-        urgent.mark_unchanged();
+        signals.changed.mark_unchanged();
+        signals.urgent.mark_unchanged();
+        signals.insistent.mark_unchanged();
         flushes.append(&mut engine.flushes.0.lock()[lane as usize]);
         let step = match lane {
             Lane::Channel => engine.channel_step().await,
@@ -87,7 +152,7 @@ pub(crate) async fn run_lane(engine: Arc<Engine>, lane: Lane) {
                 retry = FIRST_RETRY;
                 answer(&mut flushes, &Ok(()));
                 tokio::select! {
-                    _ = changed.changed() => {}
+                    _ = signals.changed.changed() => {}
                     () = sleep_or_forever(&engine, wake_in) => {}
                 }
                 continue;
@@ -103,11 +168,7 @@ pub(crate) async fn run_lane(engine: Arc<Engine>, lane: Lane) {
                 LAST_RETRY
             }
         };
-        let asked = engine.pauses.0.lock()[lane as usize];
-        tokio::select! {
-            _ = urgent.changed() => {}
-            () = engine.core.clock.sleep(delay.max(asked)) => {}
-        }
+        engine.rest(lane, delay, &mut signals).await;
     }
 }
 

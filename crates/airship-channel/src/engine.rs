@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::{oneshot, watch};
 
 use crate::{
+    contact_channel_list::RecentChannels,
     contact_state::{ContactConflict, ContactRecord},
     edits::{AudienceEdits, DEVICE_GROUP, RecentEdits},
     lanes::{Flushes, Lane, Pauses, run_lane},
@@ -122,6 +123,7 @@ pub(crate) struct State {
     pub channel: Document<ChannelRecord>,
     pub contact: Document<ContactRecord>,
     pub subscriptions: Document<SubscriptionCache>,
+    pub recent_channels: RecentChannels,
     /// The registration the server refused. It is not sent again until something changes.
     pub refused: Option<Report>,
     /// How often in a row the server answered a creation without creating a channel.
@@ -130,7 +132,6 @@ pub(crate) struct State {
     pub contact_waiters: Vec<(ContactWait, Reply)>,
     pub channel_edits_in_flight: Option<u64>,
     pub contact_edits_in_flight: Option<u64>,
-    pub contact_request_in_flight: bool,
     /// Why the last contact request failed. Present until the contact lane tries again.
     pub contact_failure: Option<Error>,
     /// Someone needs a fresh contact token. Set at start so a session begins with a resolve.
@@ -193,6 +194,13 @@ impl State {
             .update(|contact| contact.queue_edits(edits, seq, in_flight))
     }
 
+    /// The channel lane does not get to these callers soon.
+    pub fn answer_registration_waiters(&mut self, error: &Error) {
+        for reply in self.registration_waiters.drain(..) {
+            let _ = reply.send(Err(error.clone()));
+        }
+    }
+
     /// The contact lane pauses because of `error`.
     pub fn fail_contact(&mut self, error: Error) {
         self.contact_failure = Some(error.clone());
@@ -218,8 +226,10 @@ pub(crate) struct Engine {
     pub core: CoreContext,
     state: Mutex<State>,
     pub changed: watch::Sender<u64>,
-    /// Bumped to end a retry delay early.
+    /// Bumped to end a retry delay early, but not a pause that the server asked for.
     pub urgent: watch::Sender<u64>,
+    /// Bumped to end either, for one lane each.
+    pub insistent: [watch::Sender<u64>; 2],
     pub pauses: Pauses,
     pub flushes: Flushes,
     pub created: Emitter<ChannelId>,
@@ -297,13 +307,13 @@ impl Engine {
                 channel,
                 contact,
                 subscriptions,
+                recent_channels: RecentChannels::default(),
                 refused: None,
                 unconfirmed_creations: 0,
                 registration_waiters: Vec::new(),
                 contact_waiters: Vec::new(),
                 channel_edits_in_flight: None,
                 contact_edits_in_flight: None,
-                contact_request_in_flight: false,
                 contact_failure: None,
                 token_wanted: true,
                 announced_opt_in: false,
@@ -314,6 +324,7 @@ impl Engine {
             core,
             changed: watch::Sender::new(0),
             urgent: watch::Sender::new(0),
+            insistent: Default::default(),
             pauses: Pauses::default(),
             flushes: Flushes::default(),
             created: Emitter::default(),
@@ -346,17 +357,20 @@ impl Engine {
         let (opt_in, contact) = {
             let mut state = self.state();
             let opted_in = self.is_opted_in(&state);
-            let contact = self.info(&state);
             let opt_in = replace_if_new(&mut state.announced_opt_in, opted_in);
-            let contact = replace_if_new(&mut state.announced_contact, contact);
+            // A change made while contacts are off is announced once they are back on.
+            let contact = self
+                .core
+                .privacy
+                .is_enabled(Feature::Contacts)
+                .then(|| self.info(&state))
+                .and_then(|contact| replace_if_new(&mut state.announced_contact, contact));
             (opt_in, contact)
         };
         if let Some(opted_in) = opt_in {
             self.opt_in_changes.emit(opted_in);
         }
-        if let Some(contact) = contact
-            && self.core.privacy.is_enabled(Feature::Contacts)
-        {
+        if let Some(contact) = contact {
             self.contact_changes.emit(contact);
         }
         self.changed.send_modify(|n| *n += 1);
@@ -365,6 +379,13 @@ impl Engine {
     /// Like [`Self::notify`], and also ends a retry delay.
     pub fn notify_urgent(&self) {
         self.urgent.send_modify(|n| *n += 1);
+        self.notify();
+    }
+
+    /// Like [`Self::notify_urgent`], but for `lane` only. Also ends a pause that the server
+    /// asked for.
+    pub fn notify_insistent(&self, lane: Lane) {
+        self.insistent[lane as usize].send_modify(|n| *n += 1);
         self.notify();
     }
 
@@ -460,15 +481,9 @@ impl Engine {
         }
         if !enabled.contains(&Feature::Contacts) {
             let channel_exists = state.channel.id.is_some();
-            let in_flight = state.contact_request_in_flight;
             let seq = state.next_seq();
-            saved.push(state.contact.enforce(|contact| {
-                if channel_exists && (contact.confirmed || in_flight) {
-                    contact.reset_only(seq);
-                } else if !contact.is_untouched() {
-                    *contact = ContactRecord::provisional();
-                }
-            }));
+            let turn_off = |contact: &mut ContactRecord| contact.turn_off(channel_exists, seq);
+            saved.push(state.contact.enforce(turn_off));
             state.contact_waiters.clear();
         }
         let mut saved = saved.into_iter().try_for_each(|((), saved)| saved);
@@ -508,8 +523,9 @@ fn observe_privacy(engine: &Arc<Engine>) -> PrivacyObservation {
         if let Err(error) = engine.apply_privacy(enabled) {
             tracing::error!(%error, "the privacy change was not saved");
         }
-        // An opt-out must not wait for a retry delay to end.
-        engine.notify_urgent();
+        // An opt-out must not wait for anything.
+        engine.notify_insistent(Lane::Channel);
+        engine.notify_insistent(Lane::Contact);
     })
 }
 

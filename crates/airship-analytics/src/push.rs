@@ -15,13 +15,13 @@ impl Analytics {
     /// [`foreground`](Self::foreground), so the new session is credited to the push.
     pub fn notification_clicked(&self, send_id: &str) -> Result<()> {
         let _recording = self.recorder.require_enabled()?;
-        let now_ms = self.now_ms();
+        let now = self.moment();
         self.recorder
             .sessions
-            .notification_opened(send_id.to_owned(), now_ms);
+            .notification_opened(send_id.to_owned(), now.now_ms);
         let mut fields = Map::new();
         fields.insert("send_id".into(), send_id.into());
-        self.recorder.report_web_event("click", fields, now_ms);
+        self.recorder.report_web_event("click", fields, &now);
         Ok(())
     }
 
@@ -29,7 +29,7 @@ impl Analytics {
     /// [`notification_clicked`](Self::notification_clicked).
     pub fn notification_button_clicked(&self, send_id: &str, button_id: &str) -> Result<Tracked> {
         let _recording = self.recorder.require_enabled()?;
-        let now_ms = self.now_ms();
+        let now = self.moment();
         let mut data = Map::new();
         data.insert(
             "event_name".into(),
@@ -41,10 +41,10 @@ impl Analytics {
         );
         data.insert("conversion_metadata".into(), send_id.into());
         data.insert("properties".into(), Map::new().into());
-        let tracked = self.recorder.report(EVENT_TYPE, data, now_ms)?;
+        let tracked = self.recorder.report(EVENT_TYPE, data, &now)?;
         self.recorder
             .sessions
-            .notification_opened(send_id.to_owned(), now_ms);
+            .notification_opened(send_id.to_owned(), now.now_ms);
         Ok(tracked)
     }
 }

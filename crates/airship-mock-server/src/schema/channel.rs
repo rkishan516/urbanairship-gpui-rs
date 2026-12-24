@@ -116,6 +116,14 @@ pub fn sms_format(value: &Value, report: &mut Report) {
     });
 }
 
+/// Asks for confirmation of an address once more.
+pub fn resend(value: &Value, report: &mut Report) {
+    object(value, report, |f| {
+        f.required("channel_id", text);
+        f.required("channel_type", one_of(&["email", "sms"]));
+    });
+}
+
 pub fn restricted_email(value: &Value, report: &mut Report) {
     object(value, report, |f| {
         f.optional("opt_in_mode", one_of(&["double"]));

@@ -6,6 +6,7 @@
 
 mod channel;
 mod contact;
+mod contact_channel_list;
 mod contact_channels;
 mod contact_lane;
 mod contact_state;
@@ -26,6 +27,7 @@ use async_trait::async_trait;
 
 pub use channel::{Channel, ChannelSubscriptions};
 pub use contact::{Contact, ContactSubscriptions};
+pub use contact_channel_list::ContactChannel;
 pub use contact_channels::{
     ChannelPlatform, CommercialConsent, EmailOptions, SmsSender, SmsValidation, TrackingConsent,
 };
@@ -78,7 +80,11 @@ impl Identity for AirshipIdentity {
     }
 
     fn current_contact_id(&self) -> Option<ContactId> {
-        self.contact.unreplaced_id()
+        self.contact.latest_id()
+    }
+
+    async fn settled_contact_id(&self, id: &ContactId) -> Result<Option<ContactId>> {
+        self.contact.settled_id(id).await
     }
 
     async fn contact(&self) -> Result<ContactInfo> {

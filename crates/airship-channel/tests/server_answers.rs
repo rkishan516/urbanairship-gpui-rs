@@ -146,6 +146,57 @@ async fn the_server_decides_how_long_a_lane_pauses() {
 }
 
 #[tokio::test]
+async fn a_login_does_not_end_the_pause_the_server_asked_for() {
+    let session = Session::with_channel().await;
+    session.answer_with(IDENTIFY, |_| busy("Thu, 01 Jan 2026 00:10:00 GMT"));
+    session.identity.contact.identify("ann").await.unwrap_err();
+    for name in ["bob", "cid", "dan"] {
+        let error = session.identity.contact.identify(name).await.unwrap_err();
+        assert_eq!(error.status(), Some(503));
+    }
+    let token = session.identity.contact_token().await;
+    assert_eq!(token.unwrap_err().status(), Some(503));
+    session.pass(599).await;
+    assert_eq!(session.sent(IDENTIFY).len(), 1);
+
+    session.recover();
+    session.pass(1).await;
+    let dan = session.identity.contact.settled().await.unwrap();
+    assert_eq!(dan.contact_id.as_str(), "contact-dan");
+}
+
+#[tokio::test]
+async fn registering_again_does_not_end_the_pause_the_server_asked_for() {
+    let session = Session::new();
+    session.answer_with(CREATE, |_| busy("600"));
+    for _ in 0..3 {
+        let error = session.identity.channel.create().await.unwrap_err();
+        assert_eq!(error.status(), Some(503));
+        settle().await;
+    }
+    assert_eq!(session.sent(CREATE).len(), 1);
+    session.recover();
+    session.pass(600).await;
+    assert!(session.identity.channel.id().is_some());
+}
+
+#[tokio::test]
+async fn a_flush_and_an_opt_out_end_the_pause_the_server_asked_for() {
+    let session = Session::with_channel().await;
+    session.answer_with(IDENTIFY, |_| busy("600"));
+    session.identity.contact.identify("ann").await.unwrap_err();
+    let error = session.identity.flush().await.unwrap_err();
+    assert_eq!(error.status(), Some(503));
+    assert_eq!(session.sent(IDENTIFY).len(), 2);
+
+    session.recover();
+    let privacy = &session.harness.context.privacy;
+    privacy.disable([Feature::Contacts]).unwrap();
+    settle().await;
+    assert_eq!(session.trace().last().unwrap(), "reset");
+}
+
+#[tokio::test]
 async fn an_absurd_pause_is_cut_to_a_day() {
     let session = Session::with_channel().await;
     session.answer_with(CHANNEL_EDITS, |_| busy("18446744073709551615"));

@@ -91,11 +91,21 @@ pub trait Identity: Send + Sync + 'static {
     fn current_channel_id(&self) -> Option<ChannelId>;
     /// Waits for registration to finish.
     async fn channel_id(&self) -> Result<ChannelId>;
-    /// The contact that what happens now belongs to, even if the server has not confirmed it.
+    /// The contact that what happens now belongs to. `None` only while contacts are turned off.
     ///
-    /// `None` while an identify or reset is about to replace it.
+    /// The id may be a stand-in that the server does not know: before the first contact is
+    /// confirmed, and for the contact that a queued identify or reset leads to. Keep it, and ask
+    /// [`Self::settled_contact_id`] before sending it anywhere.
     fn current_contact_id(&self) -> Option<ContactId> {
         None
+    }
+    /// The server's id for a contact that [`Self::current_contact_id`] returned.
+    ///
+    /// Waits until the change that leads to the contact is answered, but not for later ones.
+    /// `None` if there is no such contact any more, because contacts were turned off or the
+    /// server never learned of it. After an error the answer may still come later.
+    async fn settled_contact_id(&self, id: &ContactId) -> Result<Option<ContactId>> {
+        Ok(Some(id.clone()))
     }
     /// The contact after every queued identify or reset has settled.
     async fn contact(&self) -> Result<ContactInfo>;

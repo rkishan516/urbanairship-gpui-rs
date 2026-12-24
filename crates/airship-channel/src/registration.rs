@@ -130,7 +130,8 @@ enum Registered {
 }
 
 impl Engine {
-    /// Asks the channel lane to register and waits for its next attempt.
+    /// Asks the channel lane to register and waits for its next attempt. Fails at once while the
+    /// server asks to be left alone.
     pub async fn register(&self) -> Result<()> {
         let (reply, answer) = tokio::sync::oneshot::channel();
         {
@@ -138,6 +139,11 @@ impl Engine {
             state.ensure_open()?;
             state.refused = None;
             state.unconfirmed_creations = 0;
+            if let Some(error) = self.held(Lane::Channel) {
+                drop(state);
+                self.notify();
+                return Err(error);
+            }
             state.registration_waiters.push(reply);
         }
         self.notify_urgent();

@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    contact_lane::CONTACTS_PATH, contact_state::AssociatedChannel, engine::Engine,
+    contact_channel_list::{ContactChannel, masked_email, masked_number},
+    contact_lane::CONTACTS_PATH,
+    contact_state::AssociatedChannel,
+    engine::Engine,
     registration::timezone,
 };
 
@@ -87,7 +90,7 @@ struct FormatAnswer {
     msisdn: Option<String>,
 }
 
-fn required(value: &str, what: &str) -> Result<()> {
+pub(crate) fn required(value: &str, what: &str) -> Result<()> {
     if value.trim().is_empty() {
         return Err(Error::Validation(format!("{what} must not be blank")));
     }
@@ -123,7 +126,9 @@ impl Engine {
             "associate": [{ "channel_id": channel_id, "device_type": platform }],
         }))?;
         self.core.api.send_ok(request).await?;
-        self.state().contact.settle(|record| {
+        let mut state = self.state();
+        state.recent_channels.forget(contact, channel_id);
+        state.contact.settle(|record| {
             let channel = AssociatedChannel {
                 platform,
                 channel_id: channel_id.to_owned(),
@@ -139,9 +144,20 @@ impl Engine {
         options: EmailOptions,
     ) -> Result<String> {
         required(address, "email address")?;
+        let is_opted_in = matches!(options.commercial, CommercialConsent::OptedIn(_));
         let body = email_body(address, options, self.whereabouts());
-        self.register_channel(ChannelPlatform::Email, "email", &body)
-            .await
+        let (contact, channel_id) = self
+            .register_channel(ChannelPlatform::Email, "email", &body)
+            .await?;
+        let channel = ContactChannel {
+            platform: ChannelPlatform::Email,
+            channel_id: channel_id.clone(),
+            address: masked_email(address),
+            sender: None,
+            is_opted_in,
+        };
+        self.note_added(&contact, channel);
+        Ok(channel_id)
     }
 
     pub(crate) async fn register_sms(&self, msisdn: &str, sender: &str) -> Result<String> {
@@ -151,8 +167,18 @@ impl Engine {
         body.insert("msisdn".into(), json!(msisdn));
         body.insert("sender".into(), json!(sender));
         body.extend(self.whereabouts());
-        self.register_channel(ChannelPlatform::Sms, "sms", &Value::Object(body))
-            .await
+        let (contact, channel_id) = self
+            .register_channel(ChannelPlatform::Sms, "sms", &Value::Object(body))
+            .await?;
+        let channel = ContactChannel {
+            platform: ChannelPlatform::Sms,
+            channel_id: channel_id.clone(),
+            address: masked_number(msisdn),
+            sender: Some(sender.to_owned()),
+            is_opted_in: false,
+        };
+        self.note_added(&contact, channel);
+        Ok(channel_id)
     }
 
     pub(crate) async fn register_open(
@@ -174,12 +200,11 @@ impl Engine {
         channel.insert("opt_in".into(), json!(true));
         channel.insert("open".into(), Value::Object(open));
         channel.extend(self.whereabouts());
-        self.register_channel(
-            ChannelPlatform::Open,
-            "open",
-            &json!({ "channel": channel }),
-        )
-        .await
+        let body = json!({ "channel": channel });
+        let (_, channel_id) = self
+            .register_channel(ChannelPlatform::Open, "open", &body)
+            .await?;
+        Ok(channel_id)
     }
 
     pub(crate) async fn validate_sms(
@@ -211,14 +236,14 @@ impl Engine {
         platform: ChannelPlatform,
         path: &str,
         body: &Value,
-    ) -> Result<String> {
+    ) -> Result<(ContactId, String)> {
         // Chosen first, so a contact change meanwhile cannot redirect the new channel.
         let contact = self.contact_for_association().await?;
         let request = ApiRequest::post(format!("{REGISTER_PATH}/{path}")).json(body)?;
         let registered: Registered = self.core.api.send_json(request).await?;
         self.associate(&contact, platform, &registered.channel_id)
             .await?;
-        Ok(registered.channel_id)
+        Ok((contact, registered.channel_id))
     }
 
     fn whereabouts(&self) -> Map<String, Value> {
