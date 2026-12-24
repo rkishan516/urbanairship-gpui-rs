@@ -23,7 +23,7 @@ use clock::Clock;
 pub(crate) use pager_gesture::{Press, Wheel};
 
 use crate::check::can_display;
-use crate::draw::{Controls, GridWidths, Hosted, PagerMotion, Radial, RetainedImage};
+use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
 use crate::event::SceneViewEvent;
 use crate::presentation::{BannerMotion, exit_duration};
 use crate::services::SceneServices;
@@ -101,6 +101,7 @@ pub struct SceneView {
     /// The media that the page waits for.
     pub(crate) held_media: HashSet<NodeId>,
     media_timeouts: HashMap<NodeId, Task<()>>,
+    pub(crate) label_runs: LabelRuns,
     pub(crate) controls: Controls,
     pub(crate) hosted: HashMap<NodeId, Hosted>,
     pub(crate) grid_widths: GridWidths,
@@ -176,6 +177,7 @@ impl SceneView {
             images: HashMap::new(),
             held_media: HashSet::new(),
             media_timeouts: HashMap::new(),
+            label_runs: LabelRuns::default(),
             controls: Controls::default(),
             hosted: HashMap::new(),
             grid_widths: GridWidths::new(),

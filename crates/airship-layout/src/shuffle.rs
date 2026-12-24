@@ -2,7 +2,8 @@
 //!
 //! Every Airship platform derives the same order from the same seed, so this
 //! must stay bit for bit compatible: FNV-1a over the key, mulberry32 as the
-//! generator, Fisher-Yates from the end.
+//! generator, Fisher-Yates from the end. It follows the Airship Android SDK
+//! (Apache-2.0).
 
 /// A permutation of `0..count`.
 pub(crate) fn order(count: usize, seed: &str, identifier: Option<&str>) -> Vec<usize> {
@@ -43,7 +44,7 @@ impl Mulberry32 {
 mod tests {
     use super::*;
 
-    /// The vectors that Airship's own SDKs test against.
+    /// Vectors from the Airship Android SDK (Apache-2.0).
     #[test]
     fn matches_the_shared_vectors() {
         assert_eq!(fnv1a32(""), 0x811c_9dc5);

@@ -1,7 +1,7 @@
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use gpui::{AnyElement, Context, Window, prelude::*, px};
 
-use super::{Frame, Name, hugs, label};
+use super::{Frame, Name, hugs};
 use crate::scene_view::SceneView;
 use crate::style::Slot;
 
@@ -76,7 +76,7 @@ impl SceneView {
             layout = layout.py(px(PADDING));
         }
         frame.layout = layout;
-        frame.name = Name::Else(label::plain(&content, &text));
+        frame.name = Name::Else(self.plain(view.id, &content, &text));
         frame.children = self.draw_words(view.id, &content, &text, cx);
     }
 }

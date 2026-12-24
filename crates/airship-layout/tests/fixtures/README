@@ -3,7 +3,8 @@ are published under the Apache License 2.0.
 
   messages/   Sample in-app messages of android-library
               (devapp/src/main/assets/sample_layouts), converted from YAML to
-              JSON. embedded-transitions-demo.json is from ios-library.
+              JSON. embedded-transitions-demo.json, html-fullscreen-airship.json
+              and html-sized-airship.json are from ios-library.
   scenes/     Sample layouts of ios-library and test resources of
               android-library, converted from YAML to JSON where needed.
   views/      Single views from ios-library's ThomasViewModelTest.swift.

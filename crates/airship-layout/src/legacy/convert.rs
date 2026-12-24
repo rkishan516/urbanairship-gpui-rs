@@ -1,4 +1,5 @@
-//! Builds the scenes. The measures follow Airship's own default themes.
+//! Builds the scenes. The measures follow the default themes of the Airship
+//! Android SDK (Apache-2.0).
 
 use serde_json::{Map, Value, json};
 

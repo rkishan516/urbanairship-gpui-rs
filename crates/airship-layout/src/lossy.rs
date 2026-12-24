@@ -63,6 +63,27 @@ where
         .collect())
 }
 
+/// Writes `1.0` as `1`. JSON does not tell them apart, but serde does not
+/// read the former as an integer, and reports would repeat it as it came.
+pub(crate) fn with_whole_numbers(value: Value) -> Value {
+    /// Up to here every whole number has an `f64` of its own.
+    const LARGEST: f64 = 9_007_199_254_740_991.0;
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            Some(it) if number.is_f64() && it.fract() == 0.0 && it.abs() <= LARGEST => {
+                (it as i64).into()
+            }
+            _ => number.into(),
+        },
+        Value::Array(items) => items.into_iter().map(with_whole_numbers).collect(),
+        Value::Object(entries) => entries
+            .into_iter()
+            .map(|(key, value)| (key, with_whole_numbers(value)))
+            .collect(),
+        other => other,
+    }
+}
+
 fn items<T: DeserializeOwned>(value: Value) -> Option<Vec<T>> {
     let Value::Array(values) = value else {
         return None;

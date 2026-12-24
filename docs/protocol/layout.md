@@ -67,7 +67,8 @@ A banner's own timeout is counted by `Tick` and needs nothing from the host. Aft
 | `references.colors` | named colours |
 
 Unknown members are ignored and an unknown view type keeps its neighbours. A selector or predicate
-that does not decode is dropped, never read as "always".
+that does not decode is dropped, never read as "always". A whole number may be written `1.0`; it is
+read and reported as `1`. A size that is not a finite number does not decode.
 
 ### Presentation
 
@@ -178,6 +179,7 @@ Beside its own keys, a predicate sees:
 State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
 `{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` once when
 `trigger_when_state_matches` starts to match, and again only after `reset_when_state_matches`.
+It is looked at only when the state has changed, as on mobile.
 
 ## Outcomes
 
@@ -212,13 +214,17 @@ other as `user_dismissed`. Form outcomes outside a button do nothing.
 - Pages: `items[] {identifier, view, automated_actions, accessibility_actions, display_outcomes, branching}`.
 - An automated action has `identifier`, `delay` in seconds and outcomes. The first one that moves on
   or dismisses sets the length of the page, and so its story progress. Other pages show progress 0.
-- The clock stops while paused, while held, and while media of the page loads.
+- The clock stops while paused, while held, and while media of the page loads. A page whose media is
+  not there yet waits again when the user comes back to it.
+- Pages that arrive later, inside an async view, start from the first page and count as a new visit.
 - Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Start and
   end regions are the outer 30 percent; a corner belongs to the nearer edge. A swipe to the left goes
   to the next page. Right to left text mirrors both.
 - With `branching` on the controller, "next" is the first of the page's
   `branching.next_page.selectors[] {when_state_matches, page_id}` that matches, "previous" follows the
-  path walked, `page_count` is reported as -1, and `pager_completions[]` say when it is complete.
+  path walked. A page can lead back to one that was seen, and the path then holds that page once. The
+  path ahead ends where it would repeat itself. `page_count` is reported as -1, and
+  `pager_completions[]` say when it is complete.
   Without it, showing the last page completes it.
 
 ## Forms
@@ -238,7 +244,11 @@ demand.
 Email and SMS need a check by the host (`ValidateInput`). It is asked for 1.5 s (email) or 1 s (SMS)
 after the last keystroke, or at once when a button waits for it. On `Unavailable` the scene asks again
 after 3 s, doubling up to 15 s. A verdict on older text is dropped. SMS inputs check the digit counts
-of `locales[].validation_hints` first.
+of `locales[].validation_hints` first. Digits of every script count, and the host gets the number as
+it was typed.
+
+Two fields of a form should not share an identifier. If they do, one that the user changed counts,
+and one that was left alone does not replace it.
 
 Submitting emits, in this order where present, the form result report, `SetAttributes` and
 `RegisterChannels`. `email_registration` and `locales[].registration` say how to register;
@@ -291,6 +301,9 @@ as in the web SDK. Links go to http, https, mailto, tel, sms and relative addres
 scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). iOS
 draws a highlight without a colour in rgb(255, 214, 10) at 30 percent. A style colour names an entry
 of `references.colors`; an unknown name keeps the label's colour.
+
+An address is read up to 4096 bytes, with its title. A longer one is no link. At most 32 marks can
+be open at once, not counting emphasis; the oldest then becomes text.
 
 ## Older message formats
 

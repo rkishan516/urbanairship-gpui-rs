@@ -178,6 +178,25 @@ fn a_trigger_fires_once_until_its_reset_matches() {
 }
 
 #[test]
+fn a_trigger_is_looked_at_only_when_the_state_changes() {
+    let mut go = setter("go", "step", json!("go"));
+    go["state_triggers"] = json!([{
+        "identifier": "both",
+        "trigger_when_state_matches": key_equals("step", json!("go")),
+        "reset_when_state_matches": key_equals("step", json!("go")),
+        "on_trigger": { "outcomes": [
+            { "type": "airship_action", "actions": { "fired": true } }
+        ] },
+    }]);
+    let mut stage = Stage::new(with_state(go));
+    stage.tap("go");
+    assert_eq!(stage.take_actions().len(), 1);
+    stage.wait(1.0);
+    stage.tap("go");
+    assert_eq!(stage.take_actions().len(), 0, "the state is the same");
+}
+
+#[test]
 fn triggers_that_cause_each_other_come_to_rest() {
     let flip = |from: bool| {
         json!({

@@ -1,4 +1,4 @@
-//! Pages: moving between them, their clock, gestures, branching and reports.
+//! Pages: moving between them, their clock, gestures and reports.
 
 #![allow(clippy::unwrap_used)]
 
@@ -304,6 +304,42 @@ fn the_clock_of_a_page_waits_for_its_media() {
 }
 
 #[test]
+fn a_page_still_waits_for_its_media_after_a_detour() {
+    let mut first = page("one", ends_after(1.0));
+    first["view"] = json!({
+        "type": "media", "identifier": "clip", "media_type": "video",
+        "url": "https://example.com/clip.mp4", "media_fit": "center_inside",
+    });
+    let mut stage = Stage::new(controller(pager(vec![first, plain("two")]), vec![]));
+    let clip = stage.id("clip");
+    stage.send(SceneEvent::MediaLoading(clip));
+    swipe(&mut stage, Swipe::Left);
+    swipe(&mut stage, Swipe::Right);
+    stage.wait(5.0);
+    assert_eq!(page_of(&stage), 0);
+
+    swipe(&mut stage, Swipe::Left);
+    stage.send(SceneEvent::MediaReady(clip));
+    swipe(&mut stage, Swipe::Right);
+    stage.wait(1.0);
+    assert_eq!(page_of(&stage), 1, "ready while another page showed");
+}
+
+#[test]
+fn media_of_another_page_does_not_hold_this_one() {
+    let mut last = plain("two");
+    last["view"] = json!({
+        "type": "media", "identifier": "clip", "media_type": "video",
+        "url": "https://example.com/clip.mp4", "media_fit": "center_inside",
+    });
+    let pages = pager(vec![page("one", ends_after(1.0)), last]);
+    let mut stage = Stage::new(controller(pages, vec![]));
+    stage.send(SceneEvent::MediaLoading(stage.id("clip")));
+    stage.wait(1.0);
+    assert_eq!(page_of(&stage), 1);
+}
+
+#[test]
 fn a_swipe_turns_the_page_and_is_reported() {
     let mut stage = Stage::new(controller(pager(vec![plain("one"), plain("two")]), vec![]));
     swipe(&mut stage, Swipe::Right);
@@ -437,107 +473,6 @@ fn vertical_swipes_and_holds_run_gestures() {
 }
 
 /// Asks for a pet, then shows the page for it, then the end.
-fn branching() -> Value {
-    let to = |rules: Value| json!({ "branching": { "next_page": { "selectors": rules } } });
-    let pages = pager(vec![
-        page(
-            "question",
-            to(json!([
-                { "when_state_matches": key_equals("pet", json!("cat")), "page_id": "cats" },
-                { "when_state_matches": key_equals("pet", json!("dog")), "page_id": "dogs" },
-            ])),
-        ),
-        page("cats", to(json!([{ "page_id": "end" }]))),
-        page("dogs", to(json!([{ "page_id": "end" }]))),
-        page(
-            "end",
-            json!({ "state_actions": [
-            { "type": "set", "key": "done", "value": true }
-        ] }),
-        ),
-    ]);
-    let mut view = controller(
-        pages,
-        vec![
-            setter("cat", "pet", json!("cat")),
-            setter("dog", "pet", json!("dog")),
-            next(),
-            back(),
-        ],
-    );
-    view["branching"] = json!({ "pager_completions": [{
-        "when_state_matches": key_equals("done", json!(true)),
-        "state_actions": [{ "type": "set", "key": "thanked", "value": true }],
-    }] });
-    with_state(view)
-}
-
-#[test]
-fn a_branching_pager_follows_the_state() {
-    let mut stage = Stage::new(branching());
-    let node = stage.id("pager");
-    assert!(!stage.is_enabled("next"), "no answer, no next page");
-    stage.tap("cat");
-    assert_eq!(stage.scene.pager(node).unwrap().path, [0, 1, 3]);
-    stage.tap("dog");
-    assert_eq!(stage.scene.pager(node).unwrap().path, [0, 2, 3]);
-    stage.take();
-    stage.tap("next");
-    assert_eq!(
-        stage.take_reports()[1],
-        json!(["in_app_page_view", {
-            "pager_identifier": "tour", "page_identifier": "dogs", "page_index": 1,
-            "page_count": -1, "viewed_count": 1, "completed": false,
-            "page_history": [
-                { "page_identifier": "question", "page_index": 0, "display_time": "0.000" },
-            ],
-        }])
-    );
-    // Pages behind the current one stay, whatever the state now says.
-    stage.tap("cat");
-    assert_eq!(stage.scene.pager(node).unwrap().path, [0, 2, 3]);
-    stage.take();
-    stage.tap("next");
-    let reports = stage.take_reports();
-    assert_eq!(
-        reports[1..],
-        [
-            json!(["in_app_page_view", {
-                "pager_identifier": "tour", "page_identifier": "end", "page_index": 2,
-                "page_count": -1, "viewed_count": 1, "completed": false,
-                "page_history": [
-                    { "page_identifier": "question", "page_index": 0, "display_time": "0.000" },
-                    { "page_identifier": "dogs", "page_index": 1, "display_time": "0.000" },
-                ],
-            }]),
-            json!(["in_app_pager_completed", {
-                "pager_identifier": "tour", "page_identifier": "end", "page_index": 2,
-                "page_count": -1,
-            }]),
-        ]
-    );
-    assert_eq!(stage.state("next")["thanked"], json!(true));
-}
-
-#[test]
-fn a_loop_in_the_branches_ends_the_path() {
-    let to =
-        |id: &str| json!({ "branching": { "next_page": { "selectors": [{ "page_id": id }] } } });
-    let mut view = controller(
-        pager(vec![
-            page("one", to("two")),
-            page("two", to("one")),
-            page("far", to("gone")),
-        ]),
-        vec![next()],
-    );
-    view["branching"] = json!({ "pager_completions": [] });
-    let mut stage = Stage::new(view);
-    assert_eq!(stage.scene.pager(stage.id("pager")).unwrap().path, [0, 1]);
-    stage.tap("next");
-    assert!(!stage.is_enabled("next"));
-}
-
 #[test]
 fn a_page_offers_commands_to_assistive_technology() {
     let first = page(

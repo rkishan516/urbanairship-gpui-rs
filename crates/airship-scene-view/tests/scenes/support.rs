@@ -16,9 +16,9 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
-    AnyView, App, Background, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
-    Quad, ScrollDelta, ScrollEvent, SharedString, Size, TestAppContext, VisualTestContext, Window,
-    div, point, prelude::*, px, size,
+    AnyView, App, Background, BackgroundExecutor, Entity, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, Pixels, Point, Quad, ScrollDelta, ScrollEvent, SharedString, Size, TestAppContext,
+    VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +43,8 @@ pub struct Host {
     pub host_view: Option<HostViewFactory>,
     /// Images never arrive.
     pub has_no_images: bool,
+    /// Images arrive after three seconds on this clock.
+    pub slow_images: Option<BackgroundExecutor>,
     pub inputs: RefCell<Vec<(InputToValidate, oneshot::Sender<InputVerdict>)>>,
     pub loads: RefCell<Vec<(String, LoadAnswer)>>,
 }
@@ -51,6 +53,11 @@ impl SceneServices for Host {
     fn image_loader(&self) -> ImageLoader {
         if self.has_no_images {
             Arc::new(|_| futures::future::pending().boxed())
+        } else if let Some(clock) = self.slow_images.clone() {
+            Arc::new(move |_| {
+                let wait = clock.timer(Duration::from_secs(3));
+                wait.map(|()| Ok(PIXEL.to_vec())).boxed()
+            })
         } else {
             Arc::new(|_| async { Ok(PIXEL.to_vec()) }.boxed())
         }

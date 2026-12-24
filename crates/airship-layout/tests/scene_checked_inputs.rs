@@ -229,3 +229,17 @@ fn email_options_can_depend_on_the_state() {
         Some(json!({ "b": 2 }))
     );
 }
+
+#[test]
+fn a_phone_number_can_be_typed_in_the_digits_of_any_script() {
+    for number in ["٢٠١٥٥٥٠١٢٣", "२०१५५५०१२३"] {
+        let mut stage = Stage::new(form("on_demand", vec![sms(true), submit()]));
+        stage.type_text("phone", number);
+        stage.tap("send");
+        let asked = stage.answer_check(InputVerdict::Valid(number.into()));
+        assert!(
+            matches!(&asked, InputToValidate::Sms { number: it, .. } if it == number),
+            "{asked:?}"
+        );
+    }
+}

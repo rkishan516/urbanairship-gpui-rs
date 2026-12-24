@@ -1,4 +1,5 @@
-//! Option lists that a dropdown can name instead of carrying.
+//! Option lists that a dropdown can name instead of carrying. The US states come
+//! from the Airship Android SDK (Apache-2.0).
 
 use serde_json::Value;
 

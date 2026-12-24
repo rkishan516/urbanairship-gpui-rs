@@ -1,4 +1,6 @@
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use airship_layout::markdown::Run;
 use airship_layout::model::{
@@ -21,6 +23,37 @@ const LINE_HEIGHT: f64 = 1.25;
 /// Raised and lowered text. GPUI has no baseline shift, so it is only smaller.
 const SHIFTED_SIZE: f64 = 0.7;
 
+/// The runs of every label, read again only when its text changes.
+#[derive(Default)]
+pub(crate) struct LabelRuns(RefCell<HashMap<NodeId, LabelRun>>);
+
+struct LabelRun {
+    text: String,
+    is_plain: bool,
+    runs: Rc<[Run]>,
+}
+
+impl LabelRuns {
+    fn read(&self, node: NodeId, content: &LabelContent<'_>, text: &str) -> Rc<[Run]> {
+        let is_plain = content.markdown.disabled;
+        let mut labels = self.0.borrow_mut();
+        if let Some(known) = labels.get(&node)
+            && known.text == text
+            && known.is_plain == is_plain
+        {
+            return known.runs.clone();
+        }
+        let runs: Rc<[Run]> = content.runs(text).into();
+        let label = LabelRun {
+            text: text.to_owned(),
+            is_plain,
+            runs: runs.clone(),
+        };
+        labels.insert(node, label);
+        runs
+    }
+}
+
 impl SceneView {
     pub(super) fn draw_label(
         &mut self,
@@ -39,7 +72,8 @@ impl SceneView {
             Some(LabelRole::Heading { level }) => {
                 frame.role = Role::Heading;
                 frame.level = Some(level.into());
-                frame.name = Name::Else(plain(&self.state.label(view.id, label), &text));
+                frame.name =
+                    Name::Else(self.plain(view.id, &self.state.label(view.id, label), &text));
             }
             None => frame.role = Role::Label,
         }
@@ -73,9 +107,9 @@ impl SceneView {
         text: &str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let spans = content
-            .runs(text)
-            .into_iter()
+        let runs = self.label_runs.read(node, content, text);
+        let spans = runs
+            .iter()
             .map(|run| self.span(run, content))
             .collect::<Vec<_>>();
         let has_link = spans.iter().any(|span| span.style.link.is_some());
@@ -110,7 +144,7 @@ impl SceneView {
             .collect()
     }
 
-    fn span(&self, run: Run, content: &LabelContent<'_>) -> TextSpan {
+    fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {
         let markdown = &content.markdown.appearance;
         let mut span = SpanStyle {
             bold: run.style.bold,
@@ -132,8 +166,8 @@ impl SceneView {
             let size = self.font_size(content.appearance) * SHIFTED_SIZE;
             span.size = Some(style::points(size));
         }
-        if let Some(link) = run.style.link {
-            span.link = Some(link.into());
+        if let Some(link) = &run.style.link {
+            span.link = Some(link.clone().into());
             match &markdown.anchor {
                 Some(anchor) => {
                     let color = anchor.color.as_ref();
@@ -146,7 +180,7 @@ impl SceneView {
                 None => span.underline = true,
             }
         }
-        TextSpan::new(run.text, span)
+        TextSpan::new(run.text.clone(), span)
     }
 
     pub(super) fn font_size(&self, appearance: &TextAppearance) -> f64 {
@@ -215,7 +249,7 @@ impl SceneView {
                 return;
             }
             let content = self.state.label(view.id, label);
-            let words = plain(&content, &self.words(&content.refs, content.text));
+            let words = self.plain(view.id, &content, &self.words(&content.refs, content.text));
             if label.accessibility_role.is_some() {
                 heading = Some(words);
             } else if first.is_none() {
@@ -224,6 +258,18 @@ impl SceneView {
         });
         let title = heading.or(first);
         title.unwrap_or_else(|| self.words(&["ua_message"], "Message"))
+    }
+
+    /// The text of a label without its markdown.
+    pub(super) fn plain(
+        &self,
+        node: NodeId,
+        content: &LabelContent<'_>,
+        text: &str,
+    ) -> SharedString {
+        let runs = self.label_runs.read(node, content, text);
+        let words: String = runs.iter().map(|run| run.text.as_str()).collect();
+        words.into()
     }
 
     /// The words inside `view`, as one name for a control around them.
@@ -244,7 +290,7 @@ impl SceneView {
         if let ViewKind::Label(label) = &view.kind {
             let content = self.state.label(view.id, label);
             let text = self.words(&content.refs, content.text);
-            parts.push(plain(&content, &text).to_string());
+            parts.push(self.plain(view.id, &content, &text).to_string());
         }
         for child in view.children() {
             self.collect_spoken(child, parts);
@@ -259,15 +305,6 @@ const HIGHLIGHT: Hsla = Hsla {
     l: 0.52,
     a: 0.3,
 };
-
-/// The text without its markdown.
-pub(super) fn plain(content: &LabelContent<'_>, text: &str) -> SharedString {
-    let runs = content.runs(text);
-    runs.into_iter()
-        .map(|run| run.text)
-        .collect::<String>()
-        .into()
-}
 
 /// The first font of the list that this computer has. Generic names stand for
 /// fonts that come with the common systems.
@@ -286,4 +323,40 @@ fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedS
             (found.family == wanted.family).then_some(found.family)
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn label(markdown: Value) -> Label {
+        serde_json::from_value(json!({ "markdown": markdown })).expect("a label")
+    }
+
+    fn content(label: &Label) -> LabelContent<'_> {
+        LabelContent {
+            text: &label.text,
+            refs: Vec::new(),
+            appearance: &label.text_appearance,
+            icon_start: None,
+            icon_end: None,
+            markdown: &label.markdown,
+        }
+    }
+
+    #[test]
+    fn a_label_is_read_once_per_text() {
+        let (styled, literal) = (label(json!({})), label(json!({ "disabled": true })));
+        let view: View = serde_json::from_value(json!({ "type": "empty_view" })).expect("a view");
+        let labels = LabelRuns::default();
+        let read = |label, text| labels.read(view.id, &content(label), text);
+
+        let first = read(&styled, "*a*");
+        assert_eq!(first[0].text, "a");
+        assert!(Rc::ptr_eq(&first, &read(&styled, "*a*")));
+        assert_eq!(read(&literal, "*a*")[0].text, "*a*");
+        assert_eq!(read(&styled, "*b*")[0].text, "b");
+    }
 }

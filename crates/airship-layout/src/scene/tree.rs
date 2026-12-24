@@ -2,9 +2,8 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
-
 use super::async_view::AsyncView;
+use super::context::PredicateContext;
 use super::field::Field;
 use super::form::Form;
 use super::pager::Pager;
@@ -75,7 +74,7 @@ impl SceneState {
             }
             ViewKind::Pager(it) => {
                 if let Some(pager) = scope.pager {
-                    self.pagers[pager].set_pages(view.id, &it.items);
+                    self.pagers[pager].set_pages(view.id, &it.items, self.clock);
                 }
             }
             ViewKind::VideoController(it) => scope.video = Some(self.videos.add(it)),
@@ -107,6 +106,7 @@ impl SceneState {
             node: view.id,
             index,
             has_fired: false,
+            seen_revision: 0,
         }));
 
         let context = self.context_index(scope.for_predicates());
@@ -139,9 +139,9 @@ impl SceneState {
     }
 
     fn context_index(&mut self, scope: Scope) -> usize {
-        let known = self.contexts.iter().position(|(it, _)| *it == scope);
+        let known = self.contexts.iter().position(|it| it.scope == scope);
         known.unwrap_or_else(|| {
-            self.contexts.push((scope, Value::Null));
+            self.contexts.push(PredicateContext::new(scope));
             self.contexts.len() - 1
         })
     }

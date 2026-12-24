@@ -1,7 +1,8 @@
-//! Form status, validation and submission.
+//! Form status, validation and submission. The rules for the status follow the
+//! Airship Android SDK (Apache-2.0).
 
 use indexmap::IndexMap;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::SceneState;
 use super::field::{Check, FieldStatus, Input, Signal};
@@ -375,7 +376,7 @@ impl SceneState {
                 _ => field.answer(),
             };
             if let Some(answer) = answer {
-                answers.insert(field.identifier.clone(), answer);
+                field.enter(&mut answers, answer);
             }
         }
         FormResult {
@@ -460,23 +461,19 @@ impl SceneState {
                 "status": { "type": FormStatus::PendingValidation.as_str() },
             });
         };
-        let children: Map<_, _> = form
-            .active
-            .iter()
-            .map(|it| &self.fields[*it])
-            .map(|field| {
-                let child_form = match field.input {
-                    Input::ChildForm(child) => Some(self.form_result(child).to_json()),
-                    _ => None,
-                };
-                let result = child_form
-                    .clone()
-                    .or_else(|| field.answer().map(|it| it.to_json()));
-                let mut payload = child_form.unwrap_or_else(|| field.input.payload());
-                payload["status"] = field_status_payload(field.status, result);
-                (field.identifier.clone(), payload)
-            })
-            .collect();
+        let mut children = IndexMap::new();
+        for field in form.active.iter().map(|it| &self.fields[*it]) {
+            let child_form = match field.input {
+                Input::ChildForm(child) => Some(self.form_result(child).to_json()),
+                _ => None,
+            };
+            let result = child_form
+                .clone()
+                .or_else(|| field.answer().map(|it| it.to_json()));
+            let mut payload = child_form.unwrap_or_else(|| field.input.payload());
+            payload["status"] = field_status_payload(field.status, result);
+            field.enter(&mut children, payload);
+        }
         let mut data = json!({ "type": form.kind.as_str(), "children": children });
         if let Some(score_id) = form.score_id() {
             data["score_id"] = score_id.into();

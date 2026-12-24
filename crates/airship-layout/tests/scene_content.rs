@@ -7,7 +7,7 @@ mod support;
 use airship_layout::environment::Environment;
 use airship_layout::model::{NodeId, Rgba, View, ViewKind};
 use airship_layout::scene::{
-    AsyncViewError, AsyncViewPhase, SceneEffect, SceneEvent, VideoPlayback,
+    AsyncViewError, AsyncViewPhase, SceneEffect, SceneEvent, Swipe, VideoPlayback,
 };
 use serde_json::{Value, json};
 use support::stage::{Stage, button, column, key_equals, label, setter, with_state};
@@ -169,6 +169,50 @@ fn content_replaces_the_placeholder_when_it_arrives() {
         json!(true),
         "new views join the state"
     );
+}
+
+#[test]
+fn pages_that_arrive_later_start_from_the_first() {
+    let pages = |identifiers: &[&str]| {
+        let items: Vec<_> = identifiers
+            .iter()
+            .map(|it| json!({ "identifier": it, "view": label(it, json!({})) }))
+            .collect();
+        json!({ "type": "pager", "items": items })
+    };
+    let offer = async_view(json!({ "placeholder": pages(&["a", "b", "c"]) }));
+    let mut stage = Stage::new(json!({
+        "type": "pager_controller", "identifier": "tour", "view": column(vec![offer]),
+    }));
+    let pager = stage.id("pager");
+    let swipe = Swipe::Left;
+    stage.send(SceneEvent::PagerSwiped { pager, swipe });
+    stage.send(SceneEvent::PagerSwiped { pager, swipe });
+    stage.wait(2.0);
+    stage.take();
+
+    let controller = stage.id("offer");
+    stage.send(SceneEvent::AsyncViewLoaded {
+        controller,
+        content: json!({ "type": "async_response", "view": pages(&["d", "e"]) }),
+    });
+    let reports = stage.take_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0][0], "in_app_page_view");
+    let viewed = &reports[0][1];
+    assert_eq!(viewed["page_identifier"], "d");
+    assert_eq!(viewed["page_index"], 0);
+    assert_eq!(viewed["page_count"], 2);
+    assert_eq!(viewed["completed"], false);
+    assert_eq!(viewed["page_history"][2]["display_time"], "2.000");
+
+    let pager = stage.scene.async_content(controller).unwrap().id;
+    let swipe = Swipe::Right;
+    stage.send(SceneEvent::PagerSwiped { pager, swipe });
+    assert_eq!(stage.take_reports(), Vec::<Value>::new());
+    let swipe = Swipe::Left;
+    stage.send(SceneEvent::PagerSwiped { pager, swipe });
+    assert_eq!(stage.scene.pager(pager).unwrap().page, 1);
 }
 
 #[test]

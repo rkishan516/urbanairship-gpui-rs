@@ -1,4 +1,7 @@
-//! Label markdown as styled runs. Many cases follow Airship's own tests.
+//! Label markdown as styled runs. Many cases come from the Airship Android SDK
+//! (Apache-2.0).
+
+use std::time::{Duration, Instant};
 
 use airship_layout::markdown::{Run, RunStyle, parse, plain};
 
@@ -284,4 +287,34 @@ fn plain_text_is_one_run_and_empty_text_is_none() {
     assert_eq!(plain("**x**"), [text("**x**")]);
     assert_eq!(plain(""), []);
     assert_eq!(parse(""), []);
+}
+
+#[test]
+fn a_long_text_full_of_markers_is_read_fast() {
+    // Took minutes when every marker looked at all the ones before it.
+    let start = Instant::now();
+    let nested = format!("{}x{}", "*a ".repeat(40_000), " a*".repeat(40_000));
+    assert_eq!(parse(&nested).len(), 1);
+    for unit in ["a* ", "~~a", "[a](b "] {
+        assert!(!parse(&unit.repeat(20_000)).is_empty());
+    }
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn an_address_without_an_end_is_no_link() {
+    let long = "a".repeat(5000);
+    assert_literal(&[
+        &format!("https://a.co/{long}"),
+        &format!("[a](https://a.co/{long})"),
+    ]);
+}
+
+#[test]
+fn markers_that_never_close_do_not_stop_a_later_link() {
+    let open = "[".repeat(100);
+    assert_eq!(
+        parse(&format!("{open}[a](https://www.airship.com)")),
+        [text(&open), linked("a", URL)]
+    );
 }

@@ -29,6 +29,7 @@ pub(crate) use grid::GridWidths;
 pub(crate) use host::Hosted;
 pub(crate) use image::RetainedImage;
 pub(crate) use input::Controls;
+pub(crate) use label::LabelRuns;
 pub(crate) use pager::{PagerMotion, SLIDE, Slide};
 
 use crate::scene_view::SceneView;

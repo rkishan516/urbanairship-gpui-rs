@@ -396,3 +396,19 @@ fn a_form_of_optional_fields_can_be_handed_in_empty() {
         ]
     );
 }
+
+#[test]
+fn an_answer_wins_over_an_untouched_input_of_the_same_name() {
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![text("q", "text", true), toggle("q", false), submit()],
+    ));
+    stage.type_text("q", "hello");
+    let data = &stage.state("q")["$forms"]["current"]["data"];
+    assert_eq!(data["children"]["q"]["value"], "hello");
+    stage.tap("send");
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["q"],
+        json!({ "type": "text_input", "value": "hello" })
+    );
+}

@@ -292,6 +292,29 @@ fn a_page_waits_for_its_picture_but_not_forever(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_page_waits_for_its_picture_while_another_shows(cx: &mut TestAppContext) {
+    let host = Host {
+        slow_images: Some(cx.background_executor.clone()),
+        ..Host::default()
+    };
+    let layout = full(tour(json!({}), waits_for_a_picture(), vec![]));
+    let mut scene = Scene::with(cx, layout, host, |_| {});
+    let middle = scene.at("pages").center();
+    let turn = |scene: &mut Scene<'_>, by: f32| scene.drag(middle, point(px(by), px(0.)));
+    turn(&mut scene, -200.);
+    turn(&mut scene, 200.);
+    scene.wait(2.2);
+    assert_eq!(shown(&mut scene), ["one text"], "still on its way");
+
+    turn(&mut scene, -200.);
+    scene.wait(1.);
+    turn(&mut scene, 200.);
+    assert_eq!(shown(&mut scene), ["one text"]);
+    scene.wait(1.8);
+    assert_eq!(shown(&mut scene), ["two text"], "it came meanwhile");
+}
+
+#[gpui::test]
 fn a_story_closes_by_a_swipe_down(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(story()));
     let middle = scene.at("pages").center();

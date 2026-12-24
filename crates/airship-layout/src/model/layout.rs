@@ -103,6 +103,7 @@ impl AirshipLayout {
     /// A view that does not decode turns into [`ViewKind::Unsupported`] and
     /// leaves the rest of the layout intact.
     pub fn from_value(value: Value) -> Result<Self, LayoutError> {
+        let value = lossy::with_whole_numbers(value);
         if let Some(version) = value["version"].as_i64()
             && !Self::SUPPORTED_VERSIONS.contains(&version)
         {

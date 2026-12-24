@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use super::protocol::{InputToValidate, ValidationRequestId};
@@ -414,6 +415,14 @@ impl Field {
         }
     }
 
+    /// Puts `value` under the name of this field. Of several fields with one
+    /// name, one that the user changed counts more than an untouched one.
+    pub fn enter<T>(&self, values: &mut IndexMap<String, T>, value: T) {
+        if self.is_edited || !values.contains_key(&self.identifier) {
+            values.insert(self.identifier.clone(), value);
+        }
+    }
+
     pub fn attribute(&self) -> Option<AttributeValue> {
         match &self.input {
             Input::Toggle {
@@ -443,7 +452,7 @@ fn retry_pause(attempts: u32) -> Duration {
 
 /// Rejects numbers that are obviously too short or long without a request.
 fn has_plausible_length(text: &str, locale: &SmsLocale) -> bool {
-    let digits = text.chars().filter(char::is_ascii_digit).count();
+    let digits = text.chars().filter(|it| it.is_numeric()).count();
     let hints = locale.validation_hints;
     digits >= hints.min_digits.unwrap_or(0) && digits <= hints.max_digits.unwrap_or(usize::MAX)
 }

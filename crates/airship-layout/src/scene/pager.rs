@@ -1,7 +1,10 @@
-//! Pages, their path, their clock and what was seen of them.
+//! Pages, their path, their clock and what was seen of them. How branches make
+//! a path follows the Airship Android SDK (Apache-2.0).
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+
+use serde_json::Value;
 
 use super::SceneState;
 use super::deadline::seconds;
@@ -25,17 +28,21 @@ pub(super) struct Pager {
     /// Present when the path depends on the state.
     completions: Option<Vec<CompletionRule>>,
     pub pages: Vec<PagerItem>,
-    /// The pages from the first to the last one that "next" leads to. With
-    /// branching, the part after `position` is a forecast.
+    /// The pages from the first to the last one that "next" leads to, each at
+    /// most once. With branching, the part after `position` is a forecast.
     pub path: Vec<usize>,
     pub position: usize,
+    /// The pages that the user came past, in order, up to the current one. A
+    /// page that branches lead back to is in here again.
+    visited: Vec<usize>,
     is_completed: bool,
     pub is_paused: bool,
     /// How long the current page has been running.
     elapsed: Duration,
     /// Automated actions that ran on the current page.
     finished_actions: HashSet<usize>,
-    loading_media: HashSet<NodeId>,
+    /// With the page that each is on.
+    loading_media: HashSet<(usize, NodeId)>,
     view_counts: HashMap<usize, usize>,
     visits: Vec<Visit>,
     /// The current page has been reported and started.
@@ -72,6 +79,7 @@ impl Pager {
             pages: Vec::new(),
             path: Vec::new(),
             position: 0,
+            visited: Vec::new(),
             is_completed: false,
             is_paused: false,
             elapsed: Duration::ZERO,
@@ -83,7 +91,10 @@ impl Pager {
         }
     }
 
-    pub fn set_pages(&mut self, pager: NodeId, pages: &[PagerItem]) {
+    /// Takes the pages of a pager and starts from the first. Content that
+    /// arrives late can bring other pages than its placeholder had.
+    pub fn set_pages(&mut self, pager: NodeId, pages: &[PagerItem], now: Duration) {
+        self.end_visit(now);
         self.node = pager;
         self.pages = pages.to_vec();
         self.path = if self.completions.is_some() {
@@ -91,26 +102,80 @@ impl Pager {
         } else {
             (0..pages.len()).collect()
         };
+        self.position = 0;
+        self.visited = (0..pages.len().min(1)).collect();
+        self.is_completed = false;
+        self.loading_media.clear();
+        self.view_counts.clear();
+    }
+
+    /// Stops everything that runs on the current page.
+    fn end_visit(&mut self, now: Duration) {
+        if let Some(visit) = self.visits.last_mut() {
+            visit.until.get_or_insert(now);
+        }
+        self.elapsed = Duration::ZERO;
+        self.finished_actions.clear();
+        self.is_page_announced = false;
     }
 
     pub fn page(&self) -> Option<usize> {
-        self.path.get(self.position).copied()
+        self.visited.last().copied()
+    }
+
+    /// The page that a step leads to.
+    fn beside(&self, direction: PagerStep) -> Option<usize> {
+        let position = match direction {
+            PagerStep::Next => self.position + 1,
+            PagerStep::Previous => self.position.checked_sub(1)?,
+        };
+        self.path.get(position).copied()
     }
 
     pub fn has_next(&self) -> bool {
-        self.position + 1 < self.path.len()
+        self.beside(PagerStep::Next).is_some()
     }
 
     pub fn has_previous(&self) -> bool {
-        self.position > 0
+        self.beside(PagerStep::Previous).is_some()
     }
 
     /// Whether the user is on `page` or came past it.
     pub fn has_reached(&self, page: usize) -> bool {
-        self.path
-            .iter()
-            .take(self.position + 1)
-            .any(|it| *it == page)
+        self.visited.contains(&page)
+    }
+
+    /// The way that led to the current page, without the rounds it made.
+    fn way_here(&self) -> Vec<usize> {
+        let mut way = Vec::new();
+        for page in &self.visited {
+            if let Some(round) = way.iter().position(|it| it == page) {
+                way.truncate(round);
+            }
+            way.push(*page);
+        }
+        way.pop();
+        way
+    }
+
+    /// The current page and those that branches lead to from it, up to the
+    /// first that would come twice.
+    fn way_on(&self, state: &Value) -> Vec<usize> {
+        let mut way = Vec::new();
+        let mut next = self.page();
+        while let Some(page) = next.filter(|it| !way.contains(it)) {
+            way.push(page);
+            next = self.pages[page]
+                .next_page
+                .iter()
+                .find(|it| applies(it.when_state_matches.as_ref(), state))
+                .and_then(|it| {
+                    self.pages
+                        .iter()
+                        .position(|page| page.identifier == it.page_id)
+                });
+        }
+        way
     }
 
     fn page_count(&self) -> PageCount {
@@ -123,7 +188,8 @@ impl Pager {
 
     /// Whether the clock of the current page may run, once the pager shows.
     pub fn is_ready(&self) -> bool {
-        self.is_page_announced && !self.is_paused && self.loading_media.is_empty()
+        let is_loading = |page| self.loading_media.iter().any(|(it, _)| *it == page);
+        self.is_page_announced && !self.is_paused && !self.page().is_some_and(is_loading)
     }
 
     /// Automated actions of the current page that did not run yet.
@@ -217,30 +283,19 @@ impl SceneState {
                 continue;
             };
             let state = self.context(pager.node);
-            let mut path = pager.path.clone();
-            path.truncate(pager.position + 1);
-            while let Some(next) = path.last().and_then(|last| {
-                let selector = pager.pages[*last]
-                    .next_page
-                    .iter()
-                    .find(|it| applies(it.when_state_matches.as_ref(), state))?;
-                pager
-                    .pages
-                    .iter()
-                    .position(|it| it.identifier == selector.page_id)
-            }) {
-                if path.contains(&next) {
-                    break;
-                }
-                path.push(next);
-            }
+            let ahead = pager.way_on(state);
+            let mut path = pager.way_here();
+            path.retain(|it| !ahead.contains(it));
+            let position = path.len();
+            path.extend(ahead);
             let outcomes: Vec<_> = rules
                 .iter()
                 .filter(|it| !pager.is_completed && applies(it.when_state_matches.as_ref(), state))
                 .map(|it| it.outcomes.clone())
                 .collect();
-            if path != pager.path {
+            if path != pager.path || position != pager.position {
                 self.pagers[index].path = path;
+                self.pagers[index].position = position;
                 has_changed = true;
             }
             // Completion counts from the first page view on.
@@ -337,73 +392,92 @@ impl SceneState {
         let Some(index) = origin.scope.pager else {
             return;
         };
-        let pager = &self.pagers[index];
-        let position = pager.position;
-        match (direction, at_boundary) {
-            (PagerStep::Next, _) if pager.has_next() => self.go_to(index, position + 1),
-            (PagerStep::Previous, _) if pager.has_previous() => self.go_to(index, position - 1),
-            (_, AtBoundary::Ignore) => {}
-            (_, AtBoundary::Dismiss) => self.dismiss(origin.resolution(), false),
-            (PagerStep::Next, AtBoundary::Wrap) => self.jump_pager(index, PagerEnd::Start),
-            (PagerStep::Previous, AtBoundary::Wrap) => self.jump_pager(index, PagerEnd::End),
+        match at_boundary {
+            _ if self.pagers[index].beside(direction).is_some() => self.step(index, direction),
+            AtBoundary::Ignore => {}
+            AtBoundary::Dismiss => self.dismiss(origin.resolution(), false),
+            AtBoundary::Wrap => self.jump_pager(
+                index,
+                match direction {
+                    PagerStep::Next => PagerEnd::Start,
+                    PagerStep::Previous => PagerEnd::End,
+                },
+            ),
         }
     }
 
     pub(super) fn jump_pager(&mut self, index: usize, end: PagerEnd) {
-        let position = match end {
-            PagerEnd::Start => 0,
-            PagerEnd::End => self.pagers[index].path.len().saturating_sub(1),
-        };
-        self.go_to(index, position);
+        let pager = &self.pagers[index];
+        let mut visited = pager.visited.clone();
+        match end {
+            PagerEnd::Start => visited.truncate(1),
+            PagerEnd::End => visited.extend(pager.path.last()),
+        }
+        self.go_to(index, visited);
     }
 
-    fn go_to(&mut self, index: usize, position: usize) {
+    fn step(&mut self, index: usize, direction: PagerStep) {
+        let pager = &self.pagers[index];
+        let Some(page) = pager.beside(direction) else {
+            return;
+        };
+        let mut visited = pager.visited.clone();
+        if direction == PagerStep::Previous {
+            visited.pop();
+            let before = visited.iter().rposition(|it| *it == page);
+            visited.truncate(before.unwrap_or(visited.len()));
+        }
+        visited.push(page);
+        self.go_to(index, visited);
+    }
+
+    /// Shows the last of the pages that the user has then come past.
+    fn go_to(&mut self, index: usize, visited: Vec<usize>) {
         let now = self.clock;
         let pager = &mut self.pagers[index];
-        if pager.position == position || position >= pager.path.len() {
+        let page = visited.last();
+        if pager.visited.last() == page {
             return;
         }
-        if let Some(visit) = pager.visits.last_mut() {
-            visit.until.get_or_insert(now);
-        }
-        pager.position = position;
-        pager.elapsed = Duration::ZERO;
-        pager.finished_actions.clear();
-        pager.loading_media.clear();
-        pager.is_page_announced = false;
+        // With branching the path follows once the scene settles.
+        let position = pager.path.iter().position(|it| Some(it) == page);
+        pager.position = position.unwrap_or(0);
+        pager.visited = visited;
+        pager.end_visit(now);
         self.effects.push(SceneEffect::ClearFocus);
     }
 
     /// Moves by one page because the user swiped.
     pub(super) fn turn_page(&mut self, index: usize, direction: PagerStep) {
         let pager = &self.pagers[index];
-        let from = pager.position;
-        let to = match direction {
-            PagerStep::Next if pager.has_next() => from + 1,
-            PagerStep::Previous if pager.has_previous() => from - 1,
-            _ => return,
+        let (Some(from), Some(to)) = (pager.page(), pager.beside(direction)) else {
+            return;
         };
-        let identifier = |position: usize| pager.pages[pager.path[position]].identifier.clone();
         let report = Report::PageSwiped(PageSwipe {
             pager_identifier: pager.identifier.clone(),
-            from_page_identifier: identifier(from),
-            from_page_index: from,
-            to_page_identifier: identifier(to),
-            to_page_index: to,
+            from_page_identifier: pager.pages[from].identifier.clone(),
+            from_page_index: pager.position,
+            to_page_identifier: pager.pages[to].identifier.clone(),
+            to_page_index: match direction {
+                PagerStep::Next => pager.position + 1,
+                PagerStep::Previous => pager.position - 1,
+            },
         });
         let origin = self.origin(self.pagers[index].node);
         self.report(report, &origin);
-        self.go_to(index, to);
+        self.step(index, direction);
     }
 
     pub(super) fn set_media_ready(&mut self, media: NodeId, is_ready: bool) {
         let scope = self.origin(media).scope;
-        let Some(index) = scope.pager else { return };
-        let pager = &mut self.pagers[index];
+        let (Some(index), Some(page)) = (scope.pager, scope.page) else {
+            return;
+        };
+        let loading = &mut self.pagers[index].loading_media;
         if is_ready {
-            pager.loading_media.remove(&media);
-        } else if scope.page.is_some() && scope.page == pager.page() {
-            pager.loading_media.insert(media);
+            loading.remove(&(page, media));
+        } else {
+            loading.insert((page, media));
         }
     }
 

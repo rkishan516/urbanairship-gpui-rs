@@ -25,8 +25,6 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
-
 use crate::environment::Environment;
 use crate::model::{AirshipLayout, EventKind, NodeId, Outcome, Palette, ViewKind};
 use crate::predicate::Predicate;
@@ -43,6 +41,7 @@ pub use protocol::{
 pub use query::{PagerPosition, VideoPlayback};
 
 use async_view::AsyncView;
+use context::PredicateContext;
 use field::Field;
 use form::Form;
 use outcome::{Origin, Work};
@@ -75,8 +74,8 @@ pub struct SceneState {
     grids: Vec<(NodeId, Option<f64>)>,
     triggers: Vec<Trigger>,
     toggle_layouts: Vec<(NodeId, bool)>,
-    /// What predicates read, per scope that has any views.
-    contexts: Vec<(Scope, Value)>,
+    /// One for each scope that has any views.
+    contexts: Vec<PredicateContext>,
 
     /// Of the event that is being handled.
     cause: Cause,
@@ -97,6 +96,8 @@ struct Trigger {
     node: NodeId,
     index: usize,
     has_fired: bool,
+    /// The revision of the state that it was last matched against.
+    seen_revision: u64,
 }
 
 /// Work one event may cause. Only a layout whose outcomes trigger each other
@@ -253,7 +254,7 @@ impl SceneState {
             let mut has_changed = self.refresh_contexts();
             has_changed |= self.refresh_pagers();
             has_changed |= self.refresh_forms();
-            has_changed |= self.refresh_triggers();
+            self.refresh_triggers();
             has_changed |= self.refresh_toggle_layouts();
             has_changed |= self.refresh_shown();
             if !has_changed {
@@ -262,35 +263,33 @@ impl SceneState {
         }
     }
 
-    fn refresh_triggers(&mut self) -> bool {
-        let mut has_changed = false;
+    /// Fires the triggers whose state changed to what they wait for.
+    fn refresh_triggers(&mut self) {
         for index in 0..self.triggers.len() {
-            let Trigger {
-                node,
-                index: position,
-                has_fired,
-            } = self.triggers[index];
-            let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
+            let trigger = &self.triggers[index];
+            let node = trigger.node;
+            let Some(it) = self.nodes.get(&node) else {
                 continue;
             };
-            let trigger = &view.common.state_triggers[position];
-            let context = self.context(node);
-            let matches = |predicate: &Predicate| predicate.matches(context);
-            let is_armed = !has_fired
-                || trigger
-                    .reset_when_state_matches
-                    .as_ref()
-                    .is_some_and(matches);
-            let fires = is_armed && matches(&trigger.trigger_when_state_matches);
-            let has_fired_now = !is_armed || fires;
-            if fires {
-                self.enqueue(&trigger.on_trigger, &self.origin(node));
+            let PredicateContext {
+                state, revision, ..
+            } = &self.contexts[it.context];
+            if trigger.seen_revision == *revision {
+                continue;
             }
-            // Re-arming and firing again in one pass is no change to settle.
-            has_changed |= has_fired_now != has_fired;
-            self.triggers[index].has_fired = has_fired_now;
+            let (view, revision) = (it.view.clone(), *revision);
+            let rule = &view.common.state_triggers[trigger.index];
+            let matches = |predicate: &Predicate| predicate.matches(state);
+            let is_armed =
+                !trigger.has_fired || rule.reset_when_state_matches.as_ref().is_some_and(matches);
+            let fires = is_armed && matches(&rule.trigger_when_state_matches);
+            if fires {
+                self.enqueue(&rule.on_trigger, &self.origin(node));
+            }
+            let trigger = &mut self.triggers[index];
+            trigger.has_fired = !is_armed || fires;
+            trigger.seen_revision = revision;
         }
-        has_changed
     }
 
     /// Things that happen when a view first comes on screen.

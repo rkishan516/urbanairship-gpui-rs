@@ -213,9 +213,6 @@ impl SceneView {
         if let Some(previous) = previous
             && previous.0 != current.0
         {
-            // What was on its way in may never come.
-            self.held_media.clear();
-            let motion = self.pagers.entry(node).or_default();
             let rest = motion.offset(now);
             let is_forward = (current.1, current.0) > (previous.1, previous.0);
             // The page before leaves to the left when reading goes right.

@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use super::SceneState;
 use super::deadline::seconds;
 use super::protocol::{AsyncViewError, SceneEffect};
+use crate::lossy;
 use crate::model::{AsyncViewRequest, NodeId, Palette, View, ViewKind};
 
 #[derive(Debug, Clone)]
@@ -65,7 +66,7 @@ impl AsyncView {
 /// The body of an answer: a view, or a view with colours of its own. It goes
 /// below `depth` views.
 fn decode(content: Value, depth: usize) -> Option<(View, Palette)> {
-    let Value::Object(mut object) = content else {
+    let Value::Object(mut object) = lossy::with_whole_numbers(content) else {
         return None;
     };
     let mut palette = Palette::default();

@@ -4,6 +4,8 @@
 //! HTML tag stays as it was typed, and so do line breaks. A marker without a
 //! partner is ordinary text.
 
+use std::collections::HashMap;
+
 /// Text that is styled in one way.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Run {
@@ -31,6 +33,11 @@ const SUBSCRIPT_SHIFT: f64 = -0.2;
 /// A link to anything else is shown as its text.
 const LINK_SCHEMES: [&str; 5] = ["http", "https", "mailto", "tel", "sms"];
 const PLAIN_URL_STARTS: [&str; 3] = ["https://", "http://", "www."];
+/// The longest address that becomes a link, in bytes and with its title. This
+/// and the next limit keep a long hostile text from taking quadratic time.
+const MAX_ADDRESS: usize = 4096;
+/// The most groups that can be open at once. The oldest gives way.
+const MAX_OPEN_GROUPS: usize = 32;
 
 /// `text` as one run, for a label with markdown turned off.
 pub fn plain(text: &str) -> Vec<Run> {
@@ -89,6 +96,15 @@ struct Emphasis {
 }
 
 impl Emphasis {
+    /// Closers of one kind fit the same openers.
+    fn kind(self) -> (char, usize, bool) {
+        let length = match self.marker {
+            '~' => self.length,
+            _ => self.length % 3,
+        };
+        (self.marker, length, self.can_open)
+    }
+
     /// The CommonMark conditions, and equal lengths for `~` as on GitHub.
     fn is_closed_by(self, closer: Self) -> bool {
         if !self.can_open || self.marker != closer.marker {
@@ -101,6 +117,31 @@ impl Emphasis {
         !is_ambiguous
             || !(self.length + closer.length).is_multiple_of(3)
             || (self.length.is_multiple_of(3) && closer.length.is_multiple_of(3))
+    }
+}
+
+/// How many pairs of emphasis markers lie around a piece. As a step, how the
+/// numbers change at a piece.
+#[derive(Clone, Copy, Default)]
+struct Pairs {
+    bold: isize,
+    italic: isize,
+    strikethrough: isize,
+}
+
+impl Pairs {
+    fn add(&mut self, other: Self) {
+        self.bold += other.bold;
+        self.italic += other.italic;
+        self.strikethrough += other.strikethrough;
+    }
+
+    fn count(&mut self, marker: char, used: usize, step: isize) {
+        match (marker, used) {
+            ('~', _) => self.strikethrough += step,
+            (_, 1) => self.italic += step,
+            _ => self.bold += step,
+        }
     }
 }
 
@@ -229,6 +270,9 @@ impl<'a> Parser<'a> {
     }
 
     fn open(&mut self, text: &str, group: Group) {
+        if self.openers.len() == MAX_OPEN_GROUPS {
+            self.openers.remove(0);
+        }
         self.openers.push(Opener {
             group,
             piece: self.pieces.len(),
@@ -282,7 +326,7 @@ impl<'a> Parser<'a> {
             .iter()
             .rposition(|it| matches!(it.group, Group::Bracket { .. }));
         if let Some(opener) = last {
-            let after = &self.rest()[1..];
+            let after = beginning(&self.rest()[1..]);
             let can_link = self.openers[opener].group == Group::Bracket { can_link: true };
             if can_link
                 && let Some((url, length)) = link_target(after)
@@ -323,9 +367,12 @@ impl<'a> Parser<'a> {
         {
             return false;
         }
-        let end = rest
-            .find(|it: char| it.is_whitespace() || it == '<')
-            .unwrap_or(rest.len());
+        let near = beginning(rest);
+        let end = match near.find(|it: char| it.is_whitespace() || it == '<') {
+            Some(end) => end,
+            None if near.len() < rest.len() => return false,
+            None => rest.len(),
+        };
         let url = self.without_trailing_markup(&rest[..end]);
         let host = url.split_once("://").map_or(url, |(_, host)| host);
         if !host.contains('.') || host.starts_with('.') || host.ends_with("www") {
@@ -355,12 +402,13 @@ impl<'a> Parser<'a> {
                 url = &url[..at];
             }
         }
+        let count = |bracket| url.matches(bracket).count();
+        let mut unopened = count(')').saturating_sub(count('('));
         loop {
-            let is_unbalanced =
-                url.ends_with(')') && url.matches(')').count() > url.matches('(').count();
-            if !is_unbalanced
-                && !url.ends_with(['?', '!', '.', ',', ':', ';', '*', '_', '~', '\'', '"'])
-            {
+            let is_unbalanced = url.ends_with(')') && unopened > 0;
+            if is_unbalanced {
+                unopened -= 1;
+            } else if !url.ends_with(['?', '!', '.', ',', ':', ';', '*', '_', '~', '\'', '"']) {
                 return url;
             }
             url = &url[..url.len() - 1];
@@ -369,46 +417,55 @@ impl<'a> Parser<'a> {
 
     /// Pairs up the emphasis markers from `start` on. What is left is text.
     fn resolve_emphasis(&mut self, start: usize) {
-        let mut at = start;
-        while at < self.pieces.len() {
-            let closer = self.pieces[at].emphasis.filter(|it| it.can_close);
-            let opener = closer.and_then(|closer| {
-                (start..at).rev().find(|&index| {
-                    self.pieces[index]
-                        .emphasis
-                        .is_some_and(|it| it.is_closed_by(closer))
-                })
-            });
-            let (Some(closer), Some(opener)) = (closer, opener) else {
-                at += 1;
+        let pieces = &mut self.pieces[start..];
+        let mut steps = vec![Pairs::default(); pieces.len() + 1];
+        let mut openers: Vec<(usize, Emphasis)> = Vec::new();
+        // Up to these pieces, no opener fits a closer of the kind.
+        let mut searched = HashMap::new();
+        for at in 0..pieces.len() {
+            let Some(emphasis) = pieces[at].emphasis.take() else {
                 continue;
             };
-            let left = |piece: &Piece| piece.run.text.len();
-            let used = match closer.marker {
-                '~' => closer.length,
-                _ => left(&self.pieces[opener])
-                    .min(left(&self.pieces[at]))
-                    .min(2),
-            };
-            for piece in &mut self.pieces[opener + 1..at] {
-                piece.emphasis = None;
-                let style = &mut piece.run.style;
-                match (closer.marker, used) {
-                    ('~', _) => style.strikethrough = true,
-                    (_, 1) => style.italic = true,
-                    _ => style.bold = true,
+            while emphasis.can_close && !pieces[at].run.text.is_empty() {
+                let from = searched.get(&emphasis.kind()).copied().unwrap_or(0);
+                let found = openers
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .take_while(|(_, (index, _))| *index >= from)
+                    .find(|(_, (_, opener))| opener.is_closed_by(emphasis))
+                    .map(|(place, (index, _))| (place, *index));
+                let Some((place, opener)) = found else {
+                    searched.insert(emphasis.kind(), at);
+                    break;
+                };
+                openers.truncate(place + 1);
+                let left = |index: usize| pieces[index].run.text.len();
+                let used = match emphasis.marker {
+                    '~' => emphasis.length,
+                    _ => left(opener).min(left(at)).min(2),
+                };
+                steps[opener + 1].count(emphasis.marker, used, 1);
+                steps[at].count(emphasis.marker, used, -1);
+                for index in [opener, at] {
+                    let text = &mut pieces[index].run.text;
+                    text.truncate(text.len() - used);
+                }
+                if pieces[opener].run.text.is_empty() {
+                    openers.pop();
                 }
             }
-            for index in [opener, at] {
-                let piece = &mut self.pieces[index];
-                piece.run.text.drain(..used);
-                if piece.run.text.is_empty() {
-                    piece.emphasis = None;
-                }
+            if emphasis.can_open && !pieces[at].run.text.is_empty() {
+                openers.push((at, emphasis));
             }
         }
-        for piece in &mut self.pieces[start..] {
-            piece.emphasis = None;
+        let mut around = Pairs::default();
+        for (piece, step) in pieces.iter_mut().zip(steps) {
+            around.add(step);
+            let style = &mut piece.run.style;
+            style.bold |= around.bold > 0;
+            style.italic |= around.italic > 0;
+            style.strikethrough |= around.strikethrough > 0;
         }
     }
 }
@@ -430,6 +487,11 @@ impl Side {
             Some(_) => Self::Punctuation,
         }
     }
+}
+
+/// As much of `text` as a link target can take up.
+fn beginning(text: &str) -> &str {
+    &text[..text.floor_char_boundary(MAX_ADDRESS)]
 }
 
 /// Reads `(url)` or `(url "title")`. Gives the length, and the address unless

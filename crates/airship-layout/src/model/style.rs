@@ -29,8 +29,12 @@ impl<'de> Deserialize<'de> for Dimension {
                 f.write_str("a number, a percentage or \"auto\"")
             }
 
-            fn visit_f64<E>(self, value: f64) -> Result<Dimension, E> {
-                Ok(Dimension::Points(value))
+            fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Dimension, E> {
+                if can_be_drawn(value) {
+                    Ok(Dimension::Points(value))
+                } else {
+                    Err(E::custom(format!("not a dimension: {value}")))
+                }
             }
 
             fn visit_i64<E>(self, value: i64) -> Result<Dimension, E> {
@@ -53,12 +57,19 @@ impl<'de> Deserialize<'de> for Dimension {
                 number
                     .trim()
                     .parse()
+                    .ok()
+                    .filter(|it| can_be_drawn(*it))
                     .map(build)
-                    .map_err(|_| E::custom(format!("not a dimension: {value}")))
+                    .ok_or_else(|| E::custom(format!("not a dimension: {value}")))
             }
         }
         deserializer.deserialize_any(DimensionVisitor)
     }
+}
+
+/// Drawing works with 32 bits, where a very large number becomes infinite.
+fn can_be_drawn(length: f64) -> bool {
+    (length as f32).is_finite()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

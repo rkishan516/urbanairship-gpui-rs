@@ -7,10 +7,12 @@ mod support;
 use airship_layout::VersionMatcher;
 use airship_layout::environment::{Environment, Extent, WindowSize};
 use airship_layout::model::{
-    AirshipLayout, LayoutColor, LayoutError, Presentation, Rgba, View, ViewKind,
+    AirshipLayout, Dimension, LayoutColor, LayoutError, Presentation, Rgba, Unsupported, View,
+    ViewKind,
 };
 use airship_layout::predicate::Predicate;
 use serde_json::{Value, json};
+use support::form::{checkbox, form, score};
 use support::stage::{column, label, with_state};
 
 fn document(view: Value) -> Value {
@@ -443,4 +445,64 @@ fn a_banner_can_count_in_milliseconds() {
     let zero = json!({ "duration_seconds": 0, "duration_milliseconds": 7500 });
     assert_eq!(seconds(zero), Some(7.5));
     assert_eq!(seconds(json!({ "duration_seconds": -5 })), None);
+}
+
+#[test]
+fn a_whole_number_can_be_written_with_a_point() {
+    let mut foods = json!({
+        "type": "checkbox_controller", "identifier": "foods",
+        "min_selection": 1, "max_selection": 2,
+        "view": column(vec![checkbox("fish"), checkbox("rice")]),
+    });
+    let mut rating = score("rating");
+    let mut layout = document(form("on_demand", vec![foods.clone(), rating.clone()]));
+    let expected = kinds(&AirshipLayout::from_value(layout.clone()).unwrap());
+
+    foods["min_selection"] = json!(1.0);
+    foods["max_selection"] = json!(2.0);
+    rating["style"]["start"] = json!(0.0);
+    rating["style"]["end"] = json!(10.0);
+    layout["view"] = form("on_demand", vec![foods, rating]);
+    layout["version"] = json!(1.0);
+    let read = AirshipLayout::from_value(layout.clone()).unwrap();
+    assert_eq!(read.unsupported_views(), Vec::<&Unsupported>::new());
+    assert_eq!(kinds(&read), expected);
+
+    layout["version"] = json!(3.0);
+    assert_eq!(
+        AirshipLayout::from_value(layout),
+        Err(LayoutError::UnsupportedVersion(3))
+    );
+}
+
+/// The inputs of a layout, without the identities that every view gets anew.
+fn kinds(layout: &AirshipLayout) -> Vec<String> {
+    let mut found = Vec::new();
+    layout.view.walk(&mut |view| match &view.kind {
+        ViewKind::CheckboxController(it) => {
+            found.push(format!("{:?} {:?}", it.min_selection, it.max_selection));
+        }
+        ViewKind::Score(it) => found.push(format!("{:?}", it.style)),
+        _ => {}
+    });
+    found
+}
+
+#[test]
+fn a_size_is_a_number_that_can_be_drawn() {
+    for bad in ["nan", "NaN%", "inf", "-infinity", "inf%", "1e400", "1e39"] {
+        let read = serde_json::from_value::<Dimension>(json!(bad));
+        assert!(read.is_err(), "{bad}: {read:?}");
+    }
+    assert!(serde_json::from_value::<Dimension>(json!(1e39)).is_err());
+    for (text, size) in [
+        ("80%", Dimension::Percent(80.0)),
+        (" 12.5 ", Dimension::Points(12.5)),
+        ("auto", Dimension::Auto),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<Dimension>(json!(text)).unwrap(),
+            size
+        );
+    }
 }

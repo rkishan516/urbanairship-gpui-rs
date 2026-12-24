@@ -173,15 +173,26 @@ fn a_button_that_validates_leaves_the_field(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_label_of_a_field_names_it(cx: &mut TestAppContext) {
-    let label = merged(
-        label("Your name"),
-        json!({ "labels": { "type": "labels", "view_id": "name", "view_type": "text_input" } }),
-    );
+    let label_of = |text, view: &str| {
+        let labels = json!({ "labels": { "type": "labels", "view_id": view } });
+        merged(label(text), labels)
+    };
+    let cabin = json!({
+        "type": "dropdown_input", "identifier": "cabin", "place_holder": "Choose one",
+        "text_appearance": {},
+        "options": { "type": "default", "options": [{ "reporting_value": "a", "label": "A" }] },
+    });
     let mut scene = Scene::open(
         cx,
-        full(form(vec![label, text_input("name", "text", json!({}))])),
+        full(form(vec![
+            label_of("Your name", "name"),
+            text_input("name", "text", json!({})),
+            label_of("Cabin", "cabin"),
+            cabin,
+        ])),
     );
     assert_eq!(scene.names_of("TextInput"), ["Your name"]);
+    assert_eq!(scene.names_of("ComboBox"), ["Cabin"]);
 }
 
 #[gpui::test]

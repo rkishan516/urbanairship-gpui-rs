@@ -6,21 +6,42 @@ use super::SceneState;
 use super::tree::Scope;
 use crate::model::{NodeId, ViewKind};
 
+/// What predicates read in one scope.
+#[derive(Debug, Clone)]
+pub(super) struct PredicateContext {
+    pub scope: Scope,
+    pub state: Value,
+    /// Goes up whenever `state` changes. 0 until it was worked out once.
+    pub revision: u64,
+}
+
+impl PredicateContext {
+    pub fn new(scope: Scope) -> Self {
+        Self {
+            scope,
+            state: Value::Null,
+            revision: 0,
+        }
+    }
+}
+
 impl SceneState {
     /// The state that the predicates of a view are matched against: the keys
     /// of its state controller, and the controllers around it under `$` names.
     pub fn context(&self, node: NodeId) -> &Value {
         self.nodes
             .get(&node)
-            .map_or(&Value::Null, |it| &self.contexts[it.context].1)
+            .map_or(&Value::Null, |it| &self.contexts[it.context].state)
     }
 
     pub(super) fn refresh_contexts(&mut self) -> bool {
         let mut has_changed = false;
         for index in 0..self.contexts.len() {
-            let current = self.compute_context(self.contexts[index].0);
-            if self.contexts[index].1 != current {
-                self.contexts[index].1 = current;
+            let state = self.compute_context(self.contexts[index].scope);
+            let context = &mut self.contexts[index];
+            if context.state != state {
+                context.state = state;
+                context.revision += 1;
                 has_changed = true;
             }
         }
