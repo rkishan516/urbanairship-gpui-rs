@@ -1,5 +1,6 @@
 //! Uses a preference center the way a person would, in GPUI's headless test windows.
-
+// GPUI knows no element by name in a release build. See "Headless tests" in docs/gpui-notes.md.
+#![cfg(debug_assertions)]
 #![allow(clippy::unwrap_used)]
 
 mod addresses;

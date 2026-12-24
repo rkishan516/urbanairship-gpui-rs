@@ -94,7 +94,7 @@ impl DeferredResolver {
                 Err(Error::Network(_) | Error::Timeout) => return Ok(DeferredOutcome::TimedOut),
                 Err(error) => return Err(error),
             };
-            let retry_after = retry_after(&response, self.core.clock.now_ms());
+            let retry_after = response.retry_after(self.core.clock.now_ms());
             match response.status {
                 200..=299 => {
                     return Ok(match response.json::<Value>() {
@@ -209,16 +209,4 @@ impl DeferredResolver {
         }
         Ok(body.into())
     }
-}
-
-/// Seconds, or an ISO 8601 date.
-fn retry_after(response: &HttpResponse, now_ms: i64) -> Option<Duration> {
-    let value = response.header("Retry-After")?.trim();
-    if let Ok(seconds) = value.parse() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let until = airship_core::clock::parse_iso8601(value)?;
-    Some(Duration::from_millis(
-        u64::try_from(until.saturating_sub(now_ms)).unwrap_or(0),
-    ))
 }

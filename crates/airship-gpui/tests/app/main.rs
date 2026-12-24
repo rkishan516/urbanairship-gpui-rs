@@ -1,4 +1,6 @@
 //! An app and its user, against a server on this computer.
+// GPUI knows no element by name in a release build. See "Headless tests" in docs/gpui-notes.md.
+#![cfg(debug_assertions)]
 #![allow(clippy::unwrap_used)]
 
 mod embedded;

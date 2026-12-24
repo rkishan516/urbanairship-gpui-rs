@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use airship::{
     ActionContext, ActionOutcome, Airship, Error, Result, preference_center::ContactLists,
@@ -15,10 +15,6 @@ use crate::{
     sdk::{AirshipExt, Sdk},
     stage,
 };
-
-/// How often to look whether the definition has changed. It comes with the rest of the remote
-/// data, and the SDK does not tell when that is new.
-const LOOK_AGAIN: Duration = Duration::from_secs(5);
 
 /// The preference center `id`, for a page or a window of the app.
 ///
@@ -37,13 +33,13 @@ pub fn preference_center(
     let text = sdk.hooks.preference_center_text.clone();
     let view = cx.new(|cx| {
         let services = Arc::new(Services(airship.clone()));
-        let mut view = PreferenceCenterView::new(id.clone(), services, images, window, cx);
+        let mut view = PreferenceCenterView::new(id, services, images, window, cx);
         view.set_theme(theme, cx);
         view.set_text(text, cx);
         view.set_conditions(airship.preference_centers().conditions(), cx);
         view
     });
-    let follow = follow(view.downgrade(), id, airship, cx);
+    let follow = follow(view.downgrade(), airship, cx);
     keep(follow, &view, cx).detach();
     view
 }
@@ -77,46 +73,27 @@ fn keep(task: Task<()>, view: &Entity<PreferenceCenterView>, cx: &mut App) -> Su
     cx.observe_release(view, move |_, _| drop(task))
 }
 
-fn follow(
-    view: WeakEntity<PreferenceCenterView>,
-    id: String,
-    airship: Airship,
-    cx: &mut App,
-) -> Task<()> {
+fn follow(view: WeakEntity<PreferenceCenterView>, airship: Airship, cx: &mut App) -> Task<()> {
     enum Change {
         OptIn,
         Contact,
-        Time,
+        Definition,
     }
     let opt_in = airship.push().opt_in_changes().map(|_| Change::OptIn);
     let contact = airship.contact().changes().map(|_| Change::Contact);
-    let clock = cx.background_executor().clone();
-    let ticks = stream::unfold((), move |()| {
-        let tick = clock.timer(LOOK_AGAIN);
-        async move {
-            tick.await;
-            Some((Change::Time, ()))
-        }
-    });
-    let mut changes = Box::pin(stream::select(stream::select(opt_in, contact), ticks));
+    let definitions = airship.preference_centers().changes();
+    let definitions = definitions.map(|_| Change::Definition);
+    let mut changes = stream::select(stream::select(opt_in, contact), definitions);
     cx.spawn(async move |cx: &mut AsyncApp| {
         let centers = airship.preference_centers();
-        let mut known: Option<Result<Option<PreferenceCenter>>> = None;
         while let Some(change) = changes.next().await {
             let is_open = match change {
                 Change::OptIn => {
                     let conditions = centers.conditions();
                     view.update(cx, |view, cx| view.set_conditions(conditions, cx))
                 }
-                Change::Contact => view.update(cx, |view, cx| view.refresh(cx)),
-                Change::Time => {
-                    let current = Some(centers.get(&id).await);
-                    let before = std::mem::replace(&mut known, current);
-                    if before.is_none() || before == known {
-                        continue;
-                    }
-                    view.update(cx, |view, cx| view.refresh(cx))
-                }
+                Change::Contact => view.update(cx, |view, cx| view.contact_changed(cx)),
+                Change::Definition => view.update(cx, |view, cx| view.refresh(cx)),
             };
             if is_open.is_err() {
                 return;

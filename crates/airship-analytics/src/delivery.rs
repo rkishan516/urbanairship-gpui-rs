@@ -5,8 +5,8 @@ use std::{
 };
 
 use airship_core::{
-    ApiRequest, CoreContext, Error, Feature, FeatureSet, HttpResponse, Result,
-    clock::parse_iso8601, runtime::TaskGuard, seams::Identity,
+    ApiRequest, CoreContext, Error, Feature, FeatureSet, Result, runtime::TaskGuard,
+    seams::Identity,
 };
 use serde_json::json;
 use tokio::sync::{Mutex, Notify};
@@ -270,7 +270,9 @@ impl Delivery {
             };
             let request = lane.request(&batch, self.core.clock.now_ms())?;
             let response = self.core.api.send(request).await?;
-            let asked = retry_after(&response, self.core.clock.now_ms()).unwrap_or_default();
+            let asked = response
+                .retry_after(self.core.clock.now_ms())
+                .unwrap_or_default();
             match response.into_success() {
                 Ok(_) => route.outbox.remove(&batch),
                 Err(error) if is_rejection(&error) => {
@@ -305,16 +307,5 @@ impl From<Error> for Failure {
 
 /// The server will never accept these reports.
 fn is_rejection(error: &Error) -> bool {
-    const REQUEST_TIMEOUT: u16 = 408;
-    error.is_client_error() && !error.is_retryable() && error.status() != Some(REQUEST_TIMEOUT)
-}
-
-/// Reads `Retry-After`, which is a number of seconds or an ISO 8601 date.
-fn retry_after(response: &HttpResponse, now_ms: i64) -> Option<Duration> {
-    let value = response.header("Retry-After")?.trim();
-    if let Ok(seconds) = value.parse() {
-        return Some(Duration::from_secs(seconds));
-    }
-    let wait_ms = parse_iso8601(value)?.saturating_sub(now_ms);
-    Some(Duration::from_millis(wait_ms.try_into().unwrap_or(0)))
+    error.is_client_error() && !error.is_retryable()
 }
