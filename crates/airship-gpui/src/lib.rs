@@ -138,3 +138,8 @@ pub use notifications::{FocusNotifications, handle_notification_response};
 pub use options::{Notifications, Options, SceneExtensions, Words};
 pub use preferences::{open_preference_center, preference_center};
 pub use sdk::{AirshipExt, init};
+
+// The examples in the README are doc tests, so that they always compile.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;

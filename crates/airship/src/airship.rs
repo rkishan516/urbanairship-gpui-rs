@@ -168,9 +168,9 @@ impl Airship {
         }
     }
 
-    /// Sends the edits and events that are queued, those of a message still on screen among them,
-    /// and stops reacting to pushes, contact and configuration changes. The app's actions and
-    /// navigation handler are released.
+    /// Sends the edits and events that are queued, those of a message still on screen among them.
+    /// Stops reacting to pushes and to changes of the contact and the configuration, and releases
+    /// the app's actions and navigation handler.
     ///
     /// The app is shut down whatever this returns. An error only tells why something could not be
     /// sent: [`Error::Timeout`] once `limit` has passed, [`Error::Network`] at once while offline,
@@ -218,6 +218,7 @@ impl Airship {
         inner.core.runtime.run(flush).await
     }
 
+    /// A handle that does not keep the SDK running.
     pub fn downgrade(&self) -> WeakAirship {
         WeakAirship(Arc::downgrade(&self.0))
     }
@@ -234,16 +235,24 @@ impl Airship {
     }
 
     /// Whether [`register`](Self::register) has a chance.
+    ///
+    /// It has none without a push service and a VAPID key, while the push feature is off, or after
+    /// the user denied the permission.
     pub async fn can_register(&self) -> bool {
         self.0.push.is_supported()
             && self.0.core.privacy.is_enabled(Feature::Push)
             && self.0.push.permission().await != PermissionStatus::Denied
     }
 
+    /// False until the user agrees, if the app starts with
+    /// [`data_collection_opt_in`](airship_core::ConfigBuilder::data_collection_opt_in).
     pub fn is_data_collection_enabled(&self) -> bool {
         self.0.core.privacy.is_data_collection_enabled()
     }
 
+    /// Turns everything the SDK collects on or off. The choice is kept for the next start.
+    ///
+    /// Fails with [`Error::FeatureCannotEnable`] when it is turned on while no feature is enabled.
     pub fn set_data_collection_enabled(&self, is_enabled: bool) -> Result<()> {
         self.0.core.privacy.set_data_collection_enabled(is_enabled)
     }
@@ -256,6 +265,8 @@ impl Airship {
         self.0.analytics.foreground();
     }
 
+    /// No window of the app is active any more. Ends the current screen visit, which resumes with
+    /// [`foreground`](Self::foreground).
     pub fn background(&self) {
         self.0.analytics.background();
     }
@@ -281,54 +292,67 @@ impl Airship {
         self.0.links.set_handler(handler);
     }
 
+    /// This installation, with its tags, attributes and subscription lists.
     pub fn channel(&self) -> &Channel {
         &self.0.channel
     }
 
+    /// The person behind the channel, who may have other channels too.
     pub fn contact(&self) -> &Contact {
         &self.0.contact
     }
 
+    /// Custom events, screens and associated identifiers.
     pub fn analytics(&self) -> &Analytics {
         &self.0.analytics
     }
 
+    /// Which features the SDK may use.
     pub fn privacy(&self) -> &PrivacyManager {
         &self.0.core.privacy
     }
 
+    /// The language and country that the SDK reports and shows messages for.
     pub fn locale(&self) -> &LocaleManager {
         &self.0.core.locale
     }
 
+    /// Asks the app's delegates for permissions, such as for notifications.
     pub fn permissions(&self) -> &PermissionsManager {
         &self.0.core.permissions
     }
 
+    /// Push notifications.
     pub fn push(&self) -> &Push {
         &self.0.push
     }
 
+    /// What pushes, messages and buttons can start.
     pub fn actions(&self) -> &Actions {
         &self.0.actions
     }
 
+    /// Connects scenes to the SDK, for an app that draws them itself.
     pub fn scenes(&self) -> &Scenes {
         &self.0.scenes
     }
 
+    /// Feature flags.
     pub fn feature_flags(&self) -> &FeatureFlags {
         &self.0.feature_flags
     }
 
+    /// The project's preference centers.
     pub fn preference_centers(&self) -> &PreferenceCenters {
         &self.0.preference_centers
     }
 
+    /// When and whether in-app messages show.
     pub fn in_app(&self) -> &InAppAutomation {
         &self.0.in_app
     }
 
+    /// Messages for places inside the app.
     pub fn embedded(&self) -> &EmbeddedViews {
         &self.0.embedded
     }
@@ -343,6 +367,7 @@ impl Airship {
         }
     }
 
+    /// What the app configured.
     pub fn config(&self) -> &Config {
         &self.0.core.config
     }
@@ -375,12 +400,16 @@ impl WeakAirship {
     }
 }
 
-/// See [`Airship::components`].
+/// The four components of the web SDK. See [`Airship::components`].
 #[derive(Clone, Copy)]
 pub struct Components<'a> {
+    /// [`Airship::embedded`].
     pub embedded_views: &'a EmbeddedViews,
+    /// [`Airship::feature_flags`].
     pub feature_flags: &'a FeatureFlags,
+    /// [`Airship::in_app`].
     pub in_app_automation: &'a InAppAutomation,
+    /// [`Airship::preference_centers`].
     pub preference_centers: &'a PreferenceCenters,
 }
 

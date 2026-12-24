@@ -28,14 +28,17 @@ pub trait AppHost: Send + Sync + 'static {
         Err(unsupported("opening URLs"))
     }
 
+    /// Offers the text to other programs.
     async fn share_text(&self, _text: &str) -> Result<()> {
         Err(unsupported("sharing"))
     }
 
+    /// Puts the text on the clipboard.
     async fn copy_text(&self, _text: &str) -> Result<()> {
         Err(unsupported("the clipboard"))
     }
 
+    /// Shows the preference center with this id.
     async fn open_preference_center(&self, _id: &str) -> Result<()> {
         Err(unsupported("showing a preference center"))
     }
@@ -60,6 +63,7 @@ pub struct RouterNavigation<F> {
 }
 
 impl<F: Fn(String) + Send + Sync + 'static> RouterNavigation<F> {
+    /// `navigate` gets the path. It runs on the SDK's runtime, not on the UI thread.
     pub fn new(base: Url, navigate: F) -> Self {
         Self { base, navigate }
     }

@@ -10,7 +10,21 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 
 "yes" means that the code does what Airship documents. Nothing has been tested against the live service.
 
-Names without a path are in the crate `airship`, and `airship-gpui` re-exports them all. `forms`, `scene_view` and `preference_view` are modules of `airship-gpui`. Message Center is not part of the Web SDK, so it is not here either.
+<!-- counts -->
+| Status | Rows |
+| --- | --- |
+| yes | 120 |
+| different | 38 |
+| no | 9 |
+| no, browser only | 9 |
+| All | 176 |
+<!-- /counts -->
+
+`python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
+
+Names without a path are in the crate `airship`, and `airship-gpui` re-exports them all. `forms`, `scene_view`, and `preference_view` are modules of `airship-gpui`. Message Center is not part of the Web SDK, so it is not here either.
+
+Airship's class reference also lists names from the inside of its SDK. They are not for apps, and the rows below leave them out: `_emitEffectiveFeatureChange`, `_sameFeatures`, `_transformNestedForm`, `applyRemoteConfig`, `createCountingEvaluate`, `createMockFeatureDb`, `createNotificationPermissionDelegate`, `isCompoundTrigger`, `isInAppEventTrigger`, `isPayloadOutOfDate`, `normalizeCss`, `queryPermission`, `transformTrackingFlags`, `IaxInteractionSubject`, and `IaxReportingSubject`.
 
 ## Set-up
 
@@ -19,13 +33,15 @@ Names without a path are in the crate `airship`, and `airship-gpui` re-exports t
 | Snippet and script, `UA.then` | `airship_gpui::init`, or `Airship::builder` without GPUI | different | A Rust crate. No script is loaded |
 | `appKey`, `token` | `Config::builder`, `Credential::Token` | yes | `Credential::Secret` as well |
 | US or EU script | `ConfigBuilder::site` | yes | `Site::Custom` takes any address. The EU hosts are unconfirmed |
+| Custom domain proxy | `ConfigBuilder::site` with `Site::Custom` | different | One address stands for all hosts of Airship. Nobody has tried it with a real proxy |
 | `vapidPublicKey` | `ConfigBuilder::vapid_public_key` | yes | Push also needs a push server, see [Push](#push) |
+| Default title, action URL, and icon for pushes | `ConfigBuilder::notification_defaults` | different | GPUI draws no icon in a system notification |
 | `appVersion` | `ConfigBuilder::app_version` | yes | |
 | `dataCollectionOptInEnabled` | `ConfigBuilder::data_collection_opt_in` | yes | |
 | `enabledFeatures` | `ConfigBuilder::enabled_features` | different | The Web SDK refuses to start when this is set together with `dataCollectionOptInEnabled`. This SDK accepts both |
-| `disableAnalytics` | `enabled_features` without `Feature::Analytics` | different | Only a default, which `PrivacyManager::enable` can undo. There is no permanent switch |
+| `disableAnalytics` | `ConfigBuilder::disable_analytics` | yes | Nothing can turn analytics on at runtime |
 | `workerUrl`, push worker | | no | Browser only |
-| Secure bridge, AMP | | no | Browser only |
+| Secure bridge, AMP, tag manager | | no | Browser only |
 | `components.inAppAutomation.enabled` | `ConfigBuilder::in_app_automation_enabled` | yes | |
 | `components.inAppAutomation.startInPausedState` | `ConfigBuilder::start_in_paused_state` | yes | |
 | `components.inAppAutomation.displayIntervalMs` | `ConfigBuilder::display_interval` | yes | A `Duration` |
@@ -44,16 +60,23 @@ Names without a path are in the crate `airship`, and `airship-gpui` re-exports t
 | `canRegister()` | `Airship::can_register` | yes | |
 | `create()` | `Airship::create` | yes | |
 | `register()` | `Airship::register` | yes | See [Push](#push) |
+| `ChannelRegistrationResult` | `ChannelId` | yes | |
 | `getNotificationPermission()` | `Push::permission` | different | `NotSupported` instead of `undefined` |
 | `isDataCollectionEnabled()` | `Airship::is_data_collection_enabled` | yes | |
 | `setDataCollectionEnabled()` | `Airship::set_data_collection_enabled` | yes | |
-| Event `channel` | `Channel::created` | yes | A stream of channel ids |
+| Event `channel` | `Channel::created`, `Channel::id`, `Channel::wait_for_id` | different | The web event fires when a channel is registered, loaded, or changed. `created` emits only the id of a new channel. Read `id` when your app starts, or await `wait_for_id`, and follow `created` after that |
 | Event `push` | `Push::messages` | yes | `Push::events` also says when to show and close a notification |
 | `channel`, `contact`, `analytics`, `locale`, `permissions`, `components` | Methods of the same names on `Airship` | yes | |
 | `privacyManager` | `Airship::privacy` | yes | |
 | `handlers` | `Airship::set_navigation_handler` | yes | There is no object in between |
 | `CustomEvent`, `errors` | `CustomEvent`, `Error` | yes | |
-| `plugins.get()`, `plugins.load()` | | no | Browser only. The two plugins are part of `airship-gpui` |
+| `plugins.get()`, `plugins.load()`, `Plugins` | | no | Browser only. The two plugins are part of `airship-gpui` |
+
+`Airship` has these calls that the Web SDK does not need:
+
+- `foreground` and `background` say whether a window of the app is active. `airship-gpui` calls them.
+- `ready` waits until the SDK has started.
+- `shutdown` sends what is queued, up to a time limit, and stops the SDK. `airship-gpui` calls it when the app quits. A page has no such moment.
 
 ## `UaSDK.Channel`
 
@@ -74,13 +97,17 @@ Names without a path are in the crate `airship`, and `airship-gpui` re-exports t
 | `editTags()`, `editAttributes()` | `Contact::edit_tags`, `Contact::edit_attributes` | yes | |
 | `subscriptions.list()`, `subscriptions.edit()` | `Contact::subscriptions` with `list` and `edit` | yes | |
 | `associateChannel()` | `Contact::associate_channel` | yes | |
-| `registerEmail()` | `Contact::register_email`, `EmailOptions` | yes | Opt-in dates, double opt-in, properties, and consent to open and click tracking. Returns the channel id |
+| `registerEmail()`, `TrackingConsent` | `Contact::register_email`, `EmailOptions`, `TrackingConsent` | yes | Opt-in dates, double opt-in, properties, and consent to open and click tracking. Returns the channel id |
 | `registerSms()` | `Contact::register_sms` | yes | Returns the channel id |
 | `registerOpen()` | `Contact::register_open` | yes | Takes identifiers as well |
-| Event `conflict`, `ConflictEvent` | `Contact::conflicts`, `ContactConflict` | different | The data is the same. `airship` does not export the type of the field `edits`, so an app can read the field and cannot name its type |
+| Event `conflict`, `ConflictEvent` | `Contact::conflicts`, `ContactConflict` | yes | `edits` holds the tags, attributes, and subscriptions as `AudienceEdits` |
 | `AssociatedChannel` | `AssociatedChannel` | yes | |
 
-`Contact` also has `named_user_id`, `changes` and `validate_sms`, which the Web SDK does not document. `channels`, `resend_opt_in` and `disassociate_channel` manage the email addresses and phone numbers of the contact, as in the mobile SDKs.
+The rest of `Contact` has no public counterpart in the Web SDK:
+
+- `named_user_id` and `changes` tell the app who the contact is.
+- `channels`, `resend_opt_in`, and `disassociate_channel` manage the email addresses and phone numbers of the contact. They call the endpoints of Airship's Android and iOS SDKs. The documentation of the Web SDK does not name these endpoints, so it is unconfirmed that Airship accepts these calls from a web channel. A preference center uses them where its definition asks for addresses.
+- `validate_sms` checks a phone number with Airship. The Android SDK has the same call.
 
 ## Editors
 
@@ -89,14 +116,14 @@ In all of them, `apply` stores the change and returns. Delivery happens in the b
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `TagEditor` `add`, `remove`, `set`, `apply` | `TagEditor`, same names | yes | |
-| `TagList`, `TagMutationsPayload` | `TagMutations` in `airship-channel` | different | Not exported by `airship` |
+| `TagList`, `TagMutationsPayload` | `TagMutations` | yes | |
 | `AttributeEditor.set()` with a string, number or date | `AttributeEditor::set`, `AttributeValue` | yes | |
 | `AttributeEditor.set()` with an object | `AttributeEditor::set_json` | yes | The instance and the expiry are arguments, not part of the name and value |
 | `AttributeEditor.remove()`, `apply()` | `remove`, `remove_json`, `apply` | yes | |
-| `SubscriptionListManager`, `SubscriptionListEditor` | `ChannelSubscriptions`, `SubscriptionListEditor` | yes | |
-| `ScopedSubscriptionListManager`, `ScopedSubscriptionListEditor` | `ContactSubscriptions`, `ScopedSubscriptionListEditor`, `Scope` | yes | |
+| `SubscriptionListManager`, `SubscriptionListEditor` `subscribe`, `unsubscribe`, `apply` | `ChannelSubscriptions`, `SubscriptionListEditor` | yes | |
+| `ScopedSubscriptionListManager`, `ScopedSubscriptionListEditor`, `ScopedSubscriptionListIdentifier` | `ContactSubscriptions`, `ScopedSubscriptionListEditor`, `Scope` | yes | |
 | `AssociatedIdentifiersManager` `list`, `edit` | `Analytics::associated_identifiers` with `list` and `edit` | yes | |
-| `AssociatedIdentifiersEditor` `add`, `remove`, `set`, `clear`, `apply` | `AssociatedIdentifiersEditor`, same names | yes | |
+| `AssociatedIdentifiersEditor` `add`, `remove`, `set`, `clear`, `apply` | `AssociatedIdentifiersEditor`, same names | yes | A channel can have 20 identifiers. A key or an identifier has 1 to 255 characters. `apply` returns an error for more |
 
 ## `PrivacyManager`
 
@@ -122,10 +149,12 @@ In all of them, `apply` stores the change and returns. Delivery happens in the b
 | --- | --- | --- | --- |
 | `new CustomEvent(name, value, properties, transactionId)` | `CustomEvent::new` with `value`, `property`, `properties`, `transaction_id` | yes | |
 | `interactionId`, `interactionType` | `CustomEvent::interaction` | different | The Web SDK fills in the page URL when they are absent. This SDK leaves them out |
-| `track()` | `Analytics::track` | yes | Returns the operation id |
+| `track()` | `Analytics::track` | different | On the web it rejects while there is no channel. Here the event waits in the queue, and the SDK sends it once there is one. It returns the operation id. With analytics or data collection off, both refuse the event |
 | `templates.account.RegisterEvent` | `templates::account::registered` | yes | |
 | `templates.media` `BrowsedContentEvent`, `ConsumedContentEvent`, `StarredContentEvent`, `SharedContentEvent`, `MediaEvent` | `templates::media` `browsed`, `consumed`, `starred`, `shared`, `Content` | yes | |
 | `templates.retail` `BrowsedEvent`, `AddedToCartEvent`, `PurchasedEvent`, `StarredProductEvent`, `SharedProductEvent`, `RetailEvent` | `templates::retail` `browsed`, `added_to_cart`, `purchased`, `starred`, `shared`, `Product` | yes | |
+
+The name, the interaction type, the transaction id, and each text property can have 255 characters. `track` returns `Error::Validation` for a longer one. An interaction id that is too long is cut and gets a hash at its end, as on the web. All properties of an event together can have 32,768 characters as JSON.
 
 ## `ComponentManager`
 
@@ -148,7 +177,11 @@ In all of them, `apply` stores the change and returns. Delivery happens in the b
 | `FlagControlOptions`, `VariableControlOptions` | Evaluated inside the SDK | yes | An app cannot read them |
 | Automated rollouts, A/B tests | Evaluated inside the SDK | yes | The rules for the audience follow the mobile SDKs |
 
+Create the channel before you ask for a flag. The Web SDK has no flags without one. In this SDK, `get` waits for the channel and the contact first. After 15 seconds or more it answers for a flag that depends on neither, and fails with `Error::Timeout` for one that does.
+
 ## In-app automation
+
+The Web SDK calls this part `InAppAutomationManager`.
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
@@ -160,7 +193,7 @@ In all of them, `apply` stores the change and returns. Delivery happens in the b
 | `setCustomViewDelegate()`, `InAppCustomViewDelegate.onCustomViewShown()` | `Options::scene_extensions`, `SceneExtensions::view` with `HostView::Custom` | different | Set once at the start. The app returns a GPUI view. A message with a custom view that the app does not provide is not shown |
 | `InAppCustomViewHandler.destroy()` | Dropping the view | yes | |
 | `LedgerConfig`, `BaseLedgerEvent`, `ExecutionLedgerEvent`, `TriggeredLedgerEvent` | Evaluated inside the SDK | yes | An app cannot read them |
-| `ExclusionRule`, `ExclusionSet`, `SelfExclusionRule`, `SelfExclusionSet` | Evaluated inside the SDK | yes | The limits follow the mobile SDKs |
+| `ExclusionRule`, `ExclusionSet`, `SelfExclusionRule`, `SelfExclusionSet` | Evaluated inside the SDK | yes | The rules follow the mobile SDKs |
 | `AnySource`, `OwnScheduleSource`, `OtherSchedulesSource`, `ScheduleSource` | Evaluated inside the SDK | yes | |
 | `BaseEventMatch`, `ExecutionEventMatch`, `TriggeredEventMatch` | Evaluated inside the SDK | yes | |
 | `CurrentSharedGroup`, `NotCurrentSharedGroup`, `SharedGroupId` | Evaluated inside the SDK | yes | |
@@ -170,7 +203,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| Scenes and their forms | Drawn by `AirshipLayer` | different | Rounded corners do not clip what scrolls through them. There are no blend modes and no parallax |
+| Scenes and their forms, `EmailRegistrationReport`, `SmsRegistrationReport` | Drawn by `AirshipLayer` | different | Rounded corners do not clip what scrolls through them. There are no blend modes and no parallax |
 | Banners, modals and full-screen messages | Drawn by `AirshipLayer` | yes | |
 | HTML messages | `SceneExtensions` with `HostView::Web` | different | Shown only if the app supplies a web view |
 | Web views in scenes | `SceneExtensions` with `HostView::Web` | different | Without one, a button opens the page in the browser |
@@ -178,9 +211,9 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Multi-select dropdowns | | no | The web guide does not mention them |
 | AI inference | | no | Such settings are ignored. The web guide does not mention it |
 | Region triggers | | no | They never fire, on the web either |
-| URL triggers | `Airship::set_url` | different | An app has no page URL, so it has to report where the user is |
-| Scene chaining | Evaluated inside the SDK | yes | |
-| Actions in scenes | `Actions` | different | An action from a tap on anything but a button counts as passive, so sharing and copying do not run there |
+| URL triggers | `Airship::set_url` | different | An app has no page URL, so it has to report where the user is. It can do so at any time. The Web SDK looks at the URL when the page loads |
+| Scene chaining, frequency limits, display windows | Evaluated inside the SDK | yes | |
+| Actions in scenes | `Actions` | yes | Whatever the user does in a scene counts as an interaction, be it a click, a key, a gesture, or an answer. Only actions that run by themselves are passive. The SDK refuses to share or copy for those |
 | Copy to clipboard | Action `clipboard_action` | yes | |
 | Permission requests from scenes | Action `prompt_permission_action` | yes | Needs a delegate for each permission except notifications |
 | Email tracking consent in scenes | Sent with the registration | yes | |
@@ -202,22 +235,25 @@ What messages can contain, from the web guide and the mobile SDKs:
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `PreferenceCenterManager` `list`, `get` | `PreferenceCenters::list`, `PreferenceCenters::get` | yes | `open` and `save` help an app that draws its own |
+| `PreferenceCenterManager` `list`, `get` | `PreferenceCenters::list`, `PreferenceCenters::get` | yes | `changes` reports edits made at Airship. `open` and `save` help an app that draws its own |
 | `PreferenceCenter`, `Options`, `CommonDisplay` | `PreferenceCenter`, `preference_center::Options`, `preference_center::Display` | yes | The model follows the mobile SDKs |
 | `CommonSection`, `LabeledSectionBreak` | `preference_center::Section` | yes | |
 | `ChannelSubscriptionItem`, `ContactSubscriptionItem` | `preference_center::Item` | yes | |
 | `ContactSubscriptionGroupItem`, `ContactSubscriptionGroupItemComponent` | `preference_center::Item`, `GroupComponent` | yes | |
 | `AlertItem`, `Button`, `IconDisplay` | `preference_center::Item`, `AlertButton`, `AlertDisplay` | yes | |
 | `NotificationOptInCondition` | `preference_center::Condition` | yes | |
+| `Options.merge_channel_data_to_contact` | `preference_center::Options` | yes | The page and `PreferenceCenters::open` count the lists of the channel as lists of the contact too |
 | `Actions.enable_feature` | Action `enable_feature` | yes | |
 | Preference center page | `airship_gpui::preference_center`, `open_preference_center` | different | Drawn in the app. The Web SDK leaves this to a hosted page or to your site |
+
+On the web, a preference center needs a channel. Here `list` and `get` work without one, but the first call can wait 15 seconds for the contact if the project has data of its own for each contact. Saved choices are sent once there is a channel.
 
 ## Navigation
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `HandlersManager.setNavigationHandler()` | `Options::on_open_url`, `Airship::set_navigation_handler` | yes | |
-| `HandlersManager.createRouterNavigationHandler()` | `RouterNavigation::new` | yes | One base URL instead of `basePath` |
+| `HandlersManager.createRouterNavigationHandler()`, `RouterNavigationHandlerOptions` | `RouterNavigation::new` | different | One base URL stands for the origin and `basePath`. The Web SDK waits for `navigate`, and opens the URL itself if that fails. Here `navigate` returns nothing, so implement `NavigationHandler` if your router can refuse a path |
 | `NavigationHandler.openUrl()` | `NavigationHandler::open_url` | different | Also gets the URL of a clicked push, which the Web SDK does not pass on. Neither passes links in the text of a scene |
 
 A URL that no handler takes opens in the system's browser, if its scheme is `http`, `https`, `mailto`, `tel` or `sms`. The SDK refuses other schemes.
@@ -264,11 +300,14 @@ The Web SDK documents these as features of the browser and its service worker.
 | The browser shows the notification | `Options::notifications` | different | Cards in the window by default, or system notifications |
 | A click opens the site if no tab is open | `Options::on_open_window` | different | The app opens its own window. Without the hook, only a URL opens |
 | Title, text and buttons | Shown | yes | |
-| Image, sound and badge | | no | GPUI has none for notifications |
+| Icon and image | Shown in the cards | different | GPUI draws neither in a system notification |
+| Sound and badge | | no | GPUI has none for notifications |
 | Report of a dismissed notification | `Push::notification_dismissed` | different | Windows does not tell the app about it |
 | Actions on click, for URLs, tags, subscription lists, scenes and custom events | Run by the SDK | yes | |
 
 ## Forms plugin
+
+The Web SDK loads `AirshipSubscriptionFormFactory` as a plugin. Its options `EmailFormOptions`, `SmsFormOptions`, `FormOptionsBase`, and `DisplayOptions` are `SubscriptionOptions` here. `SubscriptionPluginModalOptions` is `ModalOptions`.
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
@@ -276,17 +315,33 @@ The Web SDK documents these as features of the browser and its service worker.
 | `setupModalForm()` | `airship_gpui::subscription_modal` | yes | |
 | `SubscriptionPluginForm.destroy()` | Dropping the entity | yes | |
 | `SubscriptionPluginModalForm` `open`, `close`, `destroy` | `SubscriptionModal::open`, `close`, dropping it | yes | Escape closes it as well |
-| Events `open`, `close` | `ModalEvent` | yes | |
-| `onRegister`, event `registration`, `EmailRegistrationEvent`, `SmsRegistrationEvent` | `SubscriptionEvent::Registered`, `Registration` | yes | Carries the channel id as well |
+| Events `open`, `close`, `ModalEvents` | `ModalEvent::Opened`, `ModalEvent::Closed` | yes | |
+| `onRegister`, `EmailRegistrationEvent`, `SmsRegistrationEvent` | `SubscriptionEvent::Registered`, `Registration` | yes | Carries the channel id as well. `SubscriptionEvent::Failed` reports an error |
+| Event `registration` of the factory | `SubscriptionEvent::Registered` | different | On the web, one event covers all forms. Here each form and each modal emits its own, so subscribe to each |
 | `platform` | `FormChannels` | yes | Email, SMS or both |
 | `size` | `FormSize` | yes | |
 | `i18n`, `defaultTranslation`, `Translation`, `Translations` | `Translations`, `FormText`, `FormString` | different | The terms and the footer may contain links, bold, italic and underlined text and line breaks. Other HTML is not drawn |
 | `dismissAfterSubmitDelay` | `ModalOptions::dismiss_after_success` | yes | |
-| `automatic` `appearDelay`, `disappearDelay`, `askAgainDelay`, `displayPredicate` | `Automatic`, `Timing` | different | The SDK never opens a modal for a user who registered through it. Each modal id has its own memory, and on the web all modals share one |
-| Email `doubleOptIn`, `getProperties` | `CommercialOptIn::Double` | yes | |
+| `automatic`, `SubscriptionPluginModalTiming` `appearDelay`, `disappearDelay`, `askAgainDelay`, `displayPredicate` | `ModalOptions::automatic`, `Automatic`, `Timing` | different | The SDK never opens a modal for a user who registered through it. Each modal id has its own memory, and on the web all modals share one |
+| Email `doubleOptIn` | `EmailChannel::commercial`, `CommercialOptIn::Double` | yes | |
+| Email `getProperties` | `CommercialOptIn::Double` with `properties` | yes | The SDK asks for them right before it registers the address |
 | `senderId` | `SmsChannel::new` | yes | |
 | `country` | `SmsChannel::country` | different | Any calling code, and several countries to choose from. The Web SDK knows two countries |
 | HTML templates and CSS | | no | `Theme` sets colours, the font and the corner radius |
+
+Each field of `Translation` is a `FormString`, except `terms`:
+
+| `Translation` | `FormString` |
+| --- | --- |
+| `terms` | The argument of `FormText::new` |
+| `heading`, `footer`, `bannerUrl` | `Heading`, `Footer`, `BannerUrl` |
+| `submitButton` | `Submit` |
+| `successHeading`, `successMessage` | `SuccessHeading`, `SuccessMessage` |
+| `placeholderEmail`, `placeholderMsisdn` | `EmailPlaceholder`, `PhonePlaceholder` |
+| `invalidEmail`, `invalidMsisdn` | `InvalidEmail`, `InvalidPhone` |
+| `genericError` | `Failed`. `Refused` and `Unreachable` say more about what went wrong |
+
+Texts that you leave out are in English or French. The Web SDK shows no success message when `successMessage` is missing. This SDK shows its own.
 
 ## HTML prompt plugin
 
@@ -300,5 +355,6 @@ The Web SDK documents these as features of the browser and its service worker.
 | `logo` | `PromptOptions::logo` | yes | |
 | `stylesheet` | `PromptOptions::theme` | different | Colours, no CSS |
 | `prompt()` | `OptInPrompt::prompt` | different | Takes no options for one call |
+| `UA`, the name of the global variable | | no | Browser only |
 
-Version 2.0 of the Web SDK removed the hosted registration page, so it has no counterpart here.
+Version 2.0 of the Web SDK removed the hosted registration page and other parts of version 1. They have no counterpart here.

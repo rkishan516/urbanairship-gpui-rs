@@ -85,6 +85,7 @@ impl AirshipBuilder {
         self
     }
 
+    /// Asked first whenever the SDK opens a URL. See [`Airship::set_navigation_handler`].
     pub fn navigation_handler(mut self, handler: Arc<dyn NavigationHandler>) -> Self {
         self.navigation = Some(handler);
         self
@@ -96,6 +97,7 @@ impl AirshipBuilder {
         self
     }
 
+    /// Receives pushes some other way. Replaces [`push_server`](Self::push_server).
     pub fn push_transport(mut self, transport: Arc<dyn PushTransport>) -> Self {
         self.push = PushService::Custom(transport);
         self

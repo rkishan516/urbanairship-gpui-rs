@@ -1,6 +1,6 @@
 # Airship for GPUI
 
-An Airship client for desktop apps written in Rust with [GPUI](https://crates.io/crates/gpui). It gives such an app what the Airship Web SDK gives a website: channels and contacts, custom events, feature flags, push notifications, scenes, embedded views, preference centers and subscription forms. Everything the user sees is drawn with GPUI.
+An Airship client for desktop apps written in Rust with [GPUI](https://crates.io/crates/gpui). It gives such an app what the Airship Web SDK gives a website: channels and contacts, custom events, feature flags, push notifications, scenes, embedded views, preference centers, and subscription forms. Everything the user sees is drawn with GPUI.
 
 This is an unofficial project. Airship did not make it and does not support it.
 
@@ -27,9 +27,9 @@ gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 ```
 
-Then start the SDK, and put an `AirshipLayer` into the root view of each window that may show messages:
+This is a whole program. It starts the SDK, and puts an `AirshipLayer` into the root view of its window. Each window that may show messages needs one:
 
-```rust
+```rust,no_run
 use airship_gpui::{AirshipLayer, Config, Credential, Options};
 use gpui::{App, Context, Entity, Window, WindowOptions, div, prelude::*};
 
@@ -77,12 +77,23 @@ fn main() {
 What to know about these lines:
 
 - `init` starts the SDK. Call it once, before the app opens a window.
-- `create` registers the app as a channel. Airship counts a channel as a user, which may affect your bill, so you choose when to call it.
-- `storage_dir` is where the SDK keeps the channel, queued events and settings. Give it a directory that belongs to your app. Without one, everything is forgotten when the app quits, and each start creates a new channel.
+- `create` registers the app as a channel. Airship counts a channel as a user, which may affect your bill, so you choose when to call it. Until then, the SDK keeps your changes and events, and sends none of them.
+- `storage_dir` is where the SDK keeps the channel, queued events, and settings. Give it a directory that belongs to your app. Without one, everything is forgotten when the app quits, and each start creates a new channel.
 - For a project in Airship's EU data center, add `.site(Site::Eu)`.
 - `AirshipLayer` takes no room in the layout. It draws messages above everything else in the window, and tells the SDK at once when the user comes to the window. Render it for as long as the window is open: a layer that is not drawn gets no messages.
 
 `cx.airship()` returns the SDK everywhere else in the app. The trait `AirshipExt` provides it. Its futures run in any GPUI task, and you do not need tokio.
+
+## From here to a message, a preference center, and a push
+
+To see all three without an account, [run the demo](#run-the-demo) first. Then try them in your app. Nobody has done these steps with the live service yet, so expect surprises, above all in the last one:
+
+1. Start the program above. It prints the id of its channel. Keep the id, because you can use it to send to this one app.
+2. **A message.** Make a scene or an in-app message for web channels in the Airship dashboard. Give it a trigger that your app reaches, such as the start of the app or a screen, and an audience that contains your channel. Publish it, and start the program again. The message appears in the `AirshipLayer`. For a screen trigger, report the screen as in [Custom events and screens](#custom-events-and-screens).
+3. **A preference center.** Make one in the dashboard, and copy its id. Call `airship_gpui::open_preference_center("the id", cx)` from a button or a menu item. [Preference center](#preference-center) shows how to put it on a page instead.
+4. **A push.** This step needs a push server that you choose, so it is the hardest. Set the server and your VAPID public key as in [Push notifications](#push-notifications), call `airship.register()` once the user agrees, and send a push to your channel from Airship. It is unconfirmed that Airship delivers to such a server.
+
+If nothing appears, read the log of the SDK. It writes the log with the crate `tracing`, so any `tracing` subscriber shows it.
 
 ## Identify a contact
 
@@ -102,7 +113,7 @@ fn signed_in(user_id: String, cx: &mut gpui::App) {
 
 When the user signs out, call `airship.contact().reset().await`. To register an email address or a phone number, use a [form](#subscription-forms), or `register_email` and `register_sms` on the contact.
 
-## Tags, attributes and subscription lists
+## Tags, attributes, and subscription lists
 
 ```rust
 use airship_gpui::{Airship, Scope};
@@ -150,7 +161,7 @@ async fn bought(airship: Airship) -> airship_gpui::Result<()> {
 }
 ```
 
-Events and screens also trigger in-app messages. The module `templates` has ready-made events for retail, media and accounts.
+Events and screens also trigger in-app messages. The module `templates` has ready-made events for retail, media, and accounts.
 
 ## Feature flags
 
@@ -168,6 +179,8 @@ async fn shows_new_checkout(airship: Airship) -> airship_gpui::Result<bool> {
 ```
 
 `flag.data` holds the variables of the flag. Call `track_interaction` when the user meets the feature.
+
+Create the channel before you ask for a flag. Without one, `get` waits 15 seconds or more, and can fail with `Error::Timeout`.
 
 ## Push notifications
 
@@ -226,7 +239,7 @@ Render the returned entity anywhere in the window. `airship.push().opt_out().awa
 
 ## Scenes and in-app automation
 
-Scenes, banners and modals that you make in the Airship dashboard appear in the `AirshipLayer` when their triggers fire. You need a channel, and nothing else. Report screens and events, as above, so that triggers have something to react to.
+Scenes, banners, and modals that you make in the Airship dashboard appear in the `AirshipLayer` when their triggers fire. You need a channel, and nothing else. Report screens and events, as above, so that triggers have something to react to.
 
 To hold messages back, during a checkout for example:
 
@@ -282,7 +295,7 @@ fn with_store_map(options: Options) -> Options {
 }
 ```
 
-The same trait supplies a web view and a video player. This SDK has neither.
+The same trait supplies a web view and a video player. This SDK has neither, so it shows no HTML and no video by itself.
 
 Scenes and preference centers are light or dark as the window is. If your app has a theme of its own, choose with `Options::scheme`.
 
@@ -334,11 +347,11 @@ fn show_settings_over_the_window(cx: &mut App) -> airship_gpui::Result<()> {
 }
 ```
 
-Give the page a parent that has a height. Set colours, fonts and texts with `Options::preference_center_theme` and `preference_center_text`. To draw a preference center yourself, read its definition with `airship.preference_centers()`.
+Give the page a parent that has a height. Set colors, fonts, and texts with `Options::preference_center_theme` and `preference_center_text`. To draw a preference center yourself, read its definition with `airship.preference_centers()`.
 
 ## Subscription forms
 
-A form that registers an email address, a phone number or both. The terms are required, because the user agrees to them.
+A form that registers an email address, a phone number, or both. The terms are required, because the user agrees to them.
 
 ```rust
 use airship_gpui::forms::{
@@ -384,13 +397,15 @@ fn turn_off_analytics(airship: &Airship) -> airship_gpui::Result<()> {
 }
 ```
 
-The SDK remembers the choice for the next start. The features are `Push`, `InAppAutomation`, `TagsAndAttributes`, `Contacts`, `FeatureFlags` and `Analytics`. Calls that need a disabled feature return an error.
+The SDK remembers the choice for the next start. The features are `Push`, `InAppAutomation`, `TagsAndAttributes`, `Contacts`, `FeatureFlags`, and `Analytics`. Calls that need a disabled feature return an error.
+
+For an app that must never send analytics, `Config::builder(..).disable_analytics(true)` turns them off for good.
 
 Informing your users and collecting their consent is your responsibility.
 
 ## Actions
 
-Buttons, scenes and pushes can carry actions, such as opening a link or adding a tag. The SDK runs Airship's own actions. Your app can add more:
+Buttons, scenes, and pushes can carry actions, such as opening a link or adding a tag. The SDK runs Airship's own actions. Your app can add more:
 
 ```rust
 use std::sync::Arc;
@@ -419,7 +434,7 @@ fn with_cart(options: Options) -> Options {
 
 This one needs the crates `async-trait` and `serde_json`. If `before_start` returns an error, the SDK does not start, and `init` returns that error.
 
-An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel` and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`.
+An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel`, and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`.
 
 ## Run the demo
 
@@ -444,7 +459,7 @@ To run the demo against your Airship project, set these environment variables. T
 
 The demo receives no pushes then, because it sets no push server.
 
-Smaller examples show one part each: `gallery` in `airship-ui`, `scenes` in `airship-scene-view`, `forms` in `airship-forms` and `preference_center` in `airship-preference-view`.
+Smaller examples show one part each: `gallery` in `airship-ui`, `scenes` in `airship-scene-view`, `forms` in `airship-forms`, and `preference_center` in `airship-preference-view`.
 
 ## Crates
 
@@ -459,7 +474,7 @@ A GPUI app needs only `airship-gpui`, which re-exports the others where you need
 | `airship-analytics` | Events, screens, sessions, associated identifiers |
 | `airship-audience` | Audience rules, evaluated on the device |
 | `airship-remote` | Remote data, feature flags, preference center definitions |
-| `airship-automation` | Triggers, limits and the queue of in-app messages |
+| `airship-automation` | Triggers, limits, and the queue of in-app messages |
 | `airship-layout` | Scenes as data and state, without drawing |
 | `airship-push` | Web Push messages and the autopush connection |
 | `airship-ui` | GPUI widgets that know nothing about Airship |
@@ -477,7 +492,7 @@ The notes in [docs/protocol](docs/protocol) describe what the SDK sends and expe
 | Built and tested | Yes | No | No |
 | System notifications | Text and buttons | Only from an app bundle, untested | Untested |
 
-- System notifications carry a title, a text and buttons. GPUI has no image, sound or badge for them.
+- System notifications carry a title, a text, and buttons. GPUI has no image, sound, or badge for them.
 - On Windows the SDK does not learn that a notification was dismissed.
 - GPUI has no share sheet. Text that a message shares goes to the clipboard, unless `Options::on_share` does something else.
 
@@ -485,18 +500,19 @@ The notes in [docs/protocol](docs/protocol) describe what the SDK sends and expe
 
 Unconfirmed against Airship's service:
 
-- Every request and response. The formats come from the documentation and from the behaviour of the public SDKs.
+- Every request and response. The formats come from the documentation and from the behavior of the public SDKs.
 - The hosts of the EU data center.
 - Push delivery to an autopush endpoint, as described [above](#push-notifications).
-- Audience rules, frequency limits, message variants and the preference center model. The Web SDK documentation covers them only in part, so they follow Airship's mobile SDKs.
+- Audience rules, frequency limits, message variants, and the preference center model. The Web SDK documentation covers them only in part, so they follow Airship's mobile SDKs.
 
 Not there:
 
-- Region triggers, AI inference in scenes and dropdowns with several choices.
+- Region triggers, AI inference in scenes, and dropdowns with several choices.
+- Pushes while the app is not running.
 - A web view and video playback. A video or web view in a scene becomes a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`.
 - The action `rate_app_action`. The SDK skips it like an unknown action.
 - The Message Center, which the Web SDK does not have either.
-- APIs that only mean something in a browser, such as service workers, the secure bridge, AMP and plugin loading.
+- APIs that only mean something in a browser, such as service workers, the secure bridge, AMP, and plugin loading.
 
 Different because of GPUI:
 
@@ -512,7 +528,7 @@ Different because of GPUI:
 cargo test --workspace
 ```
 
-The tests use GPUI's test platform and the mock server. They open no windows, and connect only to your own computer.
+The tests use GPUI's test platform and the mock server. They open no windows, and connect only to your own computer. The Rust examples in this file are part of the tests, so they compile.
 
 ## License
 
