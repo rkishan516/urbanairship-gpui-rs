@@ -10,7 +10,7 @@ use airship_channel::{
 use airship_core::{CoreContext, Error, HttpRequest, Method, Result};
 use airship_layout::{
     model::{self, AsyncViewAuth, EmailOptIn, EmailRegistration, SmsRegistration},
-    report::{LayoutContext, Report},
+    report::{Cause, LayoutContext, Report},
     scene::{AsyncViewError, AttributeChange, ChannelRegistration, InputToValidate, InputVerdict},
 };
 use airship_push::ActionSubject as Subject;
@@ -144,7 +144,7 @@ impl SceneSession {
             reporter: self.reporter.clone(),
             layout: context.to_json(),
         };
-        let is_user_interaction = context.button_identifier.is_some();
+        let is_user_interaction = context.cause == Cause::User;
         let context = ActionContext::of_scene(is_user_interaction, origin);
         // They run on without the future, which only carries their outcomes.
         drop(self.scenes.actions.run(actions, context));

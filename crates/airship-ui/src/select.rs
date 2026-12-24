@@ -8,7 +8,10 @@ use gpui::{
     white,
 };
 
-use crate::{focus::clickable, keys};
+use crate::{
+    focus::{clickable, keep_place},
+    keys,
+};
 
 actions!(
     airship_ui,
@@ -451,7 +454,7 @@ impl Render for Select {
         root.style().refine(&self.style);
         let root = root.child(shown).child(chevron()).child(measure);
         if self.disabled {
-            return root;
+            return keep_place(root, &self.focus.clone().tab_stop(false), window);
         }
         let mut root = root;
         if self.focus.is_focused(window) {

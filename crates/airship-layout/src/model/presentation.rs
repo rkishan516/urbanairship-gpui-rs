@@ -19,10 +19,29 @@ pub enum Presentation {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Banner {
     /// Seconds until the banner goes away by itself. Absent keeps it.
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(flatten, deserialize_with = "duration")]
     pub duration_seconds: Option<f64>,
     #[serde(flatten)]
     pub placements: Placements<BannerPlacement>,
+}
+
+/// Older layouts count in milliseconds. The seconds win where both are given.
+/// No time at all is not a duration, because nobody could see the banner.
+fn duration<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    #[derive(Deserialize)]
+    struct Wire {
+        #[serde(default, deserialize_with = "lossy::field")]
+        duration_seconds: Option<f64>,
+        #[serde(default, deserialize_with = "lossy::field")]
+        duration_milliseconds: Option<f64>,
+    }
+    let wire = Wire::deserialize(d)?;
+    let is_some_time = |seconds: &f64| *seconds > 0.;
+    let from_older = || Some(wire.duration_milliseconds? / 1000.).filter(is_some_time);
+    Ok(wire
+        .duration_seconds
+        .filter(is_some_time)
+        .or_else(from_older))
 }
 
 /// Covers the window with a shade.

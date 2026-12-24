@@ -62,8 +62,9 @@ impl AsyncView {
     }
 }
 
-/// The body of an answer: a view, or a view with colours of its own.
-fn decode(content: Value) -> Option<(View, Palette)> {
+/// The body of an answer: a view, or a view with colours of its own. It goes
+/// below `depth` views.
+fn decode(content: Value, depth: usize) -> Option<(View, Palette)> {
     let Value::Object(mut object) = content else {
         return None;
     };
@@ -80,7 +81,7 @@ fn decode(content: Value) -> Option<(View, Palette)> {
             _ => Map::new(),
         };
     }
-    let view = View::from_object(object);
+    let view = View::at_depth(depth, object);
     (!matches!(view.kind, ViewKind::Unsupported(_))).then_some((view, palette))
 }
 
@@ -132,7 +133,7 @@ impl SceneState {
         let Some(index) = self.loading_async_view(controller) else {
             return;
         };
-        let Some((view, palette)) = decode(content) else {
+        let Some((view, palette)) = decode(content, self.depth(controller)) else {
             self.async_views[index].phase = AsyncViewPhase::Failed(AsyncViewError::Client);
             return;
         };

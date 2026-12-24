@@ -1,5 +1,8 @@
 //! Drives every widget the way a person would, in GPUI's headless test windows.
 
+// GPUI knows no element by name in a release build. See "Headless tests" in docs/gpui-notes.md.
+#![cfg(debug_assertions)]
+
 mod accessibility;
 mod controls;
 mod modal;
@@ -47,6 +50,12 @@ pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not on screen"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+}
+
+/// Moves focus without a key or a click, as the app or assistive technology can.
+pub fn focus(cx: &mut VisualTestContext, handle: &gpui::FocusHandle) {
+    cx.update(|window, cx| window.focus(handle, cx));
+    cx.run_until_parked();
 }
 
 /// Presses and releases keys. `simulate_keystrokes` only presses them, but a

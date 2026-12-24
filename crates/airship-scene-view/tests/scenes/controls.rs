@@ -89,7 +89,7 @@ fn image_and_layout_buttons_are_buttons_too(cx: &mut TestAppContext) {
     }
     assert_eq!(
         scene.names_of("Button"),
-        ["", "Hide", "", "", "All of this"]
+        ["Host", "Hide", "", "", "All of this"]
     );
 }
 

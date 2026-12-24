@@ -8,7 +8,7 @@ use crate::environment::Environment;
 use crate::model::{
     AsyncViewAuth, AttributeName, AttributeValue, EmailRegistration, NodeId, SmsRegistration,
 };
-use crate::report::{LayoutContext, Report, Resolution};
+use crate::report::{Cause, LayoutContext, Report, Resolution};
 
 /// Something the user, the clock or the host did. Events that name a view the
 /// scene does not hold, or a view that cannot take the event, do nothing.
@@ -110,6 +110,36 @@ pub enum SceneEvent {
     DismissRequested(Resolution),
 }
 
+impl SceneEvent {
+    pub(super) fn cause(&self) -> Cause {
+        match self {
+            Self::Tapped(_)
+            | Self::LinkTapped(_)
+            | Self::TextChanged { .. }
+            | Self::SmsLocaleSelected { .. }
+            | Self::OptionSelected { .. }
+            | Self::ScoreSelected { .. }
+            | Self::PagerSwiped { .. }
+            | Self::PagerTapped { .. }
+            | Self::PagerHeld { .. }
+            | Self::PageAccessibilityAction { .. }
+            | Self::VideoPlayingChanged { .. }
+            | Self::VideoMutedChanged { .. }
+            | Self::MessageTapped
+            | Self::DismissRequested(_) => Cause::User,
+            Self::Displayed
+            | Self::Tick(_)
+            | Self::EnvironmentChanged(_)
+            | Self::MediaLoading(_)
+            | Self::MediaReady(_)
+            | Self::InputValidated { .. }
+            | Self::AsyncViewLoaded { .. }
+            | Self::AsyncViewFailed { .. }
+            | Self::GridResized { .. } => Cause::Scene,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Swipe {
     Left,
@@ -130,6 +160,7 @@ pub enum SceneEffect {
         /// Also cancel the schedule, so that the message never shows again.
         cancel: bool,
     },
+    /// `context.cause` says whether the user is behind it.
     RunActions {
         actions: Map<String, Value>,
         context: LayoutContext,

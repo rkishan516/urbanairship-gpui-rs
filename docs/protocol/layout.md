@@ -77,7 +77,7 @@ first match wins.
 | Type | Members | Placement |
 | --- | --- | --- |
 | `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area` |
-| `banner` | `duration_seconds` | as above without shade, with `swipe_to_dismiss` (default true) |
+| `banner` | `duration_seconds`, or `duration_milliseconds` in older layouts | as above without shade, with `swipe_to_dismiss` (default true) |
 | `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, `transition` |
 
 A page that hosts embedded scenes names a place and an embedded id; the scene with that
@@ -328,6 +328,9 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 
 ## Deviations and limits
 
+- A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
+  as a view this version cannot show, so that no layout can use up the stack. The deepest sample
+  has 18 views on top of each other. The views around an async view count for its content too.
 - In immediate mode a field whose check failed keeps its error until the next try, and does not go
   back to pending.
 - Not supported: AI inference on text inputs (`ai_inference` is ignored), subscription list

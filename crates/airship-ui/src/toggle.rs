@@ -5,7 +5,7 @@ use gpui::{
     prelude::FluentBuilder, px, white,
 };
 
-use crate::focus::{clickable, control_focus, with_focus_ring};
+use crate::focus::{clickable, control_focus, keep_place, with_focus_ring};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -221,7 +221,9 @@ impl RenderOnce for Toggle {
             if base.style().opacity.is_none() {
                 base = base.opacity(0.5);
             }
-            return base.child(control).children(self.label);
+            return keep_place(base, &focus, window)
+                .child(control)
+                .children(self.label);
         }
         let control = with_focus_ring(control, &focus, self.style.focus_ring, window);
         let wanted = self.kind == Kind::Radio || !self.checked;

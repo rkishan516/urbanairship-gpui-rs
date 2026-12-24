@@ -1,11 +1,12 @@
 //! A modal has the window for itself until it is closed.
 
 use airship_layout::model::AirshipLayout;
+use airship_layout::report::Resolution;
 use gpui::{TestAppContext, point, px, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, layout};
+use crate::support::{Scene, full, layout};
 
 fn dialog(extra: Value) -> AirshipLayout {
     let placement = json!({
@@ -33,6 +34,25 @@ fn focus_goes_round_inside(cx: &mut TestAppContext) {
     assert_eq!(scene.focused(), "yes label", "the app is left out");
     scene.press("shift-tab shift-tab");
     assert_eq!(scene.focused(), "no label");
+}
+
+/// GPUI cannot take what is behind a dialog from assistive technology, which
+/// can put the focus there.
+#[gpui::test]
+fn focus_comes_back_from_what_is_behind_it(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, dialog(json!({})));
+    scene.page.update(scene.cx, |page, cx| {
+        page.has_second_stop = true;
+        cx.notify();
+    });
+    scene.cx.run_until_parked();
+    scene.cx.update(|window, cx| {
+        window.blur(cx);
+        window.focus_next(cx);
+    });
+    assert_eq!(scene.focused(), "Host");
+    scene.press("tab tab");
+    assert_eq!(scene.focused(), "yes label", "after the text field");
 }
 
 #[gpui::test]
@@ -87,6 +107,69 @@ fn a_press_that_starts_inside_does_not_close_it(cx: &mut TestAppContext) {
     );
     scene.wait(0.5);
     assert!(!scene.is_dismissed());
+}
+
+#[gpui::test]
+fn no_layout_leaves_its_shade_over_the_app(cx: &mut TestAppContext) {
+    for duration in [86_400_000_u64, u64::MAX] {
+        let effect = json!({ "type": "fade", "duration_milliseconds": duration });
+        let placement = json!({
+            "size": { "width": 300, "height": 200 }, "shade_color": hex("#000000"),
+            "transition": { "in": effect, "out": effect },
+        });
+        let close = button("no", json!({ "button_click": ["dismiss"] }));
+        let view = modal(placement, json!({}), column(vec![close]));
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, layout(&view));
+        scene.wait(0.5);
+        scene.click("no");
+        scene.wait(5.);
+        assert!(scene.is_dismissed(), "{duration}");
+        scene.click("host");
+        assert_eq!(scene.page.read_with(scene.cx, |page, _| page.clicks), 1);
+    }
+}
+
+#[gpui::test]
+fn it_is_never_larger_than_the_window(cx: &mut TestAppContext) {
+    let placement = json!({
+        "size": { "width": 400, "height": 500, "min_width": 400, "min_height": 500 },
+        "margin": { "top": 10, "bottom": 10, "start": 10, "end": 10 },
+    });
+    let close = button("no", json!({ "button_click": ["dismiss"] }));
+    let items = vec![
+        sized(json!("100%"), json!(30), close),
+        sized(json!("100%"), json!("100%"), empty("#FFFFFF")),
+    ];
+    let view = modal(placement, json!({}), list("vertical", items));
+    let mut scene = Scene::open(cx, layout(&view));
+    scene.resize_window(1000., 800.);
+    assert_eq!(scene.at("panel").size, size(px(400.), px(500.)));
+    scene.resize_window(200., 150.);
+    let panel = scene.at("panel");
+    assert_eq!(panel.origin, point(px(10.), px(10.)));
+    assert_eq!(panel.size, size(px(180.), px(130.)));
+    scene.click("no");
+    scene.wait(0.5);
+    assert!(scene.is_dismissed());
+}
+
+/// A window that changes its size meanwhile must not keep the scene busy.
+#[gpui::test]
+fn a_scene_that_leaves_measures_nothing(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, full(label("Hello")));
+    scene.wait(0.5);
+    let view = scene.view.clone();
+    view.update_in(scene.cx, |view, window, cx| {
+        view.dismiss(Resolution::UserDismissed, window, cx);
+    });
+    scene.cx.run_until_parked();
+    scene.redraws();
+    scene.resize_window(500., 300.);
+    // The window draws once at its new size.
+    assert_eq!(scene.redraws(), 1);
+    scene.wait(0.5);
+    assert!(scene.is_dismissed());
 }
 
 #[gpui::test]

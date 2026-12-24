@@ -34,7 +34,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// GPUI binds neither key itself. Each method sets the element's key context,
 /// so put any key context of your own on another element.
 pub trait FocusScope: InteractiveElement {
-    /// Tab walks every tab stop in the window, or in the modal that this element is in.
+    /// Tab walks every tab stop in the window. While a modal is open, it walks
+    /// only those in the modal.
     fn focus_scope(self) -> Self {
         self.key_context(CONTEXT)
             .on_action(|_: &FocusNext, window, cx| {
@@ -45,9 +46,10 @@ pub trait FocusScope: InteractiveElement {
             })
     }
 
-    /// Tab walks only the tab stops inside `container`, which this element must track.
+    /// For a modal of your own. Tab walks only the tab stops inside `container`,
+    /// which this element must track.
     fn focus_trap(self, container: &FocusHandle) -> Self {
-        trap(self.key_context(CONTEXT), container)
+        trap(self.key_context(MODAL_CONTEXT), container)
     }
 }
 
@@ -66,15 +68,30 @@ pub(crate) fn trap<E: InteractiveElement>(element: E, container: &FocusHandle) -
 }
 
 fn step_unless_modal(step: fn(&mut Window, &mut App), window: &mut Window, cx: &mut App) {
-    let in_modal = window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(MODAL_CONTEXT));
-    if in_modal {
+    if is_in_modal(window) {
         cx.propagate();
-    } else {
-        step(window, cx);
+        return;
     }
+    let start = window.focused(cx);
+    step(window, cx);
+    let next = window.focused(cx);
+    // Focus can be on something that a modal covers: the app or assistive
+    // technology can put it there.
+    while !is_in_modal(window) {
+        step(window, cx);
+        let reached = window.focused(cx);
+        if reached.is_none() || reached == start || reached == next {
+            if let Some(next) = next {
+                window.focus(&next, cx);
+            }
+            return;
+        }
+    }
+}
+
+fn is_in_modal(window: &Window) -> bool {
+    let contexts = window.context_stack();
+    contexts.iter().any(|it| it.contains(MODAL_CONTEXT))
 }
 
 fn step_within(
@@ -118,6 +135,20 @@ pub(crate) fn control_focus(
             .clone()
     });
     handle.tab_stop(!disabled)
+}
+
+/// Lets a disabled control stay focused if it was when it was turned off. Tab
+/// goes on from there, and it still has focus if it is turned on again.
+pub(crate) fn keep_place<E: InteractiveElement>(
+    element: E,
+    focus: &FocusHandle,
+    window: &Window,
+) -> E {
+    if focus.is_focused(window) {
+        element.track_focus(focus)
+    } else {
+        element
+    }
 }
 
 /// Handles clicks, also those that assistive technology asks for. GPUI would turn

@@ -7,7 +7,7 @@ use super::deadline::seconds;
 use super::protocol::SceneEffect;
 use super::tree::Scope;
 use crate::model::{FormCommand, NodeId, Outcome, StateAction, ViewKind};
-use crate::report::{Interaction, Report, Resolution};
+use crate::report::{Cause, Interaction, Report, Resolution};
 
 /// What caused an outcome.
 #[derive(Debug, Clone, Default)]
@@ -183,6 +183,8 @@ impl SceneState {
         let ViewKind::Button(button) = &view.kind else {
             return;
         };
+        // A tap that waited for the check of its form is still a tap.
+        self.cause = Cause::User;
         let origin = Origin {
             button: Some(button.identifier.clone()),
             ..self.origin(node)

@@ -96,6 +96,20 @@ fn a_typing_pause_ends_after_a_long_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_check_that_never_ends_is_given_up(cx: &mut TestAppContext) {
+    let view = form(vec![
+        text_input("mail", "email", json!({ "required": true })),
+        submit(),
+    ]);
+    let mut scene = Scene::open(cx, full(view));
+    scene.fill("mail", "a@b.co");
+    scene.wait(60.);
+    assert_eq!(scene.host.inputs.borrow().len(), 1);
+    scene.wait(5.);
+    assert_eq!(scene.host.inputs.borrow().len(), 2, "it asks again");
+}
+
+#[gpui::test]
 fn a_request_is_repeated_after_its_pause(cx: &mut TestAppContext) {
     let view = json!({
         "type": "async_view_controller",

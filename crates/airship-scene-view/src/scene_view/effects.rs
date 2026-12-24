@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use airship_layout::scene::{AsyncViewError, SceneEffect, SceneEvent};
+use airship_layout::scene::{AsyncViewError, InputVerdict, SceneEffect, SceneEvent};
 use futures::future::{Either, select};
 use futures::pin_mut;
 use gpui::{Context, Window};
@@ -11,7 +11,8 @@ use gpui::{Context, Window};
 use super::SceneView;
 use crate::event::SceneViewEvent;
 
-const ASYNC_VIEW_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the host may take for an answer.
+const TIMEOUT: Duration = Duration::from_secs(60);
 
 impl SceneView {
     pub(super) fn perform(
@@ -45,8 +46,13 @@ impl SceneView {
                 }
                 SceneEffect::ValidateInput { request, input } => {
                     let verdict = self.services.validate_input(input);
+                    let timeout = cx.background_executor().timer(TIMEOUT);
                     let answer = async move {
-                        let verdict = verdict.await;
+                        pin_mut!(timeout);
+                        let verdict = match select(verdict, timeout).await {
+                            Either::Left((verdict, _)) => verdict,
+                            Either::Right(_) => InputVerdict::Unavailable,
+                        };
                         SceneEvent::InputValidated { request, verdict }
                     };
                     self.wait_for(answer, window, cx);
@@ -57,7 +63,7 @@ impl SceneView {
                     auth,
                 } => {
                     let content = self.services.load_async_view(url, auth);
-                    let timeout = cx.background_executor().timer(ASYNC_VIEW_TIMEOUT);
+                    let timeout = cx.background_executor().timer(TIMEOUT);
                     let answer = async move {
                         pin_mut!(timeout);
                         let content = match select(content, timeout).await {

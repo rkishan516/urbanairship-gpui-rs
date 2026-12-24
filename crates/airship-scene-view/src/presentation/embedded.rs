@@ -29,6 +29,7 @@ impl SceneView {
             background: placement.background_color.clone(),
             shadow: None,
             has_height,
+            room: None,
         };
         let panel = self
             .draw_panel(panel, window, cx)

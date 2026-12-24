@@ -66,6 +66,23 @@ fn the_pointer_keeps_a_banner(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_banner_stays_while_it_has_the_keyboard(cx: &mut TestAppContext) {
+    let extra = json!({ "duration_seconds": 3 });
+    let view = column(vec![button("ok", json!({}))]);
+    let mut scene = Scene::open(cx, layout(&banner("top", extra, view)));
+    scene.press("tab");
+    assert_eq!(scene.focused(), "ok label");
+    scene.wait(10.);
+    assert!(scene.has("panel"));
+    scene.press("shift-tab");
+    assert_eq!(scene.focused(), "Host");
+    scene.wait(2.5);
+    assert!(scene.has("panel"), "it counts on from where it stopped");
+    scene.wait(1.);
+    assert!(scene.is_dismissed());
+}
+
+#[gpui::test]
 fn a_banner_is_dragged_out(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({})));
     scene.wait(0.5);
