@@ -13,8 +13,8 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 120 |
-| different | 38 |
+| yes | 121 |
+| different | 37 |
 | no | 9 |
 | no, browser only | 9 |
 | All | 176 |
@@ -64,7 +64,7 @@ Airship's class reference also lists names from the inside of its SDK. They are 
 | `getNotificationPermission()` | `Push::permission` | different | `NotSupported` instead of `undefined` |
 | `isDataCollectionEnabled()` | `Airship::is_data_collection_enabled` | yes | |
 | `setDataCollectionEnabled()` | `Airship::set_data_collection_enabled` | yes | |
-| Event `channel` | `Channel::created`, `Channel::id`, `Channel::wait_for_id` | different | The web event fires when a channel is registered, loaded, or changed. `created` emits only the id of a new channel. Read `id` when your app starts, or await `wait_for_id`, and follow `created` after that |
+| Event `channel` | `Channel::id_changes` | yes | Yields the current id at once, then every change. `None` means there is no channel. `Channel::created` emits only the id of a new channel |
 | Event `push` | `Push::messages` | yes | `Push::events` also says when to show and close a notification |
 | `channel`, `contact`, `analytics`, `locale`, `permissions`, `components` | Methods of the same names on `Airship` | yes | |
 | `privacyManager` | `Airship::privacy` | yes | |
@@ -177,7 +177,7 @@ The name, the interaction type, the transaction id, and each text property can h
 | `FlagControlOptions`, `VariableControlOptions` | Evaluated inside the SDK | yes | An app cannot read them |
 | Automated rollouts, A/B tests | Evaluated inside the SDK | yes | The rules for the audience follow the mobile SDKs |
 
-Create the channel before you ask for a flag. The Web SDK has no flags without one. In this SDK, `get` waits for the channel and the contact first. After 15 seconds or more it answers for a flag that depends on neither, and fails with `Error::Timeout` for one that does.
+Create the channel before you ask for a flag. The Web SDK has no flags without one. In this SDK, a flag that depends on neither the channel nor the contact works without a channel. Any other flag fails with `Error::MissingChannel`. While a channel is being created, `get` waits for it.
 
 ## In-app automation
 
@@ -246,7 +246,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | `Actions.enable_feature` | Action `enable_feature` | yes | |
 | Preference center page | `airship_gpui::preference_center`, `open_preference_center` | different | Drawn in the app. The Web SDK leaves this to a hosted page or to your site |
 
-On the web, a preference center needs a channel. Here `list` and `get` work without one, but the first call can wait 15 seconds for the contact if the project has data of its own for each contact. Saved choices are sent once there is a channel.
+On the web, a preference center needs a channel. Here `list` and `get` work without one. Saved choices are sent once there is a channel.
 
 ## Navigation
 
@@ -254,7 +254,7 @@ On the web, a preference center needs a channel. Here `list` and `get` work with
 | --- | --- | --- | --- |
 | `HandlersManager.setNavigationHandler()` | `Options::on_open_url`, `Airship::set_navigation_handler` | yes | |
 | `HandlersManager.createRouterNavigationHandler()`, `RouterNavigationHandlerOptions` | `RouterNavigation::new` | different | One base URL stands for the origin and `basePath`. The Web SDK waits for `navigate`, and opens the URL itself if that fails. Here `navigate` returns nothing, so implement `NavigationHandler` if your router can refuse a path |
-| `NavigationHandler.openUrl()` | `NavigationHandler::open_url` | different | Also gets the URL of a clicked push, which the Web SDK does not pass on. Neither passes links in the text of a scene |
+| `NavigationHandler.openUrl()` | `NavigationHandler::open_url` | different | Also gets the URL of a clicked push and links in the text of a scene, which the Web SDK does not pass on |
 
 A URL that no handler takes opens in the system's browser, if its scheme is `http`, `https`, `mailto`, `tel` or `sms`. The SDK refuses other schemes.
 

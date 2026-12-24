@@ -180,7 +180,7 @@ async fn shows_new_checkout(airship: Airship) -> airship_gpui::Result<bool> {
 
 `flag.data` holds the variables of the flag. Call `track_interaction` when the user meets the feature.
 
-Create the channel before you ask for a flag. Without one, `get` waits 15 seconds or more, and can fail with `Error::Timeout`.
+Create the channel before you ask for a flag. Without one, `get` fails with `Error::MissingChannel` for a flag that depends on the channel or the contact.
 
 ## Push notifications
 

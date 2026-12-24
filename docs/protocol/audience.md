@@ -159,7 +159,7 @@ credential and no extra headers. Timeout 61 s.
 | 5xx and anything else | retry after `Retry-After` |
 | timeout, no connection | timed out |
 
-The 307, 409 and 429 rules come from mobile. `Retry-After` is seconds or an ISO 8601 date.
+The 307, 409 and 429 rules come from mobile. `Retry-After` is seconds, an ISO 8601 date or an HTTP date.
 Stored locations live in memory.
 
 A URL or `Location` outside the configured site's origin gets no request, because it would carry the
