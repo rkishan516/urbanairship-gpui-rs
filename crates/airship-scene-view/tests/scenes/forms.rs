@@ -261,3 +261,31 @@ fn a_field_for_many_lines_is_filled_from_the_top(cx: &mut TestAppContext) {
         "one line sits in the middle"
     );
 }
+
+/// A screen reader announces it, as an alert is a live region.
+#[gpui::test]
+fn a_field_that_is_wrong_says_so_until_it_is_right(cx: &mut TestAppContext) {
+    let mut form = form(vec![
+        text_input("name", "text", json!({ "required": true })),
+        submit(),
+    ]);
+    form["validation_mode"] = json!({ "type": "on_demand" });
+    let mut scene = Scene::open(cx, full(form));
+    assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);
+    scene.click("send");
+    assert_eq!(scene.names_of("Alert"), ["Invalid input"]);
+    scene.fill("name", "Ada");
+    assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);
+}
+
+#[gpui::test]
+fn an_empty_form_that_is_checked_at_once_opens_without_a_complaint(cx: &mut TestAppContext) {
+    let mut form = form(vec![
+        text_input("name", "text", json!({ "required": true })),
+        submit(),
+    ]);
+    form["validation_mode"] = json!({ "type": "immediate" });
+    let mut scene = Scene::open(cx, full(form));
+    scene.wait(2.);
+    assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);
+}

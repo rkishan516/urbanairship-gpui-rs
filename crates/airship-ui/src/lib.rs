@@ -9,6 +9,8 @@ mod color;
 mod focus;
 mod keys;
 mod modal;
+#[cfg(test)]
+mod probe;
 mod remote_image;
 mod rich_text;
 mod select;

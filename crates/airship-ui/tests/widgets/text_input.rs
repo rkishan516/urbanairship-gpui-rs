@@ -1,8 +1,8 @@
 use airship_ui::{FocusScope, TextInput, TextInputEvent};
 use gpui::{
     AppContext, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Styled, TestAppContext,
-    VisualTestContext, div, point, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point,
+    Styled, TestAppContext, VisualTestContext, div, point, px,
 };
 
 use crate::stage;
@@ -270,4 +270,61 @@ fn a_disabled_input_ignores_everything(cx: &mut TestAppContext) {
     assert_eq!(text(&input, cx), "fixed");
     assert_eq!(selected(&input, cx), "");
     stage.read_with(cx, |stage, _| assert_eq!(stage.state.events, []));
+}
+
+fn press_at(x: f32, modifiers: Modifiers) -> MouseDownEvent {
+    MouseDownEvent {
+        position: point(px(x), px(5.)),
+        modifiers,
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    }
+}
+
+/// The click ends the composition, which cuts the text before the place of the click.
+#[gpui::test]
+fn a_click_ends_a_composition_that_is_too_long(cx: &mut TestAppContext) {
+    let (stage, input, cx) = form(cx, false);
+    input.update(cx, |input, cx| {
+        input.set_max_length(Some(4), cx);
+        input.set_text("abcd", cx);
+    });
+    cx.run_until_parked();
+    input.update_in(cx, |input, window, cx| {
+        input.replace_and_mark_text_in_range(None, "long", None, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(text(&input, cx), "abcdlong");
+    stage.update(cx, |stage, _| stage.state.events.clear());
+
+    cx.simulate_event(press_at(190., Modifiers::none()));
+    assert_eq!(text(&input, cx), "abcd");
+    let events = stage.read_with(cx, |stage, _| stage.state.events.clone());
+    assert_eq!(events, [TextInputEvent::Changed]);
+    cx.simulate_event(press_at(0., Modifiers::shift()));
+    let selected = input.read_with(cx, |input, _| input.selected_text().to_owned());
+    assert_eq!(selected, "abcd", "the caret was at the end");
+}
+
+/// A busy window gets the whole drag before it draws again.
+#[gpui::test]
+fn a_quick_drag_selects_text(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    input.update(cx, |input, cx| input.set_text("abcd", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let moved = MouseMoveEvent {
+            position: point(px(190.), px(5.)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::none(),
+        };
+        window.dispatch_event(
+            PlatformInput::MouseDown(press_at(0., Modifiers::none())),
+            cx,
+        );
+        window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+    });
+    let selected = input.read_with(cx, |input, _| input.selected_text().to_owned());
+    assert_eq!(selected, "abcd");
 }

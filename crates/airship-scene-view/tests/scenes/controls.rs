@@ -325,3 +325,54 @@ fn a_scroll_layout_scrolls(cx: &mut TestAppContext) {
     scene.wheel(middle, point(px(0.), px(-300.)));
     assert_eq!(scene.at("last").origin.y, before - px(300.));
 }
+
+/// The server decides about the number, and each place in a line is an element.
+#[gpui::test]
+fn a_line_of_scores_has_a_limited_number_of_places(cx: &mut TestAppContext) {
+    let rating = json!({
+        "type": "score", "identifier": "rating",
+        "style": {
+            "type": "number_range", "start": 0, "end": 10, "spacing": 0, "bindings": bindings(),
+            "wrapping": { "line_spacing": 2, "max_items_per_line": u32::MAX },
+        },
+    });
+    let mut scene = Scene::open(cx, asked(rating));
+    scene.click("score-7");
+    scene.click("send");
+    assert_eq!(scene.answers()["rating"], 7);
+}
+
+/// Sizes that no screen has.
+#[gpui::test]
+fn huge_sizes_do_no_harm(cx: &mut TestAppContext) {
+    for huge in [1e6, 1e39, 1e308] {
+        let mut big = label("Hi");
+        big["text_appearance"]["font_size"] = json!(huge);
+        big["text_appearance"]["line_height_multiplier"] = json!(huge);
+        let icon = json!({
+            "type": "icon_view",
+            "icon": { "type": "icon", "icon": "close", "color": hex("#000000"), "scale": huge },
+        });
+        let mut edged = empty("#ff0000");
+        let edge = json!({ "radius": huge, "stroke_width": huge, "stroke_color": hex("#000000") });
+        edged["border"] = edge;
+        for view in [big, icon, edged] {
+            let views = vec![
+                sized(json!(huge), json!(huge), view.clone()),
+                sized(json!("100%"), json!("auto"), view),
+            ];
+            let mut scene = Scene::open(cx, full(list("vertical", views)));
+            scene.wait(0.1);
+        }
+    }
+}
+
+#[gpui::test]
+fn letters_have_a_largest_size(cx: &mut TestAppContext) {
+    let mut big = label("Hi");
+    big["text_appearance"]["font_size"] = json!(1e6);
+    let view = list("vertical", vec![sized(json!("100%"), json!("auto"), big)]);
+    let mut scene = Scene::open(cx, full(view));
+    let height = scene.at("Hi").size.height;
+    assert!(height > px(400.) && height < px(3000.), "{height:?}");
+}

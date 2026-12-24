@@ -242,6 +242,20 @@ impl Buffer {
         new
     }
 
+    /// The last place at or before `offset` that the cursor can be at. `offset`
+    /// can be from another text.
+    pub(super) fn nearest(&self, offset: usize) -> usize {
+        if offset >= self.text.len() {
+            return self.text.len();
+        }
+        self.text
+            .grapheme_indices(true)
+            .map(|(ix, _)| ix)
+            .take_while(|ix| *ix <= offset)
+            .last()
+            .unwrap_or(0)
+    }
+
     pub(super) fn previous_grapheme(&self, offset: usize) -> usize {
         self.text[..offset]
             .grapheme_indices(true)

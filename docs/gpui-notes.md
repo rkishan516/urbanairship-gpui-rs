@@ -168,6 +168,11 @@ img("https://example.com/red.png")     // through the app's http client
   index that does not exist.
 - `Image::to_image_data` has no limit, and a small gif can hold gigabytes of frames. `RemoteImage`
   keeps at most 128 MB.
+- Never give GPUI an svg from outside the app. `img` and `Image::to_image_data` read every file that
+  an `<image href>` names, network shares included, and have no limit. `RemoteImage` draws an svg with
+  its own `usvg` options: no file, no network, the 128 MB limit, and an end to files that would take
+  too long. (T)
+- GPUI ignores the rotation that a camera writes into a JPEG. `RemoteImage` applies it. (T)
 - Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
 - A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
   the texture atlas. GPUI's `img` has the same fringe. (W)
@@ -185,9 +190,15 @@ div().with_animation(
 - `delta` runs from 0 to 1 on the executor's clock. (T) The animation restarts when its id changes.
   (S)
 - `Animation::repeat()` loops.
+- `Animation::new(Duration::ZERO)` panics in a debug build. (T)
 - `cx.reduce_motion()` reports the setting. When it is on, `with_animation` draws the last frame. (T)
 - There is no exit animation. Keep the element until the animation ends, then remove it with a
   timer. `toast.rs` does this.
+
+## Mouse
+
+- `.is_pressed()`-like state from the last draw is too late for a quick click: down, move and up can
+  all arrive before the next draw. Register the listeners always, and let them read the state. (T)
 
 ## Focus and key bindings
 
@@ -227,6 +238,8 @@ div()
 - `StyledText::with_highlights` styles runs, but one element has one font size.
 - `InteractiveText` cannot be reached by keyboard, and its hit testing ignores text alignment. (S)
   `RichText` handles mixed sizes, alignment and keyboard links. (T)
+- Left and right in a `TextInput` go to the previous and next character, also in right-to-left text,
+  where they move the other way on screen.
 - Use `on_scroll` and `ScrollEvent`. `on_scroll_wheel` is deprecated.
 
 ## Accessibility
@@ -246,15 +259,26 @@ div().id("save").role(Role::Button).on_click(..).child(gpui::text!("Save changes
   that point, and misses an element that is scrolled away. Add
   `.on_a11y_action(AccessibleAction::Click, ..)`, as `focus::clickable` does. (W)
 - An element with `.aria_expanded(..)` gets `Expand` and `Collapse` requests instead of `Click`. (W)
-- There is no `aria_disabled`. Remove the click handler and the tab stop. Keep `.track_focus(..)` on a
+- States without an `aria_` method go through the AccessKit node of an element that has an id and a
+  role: `.a11y_synthetic_children(|it| it.parent_node().set_disabled())`. An element keeps one such
+  closure, so a second call replaces the first. (T)
+
+  | Call | Effect on Windows and macOS (S) |
+  | --- | --- |
+  | `set_disabled()`, `set_required()`, `set_modal()` | reported |
+  | `set_live(Live::Polite)` | reads the element and what is in it when it appears or its name changes. Children inherit it. |
+  | `set_hidden()` | leaves out the element and everything in it, so it cannot hide the app around a dialog |
+  | `set_invalid(..)`, `set_error_message(..)` | none. Show a `Role::Alert` with `set_live(Live::Assertive)`. |
+
+- `Role::Status` and `Role::Alert` alone announce nothing. Add `set_live`. (S)
+- `debug_a11y_tree_json` leaves these states out. `src/probe.rs` reads them in a test. (T)
+- A disabled control also needs its click handler and tab stop removed. Keep `.track_focus(..)` on a
   control that has focus when it is turned off, or the keyboard loses its place. (T)
-- There is no `aria_modal`. `.a11y_synthetic_children(|it| it.parent_node().set_modal())` on the dialog
-  marks it. (T)
 - Every `.on_click(..)` tells assistive technology that the element can be clicked. Use mouse events
   where only a part of the element reacts, such as the links in a text. (T)
 - UI Automation offers to set the value of every text input and combo box that has a value. Add
   `.on_a11y_action(AccessibleAction::SetValue, ..)`, whose data is
-  `gpui::accesskit::ActionData::Value`. Nothing marks a disabled one as read-only. (W)
+  `gpui::accesskit::ActionData::Value`. (W)
 
 ## System notifications
 

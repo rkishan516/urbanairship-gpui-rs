@@ -16,7 +16,7 @@ mod pager;
 
 use std::sync::Arc;
 
-use airship_layout::model::{NodeId, TapEffect, View, ViewKind};
+use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
 use airship_layout::scene::SceneEvent;
 use airship_ui::Button;
 use gpui::{
@@ -231,6 +231,7 @@ impl SceneView {
         if self.state.is_tappable(view.id) || is_control(view) {
             return self
                 .tappable(view, frame.role, cx)
+                .when(is_required(view), require)
                 .debug_selector(|| selector)
                 .when_some(name, |button, name| button.aria_label(name))
                 .when_some(frame.toggled, |button, is_on| {
@@ -252,6 +253,7 @@ impl SceneView {
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
+            .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
             .children(frame.children)
             .into_any_element()
@@ -361,6 +363,27 @@ fn is_control(view: &View) -> bool {
             | ViewKind::Toggle(_)
             | ViewKind::ToggleLayout(_)
     )
+}
+
+/// Whether the user has to answer before the form can go.
+fn is_required(view: &View) -> bool {
+    let validation = match &view.kind {
+        ViewKind::TextInput(it) => &it.validation,
+        ViewKind::Dropdown(it) => &it.validation,
+        ViewKind::Toggle(it) => &it.validation,
+        ViewKind::ToggleLayout(it) => match &it.kind {
+            ToggleLayoutKind::Basic { validation, .. } => validation,
+            _ => return false,
+        },
+        ViewKind::Score(it) => &it.validation,
+        _ => return false,
+    };
+    validation.required
+}
+
+/// Says so to assistive technology. A disabled control says that instead.
+fn require<E: StatefulInteractiveElement>(element: E) -> E {
+    element.a11y_synthetic_children(|it| it.parent_node().set_required())
 }
 
 /// The slot of something that is as large as the frame around it.

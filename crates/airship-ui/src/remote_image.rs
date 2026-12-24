@@ -1,4 +1,5 @@
 mod decode;
+mod svg;
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
@@ -90,6 +91,11 @@ type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// PNG, JPEG, WebP, GIF and SVG are recognised by their content, and animations
 /// play. The decoded image lives as long as the entity, and is never larger than
 /// 128 MB: a larger image fails, and a longer animation loses its last frames.
+/// A photo is turned the way its EXIF data says.
+///
+/// An SVG is drawn with twice its size in pixels, or fewer if that is too much.
+/// It cannot refer to anything outside its own file, and one that would take very
+/// long to draw fails. Text uses the fonts of the computer.
 ///
 /// Size the box with [`set_style`](Self::set_style). With only a width, or none,
 /// the height follows the proportions of the image.
@@ -199,11 +205,10 @@ impl RemoteImage {
 
     fn start(url: &SharedString, loader: &ImageLoader, cx: &mut Context<Self>) -> Load {
         let bytes = loader(url.to_string());
-        let svg = cx.svg_renderer();
         let task = cx.spawn(async move |this, cx| {
             let result = async {
                 let bytes = bytes.await?;
-                cx.background_spawn(async move { decode(bytes, svg) }).await
+                cx.background_spawn(async move { decode(bytes) }).await
             }
             .await;
             this.update(cx, |this, cx| this.finish(result, cx)).ok();

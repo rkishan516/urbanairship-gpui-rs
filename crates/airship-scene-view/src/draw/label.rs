@@ -184,7 +184,7 @@ impl SceneView {
     }
 
     pub(super) fn font_size(&self, appearance: &TextAppearance) -> f64 {
-        (appearance.size() * self.text_scale()).max(1.)
+        (appearance.size() * self.text_scale()).clamp(1., LARGEST_FONT)
     }
 
     /// Font, colour and alignment of text.
@@ -193,7 +193,8 @@ impl SceneView {
         appearance: &TextAppearance,
         cx: &mut Context<Self>,
     ) -> StyleRefinement {
-        let line_height = LINE_HEIGHT * appearance.line_height_multiplier.unwrap_or(1.).max(0.1);
+        let multiplier = appearance.line_height_multiplier.unwrap_or(1.);
+        let line_height = LINE_HEIGHT * multiplier.clamp(0.1, 10.);
         let color = appearance.color.as_ref();
         let style = StyleRefinement::default()
             .text_size(style::points(self.font_size(appearance)))
@@ -297,6 +298,9 @@ impl SceneView {
         }
     }
 }
+
+/// The system makes a picture of each letter. A layout may not ask for any size.
+const LARGEST_FONT: f64 = 500.;
 
 /// What a highlight looks like when the layout gives no colour.
 const HIGHLIGHT: Hsla = Hsla {

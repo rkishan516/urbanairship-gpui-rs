@@ -194,13 +194,10 @@ impl Element for TextElement {
         let selection = input.buffer.selection();
         let cursor = input.buffer.cursor();
         let colors = input.colors;
-        let selecting = input.selecting.is_some();
         let blink_on = input.caret_visible && window.is_window_active();
 
         if !input.disabled {
             window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
-        }
-        if selecting {
             self.follow_mouse(window);
         }
 
@@ -229,6 +226,7 @@ impl Element for TextElement {
 
 impl TextElement {
     /// Extends the selection while the button is down, also outside the input.
+    /// Listens all the time, because the button can go down and up in one frame.
     fn follow_mouse(&self, window: &mut Window) {
         let input = self.0.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {

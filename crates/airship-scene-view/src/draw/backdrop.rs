@@ -41,7 +41,7 @@ impl SceneView {
             let layer = match &background.fill {
                 BackgroundFill::Color { color } => layer().bg(style::hsla(self.state.color(color))),
                 BackgroundFill::Gradient { gradient } => {
-                    self.draw_gradient((node, index), gradient, slot.corners)
+                    self.draw_gradient((node, index), gradient, slot.corners, cx)
                 }
                 BackgroundFill::Media(media) if media.media_type == MediaType::Image => {
                     let url = self.state.background_url(node, media).to_owned();
@@ -63,6 +63,7 @@ impl SceneView {
         key: (NodeId, usize),
         gradient: &Gradient,
         corners: CornerRadius,
+        cx: &mut Context<Self>,
     ) -> Div {
         let stops: Stops = gradient
             .stops
@@ -86,7 +87,10 @@ impl SceneView {
                 let is_current = self.radials.get(&key).is_some_and(|it| it.stops == stops);
                 if !is_current {
                     let image = Arc::new(radial(&stops));
-                    self.radials.insert(key, Radial { stops, image });
+                    let replaced = self.radials.insert(key, Radial { stops, image });
+                    if let Some(replaced) = replaced {
+                        cx.drop_image(replaced.image, None);
+                    }
                 }
                 let image = self.radials[&key].image.clone();
                 let image = img(image).size_full().object_fit(ObjectFit::Fill);
