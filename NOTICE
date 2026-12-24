@@ -1,0 +1,74 @@
+Airship for GPUI
+
+This is an unofficial project. Airship did not make it and does not endorse it.
+
+It is licensed under the Apache License, Version 2.0. See LICENSE.
+
+Parts of it are derived from the works below. The changes are translation to
+Rust, conversion of test data to JSON, and adaptation to this project.
+
+
+Airship Android SDK
+-------------------
+https://github.com/urbanairship/android-library
+Copyright 2010-2020 Airship and Contributors
+Licensed under the Apache License, Version 2.0.
+
+  airship-audience
+    The FarmHash fingerprint in src/farm_hash.rs and its test vectors. The
+    Android version is itself based on FarmHashFingerprint64 of Guava.
+    Test cases for hash checks, JSON predicates, version matching and
+    deferred resolution.
+
+  airship-automation
+    The tiers by which the ledger is compacted.
+    The rules and test sequences of compound triggers.
+    The meaning of execution windows and their test cases.
+    The rules by which a schedule moves from one state to the next.
+
+  airship-layout
+    Sample layouts and test resources in tests/fixtures.
+    The seeded shuffle and its test vectors.
+    The rules for the status of a form.
+    The preset list of US states.
+    Test cases for markdown.
+    The measures of the default themes for banners, modals and full-screen
+    messages.
+
+  airship-preference-view
+    The default look of a preference center.
+
+
+Airship iOS SDK
+---------------
+https://github.com/urbanairship/ios-library
+Copyright Airship and Contributors
+Licensed under the Apache License, Version 2.0.
+
+  airship-layout
+    Sample layouts in tests/fixtures, and the views in
+    tests/fixtures/views, which come from ThomasViewModelTest.swift.
+    Rules for how scenes behave, read together with the Android SDK.
+
+  airship-preference-view
+    Parts of the default look of a preference center.
+
+
+GPUI
+----
+Copyright 2022 - 2025 Zed Industries, Inc.
+Licensed under the Apache License, Version 2.0.
+
+  airship-ui
+    The text input in src/text_input follows the example
+    crates/gpui/examples/input.rs of GPUI 0.3.
+
+
+Test vectors from IETF documents
+--------------------------------
+
+  RFC 8291, Message Encryption for Web Push, appendix A
+    Tests of airship-push and airship-mock-server.
+
+  draft-ietf-webpush-encryption-04, section 5
+    Tests of airship-push.

@@ -1,0 +1,510 @@
+# Airship for GPUI
+
+An Airship client for desktop apps written in Rust with [GPUI](https://crates.io/crates/gpui). It gives such an app what the Airship Web SDK gives a website: channels and contacts, custom events, feature flags, push notifications, scenes, embedded views, preference centers and subscription forms. Everything the user sees is drawn with GPUI.
+
+This is an unofficial project. Airship did not make it and does not support it.
+
+It follows version 2.25.2 of the Web SDK, and registers the app as a `web` channel. [docs/parity.md](docs/parity.md) compares the two, API by API.
+
+## Status
+
+- The crates are version 0.1.0 and are not published on crates.io.
+- **Nothing here has been tested against Airship's live service.** The tests and the demo run against `airship-mock-server`, a stand-in written for this project. Try your own test project before you rely on anything.
+- It has been built and tested on Windows only.
+
+Read [Limits](#limits) before you choose this SDK for a product.
+
+## Quick start
+
+You need Rust 1.95 or newer, and an Airship project with a configured web channel. The values you need are in `snippet.html` of the SDK bundle that the Airship dashboard offers for download: `appKey`, `token`, and for push `vapidPublicKey`.
+
+Depend on the crate in your copy of this repository:
+
+```toml
+[dependencies]
+airship-gpui = { path = "../airship-gpui/crates/airship-gpui" }
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+```
+
+Then start the SDK, and put an `AirshipLayer` into the root view of each window that may show messages:
+
+```rust
+use airship_gpui::{AirshipLayer, Config, Credential, Options};
+use gpui::{App, Context, Entity, Window, WindowOptions, div, prelude::*};
+
+struct Shop {
+    airship: Entity<AirshipLayer>,
+}
+
+impl Render for Shop {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child("Your app").child(self.airship.clone())
+    }
+}
+
+fn open(cx: &mut App) -> airship_gpui::Result<()> {
+    let config = Config::builder("your app key", Credential::Token("your token".into()))
+        .storage_dir("airship-data")
+        .app_version("1.2.0")
+        .build()?;
+    let airship = airship_gpui::init(Options::new(config), cx)?;
+
+    cx.open_window(WindowOptions::default(), |window, cx| {
+        cx.new(|cx| Shop {
+            airship: cx.new(|cx| AirshipLayer::new(window, cx)),
+        })
+    })
+    .detach();
+
+    cx.spawn(async move |_| match airship.create().await {
+        Ok(channel) => println!("Airship channel: {channel}"),
+        Err(error) => eprintln!("No Airship channel yet: {error}"),
+    })
+    .detach();
+    Ok(())
+}
+
+fn main() {
+    gpui_platform::application().run(|cx: &mut App| {
+        if let Err(error) = open(cx) {
+            eprintln!("Airship did not start: {error}");
+        }
+    });
+}
+```
+
+What to know about these lines:
+
+- `init` starts the SDK. Call it once, before the app opens a window.
+- `create` registers the app as a channel. Airship counts a channel as a user, which may affect your bill, so you choose when to call it.
+- `storage_dir` is where the SDK keeps the channel, queued events and settings. Give it a directory that belongs to your app. Without one, everything is forgotten when the app quits, and each start creates a new channel.
+- For a project in Airship's EU data center, add `.site(Site::Eu)`.
+- `AirshipLayer` takes no room in the layout. It draws messages above everything else in the window, and tells the SDK when the app is in the foreground.
+
+`cx.airship()` returns the SDK everywhere else in the app. The trait `AirshipExt` provides it. Its futures run in any GPUI task, and you do not need tokio.
+
+## Identify a contact
+
+```rust
+use airship_gpui::AirshipExt;
+
+fn signed_in(user_id: String, cx: &mut gpui::App) {
+    let airship = cx.airship().clone();
+    cx.spawn(async move |_| {
+        if let Err(error) = airship.contact().identify(&user_id).await {
+            eprintln!("Airship: {error}");
+        }
+    })
+    .detach();
+}
+```
+
+When the user signs out, call `airship.contact().reset().await`. To register an email address or a phone number, use a [form](#subscription-forms), or `register_email` and `register_sms` on the contact.
+
+## Tags, attributes and subscription lists
+
+```rust
+use airship_gpui::{Airship, Scope};
+
+fn save_choices(airship: &Airship) -> airship_gpui::Result<()> {
+    airship
+        .channel()
+        .edit_tags()
+        .add("interests", ["coffee", "tea"])
+        .remove("interests", ["juice"])
+        .apply()?;
+
+    airship
+        .contact()
+        .edit_attributes()
+        .set("first_name", "Ada")
+        .set("loyalty_points", 120)
+        .apply()?;
+
+    airship
+        .contact()
+        .subscriptions()
+        .edit()
+        .subscribe("weekly_offers", Scope::Email)
+        .apply()
+}
+```
+
+The channel and the contact have the same editors. `apply` stores the change and returns. The SDK sends it in the background, and tries again when the network is back.
+
+## Custom events and screens
+
+```rust
+use airship_gpui::{Airship, CustomEvent};
+
+async fn bought(airship: Airship) -> airship_gpui::Result<()> {
+    airship.track_screen("receipt").await?;
+
+    let event = CustomEvent::new("purchased")
+        .value(34.5)
+        .property("product_id", 1337)
+        .transaction_id("order-1042");
+    airship.analytics().track(event).await?;
+    Ok(())
+}
+```
+
+Events and screens also trigger in-app messages. The module `templates` has ready-made events for retail, media and accounts.
+
+## Feature flags
+
+```rust
+use airship_gpui::Airship;
+
+async fn shows_new_checkout(airship: Airship) -> airship_gpui::Result<bool> {
+    let flags = airship.feature_flags();
+    let flag = flags.get("new_checkout").await?;
+    if flag.eligible {
+        flags.track_interaction(&flag).await?;
+    }
+    Ok(flag.eligible)
+}
+```
+
+`flag.data` holds the variables of the flag. Call `track_interaction` when the user meets the feature.
+
+## Push notifications
+
+A desktop app has no browser that receives pushes for it. This SDK connects to a server that speaks Mozilla's autopush protocol, and gives Airship the endpoint that this server hands out. You choose the server, and there is no default.
+
+```rust
+use airship_gpui::{Config, Credential, Options};
+
+fn with_push(server: &str) -> Result<Options, Box<dyn std::error::Error>> {
+    let config = Config::builder("your app key", Credential::Token("your token".into()))
+        .vapid_public_key("your VAPID public key")
+        .storage_dir("airship-data")
+        .build()?;
+    Ok(Options::new(config)
+        .push_server(server.parse()?)
+        .system_notifications("com.example.shop", "Shop"))
+}
+```
+
+Before you build on this, check these two points:
+
+- Nobody has confirmed that Airship delivers to an autopush endpoint of your choice.
+- Mozilla runs its push service for its own products, and its terms apply to you if you use it. You can host the open-source server `autopush-rs` yourself. Airship must be able to reach it.
+
+If you have another way to receive Web Push messages, implement `PushTransport` and pass it to `Options::push_transport`.
+
+Pushes arrive only while the app runs. `Options::notifications` says who shows them:
+
+| `Notifications` | Shown by |
+| --- | --- |
+| `InApp` (default) | Cards in the corner of the window. Nobody sees them while the window is hidden |
+| `System { app_id, app_name }` | The operating system. `system_notifications` is short for it |
+| `SystemSharedWithApp` | The operating system, for an app that sends notifications of its own |
+| `App` | Your code, which follows `airship.push().events()` |
+
+Desktop systems have no permission dialog that GPUI can open. Ask the user yourself, and call `airship.register()` when the answer is yes. The opt-in prompt does both:
+
+```rust
+use airship_gpui::forms::{OptInPrompt, PromptOptions};
+use gpui::{App, Entity};
+
+fn ask_for_notifications(cx: &mut App) -> Entity<OptInPrompt> {
+    let prompt = airship_gpui::opt_in_prompt(PromptOptions::alert(), cx);
+    prompt.update(cx, |prompt, cx| prompt.prompt(cx));
+    prompt
+}
+```
+
+Render the returned entity anywhere in the window. `airship.push().opt_out().await` turns notifications off again.
+
+## Scenes and in-app automation
+
+Scenes, banners and modals that you make in the Airship dashboard appear in the `AirshipLayer` when their triggers fire. You need a channel, and nothing else. Report screens and events, as above, so that triggers have something to react to.
+
+To hold messages back, during a checkout for example:
+
+```rust
+use airship_gpui::Airship;
+
+fn set_checkout_open(airship: &Airship, is_open: bool) {
+    if is_open {
+        airship.in_app().pause();
+    } else {
+        airship.in_app().resume();
+    }
+}
+```
+
+`Config::builder(..).start_in_paused_state(true)` starts paused, and `display_interval` sets the time between messages. For a decision about each message, implement `DisplayDelegate` and pass it to `in_app().set_display_delegate`.
+
+A scene can contain a custom view, which your app draws:
+
+```rust
+use airship_gpui::scene_view::{HostNeed, HostView};
+use airship_gpui::{Options, SceneExtensions};
+use gpui::{AnyView, App, Context, Window, div, prelude::*};
+
+struct StoreMap {
+    city: String,
+}
+
+impl Render for StoreMap {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(format!("Stores in {}", self.city))
+    }
+}
+
+struct ShopViews;
+
+impl SceneExtensions for ShopViews {
+    fn provides(&self, need: HostNeed<'_>) -> bool {
+        matches!(need, HostNeed::CustomView("store_map"))
+    }
+
+    fn view(&self, view: HostView, _: &mut Window, cx: &mut App) -> Option<AnyView> {
+        let HostView::Custom { properties, .. } = view else {
+            return None;
+        };
+        let city = properties.get("city")?.as_str()?.to_owned();
+        Some(cx.new(|_| StoreMap { city }).into())
+    }
+}
+
+fn with_store_map(options: Options) -> Options {
+    options.scene_extensions(ShopViews)
+}
+```
+
+The same trait supplies a web view and a video player. This SDK has neither.
+
+## Embedded views
+
+An `EmbeddedView` shows the messages for one place in your app. Its id is the one that you give to the embedded content in the Airship dashboard.
+
+```rust
+use airship_gpui::EmbeddedView;
+use gpui::{Context, Entity, Window, div, prelude::*, px};
+
+struct Home {
+    offers: Entity<EmbeddedView>,
+}
+
+impl Home {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let offers = cx.new(|cx| {
+            EmbeddedView::new("home_offers", window, cx)
+                .placeholder(|_, _| div().child("No offers today"))
+        });
+        Self { offers }
+    }
+}
+
+impl Render for Home {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w_full().h(px(240.)).child(self.offers.clone())
+    }
+}
+```
+
+The view is as wide as its parent. It is as high as the message, or as the parent if the message's height is a percentage.
+
+## Preference center
+
+```rust
+use airship_gpui::preference_view::PreferenceCenterView;
+use gpui::{App, Entity, Window};
+
+fn settings_page(window: &mut Window, cx: &mut App) -> Entity<PreferenceCenterView> {
+    airship_gpui::preference_center("my_preferences", window, cx)
+}
+
+fn show_settings_over_the_window(cx: &mut App) -> airship_gpui::Result<()> {
+    airship_gpui::open_preference_center("my_preferences", cx)
+}
+```
+
+Give the page a parent that has a height. Set colours, fonts and texts with `Options::preference_center_theme` and `preference_center_text`. To draw a preference center yourself, read its definition with `airship.preference_centers()`.
+
+## Subscription forms
+
+A form that registers an email address, a phone number or both. The terms are required, because the user agrees to them.
+
+```rust
+use airship_gpui::forms::{
+    Country, EmailChannel, FormChannels, FormString, FormText, SmsChannel, SubscriptionForm,
+    SubscriptionOptions, Translations,
+};
+use gpui::{App, Entity, Window};
+
+fn newsletter_form(window: &mut Window, cx: &mut App) -> Entity<SubscriptionForm> {
+    let text = FormText::new("I agree to the <a href=\"https://example.com/terms\">terms</a>.")
+        .set(FormString::Heading, "Get our offers");
+    let sms = SmsChannel::new("15035550100").country(Country::united_states());
+    let options = SubscriptionOptions::new(
+        FormChannels::Both(EmailChannel::default(), sms),
+        Translations::new("en", text),
+    );
+    airship_gpui::subscription_form(options, window, cx)
+}
+```
+
+`15035550100` stands for the number that your project sends messages from. `subscription_modal` shows the same form in a dialog, which can open by itself after a time that you set.
+
+## Privacy and consent
+
+By default all features are on. To collect nothing until the user agrees, start with everything off:
+
+```rust
+use airship_gpui::{Airship, Config, Credential, Feature};
+
+fn config() -> airship_gpui::Result<Config> {
+    Config::builder("your app key", Credential::Token("your token".into()))
+        .storage_dir("airship-data")
+        .data_collection_opt_in(true)
+        .build()
+}
+
+fn consent_given(airship: &Airship) -> airship_gpui::Result<()> {
+    airship.set_data_collection_enabled(true)
+}
+
+fn turn_off_analytics(airship: &Airship) -> airship_gpui::Result<()> {
+    airship.privacy().disable([Feature::Analytics])
+}
+```
+
+The SDK remembers the choice for the next start. The features are `Push`, `InAppAutomation`, `TagsAndAttributes`, `Contacts`, `FeatureFlags` and `Analytics`. Calls that need a disabled feature return an error.
+
+Informing your users and collecting their consent is your responsibility.
+
+## Actions
+
+Buttons, scenes and pushes can carry actions, such as opening a link or adding a tag. The SDK runs Airship's own actions. Your app can add more:
+
+```rust
+use std::sync::Arc;
+
+use airship_gpui::{Action, ActionContext, Options};
+use async_trait::async_trait;
+use serde_json::Value;
+
+struct AddToCart;
+
+#[async_trait]
+impl Action for AddToCart {
+    async fn run(&self, value: &Value, _: &ActionContext) -> airship_gpui::Result<()> {
+        println!("Add to the cart: {value}");
+        Ok(())
+    }
+}
+
+fn with_cart(options: Options) -> Options {
+    options.before_start(|airship, _| {
+        airship.actions().register("add_to_cart", Arc::new(AddToCart));
+    })
+}
+```
+
+This one needs the crates `async-trait` and `serde_json`.
+
+An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel` and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`.
+
+## Run the demo
+
+```sh
+cargo run -p airship-gpui --example demo
+```
+
+The demo has a page for every part of the SDK, and shows the requests that the SDK sends. It talks to a mock server inside its own process. It needs no account, and nothing leaves your computer.
+
+With `-- --system-notifications` at the end, pushes appear as system notifications.
+
+To run the demo against your Airship project, set these environment variables. This registers a real channel there.
+
+| Variable | Value |
+| --- | --- |
+| `AIRSHIP_APP_KEY` | The app key. When it is set, the demo talks to Airship |
+| `AIRSHIP_TOKEN` | The app token. Required with the app key |
+| `AIRSHIP_SITE` | `eu` for the EU data center |
+| `AIRSHIP_VAPID_KEY` | The VAPID public key |
+| `AIRSHIP_PREFERENCE_CENTER` | The id of a preference center |
+| `AIRSHIP_EMBEDDED_ID` | The id of an embedded view |
+
+The demo receives no pushes then, because it sets no push server.
+
+Smaller examples show one part each: `gallery` in `airship-ui`, `scenes` in `airship-scene-view`, `forms` in `airship-forms` and `preference_center` in `airship-preference-view`.
+
+## Crates
+
+A GPUI app needs only `airship-gpui`, which re-exports the others where you need them. For a program without GPUI, use `airship`.
+
+| Crate | What it holds |
+| --- | --- |
+| `airship-gpui` | The SDK for GPUI apps |
+| `airship` | The SDK without a user interface |
+| `airship-core` | Configuration, storage, HTTP, privacy, locale, permissions |
+| `airship-channel` | Channels, contacts, tags, attributes, subscription lists |
+| `airship-analytics` | Events, screens, sessions, associated identifiers |
+| `airship-audience` | Audience rules, evaluated on the device |
+| `airship-remote` | Remote data, feature flags, preference center definitions |
+| `airship-automation` | Triggers, limits and the queue of in-app messages |
+| `airship-layout` | Scenes as data and state, without drawing |
+| `airship-push` | Web Push messages and the autopush connection |
+| `airship-ui` | GPUI widgets that know nothing about Airship |
+| `airship-scene-view` | Draws scenes |
+| `airship-preference-view` | Draws preference centers |
+| `airship-forms` | The subscription form and the opt-in prompt |
+| `airship-mock-server` | The stand-in for Airship's API, for tests and the demo |
+
+The notes in [docs/protocol](docs/protocol) describe what the SDK sends and expects, and mark what is unconfirmed.
+
+## Platform notes
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Built and tested | Yes | No | No |
+| System notifications | Text and buttons | Only from an app bundle, untested | Untested |
+
+- System notifications carry a title, a text and buttons. GPUI has no image, sound or badge for them.
+- On Windows the SDK does not learn that a notification was dismissed.
+- GPUI has no share sheet. Text that a message shares goes to the clipboard, unless `Options::on_share` does something else.
+
+## Limits
+
+Unconfirmed against Airship's service:
+
+- Every request and response. The formats come from the documentation and from the behaviour of the public SDKs.
+- The hosts of the EU data center.
+- Push delivery to an autopush endpoint, as described [above](#push-notifications).
+- Audience rules, frequency limits, message variants and the preference center model. The Web SDK documentation covers them only in part, so they follow Airship's mobile SDKs.
+
+Not there:
+
+- Region triggers, AI inference in scenes and dropdowns with several choices.
+- A web view and video playback. A video or web view in a scene becomes a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`.
+- The action `rate_app_action`. The SDK skips it like an unknown action.
+- The Message Center, which the Web SDK does not have either.
+- APIs that only mean something in a browser, such as service workers, the secure bridge, AMP and plugin loading.
+
+Different because of GPUI:
+
+- Views clip to rectangles. Rounded corners are drawn by rounding the content next to them, so content that scrolls through a corner is not cut.
+- Blend modes and parallax are not drawn.
+- Screen readers are not told when an error appears or a scene changes its page, because GPUI has no live regions.
+
+[docs/parity.md](docs/parity.md) has the full list.
+
+## Tests
+
+```sh
+cargo test --workspace
+```
+
+The tests use GPUI's test platform and the mock server. They open no windows, and connect only to your own computer.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for the work of others that this project builds on.
+
+Airship is a trademark of its owner. This project uses the name only to say what it works with.
