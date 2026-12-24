@@ -339,7 +339,7 @@ impl Render for Home {
 
 The view is as wide as its parent. It is as high as the message, or as the parent if the message's height is a percentage.
 
-You can keep the view while another tab of your app is open. A message counts as displayed when the user first sees it, and a story in it stands still while the view is not drawn. If a window has two views with the same id, one of them shows the message.
+You can keep the view while another tab of your app is open. A message counts as displayed when the user first sees it, and a story in it stands still while the view is not drawn. If you create two views with the same id in a window, one of them shows the message.
 
 ## Preference center
 

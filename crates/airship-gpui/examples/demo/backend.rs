@@ -1,12 +1,6 @@
 //! The mock server, or the credentials from the environment.
 
-use std::{
-    env,
-    error::Error,
-    hash::{DefaultHasher, Hash, Hasher},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{env, error::Error, path::PathBuf, time::Duration};
 
 use airship_gpui::{Config, Credential, Options, Site};
 use airship_mock_server::{LoggedRequest, MockServer};
@@ -86,7 +80,11 @@ impl Backend {
 
 /// Keeps the channel between runs, as each new one may be billed.
 fn storage_dir(app_key: &str) -> PathBuf {
-    let mut hasher = DefaultHasher::new();
-    app_key.hash(&mut hasher);
-    env::temp_dir().join(format!("airship-gpui-demo-{:016x}", hasher.finish()))
+    // FNV-1a. The hashes of the standard library can change with the version of Rust.
+    let hash = app_key
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    env::temp_dir().join(format!("airship-gpui-demo-{hash:016x}"))
 }

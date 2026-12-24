@@ -24,7 +24,8 @@ type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 ///
 /// Of several views with the same id in a window, the one that was drawn first shows the
 /// message. When it leaves the page, the message moves on to the next, as it is. Two windows
-/// each show the message, and each of them counts as a display.
+/// each show the message, and each of them counts as a display. A view belongs to the window it
+/// was made in, also after it moved to another one.
 pub struct EmbeddedView {
     id: String,
     placeholder: Option<Placeholder>,

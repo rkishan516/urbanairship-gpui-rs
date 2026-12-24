@@ -386,7 +386,7 @@ impl Render for Cards {
             .track_scroll(&self.scroll)
             .children(cards);
         let layer = div()
-            .focus_scope()
+            .exit_only_focus_scope()
             // The app below must not scroll along.
             .on_scroll(cx.listener(|this, _, _, cx| {
                 if this.is_hovered(cx) {

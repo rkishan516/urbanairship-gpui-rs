@@ -263,3 +263,12 @@ fn tab_is_the_apps_own_without_a_scope(cx: &mut TestAppContext) {
     assert!(cx.update(|window, cx| window.focused(cx).is_none()));
     assert_eq!(cx.read_global(|keys: &OwnKeys, _| keys.0), 1);
 }
+
+#[gpui::test]
+fn a_key_chord_of_the_app_can_end_with_tab(cx: &mut TestAppContext) {
+    let (_, cx) = app_with_own_tab(true, cx);
+    cx.update(|_, cx| cx.bind_keys([KeyBinding::new("ctrl-k tab", OwnKey, None)]));
+    press(cx, "ctrl-k tab");
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    assert_eq!(cx.read_global(|keys: &OwnKeys, _| keys.0), 1);
+}

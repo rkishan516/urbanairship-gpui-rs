@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
-    Modifiers, ParentElement, StatefulInteractiveElement, Styled, Window, actions, div, px,
+    KeyContext, Modifiers, ParentElement, StatefulInteractiveElement, Styled, Window, actions, div,
+    px,
 };
 
 use crate::keys;
@@ -18,6 +19,8 @@ actions!(
 );
 
 const CONTEXT: &str = "AirshipFocusScope";
+/// Also in the key context of a scope that tab only leaves.
+const EXIT_ONLY: &str = "AirshipExitOnly";
 /// The key context of an open modal.
 pub(crate) const MODAL_CONTEXT: &str = "AirshipModal";
 
@@ -38,16 +41,25 @@ pub(crate) fn bind_keys(cx: &mut App) {
             Window::focus_next
         };
         let is_tab = event.keystroke.key == "tab" && (modifiers == shift || !modifiers.modified());
-        if is_tab && enter_scope(step, window, cx) {
+        if is_tab && enter_scope(step, |it| !it.contains(EXIT_ONLY), window, cx) {
             cx.stop_propagation();
         }
     })
     .detach();
 }
 
-/// Moves focus into a [`FocusScope`] or a modal if nothing has it. Focus stays nowhere if tab
-/// leads to something else, whose keys are up to the app.
-fn enter_scope(step: fn(&mut Window, &mut App), window: &mut Window, cx: &mut App) -> bool {
+/// Moves focus into a [`FocusScope`] or a modal that `may_enter` accepts, if nothing has it. Focus
+/// stays nowhere if tab leads to something else, whose keys are up to the app.
+fn enter_scope(
+    step: fn(&mut Window, &mut App),
+    may_enter: fn(&KeyContext) -> bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    // Moving focus would make GPUI forget the keys before this one.
+    if window.has_pending_keystrokes() {
+        return false;
+    }
     let start = window.focused(cx);
     if start.as_ref().is_some_and(|it| it.is_rendered(window)) {
         return false;
@@ -56,7 +68,7 @@ fn enter_scope(step: fn(&mut Window, &mut App), window: &mut Window, cx: &mut Ap
     let contexts = window.context_stack();
     let is_inside = contexts
         .iter()
-        .any(|it| it.contains(CONTEXT) || it.contains(MODAL_CONTEXT));
+        .any(|it| (it.contains(CONTEXT) || it.contains(MODAL_CONTEXT)) && may_enter(it));
     if !is_inside {
         leave_to(start, window, cx);
     }
@@ -75,7 +87,7 @@ fn leave_to(focus: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
 #[doc(hidden)]
 pub fn is_focus_before_scope(window: &mut Window, cx: &mut App) -> bool {
     let start = window.focused(cx);
-    let enters = enter_scope(Window::focus_next, window, cx);
+    let enters = enter_scope(Window::focus_next, |_| true, window, cx);
     if enters {
         leave_to(start, window, cx);
     }
@@ -90,13 +102,14 @@ pub trait FocusScope: InteractiveElement {
     /// Tab walks every tab stop in the window. While a modal is open, it walks
     /// only those in the modal.
     fn focus_scope(self) -> Self {
-        self.key_context(CONTEXT)
-            .on_action(|_: &FocusNext, window, cx| {
-                step_unless_modal(Window::focus_next, window, cx)
-            })
-            .on_action(|_: &FocusPrevious, window, cx| {
-                step_unless_modal(Window::focus_prev, window, cx)
-            })
+        step_on_tab(self.key_context(CONTEXT))
+    }
+
+    /// For what appears over the app by itself. Tab moves from here to the rest of the window, but
+    /// does not come here while nothing has focus, as the app may handle tab.
+    #[doc(hidden)]
+    fn exit_only_focus_scope(self) -> Self {
+        step_on_tab(self.key_context(format!("{CONTEXT} {EXIT_ONLY}").as_str()))
     }
 
     /// For a modal of your own. Tab walks only the tab stops inside `container`,
@@ -107,6 +120,14 @@ pub trait FocusScope: InteractiveElement {
 }
 
 impl<E: InteractiveElement> FocusScope for E {}
+
+fn step_on_tab<E: InteractiveElement>(element: E) -> E {
+    element
+        .on_action(|_: &FocusNext, window, cx| step_unless_modal(Window::focus_next, window, cx))
+        .on_action(|_: &FocusPrevious, window, cx| {
+            step_unless_modal(Window::focus_prev, window, cx)
+        })
+}
 
 pub(crate) fn trap<E: InteractiveElement>(element: E, container: &FocusHandle) -> E {
     let next = container.clone();
