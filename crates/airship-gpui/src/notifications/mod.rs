@@ -1,10 +1,13 @@
 //! Shows pushes, and tells the SDK what became of them.
 
+mod card;
 mod cards;
 
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
-use airship::{Airship, OpenTarget, PushEvent, PushMessage};
+use airship::{Airship, Feature, OpenTarget, PushEvent, PushMessage};
+use airship_ui::{ToastAlign, ToastEdge};
+use futures::channel::oneshot;
 use gpui::{
     App, AppContext, Entity, SharedString, SystemNotification, SystemNotificationAction,
     SystemNotificationResponse, Task,
@@ -16,7 +19,8 @@ use crate::{
     stage,
 };
 
-pub(crate) use cards::Cards;
+use cards::Cards;
+pub use cards::FocusNotifications;
 
 /// Keeps the tags apart from those of the app.
 const TAG_PREFIX: &str = "airship:";
@@ -29,7 +33,9 @@ pub(crate) struct Notifier {
     /// The oldest comes first.
     shown: Vec<Shown>,
     pub cards: Entity<Cards>,
-    _follow: Option<Task<()>>,
+    /// Whether the app was asked for a window that is not there yet.
+    is_opening: bool,
+    _follow: Option<[Task<()>; 2]>,
 }
 
 #[derive(Clone)]
@@ -39,28 +45,48 @@ struct Shown {
 }
 
 impl Notifier {
-    pub fn start(mode: Notifications, airship: &Airship, cx: &mut App) -> Self {
+    pub fn start(
+        mode: Notifications,
+        position: (ToastEdge, ToastAlign),
+        airship: &Airship,
+        cx: &mut App,
+    ) -> Self {
         if let Notifications::System { app_id, app_name } = &mode {
             cx.set_app_identity(app_id, app_name);
             cx.on_system_notification_response(|response, cx| {
                 handle_notification_response(&response, cx);
             });
         }
+        if mode == Notifications::InApp {
+            cards::bind_keys(cx);
+            cx.on_action(|_: &FocusNotifications, cx| focus_cards(cx));
+        }
         let follow = (mode != Notifications::App).then(|| {
             let mut events = airship.push().events();
-            cx.spawn(async move |cx| {
-                while let Some(event) = events.recv().await {
-                    cx.update(|cx| match event {
-                        PushEvent::Show(push) => show(push, cx),
-                        PushEvent::Close { push_id } => close(&push_id, cx),
-                    });
-                }
-            })
+            let mut features = airship.privacy().changes();
+            [
+                cx.spawn(async move |cx| {
+                    while let Some(event) = events.recv().await {
+                        cx.update(|cx| match event {
+                            PushEvent::Show(push) => show(push, cx),
+                            PushEvent::Close { push_id } => close(&push_id, cx),
+                        });
+                    }
+                }),
+                cx.spawn(async move |cx| {
+                    while let Some(enabled) = features.recv().await {
+                        if !enabled.contains(&Feature::Push) {
+                            cx.update(close_all);
+                        }
+                    }
+                }),
+            ]
         });
         Self {
             mode,
             shown: Vec::new(),
-            cards: cx.new(|_| Cards::default()),
+            cards: cx.new(|cx| Cards::new(position, cx)),
+            is_opening: false,
             _follow: follow,
         }
     }
@@ -71,6 +97,9 @@ impl Notifier {
 }
 
 fn show(push: Arc<PushMessage>, cx: &mut App) {
+    if !cx.airship().privacy().is_enabled(Feature::Push) {
+        return;
+    }
     let tag = push.tag.as_deref().unwrap_or(&push.push_id);
     let tag = SharedString::from(format!("{TAG_PREFIX}{tag}"));
     let Some((mode, cards)) = sdk::update(cx, |sdk| {
@@ -119,6 +148,34 @@ fn close(push_id: &str, cx: &mut App) {
     }
 }
 
+/// The user or the app has switched pushes off.
+fn close_all(cx: &mut App) {
+    let shown = cx.global::<Sdk>().notifier.shown.clone();
+    for Shown { tag, .. } in shown {
+        remove(&tag, cx);
+        dismissed(&tag, cx);
+    }
+}
+
+/// The key goes on to the app if there is nothing to focus.
+fn focus_cards(cx: &mut App) {
+    let cards = cx.global::<Sdk>().notifier.cards.clone();
+    let window = stage::front_window(cx)
+        .filter(|window| cx.active_window().is_none_or(|active| active == *window))
+        .filter(|_| !cards.read(cx).is_empty());
+    let Some(window) = window else {
+        return cx.propagate();
+    };
+    // The window is in the middle of handling the key.
+    cx.defer(move |cx| {
+        window
+            .update(cx, |_, window, cx| {
+                cards.update(cx, |cards, cx| cards.switch_focus(window, cx));
+            })
+            .ok();
+    });
+}
+
 fn remove(tag: &SharedString, cx: &mut App) {
     let notifier = &cx.global::<Sdk>().notifier;
     if notifier.mode == Notifications::InApp {
@@ -149,23 +206,61 @@ fn respond(tag: &SharedString, button: Option<&str>, cx: &mut App) {
     });
     let Some(push) = clicked.flatten().map(|shown| shown.push) else {
         // From an earlier run of the app, or long ago.
-        return bring_forward(cx);
+        return with_window(bring_forward, cx);
     };
-    let airship = cx.airship().push();
-    let opens = match button {
-        Some(id) => {
-            drop(airship.notification_button_clicked(&push, id));
-            push.button(id)
-                .and_then(|button| button.actions.open.clone())
+    let actions = match button {
+        Some(id) => push.button(id).map(|button| &button.actions),
+        None => Some(&push.actions),
+    };
+    let opens = actions.and_then(|actions| actions.open.clone());
+    let opens = opens.or(button.is_none().then_some(OpenTarget::App));
+    let shows_message = actions.is_some_and(|actions| actions.scene.is_some());
+    let brings_forward = opens == Some(OpenTarget::App);
+
+    let button = button.map(str::to_owned);
+    let click = move |cx: &mut App| {
+        let airship = cx.airship().push();
+        match button {
+            Some(id) => drop(airship.notification_button_clicked(&push, &id)),
+            None => drop(airship.notification_clicked(&push)),
         }
-        None => {
-            drop(airship.notification_clicked(&push));
-            push.actions.open.clone().or(Some(OpenTarget::App))
+        if brings_forward {
+            bring_forward(cx);
         }
     };
-    if opens == Some(OpenTarget::App) {
-        bring_forward(cx);
+    if brings_forward || shows_message {
+        with_window(click, cx);
+    } else {
+        click(cx);
     }
+}
+
+/// Runs `then` once the app has a window, if it says how to open one.
+fn with_window(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let open = cx.try_global::<Sdk>();
+    let open = open.and_then(|sdk| sdk.hooks.open_window.clone());
+    let Some(open) = open.filter(|_| cx.windows().is_empty()) else {
+        return then(cx);
+    };
+    let is_opening = |is_opening, cx: &mut App| {
+        sdk::update(cx, |sdk| {
+            mem::replace(&mut sdk.notifier.is_opening, is_opening)
+        })
+    };
+    if is_opening(true, cx) == Some(false) {
+        open(cx);
+    }
+    let (ready, has_layer) = oneshot::channel();
+    stage::when_ready(ready, cx);
+    cx.spawn(async move |cx| {
+        // Even if no window came, the click counts.
+        let _ = has_layer.await;
+        cx.update(|cx| {
+            is_opening(false, cx);
+            then(cx);
+        });
+    })
+    .detach();
 }
 
 /// The user closed a notification, or did not look at it.

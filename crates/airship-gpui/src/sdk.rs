@@ -60,7 +60,8 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
         .permissions()
         .set_delegate(Permission::DisplayNotifications, Arc::new(permission));
 
-    let notifier = Notifier::start(options.notifications, &airship, cx);
+    let position = options.notification_position;
+    let notifier = Notifier::start(options.notifications, position, &airship, cx);
     cx.set_global(Sdk {
         images: image_loader(airship.core()),
         airship: airship.clone(),
