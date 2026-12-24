@@ -2,9 +2,9 @@
 
 use gpui::{Context, EntityId, IntoElement, Styled, Window, canvas};
 
-/// The unbroken run of frames that the view is drawn in, if it is drawn.
+/// The places that the view is drawn in, each an unbroken run of frames.
 #[derive(Default)]
-pub(crate) struct Presence(Option<EntityId>);
+pub(crate) struct Presence(Vec<EntityId>);
 
 pub(crate) trait Present: Sized + 'static {
     fn presence(&mut self) -> &mut Presence;
@@ -45,16 +45,21 @@ pub(crate) fn presence_marker<V: Present>(cx: &Context<V>) -> impl IntoElement {
 }
 
 fn begin<V: Present>(view: &mut V, stay: EntityId, window: &mut Window, cx: &mut Context<V>) {
-    if view.presence().0.replace(stay).is_none() {
+    let Presence(stays) = view.presence();
+    stays.push(stay);
+    if stays.len() == 1 {
         view.presence_changed(true, window, cx);
     }
 }
 
 /// A view that moved to another place in the window began a new stay before this one ended.
 fn end<V: Present>(view: &mut V, stay: EntityId, window: &mut Window, cx: &mut Context<V>) {
-    let Presence(current) = view.presence();
-    if *current == Some(stay) {
-        *current = None;
+    let Presence(stays) = view.presence();
+    let Some(ended) = stays.iter().position(|it| *it == stay) else {
+        return;
+    };
+    stays.remove(ended);
+    if stays.is_empty() {
         view.presence_changed(false, window, cx);
     }
 }

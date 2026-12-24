@@ -427,3 +427,46 @@ fn an_input_that_nobody_touched_is_not_called_wrong() {
     stage.type_text("name", "");
     assert!(stage.scene.shows_error(name));
 }
+
+/// A survey on three pages that follow each other, with buttons to its ends.
+fn survey_on_pages() -> Stage {
+    let field = |it: &str| json!({ "identifier": it, "view": text(it, "text", false) });
+    let pages = ["one", "two", "three"].map(field);
+    let mut views = vec![json!({ "type": "pager", "items": pages })];
+    views.push(button("next", json!({ "button_click": ["pager_next"] })));
+    for end in ["start", "end"] {
+        let jump = json!({ "type": "pager_jump_navigation", "page": end });
+        views.push(button(end, json!({ "outcomes": [jump] })));
+    }
+    let pager = json!({
+        "type": "pager_controller", "identifier": "tour", "view": column(views),
+    });
+    Stage::new(form("on_demand", vec![pager, submit()]))
+}
+
+fn sent_answers(stage: &mut Stage) -> Vec<String> {
+    stage.take();
+    stage.tap("send");
+    let result = form_result(stage);
+    let answers = result["forms"]["survey"]["children"].as_object().unwrap();
+    answers.keys().cloned().collect()
+}
+
+#[test]
+fn answers_count_up_to_the_page_that_the_user_is_on() {
+    let mut stage = survey_on_pages();
+    for page in ["one", "two", "three"] {
+        stage.type_text(page, page);
+        stage.tap("next");
+    }
+    stage.tap("start");
+    stage.tap("end");
+    assert_eq!(sent_answers(&mut stage), ["one", "two", "three"]);
+
+    let mut stage = survey_on_pages();
+    stage.type_text("one", "one");
+    stage.tap("next");
+    stage.type_text("two", "two");
+    stage.tap("start");
+    assert_eq!(sent_answers(&mut stage), ["one"]);
+}

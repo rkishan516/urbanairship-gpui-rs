@@ -30,10 +30,18 @@ pub(crate) struct Stage {
 
 #[derive(Clone)]
 pub(crate) struct Place {
-    window: AnyWindowHandle,
+    pub window: AnyWindowHandle,
     layer: WeakEntity<AirshipLayer>,
-    /// An app can keep a layer that it does not draw, or not any more.
-    is_on_page: bool,
+    drawing: Drawing,
+}
+
+/// An app can keep a layer that it does not draw.
+#[derive(Clone, Copy, PartialEq)]
+enum Drawing {
+    /// Its window may be about to open.
+    NotYet,
+    Now,
+    Stopped,
 }
 
 /// A message on its way to the screen.
@@ -58,17 +66,25 @@ impl Place {
     }
 }
 
-/// The layer that messages, notifications and preference centers appear in.
-pub(crate) fn front(cx: &App) -> Option<Place> {
-    let sdk = cx.try_global::<Sdk>()?;
-    let layers = &sdk.stage.layers;
-    let drawn = layers.iter().rfind(|place| place.is_on_page);
-    drawn.or(layers.last()).cloned()
+fn last(drawing: Drawing, cx: &App) -> Option<Place> {
+    let layers = &cx.try_global::<Sdk>()?.stage.layers;
+    let last = layers.iter().rfind(|place| place.drawing == drawing);
+    last.cloned()
 }
 
-/// The front layer, unless nobody would see what appears in it.
-fn drawn_front(cx: &App) -> Option<Place> {
-    front(cx).filter(|place| place.is_on_page)
+/// The layer that messages, notifications and preference centers appear in. There is none while
+/// nobody would see them.
+pub(crate) fn drawn_front(cx: &App) -> Option<Place> {
+    last(Drawing::Now, cx)
+}
+
+/// The front layer, also if its first frame is still to come.
+pub(crate) fn usable_front(cx: &App) -> Option<Place> {
+    drawn_front(cx).or_else(|| last(Drawing::NotYet, cx))
+}
+
+fn front(cx: &App) -> Option<Place> {
+    drawn_front(cx).or_else(|| cx.try_global::<Sdk>()?.stage.layers.last().cloned())
 }
 
 pub(crate) fn front_window(cx: &App) -> Option<AnyWindowHandle> {
@@ -91,7 +107,7 @@ pub(crate) fn enter(window: AnyWindowHandle, layer: WeakEntity<AirshipLayer>, cx
     let place = Place {
         window,
         layer,
-        is_on_page: false,
+        drawing: Drawing::NotYet,
     };
     sdk::update(cx, |sdk| sdk.stage.layers.insert(0, place));
 }
@@ -103,7 +119,11 @@ pub(crate) fn set_on_page(layer: EntityId, is_on_page: bool, cx: &mut App) {
         let place = layers
             .iter_mut()
             .find(|place| place.layer.entity_id() == layer)?;
-        place.is_on_page = is_on_page;
+        place.drawing = if is_on_page {
+            Drawing::Now
+        } else {
+            Drawing::Stopped
+        };
         is_on_page.then(|| mem::take(&mut sdk.stage.wanted))
     });
     for wanted in wanted.flatten().into_iter().flatten() {

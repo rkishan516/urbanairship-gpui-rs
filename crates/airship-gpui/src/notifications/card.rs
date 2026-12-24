@@ -93,7 +93,7 @@ impl Card {
             .text_color(colors.text)
             .on_hover(cx.listener({
                 let tag = tag.clone();
-                move |this, is_hovered: &bool, _, _| this.hover(&tag, *is_hovered)
+                move |this, is_hovered: &bool, _, cx| this.hover(&tag, *is_hovered, cx)
             }))
             .child(
                 div()

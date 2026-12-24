@@ -297,7 +297,13 @@ impl SceneView {
         if let Some(previous) = self.previous_focus.take()
             && !is_elsewhere
         {
-            window.focus(&previous, cx);
+            if previous.is_rendered(window) {
+                window.focus(&previous, cx);
+            } else {
+                // The scene is still drawn, and the app comes before it.
+                window.focus(&self.focus, cx);
+                window.focus_prev(cx);
+            }
         }
     }
 }

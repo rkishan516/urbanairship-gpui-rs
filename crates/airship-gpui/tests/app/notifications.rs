@@ -8,8 +8,8 @@ use airship_gpui::{
 };
 use gpui::{
     AppContext, Bounds, Entity, FocusHandle, Focusable, IntoElement, Modifiers, ParentElement,
-    Pixels, Render, ScrollDelta, ScrollEvent, SharedString, Styled, SystemNotificationResponse,
-    TestAppContext, WindowOptions, div, point, px,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString, Styled,
+    SystemNotificationResponse, TestAppContext, WindowOptions, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,11 @@ impl App {
         bounds.is_some_and(|it| viewport.contains(&it.center()))
     }
 
+    fn point_at(&mut self, position: Point<Pixels>) {
+        self.window
+            .simulate_mouse_move(position, None, Modifiers::none());
+    }
+
     fn close_window(&mut self) {
         self.window.update(|window, _| window.remove_window());
         self.window.run_until_parked();
@@ -153,15 +158,82 @@ fn cards_stay_under_the_pointer(cx: &mut TestAppContext) {
     app.show(note("first"));
     app.show(note("second"));
     let on_it = app.until_seen(button_of("second")).center();
-    let window = &mut app.window;
-    window.simulate_mouse_move(on_it, None, Modifiers::none());
+    app.point_at(on_it);
     app.wait_seconds(20);
     assert!(app.sees(button_of("first")) && app.sees(button_of("second")));
-    let beside = point(px(5.), px(5.));
-    let window = &mut app.window;
-    window.simulate_mouse_move(beside, None, Modifiers::none());
+    app.point_at(point(px(5.), px(5.)));
     app.wait_seconds(9);
     assert!(!app.sees(CARD));
+}
+
+#[gpui::test]
+fn a_new_version_of_a_card_stays_under_the_pointer(cx: &mut TestAppContext) {
+    let version = |id| {
+        let mut note = note(id);
+        note["tag"] = "gate".into();
+        note
+    };
+    let mut app = World::new().launch(cx);
+    app.opt_in();
+    app.show(version("first"));
+    let on_it = app.until_seen(CARD).center();
+    app.point_at(on_it);
+    app.show(version("second"));
+    assert!(!app.sees(button_of("first")));
+    app.wait_seconds(20);
+    assert!(app.sees(CARD));
+    app.point_at(point(px(5.), px(5.)));
+    app.wait_seconds(9);
+    assert!(!app.sees(CARD));
+}
+
+#[gpui::test]
+fn a_card_leaves_if_the_pointer_left_it_unseen(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.opt_in();
+    app.show(note("boarding"));
+    let on_it = app.until_seen(CARD).center();
+    app.point_at(on_it);
+    app.draw_layer(false);
+    app.point_at(point(px(5.), px(5.)));
+    app.draw_layer(true);
+    assert!(app.sees(CARD));
+    app.wait_seconds(9);
+    assert!(!app.sees(CARD));
+}
+
+fn a_card_taller_than_the_window_can_go(edge: ToastEdge, cx: &mut TestAppContext) {
+    let world = World::new();
+    let options = world.options().notification_position(edge, ToastAlign::End);
+    let mut app = world.launch_with(options, cx);
+    app.opt_in();
+    let long = |id| {
+        let mut note = note(id);
+        note["body"] = "The 9:40 is boarding. ".repeat(150).into();
+        note
+    };
+    app.show(long("first"));
+    assert!(app.until_seen(CARD).size.height > app.viewport().size.height);
+    assert!(app.is_in_view(DISMISS));
+    app.click(DISMISS);
+    app.until_gone(CARD);
+
+    app.point_at(point(px(5.), px(5.)));
+    app.show(long("second"));
+    app.wait_seconds(5);
+    assert!(app.sees(CARD));
+    app.wait_seconds(4);
+    assert!(!app.sees(CARD));
+}
+
+#[gpui::test]
+fn a_card_taller_than_the_window_can_go_from_the_top(cx: &mut TestAppContext) {
+    a_card_taller_than_the_window_can_go(ToastEdge::Top, cx);
+}
+
+#[gpui::test]
+fn a_card_taller_than_the_window_can_go_from_the_bottom(cx: &mut TestAppContext) {
+    a_card_taller_than_the_window_can_go(ToastEdge::Bottom, cx);
 }
 
 #[gpui::test]
@@ -216,6 +288,53 @@ fn the_keyboard_goes_from_a_message_to_the_cards_and_back(cx: &mut TestAppContex
     app.settle();
     assert_eq!(app.focused(), in_message);
     assert!(app.sees("see_deals"));
+}
+
+/// The message took the keyboard from a card that the user closes before it.
+#[gpui::test]
+fn the_keyboard_finds_the_page_when_its_card_went_before_the_message(cx: &mut TestAppContext) {
+    let mut app = world_with_message().launch(cx);
+    app.opt_in();
+    app.show(lasting("boarding"));
+    app.press("f6");
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    app.click(DISMISS);
+    app.until_gone(CARD);
+    app.press("escape");
+    app.until_gone("see_deals");
+    app.settle();
+    assert_eq!(app.focused(), app.own_button());
+}
+
+/// The last thing on the page that takes the keyboard.
+struct Field(FocusHandle);
+
+impl Focusable for Field {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.0.clone()
+    }
+}
+
+impl Render for Field {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.0).tab_index(0)
+    }
+}
+
+#[gpui::test]
+fn the_keyboard_stays_where_it_is_while_no_cards_are_drawn(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.opt_in();
+    app.show(lasting("boarding"));
+    let field = app.add_view(|_, cx| cx.new(|cx| Field(cx.focus_handle())));
+    app.window.focus(&field);
+    let in_field = app.focused();
+    assert_ne!(in_field, app.own_button());
+    app.draw_layer(false);
+    app.press("f6");
+    app.settle();
+    assert_eq!(app.focused(), in_field);
 }
 
 #[gpui::test]

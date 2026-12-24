@@ -57,3 +57,24 @@ unwrap_used = "warn"
 
 [profile.dev.package."*"]
 debug = false
+
+# Without optimisation the tests of SVG images take five times as long.
+[profile.dev.package.resvg]
+debug = false
+opt-level = 3
+
+[profile.dev.package.roxmltree]
+debug = false
+opt-level = 3
+
+[profile.dev.package.simplecss]
+debug = false
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+debug = false
+opt-level = 3
+
+[profile.dev.package.usvg]
+debug = false
+opt-level = 3

@@ -229,3 +229,29 @@ fn answers_count_on_every_page_the_user_came_past() {
     assert_eq!(answers["name"]["value"], "Ada");
     assert_eq!(answers["pet"]["value"], "cat");
 }
+
+#[test]
+fn answers_on_a_page_that_a_jump_left_out_do_not_count() {
+    let field = |it: &str, next| page(it, form::text(it, "text", false), next);
+    let pages = vec![
+        field("one", json!([{ "page_id": "two" }])),
+        field("two", json!([{ "page_id": "three" }])),
+        field("three", json!([])),
+    ];
+    let mut stage = Stage::new(form::form(
+        "on_demand",
+        vec![controller(pages, vec![]), form::submit()],
+    ));
+    for page in ["one", "two", "three"] {
+        stage.type_text(page, page);
+        stage.tap("next");
+    }
+    stage.tap("start");
+    stage.tap("end");
+    assert_eq!(path(&stage), [0, 2]);
+    stage.take();
+    stage.tap("send");
+    let result = form::form_result(&mut stage);
+    let answers = result["forms"]["survey"]["children"].as_object().unwrap();
+    assert_eq!(answers.keys().collect::<Vec<_>>(), ["one", "three"]);
+}

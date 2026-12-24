@@ -14,7 +14,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::support::{App, World, open_page, resolution_types, scene_on_screen, way_out};
+use crate::support::{App, Page, World, open_page, resolution_types, scene_on_screen, way_out};
 
 const OFFER: &str = "see_deals";
 const CLOSE_PREFERENCES: &str = "airship-preferences-close";
@@ -263,6 +263,30 @@ fn two_places_with_one_id_share_the_message(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_view_that_is_drawn_twice_goes_on_while_one_place_is_left(cx: &mut TestAppContext) {
+    let mut app = world([for_the_tab("deals", story())]).launch(cx);
+    let first = app.add_folder(Tab::Open, Deals::new);
+    let deals = first.read_with(&app.window, |folder, _| folder.content.clone());
+    let second = app.add_view(|_, cx| {
+        cx.new(|_| Folder {
+            content: deals,
+            tab: Tab::Open,
+        })
+    });
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.turn(&second, Tab::Left);
+    app.until_events("in_app_page_view", 1);
+    app.wait(4);
+    app.until_events("in_app_page_view", 2);
+
+    app.turn(&first, Tab::Left);
+    app.wait(20);
+    assert_eq!(app.count("in_app_page_view"), 2);
+    assert_eq!(app.count("in_app_resolution"), 0);
+}
+
+#[gpui::test]
 fn the_next_message_follows_without_a_gap(cx: &mut TestAppContext) {
     let messages = ["deals", "news"].map(|screen| for_the_tab(screen, way_out(json!({}))));
     let mut app = world(messages).launch(cx);
@@ -344,6 +368,30 @@ fn a_preference_center_covers_the_message_that_opened_it(cx: &mut TestAppContext
     app.press("escape");
     app.until_gone(CLOSE_PREFERENCES);
     assert!(app.sees(OFFER), "escape is for what is on top");
+}
+
+#[gpui::test]
+fn a_preference_center_needs_a_layer_that_the_app_draws(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.draw_layer(false);
+    assert!(cx.update(|cx| open_preference_center("news", cx)).is_err());
+    app.draw_layer(true);
+    assert!(!app.sees(CLOSE_PREFERENCES));
+    cx.update(|cx| open_preference_center("news", cx)).unwrap();
+    app.until_seen(CLOSE_PREFERENCES);
+}
+
+#[gpui::test]
+fn a_preference_center_opens_with_its_window(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.window.update(|window, _| window.remove_window());
+    let (page, window) = cx.add_window_view(|window, cx| {
+        let page = Page::new(window, cx);
+        open_preference_center("news", cx).unwrap();
+        page
+    });
+    (app.page, app.window) = (page, window.clone());
+    app.until_seen(CLOSE_PREFERENCES);
 }
 
 #[gpui::test]
@@ -469,5 +517,9 @@ fn airship_does_not_start_if_the_app_could_not_prepare(cx: &mut TestAppContext) 
     });
     assert!(cx.update(|cx| airship_gpui::init(options, cx)).is_err());
     assert!(cx.update(|cx| cx.try_airship().is_none()));
+    let (_, mut window) = open_page(cx);
+    window.simulate_keystrokes("f6");
+    assert!(cx.update(|cx| open_preference_center("news", cx)).is_err());
+    window.update(|window, _| window.remove_window());
     world.launch(cx);
 }

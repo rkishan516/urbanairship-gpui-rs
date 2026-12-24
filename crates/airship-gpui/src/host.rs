@@ -53,7 +53,7 @@ fn share(text: String, cx: &mut App) {
     }
     let copied = hooks.words.copied.clone();
     cx.write_to_clipboard(ClipboardItem::new_string(text));
-    if let Some(front) = stage::front(cx) {
+    if let Some(front) = stage::drawn_front(cx) {
         front.update(cx, |layer, _, cx| layer.say(copied, cx)).ok();
     }
 }
@@ -62,8 +62,11 @@ fn share(text: String, cx: &mut App) {
 /// app sees it first, and only addresses that are safe to hand to the system go there.
 pub(crate) fn open_link(url: &str, cx: &mut App) {
     let open = Map::from_iter([("open_external_url_action".to_owned(), Value::from(url))]);
-    let actions = cx.airship().actions();
-    drop(actions.run(&open, ActionContext::user_interaction()));
+    // A page can be older than an `init` that failed.
+    if let Some(airship) = cx.try_airship() {
+        let actions = airship.actions();
+        drop(actions.run(&open, ActionContext::user_interaction()));
+    }
 }
 
 /// Asks the hook of the app before a URL leaves it.

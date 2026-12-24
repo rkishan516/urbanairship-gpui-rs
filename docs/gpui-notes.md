@@ -207,6 +207,8 @@ div().with_animation(
 - GPUI does not bind tab. Bind it in a key context of your own, or use `FocusScope`. (T)
 - `window.focus_next(cx)` and `window.focus_prev(cx)` walk every tab stop in the window and wrap.
   They know nothing about modals. `focus_trap` handles that. (T)
+- A handle can outlive its element, and focusing it then leaves the keyboard dead. Check
+  `handle.is_rendered(window)` before you give focus back. (T)
 - To focus something in the frame that first shows it, use `window.defer(cx, ..)`. (T)
 - `cx.on_focus(&handle, window, ..)` and `cx.on_blur(..)` fire only in the active window.
   Deactivating a window fires blur, and activating it fires focus. (T)

@@ -66,6 +66,21 @@ fn focus_returns_to_the_app(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn focus_goes_on_in_the_app_if_it_came_from_what_is_gone(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, dialog(json!({})));
+    scene.page.update(scene.cx, |page, cx| {
+        page.has_host = false;
+        page.has_second_stop = true;
+        cx.notify();
+    });
+    scene.cx.run_until_parked();
+    scene.press("escape");
+    scene.wait(0.5);
+    assert!(scene.is_dismissed());
+    assert_eq!(scene.focused(), "Second");
+}
+
+#[gpui::test]
 fn the_app_behind_gets_no_clicks(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, dialog(json!({})));
     scene.wait(0.5);
