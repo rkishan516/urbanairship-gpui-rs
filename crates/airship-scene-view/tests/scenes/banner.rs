@@ -3,7 +3,9 @@
 use airship_layout::legacy::DisplayContent;
 use airship_layout::model::AirshipLayout;
 use airship_scene_view::SceneViewEvent;
-use gpui::{TestAppContext, point, px};
+use gpui::{
+    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, TestAppContext, point, px,
+};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -191,4 +193,43 @@ fn a_message_leaves_after_fifteen_seconds(cx: &mut TestAppContext) {
     assert!(scene.has("Today only"));
     scene.wait(1.);
     assert!(scene.is_dismissed());
+}
+
+fn tappable(cx: &mut TestAppContext) -> Scene<'_> {
+    let display = json!({
+        "heading": { "text": "Sale" }, "placement": "top",
+        "actions": { "open_url": "https://example.com" },
+    });
+    let content = DisplayContent::parse("banner", display).unwrap();
+    let mut scene = Scene::open(cx, content.into_layout().unwrap());
+    scene.wait(1.);
+    scene
+}
+
+/// A busy window gets both halves of the click before it draws again.
+#[gpui::test]
+fn a_quick_click_on_a_banner_counts(cx: &mut TestAppContext) {
+    let mut scene = tappable(cx);
+    let position = scene.at("Sale").center();
+    scene.hover(position);
+    let (button, modifiers) = (MouseButton::Left, Modifiers::none());
+    scene.cx.update(|window, cx| {
+        let down = MouseDownEvent {
+            position,
+            modifiers,
+            button,
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            position,
+            modifiers,
+            button,
+            click_count: 1,
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    });
+    scene.cx.run_until_parked();
+    assert!(resolution(&mut scene).is_some());
 }

@@ -121,7 +121,7 @@ impl SceneView {
             .as_ref()
             .and_then(|it| it.max_items_per_line)
             .map_or(numbers.len(), |most| most as usize)
-            .max(1);
+            .clamp(1, MOST_SCORES);
         let wraps_freely = wrapping
             .as_ref()
             .is_some_and(|it| it.max_items_per_line.is_none());

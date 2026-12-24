@@ -6,8 +6,8 @@ use std::{
 
 use gpui::{
     Animation, AnimationExt, AnyView, Context, EventEmitter, FocusHandle, IntoElement, Pixels,
-    Render, Role, Subscription, Task, Window, anchored, deferred, div, ease_out_quint, point,
-    prelude::*, px,
+    Render, Role, Subscription, Task, Window, accesskit::Live, anchored, deferred, div,
+    ease_out_quint, point, prelude::*, px,
 };
 
 /// The [`deferred`] priority that toasts draw at, below modals.
@@ -17,6 +17,8 @@ const PRIORITY_ABOVE_MODALS: usize = 1050;
 
 /// The clock cannot add up every duration.
 const LONGEST_DELAY: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+/// GPUI divides by the length of an animation.
+const SHORTEST_SLIDE: Duration = Duration::from_millis(1);
 
 /// The window edge that a [`Toast`] slides in from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -232,6 +234,7 @@ impl Render for Toast {
         let content = div()
             .id("toast")
             .role(Role::Status)
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
             .relative()
             .max_w_full()
             .occlude()
@@ -245,7 +248,7 @@ impl Render for Toast {
             .child(self.content.clone())
             .with_animation(
                 slide,
-                Animation::new(self.options.slide),
+                Animation::new(self.options.slide.max(SHORTEST_SLIDE)),
                 move |content, time| {
                     let shown = match from {
                         None => ease_out_quint()(time),

@@ -3,17 +3,18 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{
-    Image, ImageFormat, Pixels, RenderImage, SMOOTH_SVG_SCALE_FACTOR, Size, SvgRenderer, px,
-};
+use gpui::{ImageFormat, Pixels, RenderImage, Size, px};
 use image::{
-    AnimationDecoder, Frame, Frames, ImageDecoder, ImageReader, Limits,
+    AnimationDecoder, DynamicImage, Frame, Frames, ImageDecoder, ImageReader, Limits, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
+    metadata::Orientation,
 };
+
+use super::svg;
 
 /// What the pixels of one image may take in memory, over all its frames. Enough
 /// for a photo of 8K. A file of a few kilobytes can ask for gigabytes.
-const MAX_DECODED_BYTES: u64 = 128 * 1024 * 1024;
+pub(super) const MAX_DECODED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// A frame costs memory of its own, also when it has only one pixel.
 const MAX_FRAMES: u64 = 1000;
@@ -26,14 +27,13 @@ pub(super) struct Decoded {
 
 /// An image that is too large is an error. An animation that is too long keeps
 /// the frames that fit.
-pub(super) fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> gpui::Result<Decoded> {
+pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(failure("the image file is too large").into());
     }
     let format = sniff(&bytes).ok_or_else(|| failure("unknown image format"))?;
-    let still = |bytes| Image::from_bytes(format, bytes).to_image_data(svg);
-    let mut density = 1.;
-    let image = match format {
+    let frames = match format {
+        ImageFormat::Svg => return svg::decode(bytes),
         ImageFormat::Gif => {
             let mut gif = GifDecoder::new(Cursor::new(&bytes))?;
             gif.set_limits(Limits::default())?;
@@ -42,35 +42,27 @@ pub(super) fn decode(bytes: Vec<u8>, svg: SvgRenderer) -> gpui::Result<Decoded> 
         }
         ImageFormat::Webp => {
             let webp = WebPDecoder::new(Cursor::new(&bytes))?;
-            let size = webp.dimensions();
             if webp.has_animation() {
+                let size = webp.dimensions();
                 animation(size, webp.into_frames())?
             } else {
-                frames_that_fit(size)?;
-                still(bytes)?
+                still(webp)?
             }
-        }
-        ImageFormat::Svg => {
-            // GPUI draws no SVG larger than 8192 by 8192.
-            density = SMOOTH_SVG_SCALE_FACTOR;
-            still(bytes)?
         }
         _ => {
             let reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
-            frames_that_fit(reader.into_dimensions()?)?;
-            still(bytes)?
+            still(reader.into_decoder()?)?
         }
     };
-    let natural_size = image
-        .size(0)
-        .map(|pixels| px(i32::from(pixels) as f32 / density));
+    let image = Arc::new(RenderImage::new(frames));
+    let natural_size = image.size(0).map(|pixels| px(i32::from(pixels) as f32));
     Ok(Decoded {
         image,
         natural_size,
     })
 }
 
-fn failure(message: &'static str) -> io::Error {
+pub(super) fn failure(message: &'static str) -> io::Error {
     io::Error::other(message)
 }
 
@@ -83,7 +75,18 @@ fn frames_that_fit((width, height): (u32, u32)) -> gpui::Result<usize> {
     }
 }
 
-fn animation(size: (u32, u32), frames: Frames<'_>) -> gpui::Result<Arc<RenderImage>> {
+fn still(mut decoder: impl ImageDecoder) -> gpui::Result<Vec<Frame>> {
+    frames_that_fit(decoder.dimensions())?;
+    // Cameras save a photo as the sensor saw it, and note which side is up.
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let mut pixels = image.into_rgba8();
+    blue_first(&mut pixels);
+    Ok(vec![Frame::new(pixels)])
+}
+
+fn animation(size: (u32, u32), frames: Frames<'_>) -> gpui::Result<Vec<Frame>> {
     // Ends at a broken frame, and shows what came before it.
     let frames = frames.take(frames_that_fit(size)?).map_while(Result::ok);
     let mut frames: Vec<Frame> = frames.collect();
@@ -91,15 +94,19 @@ fn animation(size: (u32, u32), frames: Frames<'_>) -> gpui::Result<Arc<RenderIma
         return Err(failure("the image has no frames").into());
     }
     for frame in &mut frames {
-        // GPUI wants blue first.
-        for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-        }
+        blue_first(frame.buffer_mut());
     }
-    Ok(Arc::new(RenderImage::new(frames)))
+    Ok(frames)
 }
 
-fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
+/// The order of the colours that GPUI wants.
+fn blue_first(pixels: &mut RgbaImage) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+}
+
+pub(super) fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
     let starts = |magic: &[u8]| bytes.starts_with(magic);
     if starts(b"\x89PNG\r\n\x1a\n") {
         Some(ImageFormat::Png)
@@ -132,8 +139,7 @@ mod tests {
     }
 
     fn decoded(bytes: Vec<u8>) -> gpui::Result<Arc<RenderImage>> {
-        let svg = SvgRenderer::new(Arc::new(()));
-        decode(bytes, svg).map(|decoded| decoded.image)
+        decode(bytes).map(|decoded| decoded.image)
     }
 
     /// Frames of one pixel on a canvas of `side` by `side`.
@@ -181,6 +187,29 @@ mod tests {
         let mut padded = gif(1, 1);
         padded.resize(MAX_FILE_BYTES + 1, 0);
         assert!(decoded(padded).is_err());
+    }
+
+    #[test]
+    fn a_photo_is_turned_the_right_way_up() {
+        let mut jpeg = Vec::new();
+        let photo = image::RgbImage::from_fn(16, 8, |x, _| image::Rgb([(x < 8) as u8 * 255, 0, 0]));
+        let format = image::ImageFormat::Jpeg;
+        photo.write_to(&mut Cursor::new(&mut jpeg), format).unwrap();
+        let red_and_size = |jpeg: Vec<u8>| {
+            let decoded = decode(jpeg).unwrap();
+            let last_row = decoded.image.as_bytes(0).unwrap().rchunks(4).next();
+            let is_red = last_row.is_some_and(|pixel| pixel[2] > 128);
+            let size = decoded.natural_size.map(f32::from);
+            (is_red, (size.width, size.height))
+        };
+        assert_eq!(red_and_size(jpeg.clone()), (false, (16., 8.)));
+
+        // Orientation 8: to be turned to the left by a quarter.
+        let exif = b"Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x08\0\0\0\0\0\0\0";
+        let mut segment = vec![0xFF, 0xE1, 0, exif.len() as u8 + 2];
+        segment.extend(exif);
+        jpeg.splice(2..2, segment);
+        assert_eq!(red_and_size(jpeg), (true, (8., 16.)));
     }
 
     /// The checksum of a PNG chunk.

@@ -10,10 +10,10 @@ use airship_ui::{
 };
 use gpui::{
     AnyElement, App, BoxShadow, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
-    StyleRefinement, Subscription, Window, div, hsla, point, prelude::*, px,
+    StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, point, prelude::*, px,
 };
 
-use super::{Frame, Name, graphic, hugs, part_id};
+use super::{Frame, Name, graphic, hugs, is_required, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
@@ -53,6 +53,7 @@ struct Look {
     /// Behind the open list of a select.
     list_color: Hsla,
     is_disabled: bool,
+    is_required: bool,
     options: Vec<SelectOption>,
 }
 
@@ -171,9 +172,25 @@ impl SceneView {
             // A press in a field selects text. It is no gesture of the pager.
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .children(children);
-        let mut frame = Frame::column(vec![row.into_any_element()]).with_role(Role::Group);
+        let mut children = vec![row.into_any_element()];
+        if self.state.shows_error(view.id) {
+            children.push(self.draw_alert(view.id));
+        }
+        let mut frame = Frame::column(children).with_role(Role::Group);
         frame.name = Name::Inside;
         self.frame(view, slot, frame, cx)
+    }
+
+    /// Tells a screen reader that the input is wrong. It draws nothing, as the
+    /// layout has its own way to show that.
+    fn draw_alert(&self, node: NodeId) -> AnyElement {
+        div()
+            .id(part_id(node, "alert"))
+            .role(Role::Alert)
+            .aria_label(self.words(&["ua_invalid_input"], "Invalid input"))
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive))
+            .absolute()
+            .into_any_element()
     }
 
     fn look(
@@ -215,6 +232,7 @@ impl SceneView {
                 gpui::white()
             },
             is_disabled: !self.state.is_enabled(view.id),
+            is_required: is_required(view),
             options: Vec::new(),
         }
     }
@@ -258,6 +276,7 @@ impl SceneView {
             control.entity.update(cx, |input, cx| {
                 input.set_label(look.name.clone(), cx);
                 input.set_placeholder(look.placeholder.clone(), cx);
+                input.set_required(look.is_required, cx);
                 input.set_colors(
                     InputColors {
                         placeholder: look.placeholder_color,
@@ -316,6 +335,7 @@ impl SceneView {
                 }
                 select.set_label(look.name.clone(), cx);
                 select.set_placeholder(look.placeholder.clone(), cx);
+                select.set_required(look.is_required, cx);
                 select.set_colors(
                     SelectColors {
                         placeholder: look.placeholder_color,

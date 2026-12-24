@@ -170,6 +170,7 @@ impl SceneView {
     }
 
     /// Follows the pointer all over the window while the banner is pressed.
+    /// Listens all the time, because a press and its end can come in one frame.
     fn follow_pointer(
         &self,
         can_drag: bool,
@@ -178,13 +179,9 @@ impl SceneView {
     ) -> impl IntoElement + use<> {
         let scene = cx.weak_entity();
         let area = self.banner.area.clone();
-        let is_pressed = self.banner.press.is_some();
         canvas(
             move |bounds, _, _| area.set(bounds),
             move |_, _, window, _| {
-                if !is_pressed {
-                    return;
-                }
                 let released = scene.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture {

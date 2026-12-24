@@ -17,7 +17,7 @@ use gpui::{
     accesskit::ActionData, div, hsla, prelude::*, px,
 };
 
-use crate::focus::keep_place;
+use crate::focus::disable;
 pub(crate) use actions::bind_keys;
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
@@ -78,6 +78,7 @@ pub struct TextInput {
     placeholder: SharedString,
     label: Option<SharedString>,
     disabled: bool,
+    required: bool,
     colors: InputColors,
     style: StyleRefinement,
     focused_style: StyleRefinement,
@@ -116,6 +117,7 @@ impl TextInput {
             placeholder: SharedString::default(),
             label: None,
             disabled: false,
+            required: false,
             colors: InputColors::default(),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
@@ -161,6 +163,12 @@ impl TextInput {
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
         self.selecting = None;
+        cx.notify();
+    }
+
+    /// Tells assistive technology that the user has to fill in the field.
+    pub fn set_required(&mut self, required: bool, cx: &mut Context<Self>) {
+        self.required = required;
         cx.notify();
     }
 
@@ -280,6 +288,13 @@ impl TextInput {
             .filter(|layout| layout.text.as_ref() == self.buffer.text())
     }
 
+    /// The offset in the text at a point of the window, as it was last drawn.
+    /// Another event of the same frame can have changed the text since.
+    fn offset_under(&self, position: Point<Pixels>) -> Option<usize> {
+        let drawn = self.layout.as_ref()?.offset_at(to_text(position, self));
+        Some(self.buffer.nearest(drawn))
+    }
+
     fn unit_at(&self, offset: usize, by: Granularity) -> Range<usize> {
         match by {
             Granularity::Grapheme => offset..offset,
@@ -289,12 +304,13 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(layout) = self.current_layout() else {
+        if self.buffer.commit() {
+            cx.emit(TextInputEvent::Changed);
+        }
+        let Some(offset) = self.offset_under(event.position) else {
             return;
         };
-        let offset = layout.offset_at(to_text(event.position, self));
         self.goal_x = None;
-        self.buffer.commit();
         let by = match event.click_count {
             0 | 1 => Granularity::Grapheme,
             2 => Granularity::Word,
@@ -324,10 +340,12 @@ impl TextInput {
             self.selecting = None;
             return;
         }
-        let (Some(selecting), Some(layout)) = (&self.selecting, self.current_layout()) else {
+        let Some(selecting) = &self.selecting else {
             return;
         };
-        let offset = layout.offset_at(to_text(event.position, self));
+        let Some(offset) = self.offset_under(event.position) else {
+            return;
+        };
         let unit = self.unit_at(offset, selecting.by);
         let from = selecting.from.clone();
         if unit.start < from.start {
@@ -376,7 +394,7 @@ impl Render for TextInput {
         root.style().refine(&self.style);
         if self.disabled {
             let focus = self.focus.clone().tab_stop(false);
-            return keep_place(root, &focus, window).child(TextElement(cx.entity()));
+            return disable(root, &focus, window).child(TextElement(cx.entity()));
         }
         if self.focus.is_focused(window) {
             root.style().refine(&self.focused_style);
@@ -390,6 +408,9 @@ impl Render for TextInput {
         self.on_actions(root, cx)
             .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
                 input.update(cx, |input, cx| input.fill_in(data, window, cx))
+            })
+            .when(self.required, |root| {
+                root.a11y_synthetic_children(|it| it.parent_node().set_required())
             })
             .key_context(context)
             .track_focus(&self.focus)

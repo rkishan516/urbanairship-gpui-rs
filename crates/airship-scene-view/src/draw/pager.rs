@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, BoxShadow, Context, Div, FocusHandle, KeyDownEvent,
-    KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, canvas, div, point, prelude::*,
-    px, relative,
+    KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, accesskit::Live, canvas, div,
+    point, prelude::*, px, relative,
 };
 
 use super::{Frame, part_id};
@@ -21,6 +21,7 @@ pub(crate) const SLIDE: Duration = Duration::from_millis(300);
 pub(crate) struct PagerMotion {
     /// The page that was drawn last, and its place on the path.
     page: Option<(usize, usize)>,
+    has_turned: bool,
     pub press: Option<Press>,
     pub focus: Option<FocusHandle>,
     _blur: Option<Subscription>,
@@ -84,6 +85,7 @@ impl SceneView {
         let focus = self.pager_focus(view.id, window, cx);
         let motion = self.pagers.entry(view.id).or_default();
         let area = motion.area.clone();
+        let has_turned = motion.has_turned;
         let mut pages = div()
             .id(part_id(view.id, "pages"))
             .debug_selector(|| "pages".into())
@@ -142,6 +144,10 @@ impl SceneView {
         };
         let pages = pages.when(count > 1, |pages| {
             pages
+                // A screen reader then reads what comes with a new page.
+                .when(has_turned, |pages| {
+                    pages.a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
+                })
                 .role(Role::Group)
                 .aria_label(format!("{} / {count}", place + 1))
                 .track_focus(&focus.tab_stop(true))
@@ -213,6 +219,7 @@ impl SceneView {
         if let Some(previous) = previous
             && previous.0 != current.0
         {
+            motion.has_turned = true;
             let rest = motion.offset(now);
             let is_forward = (current.1, current.0) > (previous.1, previous.0);
             // The page before leaves to the left when reading goes right.

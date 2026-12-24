@@ -84,6 +84,7 @@ fn an_on_demand_form_checks_when_the_button_asks() {
         stage.scene.field_status(stage.id("name")),
         Some(FieldStatus::Invalid)
     );
+    assert!(stage.scene.shows_error(stage.id("name")));
     assert!(!stage.is_enabled("send"));
     assert_eq!(
         stage.take(),
@@ -411,4 +412,18 @@ fn an_answer_wins_over_an_untouched_input_of_the_same_name() {
         form_result(&mut stage)["forms"]["survey"]["children"]["q"],
         json!({ "type": "text_input", "value": "hello" })
     );
+}
+
+#[test]
+fn an_input_that_nobody_touched_is_not_called_wrong() {
+    let mut stage = Stage::new(form(
+        "immediate",
+        vec![text("name", "text", true), submit()],
+    ));
+    let name = stage.id("name");
+    assert_eq!(stage.scene.field_status(name), Some(FieldStatus::Invalid));
+    assert!(!stage.scene.shows_error(name));
+    stage.type_text("name", "Ada");
+    stage.type_text("name", "");
+    assert!(stage.scene.shows_error(name));
 }

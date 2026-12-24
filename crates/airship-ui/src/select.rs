@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::{
-    focus::{clickable, keep_place},
+    focus::{clickable, disable},
     keys,
 };
 
@@ -123,6 +123,7 @@ pub struct Select {
     placeholder: SharedString,
     label: Option<SharedString>,
     disabled: bool,
+    required: bool,
     colors: SelectColors,
     style: StyleRefinement,
     focused_style: StyleRefinement,
@@ -148,6 +149,7 @@ impl Select {
             placeholder: SharedString::default(),
             label: None,
             disabled: false,
+            required: false,
             colors: SelectColors::default(),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
@@ -194,6 +196,12 @@ impl Select {
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
         self.open = None;
+        cx.notify();
+    }
+
+    /// Tells assistive technology that the user has to choose something.
+    pub fn set_required(&mut self, required: bool, cx: &mut Context<Self>) {
+        self.required = required;
         cx.notify();
     }
 
@@ -454,7 +462,7 @@ impl Render for Select {
         root.style().refine(&self.style);
         let root = root.child(shown).child(chevron()).child(measure);
         if self.disabled {
-            return keep_place(root, &self.focus.clone().tab_stop(false), window);
+            return disable(root, &self.focus.clone().tab_stop(false), window);
         }
         let mut root = root;
         if self.focus.is_focused(window) {
@@ -466,43 +474,42 @@ impl Render for Select {
         let expand = cx.listener(Self::set_open);
         let collapse = cx.listener(Self::set_open);
         let select = cx.entity();
-        root.key_context(context)
-            .track_focus(&self.focus)
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|select, _, window, cx| {
-                    select.set_open(&!select.is_open(), window, cx)
-                }),
-            )
-            .on_a11y_action(AccessibleAction::Expand, move |_, window, cx| {
-                expand(&true, window, cx)
-            })
-            .on_a11y_action(AccessibleAction::Collapse, move |_, window, cx| {
-                collapse(&false, window, cx)
-            })
-            .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
-                select.update(cx, |select, cx| select.choose_requested(data, cx))
-            })
-            .on_key_down(cx.listener(Self::key_down))
-            .on_action(cx.listener(|select, _: &OpenOptions, _, cx| select.open(cx)))
-            .on_action(cx.listener(|select, _: &CloseOptions, _, cx| select.close(cx)))
-            .on_action(cx.listener(|select, _: &ChooseOption, _, cx| {
-                select.choose(select.highlighted(), cx)
-            }))
-            .on_action(cx.listener(|select, _: &NextOption, _, cx| {
-                select.highlight(select.highlighted().map_or(0, |ix| ix + 1), cx)
-            }))
-            .on_action(cx.listener(|select, _: &PreviousOption, _, cx| {
-                select.highlight(select.highlighted().unwrap_or(0).saturating_sub(1), cx)
-            }))
-            .on_action(cx.listener(|select, _: &FirstOption, _, cx| select.highlight(0, cx)))
-            .on_action(
-                cx.listener(|select, _: &LastOption, _, cx| select.highlight(usize::MAX, cx)),
-            )
-            .when_some(self.open.as_ref(), |root, open| {
-                root.child(self.render_options(open, cx))
-            })
+        root.when(self.required, |root| {
+            root.a11y_synthetic_children(|it| it.parent_node().set_required())
+        })
+        .key_context(context)
+        .track_focus(&self.focus)
+        .cursor_pointer()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|select, _, window, cx| select.set_open(&!select.is_open(), window, cx)),
+        )
+        .on_a11y_action(AccessibleAction::Expand, move |_, window, cx| {
+            expand(&true, window, cx)
+        })
+        .on_a11y_action(AccessibleAction::Collapse, move |_, window, cx| {
+            collapse(&false, window, cx)
+        })
+        .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
+            select.update(cx, |select, cx| select.choose_requested(data, cx))
+        })
+        .on_key_down(cx.listener(Self::key_down))
+        .on_action(cx.listener(|select, _: &OpenOptions, _, cx| select.open(cx)))
+        .on_action(cx.listener(|select, _: &CloseOptions, _, cx| select.close(cx)))
+        .on_action(
+            cx.listener(|select, _: &ChooseOption, _, cx| select.choose(select.highlighted(), cx)),
+        )
+        .on_action(cx.listener(|select, _: &NextOption, _, cx| {
+            select.highlight(select.highlighted().map_or(0, |ix| ix + 1), cx)
+        }))
+        .on_action(cx.listener(|select, _: &PreviousOption, _, cx| {
+            select.highlight(select.highlighted().unwrap_or(0).saturating_sub(1), cx)
+        }))
+        .on_action(cx.listener(|select, _: &FirstOption, _, cx| select.highlight(0, cx)))
+        .on_action(cx.listener(|select, _: &LastOption, _, cx| select.highlight(usize::MAX, cx)))
+        .when_some(self.open.as_ref(), |root, open| {
+            root.child(self.render_options(open, cx))
+        })
     }
 }
 

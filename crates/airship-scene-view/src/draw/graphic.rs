@@ -34,6 +34,11 @@ pub(super) enum Layer {
     Glyph(Glyph),
 }
 
+/// A layout can ask for any scale.
+fn scale(wanted: Option<f64>) -> f32 {
+    wanted.unwrap_or(1.).clamp(0., 100.) as f32
+}
+
 pub(super) fn shape(shape: &Shape, state: &SceneState) -> Layer {
     let border = shape.border.as_ref();
     let outline = border.and_then(|border| {
@@ -48,7 +53,7 @@ pub(super) fn shape(shape: &Shape, state: &SceneState) -> Layer {
         fill: shape.color.as_ref().map(|color| hsla(state.color(color))),
         outline,
         corners: border.map(|border| border.corners()).unwrap_or_default(),
-        scale: shape.scale.unwrap_or(1.) as f32,
+        scale: scale(shape.scale),
         aspect_ratio: shape.aspect_ratio.map(|ratio| ratio as f32),
     }
 }
@@ -57,7 +62,7 @@ pub(super) fn glyph(icon: &Icon, state: &SceneState) -> Glyph {
     Glyph {
         icon: icon.icon,
         color: hsla(state.color(&icon.color)),
-        scale: icon.scale.unwrap_or(1.) as f32,
+        scale: scale(icon.scale),
         is_rtl: state.environment().is_rtl(),
     }
 }
@@ -108,7 +113,7 @@ fn fit(area: Bounds<Pixels>, aspect_ratio: Option<f32>, scale: f32) -> Bounds<Pi
         size.width = area.size.width.min(area.size.height * ratio);
         size.height = size.width / ratio;
     }
-    let size = size.map(|side| side * scale.max(0.));
+    let size = size.map(|side| side * scale);
     Bounds::centered_at(area.center(), size)
 }
 

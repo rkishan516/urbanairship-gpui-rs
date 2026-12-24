@@ -58,6 +58,9 @@ A modal or banner is never larger than the window without its margin, whatever `
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
 
+Disabled and required controls say so to assistive technology. A page is read out when the pager turns to it.
+A wrong input is read out once the user changed it, or once an `on_demand` form was checked.
+
 Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
 
 ## What GPUI cannot show
@@ -83,5 +86,7 @@ Without one:
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Explode transition | fades and comes a little out of its corner, without scaling |
 | Orientation lock | ignored, as on the web |
-| Assistive technology | GPUI 0.3 has no live regions, so errors and new pages are not announced. It cannot hide a part of the tree either. |
+| Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
+| Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
+| Limits | a font has at most 500 px, an icon a scale of at most 100, and a line at most 100 scores |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |

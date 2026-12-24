@@ -238,3 +238,28 @@ fn an_open_modal_covers_it_unless_it_says_otherwise(cx: &mut TestAppContext) {
         assert_eq!(hits_modal, !above_modals);
     }
 }
+
+#[gpui::test]
+fn a_toast_can_appear_and_leave_without_a_slide(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, cx| {
+            let undo = cx.focus_handle();
+            let message = cx.new(|_| Message { undo });
+            let options = ToastOptions {
+                slide: Duration::ZERO,
+                ..Default::default()
+            };
+            cx.new(|cx| Toast::new(message, options, cx))
+        },
+        |toast: &mut Entity<Toast>, _, _| div().child(toast.clone()).into_any_element(),
+    );
+    cx.executor().advance_clock(Duration::from_millis(20));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("message").unwrap().top(), px(16.));
+    let toast = stage.read_with(cx, |stage, _| stage.state.clone());
+    toast.update(cx, |toast, cx| toast.dismiss(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("message").is_none());
+}

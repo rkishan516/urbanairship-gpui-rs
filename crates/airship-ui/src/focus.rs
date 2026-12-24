@@ -137,13 +137,16 @@ pub(crate) fn control_focus(
     handle.tab_stop(!disabled)
 }
 
-/// Lets a disabled control stay focused if it was when it was turned off. Tab
-/// goes on from there, and it still has focus if it is turned on again.
-pub(crate) fn keep_place<E: InteractiveElement>(
+/// Tells assistive technology that a control is disabled.
+///
+/// The control stays focused if it was when it was turned off. Tab goes on from
+/// there, and it still has focus if it is turned on again.
+pub(crate) fn disable<E: StatefulInteractiveElement>(
     element: E,
     focus: &FocusHandle,
     window: &Window,
 ) -> E {
+    let element = element.a11y_synthetic_children(|it| it.parent_node().set_disabled());
     if focus.is_focused(window) {
         element.track_focus(focus)
     } else {

@@ -396,6 +396,8 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "resvg",
+ "simplecss",
  "unicode-segmentation",
 ]
 
