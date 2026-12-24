@@ -8,10 +8,11 @@ use crate::{
     foreground::Foreground,
     host::{AppNavigation, Desktop, NotificationPermission},
     images::image_loader,
-    lifecycle::Lifecycle,
+    lifecycle::{self, Lifecycle},
     notifications::Notifier,
     options::{Hooks, Options},
     renderer::Presenter,
+    slot::Slots,
     stage::{self, Stage},
 };
 
@@ -25,6 +26,7 @@ pub(crate) struct Sdk {
     pub hooks: Hooks,
     pub images: ImageLoader,
     pub stage: Stage,
+    pub slots: Slots,
     pub notifier: Notifier,
     pub lifecycle: Lifecycle,
     _jobs: Task<()>,
@@ -37,12 +39,16 @@ impl Global for Sdk {}
 ///
 /// Call it once, before the app opens its windows. The channel is only created by
 /// [`Airship::create`] or [`Airship::register`], so that the app decides when.
+///
+/// After an error Airship does not run, and `init` can be called again.
 pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
     if cx.has_global::<Sdk>() {
         let reason = "Airship runs in this app already";
         return Err(Error::InvalidConfiguration(reason.into()));
     }
-    let options = options.into();
+    let mut options = options.into();
+    let theme = &mut options.hooks.preference_center_theme;
+    theme.scheme = theme.scheme.or(options.hooks.scheme);
     airship_scene_view::init(cx);
 
     let (foreground, jobs) = Foreground::start(cx);
@@ -66,6 +72,7 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
         airship: airship.clone(),
         hooks: options.hooks,
         stage: Stage::default(),
+        slots: Slots::default(),
         notifier,
         lifecycle: Lifecycle::default(),
         _jobs: jobs,
@@ -74,10 +81,14 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
             cx.on_window_closed(|cx, window| stage::window_closed(window, cx)),
         ],
     });
-    if let Some(prepare) = options.before_start {
-        prepare(&airship, cx);
+    if let Some(prepare) = options.before_start
+        && let Err(error) = prepare(&airship, cx)
+    {
+        cx.remove_global::<Sdk>();
+        return Err(error);
     }
     airship.start();
+    lifecycle::check(cx);
     Ok(airship)
 }
 
@@ -98,9 +109,14 @@ fn finish(cx: &mut App) -> impl Future<Output = ()> + use<> {
 
 /// Finds the running SDK in an [`App`], and in every context that derefs to one.
 pub trait AirshipExt {
-    /// Panics before [`init`] succeeded. Clone the handle to use it in a task.
+    /// Clone the handle to use it in a task.
+    ///
+    /// # Panics
+    ///
+    /// Before [`init`] succeeded.
     fn airship(&self) -> &Airship;
 
+    /// Nothing before [`init`] succeeded.
     fn try_airship(&self) -> Option<&Airship>;
 }
 

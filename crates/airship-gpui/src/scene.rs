@@ -3,7 +3,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use airship::{
-    InAppMessage, Locale, MessageDetails, SceneSession, Scenes,
+    DisplayOutcome, InAppMessage, Locale, MessageDetails, SceneSession, Scenes,
     layout::{
         environment::LayoutDirection,
         legacy::DisplayContent,
@@ -15,7 +15,7 @@ use airship::{
 use airship_scene_view::{
     HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
-use airship_ui::ImageLoader;
+use airship_ui::{ImageLoader, Scheme};
 use futures::{FutureExt, future::BoxFuture};
 use gpui::{AnyView, App, AppContext, Entity, SharedString, Window};
 use serde_json::Value;
@@ -53,6 +53,11 @@ pub(crate) fn open(
     let locale = airship.locale().get();
     options.environment.direction = direction(&locale);
     options.environment.locale = locale.to_string();
+    options.environment.breakpoints = sdk.hooks.breakpoints;
+    if let Some(scheme) = sdk.hooks.scheme {
+        options.environment.dark_mode = scheme == Scheme::Dark;
+        options.follows_appearance = false;
+    }
     cx.new(|cx| SceneView::new(layout, options, services, window, cx))
 }
 
@@ -84,15 +89,38 @@ pub(crate) fn pass_on(event: &SceneViewEvent, session: &SceneSession) {
     }
 }
 
+/// How the display ended, if the event is about that.
+pub(crate) fn outcome(event: &SceneViewEvent) -> Option<DisplayOutcome> {
+    match event {
+        SceneViewEvent::NotDisplayable(reason) => {
+            Some(DisplayOutcome::NotDisplayable(reason.to_string()))
+        }
+        SceneViewEvent::Dismissed { cancel: true } => Some(DisplayOutcome::Cancelled),
+        SceneViewEvent::Dismissed { cancel: false } => Some(DisplayOutcome::Finished),
+        _ => None,
+    }
+}
+
+/// Whether the scene has closed itself. It reported that, and is there only for as long as its
+/// exit animation takes.
+pub(crate) fn is_leaving(view: &Entity<SceneView>, cx: &App) -> bool {
+    dismissed_by_user(view, cx).is_empty()
+}
+
 /// Reports that a scene closed which could not close itself, because it was taken away or its
-/// window is gone. A scene that is closing already has said so.
+/// window is gone. Does nothing for one that is leaving.
 pub(crate) fn report_closed(view: &Entity<SceneView>, session: &SceneSession, cx: &App) {
-    let mut state = view.read(cx).state().clone();
-    for effect in state.apply(SceneEvent::DismissRequested(Resolution::UserDismissed)) {
+    for effect in dismissed_by_user(view, cx) {
         if let SceneEffect::Report { report, context } = effect {
             session.report(&report, &context);
         }
     }
+}
+
+/// What would follow if the user dismissed the scene now.
+fn dismissed_by_user(view: &Entity<SceneView>, cx: &App) -> Vec<SceneEffect> {
+    let mut state = view.read(cx).state().clone();
+    state.apply(SceneEvent::DismissRequested(Resolution::UserDismissed))
 }
 
 struct Services {

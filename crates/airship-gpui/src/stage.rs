@@ -32,6 +32,8 @@ pub(crate) struct Stage {
 pub(crate) struct Place {
     window: AnyWindowHandle,
     layer: WeakEntity<AirshipLayer>,
+    /// An app can keep a layer that it does not draw, or not any more.
+    is_on_page: bool,
 }
 
 /// A message on its way to the screen.
@@ -59,7 +61,14 @@ impl Place {
 /// The layer that messages, notifications and preference centers appear in.
 pub(crate) fn front(cx: &App) -> Option<Place> {
     let sdk = cx.try_global::<Sdk>()?;
-    sdk.stage.layers.last().cloned()
+    let layers = &sdk.stage.layers;
+    let drawn = layers.iter().rfind(|place| place.is_on_page);
+    drawn.or(layers.last()).cloned()
+}
+
+/// The front layer, unless nobody would see what appears in it.
+fn drawn_front(cx: &App) -> Option<Place> {
+    front(cx).filter(|place| place.is_on_page)
 }
 
 pub(crate) fn front_window(cx: &App) -> Option<AnyWindowHandle> {
@@ -79,14 +88,28 @@ pub(crate) fn has_layer(window: WindowId, cx: &App) -> bool {
 }
 
 pub(crate) fn enter(window: AnyWindowHandle, layer: WeakEntity<AirshipLayer>, cx: &mut App) {
+    let place = Place {
+        window,
+        layer,
+        is_on_page: false,
+    };
+    sdk::update(cx, |sdk| sdk.stage.layers.insert(0, place));
+}
+
+/// The app began to draw the layer, or stopped it.
+pub(crate) fn set_on_page(layer: EntityId, is_on_page: bool, cx: &mut App) {
     let wanted = sdk::update(cx, |sdk| {
-        sdk.stage.layers.insert(0, Place { window, layer });
-        mem::take(&mut sdk.stage.wanted)
+        let layers = &mut sdk.stage.layers;
+        let place = layers
+            .iter_mut()
+            .find(|place| place.layer.entity_id() == layer)?;
+        place.is_on_page = is_on_page;
+        is_on_page.then(|| mem::take(&mut sdk.stage.wanted))
     });
-    for wanted in wanted.into_iter().flatten() {
+    for wanted in wanted.flatten().into_iter().flatten() {
         let _ = wanted.send(());
     }
-    // The layer is still under construction.
+    redraw(cx);
     cx.defer(show_waiting);
 }
 
@@ -144,21 +167,21 @@ fn redraw(cx: &mut App) {
     }
 }
 
-/// Answers once there is a layer, and drops `ready` if none comes.
+/// Answers once a layer is drawn, and drops `ready` if none comes.
 pub(crate) fn when_ready(ready: oneshot::Sender<()>, cx: &mut App) {
-    if front(cx).is_some() {
+    if drawn_front(cx).is_some() {
         let _ = ready.send(());
         return;
     }
-    let (entered, layer_entered) = oneshot::channel();
+    let (drawn, layer_drawn) = oneshot::channel();
     sdk::update(cx, |sdk| {
         let wanted = &mut sdk.stage.wanted;
         wanted.retain(|wanted| !wanted.is_canceled());
-        wanted.push(entered);
+        wanted.push(drawn);
     });
     let too_late = cx.background_executor().timer(LAYER_WAIT);
     cx.background_spawn(async move {
-        if let Either::Left((Ok(()), _)) = select(layer_entered, too_late).await {
+        if let Either::Left((Ok(()), _)) = select(layer_drawn, too_late).await {
             let _ = ready.send(());
         }
     })
@@ -206,8 +229,14 @@ pub(crate) fn close(cx: &mut App) {
     }
 }
 
+/// The app quits, and nothing more is shown.
+pub(crate) fn is_closed(cx: &App) -> bool {
+    cx.try_global::<Sdk>()
+        .is_some_and(|sdk| sdk.stage.is_closed)
+}
+
 fn show_waiting(cx: &mut App) {
-    while let Some(place) = front(cx) {
+    while let Some(place) = drawn_front(cx) {
         let is_idle = |sdk: &mut Sdk| sdk.stage.waiting.is_empty() || sdk.stage.is_closed;
         if sdk::update(cx, is_idle).unwrap_or(true) {
             return;

@@ -29,8 +29,8 @@ Names without a path are in the crate `airship`, and `airship-gpui` re-exports t
 | `components.inAppAutomation.enabled` | `ConfigBuilder::in_app_automation_enabled` | yes | |
 | `components.inAppAutomation.startInPausedState` | `ConfigBuilder::start_in_paused_state` | yes | |
 | `components.inAppAutomation.displayIntervalMs` | `ConfigBuilder::display_interval` | yes | A `Duration` |
-| `components.inAppAutomation.displayBreakpoints` | | no | The Web SDK's defaults, 1024 and 1920, are fixed in `airship-gpui` |
-| `components.inAppAutomation.matchBrowserDarkMode` | | no | Scenes always follow the light or dark appearance of the window |
+| `components.inAppAutomation.displayBreakpoints` | `Options::display_breakpoints` | yes | The defaults are the Web SDK's, 1024 and 1920 |
+| `components.inAppAutomation.matchBrowserDarkMode` | `Options::scheme` | different | Scenes follow the light or dark appearance of the window. `Scheme::Light` turns that off, and `Scheme::Dark` makes them dark everywhere |
 | `components.inAppAutomation.openUrlsInSameContext` | | no | Browser only. `Options::on_open_url` decides where a URL opens |
 | `components.inAppAutomation.embeddedViews.selectors` | | no | Browser only |
 

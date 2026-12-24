@@ -79,9 +79,11 @@ mod lifecycle;
 mod notifications;
 mod options;
 mod preferences;
+mod presence;
 mod renderer;
 mod scene;
 mod sdk;
+mod slot;
 mod stage;
 
 pub use airship::*;
