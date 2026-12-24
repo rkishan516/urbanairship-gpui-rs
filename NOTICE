@@ -30,6 +30,7 @@ Licensed under the Apache License, Version 2.0.
     Sample layouts and test resources in tests/fixtures.
     The seeded shuffle and its test vectors.
     The rules for the status of a form.
+    The path through a pager whose pages branch.
     The preset list of US states.
     Test cases for markdown.
     The measures of the default themes for banners, modals and full-screen

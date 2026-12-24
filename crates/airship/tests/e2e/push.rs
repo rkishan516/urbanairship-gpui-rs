@@ -93,6 +93,19 @@ async fn a_notification_is_taken_down_when_it_expires() {
 }
 
 #[tokio::test]
+async fn notifications_are_taken_down_when_push_is_switched_off() {
+    let (app, mut events) = App::registered().await.subscribed().await;
+    app.push(json!({ "send_id": "c", "body": "The 9:40 is boarding" }))
+        .await;
+    shown(&app, &mut events).await;
+    app.airship.privacy().disable([Feature::Push]).unwrap();
+    let push_id = "c".to_owned();
+    let event = app.wait_for(events.recv()).await;
+    assert_eq!(event, Some(PushEvent::Close { push_id }));
+    app.finish().await;
+}
+
+#[tokio::test]
 async fn a_click_changes_the_audience_is_reported_and_leads_somewhere() {
     let (app, mut events) = App::registered().await.subscribed().await;
     let scene = json!({ "type": "empty_view" });

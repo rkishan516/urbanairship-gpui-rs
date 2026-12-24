@@ -1,4 +1,5 @@
-//! The schedule lifecycle as one transition table.
+//! The schedule lifecycle as one transition table. Its rules follow the Airship
+//! Android SDK (Apache-2.0).
 
 use serde::{Deserialize, Serialize};
 

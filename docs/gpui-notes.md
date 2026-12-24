@@ -113,7 +113,8 @@ deferred(
   Within a round, a higher priority paints later. (T)
 - A deferred element keeps its parent's key context, focus path, element ids and text style. Set
   the font, size and colour again if the host's must not leak in.
-- `airship-ui` uses these priorities: `Toast` 900, `Modal` 1000, `Select` options 1100.
+- `airship-ui` uses these priorities: `Toast` 900, `Modal` 1000, a `Toast` above modals 1050,
+  `Select` options 1100. The notification cards of `airship-gpui` have 1050 too.
 - `.occlude()` blocks the mouse for everything below. `.block_mouse_except_scroll()` lets scrolling
   through. `.on_mouse_down_out(..)` reports a press outside the element.
 - `anchored().snap_to_window_with_margin(px(8.))` keeps a popup inside the window.

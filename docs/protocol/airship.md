@@ -118,7 +118,7 @@ the features decide what (ours). While nothing is on, no request is made and no 
 user is stored.
 
 `shutdown` stops taking pushes first, then sends pending channel and contact edits and pending
-events, within the limit the app gives. What is left is sent in the next session (ours).
+events, those of an open message included, within the limit the app gives. What is left is sent in the next session (ours).
 
 ## Web push needs a push service
 

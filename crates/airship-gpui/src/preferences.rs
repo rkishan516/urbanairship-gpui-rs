@@ -22,6 +22,10 @@ use crate::{
 ///
 /// It follows its definition, the notification opt-in and the contact. Give it a parent with a
 /// height: it fills it and scrolls.
+///
+/// # Panics
+///
+/// Before [`init`](crate::init) succeeded.
 pub fn preference_center(
     id: impl Into<String>,
     window: &mut Window,

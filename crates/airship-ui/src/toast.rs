@@ -12,6 +12,8 @@ use gpui::{
 
 /// The [`deferred`] priority that toasts draw at, below modals.
 const TOAST_PRIORITY: usize = 900;
+/// Above a modal, and below the open list of a select field.
+const PRIORITY_ABOVE_MODALS: usize = 1050;
 
 /// The clock cannot add up every duration.
 const LONGEST_DELAY: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -43,6 +45,8 @@ pub struct ToastOptions {
     pub duration: Option<Duration>,
     /// How long it takes to slide in, and again to slide out.
     pub slide: Duration,
+    /// Whether an open modal leaves the toast in view. For news about what the user does there.
+    pub above_modals: bool,
 }
 
 impl Default for ToastOptions {
@@ -53,6 +57,7 @@ impl Default for ToastOptions {
             margin: px(16.),
             duration: None,
             slide: Duration::from_millis(250),
+            above_modals: false,
         }
     }
 }
@@ -274,8 +279,13 @@ impl Render for Toast {
                 ToastAlign::End => layer.items_end(),
             })
             .child(content);
+        let priority = if self.options.above_modals {
+            PRIORITY_ABOVE_MODALS
+        } else {
+            TOAST_PRIORITY
+        };
         deferred(anchored().position(point(px(0.), px(0.))).child(layer))
-            .with_priority(TOAST_PRIORITY)
+            .with_priority(priority)
             .into_any_element()
     }
 }

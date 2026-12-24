@@ -237,9 +237,9 @@ There is one handler at a time. `Options::on_open_url` sets it, and `Airship::se
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `checkPermissionStatus()` | `PermissionsManager::check` | yes | `NotSupported` without a delegate. `check_all` as well |
-| `requestPermission(permission, isUserInteraction, enableAirshipUsageOnGrant)` | `PermissionsManager::request` | different | There is no `isUserInteraction` |
+| `requestPermission(permission, isUserInteraction, enableAirshipUsageOnGrant)` | `PermissionsManager::request` | different | There is no `isUserInteraction`. Browsers block prompts without a click, desktop systems do not |
 | `setDelegate()` | `PermissionsManager::set_delegate`, `remove_delegate` | yes | |
-| `PermissionDelegate` | `PermissionDelegate` | different | `request` does not learn whether the user interacted |
+| `PermissionDelegate` | `PermissionDelegate` | different | `request` does not learn whether the user interacted, for the same reason |
 | Built-in delegate for `display_notifications` | Set by `airship-gpui` | different | It remembers that the user agreed. GPUI cannot open a system dialog |
 | Built-in delegate for `location` | | no | The app supplies one |
 
@@ -248,7 +248,7 @@ There is one handler at a time. `Options::on_open_url` sets it, and `Airship::se
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `AnalyticsDisabledError`, `DataCollectionDisabledError`, `FeatureCannotEnableError`, `FeatureDisabledError`, `InvalidConfigurationError`, `InvalidValueError`, `UnsupportedContextError`, `UserDeniedPermissionError`, `ValidationError` | The variants of `Error` with the same names, without the ending | yes | |
-| `ReportingDisabledError` | `Error::ReportingDisabled` | different | The variant exists, and nothing returns it |
+| `ReportingDisabledError` | `Error::AnalyticsDisabled`, `Error::DataCollectionDisabled` | different | The web SDK uses it as the parent class of these two. Match both |
 
 `Error` has more variants, for network, storage and server failures.
 

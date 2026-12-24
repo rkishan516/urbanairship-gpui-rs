@@ -1,3 +1,6 @@
+//! The default look follows the Airship Android SDK and, in part, the Airship iOS
+//! SDK (both Apache-2.0).
+
 use airship_ui::Scheme;
 use gpui::{FontWeight, Hsla, Pixels, SharedString, Styled, px, rgb};
 

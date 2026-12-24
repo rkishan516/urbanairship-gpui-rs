@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use airship_ui::{Button, Toast, ToastDismissal, ToastEdge, ToastEvent, ToastOptions};
+use airship_ui::{Button, Modal, Toast, ToastDismissal, ToastEdge, ToastEvent, ToastOptions};
 use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, Modifiers,
     ParentElement, Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, div, point,
@@ -206,4 +206,35 @@ fn a_click_on_it_leaves_the_keyboard_where_it_is(cx: &mut TestAppContext) {
     });
     click(cx, "message");
     assert!(cx.update(|window, _| below.is_focused(window)));
+}
+
+#[gpui::test]
+fn an_open_modal_covers_it_unless_it_says_otherwise(cx: &mut TestAppContext) {
+    for above_modals in [false, true] {
+        let (stage, cx) = stage(
+            cx,
+            move |_, cx| {
+                let options = ToastOptions {
+                    above_modals,
+                    ..Default::default()
+                };
+                let undo = cx.focus_handle();
+                let message = cx.new(|_| Message { undo });
+                (cx.new(|cx| Toast::new(message, options, cx)), 0)
+            },
+            |(toast, _), _, cx| {
+                let modal = Modal::new("modal")
+                    .on_dismiss(cx.listener(|stage: &mut Stage<_>, _, _, _| stage.state.1 += 1));
+                div()
+                    .size_full()
+                    .child(toast.clone())
+                    .child(modal)
+                    .into_any_element()
+            },
+        );
+        wait(cx, 250);
+        click(cx, "message");
+        let hits_modal = stage.read_with(cx, |stage, _| stage.state.1 == 1);
+        assert_eq!(hits_modal, !above_modals);
+    }
 }

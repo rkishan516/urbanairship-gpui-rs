@@ -195,6 +195,7 @@ impl AirshipLayer {
         let options = ToastOptions {
             edge: ToastEdge::Bottom,
             duration: Some(NOTICE_TIME),
+            above_modals: true,
             ..ToastOptions::default()
         };
         let toast = cx.new(|cx| {

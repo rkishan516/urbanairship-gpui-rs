@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use super::card::{Card, Colors};
+use crate::sdk::Sdk;
 
 /// Above a modal, as a notification says something new while the user is busy with a message.
 /// Below the open list of a select field.
@@ -310,7 +311,8 @@ impl Render for Cards {
         self.run_clock(window, cx);
 
         let viewport = window.viewport_size();
-        let colors = Colors::new(Scheme::from(window.appearance()));
+        let scheme = cx.global::<Sdk>().hooks.scheme;
+        let colors = Colors::new(scheme.unwrap_or(Scheme::from(window.appearance())));
         let away = self.away();
         let mut cards: Vec<_> = self
             .cards

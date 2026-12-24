@@ -13,8 +13,6 @@ pub enum Error {
     FeatureDisabled(Feature),
     #[error("data collection cannot be enabled while every feature is disabled")]
     FeatureCannotEnable,
-    #[error("reporting is disabled for this item")]
-    ReportingDisabled,
     #[error("the user denied permission")]
     UserDeniedPermission,
     #[error("unsupported in this environment: {0}")]

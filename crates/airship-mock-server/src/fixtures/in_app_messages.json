@@ -924,6 +924,11 @@
                                     "view": {
                                       "type": "label",
                                       "text": "Anything to add?",
+                                      "labels": {
+                                        "type": "labels",
+                                        "view_id": "comment",
+                                        "view_type": "text_input"
+                                      },
                                       "text_appearance": {
                                         "font_size": 22,
                                         "color": {
@@ -1417,6 +1422,11 @@
                                     "view": {
                                       "type": "label",
                                       "text": "Cabin",
+                                      "labels": {
+                                        "type": "labels",
+                                        "view_id": "cabin",
+                                        "view_type": "dropdown_input"
+                                      },
                                       "text_appearance": {
                                         "font_size": 17,
                                         "color": {

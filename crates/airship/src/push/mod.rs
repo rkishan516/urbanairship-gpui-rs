@@ -299,6 +299,7 @@ impl Push {
 
     async fn show_notifications(self, mut messages: EventStream<PushMessage>) {
         let clock = self.0.core.clock.clone();
+        let mut features = self.0.core.privacy.changes();
         loop {
             let next_expiry_ms = self.close_expired();
             let expiry = async {
@@ -316,13 +317,19 @@ impl Push {
                     Some(message) => self.show(message),
                     None => return,
                 },
+                enabled = features.recv() => match enabled {
+                    Some(enabled) if !enabled.contains(&Feature::Push) => self.close_all(),
+                    Some(_) => {}
+                    None => return,
+                },
                 () = expiry => {}
             }
         }
     }
 
     fn show(&self, push: PushMessage) {
-        if push.is_silent() || push.is_expired(self.0.core.clock.now_ms()) {
+        let is_enabled = self.0.core.privacy.is_enabled(Feature::Push);
+        if !is_enabled || push.is_silent() || push.is_expired(self.0.core.clock.now_ms()) {
             return;
         }
         let mut on_screen = self.0.on_screen.lock();
@@ -352,6 +359,13 @@ impl Push {
             self.0.events.emit(PushEvent::Close { push_id });
         }
         next
+    }
+
+    fn close_all(&self) {
+        let shown = std::mem::take(&mut *self.0.on_screen.lock());
+        for OnScreen { push_id, .. } in shown {
+            self.0.events.emit(PushEvent::Close { push_id });
+        }
     }
 
     fn close(&self, push_id: &str) {
