@@ -62,6 +62,15 @@ impl Ledger {
         rules.is_reached(subject, recorded.chain(under_way))
     }
 
+    /// The execution that belongs to a trigger session, if it is over.
+    pub(crate) fn execution_in(&self, session_id: &str) -> Option<LedgerEventKind> {
+        let rows = self.rows.lock();
+        let mut events = rows.iter().rev().filter_map(Row::event);
+        events
+            .find(|event| event.session_id.as_deref() == Some(session_id))
+            .map(|event| event.kind.clone())
+    }
+
     pub(crate) fn execution_count(&self, schedule_id: &str) -> u64 {
         self.executions(schedule_id, i64::MIN)
     }

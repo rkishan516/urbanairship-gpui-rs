@@ -200,6 +200,7 @@ Client behavior of `AutopushTransport`, not required by the protocol:
 | Ack 100 | once the app has dealt with the push, also if it ignored it, and only on the connection that brought it |
 | Ack 101 and 102 | at once |
 | During shutdown | disconnected first, and a push that arrives after that is not acknowledged, so the server sends it again |
+| Unsubscribed while offline | tried again until the server has answered, in a later run if need be, then disconnected |
 | `register` refused with 4xx | asked again with a new `channelID` and growing delays, by the push manager |
 
 ### Which server

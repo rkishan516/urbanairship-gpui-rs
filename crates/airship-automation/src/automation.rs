@@ -27,6 +27,7 @@ struct Inner {
     controls: Arc<Controls>,
     board: EmbeddedBoard,
     commands: mpsc::UnboundedSender<Command>,
+    outbox: Outbox,
     engine: Mutex<EngineTask>,
 }
 
@@ -67,7 +68,7 @@ impl InAppAutomation {
                 renderer,
                 controls: controls.clone(),
                 board: board.clone(),
-                outbox,
+                outbox: outbox.clone(),
                 commands,
                 embedded_calls,
             }))
@@ -84,6 +85,7 @@ impl InAppAutomation {
             controls,
             board,
             commands: command_sender,
+            outbox,
             engine: Mutex::new(engine),
         }))
     }
@@ -153,6 +155,16 @@ impl InAppAutomation {
             .core
             .runtime
             .run(async move { Ok(statuses.await.unwrap_or_default()) })
+    }
+
+    /// Waits until the reports made so far are handed to the event sink. Call it before the sink
+    /// itself is flushed.
+    pub fn flush(&self) -> impl Future<Output = Result<()>> + Send + use<> {
+        let flush = self.0.outbox.flush();
+        self.0.core.runtime.run(async move {
+            flush.await;
+            Ok(())
+        })
     }
 
     /// The messages for the embedded view with this id, the one to show first in front.

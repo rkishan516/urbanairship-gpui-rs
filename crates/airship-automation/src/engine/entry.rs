@@ -273,7 +273,23 @@ impl Entry {
         now_ms: i64,
     ) {
         let kind = LedgerEventKind::Execution { result, cancel };
-        ledger.record(self.ledger_event(kind, now_ms));
+        let firing = self.record.firing.as_ref();
+        ledger.record(LedgerEvent {
+            session_id: firing.map(|firing| firing.session_id.clone()),
+            ..self.ledger_event(kind, now_ms)
+        });
+    }
+
+    /// Catches up with an `execution` that is in the ledger although the schedule missed it.
+    pub fn conclude(&mut self, execution: &LedgerEventKind, ledger: &Ledger, now_ms: i64) {
+        let is_final = matches!(execution, LedgerEventKind::Execution { cancel: true, .. });
+        self.record.is_cancelled |= is_final;
+        let transition = match self.record.state {
+            _ if is_final => Transition::Cancel,
+            ScheduleState::Executing => Transition::Complete,
+            _ => Transition::Skip,
+        };
+        self.apply(transition, ledger, now_ms);
     }
 
     fn ledger_event(&self, kind: LedgerEventKind, now_ms: i64) -> LedgerEvent {
@@ -282,6 +298,7 @@ impl Entry {
             schedule_id: self.schedule.id.clone(),
             shared_ids: self.schedule.shared_ids.clone(),
             trigger_id: firing.map(|firing| firing.trigger_id.clone()),
+            session_id: None,
             variant_audience_id: self.variant_id(),
             timestamp_ms: now_ms,
             count: None,

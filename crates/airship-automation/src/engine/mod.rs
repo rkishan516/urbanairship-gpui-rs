@@ -1,5 +1,6 @@
 //! One task that owns every schedule. Slow work runs beside it and reports back.
 
+mod contact;
 mod entry;
 mod execute;
 mod listing;
@@ -11,7 +12,7 @@ use std::{collections::BTreeMap, panic::AssertUnwindSafe, sync::Arc, time::Durat
 
 use airship_audience::AdditionalAudienceCheckConfig;
 use airship_core::{
-    Clock, CoreContext, EventStream, Feature, FeatureSet,
+    Clock, ContactId, CoreContext, EventStream, Feature, FeatureSet,
     seams::{AppEvent, Identity, RemoteDataFeed},
 };
 use futures::{FutureExt, future::BoxFuture};
@@ -90,6 +91,7 @@ pub(crate) struct Parts {
 
 struct Engine {
     core: CoreContext,
+    identity: Arc<dyn Identity>,
     feed: Arc<dyn RemoteDataFeed>,
     renderer: Arc<dyn Renderer>,
     controls: Arc<Controls>,
@@ -104,6 +106,7 @@ struct Engine {
     experiments: Arc<[Experiment]>,
     additional_check: Option<AdditionalAudienceCheckConfig>,
     session: SessionState,
+    version: store::AppVersion,
     surroundings: Surroundings,
     recent_events: RecentEvents,
     is_enabled: bool,
@@ -126,7 +129,11 @@ struct Done {
 }
 
 enum News {
-    Prepared(Preparation),
+    Prepared {
+        /// Whom it was asked for.
+        contact: Option<ContactId>,
+        preparation: Preparation,
+    },
     Confirmed(Confirmation),
     Ended(DisplayOutcome),
     /// Nobody waits for it.
@@ -159,12 +166,13 @@ pub(crate) async fn run(parts: Parts) {
     listings.mark_changed();
     let limits = FrequencyLimits::load(core.clone());
     let (hooks, queued_hooks) = mpsc::unbounded_channel();
+    let version = store::AppVersion::load(&core);
     let mut engine = Engine {
         ledger: Ledger::load(core.clone()),
         history: DisplayHistory::load(core.clone()),
         preparer: Preparer::new(
             core.clone(),
-            identity,
+            identity.clone(),
             feed.clone(),
             renderer.clone(),
             limits.clone(),
@@ -174,8 +182,9 @@ pub(crate) async fn run(parts: Parts) {
         additional_check: None,
         session: SessionState {
             session_id: None,
-            new_version: store::new_app_version(&core),
+            new_version: version.new_one(),
         },
+        version,
         surroundings: Surroundings {
             app_state: AppState::Foreground,
             screen: None,
@@ -190,6 +199,7 @@ pub(crate) async fn run(parts: Parts) {
         tasks: JoinSet::new(),
         dirty: Dirty::default(),
         core,
+        identity,
         feed,
         renderer,
         controls,
@@ -199,13 +209,20 @@ pub(crate) async fn run(parts: Parts) {
     };
     engine.spawn_aside(run_hooks(engine.core.clock.clone(), queued_hooks));
     engine.recover();
+    if !engine.is_enabled {
+        engine.stand_down();
+    }
 
+    // It comes from the cache, and may be older than the running version of the app.
+    let first_listing = listings.borrow().clone();
     let mut has_new_listing = true;
     loop {
         has_new_listing |= listings.has_changed().unwrap_or(false);
         if engine.is_enabled && std::mem::take(&mut has_new_listing) {
             let snapshot = listings.borrow_and_update().clone();
             engine.apply_listing(&snapshot);
+            let is_from_server = snapshot.is_loaded && !Arc::ptr_eq(&snapshot, &first_listing);
+            engine.version.note(&engine.core, is_from_server);
         }
         engine.turn();
         store::save(&engine.core, &engine.entries, &mut engine.dirty);
@@ -237,6 +254,15 @@ impl Engine {
         let now_ms = self.core.clock.now_ms();
         self.clamp_times(now_ms);
         for entry in self.entries.values_mut() {
+            if let Some(firing) = &mut entry.record.firing {
+                let charged = self.limits.charged_by(&firing.session_id);
+                firing.charged.extend(charged);
+                if let Some(execution) = self.ledger.execution_in(&firing.session_id) {
+                    entry.conclude(&execution, &self.ledger, now_ms);
+                    self.dirty.records = true;
+                    continue;
+                }
+            }
             match entry.record.state {
                 ScheduleState::Prepared => {
                     entry.apply(Transition::Invalidate, &self.ledger, now_ms);
@@ -324,7 +350,9 @@ impl Engine {
             return;
         }
         self.observe_with_all(&event);
-        self.recent_events.push(event, self.core.clock.now_ms());
+        let contact = self.settled_contact();
+        self.recent_events
+            .push(event, contact, self.core.clock.now_ms());
     }
 
     fn observe_with_all(&mut self, event: &TriggerEvent) {
@@ -344,18 +372,20 @@ impl Engine {
         }
     }
 
-    /// Drops all work under way, except for a message the user is looking at.
+    /// Gives up everything that fired, except for a message the user is looking at, and forgets
+    /// what the user did.
     fn stand_down(&mut self) {
-        let now_ms = self.core.clock.now_ms();
         self.recent_events.clear();
         let ids: Vec<_> = self.entries.keys().cloned().collect();
         for id in ids {
             self.withdraw(&id);
-            if let Some(entry) = self.entries.get_mut(&id) {
-                entry.apply(Transition::Invalidate, &self.ledger, now_ms);
+            self.apply(&id, Transition::CancelDelay);
+            let entry = self.entries.get_mut(&id);
+            if let Some(firing) = entry.and_then(|entry| entry.record.firing.as_mut()) {
+                firing.context = Value::Null;
+                self.dirty.records = true;
             }
         }
-        self.dirty.records = true;
     }
 
     /// The host may answer differently now.
@@ -372,13 +402,18 @@ impl Engine {
     }
 
     fn on_done(&mut self, done: Done) {
+        self.withdraw_from_former_contact();
         let current = self.entries.get(&done.ticket.schedule_id);
         if current.is_none_or(|entry| entry.ticket() != done.ticket) {
             return;
         }
         let id = done.ticket.schedule_id;
         match done.news {
-            News::Prepared(preparation) => self.on_prepared(&id, preparation),
+            News::Prepared {
+                contact,
+                preparation,
+            } if !self.has_left(contact.as_ref()) => self.on_prepared(&id, preparation),
+            News::Prepared { .. } => self.prepare_for_next_contact(&id),
             News::Confirmed(confirmation) => self.on_confirmed(&id, confirmation),
             News::Ended(outcome) => self.on_ended(&id, outcome),
             News::Nothing => {}

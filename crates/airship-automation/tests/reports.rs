@@ -5,8 +5,9 @@ mod common;
 use airship_automation::{
     DisplayOutcome, Form, FormAnswer, FormAnswers, InAppReporter, PageSwipe, PageView, Resolution,
 };
-use airship_core::{Permission, PermissionStatus};
+use airship_core::{MemoryStorage, Permission, PermissionStatus};
 use common::*;
+use futures::FutureExt;
 use serde_json::{Value, json};
 
 /// Shows a message, and hands over its reporter before anything was reported.
@@ -28,6 +29,30 @@ async fn reported(device: &Device) -> (String, Value, Value) {
     assert_eq!(members.remove("source"), Some(json!("urban-airship")));
     let context = members.remove("context").expect("a context");
     (event_type, body, context)
+}
+
+#[tokio::test]
+async fn a_flush_ends_when_the_reports_made_before_it_are_handed_over() {
+    let (device, reporter) = showing(json!({})).await;
+    let disk = device.reports.disk.clone().lock_owned().await;
+    reporter.displayed();
+    let mut flush = tokio::spawn(device.automation.flush());
+    settle().await;
+    assert!((&mut flush).now_or_never().is_none());
+    assert_eq!(device.reports.take(), []);
+    drop(disk);
+    flush.await.unwrap().unwrap();
+    assert_eq!(device.reports.take().len(), 1);
+}
+
+#[test]
+fn a_flush_works_from_any_executor() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let device = {
+        let _inside = runtime.enter();
+        Device::new(MemoryStorage::default())
+    };
+    futures::executor::block_on(device.automation.flush()).unwrap();
 }
 
 #[tokio::test]

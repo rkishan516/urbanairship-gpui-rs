@@ -39,7 +39,10 @@ impl Engine {
                 .collect(),
         );
 
-        let recent_events = self.recent_events.for_listing(self.core.clock.now_ms());
+        let contact = self.settled_contact();
+        let recent_events = self
+            .recent_events
+            .for_listing(contact.as_ref(), self.core.clock.now_ms());
         let mut listed = HashSet::new();
         for (json, info, timestamp_ms) in items(snapshot, PAYLOAD, PAYLOAD) {
             let Some(schedule) = self.parse(json, timestamp_ms) else {

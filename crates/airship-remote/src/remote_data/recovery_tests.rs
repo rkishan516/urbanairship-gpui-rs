@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, sync::mpsc, thread, time::Duration};
 use airship_core::{
     ChannelId, MemoryStorage, Storage,
     seams::{AppEvent, ContactInfo},
-    testing::harness,
+    testing::{TestHarness, harness, json_response},
 };
 use serde_json::{Value, json};
 
@@ -13,7 +13,7 @@ use super::{
     tests::{serve_with_contact, types},
     *,
 };
-use crate::testing::{FakeIdentity, remote_data, serve, settle};
+use crate::testing::{APP_PATH, FakeIdentity, remote_data, serve, settle};
 
 const CONTACT_KEY: &str = "remote_data.contact";
 const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -173,5 +173,85 @@ async fn a_failure_does_not_block_refreshes_for_long_after_the_clock_was_set_bac
 
     harness.clock.set_back(YEAR);
     serve(&harness, "feature_flags", json!({}));
+    remote.latest().await.unwrap();
+}
+
+fn requests_to(harness: &TestHarness, path: &str) -> usize {
+    let requests = harness.transport.requests();
+    requests.iter().filter(|r| r.url.contains(path)).count()
+}
+
+#[tokio::test]
+async fn a_new_contact_gets_a_fresh_app_listing_too() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let identity = FakeIdentity::new();
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    remote.start();
+    settle().await;
+    assert_eq!(requests_to(&harness, APP_PATH), 1);
+
+    *identity.contact_id.lock() = "contact-2".into();
+    remote.contact_changed(&"contact-2".into());
+    settle().await;
+    assert_eq!(requests_to(&harness, APP_PATH), 2);
+}
+
+#[tokio::test]
+async fn the_first_contact_of_a_run_costs_no_second_app_listing() {
+    let harness = harness();
+    serve(&harness, "feature_flags", json!({}));
+    let remote = remote_data(&harness);
+    remote.start();
+    settle().await;
+    remote.contact_changed(&"contact-1".into());
+    settle().await;
+    assert_eq!(requests_to(&harness, APP_PATH), 1);
+}
+
+/// Answers every request with an overload that asks for `retry_after`.
+fn overload(harness: &TestHarness, retry_after: &'static str) {
+    harness.transport.set_handler(move |_| {
+        let mut response = json_response(503, Value::Null)?;
+        let header = ("Retry-After".into(), retry_after.into());
+        response.headers.push(header);
+        Ok(response)
+    });
+}
+
+#[tokio::test]
+async fn an_overloaded_server_is_left_alone_for_as_long_as_it_asks() {
+    let harness = harness();
+    overload(&harness, "600");
+    let remote = remote_data(&harness);
+    remote.start();
+    settle().await;
+    assert_eq!(requests_to(&harness, APP_PATH), 1);
+
+    // Neither the usual retries nor a trigger may cut the wait short.
+    harness.clock.advance(Duration::from_secs(300));
+    settle().await;
+    let french = "fr-FR".parse().unwrap();
+    harness.context.locale.set(french).unwrap();
+    settle().await;
+    assert!(remote.refresh().await.is_err());
+    assert_eq!(requests_to(&harness, APP_PATH), 1);
+
+    serve(&harness, "feature_flags", json!({}));
+    harness.clock.advance(Duration::from_secs(300));
+    settle().await;
+    assert_eq!(requests_to(&harness, APP_PATH), 2);
+    assert_eq!(types(&remote), ["feature_flags"]);
+}
+
+#[tokio::test]
+async fn a_server_cannot_stop_refreshes_for_more_than_a_day() {
+    let harness = harness();
+    overload(&harness, "31536000");
+    let remote = remote_data(&harness);
+    assert!(remote.latest().await.is_err());
+
+    serve(&harness, "feature_flags", json!({}));
+    harness.clock.advance(Duration::from_secs(24 * 60 * 60));
     remote.latest().await.unwrap();
 }

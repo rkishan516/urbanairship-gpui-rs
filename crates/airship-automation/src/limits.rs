@@ -62,6 +62,10 @@ struct Tracked {
     /// Kept for its history, in case a later listing has it again.
     #[serde(default)]
     is_unlisted: bool,
+    /// The trigger session of the newest occurrence. A crash may hit before the schedule
+    /// itself notes the charge.
+    #[serde(default)]
+    last_session: Option<String>,
 }
 
 impl Tracked {
@@ -103,16 +107,17 @@ impl FrequencyLimits {
         let mut updated: BTreeMap<_, _> = constraints
             .into_iter()
             .map(|constraint| {
-                let mut occurrences = tracked
+                let old = tracked
                     .get(&constraint.id)
-                    .filter(|old| old.constraint.range_ms == constraint.range_ms)
-                    .map(|old| old.occurrences.clone())
-                    .unwrap_or_default();
+                    .filter(|old| old.constraint.range_ms == constraint.range_ms);
+                let last_session = old.and_then(|old| old.last_session.clone());
+                let mut occurrences = old.map(|old| old.occurrences.clone()).unwrap_or_default();
                 forget_old(&mut occurrences, constraint.range_ms, now_ms);
                 let tracked = Tracked {
                     constraint,
                     occurrences,
                     is_unlisted: false,
+                    last_session,
                 };
                 (tracked.constraint.id.clone(), tracked)
             })
@@ -135,8 +140,9 @@ impl FrequencyLimits {
         allowance(&self.tracked.lock(), ids, self.core.clock.now_ms())
     }
 
-    /// Counts one execution against every constraint, if all of them allow it.
-    pub fn charge(&self, ids: &[String]) -> Allowance {
+    /// Counts the execution of a trigger session against every constraint, if all of them
+    /// allow it.
+    pub fn charge(&self, ids: &[String], session_id: &str) -> Allowance {
         let now_ms = self.core.clock.now_ms();
         let mut tracked = self.tracked.lock();
         let allowance = allowance(&tracked, ids, now_ms);
@@ -144,11 +150,21 @@ impl FrequencyLimits {
             for id in ids {
                 if let Some(tracked) = tracked.get_mut(id) {
                     tracked.occurrences.push(now_ms);
+                    tracked.last_session = Some(session_id.to_owned());
                 }
             }
             self.save(&tracked);
         }
         allowance
+    }
+
+    /// The constraints whose newest occurrence belongs to this trigger session.
+    pub fn charged_by(&self, session_id: &str) -> Vec<String> {
+        let tracked = self.tracked.lock();
+        let charged = tracked
+            .iter()
+            .filter(|(_, tracked)| tracked.last_session.as_deref() == Some(session_id));
+        charged.map(|(id, _)| id.clone()).collect()
     }
 
     /// Occurrences cannot lie ahead. They do when the clock was set back.
@@ -226,14 +242,14 @@ mod tests {
         let limits = FrequencyLimits::load(harness.context.clone());
         limits.set_constraints(vec![constraint("a", 2, 10)]);
         let a = ids(&["a"]);
-        assert_eq!(limits.charge(&a), Allowance::Allowed);
+        assert_eq!(limits.charge(&a, "s"), Allowance::Allowed);
         harness.clock.advance(Duration::from_secs(4));
-        assert_eq!(limits.charge(&a), Allowance::Allowed);
-        assert_eq!(limits.charge(&a), Allowance::Exceeded);
+        assert_eq!(limits.charge(&a, "s"), Allowance::Allowed);
+        assert_eq!(limits.charge(&a, "s"), Allowance::Exceeded);
         harness.clock.advance(Duration::from_secs(6));
         assert_eq!(limits.check(&a), Allowance::Exceeded);
         harness.clock.advance(Duration::from_millis(1));
-        assert_eq!(limits.charge(&a), Allowance::Allowed);
+        assert_eq!(limits.charge(&a, "s"), Allowance::Allowed);
         assert_eq!(limits.check(&a), Allowance::Exceeded);
     }
 
@@ -241,9 +257,9 @@ mod tests {
     async fn charges_all_constraints_or_none() {
         let limits = FrequencyLimits::load(harness().context);
         limits.set_constraints(vec![constraint("a", 1, 10), constraint("b", 2, 10)]);
-        assert_eq!(limits.charge(&ids(&["a"])), Allowance::Allowed);
-        assert_eq!(limits.charge(&ids(&["a", "b"])), Allowance::Exceeded);
-        assert_eq!(limits.charge(&ids(&["b"])), Allowance::Allowed);
+        assert_eq!(limits.charge(&ids(&["a"]), "s"), Allowance::Allowed);
+        assert_eq!(limits.charge(&ids(&["a", "b"]), "s"), Allowance::Exceeded);
+        assert_eq!(limits.charge(&ids(&["b"]), "s"), Allowance::Allowed);
         assert_eq!(limits.check(&ids(&["b"])), Allowance::Allowed);
         assert_eq!(limits.check(&ids(&["a", "gone"])), Allowance::Unknown);
     }
@@ -254,7 +270,7 @@ mod tests {
         let limits = FrequencyLimits::load(harness.context);
         limits.set_constraints(vec![constraint("a", 1, 10)]);
         let a = ids(&["a"]);
-        limits.charge(&a);
+        limits.charge(&a, "s");
         limits.set_constraints(Vec::new());
         assert_eq!(limits.check(&a), Allowance::Unknown);
         harness.clock.advance(Duration::from_secs(10));
@@ -273,13 +289,13 @@ mod tests {
         let harness = harness();
         let limits = FrequencyLimits::load(harness.context);
         limits.set_constraints(vec![constraint("a", 1, 10), constraint("b", 1, 10)]);
-        limits.charge(&ids(&["a", "b"]));
+        limits.charge(&ids(&["a", "b"]), "s");
 
         let again = harness_with(test_config(), harness.storage);
         let limits = FrequencyLimits::load(again.context);
         assert_eq!(limits.check(&ids(&["a"])), Allowance::Exceeded);
         limits.set_constraints(vec![constraint("a", 2, 10), constraint("b", 1, 11)]);
-        assert_eq!(limits.charge(&ids(&["a"])), Allowance::Allowed);
+        assert_eq!(limits.charge(&ids(&["a"]), "s"), Allowance::Allowed);
         assert_eq!(limits.check(&ids(&["a"])), Allowance::Exceeded);
         assert_eq!(limits.check(&ids(&["b"])), Allowance::Allowed);
     }

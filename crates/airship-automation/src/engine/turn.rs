@@ -35,6 +35,7 @@ impl Engine {
             self.clamp_times(now_ms);
             self.shift_waits(back_ms);
         }
+        self.withdraw_from_former_contact();
         self.pass_time();
         if self.session != SessionState::default() {
             self.observe_with_all(&TriggerEvent::State(self.session.clone()));
@@ -149,14 +150,30 @@ impl Engine {
         entry.enter(Stage::Rest);
         let ticket = entry.ticket();
         let preparer = self.preparer.clone();
-        let otherwise = News::Prepared(Preparation::Held(None));
+        let otherwise = News::Prepared {
+            contact: None,
+            preparation: Preparation::Held(None),
+        };
         let work = self.spawn(ticket, otherwise, async move {
-            News::Prepared(preparer.prepare(job).await)
+            let (contact, preparation) = preparer.prepare(job).await;
+            News::Prepared {
+                contact,
+                preparation,
+            }
         });
         if let Some(entry) = self.entries.get_mut(id) {
             entry.stage = Stage::Preparing {
                 _work: Working(work),
             };
+        }
+    }
+
+    /// The answer is about a contact who left meanwhile, so it says nothing.
+    pub(super) fn prepare_for_next_contact(&mut self, id: &str) {
+        let now_ms = self.core.clock.now_ms();
+        if let Some(entry) = self.entries.get_mut(id) {
+            let is_first_time = entry.failures == 0;
+            hold(entry, is_first_time.then_some(Duration::ZERO), now_ms);
         }
     }
 

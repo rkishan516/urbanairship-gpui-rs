@@ -113,6 +113,7 @@ mod tests {
             schedule_id: schedule_id.into(),
             shared_ids: Vec::new(),
             trigger_id: None,
+            session_id: None,
             variant_audience_id: None,
             timestamp_ms: NOW - age_days * DAY_MS,
             count: None,

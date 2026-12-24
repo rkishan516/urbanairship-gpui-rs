@@ -353,11 +353,11 @@ async fn unsubscribing_tells_the_server_forgets_the_key_and_disconnects() {
 async fn unsubscribing_offline_reaches_the_server_at_the_next_connection() {
     let server = FakeAutopush::start().await;
     let (client, _peer, channel_id, _) = subscribed(&server).await;
-    soon(client.transport.disconnect()).await;
-    client.reaches(ConnectionState::Disconnected).await;
     soon(client.transport.unsubscribe()).await.unwrap();
+    let storage = client.storage.clone();
+    drop(client);
 
-    let client = Client::restart(&server, client.storage.clone());
+    let client = Client::restart(&server, storage);
     client.subscribe(KEY);
     let mut peer = server.greet(Some("uaid-1"), "uaid-1").await;
     assert_eq!(
@@ -365,6 +365,40 @@ async fn unsubscribing_offline_reaches_the_server_at_the_next_connection() {
         json!({"messageType": "unregister", "channelID": channel_id, "code": 200})
     );
     peer.register(KEY, "https://push.test/2").await;
+}
+
+#[tokio::test]
+async fn unsubscribing_after_a_disconnect_connects_once_more_to_tell_the_server() {
+    let server = FakeAutopush::start().await;
+    let (client, _peer, channel_id, _) = subscribed(&server).await;
+    soon(client.transport.disconnect()).await;
+    client.reaches(ConnectionState::Disconnected).await;
+    soon(client.transport.unsubscribe()).await.unwrap();
+
+    let mut peer = server.greet(Some("uaid-1"), "uaid-1").await;
+    peer.expect_unregister(&channel_id).await;
+    assert_eq!(peer.try_receive().await, None);
+    client.reaches(ConnectionState::Disconnected).await;
+}
+
+#[tokio::test]
+async fn an_unsubscribe_cut_short_by_the_end_of_a_run_is_finished_by_the_next() {
+    let server = FakeAutopush::start().await;
+    let (client, _peer, channel_id, _) = subscribed(&server).await;
+    // Dropped before the server could answer.
+    soon(client.transport.unsubscribe()).await.unwrap();
+    let storage = client.storage.clone();
+    drop(client);
+
+    let client = Client::restart(&server, storage.clone());
+    let mut peer = server.greet(Some("uaid-1"), "uaid-1").await;
+    peer.expect_unregister(&channel_id).await;
+    assert_eq!(peer.try_receive().await, None);
+    client.reaches(ConnectionState::Disconnected).await;
+
+    // Once told, the server is left alone.
+    let stored = storage.get("push.autopush").unwrap().unwrap();
+    assert!(!stored.to_string().contains(&channel_id), "{stored}");
 }
 
 #[tokio::test]

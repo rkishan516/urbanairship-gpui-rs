@@ -4,11 +4,13 @@ use airship_core::{
     Error,
     seams::{AnalyticsEvent, EventSink, MeteredUsage},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 enum Letter {
     Event(AnalyticsEvent),
     Usage(MeteredUsage),
+    /// Answered once everything before it is handed over.
+    Flush(oneshot::Sender<()>),
 }
 
 /// Hands reports to the event sink one at a time, in the order they were made.
@@ -24,6 +26,10 @@ impl Outbox {
                 let result = match letter {
                     Letter::Event(event) => sink.record(event).await,
                     Letter::Usage(usage) => sink.record_usage(usage).await,
+                    Letter::Flush(flushed) => {
+                        let _ = flushed.send(());
+                        continue;
+                    }
                 };
                 match result {
                     Ok(()) => {}
@@ -41,5 +47,14 @@ impl Outbox {
 
     pub fn send_usage(&self, usage: MeteredUsage) {
         let _ = self.0.send(Letter::Usage(usage));
+    }
+
+    /// Resolves once everything sent before is handed over.
+    pub fn flush(&self) -> impl Future<Output = ()> + Send + use<> {
+        let (flushed, is_flushed) = oneshot::channel();
+        let _ = self.0.send(Letter::Flush(flushed));
+        async move {
+            let _ = is_flushed.await;
+        }
     }
 }

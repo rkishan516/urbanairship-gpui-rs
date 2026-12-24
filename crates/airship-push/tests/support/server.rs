@@ -107,6 +107,16 @@ impl Peer {
         channel_id
     }
 
+    /// Takes an unregister request and grants it.
+    pub async fn expect_unregister(&mut self, channel_id: &str) {
+        let request = json!({"messageType": "unregister", "channelID": channel_id, "code": 200});
+        assert_eq!(self.receive().await, request);
+        self.send(json!({
+            "messageType": "unregister", "channelID": channel_id, "status": 200,
+        }))
+        .await;
+    }
+
     pub async fn notify(
         &mut self,
         channel_id: &str,

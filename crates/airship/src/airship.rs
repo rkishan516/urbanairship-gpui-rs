@@ -168,7 +168,8 @@ impl Airship {
         }
     }
 
-    /// Sends the edits and events that are queued, and stops reacting to pushes, contact and
+    /// Sends the edits and events that are queued, those of a message still on screen among them,
+    /// and stops reacting to pushes, contact and
     /// configuration changes. The app's actions and navigation handler are released.
     ///
     /// Gives up with [`Error::Timeout`] after `limit`. What could not be sent is sent in the next
@@ -189,6 +190,7 @@ impl Airship {
 
         let (identity, analytics) = (inner.identity.clone(), inner.analytics.clone());
         let clock = inner.core.clock.clone();
+        let in_app_reports = inner.in_app.flush();
         let flush = async move {
             let _running = phase;
             let edits = async {
@@ -197,7 +199,17 @@ impl Airship {
                     () = clock.sleep(limit) => Err(Error::Timeout),
                 }
             };
-            let (edits, events) = tokio::join!(edits, analytics.flush(limit));
+            let events = async {
+                let started_at_ms = clock.now_ms();
+                tokio::select! {
+                    result = in_app_reports => result?,
+                    () = clock.sleep(limit) => return Err(Error::Timeout),
+                }
+                let spent_ms = clock.now_ms().saturating_sub(started_at_ms);
+                let spent = Duration::from_millis(spent_ms.try_into().unwrap_or_default());
+                analytics.flush(limit.saturating_sub(spent)).await
+            };
+            let (edits, events) = tokio::join!(edits, events);
             edits.and(events)
         };
         inner.core.runtime.run(flush).await

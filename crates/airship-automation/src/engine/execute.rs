@@ -47,7 +47,7 @@ impl Engine {
             return self.apply(id, Transition::Skip);
         };
         let uncharged = firing.uncharged(&entry.schedule);
-        match self.limits.charge(&uncharged) {
+        match self.limits.charge(&uncharged, &firing.session_id) {
             Allowance::Allowed => firing.charged.extend(uncharged),
             Allowance::Exceeded => return self.apply(id, Transition::Skip),
             // Preparation finds the same and asks for a new listing.

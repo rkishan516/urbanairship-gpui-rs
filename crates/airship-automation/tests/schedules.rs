@@ -6,9 +6,13 @@ use airship_automation::{
     DisplayOutcome::{Cancelled, NotDisplayable},
     ScheduleState::*,
 };
-use airship_core::{Feature, MemoryStorage, seams::AppEvent, testing::test_config};
+use airship_core::{
+    Feature, MemoryStorage,
+    seams::AppEvent,
+    testing::{harness_with, test_config},
+};
 use common::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn a_message_shows_when_triggered_until_its_limit() {
@@ -241,6 +245,66 @@ async fn an_updated_app_is_noticed_once() {
     assert_eq!(shown, 0);
 }
 
+fn whats_new(id: &str) -> Value {
+    modal(
+        id,
+        json!({"triggers": [{"type": "version", "goal": 1,
+            "predicate": {"key": "version", "value": {"equals": "2.0"}}}]}),
+    )
+}
+
+/// Runs `version` on what the last run stored, with the listing that one had.
+async fn run_version(version: &str, listing: Option<&Value>, last: Option<Device>) -> Device {
+    let storage = last.map_or_else(MemoryStorage::default, |last| last.harness.storage.clone());
+    let device = Device::configured(test_config().app_version(version), storage);
+    if let Some(listing) = listing {
+        device.server.list(listing.clone());
+    }
+    device.start().await;
+    device
+}
+
+#[tokio::test]
+async fn an_update_is_still_news_when_the_first_listing_arrives_in_a_later_run() {
+    let device = run_version("1.0", None, None).await;
+    let device = run_version("2.0", None, Some(device)).await;
+    let device = run_version("2.0", None, Some(device)).await;
+    device.server.list(json!([whats_new("m")]));
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn an_update_is_news_until_a_listing_came_that_can_react_to_it() {
+    let old = json!([modal("old", json!({}))]);
+    let device = run_version("1.0", Some(&old), None).await;
+    let device = run_version("2.0", Some(&old), Some(device)).await;
+    let device = run_version("2.0", Some(&old), Some(device)).await;
+    let new = json!([whats_new("m")]);
+    device.server.list(new.clone());
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m"]);
+    device.screen.finish().await;
+
+    let device = run_version("2.0", Some(&new), Some(device)).await;
+    device.server.list(json!([whats_new("late")]));
+    settle().await;
+    assert!(device.screen.shown().is_empty());
+}
+
+#[tokio::test]
+async fn nothing_is_stored_while_the_feature_is_off() {
+    let harness = harness_with(test_config().app_version("1.0"), MemoryStorage::default());
+    let privacy = &harness.context.privacy;
+    privacy.disable([Feature::InAppAutomation]).unwrap();
+    let device = Device::on(harness);
+    device.server.list(json!([whats_new("m")]));
+    device.start().await;
+    let documents = device.harness.storage.documents();
+    let automation = documents.keys().find(|key| key.starts_with("automation."));
+    assert_eq!(automation, None);
+}
+
 #[tokio::test]
 async fn places_with_urls_can_trigger() {
     let device = Device::with(json!([modal(
@@ -294,12 +358,64 @@ async fn nothing_runs_while_the_feature_is_off() {
     device.automation.resume();
     settle().await;
     assert_eq!(messages.borrow().len(), 0);
-    assert!(device.screen.shown().is_empty());
 
     privacy.enable([Feature::InAppAutomation]).unwrap();
     settle().await;
-    assert_eq!(messages.borrow().len(), 1);
-    assert_eq!(device.screen.shown(), ["m"]);
+    assert_eq!(messages.borrow().len(), 0);
+    assert!(device.screen.shown().is_empty());
+    assert_eq!(device.state("m").await, Some(Idle));
+}
+
+fn purchase() -> AppEvent {
+    AppEvent::CustomEvent {
+        name: "go".into(),
+        value: None,
+        body: json!({"event_name": "go", "item": "a secret gift"}),
+    }
+}
+
+/// Whether anything stored tells what the user bought.
+fn remembers_the_purchase(device: &Device) -> bool {
+    let documents = device.harness.storage.documents();
+    documents
+        .values()
+        .any(|document| document.to_string().contains("a secret gift"))
+}
+
+#[tokio::test]
+async fn the_event_behind_a_message_is_forgotten_when_the_feature_is_switched_off() {
+    let device = Device::with(json!([
+        modal("shown", json!({"priority": -1})),
+        modal("waiting", json!({})),
+        embedded("offered", json!({})),
+    ]))
+    .await;
+    device.emit(purchase()).await;
+    assert_eq!(device.screen.shown(), ["shown"]);
+    assert!(remembers_the_purchase(&device));
+
+    let privacy = &device.harness.context.privacy;
+    privacy.disable([Feature::InAppAutomation]).unwrap();
+    settle().await;
+    assert!(!remembers_the_purchase(&device));
+    assert_eq!(device.state("shown").await, Some(Executing));
+    device.screen.finish().await;
+    assert_eq!(device.executions("shown").await, 1);
+}
+
+#[tokio::test]
+async fn an_event_is_forgotten_when_the_app_starts_with_the_feature_off() {
+    let device = Device::with(json!([modal("m", json!({"delay": {"seconds": 60}}))])).await;
+    device.emit(purchase()).await;
+    assert!(remembers_the_purchase(&device));
+    let harness = harness_with(test_config(), device.harness.storage.clone());
+    drop(device);
+    settle().await;
+    let privacy = &harness.context.privacy;
+    privacy.disable([Feature::InAppAutomation]).unwrap();
+    let device = Device::on(harness);
+    device.start().await;
+    assert!(!remembers_the_purchase(&device));
 }
 
 #[tokio::test]
