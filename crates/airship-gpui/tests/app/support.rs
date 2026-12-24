@@ -131,6 +131,14 @@ impl App {
         view
     }
 
+    pub fn draw_layer(&mut self, draws_layer: bool) {
+        self.page.update(&mut self.window, |page, cx| {
+            page.draws_layer = draws_layer;
+            cx.notify();
+        });
+        self.settle();
+    }
+
     pub fn channel_id(&self) -> String {
         self.airship.channel().id().unwrap().to_string()
     }
@@ -263,12 +271,13 @@ impl App {
 pub struct Page {
     pub layer: Entity<AirshipLayer>,
     pub hero: Entity<EmbeddedView>,
+    pub draws_layer: bool,
     button: FocusHandle,
     added: Vec<AnyView>,
 }
 
 impl Page {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let button = cx.focus_handle();
         button.focus(window, cx);
         Self {
@@ -279,6 +288,7 @@ impl Page {
                     nothing.debug_selector(|| "nothing-new".into())
                 })
             }),
+            draws_layer: true,
             button,
             added: Vec::new(),
         }
@@ -306,7 +316,7 @@ impl Render for Page {
             )
             .child(div().h(px(220.)).child(self.hero.clone()))
             .children(self.added.iter().cloned())
-            .child(self.layer.clone())
+            .children(self.draws_layer.then(|| self.layer.clone()))
     }
 }
 

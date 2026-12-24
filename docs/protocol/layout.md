@@ -247,6 +247,9 @@ after 3 s, doubling up to 15 s. A verdict on older text is dropped. SMS inputs c
 of `locales[].validation_hints` first. Digits of every script count, and the host gets the number as
 it was typed.
 
+In a pager without `branching`, the fields of every page up to the current one count, also of pages that
+a jump left out. With `branching` only the pages on the way taken count.
+
 Two fields of a form should not share an identifier. If they do, one that the user changed counts,
 and one that was left alone does not replace it.
 

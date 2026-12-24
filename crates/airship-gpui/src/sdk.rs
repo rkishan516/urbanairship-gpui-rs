@@ -85,6 +85,7 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
     if let Some(prepare) = options.before_start
         && let Err(error) = prepare(&airship, cx)
     {
+        stage::close(cx);
         cx.remove_global::<Sdk>();
         return Err(error);
     }

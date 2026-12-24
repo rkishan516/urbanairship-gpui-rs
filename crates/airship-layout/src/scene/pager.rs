@@ -140,9 +140,14 @@ impl Pager {
         self.beside(PagerStep::Previous).is_some()
     }
 
-    /// Whether the user is on `page` or came past it.
+    /// Whether the user is on `page` or came past it. Without branching these are all pages up to
+    /// this one, also those that a jump went over.
     pub fn has_reached(&self, page: usize) -> bool {
-        self.visited.contains(&page)
+        if self.completions.is_some() {
+            self.visited.contains(&page)
+        } else {
+            page <= self.position
+        }
     }
 
     /// The way that led to the current page, without the rounds it made.

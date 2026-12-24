@@ -159,11 +159,14 @@ fn close_all(cx: &mut App) {
 
 /// The key goes on to the app if there is nothing to focus.
 fn focus_cards(cx: &mut App) {
-    let cards = cx.global::<Sdk>().notifier.cards.clone();
-    let window = stage::front_window(cx)
-        .filter(|window| cx.active_window().is_none_or(|active| active == *window))
-        .filter(|_| !cards.read(cx).is_empty());
-    let Some(window) = window else {
+    // The key stays bound when `init` failed.
+    let sdk = cx.try_global::<Sdk>();
+    let cards = sdk.map(|sdk| sdk.notifier.cards.clone());
+    let cards = cards.filter(|cards| !cards.read(cx).is_empty());
+    let window = stage::drawn_front(cx)
+        .map(|place| place.window)
+        .filter(|window| cx.active_window().is_none_or(|active| active == *window));
+    let (Some(cards), Some(window)) = (cards, window) else {
         return cx.propagate();
     };
     // The window is in the middle of handling the key.

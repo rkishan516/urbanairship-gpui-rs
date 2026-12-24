@@ -54,17 +54,22 @@ pub fn preference_center(
 /// Shows the preference center `id` the way actions do: over the front window with an
 /// [`AirshipLayer`](crate::AirshipLayer), or through
 /// [`Options::on_open_preference_center`](crate::Options::on_open_preference_center).
+///
+/// Fails if there is no layer, or if the app has stopped drawing the ones there are.
 pub fn open_preference_center(id: &str, cx: &mut App) -> Result<()> {
     let hooks = cx.try_global::<Sdk>().map(|sdk| &sdk.hooks);
     if let Some(open) = hooks.and_then(|hooks| hooks.open_preference_center.clone()) {
         open(id, cx);
         return Ok(());
     }
-    let front = stage::front(cx)
-        .ok_or_else(|| Error::UnsupportedContext("no window has an AirshipLayer".into()))?;
+    let front = stage::usable_front(cx)
+        .ok_or_else(|| Error::UnsupportedContext("no window draws an AirshipLayer".into()))?;
     let id = id.to_owned();
     // The caller may be in the middle of an update of that window.
     cx.defer(move |cx| {
+        if cx.try_airship().is_none() {
+            return;
+        }
         let open = front.update(cx, |layer, window, cx| {
             layer.open_preference_center(&id, window, cx);
         });

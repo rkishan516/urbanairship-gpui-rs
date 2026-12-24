@@ -3,9 +3,9 @@ use std::{sync::Arc, time::Duration};
 use airship::PushMessage;
 use airship_ui::{FocusScope, Scheme, ToastAlign, ToastEdge};
 use gpui::{
-    App, Context, FocusHandle, IntoElement, KeyBinding, Pixels, Point, Render, ScrollHandle,
-    SharedString, Subscription, Task, Window, WindowId, actions, anchored, deferred, div, point,
-    prelude::*, px,
+    App, Context, Entity, FocusHandle, IntoElement, KeyBinding, Pixels, Point, Render,
+    ScrollHandle, SharedString, Subscription, Task, Window, WindowId, actions, anchored, deferred,
+    div, point, prelude::*, px,
 };
 
 use super::card::{Card, Colors};
@@ -68,8 +68,9 @@ pub(crate) struct Cards {
 /// The user in the window that the cards are in.
 struct Place {
     window: WindowId,
-    /// The card below the pointer.
-    hovered: Option<SharedString>,
+    /// The card below the pointer. A new state when the cards come back to the page, as nobody
+    /// says that the pointer left them meanwhile.
+    hovered: Entity<Option<SharedString>>,
     /// The card that has the keyboard.
     focused: Option<SharedString>,
     /// What had the keyboard before.
@@ -96,18 +97,20 @@ impl Cards {
     }
 
     pub fn show(&mut self, tag: SharedString, push: Arc<PushMessage>, cx: &mut Context<Self>) {
-        self.remove(&tag, cx);
+        // The pointer stays on a card that is replaced.
+        self.cards.retain(|card| card.tag != tag);
         if self.cards.len() == MAX_CARDS {
             let oldest = self.cards[0].tag.clone();
             self.dismiss(&oldest, cx);
         }
         self.cards.push(Card::new(tag, push, cx));
         self.has_new = true;
+        cx.notify();
     }
 
     pub fn remove(&mut self, tag: &SharedString, cx: &mut Context<Self>) {
         self.cards.retain(|card| card.tag != *tag);
-        self.hover(tag, false);
+        self.hover(tag, false, cx);
         cx.notify();
     }
 
@@ -121,14 +124,22 @@ impl Cards {
         super::respond(tag, button, cx);
     }
 
-    pub fn hover(&mut self, tag: &SharedString, is_hovered: bool) {
-        if let Some(place) = &mut self.place {
+    pub fn hover(&self, tag: &SharedString, is_hovered: bool, cx: &mut Context<Self>) {
+        let Some(place) = &self.place else {
+            return;
+        };
+        place.hovered.update(cx, |hovered, _| {
             if is_hovered {
-                place.hovered = Some(tag.clone());
-            } else if place.hovered.as_ref() == Some(tag) {
-                place.hovered = None;
+                *hovered = Some(tag.clone());
+            } else if hovered.as_ref() == Some(tag) {
+                *hovered = None;
             }
-        }
+        });
+    }
+
+    fn is_hovered(&self, cx: &App) -> bool {
+        let place = self.place.as_ref();
+        place.is_some_and(|place| place.hovered.read(cx).is_some())
     }
 
     fn has_timed_card(&self) -> bool {
@@ -160,8 +171,8 @@ impl Cards {
         if !window.is_window_active() || !self.focus.is_rendered(window) {
             return false;
         }
-        let place = self.place.as_ref();
-        if place.is_some_and(|place| place.hovered.is_some() || place.focused.is_some()) {
+        let has_keyboard = self.place.as_ref().is_some_and(|it| it.focused.is_some());
+        if has_keyboard || self.is_hovered(cx) {
             for card in &mut self.cards {
                 card.seen = Duration::ZERO;
             }
@@ -184,11 +195,13 @@ impl Cards {
         self.has_timed_card()
     }
 
+    /// Whether the user sees most of the card, or as much of it as the window has room for.
     fn is_in_view(&self, index: usize) -> bool {
         let bounds = self.scroll.bounds_for_item(self.slot(index));
         bounds.is_some_and(|bounds| {
-            let center = bounds.center() + self.scroll.offset();
-            self.scroll.bounds().contains(&center)
+            let view = self.scroll.bounds();
+            let seen = (bounds + self.scroll.offset()).intersect(&view).size.height;
+            seen * 2. > bounds.size.height.min(view.size.height)
         })
     }
 
@@ -203,16 +216,18 @@ impl Cards {
     /// Notes who has the keyboard, and scrolls to the card that got it or that is new.
     fn follow_user(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = window.window_handle().window_id();
+        let hovered = window.use_keyed_state("hovered", cx, |_, _| None);
         let place = match self.place.take().filter(|place| place.window == id) {
-            Some(place) => place,
+            Some(place) => Place { hovered, ..place },
             None => Place {
                 window: id,
-                hovered: None,
+                hovered,
                 focused: None,
                 previous: None,
                 _focus_lost: cx.on_focus_lost(window, Self::keep_focus),
             },
         };
+        let is_reading = place.hovered.read(cx).is_some();
         let place = self.place.insert(place);
 
         if self.focus.contains_focused(window, cx) {
@@ -228,11 +243,13 @@ impl Cards {
         } else {
             place.focused = None;
             place.previous = window.focused(cx).or(place.previous.take());
-            let is_reading = place.hovered.is_some();
             if self.has_new && !is_reading {
                 match self.edge {
                     ToastEdge::Top => self.scroll.set_offset(Point::default()),
-                    ToastEdge::Bottom => self.scroll.scroll_to_bottom(),
+                    // The view ends with the card, unless there is no room for all of it.
+                    ToastEdge::Bottom => {
+                        self.scroll.scroll_to_top_of_item(self.cards.len() - 1);
+                    }
                 }
             }
         }
@@ -347,7 +364,7 @@ impl Render for Cards {
             .focus_scope()
             // The app below must not scroll along.
             .on_scroll(cx.listener(|this, _, _, cx| {
-                if this.place.as_ref().is_some_and(|it| it.hovered.is_some()) {
+                if this.is_hovered(cx) {
                     cx.stop_propagation();
                 }
             }))

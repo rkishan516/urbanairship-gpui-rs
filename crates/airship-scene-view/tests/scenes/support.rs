@@ -101,6 +101,7 @@ pub struct Page {
     scene: Option<Entity<SceneView>>,
     slot: Size<Pixels>,
     pub clicks: usize,
+    pub has_host: bool,
     /// Whether the tab key finds one more place after the button.
     pub has_second_stop: bool,
 }
@@ -110,17 +111,17 @@ impl Render for Page {
         div()
             .size_full()
             .focus_scope()
-            .child(
+            .children(self.has_host.then(|| {
                 Button::new("host")
                     .aria_label("Host")
                     .debug_selector(|| "host".into())
                     .w(px(100.))
                     .h(px(30.))
                     .on_click(cx.listener(|this, _, _, _| this.clicks += 1))
-                    .child("Host"),
-            )
+                    .child("Host")
+            }))
             .when(self.has_second_stop, |page| {
-                page.child(div().id("second").tab_index(0))
+                page.child(Button::new("second").aria_label("Second"))
             })
             .child(
                 div()
@@ -177,6 +178,7 @@ impl<'a> Scene<'a> {
                 scene: None,
                 slot: size(px(600.), px(400.)),
                 clicks: 0,
+                has_host: true,
                 has_second_stop: false,
             }
         });

@@ -177,7 +177,11 @@ impl OpenModal {
         if let Some(previous) = self.previous.take()
             && !focused_elsewhere
         {
-            window.focus(&previous, cx);
+            if previous.is_rendered(window) {
+                window.focus(&previous, cx);
+            } else {
+                window.focus_next(cx);
+            }
         }
     }
 

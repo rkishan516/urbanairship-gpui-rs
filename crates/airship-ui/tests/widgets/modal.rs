@@ -11,6 +11,7 @@ struct Host {
     /// Draws the second of the modal's buttons.
     second: bool,
     blocking: bool,
+    has_below: bool,
     below: FocusHandle,
     initial: Option<FocusHandle>,
     presses: Vec<&'static str>,
@@ -27,6 +28,7 @@ fn host(cx: &mut TestAppContext) -> (Entity<Stage<Host>>, &mut VisualTestContext
                 open: false,
                 second: true,
                 blocking: false,
+                has_below: true,
                 below,
                 initial: None,
                 presses: Vec::new(),
@@ -45,12 +47,12 @@ fn host(cx: &mut TestAppContext) -> (Entity<Stage<Host>>, &mut VisualTestContext
             div()
                 .focus_scope()
                 .size_full()
-                .child(
+                .children(host.has_below.then(|| {
                     button("below")
                         .w(px(400.))
                         .h(px(30.))
-                        .focus_handle(&host.below),
-                )
+                        .focus_handle(&host.below)
+                }))
                 .child(button("also below"))
                 .when(host.open, |root| {
                     // The panel has a focus scope of its own, as a whole view would.
@@ -106,6 +108,16 @@ fn tab_stays_inside_and_focus_returns_after_escape(cx: &mut TestAppContext) {
     assert_eq!(dismissed(&stage, cx), [DismissReason::Escape]);
     press(cx, "enter");
     assert_eq!(presses(&stage, cx).last(), Some(&"below"));
+}
+
+#[gpui::test]
+fn focus_goes_on_in_the_app_if_it_came_from_what_is_gone(cx: &mut TestAppContext) {
+    let (stage, cx) = host(cx);
+    change(&stage, cx, |host| host.open = true);
+    change(&stage, cx, |host| host.has_below = false);
+    press(cx, "escape");
+    press(cx, "enter");
+    assert_eq!(presses(&stage, cx), ["also below"]);
 }
 
 #[gpui::test]
