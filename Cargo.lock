@@ -321,6 +321,7 @@ name = "airship-preference-view"
 version = "0.1.0"
 dependencies = [
  "airship-core",
+ "airship-layout",
  "airship-remote",
  "airship-ui",
  "async-trait",

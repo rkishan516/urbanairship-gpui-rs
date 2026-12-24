@@ -202,7 +202,7 @@ impl SubscriptionForm {
     }
 
     fn submit_button(&self, palette: Palette, cx: &mut Context<Self>) -> Button {
-        let submitting = matches!(self.phase, Phase::Submitting { .. });
+        let submitting = matches!(self.phase, Phase::Submitting);
         let label = self.strings.get(if submitting {
             FormString::Submitting
         } else {

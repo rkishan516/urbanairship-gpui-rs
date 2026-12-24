@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use airship_channel::{CommercialConsent, EmailOptions};
+use airship_channel::{CommercialConsent, EmailOptions, TrackingConsent};
 use airship_core::Result;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value};
@@ -50,6 +50,11 @@ pub enum FormChannels {
 pub struct EmailChannel {
     pub commercial: CommercialOptIn,
     pub transactional: bool,
+    /// Whether the user agrees to Airship recording that an email was opened. `None` leaves it
+    /// to the setting of the project, or to what the user chose before.
+    pub open_tracking: Option<bool>,
+    /// The same for clicks on links in an email.
+    pub click_tracking: Option<bool>,
 }
 
 impl Default for EmailChannel {
@@ -57,6 +62,8 @@ impl Default for EmailChannel {
         Self {
             commercial: CommercialOptIn::Single,
             transactional: true,
+            open_tracking: None,
+            click_tracking: None,
         }
     }
 }
@@ -85,8 +92,14 @@ impl EmailChannel {
     }
 
     pub(crate) async fn options(&self, now_ms: i64) -> Result<EmailOptions> {
+        let tracking = |agreed| match agreed {
+            true => TrackingConsent::OptedIn(now_ms),
+            false => TrackingConsent::OptedOut(now_ms),
+        };
         let mut options = EmailOptions {
             transactional_opted_in_ms: self.transactional.then_some(now_ms),
+            open_tracking: self.open_tracking.map(tracking),
+            click_tracking: self.click_tracking.map(tracking),
             ..EmailOptions::default()
         };
         match &self.commercial {

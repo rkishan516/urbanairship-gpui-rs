@@ -172,3 +172,27 @@ fn odd_definitions_still_draw(cx: &mut TestAppContext) {
     assert!(screen.is_on("nameless"));
     assert!(screen.says("Hi"));
 }
+
+#[gpui::test]
+fn a_section_without_anything_to_draw_is_not_announced(cx: &mut TestAppContext) {
+    let fake = Fake::new(json!({
+        "id": "prefs",
+        "sections": [
+            {
+                "type": "section", "id": "news", "display": { "name": "News" },
+                "items": [alert("Notifications are off", "opt_out")]
+            },
+            {
+                "type": "section", "id": "later", "display": { "name": "Later" },
+                "items": [{ "type": "from_the_future", "id": "x" }]
+            }
+        ]
+    }));
+    let mut screen = open(&fake, cx);
+    assert!(screen.says("News"));
+    assert!(!screen.says("Later"));
+
+    screen.update(|view, cx| view.set_conditions(OPTED_IN, cx));
+    assert!(!screen.says("News"));
+    assert!(screen.says("There is nothing to choose here right now."));
+}

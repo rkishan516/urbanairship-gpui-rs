@@ -9,7 +9,7 @@ use airship_core::Error;
 use airship_ui::{RemoteImage, SelectEvent, TextInputEvent};
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
-    Subscription, Task, Window,
+    Subscription, Window,
 };
 
 use self::field::{Field, FieldKind};
@@ -45,16 +45,14 @@ pub enum SubscriptionEvent {
 
 enum Phase {
     Editing,
-    /// Registration stops when the task is dropped.
-    Submitting {
-        _task: Task<()>,
-    },
+    Submitting,
     Done,
 }
 
 /// Asks for an email address, a phone number or both, and registers them.
 ///
-/// Render it anywhere, or in a [`SubscriptionModal`](crate::SubscriptionModal).
+/// Render it anywhere, or in a [`SubscriptionModal`](crate::SubscriptionModal). What the user
+/// submitted is registered even if the form is dropped meanwhile. Nobody hears the outcome then.
 pub struct SubscriptionForm {
     services: Arc<dyn SubscriptionServices>,
     environment: Environment,
@@ -169,7 +167,12 @@ impl SubscriptionForm {
     }
 
     pub fn is_submitting(&self) -> bool {
-        matches!(self.phase, Phase::Submitting { .. })
+        matches!(self.phase, Phase::Submitting)
+    }
+
+    /// Whether the user tried to submit what the form holds now.
+    pub(crate) fn was_submitted(&self) -> bool {
+        self.was_submitted
     }
 
     /// Empties the form for another address. Does nothing while one is being registered.
@@ -213,27 +216,27 @@ impl SubscriptionForm {
         }
         let had_focus = self.focus.contains_focused(window, cx);
         let now_ms = self.environment.clock.now_ms();
-        let task = cx.spawn_in(window, async move |form, cx| {
-            let mut left = addresses.len();
-            for (ix, address) in addresses {
-                let Ok(registering) = form.update(cx, |form, _| form.register(ix, address, now_ms))
-                else {
-                    return;
-                };
+        let registrations: Vec<_> = addresses
+            .into_iter()
+            .map(|(ix, address)| (ix, self.register(ix, address, now_ms)))
+            .collect();
+        cx.spawn_in(window, async move |form, cx| {
+            let mut left = registrations.len();
+            for (ix, registering) in registrations {
                 let result = registering.await;
                 left -= 1;
-                let settled = form.update_in(cx, |form, window, cx| {
+                // Fails once the form is gone, which is no reason to skip the other address.
+                form.update_in(cx, |form, window, cx| {
                     form.settle(ix, result, cx);
                     if left == 0 {
                         form.finish(had_focus, window, cx);
                     }
-                });
-                if settled.is_err() {
-                    return;
-                }
+                })
+                .ok();
             }
-        });
-        self.phase = Phase::Submitting { _task: task };
+        })
+        .detach();
+        self.phase = Phase::Submitting;
         self.paint(cx);
         cx.notify();
     }

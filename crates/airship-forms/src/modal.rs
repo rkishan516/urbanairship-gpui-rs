@@ -1,6 +1,9 @@
 use std::{rc::Rc, sync::Arc, time::Duration};
 
+use airship_channel::EmailOptions;
+use airship_core::Result;
 use airship_ui::{Button, Modal};
+use async_trait::async_trait;
 use gpui::{
     App, AppContext, Context, Entity, EntityId, EventEmitter, Focusable, Global,
     InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
@@ -38,7 +41,7 @@ impl Default for ModalOptions {
 /// Opens a modal once, some time after it was created.
 #[derive(Clone)]
 pub struct Automatic {
-    /// Typing or choosing something in the form keeps it from disappearing.
+    /// Typing, choosing or submitting something in the form keeps it from disappearing.
     pub timing: Timing,
     /// Asked right before the modal opens. If it says no, the modal stays closed, and the
     /// user does not count as asked.
@@ -88,6 +91,35 @@ pub struct SubscriptionModal {
 
 impl EventEmitter<ModalEvent> for SubscriptionModal {}
 
+/// Remembers a registered user even if the modal is gone when the answer comes.
+struct Remembering {
+    services: Arc<dyn SubscriptionServices>,
+    environment: Environment,
+    id: String,
+}
+
+impl Remembering {
+    fn remember(&self) {
+        self.environment
+            .change_history(&self.id, |history| history.registered = true);
+    }
+}
+
+#[async_trait]
+impl SubscriptionServices for Remembering {
+    async fn register_email(&self, address: &str, options: EmailOptions) -> Result<String> {
+        let channel_id = self.services.register_email(address, options).await?;
+        self.remember();
+        Ok(channel_id)
+    }
+
+    async fn register_sms(&self, msisdn: &str, sender: &str) -> Result<String> {
+        let channel_id = self.services.register_sms(msisdn, sender).await?;
+        self.remember();
+        Ok(channel_id)
+    }
+}
+
 impl SubscriptionModal {
     pub fn new(
         form: SubscriptionOptions,
@@ -97,6 +129,11 @@ impl SubscriptionModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let services = Arc::new(Remembering {
+            services,
+            environment: environment.clone(),
+            id: options.id.clone(),
+        });
         let form =
             cx.new(|cx| SubscriptionForm::new(form, services, environment.clone(), window, cx));
         let automatic = options.automatic.as_ref();
@@ -133,11 +170,15 @@ impl SubscriptionModal {
         self.is_open
     }
 
-    /// Opens the modal and cancels its automatic timing. Returns whether it opened, which it
-    /// does not if it or another modal of this crate already is open.
+    /// Opens the modal, or keeps it open, and cancels its automatic timing. Returns whether it
+    /// opened, which it does not if it is open already. While another modal of this crate is open
+    /// it does nothing.
     pub fn open(&mut self, cx: &mut Context<Self>) -> bool {
-        self.schedule.stop();
-        self.show(cx)
+        let opened = self.show(cx);
+        if self.is_open {
+            self.schedule.stop();
+        }
+        opened
     }
 
     /// Closes the modal and cancels its automatic timing. Returns whether it was open.
@@ -207,18 +248,17 @@ impl SubscriptionModal {
     fn on_form_event(
         &mut self,
         _: Entity<SubscriptionForm>,
-        event: &SubscriptionEvent,
+        _: &SubscriptionEvent,
         _: &mut Context<Self>,
     ) {
         self.schedule.user_reacted();
-        if matches!(event, SubscriptionEvent::Registered(_)) {
-            self.environment
-                .change_history(&self.options.id, |history| history.registered = true);
-        }
     }
 
     fn on_form_change(&mut self, form: Entity<SubscriptionForm>, cx: &mut Context<Self>) {
         cx.notify();
+        if form.read(cx).was_submitted() {
+            self.schedule.user_reacted();
+        }
         if let Some(stay) = self.options.dismiss_after_success
             && self.is_open
             && self.farewell.is_none()

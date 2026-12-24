@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 airship-core.workspace = true
+airship-layout.workspace = true
 airship-remote.workspace = true
 airship-ui.workspace = true
 async-trait.workspace = true

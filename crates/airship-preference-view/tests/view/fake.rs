@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use airship_core::{Error, Result};
 use airship_preference_view::{
-    ContactLists, PreferenceCenter, PreferenceCenterServices, SubscriptionEdit,
+    AddedChannel, ContactChannel, ContactChannelKind, ContactChannelServices, ContactLists,
+    NewContactChannel, PreferenceCenter, PreferenceCenterServices, SubscriptionEdit,
 };
 use async_trait::async_trait;
 use futures::channel::oneshot;
@@ -21,6 +22,12 @@ pub struct Server {
     pub saves: Vec<Vec<SubscriptionEdit>>,
     pub saving_now: usize,
     pub actions: Vec<Map<String, Value>>,
+    /// The contact's addresses. The host does not manage them while this is `None`.
+    pub addresses: Option<Vec<ContactChannel>>,
+    /// Every address that somebody tried to add.
+    pub added: Vec<NewContactChannel>,
+    pub takes_no_address: bool,
+    pub resent: Vec<String>,
     hold: bool,
     waiting: Vec<oneshot::Sender<()>>,
 }
@@ -30,6 +37,13 @@ pub struct Fake(Arc<Mutex<Server>>);
 
 pub fn down() -> Error {
     Error::Network("offline".into())
+}
+
+impl Server {
+    /// Keeps the calls that wait now waiting, and lets new ones through.
+    pub fn release_later_calls(&mut self) {
+        self.hold = false;
+    }
 }
 
 impl Fake {
@@ -147,5 +161,54 @@ impl PreferenceCenterServices for Fake {
     async fn run_actions(&self, actions: Map<String, Value>) -> Result<()> {
         self.server().actions.push(actions);
         self.arrive().await
+    }
+
+    fn contact_channels(&self) -> Option<&dyn ContactChannelServices> {
+        self.server().addresses.is_some().then_some(self)
+    }
+}
+
+#[async_trait]
+impl ContactChannelServices for Fake {
+    async fn list(&self) -> Result<Vec<ContactChannel>> {
+        let addresses = self.server().addresses.clone();
+        self.arrive().await?;
+        Ok(addresses.unwrap_or_default())
+    }
+
+    async fn add(&self, channel: NewContactChannel) -> Result<AddedChannel> {
+        self.server().added.push(channel.clone());
+        self.arrive().await?;
+        let mut server = self.server();
+        if server.takes_no_address {
+            return Ok(AddedChannel::Invalid);
+        }
+        let (kind, address) = match channel {
+            NewContactChannel::Email { address, .. } => (ContactChannelKind::Email, address),
+            NewContactChannel::Sms { number, .. } => (ContactChannelKind::Sms, number),
+        };
+        server
+            .addresses
+            .get_or_insert_default()
+            .push(ContactChannel {
+                channel_id: format!("id of {address}"),
+                kind,
+                address,
+                is_opted_in: false,
+            });
+        Ok(AddedChannel::Added)
+    }
+
+    async fn resend_opt_in(&self, channel: ContactChannel) -> Result<()> {
+        self.server().resent.push(channel.channel_id);
+        self.arrive().await
+    }
+
+    async fn remove(&self, channel: ContactChannel) -> Result<()> {
+        self.arrive().await?;
+        let mut server = self.server();
+        let addresses = server.addresses.get_or_insert_default();
+        addresses.retain(|it| it.channel_id != channel.channel_id);
+        Ok(())
     }
 }

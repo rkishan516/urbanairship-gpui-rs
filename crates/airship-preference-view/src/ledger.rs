@@ -1,7 +1,7 @@
 //! What the user chose, and how much of it is saved.
 
 use airship_remote::preference_center::{
-    ConditionState, PreferenceCenterState, SubscriptionEdit, Toggle,
+    ConditionState, ContactLists, PreferenceCenterState, SubscriptionEdit, Toggle,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +16,8 @@ struct Choice {
 /// need different edits depending on what is saved by then.
 pub(crate) struct Ledger {
     saved: PreferenceCenterState,
+    /// A batch is on its way, even if `in_flight` holds nothing that still matters.
+    saving: bool,
     in_flight: Vec<Choice>,
     queued: Vec<Choice>,
     /// Saved since the current load began, so that load may bring lists from before them.
@@ -28,6 +30,7 @@ impl Ledger {
         Self {
             shown: saved.clone(),
             saved,
+            saving: false,
             in_flight: Vec::new(),
             queued: Vec::new(),
             saved_during_load: Vec::new(),
@@ -50,6 +53,19 @@ impl Ledger {
         self.reshow();
     }
 
+    /// Forgets what the former contact chose. What it chose for this installation stays.
+    pub(crate) fn contact_changed(&mut self) {
+        for choices in [
+            &mut self.in_flight,
+            &mut self.queued,
+            &mut self.saved_during_load,
+        ] {
+            choices.retain(|choice| matches!(choice.toggle, Toggle::Channel { .. }));
+        }
+        self.saved.set_contact_lists(ContactLists::new());
+        self.reshow();
+    }
+
     pub(crate) fn load_began(&mut self) {
         self.saved_during_load.clear();
     }
@@ -66,14 +82,16 @@ impl Ledger {
 
     /// The next batch to save, unless one is already on its way or there is nothing to do.
     pub(crate) fn begin_save(&mut self) -> Option<Vec<SubscriptionEdit>> {
-        if !self.in_flight.is_empty() || self.queued.is_empty() {
+        if self.saving || self.queued.is_empty() {
             return None;
         }
+        self.saving = true;
         self.in_flight = std::mem::take(&mut self.queued);
         Some(apply(&mut self.saved.clone(), &self.in_flight))
     }
 
     pub(crate) fn save_succeeded(&mut self) {
+        self.saving = false;
         let batch = std::mem::take(&mut self.in_flight);
         apply(&mut self.saved, &batch);
         self.saved_during_load.extend(batch);
@@ -82,6 +100,7 @@ impl Ledger {
 
     /// Drops the batch and returns the toggles that went back on screen because of it.
     pub(crate) fn save_failed(&mut self) -> Vec<Toggle> {
+        self.saving = false;
         let batch = std::mem::take(&mut self.in_flight);
         self.reshow();
         batch
@@ -114,7 +133,7 @@ fn apply(state: &mut PreferenceCenterState, choices: &[Choice]) -> Vec<Subscript
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airship_remote::preference_center::{ContactLists, Scope};
+    use airship_remote::preference_center::Scope;
     use serde_json::json;
 
     fn ledger(merge: bool, channel_lists: &[&str]) -> Ledger {

@@ -20,8 +20,15 @@ impl PreferenceCenterView {
         handle.or_insert_with(|| cx.focus_handle()).clone()
     }
 
-    /// Lets go of the controls that are not drawn any more. If one of them had focus the view
-    /// takes it, or the keyboard would stop working here.
+    pub(super) fn focused_control(&self, window: &Window) -> Option<SharedString> {
+        let mut controls = self.controls.iter();
+        let (key, _) = controls.find(|(_, handle)| handle.is_focused(window))?;
+        Some(key.clone())
+    }
+
+    /// Lets go of the controls that are not drawn any more. If one of them had focus, or
+    /// would get it back from a dialog that has just closed, the view takes it. Otherwise the
+    /// keyboard would stop working here.
     pub(super) fn keep_controls(
         &mut self,
         drawn: &HashSet<SharedString>,
@@ -34,6 +41,11 @@ impl PreferenceCenterView {
             lost_focus |= !keep && handle.is_focused(window);
             keep
         });
+        if self.addresses.dialog.is_none()
+            && let Some(opener) = self.dialog_opener.take()
+        {
+            lost_focus |= !drawn.contains(&opener);
+        }
         if lost_focus {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
@@ -42,10 +54,7 @@ impl PreferenceCenterView {
 
     /// Scrolls to the control that the keyboard has just reached.
     pub(super) fn reveal_focused(&mut self, rows: &[Row], window: &Window) {
-        let mut controls = self.controls.iter();
-        let focused = controls
-            .find(|(_, handle)| handle.is_focused(window))
-            .map(|(key, _)| key.clone());
+        let focused = self.focused_control(window);
         if focused == self.focused {
             return;
         }
@@ -71,7 +80,7 @@ impl PreferenceCenterView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.modifiers.modified() {
+        if event.keystroke.modifiers.modified() || self.addresses.dialog.is_some() {
             return;
         }
         let page = self.scroll.bounds().size.height * 0.9;

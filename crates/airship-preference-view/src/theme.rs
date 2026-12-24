@@ -211,6 +211,7 @@ mod tests {
                 ("button label", c.on_accent, c.accent, 4.5),
                 ("section break", c.break_text, c.break_background, 4.5),
                 ("message", c.on_error, c.error, 4.5),
+                ("mistake in a dialog", c.error, c.surface, 4.5),
                 ("control that is off", c.control, c.surface, 3.0),
                 ("focus outline on the page", c.accent, c.background, 3.0),
             ] {
