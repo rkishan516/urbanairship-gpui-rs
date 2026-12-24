@@ -89,7 +89,8 @@ Sticky: the first verdict, hit or miss, and its metadata are stored by identifie
 and sticky id. Later evaluations return them whatever the buckets say. `last_access_ttl` is in
 milliseconds and restarts at every use. Without it the verdict is kept for good. Metadata is
 reported only for sticky hashes. Storage key: `audience.sticky`. The verdicts are erased once both
-`feature_flags` and `in_app_automation` are turned off (ours).
+`feature_flags` and `in_app_automation` are turned off, and those kept by contact id as soon as
+`contacts` is (ours).
 
 ## Predicates
 

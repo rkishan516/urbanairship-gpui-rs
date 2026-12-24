@@ -154,6 +154,68 @@ async fn a_rejected_batch_is_dropped_and_the_rest_continues() {
 }
 
 #[tokio::test]
+async fn one_bad_event_does_not_take_the_others_with_it() {
+    for status in [400, 422] {
+        let f = Fixture::new();
+        f.harness.transport.set_handler(move |request| {
+            let body = json_body(request);
+            let is_bad = |it: &Value| it["data"]["event_name"] == "70";
+            let rejected = body.as_array().is_some_and(|it| it.iter().any(is_bad));
+            json_response(if rejected { status } else { 200 }, json!({}))
+        });
+        for n in 0..100 {
+            f.track(&n.to_string()).await;
+        }
+        f.deliver().await;
+        let requests = f.requests(WARP9);
+        assert!(requests.len() <= 25, "{status}: {}", requests.len());
+
+        f.harness.transport.clear();
+        f.harness.transport.set_handler(accept_all);
+        f.track("last").await;
+        f.deliver().await;
+        assert_eq!(f.sent_names(), ["last"], "{status}: nothing else was left");
+        let accepted = requests.iter().map(json_body).filter(|body| {
+            let events = body.as_array().unwrap();
+            events.iter().all(|it| it["data"]["event_name"] != "70")
+        });
+        let accepted: usize = accepted.map(|body| body.as_array().unwrap().len()).sum();
+        assert_eq!(accepted, 99, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_rejects_everything_gets_few_requests_and_most_reports_are_kept() {
+    for status in [400, 413, 422] {
+        let f = Fixture::new();
+        f.harness.transport.set_handler(answer(status));
+        for n in 0..100 {
+            f.track(&n.to_string()).await;
+        }
+        f.deliver().await;
+        let at_once = f.requests(WARP9).len();
+        assert!(at_once <= 10, "{status}: {at_once}");
+        // Each pause is twice as long as the one before.
+        for pause in [61, 122, 244] {
+            f.harness.transport.clear();
+            f.advance(Duration::from_secs(pause - 1)).await;
+            f.deliver().await;
+            assert_eq!(f.requests(WARP9).len(), 0, "{status}: too early");
+            f.advance(Duration::from_millis(500)).await;
+            f.deliver().await;
+            let again = f.requests(WARP9).len();
+            assert!((1..=10).contains(&again), "{status}: {again}");
+        }
+
+        f.harness.transport.clear();
+        f.harness.transport.set_handler(accept_all);
+        f.advance(Duration::from_secs(3600)).await;
+        f.deliver().await;
+        assert!(f.sent_names().len() >= 80, "{status}");
+    }
+}
+
+#[tokio::test]
 async fn a_refusal_that_is_not_about_the_reports_keeps_them() {
     for status in [401, 403, 404, 407] {
         let f = Fixture::new();

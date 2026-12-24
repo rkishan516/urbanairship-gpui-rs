@@ -66,13 +66,12 @@ struct CheckResponse {
 impl AdditionalAudienceChecker {
     pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Self {
         let storing = Arc::<Mutex<()>>::default();
-        if !is_automation_chosen(&core.privacy.chosen()) {
+        if !may_keep(&core.privacy.chosen()) {
             forget(&*core.storage, &storing);
         }
         let (storage, observed) = (core.storage.clone(), storing.clone());
         let privacy = core.privacy.observe(move |chosen| {
-            // The answers name the contact.
-            if !is_automation_chosen(chosen) || !chosen.contains(&Feature::Contacts) {
+            if !may_keep(chosen) {
                 forget(&*storage, &observed);
             }
         });
@@ -162,7 +161,7 @@ impl AdditionalAudienceChecker {
             expires_at_ms: self.core.clock.now_ms().saturating_add(ttl_ms),
         };
         let _storing = self.storing.lock();
-        if is_automation_chosen(&self.core.privacy.chosen()) {
+        if may_keep(&self.core.privacy.chosen()) {
             let mut answers = self.answers()?;
             answers.insert(url, answer);
             self.core.storage.write(KEY, &answers)?;
@@ -187,8 +186,9 @@ impl AdditionalAudienceChecker {
     }
 }
 
-fn is_automation_chosen(chosen: &FeatureSet) -> bool {
-    chosen.contains(&Feature::InAppAutomation)
+/// The answers name the contact.
+fn may_keep(chosen: &FeatureSet) -> bool {
+    chosen.contains(&Feature::InAppAutomation) && chosen.contains(&Feature::Contacts)
 }
 
 fn forget(storage: &dyn Storage, storing: &Mutex<()>) {

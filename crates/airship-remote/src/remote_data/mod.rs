@@ -9,7 +9,7 @@ mod tests;
 use std::sync::Arc;
 
 use airship_core::{
-    ContactId, CoreContext, Error, Result,
+    ContactId, CoreContext, Error, PrivacyObservation, Result,
     runtime::TaskGuard,
     seams::{Identity, RemoteDataFeed, RemoteDataInfo, RemoteDataSnapshot, RemoteDataSource},
 };
@@ -19,6 +19,7 @@ use tokio::sync::watch;
 
 use crate::{app_config::AppConfig, wait::within_limit};
 use engine::Engine;
+pub use engine::restore_remote_switches;
 use source::Freshness;
 
 /// Content Airship delivers to this installation and its contact, kept fresh in the background.
@@ -28,13 +29,16 @@ pub struct RemoteData(Arc<Handle>);
 struct Handle {
     engine: Arc<Engine>,
     tasks: Mutex<Vec<TaskGuard>>,
+    _privacy: PrivacyObservation,
 }
 
 impl RemoteData {
     /// Loads the cached listing and applies its app config. Nothing is fetched yet.
     pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Result<Self> {
+        let engine = Arc::new(Engine::new(core, identity)?);
         Ok(Self(Arc::new(Handle {
-            engine: Arc::new(Engine::new(core, identity)?),
+            _privacy: engine.observe_privacy(),
+            engine,
             tasks: Mutex::default(),
         })))
     }

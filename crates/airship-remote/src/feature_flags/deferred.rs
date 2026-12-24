@@ -89,13 +89,12 @@ impl DeferredFlags {
     pub fn new(core: CoreContext, identity: Arc<dyn Identity>) -> Self {
         let kept = core.storage.read(STORAGE_KEY).ok().flatten();
         let kept = Arc::new(Mutex::new(kept.unwrap_or_default()));
-        if !are_flags_chosen(&core.privacy.chosen()) {
+        if !may_keep(&core.privacy.chosen()) {
             forget(&*core.storage, &kept);
         }
         let (storage, observed) = (core.storage.clone(), kept.clone());
         let privacy = core.privacy.observe(move |chosen| {
-            // The answers name the contact.
-            if !are_flags_chosen(chosen) || !chosen.contains(&Feature::Contacts) {
+            if !may_keep(chosen) {
                 forget(&*storage, &observed);
             }
         });
@@ -211,7 +210,7 @@ impl DeferredFlags {
     fn keep(&self, row: &Row, question: Question, response: Option<Value>) {
         let now_ms = self.core.clock.now_ms();
         let mut kept = self.kept.lock();
-        if !are_flags_chosen(&self.core.privacy.chosen()) {
+        if !may_keep(&self.core.privacy.chosen()) {
             return;
         }
         kept.retain(|_, kept| now_ms < kept.expires_at_ms.saturating_add(MAX_FALLBACK_AGE_MS));
@@ -229,8 +228,9 @@ impl DeferredFlags {
     }
 }
 
-fn are_flags_chosen(chosen: &FeatureSet) -> bool {
-    chosen.contains(&Feature::FeatureFlags)
+/// The answers name the contact.
+fn may_keep(chosen: &FeatureSet) -> bool {
+    chosen.contains(&Feature::FeatureFlags) && chosen.contains(&Feature::Contacts)
 }
 
 fn forget(storage: &dyn Storage, kept: &Mutex<HashMap<String, Kept>>) {

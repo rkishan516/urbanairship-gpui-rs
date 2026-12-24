@@ -184,6 +184,25 @@ async fn an_opt_out_during_a_remote_switch_off_still_signs_the_user_out() {
 }
 
 #[tokio::test]
+async fn a_reset_by_the_app_waits_for_a_remote_switch_off_to_end() {
+    let session = Session::with_channel().await;
+    session.identity.contact.identify("ann").await.unwrap();
+    settle().await;
+    session.answer_with(IDENTIFY, |_| Err(Error::Network("offline".into())));
+    tokio::select! { _ = session.identity.contact.reset() => {}, () = settle() => {} }
+    let privacy = session.harness.context.privacy.clone();
+    privacy.set_remotely_disabled([Feature::Contacts].into());
+    session.recover();
+    session.harness.transport.clear();
+    session.pass(3600).await;
+    assert_eq!(session.trace(), Vec::<String>::new());
+
+    privacy.set_remotely_disabled(Default::default());
+    session.pass(600).await;
+    assert_eq!(session.trace(), ["reset"]);
+}
+
+#[tokio::test]
 async fn a_withdrawal_forgets_the_user_before_the_server_can_be_told() {
     let session = Session::with_channel().await;
     session.identity.contact.identify("ann").await.unwrap();

@@ -251,6 +251,9 @@ impl Airship {
 
     /// Turns everything the SDK collects on or off. The choice is kept for the next start.
     ///
+    /// Turning it off deletes what is stored: events and edits that were not sent yet, and what was
+    /// cached about the user. Turning it on again does not bring them back.
+    ///
     /// Fails with [`Error::FeatureCannotEnable`] when it is turned on while no feature is enabled.
     pub fn set_data_collection_enabled(&self, is_enabled: bool) -> Result<()> {
         self.0.core.privacy.set_data_collection_enabled(is_enabled)

@@ -9,8 +9,8 @@ use std::{
 };
 
 use airship_core::{
-    ApiRequest, Auth, ContactId, CoreContext, Error, Feature, HttpResponse, PARITY_VERSION, Result,
-    StorageExt,
+    ApiRequest, Auth, ContactId, CoreContext, Error, Feature, FeatureSet, HttpResponse,
+    PARITY_VERSION, PrivacyObservation, Result, StorageExt,
     seams::{
         AppEvent, Identity, RemoteDataInfo, RemoteDataPayload, RemoteDataSnapshot, RemoteDataSource,
     },
@@ -38,7 +38,7 @@ pub(super) struct Engine {
     random_value: u16,
     is_random_value_stored: AtomicBool,
     app: Source,
-    contact: Source,
+    contact: Arc<Source>,
     is_foreground: AtomicBool,
     first_refresh_ended: AtomicBool,
     pub snapshot: watch::Sender<Arc<RemoteDataSnapshot>>,
@@ -54,21 +54,19 @@ impl Engine {
             core,
             identity: Arc::new(PromptIdentity(identity)),
             app: Source::default(),
-            contact: Source::default(),
+            contact: Arc::default(),
             is_foreground: AtomicBool::new(true),
             first_refresh_ended: AtomicBool::new(false),
             snapshot: watch::Sender::default(),
             app_config: watch::Sender::default(),
         };
-        if let Some(record) = engine.stored(RemoteDataSource::App)
-            && record.key.source_id == engine.core.config.app_key
-        {
+        if let Some(record) = stored_app_listing(&engine.core) {
             engine.apply_app_config(&record.payloads);
             engine.app.state.lock().record = Some(record);
         }
         if engine.contact_source_enabled() {
             let mut state = engine.contact.state.lock();
-            state.record = engine.stored(RemoteDataSource::Contact);
+            state.record = stored(&engine.core, RemoteDataSource::Contact);
             state.contact_id = state
                 .record
                 .as_ref()
@@ -78,13 +76,26 @@ impl Engine {
         Ok(engine)
     }
 
-    fn stored(&self, source: RemoteDataSource) -> Option<Record> {
-        self.core
-            .storage
-            .read(storage_key(source))
-            .inspect_err(|error| tracing::warn!(%error, ?source, "ignored cached remote data"))
-            .ok()
-            .flatten()
+    /// Deletes the stored listing of the contact at once when contacts are given up, and now if they
+    /// were before.
+    pub fn observe_privacy(&self) -> PrivacyObservation {
+        let (storage, contact) = (self.core.storage.clone(), self.contact.clone());
+        let forget = move |chosen: &FeatureSet| {
+            if chosen.contains(&Feature::Contacts) {
+                return;
+            }
+            // Held so that a refresh does not store the listing again.
+            let _state = contact.state.lock();
+            if let Err(error) = storage.remove(storage_key(RemoteDataSource::Contact)) {
+                tracing::warn!(%error, "could not delete contact remote data");
+            }
+            // The refresh loop drops the copy in memory.
+            contact.wake.notify_one();
+        };
+        let privacy = &self.core.privacy;
+        let observation = privacy.observe(forget.clone());
+        forget(&privacy.chosen());
+        observation
     }
 
     pub fn source(&self, source: RemoteDataSource) -> &Source {
@@ -181,13 +192,18 @@ impl Engine {
         result
     }
 
-    /// Holds the state for the whole step, so a contact change comes either before it, and the
-    /// record is refused, or after it, and the record is deleted.
+    /// Holds the state for the whole step, so a contact change or an opt-out comes either before
+    /// it, and the record is refused, or after it, and the record is deleted.
     fn keep(&self, record: Record, demand: u64) -> Result<()> {
         let source = record.info.source;
         let payloads = record.payloads.clone();
         {
             let mut state = self.source(source).state.lock();
+            if source == RemoteDataSource::Contact
+                && !self.core.privacy.is_enabled(Feature::Contacts)
+            {
+                return Ok(());
+            }
             if source == RemoteDataSource::Contact && state.contact_id != record.info.contact_id {
                 return Err(Error::InvalidResponse(
                     "the contact changed during the refresh".into(),
@@ -504,6 +520,27 @@ impl Engine {
             }
         }
     }
+}
+
+/// Applies the switches of the cached app config, so that nothing is sent before
+/// [`RemoteData::new`](super::RemoteData::new) for a feature that Airship switched off.
+pub fn restore_remote_switches(core: &CoreContext) {
+    if let Some(record) = stored_app_listing(core) {
+        let config = AppConfig::from_payloads(&record.payloads);
+        core.privacy.set_remotely_disabled(config.disabled_features);
+    }
+}
+
+fn stored_app_listing(core: &CoreContext) -> Option<Record> {
+    stored(core, RemoteDataSource::App).filter(|it| it.key.source_id == core.config.app_key)
+}
+
+fn stored(core: &CoreContext, source: RemoteDataSource) -> Option<Record> {
+    core.storage
+        .read(storage_key(source))
+        .inspect_err(|error| tracing::warn!(%error, ?source, "ignored cached remote data"))
+        .ok()
+        .flatten()
 }
 
 fn storage_key(source: RemoteDataSource) -> &'static str {

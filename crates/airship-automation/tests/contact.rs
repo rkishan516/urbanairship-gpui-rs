@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 
 use airship_automation::{DisplayOutcome, ScheduleState::*};
 use airship_core::{
-    MemoryStorage,
+    Feature, MemoryStorage,
     seams::AppEvent,
     testing::{json_body, json_response},
 };
@@ -144,6 +144,31 @@ async fn a_message_on_screen_stays_when_the_user_changes() {
     assert_eq!(device.state("m").await, Some(Executing));
     device.screen.close(DisplayOutcome::Finished).await;
     assert_eq!(device.executions("m").await, 1);
+}
+
+#[tokio::test]
+async fn a_message_on_screen_does_not_keep_the_contact_after_an_opt_out() {
+    let storage_names_ada = |device: &Device| {
+        let documents = device.harness.storage.documents();
+        let mut documents = documents.values();
+        documents.any(|document| document.to_string().contains("ada"))
+    };
+    for feature in [Feature::InAppAutomation, Feature::Contacts] {
+        let device = Device::new(MemoryStorage::default());
+        device.identity.enter("ada");
+        device.server.list(json!([modal("m", json!({}))]));
+        device.start().await;
+        device.custom_event("go").await;
+        assert!(storage_names_ada(&device));
+
+        let privacy = &device.harness.context.privacy;
+        privacy.disable([feature]).unwrap();
+        settle().await;
+        assert_eq!(device.state("m").await, Some(Executing));
+        assert!(!storage_names_ada(&device), "{feature:?}");
+        device.screen.close(DisplayOutcome::Finished).await;
+        assert_eq!(device.executions("m").await, 1);
+    }
 }
 
 async fn state_after_listing(device: &Device, name: &str) -> airship_automation::ScheduleState {

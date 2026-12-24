@@ -23,6 +23,9 @@ const RETRY: Duration = Duration::from_secs(61);
 const LONGEST_REFUSAL_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// The longest pause a server can ask for.
 const LONGEST_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How many rejected reports are dropped before the server is left alone for a while. With more,
+/// the reason is likely not in the reports.
+const MAX_DROPPED: usize = 3;
 
 /// One endpoint with its own queue and format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,6 +323,8 @@ impl Delivery {
         let route = self.route(lane);
         let _sending = route.sending.lock().await;
         let mut limit = usize::MAX;
+        let mut largest = usize::MAX;
+        let mut dropped = 0;
         loop {
             if !self.is_sendable(lane) {
                 return Ok(());
@@ -334,14 +339,21 @@ impl Delivery {
                 .unwrap_or_default();
             let count = batch.records.len();
             match response.into_success() {
-                Ok(_) => route.outbox.remove(&batch),
-                Err(error) if error.status() == Some(413) && count > 1 => {
-                    tracing::debug!(?lane, count, "too many reports for one request");
-                    limit = count / 2;
-                }
-                Err(error) if is_about_the_reports(&error) => {
-                    tracing::warn!(?lane, %error, count, "reports rejected");
+                Ok(_) => {
                     route.outbox.remove(&batch);
+                    limit = limit.saturating_mul(2).min(largest);
+                }
+                Err(error) if is_about_the_reports(&error) && count > 1 => {
+                    tracing::debug!(?lane, %error, count, "will send fewer reports at once");
+                    limit = count / 2;
+                    if error.status() == Some(413) {
+                        largest = limit;
+                    }
+                }
+                Err(error) if is_about_the_reports(&error) && dropped < MAX_DROPPED => {
+                    tracing::warn!(?lane, %error, "a report was rejected");
+                    route.outbox.remove(&batch);
+                    dropped += 1;
                 }
                 Err(error) => {
                     return Err(Failure {
@@ -369,7 +381,7 @@ impl From<Error> for Failure {
     }
 }
 
-/// The server will never accept these reports. Any other refusal is about the credentials, the
+/// The server will never accept one of these reports, or not all of them at once. Any other refusal is about the credentials, the
 /// address or a proxy, and says nothing about them.
 fn is_about_the_reports(error: &Error) -> bool {
     matches!(error.status(), Some(400 | 413 | 422))

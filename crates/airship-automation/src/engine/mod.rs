@@ -386,6 +386,20 @@ impl Engine {
         } else if was_enabled && !self.is_enabled {
             self.hold_back();
         }
+        if !chosen.is_superset(&[Feature::InAppAutomation, Feature::Contacts].into()) {
+            self.forget_contact_on_screen();
+        }
+    }
+
+    /// What is on screen stays, but its record no longer says for whom.
+    fn forget_contact_on_screen(&mut self) {
+        for entry in self.entries.values_mut() {
+            if !matches!(entry.stage, Stage::Running { .. }) {
+                continue;
+            }
+            let report = entry.record.execution.as_mut();
+            self.dirty.records |= report.is_some_and(|it| it.contact_id.take().is_some());
+        }
     }
 
     /// Takes back what is prepared or on offer. It is prepared again once the feature is back.

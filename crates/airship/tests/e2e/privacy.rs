@@ -1,8 +1,8 @@
 //! What stops when the user or Airship turns a feature off, and comes back afterwards.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
-use airship::{ActionContext, CustomEvent, Error, Feature, Storage};
+use airship::{ActionContext, Airship, CustomEvent, Error, Feature, MemoryStorage, Storage};
 use serde_json::{Value, json};
 
 use crate::support::{App, World, packed_layout};
@@ -239,6 +239,60 @@ async fn a_user_outlasts_a_remote_switch_off() {
     })
     .await;
     app.finish().await;
+}
+
+/// A disk that takes a while to read the cached listing.
+struct SlowDisk(MemoryStorage);
+
+impl Storage for SlowDisk {
+    fn get(&self, key: &str) -> airship::Result<Option<Value>> {
+        if key == "remote_data.app" {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.0.get(key)
+    }
+
+    fn set(&self, key: &str, value: Value) -> airship::Result<()> {
+        self.0.set(key, value)
+    }
+
+    fn remove(&self, key: &str) -> airship::Result<()> {
+        self.0.remove(key)
+    }
+
+    fn clear(&self) -> airship::Result<()> {
+        self.0.clear()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_during_a_remote_switch_off_sends_nothing_about_the_contact() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    app.wait_for(app.airship.contact().identify("ada"))
+        .await
+        .unwrap();
+    app.settle().await;
+    app.switch_off_remotely(&[Feature::Contacts]).await;
+    app.finish().await;
+
+    // The token of the contact runs out, which is a reason to ask for the contact again.
+    world.clock.advance(Duration::from_secs(24 * 3600));
+    let identified = || {
+        world
+            .server
+            .requests_to("/api/contacts/identify/v2_web")
+            .len()
+    };
+    let before = identified();
+    let mut core = world.core(|config| config);
+    core.storage = Arc::new(SlowDisk(world.storage.clone()));
+    let airship = Airship::builder_with(core).build().unwrap();
+    assert!(!airship.privacy().is_enabled(Feature::Contacts));
+    airship.start();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(identified(), before);
 }
 
 #[tokio::test]

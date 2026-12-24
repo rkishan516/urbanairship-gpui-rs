@@ -10,7 +10,7 @@ use airship_core::{
     seams::{EventSink, MeteredUsage},
     testing::TEST_EPOCH_MS,
 };
-use common::{Fixture, USAGE, WEB_EVENTS, answer, header, settle};
+use common::{Fixture, USAGE, WARP9, WEB_EVENTS, answer, header, settle};
 use serde_json::json;
 
 fn usage(id: &str) -> MeteredUsage {
@@ -169,6 +169,60 @@ async fn a_remote_switch_off_holds_reports_back_and_keeps_them() {
     privacy.set_remotely_disabled(Default::default());
     f.deliver().await;
     assert_eq!(f.sent_names(), ["one"]);
+}
+
+#[tokio::test]
+async fn a_remote_switch_off_is_not_time_on_a_screen() {
+    let f = Fixture::new();
+    f.analytics.foreground();
+    f.analytics.track_screen("home").await.unwrap();
+    f.advance(Duration::from_secs(10)).await;
+    let privacy = f.harness.context.privacy.clone();
+    privacy.set_remotely_disabled(Feature::ALL.into());
+    f.advance(Duration::from_secs(3600)).await;
+    privacy.set_remotely_disabled(Default::default());
+    assert_eq!(f.analytics.current_screen().as_deref(), Some("home"));
+    f.advance(Duration::from_secs(5)).await;
+    f.analytics.track_screen("search").await.unwrap();
+    f.deliver().await;
+    let events = f.sent(WARP9);
+    let screens = events.iter().filter(|it| it["type"] == "screen_tracking");
+    let durations: Vec<_> = screens.map(|it| &it["data"]["duration"]).collect();
+    assert_eq!(durations, ["5.000"]);
+}
+
+#[tokio::test]
+async fn a_remote_switch_off_is_told_from_a_data_collection_opt_out() {
+    let f = Fixture::new();
+    let privacy = f.harness.context.privacy.clone();
+    privacy.set_remotely_disabled(Feature::ALL.into());
+    let tracked = f.analytics.track(CustomEvent::new("one")).await;
+    assert_eq!(tracked, Err(Error::AnalyticsDisabled));
+    let recorded = f.analytics.record_usage(usage("u-1")).await;
+    assert_eq!(recorded, Err(Error::AnalyticsDisabled));
+
+    privacy.set_data_collection_enabled(false).unwrap();
+    let tracked = f.analytics.track(CustomEvent::new("one")).await;
+    assert_eq!(tracked, Err(Error::DataCollectionDisabled));
+}
+
+#[tokio::test]
+async fn a_damaged_queue_is_removed_when_analytics_are_off() {
+    let f = Fixture::new();
+    let storage = f.harness.storage.clone();
+    f.harness.context.privacy.disable(Feature::ALL).unwrap();
+    let keys = [
+        "analytics_events",
+        "analytics_web_events",
+        "analytics_usage",
+    ];
+    for key in keys {
+        storage.set(key, json!("contact-1")).unwrap();
+    }
+    let restarted = Fixture::restart(storage);
+    for key in keys {
+        assert_eq!(restarted.harness.storage.get(key).unwrap(), None, "{key}");
+    }
 }
 
 #[tokio::test]

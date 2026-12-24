@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::hash::{HashSelector, Sticky};
+use crate::hash::{HashIdentifier, HashSelector, Sticky};
 
 const KEY: &str = "audience.sticky";
 
@@ -47,32 +47,54 @@ pub(crate) fn evaluate(
     });
     verdict.expires_at_ms = sticky.last_access_ttl_ms.map(|ttl| now.saturating_add(ttl));
     let result = (verdict.is_match, verdict.reporting_metadata.clone());
-    if is_used(&core.privacy.chosen()) {
+    let chosen = core.privacy.chosen();
+    if is_used(&chosen) {
+        verdicts.retain(|key, _| may_keep(key, &chosen));
         core.storage.write(KEY, &verdicts)?;
     }
     Ok(result)
 }
 
-/// Removes the verdicts once nothing that evaluates audiences is left on.
+/// Removes the verdicts once nothing that evaluates audiences is left on, and those that name the
+/// contact once contacts are off.
 pub(crate) fn observe_privacy(core: &CoreContext) -> PrivacyObservation {
-    if !is_used(&core.privacy.chosen()) {
-        forget(&*core.storage);
-    }
+    forget(&*core.storage, &core.privacy.chosen());
     let observed = core.storage.clone();
-    core.privacy.observe(move |chosen| {
-        if !is_used(chosen) {
-            forget(&*observed);
-        }
-    })
+    core.privacy
+        .observe(move |chosen| forget(&*observed, chosen))
 }
 
 fn is_used(chosen: &FeatureSet) -> bool {
     chosen.contains(&Feature::InAppAutomation) || chosen.contains(&Feature::FeatureFlags)
 }
 
-fn forget(storage: &dyn Storage) {
+fn may_keep(key: &str, chosen: &FeatureSet) -> bool {
+    let is_contact = key.split(':').next() == Some(HashIdentifier::Contact.as_str());
+    !is_contact || chosen.contains(&Feature::Contacts)
+}
+
+/// Removes what `chosen` does not allow to be kept.
+fn forget(storage: &dyn Storage, chosen: &FeatureSet) {
     let _guard = DOCUMENT.lock();
-    if let Err(error) = storage.remove(KEY) {
+    let forgotten = if is_used(chosen) {
+        forget_contacts(storage, chosen)
+    } else {
+        storage.remove(KEY)
+    };
+    if let Err(error) = forgotten {
         tracing::warn!(%error, "could not forget the sticky audiences");
+    }
+}
+
+fn forget_contacts(storage: &dyn Storage, chosen: &FeatureSet) -> Result<()> {
+    if chosen.contains(&Feature::Contacts) {
+        return Ok(());
+    }
+    let mut verdicts: BTreeMap<String, Verdict> = storage.read(KEY)?.unwrap_or_default();
+    verdicts.retain(|key, _| may_keep(key, chosen));
+    if verdicts.is_empty() {
+        storage.remove(KEY)
+    } else {
+        storage.write(KEY, &verdicts)
     }
 }

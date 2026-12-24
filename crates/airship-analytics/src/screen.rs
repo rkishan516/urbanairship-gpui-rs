@@ -61,6 +61,13 @@ impl Screen {
         }
     }
 
+    /// Counts the current visit from now on.
+    pub fn restart(&mut self, now_ms: i64) {
+        if let Self::Viewing { since_ms, .. } = self {
+            *since_ms = now_ms;
+        }
+    }
+
     fn end(self, now_ms: i64) -> Option<Visit> {
         match self {
             Self::Viewing { name, since_ms } => Some(Visit {

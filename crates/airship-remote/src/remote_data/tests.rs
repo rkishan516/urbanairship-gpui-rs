@@ -446,6 +446,76 @@ async fn disabling_contacts_deletes_contact_content() {
     assert_eq!(harness.storage.get("remote_data.contact").unwrap(), None);
 }
 
+/// The storage of an app that quit with a listing of its contact.
+async fn storage_with_contact_content() -> MemoryStorage {
+    let harness = harness();
+    serve_with_contact(&harness);
+    remote_data(&harness).refresh().await.unwrap();
+    assert!(is_contact_content_kept(&harness.storage));
+    harness.storage
+}
+
+fn is_contact_content_kept(storage: &MemoryStorage) -> bool {
+    storage.documents().contains_key("remote_data.contact")
+}
+
+#[tokio::test]
+async fn contact_content_is_deleted_during_the_opt_out() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let remote = remote_data(&harness);
+    remote.start();
+    settle().await;
+    let privacy = &harness.context.privacy;
+    privacy.disable([Feature::Contacts]).unwrap();
+    assert!(
+        !is_contact_content_kept(&harness.storage),
+        "a quit leaves it"
+    );
+}
+
+#[tokio::test]
+async fn contact_content_left_by_an_earlier_run_is_deleted_without_contacts() {
+    let storage = storage_with_contact_content().await;
+    let others = Feature::ALL
+        .into_iter()
+        .filter(|it| *it != Feature::Contacts);
+    let config = test_config().enabled_features(others.collect());
+    let next = harness_with(config, storage.clone());
+    let _remote = remote_data(&next);
+    assert!(!is_contact_content_kept(&storage));
+}
+
+#[tokio::test]
+async fn an_opt_out_during_a_remote_switch_off_deletes_contact_content() {
+    let next = harness_with(test_config(), storage_with_contact_content().await);
+    let privacy = &next.context.privacy;
+    privacy.set_remotely_disabled([Feature::Contacts].into());
+    let _remote = remote_data(&next);
+    assert!(is_contact_content_kept(&next.storage), "it is only paused");
+    privacy.set_data_collection_enabled(false).unwrap();
+    assert!(!is_contact_content_kept(&next.storage));
+}
+
+#[tokio::test]
+async fn a_contact_listing_that_comes_after_the_opt_out_is_not_kept() {
+    let harness = harness();
+    let privacy = harness.context.privacy.clone();
+    harness.transport.set_handler(move |request| {
+        if request.url.contains(APP_PATH) {
+            let config = json!({ "fetch_contact_remote_data": true });
+            return listing(json!([payload("app_config", config)]));
+        }
+        privacy.disable([Feature::Contacts]).unwrap();
+        listing(json!([payload("for_contact_1", json!({}))]))
+    });
+    let remote = remote_data(&harness);
+    remote.refresh().await.unwrap();
+    assert!(!harness.transport.requests_to(CONTACT_PATH).is_empty());
+    assert_eq!(types(&remote), ["app_config"]);
+    assert!(!is_contact_content_kept(&harness.storage));
+}
+
 #[tokio::test]
 async fn nothing_is_fetched_until_data_collection_is_allowed() {
     let harness = harness_with(

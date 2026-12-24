@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use airship_core::{
     HttpResponse, StorageExt,
-    testing::{TEST_EPOCH_MS, TestHarness, harness, harness_with, json_body, json_response},
+    testing::{
+        TEST_EPOCH_MS, TestHarness, harness, harness_with, json_body, json_response, test_config,
+    },
 };
 use parking_lot::Mutex;
 
@@ -607,23 +609,39 @@ async fn an_opt_out_removes_the_answers_of_the_server() {
 
 #[tokio::test]
 async fn an_answer_that_comes_after_the_opt_out_is_not_kept() {
-    let fixture = Fixture::new(&[cool_deferred(json!({}))]);
-    let privacy = fixture.harness.context.privacy.clone();
-    let rows = json!([payload(
-        "feature_flags",
-        json!({ "feature_flags": [cool_deferred(json!({}))] })
-    )]);
-    fixture.harness.transport.set_handler(move |request| {
-        if request.url.contains(APP_PATH) {
-            return listing(rows.clone());
-        }
-        privacy.disable([Feature::FeatureFlags]).unwrap();
-        found(json!({}))
-    });
-    let _ = fixture.flags.get("cool").await;
-    assert_eq!(fixture.asked(), 1);
-    let documents = fixture.harness.storage.documents();
-    assert!(!documents.contains_key("feature_flags.deferred"));
+    for feature in [Feature::FeatureFlags, Feature::Contacts] {
+        let fixture = Fixture::new(&[cool_deferred(json!({}))]);
+        let privacy = fixture.harness.context.privacy.clone();
+        let rows = json!([payload(
+            "feature_flags",
+            json!({ "feature_flags": [cool_deferred(json!({}))] })
+        )]);
+        fixture.harness.transport.set_handler(move |request| {
+            if request.url.contains(APP_PATH) {
+                return listing(rows.clone());
+            }
+            privacy.disable([feature]).unwrap();
+            found(json!({}))
+        });
+        let _ = fixture.flags.get("cool").await;
+        assert_eq!(fixture.asked(), 1);
+        let documents = fixture.harness.storage.documents();
+        let is_kept = documents.contains_key("feature_flags.deferred");
+        assert!(!is_kept, "{feature:?}");
+    }
+}
+
+#[tokio::test]
+async fn answers_are_removed_when_the_app_starts_without_the_contact() {
+    let first = Fixture::new(&[cool_deferred(json!({}))]);
+    first.answer([found(json!({}))]);
+    first.cool().await;
+    let storage = first.harness.storage.clone();
+    assert!(storage.documents().contains_key("feature_flags.deferred"));
+
+    let config = test_config().enabled_features([Feature::FeatureFlags].into());
+    let _next = Fixture::on(harness_with(config, storage.clone()), &[]);
+    assert!(!storage.documents().contains_key("feature_flags.deferred"));
 }
 
 #[tokio::test]

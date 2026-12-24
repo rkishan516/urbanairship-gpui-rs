@@ -7,7 +7,7 @@ use airship_automation::{
 use airship_channel::AirshipIdentity;
 use airship_core::{Config, CoreContext, Error, Result, seams::RemoteDataFeed};
 use airship_push::{AutopushTransport, PushManager, PushTransport};
-use airship_remote::{FeatureFlags, RemoteData};
+use airship_remote::{FeatureFlags, RemoteData, restore_remote_switches};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use url::Url;
@@ -105,11 +105,16 @@ impl AirshipBuilder {
 
     /// Restores stored state. Nothing is sent before [`Airship::start`], unless an earlier
     /// session left something to send.
+    ///
+    /// Fails with [`Error::Storage`] while another instance, in this or another process, uses the
+    /// same storage directory.
     pub fn build(self) -> Result<Airship> {
         let core = match self.base {
             Base::Config(config) => CoreContext::new(*config)?,
             Base::Core(core) => core,
         };
+        // Before anything that may send.
+        restore_remote_switches(&core);
         let identity = AirshipIdentity::start(core.clone())?;
         let contact_changes = identity.contact.changes();
         let AirshipIdentity { channel, contact } = identity.clone();

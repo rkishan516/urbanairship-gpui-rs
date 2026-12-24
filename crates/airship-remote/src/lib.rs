@@ -14,7 +14,7 @@ mod wait;
 pub use app_config::AppConfig;
 pub use feature_flags::{FeatureFlag, FeatureFlags};
 pub use preference_center::{PreferenceCenter, PreferenceCenterState, PreferenceCenters};
-pub use remote_data::RemoteData;
+pub use remote_data::{RemoteData, restore_remote_switches};
 
 #[cfg(test)]
 mod testing;

@@ -135,7 +135,8 @@ A remote switch lasts until the next app config, so it must not destroy what can
 again. During one the SDK keeps events, the user and pending edits, device tags, schedules of the
 device and what already fired. It offers no message, and it sends none of this. A choice made during
 the switch counts at once: an opt-out erases, and still tells the server to clear device tags and to
-leave the contact. Contact remote data is dropped in both cases, because it is fetched again.
+leave the contact. A new run applies the switches of the cached app config before it sends anything.
+Contact remote data is dropped in both cases, because it is fetched again.
 
 Android treats both ways alike. A remote switch there deletes events, identifiers and tags, and
 signs the user out. Only its in-app automation is merely paused.

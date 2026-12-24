@@ -245,6 +245,8 @@ impl EventSink for Analytics {
 #[derive(Default)]
 struct Presence {
     is_foreground: bool,
+    /// Whether analytics are not in effect.
+    is_paused: bool,
     screen: Screen,
 }
 
@@ -264,25 +266,33 @@ impl Recorder {
     /// Refuses when analytics are off. They cannot be turned off while the guard lives.
     pub fn require_enabled(&self) -> Result<ReentrantMutexGuard<'_, ()>> {
         let recording = self.recording.lock();
-        let enabled = self.core.privacy.enabled();
-        if enabled.contains(&Feature::Analytics) {
+        let privacy = &self.core.privacy;
+        if privacy.is_enabled(Feature::Analytics) {
             Ok(recording)
-        } else if enabled.is_empty() {
+        } else if privacy.chosen().is_empty() {
             Err(Error::DataCollectionDisabled)
         } else {
             Err(Error::AnalyticsDisabled)
         }
     }
 
-    /// Discards what was collected under a choice that is no longer among `chosen`.
+    /// Discards what was collected under a choice that is no longer among `chosen`. A remote
+    /// switch-off only keeps its own time out of the visit to the current screen.
     fn apply_privacy(&self, chosen: &FeatureSet) {
         let _recording = self.recording.lock();
         self.delivery.apply_privacy(chosen);
+        let is_paused = !self.core.privacy.is_enabled(Feature::Analytics);
+        let mut presence = self.presence.lock();
+        let was_paused = std::mem::replace(&mut presence.is_paused, is_paused);
         if chosen.contains(&Feature::Analytics) {
+            if was_paused && !is_paused {
+                presence.screen.restart(self.core.clock.now_ms());
+            }
             return;
         }
+        presence.screen = Screen::None;
+        drop(presence);
         self.sessions.clear();
-        self.presence.lock().screen = Screen::None;
         if let Err(error) = self.core.storage.remove(identifiers::KEY) {
             tracing::warn!(%error, "could not remove associated identifiers");
         }
@@ -374,7 +384,7 @@ impl Recorder {
         let _recording = self.recording.lock();
         let enabled = self.core.privacy.enabled();
         if enabled.is_empty() {
-            return Err(Error::DataCollectionDisabled);
+            drop(self.require_enabled()?);
         }
         if usage.product.is_empty() || !self.delivery.accepts_usage() {
             tracing::debug!(usage.event_id, "metered usage not reported");

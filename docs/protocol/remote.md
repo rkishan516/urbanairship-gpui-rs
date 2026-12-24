@@ -59,7 +59,8 @@ counts as outdated (web). A failed fetch leaves the previous listing in use. Rea
 the app listing is used alone, and a flag that needs the channel fails with a missing channel.
 
 The contact listing is fetched only when the `contacts` feature is on and app config sets
-`fetch_contact_remote_data`. It is dropped as soon as the contact changes.
+`fetch_contact_remote_data`. It is dropped as soon as the contact changes. Turning `contacts` off
+deletes it from disk at once, and a start without `contacts` deletes what an earlier run left.
 
 Payloads are read app source first, then contact.
 

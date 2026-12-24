@@ -112,12 +112,16 @@ impl Engine {
     ) -> Plan {
         let contact = &*state.contact;
         let head = contact.ops.first().cloned();
-        // Giving up the feature ends with a reset, which is sent although it is off.
+        // Giving up the feature ends with a reset, which is sent although it is off. While Airship
+        // alone holds the feature back, a reset waits like everything else.
+        let is_given_up = !self.core.privacy.chosen().contains(&Feature::Contacts);
         if let Some(Queued {
             seq,
             op: ContactOp::Reset { contact: stand_in },
-        }) = head
+        }) = &head
+            && (contacts_enabled || is_given_up)
         {
+            let (seq, stand_in) = (*seq, stand_in.clone());
             return Plan::Identity(IdentityRequest {
                 channel,
                 contact: stand_in.clone(),

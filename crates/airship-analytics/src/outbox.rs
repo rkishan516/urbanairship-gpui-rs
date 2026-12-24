@@ -175,12 +175,11 @@ impl Outbox {
         self.save(&entries);
     }
 
+    /// Also removes a stored queue that could not be read.
     pub fn clear(&self) {
         let mut entries = self.entries.lock();
-        if !entries.is_empty() {
-            entries.clear();
-            self.save(&entries);
-        }
+        entries.clear();
+        self.save(&entries);
     }
 
     /// A failed write keeps the records in memory, so they are still sent by this process.

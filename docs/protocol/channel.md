@@ -239,5 +239,5 @@ Unconfirmed: what the server answers if the contact does not have the channel.
 
 The channel, contact and list records are first stored once a feature is on (ours).
 
-This is about a choice of the app or the user. A remote switch only holds edits, device tags and
-lists back, see [airship.md](airship.md#switched-off-by-choice-or-from-afar).
+This is about a choice of the app or the user. A remote switch only holds edits, device tags,
+lists and a reset by the app back, see [airship.md](airship.md#switched-off-by-choice-or-from-afar).
