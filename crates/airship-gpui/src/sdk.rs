@@ -29,6 +29,7 @@ pub(crate) struct Sdk {
     pub slots: Slots,
     pub notifier: Notifier,
     pub lifecycle: Lifecycle,
+    pub foreground: Foreground,
     _jobs: Task<()>,
     _subscriptions: [Subscription; 2],
 }
@@ -59,7 +60,7 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
         .host(Arc::new(Desktop(foreground.clone())))
         .build()?;
     if options.hooks.open_url.is_some() {
-        airship.set_navigation_handler(Some(Arc::new(AppNavigation(foreground))));
+        airship.set_navigation_handler(Some(Arc::new(AppNavigation(foreground.clone()))));
     }
     let permission = NotificationPermission(airship.core().storage.clone());
     airship
@@ -76,6 +77,7 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
         slots: Slots::default(),
         notifier,
         lifecycle: Lifecycle::default(),
+        foreground,
         _jobs: jobs,
         _subscriptions: [
             cx.on_app_quit(finish),

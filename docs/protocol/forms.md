@@ -71,7 +71,7 @@ Both answer `{ "ok": true, "channel_id": "2f6f4a52-0000-4000-8000-000000000001" 
 | `country`: `US`, `CA` | `SmsChannel::country`, any calling code. Several make a list to choose from |
 | `defaultTranslation`, `i18n` | `Translations<FormText>` |
 | `onRegister`, `registration` event of a form | `SubscriptionEvent::Registered` |
-| `registration` event of the plugin | `airship_gpui::Options::on_registration`, for all forms at once |
+| `registration` event of the plugin | `airship_gpui::Options::on_registration`, for all forms at once, also after a form has left the screen |
 | form stylesheet | `Theme`, with fixed colours if `Theme::scheme` is set |
 
 Texts: only `terms` is required. It and `footer` may hold HTML. This SDK draws links, bold, italic,

@@ -1,5 +1,6 @@
 use std::{
     io::{self, Cursor},
+    iter::Take,
     sync::Arc,
 };
 
@@ -10,11 +11,13 @@ use image::{
     metadata::Orientation,
 };
 
-use super::svg;
+use super::{frames, svg};
 
 /// What the pixels of one image may take in memory, over all its frames. Enough
 /// for a photo of 8K. A file of a few kilobytes can ask for gigabytes.
 pub(super) const MAX_DECODED_BYTES: u64 = 128 * 1024 * 1024;
+/// How far into a file `<svg` is looked for. A licence can come before it.
+const SVG_HEAD_BYTES: usize = 16 * 1024;
 const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// A frame costs memory of its own, also when it has only one pixel.
 const MAX_FRAMES: u64 = 1000;
@@ -37,14 +40,25 @@ pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
         ImageFormat::Gif => {
             let mut gif = GifDecoder::new(Cursor::new(&bytes))?;
             gif.set_limits(Limits::default())?;
-            let size = gif.dimensions();
-            animation(size, gif.into_frames())?
+            let most = frames_that_fit(gif.dimensions())?;
+            // Each can be larger than the picture, and takes memory and time for
+            // its own size.
+            let mut pixels_left = MAX_DECODED_BYTES / 4;
+            let sizes = frames::gif_frames(&bytes).take(most);
+            let fitting = sizes.take_while(|(width, height)| {
+                let left = pixels_left.checked_sub(u64::from(*width) * u64::from(*height));
+                pixels_left = left.unwrap_or(0);
+                left.is_some()
+            });
+            let count = fitting.count();
+            animation(gif.into_frames().take(count))?
         }
         ImageFormat::Webp => {
             let webp = WebPDecoder::new(Cursor::new(&bytes))?;
             if webp.has_animation() {
-                let size = webp.dimensions();
-                animation(size, webp.into_frames())?
+                let most = frames_that_fit(webp.dimensions())?;
+                let count = most.min(frames::sound_webp_frames(&bytes));
+                animation(webp.into_frames().take(count))?
             } else {
                 still(webp)?
             }
@@ -86,10 +100,9 @@ fn still(mut decoder: impl ImageDecoder) -> gpui::Result<Vec<Frame>> {
     Ok(vec![Frame::new(pixels)])
 }
 
-fn animation(size: (u32, u32), frames: Frames<'_>) -> gpui::Result<Vec<Frame>> {
+fn animation(frames: Take<Frames<'_>>) -> gpui::Result<Vec<Frame>> {
     // Ends at a broken frame, and shows what came before it.
-    let frames = frames.take(frames_that_fit(size)?).map_while(Result::ok);
-    let mut frames: Vec<Frame> = frames.collect();
+    let mut frames: Vec<Frame> = frames.map_while(Result::ok).collect();
     if frames.is_empty() {
         return Err(failure("the image has no frames").into());
     }
@@ -117,7 +130,7 @@ pub(super) fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
     } else if starts(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         Some(ImageFormat::Webp)
     } else {
-        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]);
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(SVG_HEAD_BYTES)]);
         let head = head.trim_start_matches('\u{feff}').trim_start();
         (head.starts_with('<') && head.contains("<svg")).then_some(ImageFormat::Svg)
     }
@@ -125,7 +138,10 @@ pub(super) fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+        *,
+    };
 
     #[test]
     fn formats_are_told_by_content() {
@@ -133,6 +149,9 @@ mod tests {
             sniff(b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<svg/>"),
             Some(ImageFormat::Svg)
         );
+        let licence = "Permission is hereby granted, free of charge. ".repeat(100);
+        let licensed = format!("<!--{licence}-->\n<svg/>");
+        assert_eq!(sniff(licensed.as_bytes()), Some(ImageFormat::Svg));
         assert_eq!(sniff(b"<!DOCTYPE html><html></html>"), None);
         assert_eq!(sniff(b"RIFF\0\0\0\0WAVE"), None);
         assert_eq!(sniff(b""), None);
@@ -162,6 +181,23 @@ mod tests {
         assert_eq!(frames(100, 50), 50);
         assert_eq!(frames(2000, 50), 8, "each takes 16 MB");
         assert_eq!(frames(1, 5000), 1000);
+    }
+
+    #[test]
+    fn frames_that_are_larger_than_the_picture_count_with_their_own_size() {
+        let animation = decoded(gif_with_large_frames(100)).unwrap();
+        assert_eq!(animation.frame_count(), 4, "each has 8 million pixels");
+        assert_eq!(animation.size(0).map(i32::from), gpui::size(1, 1));
+    }
+
+    #[test]
+    fn a_webp_shows_the_frames_that_are_as_large_as_it_says() {
+        assert!(decoded(still_webp(8, 8)).is_ok());
+        assert!(decoded(still_webp(8, 100)).is_err());
+        let frames = |real: &[u16]| decoded(animated_webp(8, real)).map(|it| it.frame_count());
+        assert_eq!(frames(&[8, 8, 8]).unwrap(), 3);
+        assert_eq!(frames(&[8, 8, 100, 8]).unwrap(), 2);
+        assert!(frames(&[100]).is_err());
     }
 
     #[test]

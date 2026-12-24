@@ -8,7 +8,7 @@ use airship_gpui::{
     opt_in_prompt, subscription_form, subscription_modal,
     ui::Scheme,
 };
-use gpui::{Hsla, TestAppContext, blue, green, red};
+use gpui::{Hsla, Modifiers, TestAppContext, blue, green, red};
 
 use crate::support::{App, World};
 
@@ -95,6 +95,30 @@ fn the_app_hears_of_the_registrations_of_all_forms(cx: &mut TestAppContext) {
     assert!(heard.iter().all(|registration| {
         matches!(registration, Registration::Email { address, .. } if address == "ada@example.com")
     }));
+}
+
+#[gpui::test]
+fn the_app_hears_of_a_registration_after_the_form_has_left(cx: &mut TestAppContext) {
+    let world = World::new();
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let tell = heard.clone();
+    let options = world
+        .options()
+        .on_registration(move |registration, _| tell.borrow_mut().push(registration.clone()));
+    let mut app = world.launch_with(options, cx);
+    let form = app
+        .add_view(|window, cx| subscription_form(email(), window, cx))
+        .downgrade();
+    app.click("email");
+    app.window.simulate_input("ada@example.com");
+    app.click("terms");
+    let submit = app.until_seen("submit").center();
+    app.window.simulate_click(submit, Modifiers::none());
+    app.leave_page();
+    app.until("the registration", |_| heard.borrow().first().cloned());
+    assert!(form.upgrade().is_none());
+    app.settle();
+    assert_eq!(heard.borrow().len(), 1);
 }
 
 #[gpui::test]

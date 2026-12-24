@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use super::*;
+use super::{
+    super::frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+    *,
+};
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/red.png");
 
@@ -167,6 +170,33 @@ fn embedded_images_share_the_limit() {
 }
 
 #[test]
+fn an_embedded_image_that_is_larger_than_it_says_is_left_out() {
+    let image = |kind: &str, bytes: &[u8]| {
+        let url = data_url(kind, bytes);
+        svg(&format!(
+            r##"<defs><image id="i" href="{url}" width="8" height="4"/></defs>{}"##,
+            r##"<use href="#i"/>"##.repeat(500)
+        ))
+    };
+    assert!(shows_something(image("image/webp", &still_webp(8, 8))));
+    assert!(shows_something(image(
+        "image/webp",
+        &animated_webp(8, &[8, 100])
+    )));
+    let start = Instant::now();
+    let large = [
+        ("image/gif", gif_with_large_frames(1)),
+        ("image/webp", still_webp(8, 4000)),
+        ("image/webp", animated_webp(8, &[4000])),
+    ];
+    for (kind, bytes) in large {
+        assert!(!shows_something(image(kind, &bytes)), "{kind}");
+    }
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(20), "took {took:?}");
+}
+
+#[test]
 fn copies_of_copies_are_refused() {
     let levels = |line: &dyn Fn(usize) -> String| (1..12).map(line).collect::<String>();
     let ten = |it: &str| it.repeat(10);
@@ -211,6 +241,56 @@ fn copies_of_copies_are_refused() {
     assert_refused(&format!(
         r#"<rect id="s0"/><pattern id="a0" width="1" height="1"/>{inherited}<rect fill="url(#a11)"/>"#
     ));
+}
+
+#[test]
+fn copies_that_only_css_asks_for_are_refused() {
+    let shapes = |count| r#"<rect class="a" width="1" height="1"/>"#.repeat(count);
+    let css = |rule: &str| format!("<style>#top .a {{ {rule} }}</style>");
+    let tile = shapes(3000).replace("class", "id");
+    let paint = format!(r#"<pattern id="p" width="1" height="1">{tile}</pattern>"#);
+    assert_refused(&format!(
+        r#"<g id="top">{}{paint}{}</g>"#,
+        css("fill: url(#p)"),
+        shapes(1000)
+    ));
+    let steps = "<feFlood/>".repeat(3000);
+    assert_refused(&format!(
+        r#"<g id="top">{}<filter id="p">{steps}</filter>{}</g>"#,
+        css("filter: url(#p)"),
+        shapes(1000)
+    ));
+    let line = "L1 1L2 2".repeat(1000);
+    assert_refused(&format!(
+        r#"<g id="top">{}<marker id="p">{tile}</marker><path class="a" d="M0 0{line}"/></g>"#,
+        css("marker: url(#p)"),
+    ));
+}
+
+/// `usvg` makes as many curves of an arc as its size asks for.
+#[test]
+fn arcs_of_endless_length_are_refused() {
+    assert_refused(r#"<path d="M0 0A1e60 1e60 0 1 1 1e60 1"/>"#);
+    assert_refused(r#"<path d="M0 0l0 1e40a1 1e-5 0 1 1 1e40 0"/>"#);
+    let many = |shape: &str| shape.repeat(20);
+    assert_refused(&many(r#"<circle r="1e38"/>"#));
+    assert_refused(&many(r#"<rect rx="1e36in" width="1e38" height="1e38"/>"#));
+    let circles = many(r#"<circle r="50%"/>"#);
+    let view = r#"width="1e38" height="1e38""#;
+    assert_refused(&format!("<svg {view}>{circles}</svg>"));
+    let circles = many(r#"<circle r="1em"/>"#);
+    let larger = r#"<g style="font-size: 2em">"#.repeat(120);
+    let closed = "</g>".repeat(120);
+    assert_refused(&format!("{larger}{circles}{closed}"));
+
+    // Exports have numbers that are almost zero, and charts have many arcs.
+    let slice = r#"<path d="M0,-100A100,100,0,0,1,6.12e-15,-100L0,0Z"/>"#;
+    let dots = r#"<circle r="40%"/><rect rx=".2em" width="1" height="1"/>"#;
+    assert!(shows_something(svg(&format!(
+        r#"<g font-size="1.2em">{}{}</g>"#,
+        slice.repeat(2000),
+        dots.repeat(2000)
+    ))));
 }
 
 #[test]
@@ -292,6 +372,46 @@ fn a_file_from_a_drawing_program_is_drawn() {
     assert!(shows_something(svg(&format!(
         "<style>{font}{rules}</style>{shapes}"
     ))));
+}
+
+#[test]
+fn a_reference_that_is_not_followed_is_no_loop() {
+    let shape = r#"<rect class="a" width="8" height="4"/>"#;
+    let animated = |element: &str| {
+        format!(r##"<rect id="top" width="8" height="4"><{element} href="#top"/></rect>"##)
+    };
+    let link = format!(r##"<a id="top" xlink:href="#top">{shape}</a>"##);
+    let moved = r##"<animateMotion><mpath href="#top"/></animateMotion>"##;
+    for content in [
+        format!(r#"<g id="top"><style>#top .a {{ fill: red }}</style>{shape}</g>"#),
+        format!(r#"<g id="top"><desc>url(#top) and #top</desc>{shape}</g>"#),
+        link,
+        animated("animate"),
+        animated("animateMotion"),
+        animated("animateTransform"),
+        animated("set"),
+        format!(r#"<g id="top">{shape}{moved}</g>"#),
+    ] {
+        assert!(shows_something(svg(&content)), "{content}");
+    }
+    // As Mermaid writes them.
+    let chart = r##"<svg id="chart" xmlns="http://www.w3.org/2000/svg" width="80" height="40"><style>#chart{font-family:arial;fill:#333;}#chart .node rect{fill:#ECECFF;stroke:#9370DB;}</style><g class="node"><rect width="60" height="30"/></g></svg>"##;
+    assert!(shows_something(chart.to_owned()));
+}
+
+#[test]
+fn a_chart_with_a_marker_on_every_point_is_drawn() {
+    let dot = r#"<marker id="dot" viewBox="0 0 10 10" refX="5" refY="5"><circle cx="5" cy="5" r="5" fill="red"/></marker>"#;
+    let points: String = (0..4000)
+        .map(|ix| format!("{}.123,{}.456 ", ix % 100, ix * 7 % 100))
+        .collect();
+    let ends = r#"marker-start="url(#dot)" marker-mid="url(#dot)" marker-end="url(#dot)""#;
+    for line in [
+        format!(r#"<polyline points="{points}" {ends}/>"#),
+        format!(r#"<path d="M{points}" style="marker: url(#dot)"/>"#),
+    ] {
+        assert!(shows_something(svg(&format!("{dot}{line}"))));
+    }
 }
 
 /// A picture of 16 million pixels. `SIDES` in it stands for its size.

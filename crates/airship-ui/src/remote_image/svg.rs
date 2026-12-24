@@ -4,6 +4,7 @@
 
 mod effort;
 mod expansion;
+mod shape;
 
 use std::{
     io::Cursor,
@@ -25,7 +26,10 @@ use resvg::{
     },
 };
 
-use super::decode::{Decoded, MAX_DECODED_BYTES, failure, sniff};
+use super::{
+    decode::{Decoded, MAX_DECODED_BYTES, failure, sniff},
+    frames::{gif_frames, sound_webp_frames},
+};
 
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_NODES: u32 = 200_000;
@@ -136,7 +140,8 @@ fn options() -> Options<'static> {
 /// An image that is part of the file, told by its content and not by its name.
 /// All of them together must fit in the limit for one image.
 fn embedded(data: Arc<Vec<u8>>, pixels_left: &AtomicU64) -> Option<ImageKind> {
-    let kind = match sniff(&data)? {
+    let format = sniff(&data)?;
+    let kind = match format {
         ImageFormat::Png => ImageKind::PNG,
         ImageFormat::Jpeg => ImageKind::JPEG,
         ImageFormat::Gif => ImageKind::GIF,
@@ -145,6 +150,17 @@ fn embedded(data: Arc<Vec<u8>>, pixels_left: &AtomicU64) -> Option<ImageKind> {
     };
     let reader = ImageReader::new(Cursor::new(data.as_slice())).with_guessed_format();
     let (width, height) = reader.ok()?.into_dimensions().ok()?;
+    // A frame is decoded at its own size, whatever the size of the picture.
+    let is_honest = match format {
+        ImageFormat::Gif => gif_frames(&data)
+            .next()
+            .is_some_and(|frame| frame.0 <= width && frame.1 <= height),
+        ImageFormat::Webp => sound_webp_frames(&data) > 0,
+        _ => true,
+    };
+    if !is_honest {
+        return None;
+    }
     let pixels = u64::from(width) * u64::from(height);
     let take = |left: u64| left.checked_sub(pixels);
     let taken = pixels_left.try_update(Ordering::Relaxed, Ordering::Relaxed, take);

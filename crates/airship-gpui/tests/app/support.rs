@@ -131,6 +131,14 @@ impl App {
         view
     }
 
+    /// The app goes to a page without the views that were added.
+    pub fn leave_page(&mut self) {
+        self.page.update(&mut self.window, |page, cx| {
+            page.added.clear();
+            cx.notify();
+        });
+    }
+
     pub fn draw_layer(&mut self, draws_layer: bool) {
         self.page.update(&mut self.window, |page, cx| {
             page.draws_layer = draws_layer;

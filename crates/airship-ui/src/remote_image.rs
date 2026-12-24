@@ -1,4 +1,5 @@
 mod decode;
+mod frames;
 mod svg;
 
 use std::{rc::Rc, sync::Arc, time::Duration};

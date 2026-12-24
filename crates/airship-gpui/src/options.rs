@@ -213,8 +213,8 @@ impl Options {
         self
     }
 
-    /// Hears of every address that a form or a form dialog of this crate registered. The events
-    /// of the form itself come as well.
+    /// Hears of every address that a form or a form dialog of this crate registered, also when
+    /// the form has left the screen by then. The events of the form itself come as well.
     pub fn on_registration(mut self, hear: impl Fn(&Registration, &mut App) + 'static) -> Self {
         self.hooks.registration = Some(Rc::new(hear));
         self
