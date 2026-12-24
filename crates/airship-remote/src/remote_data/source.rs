@@ -103,6 +103,13 @@ impl State {
         self.last_error = None;
     }
 
+    /// A refresh that only lacked a channel says nothing about how the next one will go.
+    pub fn channel_expected(&mut self) {
+        if self.last_error == Some(Error::MissingChannel) {
+            self.recovered();
+        }
+    }
+
     pub fn succeeded(&mut self, record: Record, demand: u64) {
         self.record = Some(record);
         self.met = Some(demand);

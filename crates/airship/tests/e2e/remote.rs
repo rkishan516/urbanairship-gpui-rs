@@ -131,6 +131,28 @@ async fn a_change_of_contact_brings_the_remote_data_of_the_new_one() {
     app.finish().await;
 }
 
+/// An app that knows its user and asks for consent before it has a channel.
+#[tokio::test]
+async fn a_flag_for_the_contact_is_there_right_after_the_channel() {
+    let world = World::new().await;
+    world.server.add_contact("contact-of-ada", Some("ada"));
+    let payload = json!({
+        "type": "feature_flags",
+        "timestamp": "2025-12-01T09:00:00",
+        "data": flags(&[flag("captains_table", json!({}))]),
+    });
+    world
+        .server
+        .set_contact_remote_data("contact-of-ada", vec![payload]);
+    let app = world.launch();
+    app.settle().await;
+    app.airship.contact().identify("ada").await.unwrap();
+    app.create_channel().await;
+    let asked = app.airship.feature_flags().get("captains_table");
+    assert!(app.wait_for(asked).await.unwrap().exists);
+    app.finish().await;
+}
+
 /// An app that asks for consent first shows its preference center before there is a channel.
 #[tokio::test]
 async fn whoever_has_no_channel_gets_an_answer_at_once() {

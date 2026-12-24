@@ -428,6 +428,48 @@ async fn readers_do_not_wait_for_a_contact_without_a_channel() {
 }
 
 #[tokio::test]
+async fn the_listing_of_the_contact_is_fetched_as_soon_as_a_channel_is_asked_for() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let identity = FakeIdentity::new();
+    *identity.has_no_channel.lock() = true;
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    remote.start();
+    remote.latest().await.unwrap();
+    assert_eq!(types(&remote), ["app_config"]);
+
+    *identity.has_no_channel.lock() = false;
+    remote.latest().await.unwrap();
+    assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
+}
+
+#[tokio::test]
+async fn a_long_wait_for_consent_does_not_slow_down_later_retries() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let identity = FakeIdentity::new();
+    *identity.has_no_channel.lock() = true;
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    remote.start();
+    for _ in 0..10 {
+        settle().await;
+        harness.clock.advance(Duration::from_secs(300));
+    }
+    settle().await;
+
+    *identity.is_offline.lock() = true;
+    *identity.has_no_channel.lock() = false;
+    remote.contact_changed(&"contact-1".into());
+    settle().await;
+    harness.clock.advance(Duration::from_secs(15));
+    settle().await;
+    *identity.is_offline.lock() = false;
+    harness.clock.advance(Duration::from_secs(5));
+    settle().await;
+    assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
+}
+
+#[tokio::test]
 async fn disabling_contacts_deletes_contact_content() {
     let harness = harness();
     serve_with_contact(&harness);

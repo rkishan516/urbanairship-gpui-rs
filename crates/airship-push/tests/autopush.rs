@@ -508,3 +508,49 @@ async fn an_unregister_that_met_a_server_error_is_tried_again() {
     peer.send(answer(200)).await;
     assert_eq!(peer.try_receive().await, None, "nothing is left to do");
 }
+
+#[tokio::test]
+async fn a_failed_unregister_leaves_time_for_the_answers_to_the_others() {
+    let server = FakeAutopush::start().await;
+    let (client, mut peer, first, _) = subscribed(&server).await;
+    let pending = client.subscribe("other-key");
+    assert_eq!(peer.receive().await["channelID"], first);
+    let second = peer.register("other-key", "https://push.test/2").await;
+    soon(pending).await.unwrap().unwrap();
+    soon(client.transport.unsubscribe()).await.unwrap();
+    assert_eq!(peer.receive().await["channelID"], second);
+    for (channel_id, status) in [(&first, 503), (&second, 200)] {
+        peer.send(json!({"messageType": "unregister", "channelID": channel_id, "status": status}))
+            .await;
+    }
+    client.clock.finish_sleep(backoff(1)).await;
+
+    let mut peer = server.greet(Some("uaid-1"), "uaid-1").await;
+    peer.expect_unregister(&first).await;
+    assert_eq!(peer.try_receive().await, None, "the second is done");
+}
+
+#[tokio::test]
+async fn a_server_that_never_lets_go_of_a_channel_is_left_alone_in_the_end() {
+    let server = FakeAutopush::start().await;
+    let (client, mut peer, channel_id, _) = subscribed(&server).await;
+    soon(client.transport.unsubscribe()).await.unwrap();
+    for attempt in 0..10 {
+        if attempt > 0 {
+            let ceiling_secs = 2u64.pow(attempt - 1).min(300);
+            client.clock.finish_sleep(backoff(ceiling_secs)).await;
+            peer = server.greet(Some("uaid-1"), "uaid-1").await;
+        }
+        assert_eq!(peer.receive().await["channelID"], channel_id);
+        peer.send(json!({"messageType": "unregister", "channelID": channel_id, "status": 503}))
+            .await;
+        client.reaches(ConnectionState::Disconnected).await;
+    }
+    assert_eq!(peer.try_receive().await, None);
+    let stored = client.storage.get("push.autopush").unwrap().unwrap();
+    assert_eq!(
+        stored["retired"],
+        json!([]),
+        "a later run is left alone too"
+    );
+}

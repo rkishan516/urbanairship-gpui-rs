@@ -162,6 +162,9 @@ impl Engine {
         if !self.may_fetch() {
             return Err(Error::DataCollectionDisabled);
         }
+        if self.identity.is_channel_expected() {
+            slot.state.lock().channel_expected();
+        }
         if let Some(error) = slot.state.lock().backing_off(self.core.clock.now_ms()) {
             return Err(error);
         }

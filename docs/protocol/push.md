@@ -201,6 +201,7 @@ Client behavior of `AutopushTransport`, not required by the protocol:
 | Ack 101 and 102 | at once |
 | During shutdown | disconnected first, and a push that arrives after that is not acknowledged, so the server sends it again |
 | Unsubscribed while offline | tried again until the server has answered, in a later run if need be, then disconnected |
+| `unregister` fails with 5xx | tried again on the next connection, given up after 10 failures in one run, or after one while a subscription is in use |
 | `register` refused with 4xx | asked again with a new `channelID` and growing delays, by the push manager |
 
 ### Which server

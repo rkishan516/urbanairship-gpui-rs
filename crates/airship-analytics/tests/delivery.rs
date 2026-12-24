@@ -418,6 +418,23 @@ async fn an_event_that_waits_for_its_contact_leaves_as_soon_as_the_contact_chang
     assert_eq!(f.sent_names(), ["one"]);
 }
 
+/// A refused identify leaves the contact as it was, so no change is announced.
+#[tokio::test]
+async fn an_event_leaves_soon_after_its_contact_settled_without_a_change() {
+    let f = Fixture::new();
+    f.identity.settle("ann", Some(Err(Error::Timeout)));
+    f.identity.set_contact("ann");
+    f.track("one").await;
+    f.deliver().await;
+    assert!(f.requests(WARP9).is_empty());
+
+    let stayed = Ok(Some("contact-1".into()));
+    f.identity.settle("ann", Some(stayed));
+    f.advance(Duration::from_secs(5)).await;
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["one"]);
+}
+
 #[tokio::test]
 async fn what_happened_while_contacts_were_off_names_no_contact() {
     let f = Fixture::new();

@@ -57,6 +57,7 @@ Nothing is fetched in the background or while data collection is off. A listing 
 counts as outdated (web). A failed fetch leaves the previous listing in use. Readers wait at most
 15 s for a fetch (ours). As long as the app has not asked for a channel, nobody waits for a contact:
 the app listing is used alone, and a flag that needs the channel fails with a missing channel.
+The contact listing is asked for as soon as the app asks for a channel, whatever the pause.
 
 The contact listing is fetched only when the `contacts` feature is on and app config sets
 `fetch_contact_remote_data`. It is dropped as soon as the contact changes. Turning `contacts` off

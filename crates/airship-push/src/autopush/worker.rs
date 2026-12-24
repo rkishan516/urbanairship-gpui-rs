@@ -1,4 +1,9 @@
-use std::{collections::HashSet, pin::pin, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    pin::pin,
+    sync::Arc,
+    time::Duration,
+};
 
 use airship_core::{Clock, CoreContext, Error, Result, Storage, StorageExt};
 use futures::future::BoxFuture;
@@ -25,6 +30,9 @@ const PING_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A connection that lasted this long proves the server healthy, so backoff starts over.
 const STABLE_AFTER_MS: i64 = 60_000;
+/// After this many server errors for one channel the server keeps it. Nothing listens to it, so
+/// that does no harm.
+const MOST_REFUSALS: u32 = 10;
 
 pub(super) enum Command {
     Subscribe {
@@ -56,6 +64,10 @@ pub(super) struct Worker {
     delivered: Vec<Delivery>,
     /// Dealt with, but the server does not know yet.
     accepted: Vec<Delivery>,
+    /// Retired channels that the server failed to drop on this connection.
+    refused: HashSet<String>,
+    /// How often it failed in this run, by channel.
+    refusals: HashMap<String, u32>,
 }
 
 impl Worker {
@@ -83,6 +95,8 @@ impl Worker {
             waiting: Vec::new(),
             delivered: Vec::new(),
             accepted: Vec::new(),
+            refused: HashSet::new(),
+            refusals: HashMap::new(),
         })
     }
 
@@ -176,6 +190,7 @@ impl Worker {
         // The server repeats what an earlier connection left unacknowledged.
         self.delivered.clear();
         self.accepted.clear();
+        self.refused.clear();
         let opening = Socket::open(
             self.server.clone(),
             self.state.uaid.clone(),
@@ -211,6 +226,16 @@ impl Worker {
             if !self.wants_connection() {
                 socket.close().await;
                 return Ok(());
+            }
+            // A subscription in use is worth more than a dropped channel, so it keeps its
+            // connection.
+            if unanswered.is_empty()
+                && !self.refused.is_empty()
+                && self.state.registration.is_none()
+            {
+                return Err(Error::Network(
+                    "the push service kept a dropped channel".into(),
+                ));
             }
             tokio::select! {
                 Some(command) = self.commands.recv() => self.apply(command),
@@ -259,7 +284,7 @@ impl Worker {
     ) -> Result<bool> {
         let mut asked = false;
         for channel_id in &self.state.retired {
-            if unanswered.insert(channel_id.clone()) {
+            if !self.refused.contains(channel_id) && unanswered.insert(channel_id.clone()) {
                 socket.send(&ClientMessage::unregister(channel_id)).await?;
                 asked = true;
             }
@@ -290,7 +315,8 @@ impl Worker {
             }
             ServerMessage::Unregister(reply) => {
                 unanswered.remove(&reply.channel_id);
-                self.unregistered(&reply)
+                self.unregistered(&reply);
+                Ok(())
             }
             ServerMessage::Notification(notification) => {
                 match self.deliver(&notification) {
@@ -349,22 +375,28 @@ impl Worker {
         }
     }
 
-    /// An error means that the channel is dropped again on the next connection. A subscription
-    /// in use is worth more than that, so it keeps its connection.
-    fn unregistered(&mut self, reply: &Unregistered) -> Result<()> {
+    /// A channel that the server failed to drop is tried again on the next connection, unless a
+    /// subscription is in use or it failed too often.
+    fn unregistered(&mut self, reply: &Unregistered) {
+        let channel_id = &reply.channel_id;
         if reply.status != 200 {
             tracing::warn!(reply.status, "the push service kept a dropped channel");
             let error = Error::Http {
                 status: reply.status,
-                body: "the push service kept a dropped channel".into(),
+                body: String::new(),
             };
             if error.is_retryable() && self.state.registration.is_none() {
-                return Err(error);
+                let refusals = self.refusals.entry(channel_id.clone()).or_default();
+                *refusals += 1;
+                if *refusals < MOST_REFUSALS {
+                    self.refused.insert(channel_id.clone());
+                    return;
+                }
             }
         }
-        self.state.retired.retain(|id| *id != reply.channel_id);
+        self.refusals.remove(channel_id);
+        self.state.retired.retain(|id| id != channel_id);
         self.save_or_warn();
-        Ok(())
     }
 
     /// Fails with the code that tells the server why nobody will get the message.

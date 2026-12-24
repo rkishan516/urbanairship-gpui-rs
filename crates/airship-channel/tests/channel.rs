@@ -483,3 +483,24 @@ async fn a_flush_tries_at_once_and_says_how_it_went() {
     session.identity.flush().await.unwrap();
     assert_eq!(session.sent(support::CHANNEL_EDITS).len(), 3);
 }
+
+#[tokio::test]
+async fn a_flush_sends_contact_changes_although_the_channel_lane_fails() {
+    let session = Session::with_channel().await;
+    session.answer(support::IDENTIFY, 502, Value::Null);
+    let contact = &session.identity.contact;
+    contact.identify("ann").await.unwrap_err();
+    session.recover();
+    session.answer(support::CHANNEL_EDITS, 503, Value::Null);
+    let edit = session.identity.channel.edit_tags().add("trips", ["ferry"]);
+    edit.apply().unwrap();
+
+    let failed = session.identity.flush().await.unwrap_err();
+    assert_eq!(failed.status(), Some(503));
+    assert_eq!(contact.named_user_id(), Some("ann".into()));
+
+    session.answer(support::IDENTIFY, 502, Value::Null);
+    contact.identify("bob").await.unwrap_err();
+    let failed = session.identity.flush().await.unwrap_err();
+    assert_eq!(failed.status(), Some(503), "the first failure is reported");
+}

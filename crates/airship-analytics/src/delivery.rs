@@ -19,6 +19,9 @@ use crate::{
 /// Lets reports that happen together leave together.
 const GATHER: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(61);
+/// How often a contact is looked up that has yet to settle. This asks the device, not the server.
+/// Not every answer changes the contact, so nobody may announce that it settled.
+const LOOKUP_RETRY: Duration = Duration::from_secs(5);
 /// The longest pause between attempts that the server refuses for a reason outside the reports.
 const LONGEST_REFUSAL_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// The longest pause a server can ask for.
@@ -226,7 +229,7 @@ impl Delivery {
             if let Err(error) = self.attribute().await {
                 tracing::debug!(%error, "reports wait for a channel and contact");
                 tokio::select! {
-                    () = self.core.clock.sleep(RETRY) => {}
+                    () = self.core.clock.sleep(LOOKUP_RETRY) => {}
                     () = self.wait_until(|| self.news.load(Ordering::Relaxed) != news) => {}
                 }
             }

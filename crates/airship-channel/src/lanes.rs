@@ -50,16 +50,18 @@ pub(crate) struct Pauses(Mutex<[Option<Pause>; 2]>);
 pub(crate) struct Flushes(Mutex<[Vec<Reply>; 2]>);
 
 impl Engine {
-    /// Has each lane try now, and waits until it has nothing left to send or is held up.
+    /// Has each lane try now, and waits until it has nothing left to send or is held up. Fails
+    /// with the first failure, after both lanes had their turn.
     pub(crate) async fn flush(&self) -> Result<()> {
+        let mut outcome = Ok(());
         // The contact lane may need the channel that the first lane creates.
         for lane in [Lane::Channel, Lane::Contact] {
             let (reply, answer) = oneshot::channel();
             self.flushes.0.lock()[lane as usize].push(reply);
             self.notify_insistent(lane);
-            answer.await.unwrap_or(Err(Error::Shutdown))?;
+            outcome = outcome.and(answer.await.unwrap_or(Err(Error::Shutdown)));
         }
-        Ok(())
+        outcome
     }
 
     /// Sends a request on behalf of a lane, which waits as long as the server asks if it fails.

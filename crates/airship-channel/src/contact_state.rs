@@ -20,7 +20,8 @@ use crate::{
 /// A token closer to its expiry than this is refreshed instead of handed out.
 const TOKEN_MARGIN_MS: i64 = 30_000;
 const SHORTEST_NAMED_USER_TTL: Duration = Duration::from_secs(60 * 60);
-/// How many contacts of the past are remembered.
+/// How many ids of past contacts are remembered. A login usually takes two of them, the local id
+/// and the one from the server.
 const MOST_ALIASES: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
