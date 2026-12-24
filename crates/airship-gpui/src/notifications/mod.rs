@@ -9,8 +9,8 @@ use airship::{Airship, Feature, OpenTarget, PushEvent, PushMessage};
 use airship_ui::{ToastAlign, ToastEdge};
 use futures::channel::oneshot;
 use gpui::{
-    App, AppContext, Entity, SharedString, SystemNotification, SystemNotificationAction,
-    SystemNotificationResponse, Task,
+    App, AppContext, Entity, SharedString, Subscription, SystemNotification,
+    SystemNotificationAction, SystemNotificationResponse, Task,
 };
 
 use crate::{
@@ -36,6 +36,7 @@ pub(crate) struct Notifier {
     /// Whether the app was asked for a window that is not there yet.
     is_opening: bool,
     _follow: Option<[Task<()>; 2]>,
+    _keys: Option<Subscription>,
 }
 
 #[derive(Clone)]
@@ -57,10 +58,10 @@ impl Notifier {
                 handle_notification_response(&response, cx);
             });
         }
-        if mode == Notifications::InApp {
-            cards::bind_keys(cx);
+        let keys = (mode == Notifications::InApp).then(|| {
             cx.on_action(|_: &FocusNotifications, cx| focus_cards(cx));
-        }
+            cards::bind_keys(cx)
+        });
         let follow = (mode != Notifications::App).then(|| {
             let mut events = airship.push().events();
             let mut features = airship.privacy().changes();
@@ -88,6 +89,7 @@ impl Notifier {
             cards: cx.new(|cx| Cards::new(position, cx)),
             is_opening: false,
             _follow: follow,
+            _keys: keys,
         }
     }
 

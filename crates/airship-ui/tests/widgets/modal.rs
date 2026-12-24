@@ -168,3 +168,69 @@ fn tab_goes_into_the_modal_from_what_it_covers(cx: &mut TestAppContext) {
     press(cx, "shift-tab enter");
     assert_eq!(presses(&stage, cx), ["first", "second"]);
 }
+
+struct Nested {
+    inner: bool,
+    opener: bool,
+    opener_focus: FocusHandle,
+    presses: Vec<&'static str>,
+}
+
+/// The button that opened the inner dialog is gone by the time it closes.
+#[gpui::test]
+fn the_keyboard_stays_in_the_dialog_that_is_still_open(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, cx| Nested {
+            inner: false,
+            opener: true,
+            opener_focus: cx.focus_handle(),
+            presses: Vec::new(),
+        },
+        |host: &mut Nested, _, cx| {
+            let button = |name: &'static str| {
+                Button::new(name).child(name).on_click(cx.listener(
+                    move |stage: &mut Stage<Nested>, _, _, _| stage.state.presses.push(name),
+                ))
+            };
+            div()
+                .focus_scope()
+                .size_full()
+                .child(button("app"))
+                .child(
+                    Modal::new("outer")
+                        .children(
+                            host.opener
+                                .then(|| button("opener").focus_handle(&host.opener_focus)),
+                        )
+                        .child(button("rest")),
+                )
+                .when(host.inner, |root| {
+                    root.child(
+                        Modal::new("inner")
+                            .on_dismiss(cx.listener(|stage, _: &DismissReason, _, cx| {
+                                stage.state.inner = false;
+                                cx.notify();
+                            }))
+                            .child(button("inside")),
+                    )
+                })
+                .into_any_element()
+        },
+    );
+    cx.run_until_parked();
+    let opener = stage.read_with(cx, |stage, _| stage.state.opener_focus.clone());
+    focus(cx, &opener);
+    for (inner, opener) in [(true, true), (true, false)] {
+        stage.update(cx, |stage, cx| {
+            stage.state.inner = inner;
+            stage.state.opener = opener;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    press(cx, "escape");
+    press(cx, "enter");
+    let presses = stage.read_with(cx, |stage, _| stage.state.presses.clone());
+    assert_eq!(presses, ["rest"], "the outer dialog covers the app");
+}

@@ -233,3 +233,20 @@ fn a_quick_click_on_a_banner_counts(cx: &mut TestAppContext) {
     scene.cx.run_until_parked();
     assert!(resolution(&mut scene).is_some());
 }
+
+/// The user went to another page of the app, where nothing has the keyboard yet.
+#[gpui::test]
+fn a_banner_that_never_had_the_keyboard_moves_none(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
+    assert_eq!(scene.focused(), "Host");
+    scene.page.update(scene.cx, |page, cx| {
+        page.has_host = false;
+        page.has_second_stop = true;
+        cx.notify();
+    });
+    scene.cx.run_until_parked();
+    assert_eq!(scene.focused(), "");
+    scene.wait(4.);
+    assert!(scene.is_dismissed());
+    assert_eq!(scene.focused(), "", "the banner timed out by itself");
+}

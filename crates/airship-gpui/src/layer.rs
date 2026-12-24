@@ -32,13 +32,14 @@ const NOTICE_TIME: std::time::Duration = std::time::Duration::from_secs(4);
 /// The layer tells the SDK at once when its window becomes active, and with that the app comes
 /// to the foreground. For a window without a layer the SDK finds out within a second.
 ///
-/// It shows nothing if [`init`](crate::init) failed.
+/// It shows nothing before [`init`](crate::init) succeeded, and may be there already.
 pub struct AirshipLayer {
     scenes: Vec<Scene>,
     preference_center: Option<OpenPreferenceCenter>,
     notice: Option<(Entity<Toast>, Subscription)>,
     presence: Presence,
-    _subscriptions: [Subscription; 2],
+    window_active: Option<Subscription>,
+    _released: Subscription,
 }
 
 struct Scene {
@@ -81,30 +82,39 @@ impl Scene {
 
 impl AirshipLayer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        stage::enter(window.window_handle(), cx.weak_entity(), cx);
         let layer = cx.entity_id();
-        if window.is_window_active() {
-            stage::raise(layer, cx);
-        }
-        cx.defer(lifecycle::check);
-        Self {
+        let mut this = Self {
             scenes: Vec::new(),
             preference_center: None,
             notice: None,
             presence: Presence::default(),
-            _subscriptions: [
-                cx.observe_window_activation(window, |_, window, cx| {
-                    if window.is_window_active() {
-                        stage::raise(cx.entity_id(), cx);
-                    }
-                    lifecycle::check(cx);
-                }),
-                cx.on_release(move |this, cx| {
-                    this.close_scenes(cx);
-                    stage::leave(layer, cx);
-                }),
-            ],
+            window_active: None,
+            _released: cx.on_release(move |this, cx| {
+                this.close_scenes(cx);
+                stage::leave(layer, cx);
+            }),
+        };
+        this.enter_stage(window, cx);
+        this
+    }
+
+    fn enter_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let layer = cx.entity_id();
+        stage::enter(window.window_handle(), cx.weak_entity(), cx);
+        if window.is_window_active() {
+            stage::raise(layer, cx);
         }
+        if self.presence.is_on_page() {
+            stage::set_on_page(layer, true, cx);
+        }
+        cx.defer(lifecycle::check);
+        let activated = cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                stage::raise(cx.entity_id(), cx);
+            }
+            lifecycle::check(cx);
+        });
+        self.window_active = Some(activated);
     }
 
     pub(crate) fn show(&mut self, display: Display, window: &mut Window, cx: &mut Context<Self>) {
@@ -289,10 +299,16 @@ impl Present for AirshipLayer {
             self.hand_back_unseen(cx);
         }
     }
+
+    /// The stage hears of it too, and takes everything from the layer.
+    fn window_closed(&mut self, _: &mut Context<Self>) {}
 }
 
 impl Render for AirshipLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if stage::is_missing(cx.entity_id(), cx) {
+            cx.defer_in(window, Self::enter_stage);
+        }
         let open = self.preference_center.as_ref();
         let (below, above): (Vec<_>, Vec<_>) = self
             .scenes

@@ -5,7 +5,8 @@
 //!
 //! To talk to Airship instead, set `AIRSHIP_APP_KEY` and `AIRSHIP_TOKEN`, and if needed
 //! `AIRSHIP_SITE=eu`, `AIRSHIP_VAPID_KEY`, `AIRSHIP_PREFERENCE_CENTER` and
-//! `AIRSHIP_EMBEDDED_ID`.
+//! `AIRSHIP_EMBEDDED_ID`. The channel is kept between runs in `airship-gpui-demo-<hash of the app
+//! key>` in the temporary directory of the system.
 //!
 //! With `--system-notifications` pushes go to the system instead of the window.
 

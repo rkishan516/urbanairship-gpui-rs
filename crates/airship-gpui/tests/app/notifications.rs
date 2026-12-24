@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::support::{App, World, open_page, scene_on_screen, way_out};
 
-const CARD: &str = "airship-notification-open";
+pub const CARD: &str = "airship-notification-open";
 const DISMISS: &str = "airship-notification-dismiss";
 
 /// With a button that is `airship-notification-<id>` in the tests.
@@ -27,7 +27,7 @@ fn note(id: &str) -> Value {
     })
 }
 
-fn lasting(id: &str) -> Value {
+pub fn lasting(id: &str) -> Value {
     let mut note = note(id);
     note["require_interaction"] = true.into();
     note
@@ -57,14 +57,14 @@ impl App {
         self.settle();
     }
 
-    fn show(&mut self, note: Value) {
+    pub fn show(&mut self, note: Value) {
         let id = note["send_id"].as_str().unwrap().to_owned();
         self.push(note);
         self.until_seen(button_of(&id));
         self.settle();
     }
 
-    fn focused(&mut self) -> Option<FocusHandle> {
+    pub fn focused(&mut self) -> Option<FocusHandle> {
         self.window.update(|window, cx| {
             let focused = window.focused(cx);
             focused.filter(|focused| focused.is_rendered(window))

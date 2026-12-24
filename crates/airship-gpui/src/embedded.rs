@@ -149,6 +149,13 @@ impl Present for EmbeddedView {
             });
         }
     }
+
+    fn window_closed(&mut self, cx: &mut Context<Self>) {
+        let view = cx.entity_id();
+        if let Some(slot) = &self.slot {
+            slot.update(cx, |slot, cx| slot.window_closed(view, cx));
+        }
+    }
 }
 
 impl Render for EmbeddedView {

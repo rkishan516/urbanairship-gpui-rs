@@ -1,10 +1,11 @@
 use airship_ui::{Button, FocusScope, Select, TextInput, Toggle};
 use gpui::{
-    AppContext, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Styled, TestAppContext, div, px,
+    AppContext, Entity, FocusHandle, Focusable, Global, InteractiveElement, IntoElement,
+    KeyBinding, ParentElement, Styled, TestAppContext, VisualTestContext, actions, div,
+    prelude::FluentBuilder, px,
 };
 
-use crate::{click, focus, press, stage};
+use crate::{Stage, click, focus, press, stage};
 
 #[derive(Default)]
 struct Controls {
@@ -198,4 +199,67 @@ fn a_control_that_is_turned_off_keeps_its_place(cx: &mut TestAppContext) {
         assert!(!cx.update(|window, _| handle.is_focused(window)), "{ix}");
         set_off(false, cx);
     }
+}
+
+actions!(app, [OwnKey]);
+
+/// How often the app got its own key.
+#[derive(Default)]
+struct OwnKeys(usize);
+
+impl Global for OwnKeys {}
+
+struct OwnTab {
+    is_scope: bool,
+    presses: Vec<&'static str>,
+}
+
+/// Two buttons, and a key of the app itself.
+fn app_with_own_tab(
+    is_scope: bool,
+    cx: &mut TestAppContext,
+) -> (Entity<Stage<OwnTab>>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.bind_keys([KeyBinding::new("tab", OwnKey, None)]);
+        cx.on_action(|_: &OwnKey, cx| cx.default_global::<OwnKeys>().0 += 1);
+    });
+    stage(
+        cx,
+        |_, _| OwnTab {
+            is_scope,
+            presses: Vec::new(),
+        },
+        |app, _, cx| {
+            let button = |name: &'static str| {
+                Button::new(name).child(name).on_click(cx.listener(
+                    move |stage: &mut Stage<OwnTab>, _, _, _| {
+                        stage.state.presses.push(name);
+                    },
+                ))
+            };
+            div()
+                .when(app.is_scope, FocusScope::focus_scope)
+                .child(button("first"))
+                .child(button("last"))
+                .into_any_element()
+        },
+    )
+}
+
+#[gpui::test]
+fn tab_enters_a_scope_when_nothing_has_the_keyboard(cx: &mut TestAppContext) {
+    let (stage, cx) = app_with_own_tab(true, cx);
+    press(cx, "tab enter");
+    cx.update(|window, cx| window.blur(cx));
+    press(cx, "shift-tab enter");
+    let presses = stage.read_with(cx, |stage, _| stage.state.presses.clone());
+    assert_eq!(presses, ["first", "last"]);
+}
+
+#[gpui::test]
+fn tab_is_the_apps_own_without_a_scope(cx: &mut TestAppContext) {
+    let (_, cx) = app_with_own_tab(false, cx);
+    press(cx, "tab");
+    assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    assert_eq!(cx.read_global(|keys: &OwnKeys, _| keys.0), 1);
 }

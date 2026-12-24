@@ -4,7 +4,8 @@
 //! Call [`init`] once, and put an [`AirshipLayer`] into each window that may show messages.
 //!
 //! ```no_run
-//! use airship_gpui::{AirshipLayer, Config, Credential, Options};
+//! use airship_gpui::ui::FocusScope;
+//! use airship_gpui::{AirshipLayer, Config, Credential};
 //! use gpui::{App, Context, Entity, Window, WindowOptions, div, prelude::*};
 //!
 //! struct Shop {
@@ -13,20 +14,27 @@
 //!
 //! impl Render for Shop {
 //!     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-//!         div().size_full().child("Your app").child(self.airship.clone())
+//!         div()
+//!             .focus_scope()
+//!             .size_full()
+//!             .child("Your app")
+//!             .child(self.airship.clone())
 //!     }
 //! }
 //!
-//! fn start(cx: &mut App) -> airship_gpui::Result<()> {
+//! fn start_airship(cx: &mut App) -> airship_gpui::Result<()> {
 //!     let config = Config::builder("app key", Credential::Token("token".into()))
 //!         .storage_dir("airship-data")
 //!         .build()?;
 //!     airship_gpui::init(config, cx)?;
-//!     open_window(cx);
 //!     Ok(())
 //! }
 //!
-//! fn open_window(cx: &mut App) {
+//! /// Runs when GPUI has started. The app opens its window even if Airship did not start.
+//! fn start(cx: &mut App) {
+//!     if let Err(error) = start_airship(cx) {
+//!         eprintln!("Airship did not start: {error}");
+//!     }
 //!     cx.open_window(WindowOptions::default(), |window, cx| {
 //!         cx.new(|cx| Shop {
 //!             airship: cx.new(|cx| AirshipLayer::new(window, cx)),
@@ -37,6 +45,10 @@
 //! ```
 //!
 //! That is enough for everything but pushes.
+//!
+//! A GPUI app starts the SDK with [`init`], and not with [`Airship::builder`]. That one is for
+//! programs without GPUI: [`AirshipExt::airship`] and [`AirshipLayer`] do not know an SDK that
+//! comes from it.
 //!
 //! # Pushes
 //!
@@ -125,6 +137,8 @@ mod sdk;
 mod slot;
 mod stage;
 
+/// The headless SDK. A GPUI app starts it with [`init`]: `cx.airship()` and [`AirshipLayer`] do
+/// not know an SDK from [`Airship::builder`] or [`AirshipBuilder`].
 pub use airship::*;
 pub use airship_forms as forms;
 pub use airship_preference_view as preference_view;

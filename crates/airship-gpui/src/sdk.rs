@@ -93,6 +93,8 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
     }
     airship.start();
     lifecycle::check(cx);
+    // For layers that are there already.
+    cx.refresh_windows();
     Ok(airship)
 }
 

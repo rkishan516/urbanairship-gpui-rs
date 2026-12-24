@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::{
-    focus::{MODAL_CONTEXT, trap},
+    focus::{MODAL_CONTEXT, step_unless_modal, trap},
     keys,
 };
 
@@ -180,7 +180,7 @@ impl OpenModal {
             if previous.is_rendered(window) {
                 window.focus(&previous, cx);
             } else {
-                window.focus_next(cx);
+                step_unless_modal(Window::focus_next, window, cx);
             }
         }
     }

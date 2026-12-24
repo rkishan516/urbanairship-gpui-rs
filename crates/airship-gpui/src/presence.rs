@@ -1,16 +1,28 @@
 //! Whether a view is on the page. A view that the app keeps but does not draw is not.
 
-use gpui::{Context, EntityId, IntoElement, Styled, Window, canvas};
+use gpui::{Context, EntityId, IntoElement, Styled, Subscription, Window, WindowId, canvas};
 
 /// The places that the view is drawn in, each an unbroken run of frames.
 #[derive(Default)]
-pub(crate) struct Presence(Vec<EntityId>);
+pub(crate) struct Presence {
+    stays: Vec<(WindowId, EntityId)>,
+    window_closed: Option<Subscription>,
+}
+
+impl Presence {
+    pub fn is_on_page(&self) -> bool {
+        !self.stays.is_empty()
+    }
+}
 
 pub(crate) trait Present: Sized + 'static {
     fn presence(&mut self) -> &mut Presence;
 
     /// The view came on the page, or left it.
     fn presence_changed(&mut self, is_on_page: bool, window: &mut Window, cx: &mut Context<Self>);
+
+    /// The view left the page because its window closed.
+    fn window_closed(&mut self, cx: &mut Context<Self>);
 }
 
 /// Exists for as long as one frame after the other paints the view.
@@ -45,21 +57,38 @@ pub(crate) fn presence_marker<V: Present>(cx: &Context<V>) -> impl IntoElement {
 }
 
 fn begin<V: Present>(view: &mut V, stay: EntityId, window: &mut Window, cx: &mut Context<V>) {
-    let Presence(stays) = view.presence();
-    stays.push(stay);
-    if stays.len() == 1 {
+    // GPUI releases what a closed window kept, but calls no `on_release_in` for it.
+    let closed = cx.weak_entity();
+    let window_closed = cx.on_window_closed(move |cx, window| {
+        closed.update(cx, |view, cx| end_all(view, window, cx)).ok();
+    });
+    let presence = view.presence();
+    presence.window_closed.get_or_insert(window_closed);
+    presence
+        .stays
+        .push((window.window_handle().window_id(), stay));
+    if presence.stays.len() == 1 {
         view.presence_changed(true, window, cx);
+    }
+}
+
+fn end_all<V: Present>(view: &mut V, closed: WindowId, cx: &mut Context<V>) {
+    let presence = view.presence();
+    let was_on_page = presence.is_on_page();
+    presence.stays.retain(|(window, _)| *window != closed);
+    if was_on_page && !presence.is_on_page() {
+        view.window_closed(cx);
     }
 }
 
 /// A view that moved to another place in the window began a new stay before this one ended.
 fn end<V: Present>(view: &mut V, stay: EntityId, window: &mut Window, cx: &mut Context<V>) {
-    let Presence(stays) = view.presence();
-    let Some(ended) = stays.iter().position(|it| *it == stay) else {
+    let presence = view.presence();
+    let Some(ended) = presence.stays.iter().position(|(_, it)| *it == stay) else {
         return;
     };
-    stays.remove(ended);
-    if stays.is_empty() {
+    presence.stays.remove(ended);
+    if !presence.is_on_page() {
         view.presence_changed(false, window, cx);
     }
 }

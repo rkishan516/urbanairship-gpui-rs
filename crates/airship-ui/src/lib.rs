@@ -2,7 +2,8 @@
 //!
 //! Everything here works inside any host app: overlays draw above the window
 //! without the host wrapping its root view, and the only global effect is
-//! [`init`], which binds keys in key contexts that only these widgets use.
+//! [`init`], which binds keys in key contexts that only these widgets use, and
+//! lets tab into a [`FocusScope`] while nothing has focus.
 
 mod button;
 mod color;
@@ -21,6 +22,8 @@ mod toggle;
 pub use button::Button;
 pub use color::{Scheme, parse_hex, parse_hex_alpha};
 pub use focus::FocusScope;
+#[doc(hidden)]
+pub use focus::is_focus_before_scope;
 pub use modal::{DismissReason, Modal};
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
 pub use rich_text::{RichText, SpanStyle, TextSpan};
@@ -35,7 +38,8 @@ struct KeysBound;
 
 impl Global for KeysBound {}
 
-/// Binds the keys of these widgets, each in a key context of its own.
+/// Binds the keys of these widgets, each in a key context of its own. While
+/// nothing has focus, tab moves it into a [`FocusScope`] if there is one.
 ///
 /// Call it once at startup, before opening a window. Later calls do nothing.
 pub fn init(cx: &mut App) {
