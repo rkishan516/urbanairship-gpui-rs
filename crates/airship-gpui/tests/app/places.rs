@@ -16,12 +16,12 @@ use serde_json::{Value, json};
 
 use crate::support::{App, Page, World, open_page, resolution_types, scene_on_screen, way_out};
 
-const OFFER: &str = "see_deals";
+pub const OFFER: &str = "see_deals";
 const CLOSE_PREFERENCES: &str = "airship-preferences-close";
 const TAB: &str = "deals_tab";
 
 /// A message for the tab, whenever the user opens `screen`.
-fn for_the_tab(screen: &str, view: Value) -> Value {
+pub fn for_the_tab(screen: &str, view: Value) -> Value {
     let mut offer = scene_on_screen(screen, view);
     offer["message"]["display"]["layout"]["presentation"] = json!({
         "type": "embedded",
@@ -31,14 +31,14 @@ fn for_the_tab(screen: &str, view: Value) -> Value {
     offer
 }
 
-fn world(messages: impl IntoIterator<Item = Value>) -> World {
+pub fn world(messages: impl IntoIterator<Item = Value>) -> World {
     let world = World::new();
     world.set_messages(messages.into_iter().collect());
     world
 }
 
 /// Three pages of three seconds. The first two count as seen, and the last closes the message.
-fn story() -> Value {
+pub fn story() -> Value {
     let page = |name: &str, behavior: &str| {
         let next = json!({ "identifier": "next", "delay": 3, "behaviors": [behavior] });
         json!({
@@ -60,7 +60,7 @@ fn story() -> Value {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tab {
+pub enum Tab {
     Open,
     /// The app leaves the view out.
     Left,
@@ -69,9 +69,9 @@ enum Tab {
 }
 
 /// A part of the app that is not always open.
-struct Folder<V> {
-    content: Entity<V>,
-    tab: Tab,
+pub struct Folder<V> {
+    pub content: Entity<V>,
+    pub tab: Tab,
 }
 
 impl<V: Render> Render for Folder<V> {
@@ -84,14 +84,14 @@ impl<V: Render> Render for Folder<V> {
 }
 
 /// A place for messages, and what the app hears of it.
-struct Deals {
+pub struct Deals {
     messages: Entity<EmbeddedView>,
     heard: Vec<String>,
     _events: Subscription,
 }
 
 impl Deals {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let messages = cx.new(|cx| EmbeddedView::new(TAB, window, cx));
         Self {
             _events: cx.subscribe(&messages, |this, _, event, _| {
@@ -122,7 +122,7 @@ impl Render for Bare {
 }
 
 impl App {
-    fn add_folder<V: Render>(
+    pub fn add_folder<V: Render>(
         &mut self,
         tab: Tab,
         content: impl FnOnce(&mut Window, &mut Context<V>) -> V,
@@ -133,7 +133,7 @@ impl App {
         })
     }
 
-    fn turn<V: Render>(&mut self, folder: &Entity<Folder<V>>, tab: Tab) {
+    pub fn turn<V: Render>(&mut self, folder: &Entity<Folder<V>>, tab: Tab) {
         folder.update(&mut self.window, |folder, cx| {
             folder.tab = tab;
             cx.notify();
@@ -154,7 +154,7 @@ impl App {
     }
 
     /// The user looks on, or does something else.
-    fn wait(&mut self, seconds: u64) {
+    pub fn wait(&mut self, seconds: u64) {
         for _ in 0..seconds {
             self.window.executor().advance_clock(Duration::from_secs(1));
             self.window.run_until_parked();
@@ -162,11 +162,11 @@ impl App {
         self.settle();
     }
 
-    fn count(&self, kind: &str) -> usize {
+    pub fn count(&self, kind: &str) -> usize {
         self.server.events_of_type(kind).len()
     }
 
-    fn move_to_a_new_window(&mut self, cx: &mut TestAppContext) {
+    pub fn move_to_a_new_window(&mut self, cx: &mut TestAppContext) {
         self.window.update(|window, _| window.remove_window());
         self.window.run_until_parked();
         (self.page, self.window) = open_page(cx);

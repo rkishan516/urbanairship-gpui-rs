@@ -95,6 +95,15 @@ pub(crate) fn is_front(layer: EntityId, cx: &App) -> bool {
     front(cx).is_some_and(|place| place.layer.entity_id() == layer)
 }
 
+/// The layer is older than the running SDK, or outlived its window.
+pub(crate) fn is_missing(layer: EntityId, cx: &App) -> bool {
+    let stage = cx.try_global::<Sdk>().map(|sdk| &sdk.stage);
+    stage.is_some_and(|stage| {
+        let mut layers = stage.layers.iter();
+        !stage.is_closed && layers.all(|place| place.layer.entity_id() != layer)
+    })
+}
+
 pub(crate) fn has_layer(window: WindowId, cx: &App) -> bool {
     let layers = cx.try_global::<Sdk>().map(|sdk| &sdk.stage.layers);
     layers

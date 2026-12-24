@@ -1,6 +1,12 @@
 //! The mock server, or the credentials from the environment.
 
-use std::{env, error::Error, time::Duration};
+use std::{
+    env,
+    error::Error,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::PathBuf,
+    time::Duration,
+};
 
 use airship_gpui::{Config, Credential, Options, Site};
 use airship_mock_server::{LoggedRequest, MockServer};
@@ -58,7 +64,8 @@ impl Backend {
 
     fn airship(app_key: String) -> Result<Self, Box<dyn Error>> {
         let token = env::var("AIRSHIP_TOKEN").map_err(|_| "AIRSHIP_TOKEN is not set")?;
-        let mut config = Config::builder(app_key, Credential::Token(token));
+        let storage = storage_dir(&app_key);
+        let mut config = Config::builder(app_key, Credential::Token(token)).storage_dir(storage);
         if env::var("AIRSHIP_SITE").is_ok_and(|site| site.eq_ignore_ascii_case("eu")) {
             config = config.site(Site::Eu);
         }
@@ -75,4 +82,11 @@ impl Backend {
             requests: mpsc::unbounded().1,
         })
     }
+}
+
+/// Keeps the channel between runs, as each new one may be billed.
+fn storage_dir(app_key: &str) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    app_key.hash(&mut hasher);
+    env::temp_dir().join(format!("airship-gpui-demo-{:016x}", hasher.finish()))
 }

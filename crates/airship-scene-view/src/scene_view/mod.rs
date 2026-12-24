@@ -225,6 +225,13 @@ impl SceneView {
         self.sync_clock(window, cx);
     }
 
+    /// Stops the clock of an embedded scene that the app keeps without a window. Call
+    /// [`set_on_page`](Self::set_on_page) when another window shows it.
+    pub fn window_closed(&mut self) {
+        self.is_on_page = false;
+        self.clock = Clock::default();
+    }
+
     pub(crate) fn take_press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
         self.is_press_taken = true;
     }
@@ -291,6 +298,9 @@ impl SceneView {
     }
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut App) {
+        if !self.is_modal() && !self.focus.contains_focused(window, cx) {
+            return;
+        }
         let is_elsewhere = window.focused(cx).is_some_and(|focused| {
             focused.is_rendered(window) && !self.focus.contains(&focused, window)
         });

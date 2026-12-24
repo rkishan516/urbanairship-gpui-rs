@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::PushMessage;
-use airship_ui::{FocusScope, Scheme, ToastAlign, ToastEdge};
+use airship_ui::{FocusScope, Scheme, ToastAlign, ToastEdge, is_focus_before_scope};
 use gpui::{
     App, Context, Entity, FocusHandle, IntoElement, KeyBinding, Pixels, Point, Render,
     ScrollHandle, SharedString, Subscription, Task, Window, WindowId, actions, anchored, deferred,
@@ -36,17 +36,26 @@ actions!(
 );
 actions!(airship_gpui, [NextInNotifications, PreviousInNotifications]);
 
+const KEY: &str = "f6";
 const CONTEXT: &str = "AirshipNotifications";
 /// The contexts of `airship-ui`, and this one.
 const ANYWHERE: &str = "AirshipFocusScope || AirshipModal || AirshipNotifications";
 
-pub(super) fn bind_keys(cx: &mut App) {
+pub(super) fn bind_keys(cx: &mut App) -> Subscription {
     cx.bind_keys([
-        KeyBinding::new("f6", FocusNotifications, Some(ANYWHERE)),
+        KeyBinding::new(KEY, FocusNotifications, Some(ANYWHERE)),
         KeyBinding::new("escape", FocusNotifications, Some(CONTEXT)),
         KeyBinding::new("tab", NextInNotifications, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PreviousInNotifications, Some(CONTEXT)),
     ]);
+    // There is no key context while nothing has focus.
+    cx.intercept_keystrokes(|event, window, cx| {
+        let is_key = event.keystroke.key == KEY && !event.keystroke.modifiers.modified();
+        if is_key && is_focus_before_scope(window, cx) {
+            cx.stop_propagation();
+            super::focus_cards(cx);
+        }
+    })
 }
 
 /// The notifications at the edge of the window.
@@ -285,7 +294,23 @@ impl Cards {
         let previous = self.place.as_mut().and_then(|place| place.previous.take());
         match previous.filter(|previous| previous.is_rendered(window)) {
             Some(previous) => window.focus(&previous, cx),
-            None => window.focus_next(cx),
+            None => self.step_out(window, cx),
+        }
+    }
+
+    /// To the page if it has something for the keyboard, else to nowhere.
+    fn step_out(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut first = None;
+        loop {
+            window.focus_next(cx);
+            if !self.focus.contains_focused(window, cx) {
+                return;
+            }
+            let reached = window.focused(cx);
+            if reached == first {
+                return window.blur(cx);
+            }
+            first = first.or(reached);
         }
     }
 

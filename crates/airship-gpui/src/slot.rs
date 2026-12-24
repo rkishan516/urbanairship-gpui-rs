@@ -75,12 +75,13 @@ impl Slot {
         let follow = cx.spawn_in(window, async move |this, cx| {
             loop {
                 let listed = messages.borrow_and_update().clone();
-                let shown = this.update_in(cx, |this, window, cx| {
+                let kept = this.update(cx, |this, _| {
                     this.closed.retain(|it| is_in(it, &listed));
                     this.listed = listed;
-                    this.show_first(window, cx);
                 });
-                if shown.is_err() || messages.changed().await.is_err() {
+                // Fails while the app keeps the views without a window.
+                this.update_in(cx, Self::show_first).ok();
+                if kept.is_err() || messages.changed().await.is_err() {
                     return;
                 }
             }
@@ -107,12 +108,23 @@ impl Slot {
 
     pub fn came_on_page(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         self.on_page.push(view);
+        self.show_first(window, cx);
         self.choose_host(window, cx);
     }
 
     pub fn left_page(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         self.on_page.retain(|it| *it != view);
         self.choose_host(window, cx);
+    }
+
+    /// The window of the view closed, but the app keeps the view.
+    pub fn window_closed(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        self.on_page.retain(|it| *it != view);
+        if self.on_page.is_empty()
+            && let Some(showing) = &self.showing
+        {
+            showing.view.update(cx, |view, _| view.window_closed());
+        }
     }
 
     /// The view is gone for good.

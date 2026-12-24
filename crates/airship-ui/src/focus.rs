@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
-    ParentElement, StatefulInteractiveElement, Styled, Window, actions, div, px,
+    Modifiers, ParentElement, StatefulInteractiveElement, Styled, Window, actions, div, px,
 };
 
 use crate::keys;
@@ -27,9 +27,62 @@ pub(crate) fn bind_keys(cx: &mut App) {
         ("shift-tab", Box::new(FocusPrevious)),
     ];
     keys::bind(&format!("{CONTEXT} || {MODAL_CONTEXT}"), bindings, cx);
+    // GPUI finds a key context only on the way to what has focus, so no binding with one works
+    // while nothing has.
+    cx.intercept_keystrokes(|event, window, cx| {
+        let modifiers = event.keystroke.modifiers;
+        let shift = Modifiers::shift();
+        let step = if modifiers == shift {
+            Window::focus_prev
+        } else {
+            Window::focus_next
+        };
+        let is_tab = event.keystroke.key == "tab" && (modifiers == shift || !modifiers.modified());
+        if is_tab && enter_scope(step, window, cx) {
+            cx.stop_propagation();
+        }
+    })
+    .detach();
 }
 
-/// Makes tab and shift-tab move focus while focus is inside an element.
+/// Moves focus into a [`FocusScope`] or a modal if nothing has it. Focus stays nowhere if tab
+/// leads to something else, whose keys are up to the app.
+fn enter_scope(step: fn(&mut Window, &mut App), window: &mut Window, cx: &mut App) -> bool {
+    let start = window.focused(cx);
+    if start.as_ref().is_some_and(|it| it.is_rendered(window)) {
+        return false;
+    }
+    step_unless_modal(step, window, cx);
+    let contexts = window.context_stack();
+    let is_inside = contexts
+        .iter()
+        .any(|it| it.contains(CONTEXT) || it.contains(MODAL_CONTEXT));
+    if !is_inside {
+        leave_to(start, window, cx);
+    }
+    is_inside
+}
+
+fn leave_to(focus: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
+    match focus {
+        Some(focus) => window.focus(&focus, cx),
+        None => window.blur(cx),
+    }
+}
+
+/// Whether nothing has focus, and tab would move it into a [`FocusScope`] or a modal. Then keys
+/// that are bound for these work only through [`App::intercept_keystrokes`].
+#[doc(hidden)]
+pub fn is_focus_before_scope(window: &mut Window, cx: &mut App) -> bool {
+    let start = window.focused(cx);
+    let enters = enter_scope(Window::focus_next, window, cx);
+    if enters {
+        leave_to(start, window, cx);
+    }
+    enters
+}
+
+/// Makes tab and shift-tab move focus while focus is inside an element, or nowhere.
 ///
 /// GPUI binds neither key itself. Each method sets the element's key context,
 /// so put any key context of your own on another element.
@@ -67,7 +120,12 @@ pub(crate) fn trap<E: InteractiveElement>(element: E, container: &FocusHandle) -
         })
 }
 
-fn step_unless_modal(step: fn(&mut Window, &mut App), window: &mut Window, cx: &mut App) {
+/// Moves focus on, into the open modal if there is one.
+pub(crate) fn step_unless_modal(
+    step: fn(&mut Window, &mut App),
+    window: &mut Window,
+    cx: &mut App,
+) {
     if is_in_modal(window) {
         cx.propagate();
         return;

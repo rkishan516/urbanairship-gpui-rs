@@ -140,6 +140,8 @@ window.update(cx, |view, window, cx| window.remove_window())?;
 
 - `open_window` returns a `Task`. Await or detach it, because dropping it cancels the opening.
 - `window.update(..)` fails after the window closes. (T)
+- `cx.on_release_in(window, ..)` does not run for what a closed window kept. An app can draw a kept
+  view in its next window, so use `cx.on_window_closed(..)` to stop the view in between. (T)
 - `cx.on_window_closed(|cx, id| ..)` runs after the window has left `cx.windows()`. (T)
 - The extra window counts as one of the app's windows. On Windows and Linux the default `QuitMode`
   quits when the last window closes, so an SDK window that stays open keeps the app alive. (S)
@@ -209,6 +211,9 @@ div().with_animation(
 - Create one `FocusHandle` per control with `cx.focus_handle()`, keep it in state, and attach it with
   `.track_focus(&handle)`. Add `.tab_stop(true)` to put it in the tab order.
 - GPUI does not bind tab. Bind it in a key context of your own, or use `FocusScope`. (T)
+- While nothing has focus, as in a new window, GPUI sees no key context, and only bindings without one
+  work. `FocusScope` lets tab in with `cx.intercept_keystrokes(..)`. Do the same for a key of your own
+  that has to work then. (T)
 - `window.focus_next(cx)` and `window.focus_prev(cx)` walk every tab stop in the window and wrap.
   They know nothing about modals. `focus_trap` handles that. (T)
 - A handle can outlive its element, and focusing it then leaves the keyboard dead. Check

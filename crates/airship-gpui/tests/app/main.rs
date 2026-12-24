@@ -11,4 +11,6 @@ mod notifications;
 mod places;
 mod preferences;
 mod push;
+mod quick_start;
 mod support;
+mod windows;
