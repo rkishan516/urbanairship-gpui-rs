@@ -168,10 +168,14 @@ img("https://example.com/red.png")     // through the app's http client
   index that does not exist.
 - `Image::to_image_data` has no limit, and a small gif can hold gigabytes of frames. `RemoteImage`
   keeps at most 128 MB.
+- A gif frame can be larger than the gif, and is decoded at its own size. A webp frame can hold a
+  picture of another size than it says, on which `image` panics. `RemoteImage` counts the first with
+  their own size, and ends an animation before the second. (T)
 - Never give GPUI an svg from outside the app. `img` and `Image::to_image_data` read every file that
   an `<image href>` names, network shares included, and have no limit. `RemoteImage` draws an svg with
   its own `usvg` options: no file, no network, the 128 MB limit, and an end to files that would take
-  too long. (T)
+  too long. What `usvg` makes of a file can be far larger than the file: copies through `href`,
+  `url(#..)` and CSS, a marker on every point, and arcs, which get more curves the larger they are. (T)
 - GPUI ignores the rotation that a camera writes into a JPEG. `RemoteImage` applies it. (T)
 - Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
 - A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in

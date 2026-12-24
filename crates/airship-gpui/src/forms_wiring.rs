@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
-use airship::{Airship, Result};
+use airship::{Airship, Contact, EmailOptions, Result};
 use airship_forms::{
     Environment, ModalOptions, OptInPrompt, OptInServices, OptInStatus, PromptOptions,
-    SubscriptionEvent, SubscriptionForm, SubscriptionModal, SubscriptionOptions, Theme,
+    Registration, SubscriptionForm, SubscriptionModal, SubscriptionOptions, SubscriptionServices,
+    Theme,
 };
 use async_trait::async_trait;
 use gpui::{App, AppContext, Entity, Window};
 
 use crate::{
+    foreground::Foreground,
     host::open_link,
     sdk::{AirshipExt, Sdk},
 };
@@ -23,12 +25,10 @@ pub fn subscription_form(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SubscriptionForm> {
-    let contact = Arc::new(cx.airship().contact().clone());
+    let services = Arc::new(Subscriptions::new(cx));
     let environment = environment(cx);
     follow_scheme(&mut options.theme, cx);
-    let form = cx.new(|cx| SubscriptionForm::new(options, contact, environment, window, cx));
-    announce_registrations(&form, cx);
-    form
+    cx.new(|cx| SubscriptionForm::new(options, services, environment, window, cx))
 }
 
 /// The form in a dialog that the app opens, or that opens by itself after a while. Render the
@@ -43,13 +43,10 @@ pub fn subscription_modal(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SubscriptionModal> {
-    let contact = Arc::new(cx.airship().contact().clone());
+    let services = Arc::new(Subscriptions::new(cx));
     let environment = environment(cx);
     follow_scheme(&mut options.theme, cx);
-    let modal =
-        cx.new(|cx| SubscriptionModal::new(options, modal, contact, environment, window, cx));
-    announce_registrations(&modal.read(cx).form().clone(), cx);
-    modal
+    cx.new(|cx| SubscriptionModal::new(options, modal, services, environment, window, cx))
 }
 
 /// Asks the user to turn on notifications. Render the entity anywhere in the window.
@@ -80,16 +77,51 @@ fn follow_scheme(theme: &mut Theme, cx: &App) {
     theme.scheme = theme.scheme.or(cx.global::<Sdk>().hooks.scheme);
 }
 
-fn announce_registrations(form: &Entity<SubscriptionForm>, cx: &mut App) {
-    let Some(hear) = cx.global::<Sdk>().hooks.registration.clone() else {
-        return;
-    };
-    cx.subscribe(form, move |_, event, cx| {
-        if let SubscriptionEvent::Registered(registration) = event {
-            hear(registration, cx);
+/// The contact, and the app that hears of each address it gets. A form cannot tell the app, because
+/// it may have left the screen before the answer comes.
+struct Subscriptions {
+    contact: Contact,
+    foreground: Foreground,
+}
+
+impl Subscriptions {
+    fn new(cx: &App) -> Self {
+        let sdk = cx.global::<Sdk>();
+        Self {
+            contact: sdk.airship.contact().clone(),
+            foreground: sdk.foreground.clone(),
         }
-    })
-    .detach();
+    }
+
+    fn announce(&self, registration: Registration) {
+        self.foreground.send(move |cx| {
+            if let Some(hear) = cx.global::<Sdk>().hooks.registration.clone() {
+                hear(&registration, cx);
+            }
+        });
+    }
+}
+
+#[async_trait]
+impl SubscriptionServices for Subscriptions {
+    async fn register_email(&self, address: &str, options: EmailOptions) -> Result<String> {
+        let channel_id = self.contact.register_email(address, options).await?;
+        self.announce(Registration::Email {
+            address: address.into(),
+            channel_id: channel_id.clone(),
+        });
+        Ok(channel_id)
+    }
+
+    async fn register_sms(&self, msisdn: &str, sender: &str) -> Result<String> {
+        let channel_id = self.contact.register_sms(msisdn, sender).await?;
+        self.announce(Registration::Sms {
+            msisdn: msisdn.into(),
+            sender: sender.into(),
+            channel_id: channel_id.clone(),
+        });
+        Ok(channel_id)
+    }
 }
 
 struct OptIn(Airship);

@@ -7,6 +7,8 @@ use std::{cell::Cell, collections::HashMap, rc::Rc};
 use resvg::usvg::roxmltree::{Document, Node, NodeId};
 use simplecss::{AttributeOperator, DeclarationTokenizer, PseudoClass, StyleSheet};
 
+use super::shape::{Lengths, Shape};
+
 /// About as many bytes as `usvg` would read, had the file no references.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// What an element costs besides its attributes, in the same unit.
@@ -126,10 +128,12 @@ pub(super) fn is_small(document: &Document) -> bool {
         ids,
         steps,
         own: HashMap::new(),
+        lengths: Lengths::default(),
         sizes: HashMap::new(),
         targets: HashMap::new(),
     };
-    scan.size(document.root_element(), 0).is_some()
+    let mut elements = document.descendants().filter(Node::is_element);
+    elements.all(|node| scan.own(node).is_some()) && scan.size(document.root_element(), 0).is_some()
 }
 
 /// What the CSS parser does besides reading the text once. Wherever a name could
@@ -157,6 +161,16 @@ fn count(steps: &Cell<u64>, more: usize) -> Option<()> {
     (steps.get() <= MAX_STEPS).then_some(())
 }
 
+/// `usvg` does not follow the `href` of these.
+const NOT_FOLLOWED: [&str; 6] = [
+    "a",
+    "animate",
+    "animateMotion",
+    "animateTransform",
+    "mpath",
+    "set",
+];
+
 /// How an element uses what it refers to.
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
@@ -174,20 +188,26 @@ enum Use {
 struct Size {
     bytes: u64,
     elements: u64,
-    /// At least as many as the paths have.
+    /// Of all paths together.
     points: u64,
     depth: usize,
 }
 
-/// What an element says itself: how many bytes, and what it refers to.
-type Own<'a, 'input> = Rc<(u64, Vec<(Use, Node<'a, 'input>)>)>;
+/// What an element says itself.
+struct Own<'a, 'input> {
+    bytes: u64,
+    shape: Shape,
+    references: Vec<(Use, Node<'a, 'input>)>,
+}
 
 struct Scan<'a, 'input> {
     sheet: StyleSheet<'a>,
     /// More than one element can have the same id. All of them count.
     ids: HashMap<&'a str, Vec<Node<'a, 'input>>>,
     steps: Cell<u64>,
-    own: HashMap<NodeId, Own<'a, 'input>>,
+    own: HashMap<NodeId, Rc<Own<'a, 'input>>>,
+    /// Of the elements in `own`.
+    lengths: Lengths,
     sizes: HashMap<NodeId, Size>,
     targets: HashMap<NodeId, Size>,
 }
@@ -202,11 +222,11 @@ impl<'a, 'input> Scan<'a, 'input> {
             return None;
         }
         let own = self.own(node)?;
-        let (bytes, references) = &*own;
+        let (points, more_bytes) = own.shape.points_and_bytes(&self.lengths);
         let mut size = Size {
-            bytes: bytes + ELEMENT_BYTES,
+            bytes: own.bytes.saturating_add(more_bytes) + ELEMENT_BYTES,
             elements: 1,
-            points: *bytes,
+            points,
             depth: 0,
         };
         for child in node.children().filter(Node::is_element) {
@@ -217,7 +237,7 @@ impl<'a, 'input> Scan<'a, 'input> {
         }
         // Copies come first, as they inherit the paint of the element.
         for copies in [true, false] {
-            for (kind, target) in references {
+            for (kind, target) in &own.references {
                 if (*kind == Use::Copy) != copies {
                     continue;
                 }
@@ -251,8 +271,8 @@ impl<'a, 'input> Scan<'a, 'input> {
         if !node.tag_name().name().ends_with("Gradient") {
             for around in node.ancestors().skip(1).filter(Node::is_element) {
                 let own = self.own(around)?;
-                count(&self.steps, own.1.len() + 1)?;
-                for (kind, target) in &own.1 {
+                count(&self.steps, own.references.len() + 1)?;
+                for (kind, target) in &own.references {
                     let times = match kind {
                         Use::Paint => size.elements,
                         Use::Marker => size.points,
@@ -269,17 +289,27 @@ impl<'a, 'input> Scan<'a, 'input> {
         Some(size)
     }
 
-    fn own(&mut self, node: Node<'a, 'input>) -> Option<Own<'a, 'input>> {
+    fn own(&mut self, node: Node<'a, 'input>) -> Option<Rc<Own<'a, 'input>>> {
         if let Some(own) = self.own.get(&node.id()) {
             return Some(own.clone());
         }
         let before = self.steps.get();
+        // Text refers to nothing. In a style it does so by its rules, see below.
+        count(&self.steps, node.text().unwrap_or_default().len())?;
+        let element = node.tag_name().name();
+        let is_followed = !NOT_FOLLOWED.contains(&element);
+        let mut shape = Shape::of(element);
+        let mut lengths = self.lengths;
         let mut references = Vec::new();
         let mut read = |name: &str, value: &str| {
             count(&self.steps, name.len() + value.len())?;
+            shape.read(element, name, value);
+            lengths.read(name, value);
+            if name == "href" && !is_followed {
+                return Some(());
+            }
             self.find_references(name, value, &mut references)
         };
-        read("", node.text().unwrap_or_default())?;
         for attribute in node.attributes() {
             if attribute.name() == "style" {
                 count(&self.steps, css_steps(attribute.value()))?;
@@ -301,7 +331,12 @@ impl<'a, 'input> Scan<'a, 'input> {
                 }
             }
         }
-        let own = Rc::new((self.steps.get() - before, references));
+        let own = Rc::new(Own {
+            bytes: self.steps.get() - before,
+            shape,
+            references,
+        });
+        self.lengths = lengths;
         self.own.insert(node.id(), own.clone());
         Some(own)
     }

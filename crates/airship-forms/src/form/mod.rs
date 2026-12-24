@@ -52,7 +52,8 @@ enum Phase {
 /// Asks for an email address, a phone number or both, and registers them.
 ///
 /// Render it anywhere, or in a [`SubscriptionModal`](crate::SubscriptionModal). What the user
-/// submitted is registered even if the form is dropped meanwhile. Nobody hears the outcome then.
+/// submitted is registered even if the form is dropped meanwhile. Only the
+/// [`SubscriptionServices`] hear the outcome then.
 pub struct SubscriptionForm {
     services: Arc<dyn SubscriptionServices>,
     environment: Environment,

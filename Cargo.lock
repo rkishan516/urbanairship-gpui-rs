@@ -393,11 +393,13 @@ name = "airship-ui"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "gif",
  "gpui",
  "gpui_platform",
  "image",
  "resvg",
  "simplecss",
+ "svgtypes",
  "unicode-segmentation",
 ]
 
