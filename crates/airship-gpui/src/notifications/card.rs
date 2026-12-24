@@ -4,7 +4,8 @@ use airship::PushMessage;
 use airship_ui::{Button, ImageFit, RemoteImage, Scheme};
 use gpui::{
     Animation, AnimationExt, AppContext, Context, Entity, FocusHandle, FontWeight, Hsla,
-    IntoElement, Pixels, Point, Role, SharedString, div, ease_out_quint, prelude::*, px, rgb,
+    IntoElement, Pixels, Point, Role, SharedString, accesskit::Live, div, ease_out_quint,
+    prelude::*, px, rgb,
 };
 
 use super::cards::Cards;
@@ -71,6 +72,7 @@ impl Card {
         div()
             .id(self.tag.clone())
             .role(Role::Status)
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
             .debug_selector(|| "airship-notification".into())
             .track_focus(&self.focus)
             .relative()

@@ -1,7 +1,7 @@
 use airship_ui::{Button, FocusScope, RichText, Toggle, ToggleStyle};
 use gpui::{
     AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, accesskit::Live, div,
     prelude::FluentBuilder, px, text,
 };
 
@@ -88,6 +88,7 @@ impl SubscriptionForm {
             .id("success")
             .debug_selector(|| "success".into())
             .role(Role::Status)
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
             .aria_label(message.clone())
             .flex()
             .flex_col()
@@ -232,6 +233,7 @@ impl SubscriptionForm {
             .id(id)
             .debug_selector(move || id.into())
             .role(Role::Alert)
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive))
             .aria_label(message.clone())
             .text_color(palette.error)
             .child(message)

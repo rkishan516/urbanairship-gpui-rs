@@ -2,6 +2,8 @@
 //!
 //! The server takes a while to reflect a change, so changes made here stay on top of fetched
 //! lists for some time.
+//!
+//! The requests, their JSON and the masking follow the Airship Android SDK. See NOTICE.
 
 use airship_core::{ApiRequest, Auth, ContactId, Error, Feature, HttpResponse, Result, clock};
 use serde::Deserialize;

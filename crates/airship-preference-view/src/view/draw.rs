@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use airship_ui::{Button, FocusScope, ImageState, RemoteImage, Scheme, Toggle, ToggleStyle};
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Live, div,
     prelude::FluentBuilder, px, relative, text,
 };
 
@@ -77,6 +77,7 @@ impl PreferenceCenterView {
         self.centred()
             .id("loading")
             .role(Role::Status)
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
             .text_color(colors.secondary_text)
             .child(text!(self.text.loading.clone()))
             .into_any_element()
@@ -98,6 +99,7 @@ impl PreferenceCenterView {
                 div()
                     .id("failure")
                     .role(Role::Alert)
+                    .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive))
                     .max_w_full()
                     .child(text!(message)),
             )
@@ -513,6 +515,7 @@ impl PreferenceCenterView {
                 .on(div())
                 .id("notice")
                 .role(Role::Alert)
+                .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive))
                 .flex_none()
                 .flex()
                 .items_center()

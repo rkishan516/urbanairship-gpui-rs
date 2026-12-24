@@ -5,8 +5,8 @@ use airship_remote::preference_center::{Prompt, PromptButton};
 use airship_ui::{Button, Modal, RichText, SpanStyle, TextSpan};
 use gpui::{
     AnyElement, Context, Div, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
-    px, text,
+    Role, SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Live, div,
+    prelude::FluentBuilder, px, text,
 };
 
 use super::{
@@ -200,6 +200,7 @@ impl PreferenceCenterView {
                 div()
                     .id("dialog/error")
                     .role(Role::Alert)
+                    .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive))
                     .text_color(colors.error)
                     .child(text!(error))
             }))

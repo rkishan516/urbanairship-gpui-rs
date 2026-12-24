@@ -1,13 +1,13 @@
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{collections::HashSet, rc::Rc, sync::Arc, time::Duration};
 
 use airship_channel::EmailOptions;
 use airship_core::Result;
 use airship_ui::{Button, Modal};
 use async_trait::async_trait;
 use gpui::{
-    App, AppContext, Context, Entity, EntityId, EventEmitter, Focusable, Global,
-    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, Task, Window, black, div, px,
+    App, AppContext, Context, Entity, EventEmitter, Focusable, Global, InteractiveElement,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task,
+    Window, WindowId, black, div, px,
 };
 
 use crate::{
@@ -65,15 +65,15 @@ pub enum ModalEvent {
     Closed,
 }
 
-/// The only modal of this crate that is open in the app.
+/// The windows with an open modal of this crate. Each has at most one.
 #[derive(Default)]
-struct OpenModal(Option<EntityId>);
+struct OpenModals(HashSet<WindowId>);
 
-impl Global for OpenModal {}
+impl Global for OpenModals {}
 
 /// A [`SubscriptionForm`] over the whole window.
 ///
-/// Render it anywhere in the window. It draws nothing until it is open. An automatic modal
+/// Render it anywhere in the window it was created for. It draws nothing until it is open. An automatic modal
 /// stays away from a user who registered through one with the same id.
 ///
 /// Events of the form come from [`SubscriptionModal::form`]. Closing keeps what was typed, and
@@ -82,6 +82,7 @@ pub struct SubscriptionModal {
     form: Entity<SubscriptionForm>,
     options: ModalOptions,
     environment: Environment,
+    window: WindowId,
     schedule: Schedule,
     is_open: bool,
     timer: Option<Task<()>>,
@@ -147,6 +148,7 @@ impl SubscriptionModal {
             form,
             options,
             environment,
+            window: window.window_handle().window_id(),
             is_open: false,
             timer: None,
             farewell: None,
@@ -172,7 +174,7 @@ impl SubscriptionModal {
 
     /// Opens the modal, or keeps it open, and cancels its automatic timing. Returns whether it
     /// opened, which it does not if it is open already. While another modal of this crate is open
-    /// it does nothing.
+    /// in the window it does nothing.
     pub fn open(&mut self, cx: &mut Context<Self>) -> bool {
         let opened = self.show(cx);
         if self.is_open {
@@ -196,12 +198,9 @@ impl SubscriptionModal {
     }
 
     fn show(&mut self, cx: &mut Context<Self>) -> bool {
-        let id = cx.entity_id();
-        let open = cx.default_global::<OpenModal>();
-        if open.0.is_some() {
+        if !cx.default_global::<OpenModals>().0.insert(self.window) {
             return false;
         }
-        open.0 = Some(id);
         self.is_open = true;
         self.form.update(cx, |form, cx| {
             if form.is_complete() {
@@ -215,7 +214,7 @@ impl SubscriptionModal {
 
     fn free_the_stage(&self, cx: &mut App) {
         if self.is_open {
-            cx.set_global(OpenModal(None));
+            cx.default_global::<OpenModals>().0.remove(&self.window);
         }
     }
 

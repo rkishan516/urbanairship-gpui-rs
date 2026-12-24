@@ -5,7 +5,9 @@ use airship_forms::{
     Automatic, EmailChannel, FormChannels, FormText, ModalEvent, ModalOptions, SmsChannel,
     SubscriptionModal, SubscriptionOptions, Timing, Translations,
 };
-use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    App, AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, Window, point, px,
+};
 
 use crate::support::{Computer, Server, click, fill, press, quit, says, settle, show};
 
@@ -37,6 +39,15 @@ fn start_with<'a>(
     channels: FormChannels,
     automatic: Option<Automatic>,
 ) -> (Entity<SubscriptionModal>, &'a mut VisualTestContext) {
+    show(cx, make(computer, server, channels, automatic))
+}
+
+fn make(
+    computer: &Computer,
+    server: &Arc<Server>,
+    channels: FormChannels,
+    automatic: Option<Automatic>,
+) -> impl FnOnce(&mut Window, &mut App) -> Entity<SubscriptionModal> + use<> {
     let texts = Translations::new("en", FormText::new("I accept the terms."));
     let form = SubscriptionOptions::new(channels, texts);
     let options = ModalOptions {
@@ -45,9 +56,9 @@ fn start_with<'a>(
     };
     let services = server.clone();
     let environment = computer.environment("en-US");
-    show(cx, |window, cx| {
+    |window, cx| {
         cx.new(|cx| SubscriptionModal::new(form, options, services, environment, window, cx))
-    })
+    }
 }
 
 fn is_open(cx: &mut VisualTestContext) -> bool {
@@ -251,19 +262,44 @@ fn the_cross_and_the_backdrop_close_it(cx: &mut TestAppContext) {
     assert!(says(cx, "ann"), "what was typed is still there");
 }
 
+/// Another modal in the same window.
+fn beside(
+    cx: &mut VisualTestContext,
+    computer: &Computer,
+    server: &Arc<Server>,
+) -> Entity<SubscriptionModal> {
+    let channels = FormChannels::Email(EmailChannel::default());
+    cx.update(make(computer, server, channels, None))
+}
+
 #[gpui::test]
-fn only_one_modal_is_open_at_a_time(cx: &mut TestAppContext) {
+fn only_one_modal_is_open_in_a_window(cx: &mut TestAppContext) {
     let (computer, server) = (Computer::new(), Arc::default());
-    let (first, _) = start(cx, &computer, &server, None);
-    let (second, second_cx) = start(cx, &computer, &server, None);
-    assert!(first.update(second_cx, |modal, cx| modal.open(cx)));
-    assert!(!first.update(second_cx, |modal, cx| modal.open(cx)));
-    assert!(!open(&second, second_cx));
-    first.update(second_cx, |modal, cx| modal.close(cx));
-    assert!(open(&second, second_cx));
+    let (first, cx) = start(cx, &computer, &server, None);
+    let second = beside(cx, &computer, &server);
+    assert!(open(&first, cx));
+    assert!(!open(&first, cx));
+    assert!(!open(&second, cx));
+    first.update(cx, |modal, cx| modal.close(cx));
+    assert!(open(&second, cx));
     drop(second);
+    settle(cx);
+    assert!(
+        open(&first, cx),
+        "an open modal that is gone blocks nothing"
+    );
+}
+
+#[gpui::test]
+fn a_modal_does_not_keep_one_in_another_window_away(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let (first, first_cx) = start(cx, &computer, &server, None);
+    assert!(open(&first, first_cx));
+    let (second, second_cx) = start(cx, &computer, &server, None);
+    assert!(open(&second, second_cx));
+    assert!(is_open(second_cx));
     quit(second_cx);
-    assert!(cx.update(|cx| first.update(cx, |modal, cx| modal.open(cx))));
+    assert!(first.read_with(cx, |modal, _| modal.is_open()));
 }
 
 #[gpui::test]
@@ -300,9 +336,9 @@ fn correcting_mistakes_keeps_the_modal(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_refused_opening_keeps_the_timing(cx: &mut TestAppContext) {
     let (computer, server) = (Computer::new(), Arc::default());
-    let (other, _) = start(cx, &computer, &server, None);
     let (modal, cx) = start(cx, &computer, &server, Some(automatic()));
-    assert!(other.update(cx, |other, cx| other.open(cx)));
+    let other = beside(cx, &computer, &server);
+    assert!(open(&other, cx));
     assert!(!open(&modal, cx), "another modal is open");
     other.update(cx, |other, cx| other.close(cx));
     computer.wait(20, cx);
