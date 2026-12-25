@@ -29,13 +29,17 @@ const STYLE = {
   textAlign: 'start',
   lineHeight: 'normal',
   objectFit: 'fill',
+  fill: 'rgb(0, 0, 0)',
+  stroke: 'none',
+  strokeWidth: '1px',
 };
 
 /**
  * An element: its tag, where it is, and optionally its attributes, style, own text and children.
- * `inline` is a text with elements in it, in the order they are read.
+ * `inline` is a text with elements in it, in the order they are read. `bars` is the room its scroll
+ * bars take from its width and its height, `words` the place of each word of its own text.
  */
-function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline = null, lines = [box] } = {}, children = []) {
+function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline = null, lines = [box], words = [], bars = [0, 0] } = {}, children = []) {
   const [x, y, width, height] = box;
   if (inline) children = inline.filter((part) => typeof part !== 'string');
   const node = {
@@ -44,7 +48,7 @@ function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline
     children,
     childNodes: inline
       ? inline.map((part) => (typeof part === 'string' ? { nodeType: 3, textContent: part } : part))
-      : [...(text ? [{ nodeType: 3, textContent: text }] : []), ...children],
+      : [...(text ? [{ nodeType: 3, textContent: text, words }] : []), ...children],
     shadowRoot: null,
     isContentEditable: false,
     computed: { ...STYLE, ...style },
@@ -55,6 +59,12 @@ function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline
     getRootNode: () => ({ getElementById: () => null }),
     // Only asked whether a dot of an indicator holds a shape.
     querySelector: () => (draws ? {} : null),
+    offsetWidth: width,
+    clientLeft: 0,
+    clientTop: 0,
+    clientWidth: width - bars[0],
+    clientHeight: height - bars[1],
+    offsetHeight: height,
     querySelectorAll: () => children.flatMap((child) => [child, ...child.querySelectorAll()]),
   };
   Object.defineProperty(node, 'textContent', { get: () => text + children.map((child) => child.textContent).join(' ') });
@@ -65,7 +75,19 @@ function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline
 function treeOf(roots, viewport = { w: 480, h: 640 }) {
   const head = {};
   const body = { children: roots };
-  const page = { head, body, documentElement: { children: [head, body] }, defaultView: { getComputedStyle: (node) => node.computed } };
+  // A range knows the place of the word it starts at.
+  const createRange = () => {
+    let place = [];
+    return {
+      setStart: (part, at) => {
+        const word = part.textContent.slice(0, at).split(/\s+/).length - 1;
+        place = part.words?.[word] ? [part.words[word]] : [];
+      },
+      setEnd: () => {},
+      getClientRects: () => place.map(([x, y, width, height]) => ({ x, y, width, height })),
+    };
+  };
+  const page = { head, body, createRange, documentElement: { children: [head, body] }, defaultView: { getComputedStyle: (node) => node.computed } };
   const adopt = (node) => {
     node.ownerDocument = page;
     node.children.forEach(adopt);
@@ -128,6 +150,8 @@ test('the parts of a scene are named by the kinds of the contract, in the order 
       ['label', 'Welcome aboard'],
       ['button', 'Continue'],
       ['indicator', null],
+      ['container', null],
+      ['container', null],
     ],
   );
   const [shade, dialog, , label, button] = tree.nodes;
@@ -279,6 +303,104 @@ test('what an ancestor clips away, hides or keeps from being drawn is told apart
       ['label', 'On the first page', true],
       ['label', 'On the second page', false],
       ['label', 'Hidden', false],
+    ],
+  );
+});
+
+test('a link over two lines ends with its last letter, not with the blank the line ends with', () => {
+  const link = el('a', [44, 151, 354.3, 36], {
+    text: 'the long rules',
+    attrs: { href: '#' },
+    style: { display: 'inline' },
+    words: [[253, 151, 60, 17], [320, 151, 73.84, 17], [44, 170, 40, 17]],
+  });
+  const { nodes } = treeOf([el('span', [44, 150, 392, 38], { inline: ['As ', link, ' say.'] })]);
+  const found = nodes.find((node) => node.kind === 'button');
+  assert.deepEqual([found.x, found.w], [44, 349.84]);
+});
+
+test('a box that is drawn around a control and again on it is listed once, with the control', () => {
+  const at = [170, 364, 140, 44];
+  const box = (backgroundColor) => ({ backgroundColor, borderTopLeftRadius: '8px' });
+  const button = (style, text) => el('div', at, { attrs: { role: 'button' }, style, text });
+  const page = (outer, inner) => treeOf([el('div', at, { style: outer }, [button(inner, 'Go on')])]).nodes
+    .map((node) => [node.kind, node.background, node.radius]);
+  const [green, red, veil, none] = ['rgb(0, 128, 0)', 'rgb(255, 0, 0)', 'rgba(255, 0, 0, 0.5)', STYLE.backgroundColor];
+
+  assert.deepEqual(page(box(green), box(green)), [['button', '#008000ff', 8]]);
+  assert.deepEqual(page(box(green), { backgroundColor: none }), [['button', '#008000ff', 8]], 'the fill is what shows');
+  assert.deepEqual(page(box(green), box(red)), [['button', '#ff0000ff', 8]], 'the lower box cannot be seen');
+  assert.deepEqual(page(box(green), box(veil)), [['container', '#008000ff', 8], ['button', '#ff000080', 8]], 'both show');
+  assert.deepEqual(
+    page(box(green), { backgroundColor: red }),
+    [['container', '#008000ff', 8], ['button', '#ff0000ff', 0]],
+    'the corners are not the same',
+  );
+});
+
+test('a box that is larger than the control in it stays a box', () => {
+  const { nodes } = treeOf([
+    el('div', [160, 354, 160, 64], { style: WHITE }, [el('div', [170, 364, 140, 44], { attrs: { role: 'button' }, style: WHITE, text: 'Go on' })]),
+  ]);
+  assert.deepEqual(nodes.map((node) => node.kind), ['container', 'button']);
+});
+
+test('a checkbox has the fill of the shape that covers it, and not that of its mark', () => {
+  const shape = (tag, box, style) => el(tag, box, { style });
+  const box = (...shapes) => el('svg', [44, 270, 24, 24], { attrs: { role: 'checkbox', 'aria-checked': 'true' } }, shapes);
+  const outline = { fill: 'rgb(16, 16, 16)', stroke: 'rgb(0, 0, 0)', strokeWidth: '2px' };
+  const { nodes } = treeOf([
+    box(shape('path', [45, 271, 22, 22], outline), shape('path', [50, 276, 12, 12], { fill: 'rgb(255, 255, 255)' })),
+    box(shape('ellipse', [44, 270, 24, 24], { fill: 'rgb(255, 0, 0)' })),
+    box(shape('path', [44, 270, 24, 24], { fill: 'none' })),
+  ]);
+  assert.deepEqual(
+    nodes.map((node) => [node.kind, node.background, node.radius]),
+    [
+      ['checkbox', '#101010ff', null],
+      ['checkbox', '#ff0000ff', 12],
+      ['checkbox', null, 0],
+    ],
+  );
+});
+
+test('each dot of a page indicator is a box with its colour', () => {
+  const dot = (x, fill) => el('svg', [x, 629, 7, 7], { draws: true }, [el('svg', [x, 629, 7, 7], {}, [el('ellipse', [x, 629, 7, 7], { style: { fill } })])]);
+  const { nodes } = treeOf([el('div', [224, 629, 32, 7], {}, [dot(230, 'rgb(123, 124, 132)'), dot(243, 'rgb(188, 189, 194)')])]);
+  assert.deepEqual(
+    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background, node.radius]),
+    [
+      ['0', 'indicator', 224, 629, 32, 7, null, 0],
+      ['0/0', 'container', 230, 629, 7, 7, '#7b7c84ff', 3.5],
+      ['0/1', 'container', 243, 629, 7, 7, '#bcbdc2ff', 3.5],
+    ],
+  );
+});
+
+test('the frame that runs right around a text field belongs to the field', () => {
+  const frame = { backgroundColor: 'rgb(249, 249, 249)', borderTopLeftRadius: '8px', borderTopWidth: '1px', borderTopStyle: 'solid' };
+  const page = (inset) => treeOf([
+    el('div', [40, 140, 400, 120], { style: frame }, [
+      el('textarea', [40 + inset, 140 + inset, 400 - 2 * inset, 120 - 2 * inset]),
+    ]),
+  ]).nodes.map((node) => [node.kind, node.x, node.background, node.radius, node.border?.width]);
+
+  assert.deepEqual(page(1), [['input', 41, '#f9f9f9ff', 8, 1]]);
+  assert.deepEqual(page(6).map(([kind]) => kind), ['container', 'input'], 'room between the frame and the field');
+});
+
+test('a scroll bar that takes room is listed where it is', () => {
+  const area = (overflow, bars) => el('div', [16, 27, 448, 573], { style: overflow, bars });
+  const { nodes } = treeOf([
+    area({ overflowX: 'auto', overflowY: 'auto' }, [15, 0]),
+    area({ overflowX: 'auto', overflowY: 'auto' }, [0, 15]),
+    area({ overflowX: 'auto', overflowY: 'auto' }, [0, 0]),
+  ]);
+  assert.deepEqual(
+    nodes.map((node) => [node.kind, node.x, node.y, node.w, node.h, node.background]),
+    [
+      ['scrollbar', 449, 27, 15, 573, null],
+      ['scrollbar', 16, 585, 448, 15, null],
     ],
   );
 });

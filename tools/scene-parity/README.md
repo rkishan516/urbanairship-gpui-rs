@@ -101,11 +101,15 @@ Both SDKs get the scene from the mock server here, as an app gets it from Airshi
 
 6. Stop the mock server with Ctrl+C.
 
-Two text engines draw a letter with different pixels, so two pictures with text never match. `compare.py` counts the text and the rest apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ. With `--max-ink-distance 32` it does so when the letters of a text have another colour in the two pictures, or only one picture has them. The place and the size of a text are judged by the trees.
+Two text engines draw a letter with different pixels, so two pictures with text never match. `compare.py` counts the text and the rest apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ. With `--max-ink-distance 32` it does so when the letters of a text have another colour in the two pictures, or only one picture has them. The rectangle of a text is judged by the trees, and its letters by `compare.py`.
 
 With any limit, `compare.py` also ends with 1 when an icon is another drawing, lies more than 1.5 pixels off or is in one picture only, and when a frame or a line at a control or a text is in one picture only. The Web SDK draws a black focus ring around the first control of a scene that opens. `scene_shot` draws none, so the two pictures of such a scene differ, and the printed line names the control.
 
-The limit of 32 comes from two scenes, `modal.json` and `dropdown-survey.json`. The ink of a text that both sides painted in the same colour was at most 23 off there, in a dropdown whose arrow the two draw differently. In the labels it was 0 off.
+With any limit and a tree, `compare.py` also ends with 1 when an image, a checkbox, a radio button or a toggle shows something else in more than 2 percent of its own pixels. The whole picture is so large that a missing check mark does not show in its share. The line names the control and the share. The words over a picture do not count. In equal scenes that share was 0 for controls and at most 0.4 percent for images, also for a photo that was made eight times smaller. A missing check mark of 14 pixels in a box of 24 gave 8.7 percent or more, another picture 69 percent or more.
+
+With any limit and a tree, `compare.py` also ends with 1 when the letters of a text lie more than 2 pixels off, or have another shape because they are bold, italic or of another font. They have another shape when more than 15 percent of their ink lies elsewhere in the other picture. That was measured with 95 texts that the Web SDK and `scene_shot` drew alike, in labels and on dark and light buttons, from 13 to 28 pixels and in three fonts. They lay at most 1 pixel off, with at most 12 percent of the ink elsewhere. The same words in bold or italic gave 17 percent or more, in all of 101 texts.
+
+The limit of 32 was measured with 150 texts that the Web SDK and `scene_shot` painted in the same colour, dark on light and light on dark, in labels and buttons and in three fonts, and with 11 scenes of the fixtures. The ink was at most 17 off in labels and buttons, and 24 in a dropdown, whose arrow the two draw differently. `scene_shot` smooths its letters in thirds of a pixel, which gives them coloured edges. `compare.py` takes the hue from three pixels of a row together, where these edges cancel out. Letters whose real colour was 40 off in one channel were over the limit in 73 of 75 texts, and 30 and 31 off in the other two. With 60 they were 49 off or more in all 75.
 
 ## Draw many scenes
 
@@ -122,7 +126,7 @@ An embedded scene shows only in a place of the app. To compare one, give `scene_
 
 The Web SDK does not show a message when a picture in it cannot be loaded. To compare such a scene, name a picture for its address with `--picture "https://pictures.example/harbor.png=harbor.png"`, and give `drive.mjs` the same option. `scene_shot`, `run_all.py` and `drive.mjs` answer exactly this address, with its query, from the file, and nothing else changes: any other picture that is missing stays missing. The address ends at the last `=`, so the name of the file cannot hold one. The file is a PNG, a JPEG, a GIF or a WebP. `result.json` lists the file under `pictures` with `asked`, the number of requests it answered. A 0 there means that the scene asked for another address. An address of the mock server is always answered by the mock server. A run with `--picture` puts nothing into the `--image-cache`.
 
-To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server.
+To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server. As with `drive.mjs`, no other server is asked. A picture at another address, or behind a redirect to one, stays missing unless `--picture` names a file for it, and the SDK then does not show the message. `result.json` lists each such request under `fetched` with `ok` false.
 
 ## Exit codes
 
@@ -257,6 +261,8 @@ These steps are done in the window.
 | `tree-<name>.json` | the tree, read right after the picture |
 | `result.json` | the record of the run |
 
+At its start a run removes these files of an earlier run from the folder, also when it then refuses the scene or the flow. The pictures it removes are those that the old `result.json` lists or that have a tree. Every other file stays.
+
 `result.json` has these members. Times in `t_ms` are milliseconds since the start of the run.
 
 | Member | Content |
@@ -271,7 +277,7 @@ These steps are done in the window.
 | `shots` | `name`, `png`, `tree`, `tree_nodes` and `error` of each `shot` step |
 | `opened` | `t_ms`, `url` and `target` of each address that the scene asked its host to open. `target` is always `null` |
 | `scene_events` | `t_ms`, `event` and `detail` of what the scene and the SDK told the app |
-| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache`, `from_file` and `error` of each request that did not go to the mock server, such as an image. `from_file` is `true` for an answer of `--picture` |
+| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache`, `from_file` and `error` of each request for an address that is not the mock server's, such as an image. With `--mock` only `--picture` answers them, and none of them is sent. `from_file` is `true` for an answer of `--picture` |
 | `pictures` | `url`, `file` and `asked` of each `--picture`. `asked` says how many requests got the file |
 | `stopped` | why the run ended before its last step, or `null` |
 | `sent_at_end` | `ok`, `ms` and `error` of the last upload of the SDK, or `null` in a run without the SDK |
@@ -297,16 +303,18 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | Member | Content |
 | --- | --- |
 | `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
-| `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `shade` or `other` |
-| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport |
-| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there |
+| `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
+| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what was chosen or typed, else its name |
+| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there. A scroll bar has `null` for both, and only `compare.py` sees its colours |
 | `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
 | `opacity` | always `null` |
+| `checked` | `true`, `false` or `mixed` of a checkbox, a radio button or a toggle. Other nodes do not have it |
+| `loaded` | whether the picture of an `image` was painted. An icon has `false`. An image outside the viewport does not have it |
 | `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
 
-Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A pager has no node, and a video is a button with the text `Watch video`.
+Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A scroll bar is one node, thumb included. A pager has no node, and a video is a button with the text `Watch video`.
 
 ## `run_all.py` reference
 
@@ -316,7 +324,7 @@ Colours are written as `#rrggbbaa`. The label of a button belongs to the button 
 
 With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_TOKEN` for each flow by itself.
 
-`run_all.json` lists the scenes with their exit code, time, pictures, failed steps and events. `failed` names the scenes that did not end with 0. `flat` names those with a picture of one flat colour, where nothing was drawn.
+`run_all.json` lists the scenes with their exit code, time, pictures, failed steps and events. `failed` names the scenes that did not end with 0 or have an `error`. Relative paths count from the folder where `run_all.py` was started. `flat` names those with a picture of one flat colour, where nothing was drawn.
 
 ## `compare.py` reference
 
@@ -328,9 +336,11 @@ With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_
 | `difference.png` | the reference in faint grey with every differing pixel in red, and a blue frame around each listed cluster |
 | `sheet.png` | the reference, the candidate and the difference side by side |
 
-In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text`, `icons` and `other`. The icons are those that both pictures show alike and in the same place. Any other icon counts under `other`. The text is the rectangles of the visible labels in the trees and the letters in the visible buttons, text inputs and dropdowns, with two pixels around them. The letters of a box are the pixels that differ from its fill in one of the pictures. The fill and the border of the box belong to `other`, and so does everything in a box without a flat fill. `ink` lists the texts of the trees with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. The links and the marked parts of a label are judged on their own, and their letters do not count for the label. A `mark` is the filled box behind some words, and `behind` holds its colour in both pictures. `--max-ink-distance` holds for that colour too. `ink.not_judged` lists the texts that do not stand on a flat colour, and the labels whose words all lie in the rectangles of their links and marks. `clusters` lists the places where the most pixels differ.
+In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text`, `icons` and `other`. The icons are those that both pictures show alike and in the same place. Any other icon counts under `other`. The text is the rectangles of the visible labels in the trees and the letters in the visible buttons, text inputs and dropdowns, with two pixels around them. The letters of a box are the pixels that differ from its fill in one of the pictures. The fill and the border of the box belong to `other`, and so does everything in a box without a flat fill. `ink` lists the texts of the trees with the colour of their letters in both pictures and the distance of the two. `letters.off` is how many pixels their edges lie apart, and `letters.elsewhere` the share of their ink that lies elsewhere when a pixel of play is allowed. The icon in a button and the arrow of a dropdown do not count for `letters`. `null` means that there are no letters, which is 255 away from any colour. The links and the marked parts of a label are judged on their own, and their letters do not count for the label. A `mark` is the filled box behind some words, and `behind` holds its colour in both pictures. `--max-ink-distance` holds for that colour too. `ink.not_judged` lists the texts that do not stand on a flat colour, and the labels whose words all lie in the rectangles of their links and marks. `clusters` lists the places where the most pixels differ.
 
-`drawings.compared` lists the icons, which are the `icon` nodes and the controls without words. `same_shape` says whether the two pictures show the same icon. `missing` has the two numbers behind that: the share of the ink of one picture that finds none in the other, with a pixel of play and without. `offset` is how far the icon of the candidate lies to the right and further down. `drawings.not_judged` lists the icons without one flat colour under them, and the printed line counts them. `lines` lists each frame or line of at most 4 pixels that only one picture has, in or around a text or a control, and `line` is its place.
+`drawings.compared` lists the icons, which are the `icon` nodes and the controls without words. `same_shape` says whether the two pictures show the same icon. `missing` has the two numbers behind that: the share of the ink of one picture that finds none in the other, with a pixel of play and without. `offset` is how far the icon of the candidate lies to the right and further down. `drawings.not_judged` lists the icons without one flat colour under them, and the printed line counts them. `lines` is about the frames and lines of at most 4 pixels in and around the texts, the controls and the pictures, and along the edges of the containers. `lines.missing` lists those that only one picture has. `lines.compared` lists those that both have, with the colour in each picture and the distance of the two. `--max-ink-distance` holds for that distance too. `line` is the place of the line.
+
+`pictures` lists the images and the small controls. `share` is the part of the `pixels` of each that shows something else. A pixel does when it is more than 32 away from every colour that the other picture has there or one pixel around. An image is first smoothed by the mean of 3x3 pixels.
 
 `verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
 
@@ -338,7 +348,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 
 `treediff.py --help` lists the options with their defaults. The report goes to standard output or into the file that `--out` names.
 
-`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. What is left it pairs by equal kind when the two rectangles cover at least half of the larger one. The `verdict` is `same` when the viewports are equal, no pair differs, every visible node has a partner and no pair is visible in only one tree. The printed line ends with the counts of what the report lists and the verdict leaves out. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
+`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. Nodes without a text pair in their order only when the two rectangles cover at least half of the larger one. What is left it pairs by equal kind when the rectangles cover that much. A visible node without a text that still has no partner pairs with the closest visible one of its kind, so the report tells how far it moved. A filled box whose edges lie within 2 pixels of a label without a fill is the background of that label. The `verdict` is `same` when the viewports are equal, no pair differs, every visible node has a partner and no pair is visible in only one tree. The printed line ends with the counts of what the report lists and the verdict leaves out. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
 
 | Member of the report | Content |
 | --- | --- |
@@ -352,7 +362,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
 | `out_of_order` | pairs at another place in the order |
 
-A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. Of a list of font families only the first name counts.
+`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. Of a list of font families only the first name counts.
 
 ## Limits
 
@@ -360,14 +370,14 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - The Web SDK does not show messages whose `display_type` is `modal`, `banner` or `fullscreen`, so there is nothing to compare them with.
 - `scene_shot` has no web view. The `wait_for` step of an `html` message fails and gives this reason.
 - With `--embedded` the place has a size and nothing else. The Web SDK cuts off a scene that is higher than its place, and `EmbeddedView` leaves that to the app, so the two pictures of such a scene differ.
-- The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
-- `scene_shot` lists each dot of a page indicator as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
-- `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size or weight shows only in the rectangle of its text. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
+- `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size, weight or slant shows in the letters that `compare.py` judges. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
+- A detail that covers less than 2 percent of an image or of a small control can be missing without a word from `compare.py`.
+- The letters of a text that does not stand on one flat colour are not judged. The arrow of a dropdown is not judged on its own.
 - A wrong colour on less than half of a button counts as its letters. `--max-ink-distance` sees it, `--max-other-share` does not.
 - Icons of 17 pixels and less can look alike to `compare.py`. Of the 1560 pairs of two different icons in a button of 24x24, it took one for the same: a filled heart and an asterisk in a filled circle. From 28 pixels on it told all of them apart. An icon that fills a control to its edge is judged only when a tree has its `icon` node.
 - A thin stroke of a small icon that falls between two rows of pixels is fainter. `--max-ink-distance` may then call the same icon another colour.
-- A frame or a line is found from 24 pixels of length on, or from 60 percent of the side of a small control. A difference in its thickness is not told.
+- A frame or a line is found from 24 pixels of length on, or from 60 percent of the side of a small control. A difference in its thickness is not told. The scale of `--max-ink-distance` was checked for lines with 13 scenes of the Web SDK and of `scene_shot`: equal borders and underlines are at most 15 apart, and the wrong colours that were tried are 192 and more.
 - The rectangle of a link over several lines holds other words of its label too. The ink of the link is taken from all of it, and the ink of the label from none of it. `treediff.py` compares the colours of both.
 - The ink of a text that a scroll area cuts in half is taken from its whole rectangle, with what else is painted there.
 - In a `--scene` run each request for an image has 30 seconds, and an image may be redirected five times.
