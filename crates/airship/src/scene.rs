@@ -120,8 +120,9 @@ impl Scenes {
 
 /// One display of one scene. Takes what `airship_layout` returns as effects.
 ///
-/// The scene keeps count of its own pages and forms. The session sends that on unchanged, so do
-/// not call the message's reporter as well.
+/// The scene keeps count of its own pages and forms, so do not call the message's reporter as
+/// well. Views that show the same embedded message have a session each, and their pages are
+/// reported as one history.
 #[derive(Clone)]
 pub struct SceneSession {
     scenes: Scenes,
@@ -133,7 +134,7 @@ impl SceneSession {
     /// Sends what the scene reports about itself. Call it for each report among its effects.
     pub fn report(&self, report: &Report, context: &LayoutContext) {
         if let (Report::Displayed, Some(embedded)) = (report, &self.embedded) {
-            return embedded.displayed();
+            return embedded.scene_displayed(context.to_json());
         }
         self.reporter
             .scene_reported(report.event_type(), report.body(), context.to_json());

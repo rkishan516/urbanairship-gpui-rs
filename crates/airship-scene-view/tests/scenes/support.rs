@@ -16,9 +16,10 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
-    AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta, ScrollEvent, SharedString,
-    Size, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb, size,
+    AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Length,
+    Modifiers, MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta, ScrollEvent,
+    SharedString, Size, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb,
+    size,
 };
 use serde_json::{Value, json};
 
@@ -135,7 +136,7 @@ impl SceneServices for Host {
 /// The app around the scene: a button, and the slot that holds the scene.
 pub struct Page {
     scene: Option<Entity<SceneView>>,
-    slot: Size<Pixels>,
+    slot: Size<Length>,
     pub clicks: usize,
     pub has_host: bool,
     /// Whether the tab key finds one more place after the button.
@@ -215,7 +216,7 @@ impl<'a> Scene<'a> {
             window.activate_window();
             Page {
                 scene: None,
-                slot: size(px(600.), px(400.)),
+                slot: size(px(600.).into(), px(400.).into()),
                 clicks: 0,
                 has_host: true,
                 has_second_stop: false,
@@ -393,7 +394,7 @@ impl<'a> Scene<'a> {
 
     pub fn resize_slot(&mut self, width: f32, height: f32) {
         self.page.update(self.cx, |page, cx| {
-            page.slot = size(px(width), px(height));
+            page.slot = size(px(width).into(), px(height).into());
             cx.notify();
         });
         self.cx.run_until_parked();
@@ -598,5 +599,16 @@ impl Scene<'_> {
                     && quad.bounds.contains(&at)
             })
         })
+    }
+}
+
+impl Scene<'_> {
+    /// The app gives the slot this width, and no height.
+    pub fn hug_height(&mut self, width: f32) {
+        self.page.update(self.cx, |page, cx| {
+            page.slot = size(px(width).into(), Length::Auto);
+            cx.notify();
+        });
+        self.cx.run_until_parked();
     }
 }

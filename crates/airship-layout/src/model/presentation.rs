@@ -168,7 +168,7 @@ pub struct EmbeddedPlacement {
     pub border: Border,
     #[serde(default, deserialize_with = "lossy::field")]
     pub background_color: Option<LayoutColor>,
-    /// Absent shows and hides at once.
+    /// The Web SDK ignores it, and shows and hides an embedded scene at once.
     #[serde(default, deserialize_with = "lossy::field")]
     pub transition: Option<Transition>,
 }

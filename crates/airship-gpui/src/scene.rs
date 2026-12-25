@@ -66,8 +66,10 @@ const RIGHT_TO_LEFT: [&str; 7] = ["ar", "ckb", "dv", "fa", "he", "ur", "yi"];
 /// ```
 pub trait CustomViewDelegate: 'static {
     /// Called once for each custom view of a message, when its place is first drawn, with the
-    /// name and the properties that the message gives it. The values are text, as on the web.
-    /// A value that is not text in the message comes as its JSON.
+    /// name and the properties that the message gives it.
+    ///
+    /// Every value is text here. A number, a truth value, a list or an object comes as its JSON,
+    /// for example `"3"` or `"true"`, so parse it. The Web SDK hands over the typed value.
     ///
     /// The view fills the place of the custom view, and is dropped when the message closes.
     /// `None` leaves the place empty.
