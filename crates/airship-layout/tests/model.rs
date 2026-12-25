@@ -156,6 +156,15 @@ fn every_view_type_decodes() {
     }
 }
 
+/// The label is not read, as on the web, but the button is still there to press.
+#[test]
+fn a_button_whose_label_has_no_type_is_not_blank() {
+    let button = json!({ "type": "label_button", "identifier": "go", "label": { "text": "Go" } });
+    let layout = AirshipLayout::from_value(document(button)).unwrap();
+    assert_eq!(layout.unsupported_views().len(), 1);
+    assert!(!layout.view.is_blank());
+}
+
 #[test]
 fn a_placement_follows_the_window() {
     let mut layout = document(json!({ "type": "empty_view" }));

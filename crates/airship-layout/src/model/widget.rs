@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Value};
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::graphic::{
     Background, ButtonImage, Icon, MediaFit, MediaType, Override, StackItem, UrlOverrides,
@@ -164,12 +164,10 @@ pub struct Button {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type")]
 pub enum ButtonContent {
-    /// `label` always holds a label view.
+    /// `label` holds a label view, or an unsupported one if the layout leaves out its type. The
+    /// button is then empty, as on the web.
     #[serde(rename = "label_button")]
-    Label {
-        #[serde(deserialize_with = "label_view")]
-        label: Arc<View>,
-    },
+    Label { label: Arc<View> },
     #[serde(rename = "image_button")]
     Image {
         image: ButtonImage,
@@ -191,13 +189,6 @@ pub enum ButtonContent {
         #[serde(default, deserialize_with = "lossy::list")]
         backgrounds: Vec<Background>,
     },
-}
-
-/// The label of a button may leave out its type.
-fn label_view<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<View>, D::Error> {
-    let mut object: Map<String, Value> = Map::deserialize(deserializer)?;
-    object.insert("type".into(), "label".into());
-    Ok(Arc::new(View::from_object(object)))
 }
 
 impl ButtonContent {

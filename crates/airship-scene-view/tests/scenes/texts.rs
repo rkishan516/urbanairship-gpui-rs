@@ -213,16 +213,20 @@ fn a_field_takes_the_size_of_the_app_and_the_colour_of_the_layout(cx: &mut TestA
     }
 }
 
+/// A field for one line is as high as the letters of the font, the others are 1.15 of its size.
 #[gpui::test]
 fn a_field_is_as_high_as_one_row_and_the_room_around_it(cx: &mut TestAppContext) {
-    for kind in [
-        json!({ "type": "text_input" }),
-        json!({ "type": "text_input", "input_type": "text_multiline" }),
-        json!({ "type": "dropdown_input" }),
+    for (kind, wanted) in [
+        (json!({ "type": "text_input" }), 27.),
+        (
+            json!({ "type": "text_input", "input_type": "text_multiline" }),
+            24.95,
+        ),
+        (json!({ "type": "dropdown_input" }), 24.95),
     ] {
         let mut scene = field_in_a_small_app(cx, kind.clone());
         let height = scene.at("field").size.height.as_f32();
-        assert!((height - 24.95).abs() <= 0.5, "{height} of {kind}");
+        assert!((height - wanted).abs() <= 0.5, "{height} of {kind}");
     }
 }
 

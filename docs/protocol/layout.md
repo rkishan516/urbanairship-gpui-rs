@@ -141,7 +141,7 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 | `label` | `text`, `ref`, `refs`, `text_appearance`, `markdown`, `icon_start`, `icon_end`, `accessibility_role`, `labels` |
 | `media` | `url`, `url_selectors`, `media_type` (`image`, `video`, `youtube`, `vimeo`), `media_fit`, `position`, `video` |
 | `icon_view`, `stack_image_view` | `icon`; `items[]` of image, icon or shape |
-| `label_button`, `image_button`, `stack_image_button`, `button_layout` | `identifier`, `label` / `image` / `items` / `view`, outcomes, `reporting_metadata`, `tap_effect` |
+| `label_button`, `image_button`, `stack_image_button`, `button_layout` | `identifier`, `label` / `image` / `items` / `view`, outcomes, `reporting_metadata`, `tap_effect`. A `label` needs its own `type`. Without it the view of the label is an unsupported one. |
 | `web_view`, `empty_view` | `url`; nothing |
 | `custom_view` | `name`, `properties`. The app draws it. |
 | `pager_controller`, `pager` | `identifier`, `branching`; `items[]`, `gestures`, `disable_swipe` |
