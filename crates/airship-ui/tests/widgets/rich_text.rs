@@ -1,7 +1,7 @@
 use airship_ui::{FocusRing, FocusScope, RichText, SpanStyle, TextSpan};
 use gpui::{
     Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
-    TestAppContext, VisualTestContext, div, point, px, relative, rgb,
+    TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
 };
 
 use crate::{Stage, press, stage};
@@ -144,6 +144,31 @@ fn rows_limit_and_font_size_decide_the_height(cx: &mut TestAppContext) {
     assert_eq!(height(cx), px(LINE + 3. * LINE));
     set(cx, |page| page.spans = Vec::new());
     assert_eq!(height(cx), px(LINE));
+}
+
+#[gpui::test]
+fn a_box_around_a_text_is_as_large_as_the_text(cx: &mut TestAppContext) {
+    for (words, width, height) in [
+        ("", 0., 17.),
+        ("a", 6., 17.),
+        ("a\nb\nc", 6., 50.5),
+        ("some words", 60., 17.),
+    ] {
+        let (_, cx) = stage(
+            cx,
+            move |_, _| words,
+            |words, _, _| {
+                let area = div()
+                    .debug_selector(|| "area".into())
+                    .text_size(px(FONT))
+                    .line_height(px(16.8))
+                    .child(RichText::new("text", [span(words)]));
+                div().flex().items_start().child(area).into_any_element()
+            },
+        );
+        let area = cx.debug_bounds("area").expect("the box is drawn").size;
+        assert_eq!(area, size(px(width), px(height)), "{words:?}");
+    }
 }
 
 #[gpui::test]

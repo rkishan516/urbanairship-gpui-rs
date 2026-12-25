@@ -139,6 +139,20 @@ fn the_mouse_chooses(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_option_without_a_label_has_a_row_as_tall_as_the_others(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    let options = [("none", ""), ("some", "Some"), ("all", "All")];
+    let options = options.map(|(value, label)| SelectOption::new(value, label));
+    select.update(cx, |select, cx| {
+        select.set_options(options.into(), cx);
+    });
+
+    click(cx, "select");
+    click_row(cx, 1);
+    assert_eq!(selected(&select, cx).as_deref(), Some("some"));
+}
+
+#[gpui::test]
 fn escape_closes_the_options_before_the_modal(cx: &mut TestAppContext) {
     let (select, stage, cx) = host(cx);
     let dismissed = |cx: &VisualTestContext| stage.read_with(cx, |stage, _| stage.state.dismissed);

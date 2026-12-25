@@ -696,3 +696,39 @@ impl Scene<'_> {
         lines
     }
 }
+
+/// What a user can do with the text of a scene.
+impl Scene<'_> {
+    /// Clicks this many times without a pause.
+    pub fn click_times(&mut self, position: Point<Pixels>, times: usize, modifiers: Modifiers) {
+        for click_count in 1..=times {
+            self.press_down(position, click_count, modifiers);
+            self.cx.simulate_event(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count,
+            });
+        }
+        self.cx.run_until_parked();
+    }
+
+    pub fn press_down(&mut self, position: Point<Pixels>, click_count: usize, keys: Modifiers) {
+        self.cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: keys,
+            click_count,
+            first_mouse: false,
+        });
+    }
+
+    /// What Ctrl+C puts on the clipboard, which is empty before.
+    pub fn copied(&mut self) -> String {
+        self.cx
+            .write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        self.press("ctrl-c");
+        let copied = self.cx.read_from_clipboard();
+        copied.and_then(|it| it.text()).unwrap_or_default()
+    }
+}

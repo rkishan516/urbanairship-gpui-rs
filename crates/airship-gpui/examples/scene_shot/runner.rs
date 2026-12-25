@@ -36,7 +36,7 @@ use crate::{
     sdk::{self, Session},
     shot,
     stage::{self, Content, Place, Stage},
-    tree::{self, Located, TextStyle, Tree, UiaDump},
+    tree::{self, Located, Node, TextStyle, Tree, UiaDump},
     uia,
 };
 
@@ -602,6 +602,7 @@ impl Run {
             viewport,
             &dump,
             &picture.quads,
+            &picture.glyphs,
             &self.plan.styles,
             background,
         )?;
@@ -612,6 +613,9 @@ impl Run {
             .map_err(|error| format!("{file} could not be written: {error}"))?;
         shot.tree = Some(file);
         shot.tree_nodes = tree.nodes.len();
+        if self.watch.borrow().is_on_screen() && !tree.nodes.iter().any(Node::shows_the_scene) {
+            return Err("a scene is on screen, and nothing of it is on show".into());
+        }
         Ok((after != picture.quads).then(|| {
             "the window changed while the geometry was read, so the tree may be of a later \
              moment than the picture"
@@ -661,14 +665,19 @@ impl Run {
         let located = self.locate(cx).await?;
         let at = middle(tree::input_target(&located, label)?)?;
         let keys: Vec<Keystroke> = text.chars().map(keystroke_of).collect();
-        let lost = self.in_window(cx, move |window, cx| {
+        self.in_window(cx, move |window, cx| {
             press(window, cx, at);
             // The input takes text from the frame that is drawn after it got the focus.
             shot::draw_at_scale_one(window, cx);
-            keys.into_iter()
-                .filter(|key| !window.dispatch_keystroke(key.clone(), cx))
-                .count()
         })?;
+        let mut lost = 0;
+        for key in keys {
+            // The scene learns of an edit when the update ends. A second key in the same update
+            // would redraw the input with the text from before the first.
+            let is_taken =
+                self.in_window(cx, move |window, cx| window.dispatch_keystroke(key, cx))?;
+            lost += usize::from(!is_taken);
+        }
         match lost {
             0 => Ok(None),
             lost => Err(format!(

@@ -72,7 +72,7 @@ iOS SDKs count the same way.
 | `stack_image_view` | images, icons and shapes over each other. A shape takes the square in the middle of its box, or what its `aspect_ratio` leaves of that square, and is cut to the box, as on the web. The shapes of a control do the same. |
 | `icon_view` | paths drawn in `draw/icon.rs`, our own drawings, as large and as heavy as the icons of the Web SDK |
 | `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. |
-| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style and alignment from the layout. A field for many lines starts with one row and grows. |
+| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style, alignment and `kerning` from the layout. A field for one line that has no width of its own is as wide as an `<input>`: 20 letters of its font. A field for many lines starts with one row and grows. |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
 | `pager` | the page, and the pages beside it while they move, see [How pages turn](#how-pages-turn) |
@@ -141,6 +141,18 @@ The view in front, under the pointer, decides what a press can be:
   the page, and one that begins beside it and ends on it does nothing.
 - A view of the host keeps a press for itself if it stops the event.
 
+## Selecting text
+
+As in a browser, people select the text of labels with the mouse, across labels too, and copy it with
+Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragraph. Ctrl+A takes the scene.
+
+- Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
+  an empty line in between. The text of a label button is left out.
+- A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
+- A pager with several pages turns when it is dragged, so its text is selected with clicks.
+- A banner whose text is dragged stays where it is.
+- `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
+
 ## Focus rings
 
 Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints them.
@@ -191,7 +203,6 @@ Without one:
 | Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A gradient, a border and a shadow are not cut while their box lies across the edge of the round container. A box that ends beside a corner gets a round corner of its own that fits inside. Text and the app's own views are not cut. |
 | Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
 | Pager with an `auto` height | as high as the current page |
-| Text | the `kerning` of a text field and a dropdown is ignored |
 | Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |
 | Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |

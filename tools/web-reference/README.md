@@ -61,7 +61,7 @@ cargo run -p airship-mock-server -- --port 8400 --record out/mock-requests.jsonl
 
 AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu TEST_USER=user-1 \
   node tools/web-reference/drive.mjs --flow tools/web-reference/flows/desktop-flow.json \
-  --out out --mock http://127.0.0.1:8400
+  --out out --strict --mock http://127.0.0.1:8400
 ```
 
 A scene run shows one scene file and takes a picture of it:
@@ -72,7 +72,7 @@ cargo run -p airship-mock-server -- --port 8400 \
 
 AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu \
   node tools/web-reference/drive.mjs --flow tools/web-reference/flows/scene.json \
-  --out out --mock http://127.0.0.1:8400
+  --out out --strict --mock http://127.0.0.1:8400
 ```
 
 The pointer flow uses the mouse and the keyboard on a scene with two pages and takes a picture after each step, so the pictures show what turns the page. At the end it clicks a link and a button on the second page, and `opened` in `result.json` holds the address of each:
@@ -83,14 +83,24 @@ cargo run -p airship-mock-server -- --port 8400 \
 
 AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu \
   node tools/web-reference/drive.mjs --flow tools/web-reference/flows/pointer-flow.json \
-  --out out --mock http://127.0.0.1:8400
+  --out out --strict --mock http://127.0.0.1:8400
 ```
 
-The exit code is 0 when the run finished, 1 when the harness failed, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1.
+The exit code is 0 when the run finished, 1 when the harness failed or lost a request, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1. The errors of the harness stand in the printed summary and under `harness_errors` in `result.json`. The commands here use `--strict`, because a run in which a click found nothing recorded something else than the flow says.
 
 ### What the tool does
 
 It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id when the run ends, also after a failure or an interrupt.
+
+When something kills `drive.mjs` itself, such as the time limit of a CI job, the browser goes on without a window and the folder `.edge-profile-*` stays in the output directory. To clean up on Windows, end the processes that name this folder and then delete it:
+
+```powershell
+$name = '.edge-profile-1234-1798173230000'
+Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" | Where-Object CommandLine -like "*$name*" |
+	ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+Once the processes have ended, the next run into the same output directory also deletes the folder.
 
 The harness page loads the SDK the way Airship's documented snippet does, from `https://aswpsdkeu.com/notify/v2/ua-sdk.min.js` for site `eu` or `https://aswpsdkus.com/notify/v2/ua-sdk.min.js` for site `us`. The page has no real host. The tool answers every request to the page's origin itself through the DevTools Fetch domain, so `--origin http://tauri.localhost` works without any server. A path, a query and a fragment in `--origin` are where the page is loaded, for example `--origin "http://localhost:8080/shop/shoes?size=9#top"`. They are part of that one argument because Git Bash on Windows rewrites an argument that starts with a slash.
 
@@ -170,15 +180,17 @@ The mock prints its app key and its app token when it starts. Both are fixed mad
 usage: node wirediff.mjs LEFT RIGHT --out DIR [--allow FILE]
 ```
 
-LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wirediff.txt` and `wirediff.json` to DIR and prints the text. It exits with 0 when no difference is open, 1 when differences remain that the allow list does not cover, and 2 when it could not run.
+LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wirediff.txt` and `wirediff.json` to DIR and prints the text. It exits with 0 when no difference is open, 1 when differences remain that the allow list does not cover, and 2 when it could not run or when a recording holds no request of the SDK.
 
 - Requests are paired by method and path. A UUID, the app key and a number in a path become placeholders.
 - Page, script, preflight, blocked, allowed and internal lines and every `OPTIONS` request are left out.
 - Requests to the contact identify endpoint are paired by the type of their action, and push service messages by direction and message type.
-- `POST /warp9/`, `POST /api/web-events` and `POST /api/metered-usage` carry batches. Their entries are compared one by one, however they were split into requests. The Web SDK itself splits them differently from run to run.
+- `POST /warp9/`, `POST /api/web-events` and `POST /api/metered-usage` carry batches. Their entries are compared one by one, however they were split into requests. The Web SDK itself splits them differently from run to run. Each request is compared with the one that carried the same entries, for its headers and its status. A request without an entry is an endpoint of its own, such as `POST /warp9/ [empty]`.
 - Per endpoint the report lists requests only one side made, order differences, header names only one side sent, header values that differ, and body differences as JSON paths with the kinds `missing`, `extra`, `type` and `value`.
 - Values that always differ are normalised first. These are ids, times, time spans, the random value of a remote-data query, the SDK version, the user agent, the authorization value and the port of a local address. The report prints the whole table of rules.
-- Not compared are the host of a request, the headers and the body of an answer, and how many requests a batch endpoint got.
+- How ids and times relate is compared all the same. An id of the left has to stand for the same id of the right in every path, header, query and body, so an edit that goes to another contact shows as `<uuid 2>` against `<uuid 5>`. A time has to be as far from its request on both sides, up to 60 seconds. A span may differ by 60 seconds, but not be next to nothing on one side only. `if-modified-since` is only compared in its format, since the server chose the time.
+- An id is compared at its place in a pair of requests. When one side makes a request more, the later ones of that endpoint are paired with others, and an id can differ for that reason alone. Read the difference together with the requests that only one side made.
+- Not compared are the host of a request, the headers and the body of an answer, and into how many requests the entries of a batch were split.
 
 An allow list is a JSON file. Each entry needs a reason and at least one of the other members, which narrow what it covers. A `*` in a member stands for any text.
 
@@ -218,6 +230,7 @@ What the tools add to that:
 - `drive.mjs` adds `kind` (the table above) and `resource` (what the browser asked for) to each line.
 - `drive.mjs` writes `{"omitted": "sdk script", "bytes", "sha256"}` in place of the SDK script, `{"omitted": "harness page"}` in place of its own page, and `{"omitted": "large body", "bytes", "sha256"}` for a body above 256 KiB.
 - `drive.mjs` also keeps out a token that a server issues. A top-level text member `token` of an answer, 16 characters or longer, becomes `"<issued token>"` everywhere from then on. This is how the contact token stays out of a web recording.
+- `drive.mjs` writes `<contact-1>`, `<contact-2>` and so on for the ids of contacts, in all its outputs, as `live_check` does. It learns an id of 16 characters or more from the path of a request about a contact, from the header `x-ua-contact-id` and from every member `contact_id` of a body. A page that names an id before the first request with it is not covered.
 - The mock adds `direction` to `WS` lines and `violations` to a line whose request broke the protocol. The mock's recording still holds the contact token the mock itself made up. It is not a secret.
 
 A recording holds the time zone and the locale of the machine the browser ran on, since the SDK reports both. Replace them before you publish a recording.

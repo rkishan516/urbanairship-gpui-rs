@@ -64,6 +64,8 @@ struct Segment {
 }
 
 struct Row {
+    /// What it covers of the source, with the spaces at its end but without a line break.
+    range: Range<usize>,
     y: Pixels,
     height: Pixels,
     baseline: Pixels,
@@ -79,6 +81,22 @@ struct Row {
 pub(super) struct Flow {
     rows: Vec<Row>,
     size: Size<Pixels>,
+}
+
+/// A place in a text, in bytes from its start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextPlace {
+    /// The edge of a character that is nearest.
+    pub edge: usize,
+    /// The start of the character that covers the place.
+    pub under: Option<usize>,
+}
+
+/// A row of which something is selected. All places are from the top left of the text.
+pub(super) struct SelectedRow {
+    pub(super) area: Bounds<Pixels>,
+    /// All its words in the colour of a selection, with their top left and line height.
+    pub(super) words: Vec<(Point<Pixels>, ShapedLine, Pixels)>,
 }
 
 struct BrokenRow {
@@ -148,6 +166,7 @@ impl Flow {
         let height = baseline + below;
         let shaped = width_of(&segments);
         self.rows.push(Row {
+            range: row.range.clone(),
             y: self.size.height,
             height,
             baseline,
@@ -175,6 +194,12 @@ impl Flow {
         // GPUI rounds up to whole pixels, and a sum of many fractions of a pixel
         // is a little too large.
         size(self.size.width.ceil(), self.size.height - px(0.01))
+    }
+
+    /// How many rows there are, if each is as high as the line height of the text.
+    pub(super) fn even_rows(&self, source: &Source) -> Option<usize> {
+        let is_even = |row: &Row| (row.height - source.line_height).abs() < px(0.01);
+        self.rows.iter().all(is_even).then_some(self.rows.len())
     }
 
     /// The link under a position relative to the top left of the text.
@@ -230,6 +255,99 @@ impl Flow {
         found
     }
 
+    /// The place in the text that is nearest to a position relative to its top left.
+    pub(super) fn place_at(&self, position: Point<Pixels>) -> Option<TextPlace> {
+        let distance = |row: &Row| {
+            let above = row.y - position.y;
+            above.max(position.y - row.y - row.height).max(px(0.))
+        };
+        let mut rows = self.rows.iter();
+        let mut row = rows.next()?;
+        for other in rows {
+            if distance(other) < distance(row) {
+                row = other;
+            }
+        }
+        let x = position.x - row.indent;
+        let is_in_row = position.y >= row.y && position.y < row.y + row.height;
+        let mut place = TextPlace {
+            edge: row.range.start,
+            under: None,
+        };
+        let mut nearest = None;
+        for segment in &row.segments {
+            let Some(start) = segment.start else { continue };
+            for (ix, character) in segment.line.text.grapheme_indices(true) {
+                let at = |index| segment.x + segment.line.x_for_index(index);
+                let (left, right) = (at(ix), at(ix + character.len()));
+                if is_in_row && x >= left.min(right) && x < left.max(right) {
+                    place.under = Some(start + ix);
+                }
+                for (edge, offset) in [(left, ix), (right, ix + character.len())] {
+                    let away = (x - edge).abs();
+                    if nearest.is_none_or(|nearest| away < nearest) {
+                        nearest = Some(away);
+                        place.edge = start + offset;
+                    }
+                }
+            }
+        }
+        Some(place)
+    }
+
+    /// The rows with something selected in them: the area behind it, and the row's words in
+    /// `color`, each with its place.
+    pub(super) fn selected(
+        &self,
+        source: &Source,
+        range: &Range<usize>,
+        color: Hsla,
+        window: &Window,
+    ) -> Vec<SelectedRow> {
+        let mut found = Vec::new();
+        for (ix, row) in self.rows.iter().enumerate() {
+            let breaks_line = self.rows.get(ix + 1).is_some_and(|next| {
+                next.range.start > row.range.end && range.contains(&row.range.end)
+            });
+            let part = overlap(range, &row.range);
+            if part.is_none() && !breaks_line {
+                continue;
+            }
+            let part = part.unwrap_or(row.range.end..row.range.end);
+            let shown = || row.segments.iter().filter_map(|it| Some((it.start?, it)));
+            let words_end = shown().next_back();
+            let words_end = words_end.map_or(row.range.start, |(start, it)| start + it.line.len());
+            let is_cut = row.segments.iter().any(|it| it.start.is_none());
+            // Where a character starts, in the words or in the spaces after them.
+            let x = |at: usize| {
+                let segment = shown().find(|(start, it)| at <= start + it.line.len());
+                match segment {
+                    Some((start, it)) => it.x + it.line.x_for_index(at.max(start) - start),
+                    None if is_cut => shown()
+                        .next_back()
+                        .map_or(px(0.), |(_, it)| it.x + it.line.width()),
+                    None => row.width + source.width(words_end..at, window),
+                }
+            };
+            let mut right = x(part.end);
+            if breaks_line && !is_cut {
+                right += source.line_break_width(row.range.end, window);
+            }
+            let left = x(part.start).min(right);
+            let origin = point(row.indent + left, row.y);
+            let extent = size(right - left, row.height);
+            let words = shown().map(|(start, segment)| {
+                let line = source.recolored(segment, start, color, window);
+                (row.origin_of(segment), line, segment.line_height)
+            });
+            found.push(SelectedRow {
+                area: Bounds::new(origin, extent),
+                words: words.collect(),
+            });
+        }
+        found
+    }
+
     /// What to paint behind the words of a text at `origin`.
     pub(super) fn marks(&self, origin: Point<Pixels>) -> impl Iterator<Item = PaintQuad> {
         self.rows.iter().flat_map(move |row| {
@@ -243,12 +361,16 @@ impl Flow {
     /// Every segment with its top left corner and line height.
     pub(super) fn segments(&self) -> impl Iterator<Item = (Point<Pixels>, &ShapedLine, Pixels)> {
         self.rows.iter().flat_map(|row| {
-            row.segments.iter().map(|segment| {
-                let y = row.y + row.baseline - segment.baseline - segment.raise;
-                let origin = point(row.indent + segment.x, y);
-                (origin, &segment.line, segment.line_height)
-            })
+            let segments = row.segments.iter();
+            segments.map(|it| (row.origin_of(it), &it.line, it.line_height))
         })
+    }
+}
+
+impl Row {
+    fn origin_of(&self, segment: &Segment) -> Point<Pixels> {
+        let y = self.y + self.baseline - segment.baseline - segment.raise;
+        point(self.indent + segment.x, y)
     }
 }
 
@@ -377,6 +499,45 @@ impl Source {
         self.marks.iter().filter_map(mark_in).collect()
     }
 
+    /// The words of `segment` in one colour. GPUI shapes text anew where its colour changes, so
+    /// the letters take their places from the segment.
+    fn recolored(
+        &self,
+        segment: &Segment,
+        start: usize,
+        color: Hsla,
+        window: &Window,
+    ) -> ShapedLine {
+        let covered = start..start + segment.line.len();
+        let styles = self.runs.iter().filter_map(|run| {
+            let len = overlap(&run.range, &covered)?.len();
+            let style = TextRun {
+                len,
+                color,
+                ..run.style.clone()
+            };
+            Some(style)
+        });
+        let styles: Vec<_> = styles.collect();
+        let text = segment.line.text.clone();
+        let size = segment.line.font_size;
+        let mut line = window.text_system().shape_line(text, size, &styles, None);
+        let placed: &Arc<LineLayout> = &segment.line;
+        *line = placed.clone();
+        line
+    }
+
+    /// How wide a selected line break is shown, which is as wide as a space.
+    fn line_break_width(&self, at: usize, window: &Window) -> Pixels {
+        let run = self.run_at(at);
+        let style = TextRun {
+            len: 1,
+            ..run.style.clone()
+        };
+        let space = shape_segment(" ".into(), None, run, &[style], px(0.), window);
+        space.line.width()
+    }
+
     fn width(&self, range: Range<usize>, window: &Window) -> Pixels {
         width_of(&self.shape(range, window))
     }
@@ -393,48 +554,45 @@ impl Source {
             rows.push(BrokenRow { range: line, width });
             return;
         };
+        // Without the spaces at its end. The row is measured as a whole, as a letter can be
+        // closer to the space beside it.
+        let solid = |range| self.width(self.trim_end(range), window);
+        let width = solid(line.clone());
+        if width <= limit {
+            rows.push(BrokenRow { range: line, width });
+            return;
+        }
         let mut row = line.start;
-        // The row's width with and without the spaces at its end.
-        let (mut full, mut solid) = (px(0.), px(0.));
         let mut chunk = line.start;
         for end in break_points(&self.text[line.clone()])
             .map(|end| line.start + end)
             .chain([line.end])
         {
-            let word = self.width(self.trim_end(chunk..end), window);
-            if chunk > row && full + word > limit {
+            if chunk > row && solid(row..end) > limit {
                 rows.push(BrokenRow {
                     range: row..chunk,
-                    width: solid,
+                    width: solid(row..chunk),
                 });
                 row = chunk;
-                full = px(0.);
             }
-            if word > limit {
+            if row == chunk && solid(chunk..end) > limit {
                 // A word wider than the row breaks anywhere.
-                for (ix, grapheme) in self.text[chunk..end].grapheme_indices(true) {
+                for (ix, grapheme) in self.text[self.trim_end(chunk..end)].grapheme_indices(true) {
                     let at = chunk + ix;
-                    let next = self.width(at..at + grapheme.len(), window);
-                    if at > row && full + next > limit {
+                    if at > row && self.width(row..at + grapheme.len(), window) > limit {
                         rows.push(BrokenRow {
                             range: row..at,
-                            width: full,
+                            width: self.width(row..at, window),
                         });
                         row = at;
-                        full = px(0.);
                     }
-                    full += next;
                 }
-                solid = full;
-            } else {
-                solid = full + word;
-                full += self.width(chunk..end, window);
             }
             chunk = end;
         }
         rows.push(BrokenRow {
+            width: solid(row..line.end),
             range: row..line.end,
-            width: solid,
         });
     }
 }
@@ -451,7 +609,7 @@ fn shape_segment(
         .text_system()
         .shape_line(text, run.font_size, styles, None);
     if run.letter_spacing != px(0.) {
-        *line = Arc::new(spaced(&line, run.letter_spacing));
+        *line = Arc::new(spaced(&line, &line.text, run.letter_spacing));
     }
     Segment {
         x,
@@ -465,8 +623,8 @@ fn shape_segment(
 
 /// GPUI has no letter spacing, so the glyphs are moved after they are shaped. Those
 /// of one character, such as a letter and its accent, stay together.
-fn spaced(line: &ShapedLine, spacing: Pixels) -> LineLayout {
-    let starts: Vec<usize> = line.text.grapheme_indices(true).map(|it| it.0).collect();
+pub(crate) fn spaced(line: &LineLayout, text: &str, spacing: Pixels) -> LineLayout {
+    let starts: Vec<usize> = text.grapheme_indices(true).map(|it| it.0).collect();
     let character = |glyph: &ShapedGlyph| starts.partition_point(|it| *it <= glyph.index);
     let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
     let mut places: Vec<_> = glyphs.map(|it| (it.position.x, character(it))).collect();
@@ -514,7 +672,7 @@ fn overlap(a: &Range<usize>, b: &Range<usize>) -> Option<Range<usize>> {
 
 /// The offsets inside `line` where a new row may start: after spaces and hyphens,
 /// and between the characters of scripts written without spaces.
-fn break_points(line: &str) -> impl Iterator<Item = usize> {
+pub(crate) fn break_points(line: &str) -> impl Iterator<Item = usize> {
     let mut previous: Option<char> = None;
     line.split_word_bound_indices()
         .filter_map(move |(ix, word)| {

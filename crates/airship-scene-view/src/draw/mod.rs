@@ -107,6 +107,21 @@ impl SceneView {
             self.draws_stop.set(true);
         }
         self.number_items(view);
+        let takes_clicks = is_control(view) || self.state.is_tappable(view.id);
+        let was_in_control = self.texts.is_in_control;
+        self.texts.is_in_control |= takes_clicks;
+        let element = self.draw_kind(view, slot, window, cx);
+        self.texts.is_in_control = was_in_control;
+        element
+    }
+
+    fn draw_kind(
+        &mut self,
+        view: &Arc<View>,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let element = match &view.kind {
             ViewKind::Container(it) => self.draw_container(view, it, slot, window, cx),
             ViewKind::LinearLayout(it) => self.draw_linear(view, it, slot, window, cx),
@@ -325,7 +340,14 @@ impl SceneView {
                 Button::stop_when_disabled,
             )
             .focus_ring(self.ring_of(view))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(if is_control(view) {
+                    Self::take_press
+                } else {
+                    Self::take_tap
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
             }))

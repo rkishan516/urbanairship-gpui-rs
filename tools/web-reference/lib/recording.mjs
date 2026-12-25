@@ -2,10 +2,18 @@
 
 import { closeSync, openSync, readFileSync, writeSync } from 'node:fs';
 
+// A server hands a client a token of its own in a member of this name, as the contact token comes.
+// A shorter text is not taken for a secret, so that an ordinary word is not cut out of every line.
+const SHORTEST_LEARNED = 16;
+
+/** Paths that end with the id of a contact. */
+const ABOUT_A_CONTACT = /^\/api\/(?:contacts\/(?:(?:associated_types|disassociate)\/)?|remote-data-contact\/web\/|subscription_lists\/contacts\/)([^/]+)$/;
+
 /**
  * Returns what removes the SDK token and every `authorization` value from a value that is about to
  * be written. It works on the serialised text, so the token is caught in a URL, a header, a body
- * or an error message alike. `add` names one more secret, learned while the run goes on.
+ * or an error message alike. `add` names one more secret, learned while the run goes on, and `addContact`
+ * the id of a contact, for which `live_check` writes the same stand-in.
  */
 export function redactor(token) {
   const secrets = [];
@@ -21,6 +29,12 @@ export function redactor(token) {
     secrets.sort((a, b) => b[0].length - a[0].length);
   };
   add(token, '<token>');
+  let contacts = 0;
+  const addContact = (id) => {
+    if (typeof id !== 'string' || id.length < SHORTEST_LEARNED || secrets.some(([spelling]) => spelling === id)) return;
+    contacts += 1;
+    add(id, `<contact-${contacts}>`);
+  };
   const text = (line) => secrets.reduce((out, [spelling, placeholder]) => out.replaceAll(spelling, placeholder), line);
   const value = (input) => {
     if (typeof input === 'string') return text(input);
@@ -35,12 +49,14 @@ export function redactor(token) {
     }
     return input;
   };
-  return { text, value, line: (input) => text(JSON.stringify(value(input))), add };
+  return { text, value, line: (input) => text(JSON.stringify(value(input))), add, addContact };
 }
 
-// A server hands a client a token of its own in a member of this name, as the contact token comes.
-// A shorter text is not taken for one, so that an ordinary word is not cut out of every line.
-const SHORTEST_ISSUED_TOKEN = 16;
+/** The value of every member `contact_id`, however deep it is. */
+function contactIdsIn(body) {
+  if (!body || typeof body !== 'object') return [];
+  return Object.entries(body).flatMap(([name, member]) => (name === 'contact_id' ? [member] : contactIdsIn(member)));
+}
 
 /** A body as the recording holds it: parsed JSON, `{text}`, `{base64}` or `null`. */
 export function recordedBody(bytes) {
@@ -118,6 +134,8 @@ export class Recorder {
       response_body: null,
       ...extra,
     };
+    const ids = [ABOUT_A_CONTACT.exec(line.path)?.[1], line.headers['x-ua-contact-id'], ...contactIdsIn(line.body)];
+    ids.forEach(this.#redact.addContact);
     this.#lines.push({ line, done: false });
     return line.seq;
   }
@@ -131,7 +149,8 @@ export class Recorder {
     entry.line.response_body = replaceBody !== undefined ? replaceBody : recordedBody(body);
     Object.assign(entry.line, extra);
     const issued = entry.line.response_body?.token;
-    if (typeof issued === 'string' && issued.length >= SHORTEST_ISSUED_TOKEN) this.#redact.add(issued, '<issued token>');
+    if (typeof issued === 'string' && issued.length >= SHORTEST_LEARNED) this.#redact.add(issued, '<issued token>');
+    contactIdsIn(entry.line.response_body).forEach(this.#redact.addContact);
     entry.done = true;
     this.#flush(false);
   }

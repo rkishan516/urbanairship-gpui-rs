@@ -272,9 +272,19 @@ div()
 - `StyledText::with_highlights` styles runs, but one element has one font size.
 - `InteractiveText` cannot be reached by keyboard, and its hit testing ignores text alignment. (S)
   `RichText` handles mixed sizes, alignment and keyboard links. (T)
+- No text of GPUI can be selected. `RichText::track_text` says which character is at a point and
+  `RichText::selection` shows a part as selected. The view keeps what is selected. (T)
+- On Windows GPUI replaces the font features that DirectWrite uses by itself, and `kern` is not
+  among its own. Pairs such as "Ta" are then further apart than in a browser. Name `kern`, as
+  `font_features` does. (S, T)
 - Left and right in a `TextInput` go to the previous and next character, also in right-to-left text,
   where they move the other way on screen.
 - Use `on_scroll` and `ScrollEvent`. `on_scroll_wheel` is deprecated.
+- The size that a measured element returns is rounded up to whole device pixels, and a length in a
+  style to the nearest. So ten labels with rows of 16.8 px are 2 px too high together. Percentages,
+  flex shares and a height that follows from `aspect_ratio` keep their fractions, and edges are
+  rounded only when they are painted. `RichText` therefore takes its height from a box with an
+  `aspect_ratio`. A text with rows of different heights is still rounded up. (T)
 
 ## Accessibility
 

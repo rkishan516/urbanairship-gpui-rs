@@ -63,6 +63,34 @@
       "runs": ["flows/deferred-message.json"]
     },
     {
+      "name": "scene-form",
+      "covers": "a scene that is shown: a button, the next page, a form that is sent and closes the scene",
+      "runs": ["flows/scene-form.json"],
+      "scene": "../web-reference/flows/desktop-scene.json",
+      "window": true
+    },
+    {
+      "name": "scene-closed",
+      "covers": "a scene that the user closes on its second page without sending the form",
+      "runs": ["flows/scene-closed.json"],
+      "scene": "../web-reference/flows/desktop-scene.json",
+      "window": true
+    },
+    {
+      "name": "scene-pages",
+      "covers": "a scene whose pages are turned by drags, with a button that opens a link",
+      "runs": ["flows/scene-pages.json"],
+      "scene": "../web-reference/flows/pointer-scene.json",
+      "window": true
+    },
+    {
+      "name": "scene-drag-on-button",
+      "covers": "a page that is turned by a drag which starts on a button",
+      "runs": ["flows/scene-drag-on-button.json"],
+      "scene": "../web-reference/flows/pointer-scene.json",
+      "window": true
+    },
+    {
       "name": "later-start",
       "covers": "a second start with kept storage after the refresh interval",
       "runs": ["flows/create.json", "flows/create.json"],

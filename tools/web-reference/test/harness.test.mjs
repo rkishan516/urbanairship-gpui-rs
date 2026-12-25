@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { API_HOSTS, browserArguments, chooseTargets, keepRegionFromPage, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
+import { API_HOSTS, browserArguments, chooseTargets, keepRegionFromPage, outcomeOf, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { harnessPage, readStylesheet, SDK_OPS } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
@@ -526,6 +526,36 @@ test('the flows of this directory load and use only ops that the other tools hav
   }
 });
 
+test('a flow that shows one scene stops when the scene does not come', () => {
+  for (const file of [join(HERE, '..', 'flows', 'scene.json'), join(HERE, '..', '..', 'scene-parity', 'scene-flow.json')]) {
+    const wait = loadFlow(file, README_ENV).steps.find((step) => step.op === 'wait_for' && step.what === 'scene');
+    assert.equal(wait.required, true, file);
+  }
+});
+
+const finished = (members) => ({ flow: 'made up', steps: [{ index: 0, op: 'create', ok: true, skipped: false }], requests: 3, blocked: [], harness_errors: [], error: null, profile_left: null, ...members });
+
+test('a run in which the harness lost a request does not end with 0 and says what was lost', () => {
+  const lost = { t_ms: 10, where: 'sending POST /warp9/ to the mock', error: 'connect ECONNREFUSED 127.0.0.1:4010' };
+  const { code, text } = outcomeOf(finished({ harness_errors: [lost] }), { out: 'out', strict: false });
+  assert.equal(code, 1);
+  assert.match(text, /harness error: sending POST \/warp9\/ to the mock: connect ECONNREFUSED/);
+});
+
+test('the errors of the harness are printed up to a number and the rest is counted', () => {
+  const lost = Array.from({ length: 40 }, (_, at) => ({ t_ms: at, where: `request ${at}`, error: 'refused' }));
+  const { text } = outcomeOf(finished({ harness_errors: lost }), { out: 'out', strict: false });
+  assert.equal(text.match(/harness error:/g).length, 5);
+  assert.match(text, /35 more harness errors/);
+});
+
+test('a failed step ends the run with 1 only when it was required or the run is strict', () => {
+  const failed = { index: 1, op: 'click', ok: false, skipped: false, error: 'no control' };
+  const skipped = { index: 2, op: 'shot', ok: false, skipped: true };
+  const code = (steps, strict) => outcomeOf(finished({ steps }), { out: 'out', strict }).code;
+  assert.deepEqual([code([], true), code([failed], false), code([failed], true), code([failed, skipped], false)], [0, 0, 1, 1]);
+});
+
 test('the desktop flow makes the options the desktop app passes', () => {
   const flow = loadFlow(join(HERE, '..', 'flows', 'desktop-flow.json'), README_ENV);
   assert.equal(flow.steps.length, 24);
@@ -672,6 +702,35 @@ test('a token that the server issues is not written either, where it is issued o
     assert.equal(lines[1].headers['x-echo'], '<issued token>');
     assert.equal(lines[1].query.seen, '<issued token>');
     assert.ok(!JSON.stringify(recorder.lines()).includes(issued));
+  });
+});
+
+test('no output tells the id of a contact, wherever the id was first seen', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'requests.jsonl');
+    const redact = redactor('made-up-token');
+    const recorder = new Recorder({ file, recorder: 'web', redact, startedAt: Date.now() });
+    const send = (path, { headers = {}, body = null, answer = null } = {}) => {
+      const bytes = (value) => (value ? Buffer.from(JSON.stringify(value)) : null);
+      const seq = recorder.begin({ method: 'POST', url: `https://api.test${path}`, headers, body: bytes(body) });
+      recorder.finish(seq, { status: 200, body: bytes(answer) });
+    };
+    send('/api/contacts/identify/v2_web', { answer: { contact: { contact_id: 'id-in-the-answer-1' } } });
+    send('/api/contacts/id-in-the-path-0001');
+    send('/api/remote-data-contact/web/id-in-the-path-0002');
+    send('/warp9/', { headers: { 'X-UA-Contact-ID': 'id-in-the-header-1' } });
+    send('/audience-check', { body: { by: [{ contact_id: 'id-in-the-body-001' }], again: 'id-in-the-answer-1' } });
+    recorder.close();
+
+    const lines = readRecording(file);
+    assert.equal(lines[0].response_body.contact.contact_id, '<contact-1>');
+    assert.equal(lines[0].path, '/api/contacts/identify/v2_web');
+    assert.equal(lines[1].path, '/api/contacts/<contact-2>');
+    assert.equal(lines[2].path, '/api/remote-data-contact/web/<contact-3>');
+    assert.equal(lines[3].headers['x-ua-contact-id'], '<contact-4>');
+    assert.deepEqual(lines[4].body, { by: [{ contact_id: '<contact-5>' }], again: '<contact-1>' });
+    assert.ok(!readFileSync(file, 'utf8').includes('id-in-the'));
+    assert.equal(redact.text('POST /api/contacts/id-in-the-path-0001'), 'POST /api/contacts/<contact-2>');
   });
 });
 

@@ -1,10 +1,12 @@
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use gpui::{
-    App, Bounds, Pixels, Point, SharedString, Size, TextAlign, TextRun, Window, WrappedLine, point,
-    px, size,
+    App, Bounds, LineLayout, Pixels, Point, SharedString, Size, TextAlign, TextRun, Window,
+    WrapBoundary, WrappedLine, WrappedLineLayout, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
+
+use crate::rich_text::{break_points, spaced};
 
 /// The mark drawn for a selected line break.
 const NEWLINE_WIDTH: Pixels = px(6.);
@@ -25,6 +27,7 @@ pub(super) struct TextShape {
     pub(super) runs: Vec<TextRun>,
     pub(super) font_size: Pixels,
     pub(super) line_height: Pixels,
+    pub(super) letter_spacing: Pixels,
 }
 
 /// Shaped text split into visual rows. Positions are relative to the top left of the text.
@@ -39,16 +42,22 @@ pub(super) struct TextLayout {
 
 impl TextLayout {
     pub(super) fn new(shape: &TextShape, wrap_width: Option<Pixels>, window: &Window) -> Self {
-        let shaped = window
+        let is_spaced = shape.letter_spacing != px(0.);
+        let mut shaped = window
             .text_system()
             .shape_text(
                 shape.text.clone(),
                 shape.font_size,
                 &shape.runs,
-                wrap_width,
+                wrap_width.filter(|_| !is_spaced),
                 None,
             )
             .unwrap_or_default();
+        if is_spaced {
+            for line in &mut shaped {
+                space(line, shape.letter_spacing, wrap_width);
+            }
+        }
         let mut lines = Vec::with_capacity(shaped.len());
         let mut rows = Vec::with_capacity(shaped.len());
         let mut start = 0;
@@ -202,6 +211,60 @@ impl TextLayout {
     }
 }
 
+/// Moves the letters of a line apart, and wraps it only then.
+fn space(line: &mut WrappedLine, spacing: Pixels, wrap_width: Option<Pixels>) {
+    let layout = spaced(&line.unwrapped_layout, &line.text, spacing);
+    let starts = wrap_width.map(|width| {
+        let x = |at| layout.x_for_index(at);
+        row_starts(&line.text, x, width)
+    });
+    let starts = starts.into_iter().flatten();
+    let boundaries = starts.filter_map(|at| glyph_at(&layout, at));
+    let boundaries = boundaries.collect();
+    **line = Arc::new(WrappedLineLayout {
+        unwrapped_layout: Arc::new(layout),
+        wrap_boundaries: boundaries,
+        wrap_width,
+    });
+}
+
+/// The first glyph of the text from `at` on.
+fn glyph_at(layout: &LineLayout, at: usize) -> Option<WrapBoundary> {
+    let mut runs = layout.runs.iter().enumerate();
+    runs.find_map(|(run_ix, run)| {
+        let glyph_ix = run.glyphs.iter().position(|glyph| glyph.index >= at)?;
+        Some(WrapBoundary { run_ix, glyph_ix })
+    })
+}
+
+/// Where a line that is wrapped to `width` starts its second and later rows. `x` says how far
+/// from the start of the line an offset is.
+fn row_starts(text: &str, x: impl Fn(usize) -> Pixels, width: Pixels) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut row = 0;
+    let mut word = 0;
+    for end in break_points(text).chain([text.len()]) {
+        // The spaces after the last word may stand out.
+        let solid = word + text[word..end].trim_end().len();
+        if word > row && x(solid) - x(row) > width {
+            starts.push(word);
+            row = word;
+        }
+        // A word wider than the row breaks anywhere.
+        let is_too_wide = x(solid) - x(row) > width;
+        let word_in_parts = is_too_wide.then(|| text[word..solid].grapheme_indices(true));
+        for (ix, character) in word_in_parts.into_iter().flatten() {
+            let at = word + ix;
+            if at > row && x(at + character.len()) - x(row) > width {
+                starts.push(at);
+                row = at;
+            }
+        }
+        word = end;
+    }
+    starts
+}
+
 fn push_rows(rows: &mut Vec<Row>, line_ix: usize, line_start: usize, line: &WrappedLine) {
     let mut start = line_start;
     let mut x = px(0.);
@@ -227,4 +290,36 @@ fn push_rows(rows: &mut Vec<Row>, line_ix: usize, line_start: usize, line: &Wrap
         indent: px(0.),
         wraps: false,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every character is 10 px wide.
+    #[test]
+    fn rows_start_at_words_that_do_not_fit_and_inside_words_wider_than_a_row() {
+        for (text, width, wanted) in [
+            ("", 50., &[][..]),
+            ("Words", 50., &[]),
+            ("Two words", 50., &["Two ", "words"]),
+            ("Words are", 50., &["Words ", "are"]),
+            ("One to three", 65., &["One to ", "three"]),
+            ("Unbreakable", 50., &["Unbre", "akabl", "e"]),
+            ("An unbreakable", 50., &["An ", "unbre", "akabl", "e"]),
+            ("Any", 5., &["A", "n", "y"]),
+        ] {
+            let mut starts = row_starts(text, |at| px(at as f32 * 10.), px(width));
+            let mut rows = Vec::new();
+            if !starts.is_empty() {
+                starts.push(text.len());
+                let mut start = 0;
+                for end in starts {
+                    rows.push(&text[start..end]);
+                    start = end;
+                }
+            }
+            assert_eq!(rows, wanted, "{text}");
+        }
+    }
 }

@@ -5,12 +5,12 @@
 
 use std::path::Path;
 
-use gpui::{App, Bounds, ScaledPixels, Window};
+use gpui::{App, Bounds, Hsla, ScaledPixels, Window};
 use image::{RgbImage, RgbaImage};
 
 use crate::{
     args::Viewport,
-    tree::{PaintedQuad, QuadPart, Rect},
+    tree::{Glyph, PaintedQuad, QuadPart, Rect},
 };
 
 pub const METHOD: &str = "the window is drawn again at scale 1 and that frame is read back from \
@@ -20,6 +20,7 @@ pub const METHOD: &str = "the window is drawn again at scale 1 and that frame is
 pub struct Picture {
     pub image: RgbImage,
     pub quads: Vec<PaintedQuad>,
+    pub glyphs: Vec<Glyph>,
 }
 
 /// Draws the window at scale 1, whatever the scale of its display is. The display makes the
@@ -36,11 +37,16 @@ pub fn take(
     stage: [u8; 3],
 ) -> Result<Picture, String> {
     let quads = quads(window, cx);
+    let glyphs = glyphs_of(window);
     let frame = window
         .render_to_image()
         .map_err(|error| format!("the frame could not be read back: {error}"))?;
     let image = crop(&frame, viewport, stage)?;
-    Ok(Picture { image, quads })
+    Ok(Picture {
+        image,
+        quads,
+        glyphs,
+    })
 }
 
 /// The rectangles of the window as it draws itself now.
@@ -80,14 +86,58 @@ pub fn save(image: &RgbImage, file: &Path) -> Result<(), String> {
         .map_err(|error| format!("{} could not be written: {error}", file.display()))
 }
 
-fn parts_of(window: &Window) -> Vec<QuadPart> {
-    let scale = f64::from(window.scale_factor());
-    let rect = |bounds: Bounds<ScaledPixels>| Rect {
+fn rect_of(bounds: Bounds<ScaledPixels>, scale: f64) -> Rect {
+    Rect {
         x: f64::from(bounds.origin.x) / scale,
         y: f64::from(bounds.origin.y) / scale,
         w: f64::from(bounds.size.width) / scale,
         h: f64::from(bounds.size.height) / scale,
-    };
+    }
+}
+
+fn bytes_of(colour: Hsla) -> [u8; 4] {
+    let colour = colour.to_rgb();
+    let byte = |part: f32| (part.clamp(0.0, 1.0) * 255.0).round() as u8;
+    [
+        byte(colour.r),
+        byte(colour.g),
+        byte(colour.b),
+        byte(colour.a),
+    ]
+}
+
+/// The letters of the last frame. The scene view draws its icons as paths, so every sprite of
+/// one colour is a letter. A sprite of many colours is an image or a picture letter.
+fn glyphs_of(window: &Window) -> Vec<Glyph> {
+    let scale = f64::from(window.scale_factor());
+    let scene = window.rendered_scene();
+    let plain = scene
+        .monochrome_sprites
+        .iter()
+        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color)));
+    let smoothed = scene
+        .subpixel_sprites
+        .iter()
+        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color)));
+    let coloured = scene
+        .polychrome_sprites
+        .iter()
+        .map(|it| (it.bounds, it.content_mask.bounds, None));
+    plain
+        .chain(smoothed)
+        .chain(coloured)
+        .filter_map(|(bounds, mask, color)| {
+            Some(Glyph {
+                rect: rect_of(bounds, scale).common(rect_of(mask, scale))?,
+                color: color.map(bytes_of),
+            })
+        })
+        .collect()
+}
+
+fn parts_of(window: &Window) -> Vec<QuadPart> {
+    let scale = f64::from(window.scale_factor());
+    let rect = |bounds| rect_of(bounds, scale);
     window
         .painted_quads()
         .into_iter()
@@ -98,16 +148,7 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
                 .any(|width| f64::from(width) > 0.0);
             QuadPart {
                 rect: rect(quad.bounds),
-                background: quad.background.as_solid().map(|colour| {
-                    let colour = colour.to_rgb();
-                    let byte = |part: f32| (part.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    [
-                        byte(colour.r),
-                        byte(colour.g),
-                        byte(colour.b),
-                        byte(colour.a),
-                    ]
-                }),
+                background: quad.background.as_solid().map(bytes_of),
                 radius: f64::from(quad.corner_radii.top_left) / scale,
                 bordered: has_width && !quad.border_color.is_transparent(),
                 mask: rect(quad.content_mask.bounds),
