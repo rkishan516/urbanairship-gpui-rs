@@ -322,7 +322,7 @@ fn cell_of(item: &ContainerItem, slot: Slot, follows: bool, is_rtl: bool) -> Sty
     }
 }
 
-/// The ring that the Web SDK gives a scroll area. It covers the content.
+/// The ring that the Web SDK gives a scroll area, below the content.
 fn scroll_ring() -> FocusRing {
     FocusRing::Solid {
         width: px(2.),
