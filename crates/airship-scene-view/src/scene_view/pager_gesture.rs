@@ -180,7 +180,6 @@ impl SceneView {
         &mut self,
         node: NodeId,
         start: Point<Pixels>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let under = self.under_pointer(node);
@@ -193,10 +192,11 @@ impl SceneView {
         let (width, height) = (area.size.width.into(), area.size.height.into());
         let mut hold = Hold::No;
         if self.can_be_held(node) {
-            let _until = cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(HOLD).await;
-                this.update_in(cx, |this, window, cx| this.start_hold(node, window, cx))
-                    .ok();
+            let _until = Self::after(HOLD, cx, move |this, cx| {
+                Self::in_window(this, cx, |this, window, cx| {
+                    this.start_hold(node, window, cx)
+                })
+                .ok();
             });
             hold = Hold::Waits { _until };
         }
@@ -223,7 +223,7 @@ impl SceneView {
         match press {
             BarPress::Down(position) => {
                 for pager in pagers {
-                    self.press_pager(pager, position, window, cx);
+                    self.press_pager(pager, position, cx);
                 }
             }
             BarPress::Up(position) => {

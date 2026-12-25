@@ -48,7 +48,7 @@ impl SceneView {
         let now = cx.background_executor().now();
         if runs {
             self.clock.told.get_or_insert(now);
-            self.plan_tick(window, cx);
+            self.plan_tick(cx);
         } else if self.clock.told.is_some() {
             let effects = self.catch_up(now);
             self.clock = Clock::default();
@@ -60,7 +60,7 @@ impl SceneView {
     pub(crate) fn apply(&mut self, event: SceneEvent, window: &mut Window, cx: &mut Context<Self>) {
         let mut effects = self.catch_up(cx.background_executor().now());
         match event {
-            SceneEvent::MediaLoading(media) => self.limit_wait_for(media, window, cx),
+            SceneEvent::MediaLoading(media) => self.limit_wait_for(media, cx),
             SceneEvent::MediaReady(media) => {
                 self.media_timeouts.remove(&media);
             }
@@ -69,14 +69,13 @@ impl SceneView {
         effects.extend(self.state.apply(event));
         self.perform(effects, window, cx);
         self.end_lost_presses(window, cx);
-        self.plan_tick(window, cx);
+        self.plan_tick(cx);
         cx.notify();
     }
 
-    fn limit_wait_for(&mut self, media: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        let timeout = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(MEDIA_TIMEOUT).await;
-            Self::arrive(&this, SceneEvent::MediaReady(media), cx);
+    fn limit_wait_for(&mut self, media: NodeId, cx: &mut Context<Self>) {
+        let timeout = Self::after(MEDIA_TIMEOUT, cx, move |this, cx| {
+            Self::arrive(this, SceneEvent::MediaReady(media), cx);
         });
         self.media_timeouts.insert(media, timeout);
     }
@@ -90,7 +89,7 @@ impl SceneView {
         self.state.apply(SceneEvent::Tick(passed))
     }
 
-    pub(super) fn plan_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn plan_tick(&mut self, cx: &mut Context<Self>) {
         let wakes_at = self.next_tick();
         if wakes_at == self.clock.wakes_at {
             return;
@@ -98,11 +97,10 @@ impl SceneView {
         self.clock.wakes_at = wakes_at;
         self.clock.timer = wakes_at.map(|at| {
             let wait = at.duration_since(cx.background_executor().now());
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(wait).await;
+            Self::after(wait, cx, |this, cx| {
                 this.update(cx, |this, _| this.clock.wakes_at = None).ok();
                 // Fails while no window draws the scene. The next one that does plans again.
-                this.update_in(cx, |this, window, cx| {
+                Self::in_window(this, cx, |this, window, cx| {
                     this.apply(SceneEvent::Tick(Duration::ZERO), window, cx);
                 })
                 .ok();
