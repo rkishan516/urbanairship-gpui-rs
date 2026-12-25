@@ -387,17 +387,142 @@ export function pageLibrary() {
    */
   const lineBox = (el, style, rect) => {
     const line = parseFloat(style.lineHeight);
-    if (style.display !== 'inline' || !Number.isFinite(line)) return rect;
+    if (style.display !== 'inline') return rect;
+    const written = { ...rect, ...writtenPart(el, rect) };
+    if (!Number.isFinite(line)) return written;
     const [first] = el.getClientRects();
     const more = first ? (line - first.height) / 2 : 0;
-    return { ...rect, y: rect.y - more, h: rect.h + 2 * more };
+    return { ...written, y: rect.y - more, h: rect.h + 2 * more };
   };
+
+  /**
+   * Where the words of an element begin and end across. The browser counts the blank at the end of
+   * a full line, which nobody sees.
+   */
+  const writtenPart = (el, rect) => {
+    const range = el.ownerDocument.createRange();
+    const words = [el, ...el.querySelectorAll('*')]
+      .flatMap((part) => [...part.childNodes])
+      .filter((part) => part.nodeType === 3)
+      .flatMap((part) =>
+        [...part.textContent.matchAll(/\S+/g)].flatMap((word) => {
+          range.setStart(part, word.index);
+          range.setEnd(part, word.index + word[0].length);
+          return [...range.getClientRects()];
+        }),
+      );
+    if (words.length === 0) return {};
+    const left = Math.min(...words.map((word) => word.x));
+    const right = Math.max(...words.map((word) => word.x + word.width));
+    // In a frame the rectangles count from the corner of the frame.
+    return { x: rect.x + left - el.getBoundingClientRect().x, w: right - left };
+  };
+
+  const SHAPES = new Set(['ellipse', 'circle', 'rect', 'path']);
+
+  /**
+   * The fill of the uppermost shape that covers all of an SVG element, and its corners where the
+   * shape tells them. The SDK draws the box of a checkbox and the dots of a pager that way.
+   */
+  const shapeOf = (el, view) => {
+    const whole = el.getBoundingClientRect();
+    const covers = (shape, style) => {
+      const box = shape.getBoundingClientRect();
+      const line = style.stroke === 'none' ? 0 : parseFloat(style.strokeWidth) / 2 || 0;
+      return (
+        Math.abs(box.x - line - whole.x) <= 1 &&
+        Math.abs(box.y - line - whole.y) <= 1 &&
+        Math.abs(box.width + 2 * line - whole.width) <= 1 &&
+        Math.abs(box.height + 2 * line - whole.height) <= 1
+      );
+    };
+    const found = [...el.querySelectorAll('*')]
+      .filter((shape) => SHAPES.has(shape.tagName.toLowerCase()))
+      .map((shape) => [shape, view.getComputedStyle(shape)])
+      .filter(([shape, style]) => style.fill.startsWith('rgb') && covers(shape, style))
+      .at(-1);
+    if (!found) return null;
+    const [shape, style] = found;
+    const isRound = ['ellipse', 'circle'].includes(shape.tagName.toLowerCase());
+    return { background: colour(style.fill), radius: isRound ? round(Math.min(whole.width, whole.height) / 2) : null };
+  };
+
+  /** The room that the scroll bars of an element take. What is painted there is not in the page. */
+  const scrollbarsOf = (el, style, rect) => {
+    if (![style.overflowX, style.overflowY].some((overflow) => ['auto', 'scroll'].includes(overflow))) return [];
+    const border = (side) => parseFloat(style[`border${side}Width`]) || 0;
+    const across = el.offsetWidth - el.clientLeft - border('Right') - el.clientWidth;
+    const down = el.offsetHeight - el.clientTop - border('Bottom') - el.clientHeight;
+    const [x, y] = [rect.x + el.clientLeft, rect.y + el.clientTop];
+    const bars = [];
+    if (across > 0) bars.push({ x: x + el.clientWidth, y, w: across, h: el.clientHeight });
+    if (down > 0) bars.push({ x, y: y + el.clientHeight, w: el.clientWidth, h: down });
+    return bars;
+  };
+
+  const CONTROLS = new Set(['button', 'input', 'toggle', 'checkbox', 'radio', 'dropdown']);
+
+  /**
+   * The nodes without the boxes that the SDK draws around a control and in its place. What shows of
+   * such a box belongs to the control. A box stays when it shows beside or through its control.
+   */
+  const withoutFrames = (nodes) =>
+    nodes.filter((frame, index) => {
+      if (frame.kind !== 'container' || frame.background_image) return true;
+      const control = nodes
+        .slice(index + 1)
+        .find((node) => CONTROLS.has(node.kind) && node.path.startsWith(`${frame.path}/`));
+      // The frame of a text field runs around the field, so the field is smaller by its border.
+      const isAt = (inset) =>
+        Object.entries({ x: inset, y: inset, w: -2 * inset, h: -2 * inset }).every(
+          ([side, by]) => Math.abs(control[side] - frame[side] - by) < 0.5,
+        );
+      if (
+        !control ||
+        control.opacity !== frame.opacity ||
+        control.visible !== frame.visible ||
+        !(isAt(0) || isAt(frame.border?.width ?? 0))
+      ) {
+        return true;
+      }
+      if (control.background === null) {
+        control.background = frame.background;
+        control.radius = frame.radius;
+      } else if (frame.background !== null && (alphaOf(control.background) < 1 || control.radius !== frame.radius)) {
+        return true;
+      }
+      if (frame.border) control.border ??= frame.border;
+      if (frame.shadow) control.shadow ??= frame.shadow;
+      return false;
+    });
 
   /** The geometry of what the SDK drew, as `tree-<name>.json` holds it. */
   const tree = () => {
     const nodes = [];
     walk((el, style, rect, path, context) => {
       if (rect.w <= 0 || rect.h <= 0) return true;
+      const visible = !context.hidden && context.opacity > 0 && context.shown !== null;
+      const drawn = (kind, path, { x, y, w, h }, { background, radius }) => ({
+        path,
+        kind,
+        text: null,
+        x: round(x),
+        y: round(y),
+        w: round(w),
+        h: round(h),
+        color: null,
+        background,
+        font_family: null,
+        font_size: null,
+        font_weight: null,
+        radius,
+        opacity: round(context.opacity),
+        visible,
+        tag: el.tagName.toLowerCase(),
+      });
+      scrollbarsOf(el, style, rect).forEach((bar, index) =>
+        nodes.push(drawn('scrollbar', `${path}:bar${index}`, bar, { background: null, radius: null })),
+      );
       const background = alphaOf(colour(style.backgroundColor)) > 0 ? colour(style.backgroundColor) : null;
       let kind = kindOf(el, style, rect, background, context.inLabel);
       if (kind === 'label' && context.inButton) kind = null;
@@ -425,9 +550,9 @@ export function pageLibrary() {
                 : kind === 'icon' || kind === 'video' || kind === 'web'
                   ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title')) || null
                   : nameOf(el) || null,
-        x: round(rect.x),
+        x: round(box.x),
         y: round(box.y),
-        w: round(rect.w),
+        w: round(box.w),
         h: round(box.h),
         color: hasText ? colour(font.color) : null,
         background,
@@ -436,7 +561,7 @@ export function pageLibrary() {
         font_weight: hasText ? Number(font.fontWeight) || font.fontWeight : null,
         radius: paints && fills ? Math.max(radiusOf(style, rect), cut.radius) : radiusOf(style, rect),
         opacity: round(context.opacity),
-        visible: !context.hidden && context.opacity > 0 && context.shown !== null,
+        visible,
         tag: el.tagName.toLowerCase(),
       };
       const role = el.getAttribute('role');
@@ -459,6 +584,7 @@ export function pageLibrary() {
         node.options = [...el.options].map((option) => squash(option.textContent));
       }
       if (['radio', 'checkbox', 'toggle'].includes(kind)) {
+        if (background === null) Object.assign(node, shapeOf(el, el.ownerDocument.defaultView));
         node.checked = el.getAttribute('aria-checked') ?? (typeof el.checked === 'boolean' ? String(el.checked) : null);
       }
       if (style.backgroundImage !== 'none') node.background_image = style.backgroundImage.slice(0, 300);
@@ -487,10 +613,18 @@ export function pageLibrary() {
         return true;
       }
       nodes.push(node);
+      if (kind === 'indicator') {
+        [...el.children].forEach((dot, index) => {
+          const { x, y, width, height } = dot.getBoundingClientRect();
+          const box = { x: x + context.dx, y: y + context.dy, w: width, h: height };
+          const shape = shapeOf(dot, el.ownerDocument.defaultView) ?? { background: null, radius: null };
+          nodes.push(drawn('container', `${path}/${index}`, box, shape));
+        });
+      }
       if (kind === 'button' || kind === 'label') return kind;
       return !LEAVES.has(kind);
     });
-    return { viewport: { w: innerWidth, h: innerHeight }, nodes };
+    return { viewport: { w: innerWidth, h: innerHeight }, nodes: withoutFrames(nodes) };
   };
 
   /** Whether an in-app message is on screen, and the elements that hold it. */

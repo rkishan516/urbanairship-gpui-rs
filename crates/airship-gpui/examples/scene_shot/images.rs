@@ -63,12 +63,13 @@ impl Drop for InFlight {
 }
 
 /// Sends requests on, counts them, and writes down those that do not go to the mock server. An
-/// address with a picture from disk is answered here.
+/// address with a picture from disk is answered here. With a mock server nothing goes elsewhere,
+/// a redirect neither.
 pub struct Watched {
     pub inner: Arc<dyn Transport>,
     pub activity: Arc<Activity>,
     pub log: Fetches,
-    /// The address of the mock server, which keeps its own record.
+    /// The address of the mock server, which keeps its own record. No other server is asked then.
     pub mock: Option<Url>,
     pub pictures: Arc<Pictures>,
 }
@@ -90,6 +91,9 @@ impl Transport for Watched {
                 headers: Vec::new(),
                 body: picture.to_vec(),
             }),
+            None if self.mock.is_some() && !goes_to_the_mock => Err(Error::Network(format!(
+                "blocked, because a run with --mock asks only the mock server: {url}"
+            ))),
             None => self.inner.send(request).await,
         };
         if !goes_to_the_mock {
@@ -310,20 +314,72 @@ mod tests {
     }
 
     #[test]
-    fn requests_that_leave_for_elsewhere_are_written_down() {
+    fn a_run_with_a_mock_server_asks_nobody_else() {
+        let mock = "http://127.0.0.1:4010";
+        let moved = Ok(HttpResponse {
+            status: 302,
+            headers: vec![("Location".into(), "https://images.example/new.png".into())],
+            body: Vec::new(),
+        });
+        let canned = Canned::with(vec![answer(200, b"image"), moved, answer(200, b"image")]);
+        let (transport, _activity, log) = watched(canned.clone(), Some(mock));
+
+        let outcomes = futures::executor::block_on(Runtime::new().unwrap().run(async move {
+            let mut outcomes = Vec::new();
+            for url in [
+                format!("{mock}/images/a.png"),
+                format!("{mock}/images/moved.png"),
+                "https://images.example/a.png".into(),
+                "http://127.0.0.1:4011/a.png".into(),
+            ] {
+                outcomes.push(fetch(&*transport, &url).await.map_err(|it| it.to_string()));
+            }
+            let mut post = get("https://images.example/events");
+            post.method = Method::Post;
+            outcomes.push(match transport.send(post).await {
+                Ok(response) => Ok(response.body),
+                Err(error) => Err(error.to_string()),
+            });
+            Ok(outcomes)
+        }))
+        .unwrap();
+
+        assert_eq!(outcomes[0].as_deref(), Ok(&b"image"[..]));
+        for outcome in &outcomes[1..] {
+            let error = outcome.as_ref().unwrap_err();
+            assert!(error.contains("asks only the mock server"), "{error}");
+        }
+        assert_eq!(
+            *canned.asked.lock().unwrap(),
+            [
+                format!("{mock}/images/a.png"),
+                format!("{mock}/images/moved.png")
+            ]
+        );
+        let log = log.lock().unwrap();
+        let blocked: Vec<_> = log.iter().map(|it| (it.url.as_str(), it.ok)).collect();
+        assert_eq!(
+            blocked,
+            [
+                ("https://images.example/new.png", false),
+                ("https://images.example/a.png", false),
+                ("http://127.0.0.1:4011/a.png", false),
+                ("https://images.example/events", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn requests_of_a_run_without_a_mock_server_are_written_down() {
         let canned = Canned::with(vec![
-            answer(200, b"{}"),
             answer(200, b"image"),
             answer(404, b"gone"),
             Err(Error::Network("no route".into())),
         ]);
-        let (transport, _activity, log) = watched(canned, Some("http://127.0.0.1:4010"));
+        let (transport, _activity, log) = watched(canned, None);
         let runtime = Runtime::new().unwrap();
 
         futures::executor::block_on(runtime.run(async move {
-            let _ = transport
-                .send(get("http://127.0.0.1:4010/api/channels"))
-                .await;
             let _ = transport.send(get("https://images.example/a.png")).await;
             let _ = transport.send(get("https://images.example/b.png")).await;
             let _ = transport.send(get("https://images.example/c.png")).await;
@@ -342,8 +398,7 @@ mod tests {
                 ("https://images.example/a.png", true, Some(200), 5),
                 ("https://images.example/b.png", false, Some(404), 4),
                 ("https://images.example/c.png", false, None, 0),
-            ],
-            "the request to the mock server is in its own record"
+            ]
         );
         assert!(
             log[2]
@@ -364,7 +419,7 @@ mod tests {
             url: url.parse().unwrap(),
             file: file.clone(),
         });
-        let canned = Canned::with((0..3).map(|_| answer(404, b"gone")).collect());
+        let canned = Canned::with(vec![answer(404, b"gone")]);
         let (transport, _activity, log) = watched(canned.clone(), Some(mock));
         let transport = Watched {
             inner: canned.clone(),
@@ -384,13 +439,15 @@ mod tests {
                 get("https://images.example/b"),
                 get(&format!("{mock}/a")),
             ] {
-                bodies.push(transport.send(request).await?.body);
+                bodies.push(transport.send(request).await.ok().map(|it| it.body));
             }
             Ok(bodies)
         }));
 
-        assert_eq!(bodies.unwrap(), [&b"GIF89a"[..], b"gone", b"gone", b"gone"]);
-        assert_eq!(canned.asked.lock().unwrap().len(), 3);
+        let bodies = bodies.unwrap();
+        let bodies: Vec<_> = bodies.iter().map(Option::as_deref).collect();
+        assert_eq!(bodies, [Some(&b"GIF89a"[..]), None, None, Some(b"gone")]);
+        assert_eq!(*canned.asked.lock().unwrap(), [format!("{mock}/a")]);
         let from_file: Vec<_> = log.lock().unwrap().iter().map(|it| it.from_file).collect();
         assert_eq!(from_file, [true, false, false]);
     }

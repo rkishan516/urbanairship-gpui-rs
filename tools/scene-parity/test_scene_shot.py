@@ -138,8 +138,8 @@ class SceneShot(unittest.TestCase):
     def result(self, out=None):
         return json.loads(((out or self.out) / "result.json").read_text(encoding="utf-8"))
 
-    def flow(self, *steps):
-        path = self.out / "flow.json"
+    def flow(self, *steps, name="flow.json"):
+        path = self.out / name
         path.write_text(json.dumps({"name": "test", "steps": list(steps)}), encoding="utf-8")
         return path
 
@@ -236,6 +236,7 @@ class SceneShot(unittest.TestCase):
         nodes = list(tree["nodes"])
         nodes.append({"kind": "pager", "text": None, "x": 24, "y": 128, "w": 432, "h": 384})
         nodes.append({"kind": "icon", "text": None, "x": 422, "y": 142, "w": 20, "h": 20})
+        nodes.append({"kind": "indicator", "text": None, "x": 229, "y": 496, "w": 22, "h": 8})
         theirs = self.out / "reference.json"
         theirs.write_text(json.dumps({"viewport": tree["viewport"], "nodes": nodes}),
                           encoding="utf-8")
@@ -249,15 +250,17 @@ class SceneShot(unittest.TestCase):
 
         code, report = compared()
         self.assertEqual(code, 0, json.dumps(report, indent=1))
-        self.assertEqual([node["kind"] for node in report["left_out"]], ["pager", "icon"])
+        self.assertEqual([node["kind"] for node in report["left_out"]],
+                         ["pager", "icon", "indicator"])
 
-        # The dots are boxes here, so a page indicator is no kind that the tree leaves out.
-        nodes.append({"kind": "indicator", "text": None, "x": 229, "y": 496, "w": 22, "h": 8})
+        # The indicator itself is not listed, but each of its dots is a box of its own.
+        dot = next(node for node in nodes if node["kind"] == "container" and node["w"] < 20)
+        nodes.append({**dot, "x": dot["x"] + 40})
         theirs.write_text(json.dumps({"viewport": tree["viewport"], "nodes": nodes}),
                           encoding="utf-8")
         code, report = compared()
         self.assertEqual(code, 1, json.dumps(report, indent=1))
-        self.assertEqual([node["kind"] for node in report["only_reference"]], ["indicator"])
+        self.assertEqual([node["x"] for node in report["only_reference"]], [dot["x"] + 40])
 
     def test_a_border_is_part_of_the_node_it_runs_around(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
@@ -498,17 +501,36 @@ class SceneShot(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("display_type", err)
 
-    def test_a_refused_run_removes_the_result_of_an_earlier_run(self):
-        earlier = self.out / "run" / "result.json"
-        earlier.parent.mkdir()
-        earlier.write_text("{}", encoding="utf-8")
+    def test_a_run_first_removes_what_an_earlier_run_wrote_and_nothing_else(self):
         not_a_scene = self.out / "nothing.json"
         not_a_scene.write_text('{"name": "nothing"}', encoding="utf-8")
+        not_a_flow = self.flow({"op": "fly"})
+        stops_early = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait_for", "what": "no_scene", "timeout_ms": 300, "required": True},
+            {"op": "shot", "name": "open"},
+            name="early.json",
+        )
+        written = {"open.png", "tree-open.json", "no-tree.png", "result.json"}
+        others = {"scene.json", "harbor.png", "scene_shot.log", "pictures"}
+        for name, exit_code, left, arguments in (
+            ("scene", 2, set(), ("--scene", not_a_scene)),
+            ("flow", 2, set(), ("--scene", MODAL, "--flow", not_a_flow)),
+            ("step", 1, {"result.json"}, ("--scene", MODAL, "--flow", stops_early)),
+        ):
+            with self.subTest(refused=name):
+                out = self.out / f"run-{name}"
+                (out / "pictures").mkdir(parents=True)
+                for file in (written | others) - {"pictures"}:
+                    (out / file).write_text("earlier", encoding="utf-8")
+                (out / "result.json").write_text(
+                    '{"shots": [{"name": "open"}, {"name": "no-tree"}, {"name": "../nothing"}]}',
+                    encoding="utf-8")
 
-        code, _out, _err = run("--scene", not_a_scene, "--out", self.out / "run")
+                code, _out, err = run(*arguments, "--out", out)
 
-        self.assertEqual(code, 2)
-        self.assertFalse(earlier.exists(), "it would pass for the result of this run")
+                self.assertEqual(code, exit_code, err)
+                self.assertEqual({file.name for file in out.iterdir()}, others | left)
 
     def test_two_at_once_draw_what_each_draws_alone(self):
         banner = SCENES / "banner.json"

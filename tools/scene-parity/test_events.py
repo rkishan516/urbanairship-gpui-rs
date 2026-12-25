@@ -11,9 +11,11 @@ import copy
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import events
 
@@ -35,8 +37,9 @@ def recording(*reported, trigger=1000.0, status=200):
 
 
 def display_and_end(display_ms, end_ms, display_time):
-    return [("in_app_display", display_ms, {"session_id": "s", "language": "en", "page_index": 1}),
-            ("in_app_resolution", end_ms, {"display_time": display_time})]
+    return [("in_app_display", display_ms, {"session_id": "s", "locale": {"language": "en"},
+                                              "page_index": 1}),
+            ("in_app_resolution", end_ms, {"resolution": {"display_time": display_time}})]
 
 
 def flow(wait_ms, click_ms):
@@ -61,7 +64,49 @@ class Events(unittest.TestCase):
 
     def test_what_comes_when_the_window_closes_is_left_out(self):
         side = self.side(display_and_end(200, 2100, "1.9"), flow(1000, 10))
-        self.assertEqual([it["type"] for it in side], ["in_app_display"])
+        without = self.side(display_and_end(200, 2100, "1.9")[:1], flow(1000, 10))
+        self.assertEqual(events.compared(side, without), [])
+        self.assertEqual(events.compared(without, side), [])
+
+    def test_an_event_at_the_end_counts_unless_both_sides_have_it_after_the_end(self):
+        def ends(at, kind="in_app_page_view"):
+            return self.side([("in_app_display", 200, {}), (kind, at, {})], flow(1000, 10))
+
+        alone = self.side([("in_app_display", 200, {})], flow(1000, 10))
+        # The last step ends 2015 ms after the trigger.
+        early, late = ends(1995), ends(2035)
+        self.assertEqual(events.compared(early, late), [])
+        self.assertEqual(events.compared(late, early), [])
+        self.assertEqual(events.compared(late, ends(2900, "in_app_resolution")), [])
+        self.assertIn("comes after", events.compared(ends(1800), late)[0])
+        for other in [alone, ends(2035, "in_app_resolution")]:
+            self.assertIn("in_app_page_view; here come in_app_display",
+                          events.compared(early, other)[0])
+
+    def test_two_sides_with_events_after_the_end_only_are_not_equal(self):
+        late = self.side([("in_app_display", 2100, {})], flow(1000, 10))
+        with self.assertRaisesRegex(events.Refusal, "nothing to compare"):
+            events.compared(late, late)
+
+    def test_an_event_close_to_an_input_may_be_before_it_or_after_it(self):
+        def view(at, click_ms=45):
+            return self.side([("in_app_display", 100, {}), ("in_app_page_view", at, {})],
+                             flow(1000, click_ms))
+
+        # The click ends 1050 ms after the trigger.
+        for web, here in [(960, 940), (1130, 1160), (1000, 1080)]:
+            with self.subTest(web=web, here=here):
+                self.assertEqual(events.compared(view(web), view(here)), [])
+                self.assertEqual(events.compared(view(here), view(web)), [])
+        with self.subTest("a timer, and a runner that needs longer to click"):
+            self.assertEqual(events.compared(view(1080), view(1070, click_ms=400)), [])
+        for web, here, said in [(1080, 900, "comes after"), (1160, 940, "follows input"),
+                                (1200, 1060, "comes after")]:
+            with self.subTest(web=web, here=here):
+                self.assertIn(said, events.compared(view(web), view(here))[0])
+        with self.subTest("the answer to a later click"):
+            self.assertIn("follows input 1 on web and 0 here",
+                          events.compared(view(1160), view(1160, click_ms=400))[0])
 
     def test_a_refused_batch_does_not_count(self):
         record = self.folder / "mock.jsonl"
@@ -93,13 +138,13 @@ class Events(unittest.TestCase):
             'session_id is "s" on web and missing here': lambda it: it[0]["data"].pop("session_id"),
             "extra is null here and missing on web": lambda it: it[0]["data"].update(extra=None),
             "display_time is 1.115 on web and 1.300 here, with 100 ms allowed":
-                lambda it: it[1]["data"].update(display_time="1.300"),
+                lambda it: it[1]["data"]["resolution"].update(display_time="1.300"),
             'display_time is "1.115" on web and 1.115 here':
-                lambda it: it[1]["data"].update(display_time=1.115),
+                lambda it: it[1]["data"]["resolution"].update(display_time=1.115),
             'display_time is "1.115" on web and "nan" here':
-                lambda it: it[1]["data"].update(display_time="nan"),
+                lambda it: it[1]["data"]["resolution"].update(display_time="nan"),
             'display_time is "1.115" on web and "soon" here':
-                lambda it: it[1]["data"].update(display_time="soon"),
+                lambda it: it[1]["data"]["resolution"].update(display_time="soon"),
             "page_index is 1 on web and true here":
                 lambda it: it[0]["data"].update(page_index=True),
             "page_index is 1 on web and 1.0 here":
@@ -108,7 +153,8 @@ class Events(unittest.TestCase):
                 lambda it: it[0]["data"].update(session_id=None),
             'session_id is "s" on web and "" here':
                 lambda it: it[0]["data"].update(session_id=""),
-            'language is "en" on web and "" here': lambda it: it[0]["data"].update(language=""),
+            'language is "en" on web and "" here':
+                lambda it: it[0]["data"]["locale"].update(language=""),
         }
         for expected, change in cases.items():
             with self.subTest(expected):
@@ -116,13 +162,50 @@ class Events(unittest.TestCase):
                 self.assertEqual(len(told), 1, told)
                 self.assertIn(expected, told[0])
         self.assertEqual(changed(lambda it: it[0]["data"].update(session_id="t")), [])
-        self.assertEqual(changed(lambda it: it[0]["data"].update(language="de")), [])
+        self.assertEqual(changed(lambda it: it[0]["data"]["locale"].update(language="de")), [])
+
+    def compared_data(self, web, here):
+        return events.compared(*([{"type": "in_app_display", "step": 0, "after_ms": 0, "ms": 0,
+                                   "data": data}] for data in (web, here)))
+
+    def test_what_an_author_names_like_a_run_id_a_time_or_the_machine_is_compared(self):
+        for place in ["reporting_context", "reporting_metadata"]:
+            for name, web, here in [("country", "NZ", "PE"), ("language", "basic", "cobol"),
+                                    ("session_id", "winter", "summer"),
+                                    ("message_id", "first", "second"),
+                                    ("display_time", "5.000", "5.050")]:
+                with self.subTest(place=place, name=name):
+                    self.assertEqual(
+                        self.compared_data({place: {name: web}}, {place: {name: here}}),
+                        [f'1 in_app_display: {place}.{name} is "{web}" on web and "{here}" here'])
+
+    def test_the_time_of_a_page_may_differ_a_little_wherever_an_event_names_it(self):
+        def pages(time):
+            page = [{"display_time": "1.000"}, {"display_time": time}]
+            return {"context": {"pager": {"page_history": page}}, "page_history": page,
+                    "viewed_pages": page}
+
+        self.assertEqual(self.compared_data(pages("5.000"), pages("5.050")), [])
+        self.assertEqual(len(self.compared_data(pages("5.000"), pages("5.200"))), 3)
+        endless = pages("9" * 400)
+        self.assertEqual(len(self.compared_data(pages("5.000"), endless)), 3)
+        self.assertEqual(len(self.compared_data(pages("8" * 400), endless)), 3)
+
+    def test_a_key_with_a_dot_or_a_bracket_is_no_path(self):
+        for web, here, name in [({"a.b": 1}, {"a": {"b": 1}}, '["a.b"]'),
+                                ({"a[0]": 1}, {"a": [1]}, '["a[0]"]'),
+                                ({"0": 1}, [1], '["0"]')]:
+            with self.subTest(web):
+                told = self.compared_data({"note": web}, {"note": here})
+                self.assertEqual(len(told), 2, told)
+                self.assertIn(f"note{name} is 1 on web and missing here", "\n".join(told))
 
     def test_an_id_repeats_where_it_does_on_the_other_side(self):
         def side(*ids):
-            names = ("session_id", "trigger_session_id")
             return [{"type": "in_app_display", "step": 0, "after_ms": 0, "ms": 0,
-                     "data": dict(zip(names, ids[at:at + 2]))} for at in range(0, len(ids), 2)]
+                     "data": {"session_id": session,
+                              "context": {"display": {"trigger_session_id": trigger}}}}
+                    for trigger, session in zip(ids[::2], ids[1::2])]
 
         web = side("a", "b", "a", "c")
         self.assertEqual(events.compared(web, side("1", "2", "1", "3")), [])
@@ -135,8 +218,8 @@ class Events(unittest.TestCase):
             events.compared([], [])
 
     def test_an_event_without_a_time_is_no_recording(self):
-        for time in ["nan", "inf", "soon"]:
-            with self.subTest(time):
+        for time in ["nan", "inf", "soon", "9" * 400]:
+            with self.subTest(time[:4]):
                 record = self.folder / "mock.jsonl"
                 record.write_text(recording(*display_and_end(200, 1315, "1.115"))
                                   .replace('"1001.315"', f'"{time}"'), encoding="utf-8")
@@ -159,6 +242,25 @@ class Events(unittest.TestCase):
         code, said = self.run_events(broken)
         self.assertEqual(code, 2)
         self.assertIn("broken.json is no case", said)
+
+    def test_what_an_earlier_run_left_does_not_pass_for_this_run(self):
+        for name in ["web", "here"]:
+            out = self.folder / name
+            out.mkdir()
+            (out / "mock.jsonl").write_text(recording(*display_and_end(200, 1315, "1.115")),
+                                            encoding="utf-8")
+            (out / "result.json").write_text(json.dumps({"steps": flow(1000, 10)}),
+                                             encoding="utf-8")
+            running = events.Running()
+            self.addCleanup(running.stop_all)
+            start = running.start
+            # A runner that ends well and writes nothing.
+            running.start = lambda _command, **options: start([sys.executable, "-c", ""], **options)
+            with self.subTest(name), mock.patch.object(events, "Mock") as server:
+                server.return_value.environment.return_value = {"AIRSHIP_SITE": "http://127.0.0.1"}
+                with self.assertRaisesRegex(events.Refusal, "it wrote no result"):
+                    events.side(name, {}, [], out, {"mock": "", "scene_shot": ""}, running, 30)
+                self.assertFalse((out / "mock.jsonl").exists())
 
     @needs_both_runners
     def test_the_exit_code_says_whether_anything_differs(self):
