@@ -762,39 +762,51 @@ impl Source {
             });
         };
         let mut next = 0;
+        let mut guess = 1;
         loop {
             // With its hyphen a part of a word can be too wide where the whole word is not.
-            let fitting = |row: usize| {
-                let ends = ends.iter().enumerate().skip(next);
-                let near = ends.take_while(|(_, end)| fits(row..**end, false));
-                near.filter(|(_, end)| **end == line.end || fits(row..**end, true))
-                    .last()
+            let fitting = |row: usize, guess: usize| {
+                let near = &ends[next..];
+                let count = count_while(near, guess, |end| fits(row..*end, false));
+                let mut near = near[..count].iter();
+                near.rposition(|end| *end == line.end || fits(row..*end, true))
             };
-            let mut last = fitting(row);
+            let mut last = fitting(row, guess);
             if last.is_none() {
                 // A word wider than the row breaks anywhere.
                 let word = self.trim_end(row..ends[next]);
                 let is_hyphenated = self.text[word.clone()].ends_with(SOFT_HYPHEN);
-                for (ix, grapheme) in self.text[word.clone()].grapheme_indices(true) {
-                    let at = word.start + ix;
-                    let mut end = at + grapheme.len();
-                    if is_hyphenated && end + SOFT_HYPHEN.len_utf8() == word.end {
-                        end = word.end;
+                let letters = self.text[word.clone()].grapheme_indices(true);
+                let letters = letters.map(|(ix, letter)| word.start + ix + letter.len());
+                let letters: Vec<_> = letters.collect();
+                let mut letters = &letters[..];
+                let mut in_row = 1;
+                loop {
+                    let has_room = |end: &usize| {
+                        let is_at_hyphen =
+                            is_hyphenated && end + SOFT_HYPHEN.len_utf8() == word.end;
+                        fits(row..if is_at_hyphen { word.end } else { *end }, true)
+                    };
+                    in_row = count_while(letters, in_row, has_room).max(1);
+                    if in_row >= letters.len() {
+                        break;
                     }
-                    if at > row && !fits(row..end, true) {
-                        push(row..at, row..at);
-                        row = at;
-                    }
+                    let end = letters[in_row - 1];
+                    push(row..end, row..end);
+                    row = end;
+                    letters = &letters[in_row..];
                 }
-                last = fitting(row);
+                last = fitting(row, 1);
             }
-            let ix = last.map_or(next, |(ix, _)| ix);
-            if ends[ix] == line.end {
+            let ix = last.unwrap_or(0);
+            let end = ends[next + ix];
+            if end == line.end {
                 break;
             }
-            push(row..ends[ix], self.trim_end(row..ends[ix]));
-            row = ends[ix];
-            next = ix + 1;
+            push(row..end, self.trim_end(row..end));
+            row = end;
+            next += ix + 1;
+            guess = ix + 1;
         }
         rows.push(self.last_row(row..line.end, limit, window));
     }
@@ -866,6 +878,31 @@ pub(crate) fn spaced(line: &LineLayout, text: &str, spacing: Pixels) -> LineLayo
     }
 }
 
+/// How many items come before the first that fails, if all after that one fail too. It is quick
+/// if the answer is near `guess`.
+fn count_while<T>(items: &[T], guess: usize, passes: impl Fn(&T) -> bool) -> usize {
+    let (mut least, mut most) = (0, items.len());
+    let mut count = guess;
+    let mut step = 1;
+    while least < most {
+        count = count.clamp(least + 1, most);
+        if passes(&items[count - 1]) {
+            least = count;
+        } else {
+            most = count - 1;
+        }
+        count = if most == items.len() {
+            least + step
+        } else if least == 0 {
+            most.saturating_sub(step)
+        } else {
+            (least + most).div_ceil(2)
+        };
+        step *= 2;
+    }
+    least
+}
+
 fn width_of(segments: &[Segment]) -> Pixels {
     segments
         .last()
@@ -875,4 +912,29 @@ fn width_of(segments: &[Segment]) -> Pixels {
 fn overlap(a: &Range<usize>, b: &Range<usize>) -> Option<Range<usize>> {
     let shared = a.start.max(b.start)..a.end.min(b.end);
     (!shared.is_empty()).then_some(shared)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn the_end_of_a_row_is_found_in_a_few_steps() {
+        let items: Vec<_> = (1..=1000).collect();
+        for count in [0, 1, 9, 10, 11, 500, 999, 1000] {
+            for guess in [0, 1, 10, 1000, 5000] {
+                let asked = Cell::new(0);
+                let found = count_while(&items, guess, |it| {
+                    asked.set(asked.get() + 1);
+                    *it <= count
+                });
+                assert_eq!(found, count, "from {guess}");
+                let far = guess.clamp(1, 1000).abs_diff(count).max(1).ilog2();
+                assert!(asked.get() <= 2 * far + 4, "{} for {count}", asked.get());
+            }
+        }
+        assert_eq!(count_while(&[], 1, |_: &usize| true), 0);
+    }
 }

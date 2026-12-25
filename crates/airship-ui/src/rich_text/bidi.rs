@@ -44,7 +44,7 @@ impl Order {
     }
 
     /// The pieces of a part of a line, from left to right on the screen. `styles` are the places
-    /// where a style starts. No piece from right to left has more than one.
+    /// where a style starts, in order. No piece from right to left has more than one.
     pub(super) fn pieces(&self, text: &str, range: Range<usize>, styles: &[usize]) -> Vec<Piece> {
         let Some(levels) = &self.levels else {
             let kind = PieceKind::LeftToRight;
@@ -58,7 +58,7 @@ impl Order {
             let at = range.start + ix;
             let level = if at < words_end { levels[at] } else { base };
             let end = at + character.len_utf8();
-            let is_cut = level.is_rtl() && styles.contains(&at);
+            let is_cut = level.is_rtl() && styles.binary_search(&at).is_ok();
             match runs.last_mut() {
                 Some((run, last)) if *last == level && !is_cut => run.end = end,
                 _ => runs.push((at..end, level)),

@@ -2,6 +2,7 @@ use std::{
     cell::{OnceCell, RefCell},
     ops::Range,
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui::{
@@ -26,7 +27,7 @@ use crate::{focus_ring::FocusRing, font_features};
 pub struct DrawnText(Rc<RefCell<Option<Painted>>>);
 
 struct Painted {
-    flow: Flow,
+    flow: Rc<Flow>,
     source: Rc<Source>,
     /// The top left of the text, which can be at a part of a device pixel.
     origin: Point<Pixels>,
@@ -98,9 +99,41 @@ pub(super) struct RichTextElement {
     pub(super) raised: Pixels,
     /// The link with the keyboard focus, and its ring.
     pub(super) focused_link: Option<(usize, FocusRing)>,
+    pub(super) last_layout: LastLayout,
 }
 
 impl RichTextElement {
+    /// The layout of the last frame if nothing that it depends on is different.
+    fn layout(&self, window: &Window) -> Rc<Layout> {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let runs = [style.to_run(1)];
+        let fonts = window.text_system();
+        let setting = Setting {
+            text: self.text.clone(),
+            spans: self.spans.clone(),
+            max_lines: self.max_lines,
+            letter_spacing: self.letter_spacing,
+            is_rtl: self.is_rtl,
+            style,
+            rem: window.rem_size(),
+            scale: window.scale_factor(),
+            fonts: fonts.shape_line("x".into(), font_size, &runs, None),
+        };
+        let mut last = self.last_layout.0.borrow_mut();
+        if let Some(last) = last.as_ref().filter(|it| it.setting.is_same(&setting)) {
+            return last.clone();
+        }
+        let layout = Rc::new(Layout {
+            source: Rc::new(self.source(window)),
+            setting,
+            found: RefCell::default(),
+            drawn: RefCell::default(),
+        });
+        *last = Some(layout.clone());
+        layout
+    }
+
     fn source(&self, window: &Window) -> Source {
         let mut base = window.text_style();
         let spacing = self.letter_spacing;
@@ -205,12 +238,93 @@ fn run(
     }
 }
 
-/// How large a text is at each width that the layout engine asks for. It asks for the same few
-/// widths again and again, and each answer takes breaking and shaping the whole text.
-struct Extents {
-    source: Rc<Source>,
+/// The layout of a text for its next frame.
+#[derive(Clone, Default)]
+pub(super) struct LastLayout(Rc<RefCell<Option<Rc<Layout>>>>);
+
+/// All that the rows of a text depend on besides the room for them.
+struct Setting {
+    text: SharedString,
+    spans: Vec<(TextSpan, Option<usize>)>,
     max_lines: Option<usize>,
-    found: RefCell<Vec<(Option<Pixels>, Size<Pixels>)>>,
+    letter_spacing: Pixels,
+    is_rtl: bool,
+    style: TextStyle,
+    rem: Pixels,
+    scale: f32,
+    /// GPUI shapes a line anew when a font was added, which any text can depend on.
+    fonts: ShapedLine,
+}
+
+impl Setting {
+    fn is_same(&self, other: &Self) -> bool {
+        let parts = |it: &Self| (it.max_lines, it.letter_spacing, it.is_rtl, it.rem, it.scale);
+        parts(self) == parts(other)
+            && Arc::ptr_eq(&self.fonts, &other.fonts)
+            && self.style == other.style
+            && self.text == other.text
+            && self.spans == other.spans
+    }
+}
+
+/// The width and the height that a text may take, where they are known.
+type Area = Size<Option<Pixels>>;
+
+/// How a text is broken and shaped, which takes long for a long one.
+struct Layout {
+    setting: Setting,
+    source: Rc<Source>,
+    /// How large the text is at each width that the layout engine asked for. It asks for the same
+    /// few widths again and again.
+    found: RefCell<Vec<(Area, Size<Pixels>)>>,
+    drawn: RefCell<Option<(Area, Rc<Flow>)>>,
+}
+
+impl Layout {
+    /// More sizes than the layout engine asks for in a frame.
+    const MOST_FOUND: usize = 32;
+
+    fn size_in(&self, area: Area, window: &Window) -> Size<Pixels> {
+        let mut found = self.found.borrow_mut();
+        let is_cut = self.setting.max_lines.is_some() || area.height.is_some();
+        let known = found.iter().find(|(limit, extent)| {
+            // The rows stay the same down to the width of the widest one, but how a text is
+            // cut after its last line depends on the width.
+            let is_below = area
+                .width
+                .is_some_and(|it| limit.width.is_none_or(|limit| it < limit));
+            let fits = area.width.is_some_and(|it| it >= extent.width);
+            *limit == area || !is_cut && limit.height.is_none() && is_below && fits
+        });
+        if let Some((_, extent)) = known {
+            return *extent;
+        }
+        let extent = Flow::new(&self.source, area, self.setting.max_lines, window).size();
+        if found.len() == Self::MOST_FOUND {
+            found.clear();
+        }
+        found.push((area, extent));
+        extent
+    }
+
+    /// The rows as they are drawn in a box of this size.
+    fn flow(&self, width: Pixels, height: Option<Pixels>, window: &Window) -> Rc<Flow> {
+        let area = size(Some(width), height);
+        let mut drawn = self.drawn.borrow_mut();
+        if let Some((_, flow)) = drawn.as_ref().filter(|it| it.0 == area) {
+            return flow.clone();
+        }
+        let mut flow = Flow::new(&self.source, area, self.setting.max_lines, window);
+        flow.align(self.setting.style.text_align, width);
+        let flow = Rc::new(flow);
+        *drawn = Some((area, flow.clone()));
+        flow
+    }
+}
+
+/// The sizes of a text in one frame.
+struct Extents {
+    layout: Rc<Layout>,
     /// Every width the text was given, the last one at the end.
     given: RefCell<Vec<Pixels>>,
 }
@@ -225,7 +339,7 @@ impl Extents {
     ) -> Option<Pixels> {
         known.or(match available {
             AvailableSpace::Definite(width) => Some(width),
-            AvailableSpace::MinContent => Some(self.source.longest_word(window)),
+            AvailableSpace::MinContent => Some(self.layout.source.longest_word(window)),
             AvailableSpace::MaxContent => None,
         })
     }
@@ -245,20 +359,7 @@ impl Extents {
     }
 
     fn at(&self, width: Option<Pixels>, window: &Window) -> Size<Pixels> {
-        let mut found = self.found.borrow_mut();
-        let known = found.iter().find(|(limit, extent)| {
-            // The rows stay the same down to the width of the widest one, but how a text is
-            // cut after its last line depends on the width.
-            let is_below = width.is_some_and(|it| limit.is_none_or(|limit| it < limit));
-            let fits = width.is_some_and(|it| it >= extent.width);
-            *limit == width || self.max_lines.is_none() && is_below && fits
-        });
-        if let Some((_, extent)) = known {
-            return *extent;
-        }
-        let extent = Flow::new(&self.source, size(width, None), self.max_lines, window).size();
-        found.push((width, extent));
-        extent
+        self.layout.size_in(size(width, None), window)
     }
 
     /// The height in whole device pixels, and the sixty-fourths of one that are left.
@@ -308,7 +409,7 @@ fn request_words(
         let room = extents.room(known.width.map(with_rest), across, window);
         let (content, height) = if fills_height {
             let area = size(room, known.height);
-            let content = Flow::new(&extents.source, area, extents.max_lines, window).size();
+            let content = extents.layout.size_in(area, window);
             // GPUI rounds up, and a sum of many fractions of a pixel is a little too large.
             (content.width, (content.height - px(0.01)).max(px(0.)))
         } else {
@@ -454,11 +555,8 @@ impl Element for RichTextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Requested) {
-        let source = Rc::new(self.source(window));
         let extents = Rc::new(Extents {
-            source: source.clone(),
-            max_lines: self.max_lines,
-            found: RefCell::default(),
+            layout: self.layout(window),
             given: RefCell::default(),
         });
         let mut style = Style {
@@ -471,7 +569,7 @@ impl Element for RichTextElement {
         }
         let words = request_words(extents.clone(), self.fills_height, window, cx);
         let mut parts = vec![words];
-        if !self.fills_height && !source.has_whole_rows(window) {
+        if !self.fills_height && !extents.layout.source.has_whole_rows(window) {
             parts.push(request_rest(extents.clone(), window, cx));
         }
         let across = match window.text_style().text_align {
@@ -496,15 +594,14 @@ impl Element for RichTextElement {
         window: &mut Window,
         _: &mut App,
     ) -> Vec<Hitbox> {
-        let source = &requested.extents.source;
+        let layout = &requested.extents.layout;
+        let source = &layout.source;
         let Size { width, height } = bounds.size;
         let width = requested.extents.exact(width, window);
         let exact = Bounds::new(bounds.origin, size(width, height));
         let mut origin = requested.anchor.origin(exact, window);
         origin.y -= self.raised;
-        let area = size(Some(width), self.fills_height.then_some(height));
-        let mut flow = Flow::new(source, area, self.max_lines, window);
-        flow.align(window.text_style().text_align, width);
+        let flow = layout.flow(width, self.fills_height.then_some(height), window);
         let hitboxes = if self.link_press.is_some() {
             flow.link_bounds(source)
                 .into_iter()
@@ -655,9 +752,101 @@ fn paint_selected(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Empty, ParentElement, Styled, TestAppContext, div};
+    use gpui::{Context, Empty, IntoElement, ParentElement, Render, Styled, TestAppContext, div};
 
     use super::*;
+    use crate::RichText;
+
+    struct Words {
+        drawn: DrawnText,
+        text: &'static str,
+        bold: bool,
+        size: f32,
+        width: f32,
+        align: TextAlign,
+        max_lines: usize,
+        is_rtl: bool,
+        spacing: f32,
+    }
+
+    type Change = fn(&mut Words);
+
+    impl Render for Words {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let style = SpanStyle {
+                bold: self.bold,
+                ..Default::default()
+            };
+            let text = RichText::new("text", [TextSpan::new(self.text, style)])
+                .max_lines(self.max_lines)
+                .letter_spacing(px(self.spacing))
+                .right_to_left(self.is_rtl)
+                .track_text(&self.drawn);
+            let area = div().w(px(self.width)).text_size(px(self.size));
+            div().child(area.text_align(self.align).child(text))
+        }
+    }
+
+    #[gpui::test]
+    fn a_text_is_laid_out_again_only_if_something_is_different(cx: &mut TestAppContext) {
+        let drawn = DrawnText::default();
+        let words = Words {
+            drawn: drawn.clone(),
+            text: "one two three four",
+            bold: false,
+            size: 20.,
+            width: 100.,
+            align: TextAlign::Left,
+            max_lines: 3,
+            is_rtl: false,
+            spacing: 0.,
+        };
+        let (words, cx) = cx.add_window_view(|_, _| words);
+        let flow = || drawn.0.borrow().as_ref().map(|it| it.flow.clone());
+        let mut last = flow().expect("the text is drawn");
+        let changes: [(&str, Change); 9] = [
+            ("nothing", |_| {}),
+            ("text", |it| it.text = "one two three five"),
+            ("bold", |it| it.bold = true),
+            ("size", |it| it.size = 21.),
+            ("width", |it| it.width = 130.),
+            ("align", |it| it.align = TextAlign::Right),
+            ("lines", |it| it.max_lines = 1),
+            ("direction", |it| it.is_rtl = true),
+            ("spacing", |it| it.spacing = 1.),
+        ];
+        for (what, change) in changes {
+            words.update(cx, |words, cx| {
+                change(words);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let next = flow().expect("the text is drawn");
+            assert_eq!(Rc::ptr_eq(&last, &next), what == "nothing", "{what}");
+            last = next;
+        }
+        for (what, change) in [
+            (
+                "font",
+                (|window| {
+                    window
+                        .text_system()
+                        .add_fonts(Vec::new())
+                        .expect("no font is a wrong one");
+                }) as fn(&mut Window),
+            ),
+            ("rem", |window| window.set_rem_size(px(20.))),
+        ] {
+            cx.update(|window, _| {
+                change(window);
+                window.refresh();
+            });
+            cx.run_until_parked();
+            let next = flow().expect("the text is drawn");
+            assert!(!Rc::ptr_eq(&last, &next), "{what}");
+            last = next;
+        }
+    }
 
     #[gpui::test]
     fn the_bounds_of_a_link_are_those_of_its_words(cx: &mut TestAppContext) {
@@ -682,6 +871,7 @@ mod tests {
             link_press: None,
             selection: None,
             focused_link: None,
+            last_layout: LastLayout::default(),
         };
         // A character is 12 px wide, so the row breaks before "one".
         let text = div().w(px(200.)).text_size(px(20.)).line_height(px(20.));

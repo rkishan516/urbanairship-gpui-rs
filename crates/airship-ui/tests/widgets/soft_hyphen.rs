@@ -35,9 +35,14 @@ fn rows(
         starts.sort_unstable();
         starts.dedup();
         let letters = starts.iter().filter_map(|at| text[*at..].chars().next());
-        Some((letters.collect(), *places.first()?, *places.last()?))
+        let ends = places.first().zip(places.last());
+        let (left, right) = ends.map_or((0., 0.), |(left, right)| (*left, *right));
+        (letters.collect(), left, right)
     };
-    (0..).map_while(row).collect()
+    let mut rows: Vec<(String, f32, f32)> = (0..8).map(row).collect();
+    // Below the last row there are no letters.
+    while rows.pop_if(|row| row.0.is_empty()).is_some() {}
+    rows
 }
 
 #[test]
@@ -108,5 +113,17 @@ fn a_row_that_ends_at_a_soft_hyphen_shows_one() {
                 .all(|(found, wanted)| is_near(found, wanted));
         assert!(is_alike, "{found:?} and not {wanted:?} in {width}");
     }
+    cx.quit();
+}
+
+#[test]
+fn a_hyphen_without_room_has_a_row_of_its_own() {
+    let mut cx = directwrite();
+    let mut letters = |width| {
+        let rows = rows(&mut cx, "won\u{ad}der", false, width);
+        rows.into_iter().map(|row| row.0).collect::<Vec<_>>()
+    };
+    assert_eq!(letters(24.), ["w", "o", "n", "d", "er"]);
+    assert_eq!(letters(20.), ["w", "o", "n", "", "d", "e", "r"]);
     cx.quit();
 }
