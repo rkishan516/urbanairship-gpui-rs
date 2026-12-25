@@ -433,6 +433,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "resvg",
  "serde_json",
 ]
 

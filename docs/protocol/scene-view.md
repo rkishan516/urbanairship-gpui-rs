@@ -52,7 +52,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
 | `stack_image_view` | images, icons and shapes over each other |
-| `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
+| `icon_view` | paths drawn in `draw/icon.rs`, our own drawings, as large and as heavy as the icons of the Web SDK |
 | `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. |
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |
 | `dropdown_input` | airship-ui `Select` |
