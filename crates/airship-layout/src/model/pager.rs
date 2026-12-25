@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::{Map, Value};
 
-use super::color::LayoutColor;
+use super::color::{LayoutColor, or_unpainted, unpainted};
 use super::graphic::{Background, Bindings};
 use super::outcome::{ActionsPayload, Outcome, Outcomes, StateAction};
 use super::style::Direction;
@@ -272,6 +272,8 @@ impl<'de> Deserialize<'de> for Gesture {
 /// Owns the page position for the pager and indicators below it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PagerController {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     /// Present on pagers whose path depends on the view state.
     #[serde(default, deserialize_with = "lossy::field")]
@@ -318,10 +320,20 @@ pub enum IndicatorAnnouncement {
 /// Progress bars that fill while a page is shown.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StoryIndicator {
+    #[serde(deserialize_with = "story_source")]
     pub source: StorySource,
+    #[serde(deserialize_with = "story_style")]
     pub style: StoryStyle,
     #[serde(default, deserialize_with = "lossy::list")]
     pub automated_accessibility_actions: Vec<IndicatorAnnouncement>,
+}
+
+fn story_source<'de, D: Deserializer<'de>>(deserializer: D) -> Result<StorySource, D::Error> {
+    lossy::tagged(deserializer, &["pager"], "current_page")
+}
+
+fn story_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<StoryStyle, D::Error> {
+    lossy::tagged(deserializer, &[], "linear_progress")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -344,7 +356,9 @@ pub enum StoryStyle {
         /// Points between segments. Absent means 10.
         #[serde(default, deserialize_with = "lossy::field")]
         spacing: Option<f64>,
+        #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
         progress_color: LayoutColor,
+        #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
         track_color: LayoutColor,
         /// Thickness of the segments of other pages, relative to the current
         /// one. Absent means 0.5.

@@ -3,7 +3,7 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::form::{
@@ -21,6 +21,8 @@ use crate::lossy;
 /// Collects the answers of the inputs below it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct FormController {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     #[serde(flatten)]
     pub kind: FormKind,
@@ -98,6 +100,8 @@ pub struct CheckboxController {
 /// A single choice or score answer.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ChoiceController {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub attribute_name: AttributeName,
@@ -123,11 +127,18 @@ pub struct RadioInput {
     pub reporting_value: Value,
     #[serde(default, deserialize_with = "lossy::field")]
     pub attribute_value: Option<AttributeValue>,
+    #[serde(deserialize_with = "radio_style")]
     pub style: ToggleStyle,
+}
+
+fn radio_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ToggleStyle, D::Error> {
+    lossy::tagged(deserializer, &["switch"], "checkbox")
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Toggle {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     pub style: ToggleStyle,
     #[serde(default, deserialize_with = "lossy::field")]
@@ -141,6 +152,8 @@ pub struct Toggle {
 /// A selectable area with a view of its own as content.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ToggleLayout {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     #[serde(flatten)]
     pub kind: ToggleLayoutKind,
@@ -168,7 +181,11 @@ pub enum ToggleLayoutKind {
     },
     /// An option of the checkbox controller above it.
     #[serde(rename = "checkbox_toggle_layout")]
-    Checkbox { reporting_value: Value },
+    Checkbox {
+        /// Null if the layout has none.
+        #[serde(default)]
+        reporting_value: Value,
+    },
     /// An option of the radio controller above it.
     #[serde(rename = "radio_input_toggle_layout")]
     Radio {
@@ -188,12 +205,19 @@ pub enum ToggleLayoutKind {
 /// A row of numbers to pick one from.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Score {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
+    #[serde(deserialize_with = "score_style")]
     pub style: ScoreStyle,
     #[serde(default, deserialize_with = "lossy::field")]
     pub attribute_name: AttributeName,
     #[serde(flatten)]
     pub validation: Validation,
+}
+
+fn score_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScoreStyle, D::Error> {
+    lossy::tagged(deserializer, &[], "number_range")
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -234,6 +258,8 @@ pub struct ScoreWrapping {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TextInput {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub input_type: TextInputType,
@@ -292,6 +318,8 @@ pub enum TextInputType {
 /// A single choice from a menu.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Dropdown {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     #[serde(default, rename = "place_holder", deserialize_with = "lossy::field")]
     pub placeholder: Option<String>,
@@ -313,7 +341,10 @@ pub struct Dropdown {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DropdownOption {
+    /// Null if the layout has none.
+    #[serde(default)]
     pub reporting_value: Value,
+    #[serde(default, deserialize_with = "lossy::field")]
     pub label: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub r#ref: Option<String>,
@@ -328,7 +359,7 @@ pub struct DropdownOption {
 /// An object names a preset when its `type` says so and carries the options
 /// otherwise, which is how the Web SDK reads it. Android also takes the options
 /// or the name of a preset by themselves.
-fn options<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<DropdownOption>, D::Error> {
+fn options<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<DropdownOption>, D::Error> {
     use serde::de::Error;
 
     let listed = |options: Value| lossy::list(options).map_err(D::Error::custom);
@@ -338,7 +369,7 @@ fn options<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<DropdownOption>
         Value::Object(mut wire) if wire.get("type").is_some_and(|it| it == "preset") => {
             match wire.remove("preset") {
                 Some(Value::String(preset)) => Ok(preset::options(&preset)),
-                _ => Err(D::Error::missing_field("preset")),
+                _ => Ok(Vec::new()),
             }
         }
         Value::Object(mut wire) => match wire.remove("options") {

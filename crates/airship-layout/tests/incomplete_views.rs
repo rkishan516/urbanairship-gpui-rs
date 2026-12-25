@@ -6,8 +6,8 @@
 mod support;
 
 use airship_layout::model::{
-    AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, MediaFit, TextInputType, View,
-    ViewKind,
+    AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, LayoutColor, MediaFit, Rgba,
+    TextInputType, ToggleStyle, View, ViewKind,
 };
 use serde_json::{Value, json};
 use support::form::checkbox;
@@ -201,6 +201,65 @@ fn a_button_with_an_unknown_icon_stays_a_button() {
 }
 
 #[test]
+fn a_picture_that_cannot_be_read_leaves_its_view_empty() {
+    let color = black();
+    for picture in [
+        json!({ "type": "icon", "color": color }),
+        json!({ "type": "icon", "icon": null, "color": color }),
+        json!({ "icon": "close", "color": color }),
+        json!({ "type": "hologram" }),
+        json!({ "type": "url" }),
+    ] {
+        let layout = read(with(icon_button("close"), "image", picture.clone()));
+        let ViewKind::Button(button) = &view(&layout).kind else {
+            panic!("{picture}")
+        };
+        assert!(
+            matches!(&button.content, ButtonContent::Stack { items, .. } if items.is_empty()),
+            "{picture}"
+        );
+    }
+    for icon in [
+        json!(null),
+        json!({}),
+        json!({ "icon": "hologram", "color": color }),
+    ] {
+        let layout = read(json!({ "type": "icon_view", "icon": icon }));
+        assert_eq!(view(&layout).kind, ViewKind::Empty, "{icon}");
+    }
+}
+
+#[test]
+fn a_part_without_a_colour_is_not_painted() {
+    for color in [None, Some(json!(null))] {
+        let mut icon = json!({ "type": "icon", "icon": "close" });
+        let mut colors = json!({ "on": black() });
+        if let Some(color) = color {
+            icon["color"] = color.clone();
+            colors["off"] = color;
+        }
+        let layout = read(json!({ "type": "icon_view", "icon": icon }));
+        let ViewKind::IconView(shown) = &view(&layout).kind else {
+            panic!()
+        };
+        assert_eq!(shown.icon.color, LayoutColor::from(Rgba::TRANSPARENT));
+        let switch = json!({
+            "type": "toggle", "identifier": "it",
+            "style": { "type": "switch", "toggle_colors": colors },
+        });
+        let layout = read(switch);
+        let ViewKind::Toggle(toggle) = &view(&layout).kind else {
+            panic!()
+        };
+        let ToggleStyle::Switch { toggle_colors } = &toggle.style else {
+            panic!()
+        };
+        assert_eq!(toggle_colors.off, LayoutColor::from(Rgba::TRANSPARENT));
+        assert_ne!(toggle_colors.on, toggle_colors.off);
+    }
+}
+
+#[test]
 fn a_view_that_the_web_leaves_out_keeps_its_neighbours() {
     for (view, reason) in [
         (without(media(), "media_type"), "unknown media type"),
@@ -211,6 +270,10 @@ fn a_view_that_the_web_leaves_out_keeps_its_neighbours() {
         (
             json!({ "type": "pager_indicator", "spacing": 4 }),
             "the indicator has no bindings",
+        ),
+        (
+            json!({ "type": "custom_view" }),
+            "the custom view has no name",
         ),
     ] {
         let layout = read(column(vec![words(), view]));

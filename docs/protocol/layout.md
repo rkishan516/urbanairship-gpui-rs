@@ -21,8 +21,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   schedule id with the channel id.
 - `unsupported_views()` lists the views that this version cannot show. Refuse the message if
   `stopping_views()` lists any. Leave the place of the others empty and show the rest, as web does. Empty
-  stay a view of an unknown type, media without a known `media_type`, and a `pager_indicator` without
-  `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
+  stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
+  a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
   label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
   item of a layout no `view`.
 - Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
@@ -195,6 +195,29 @@ not know. Both was measured with a picture that loads. A video that has no fit l
 
 `custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
 `CustomViewDelegate` as text, a value that is not text as its JSON.
+
+### Views that lack a part
+
+Web SDK 2.25.2 shows a scene in spite of these gaps, and so does this. Null counts as absent. The table was
+measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 241 cases.
+
+| Without | Shows |
+| --- | --- |
+| the `identifier` of a controller, a grid or an input | all of it, with an empty `identifier` |
+| `icon` of an `icon_view`, or an icon with an unknown name | an empty place, with no size of its own |
+| `type` or `icon` of the picture of an `image_button` | the button, empty |
+| the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
+| `url` of a `web_view` or a video | an empty place. The host is not asked for it. |
+| `type` or `url` in the `request` of an `async_view_controller` | the `placeholder`, as after a failed request |
+| `type` in the `source` or `style` of a `story_indicator` | as `current_page`, `linear_progress` |
+| `type` in the `style` of a `score` or a `radio_input` | as `number_range`, `checkbox`. The `style` of a `checkbox` and a `toggle` needs it. |
+| `reporting_value` of a `checkbox_toggle_layout` or an option of a dropdown | an answer of null |
+| `label` of an option of a dropdown, `preset` of its `options` | an option without words, no options |
+| `type` or `count` in the `columns` of a grid | one column. Web draws the cells on top of each other. |
+
+This shows a few scenes of which web shows nothing: it leaves out an item that is null or no
+object, an item of a `container` without a `size` and an option of a dropdown that is null, it shows a label
+whose colour has no `default`, and it takes the options of a dropdown as a bare list, as Android does.
 
 ## State and predicates
 

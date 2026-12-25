@@ -17,6 +17,7 @@ mod grids;
 mod host;
 mod host_style;
 mod images;
+mod incomplete;
 mod inference;
 mod lists;
 mod lost_presses;

@@ -146,6 +146,15 @@ impl<'de> Deserialize<'de> for LayoutColor {
     }
 }
 
+/// The colour of a part that names none: the Web SDK does not paint it.
+pub(super) fn unpainted() -> LayoutColor {
+    Rgba::TRANSPARENT.into()
+}
+
+pub(super) fn or_unpainted<'de, D: Deserializer<'de>>(d: D) -> Result<LayoutColor, D::Error> {
+    Ok(Option::deserialize(d)?.unwrap_or_else(unpainted))
+}
+
 /// The named colours of a layout.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(transparent)]

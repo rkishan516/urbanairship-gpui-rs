@@ -9,6 +9,9 @@ are published under the Apache License 2.0.
               android-library, converted from YAML to JSON where needed.
   views/      Single views from ios-library's ThomasViewModelTest.swift.
 
+web_outcomes.json is not from Airship. It holds made-up views and what we saw
+the Web SDK do with them.
+
 Copyright Airship and Contributors
 https://github.com/urbanairship/android-library
 https://github.com/urbanairship/ios-library

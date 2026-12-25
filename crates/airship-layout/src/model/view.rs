@@ -379,11 +379,15 @@ impl ViewKind {
         if let Some(missing) = missing_in_items(view_type, &value) {
             return Err(serde_json::Error::custom(missing));
         }
-        if has_unknown_icon(view_type, &value) {
-            value["type"] = "stack_image_button".into();
+        let empty = without_its_picture(view_type, &value);
+        if let Some(empty) = empty {
+            value["type"] = empty.into();
             value["items"] = Value::Array(Vec::new());
         }
-        match view_type {
+        if view_type == "media" && value["media_type"] == "video" && value["url"].is_null() {
+            value["url"] = "".into();
+        }
+        match empty.unwrap_or(view_type) {
             "container" => read(value, Self::Container),
             "linear_layout" => read(value, Self::LinearLayout),
             "grid_layout" => read(value, Self::Grid),
@@ -439,6 +443,10 @@ fn left_out(view_type: &str, value: &Value) -> Option<String> {
             let is_known = MediaType::deserialize(&value["media_type"]).is_ok();
             (!is_known).then(|| format!("unknown media type {media_type}"))
         }
+        "custom_view" => {
+            let has_name = value.get("name").is_some_and(Value::is_string);
+            (!has_name).then(|| "the custom view has no name".into())
+        }
         "pager_indicator" => {
             let has_bindings = value.get("bindings").is_some_and(|it| !it.is_null());
             (!has_bindings).then(|| "the indicator has no bindings".into())
@@ -480,14 +488,29 @@ fn has_no_picture(view_type: &str, value: &Value) -> bool {
 
 const NO_VIEW: &str = "an item has no view";
 
-/// The Web SDK draws such a button without a picture.
-fn has_unknown_icon(view_type: &str, value: &Value) -> bool {
-    let image = value.get("image").filter(|_| view_type == "image_button");
-    image.is_some_and(|image| {
-        image.get("type").and_then(Value::as_str) == Some("icon")
-            && (image.get("icon").and_then(Value::as_str))
-                .is_some_and(|name| IconName::ALL.iter().all(|it| it.as_str() != name))
-    })
+/// The type with nothing in it that stands for this view, if it is a button or an icon without a
+/// picture that can be read. The Web SDK draws such a view empty.
+fn without_its_picture(view_type: &str, value: &Value) -> Option<&'static str> {
+    let has_no_icon = |it: &Value| {
+        let name = it.get("icon").and_then(Value::as_str);
+        !name.is_some_and(|name| IconName::ALL.iter().any(|it| it.as_str() == name))
+    };
+    match view_type {
+        "icon_view" => {
+            let is_empty = value.get("icon").is_none_or(has_no_icon);
+            is_empty.then_some("empty_view")
+        }
+        "image_button" => {
+            let image = value.get("image").filter(|it| it.is_object())?;
+            let is_empty = match image.get("type").and_then(Value::as_str) {
+                Some("icon") => has_no_icon(image),
+                Some("url") => image.get("url").is_none(),
+                _ => true,
+            };
+            is_empty.then_some("stack_image_button")
+        }
+        _ => None,
+    }
 }
 
 /// Views decode views, so what one level takes from the stack counts. A call of
