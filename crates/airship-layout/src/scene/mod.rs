@@ -83,6 +83,9 @@ pub struct SceneState {
     clock: Duration,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
+    /// Whether the user keeps the banner.
+    is_held: bool,
+    held_for: Duration,
     is_over: bool,
     next_request: u64,
     latest_pager: Option<usize>,
@@ -134,6 +137,8 @@ impl SceneState {
             clock: Duration::ZERO,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
+            is_held: false,
+            held_for: Duration::ZERO,
             is_over: false,
             next_request: 0,
             latest_pager: None,
@@ -217,6 +222,7 @@ impl SceneState {
                     entry.1 = Some(width);
                 }
             }
+            SceneEvent::BannerHeld { is_held } => self.is_held = is_held,
             SceneEvent::MessageTapped => {
                 if let Some(actions) = self.tap_actions().cloned() {
                     self.dismiss(Resolution::MessageClick, false);
@@ -234,6 +240,10 @@ impl SceneState {
             variables.expire(now);
         }
         self.retry_async_views();
+        if self.is_held {
+            self.held_for = self.held_for.saturating_add(elapsed);
+            return;
+        }
         for pager in 0..self.pagers.len() {
             self.advance_pager(pager, elapsed);
         }

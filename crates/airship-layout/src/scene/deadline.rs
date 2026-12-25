@@ -40,7 +40,7 @@ impl SceneState {
         let pages = self
             .pagers
             .iter()
-            .filter(|it| self.is_running(it))
+            .filter(|it| !self.is_held && self.is_running(it))
             .filter_map(Pager::next_action);
         moments.chain(pages).min()
     }
@@ -49,7 +49,10 @@ impl SceneState {
         let Presentation::Banner(banner) = &self.layout.presentation else {
             return None;
         };
-        let since = self.first_displayed_at?;
+        if self.is_held {
+            return None;
+        }
+        let since = self.first_displayed_at?.saturating_add(self.held_for);
         Some(since.saturating_add(seconds(banner.duration_seconds?)))
     }
 

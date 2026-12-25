@@ -6,7 +6,7 @@ use gpui::{TestAppContext, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{Scene, full, layout};
 
 fn address(extra: Value) -> Value {
     let input = json!({
@@ -271,6 +271,22 @@ fn a_field_for_many_lines_is_filled_from_the_top(cx: &mut TestAppContext) {
         caret(&mut scene, "name") > px(80.),
         "one line sits in the middle"
     );
+}
+
+#[gpui::test]
+fn a_banner_that_stays_for_the_user_checks_and_hands_in_its_form(cx: &mut TestAppContext) {
+    let name = text_input("name", "text", json!({ "required": true }));
+    let form = form(vec![name, submit()]);
+    let banner = banner("top", json!({ "duration_seconds": 3 }), form);
+    let mut scene = Scene::open(cx, layout(&banner));
+    scene.wait(0.5);
+    scene.fill("name", "Ada");
+    let send = scene.at("send").center();
+    scene.hover(send);
+    scene.click("send");
+    assert_eq!(scene.answers(), json!({ "name": "Ada" }));
+    scene.wait(10.);
+    assert!(scene.has("panel"));
 }
 
 /// A screen reader announces it, as an alert is a live region.

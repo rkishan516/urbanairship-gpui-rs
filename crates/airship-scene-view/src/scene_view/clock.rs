@@ -25,16 +25,17 @@ pub(super) struct Clock {
 
 impl SceneView {
     /// Starts or stops the clock. It stands still while nobody can see the
-    /// scene, and while the user holds a banner or has the keyboard in it.
+    /// scene. A banner also learns whether the user is at it.
     pub(crate) fn sync_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let runs = matches!(self.phase, Phase::Shown { .. })
-            && self.is_on_page
-            && window.is_visible()
-            && !self.banner.is_kept()
-            && !(self.is_banner() && self.focus.contains_focused(window, cx));
+        let runs =
+            matches!(self.phase, Phase::Shown { .. }) && self.is_on_page && window.is_visible();
         let now = cx.background_executor().now();
         if runs {
             self.clock.told.get_or_insert(now);
+            if self.is_banner() {
+                let is_held = self.banner.is_kept() || self.focus.contains_focused(window, cx);
+                self.apply(SceneEvent::BannerHeld { is_held }, window, cx);
+            }
             self.plan_tick(window, cx);
         } else if self.clock.told.is_some() {
             let effects = self.catch_up(now);
