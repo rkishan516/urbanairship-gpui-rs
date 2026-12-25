@@ -190,6 +190,7 @@ pub(crate) fn plain(markup: &str) -> SharedString {
         .into_iter()
         .filter_map(|block| {
             let row: String = block.spans.iter().map(|span| span.text.as_ref()).collect();
+            let row = row.trim_end_matches('\n');
             (!row.is_empty()).then(|| row.replace('\n', " "))
         });
     rows.collect::<Vec<_>>().join(" ").into()
@@ -490,8 +491,6 @@ struct Reader<'a> {
     gap: f32,
     /// A space that came now would collapse into nothing.
     after_space: bool,
-    /// The block has a line break, so it takes a row even without text.
-    had_break: bool,
     /// The sign of the item that is being read, until a block takes it.
     marker: Option<TextSpan>,
 }
@@ -506,7 +505,6 @@ impl<'a> Reader<'a> {
             pieces: Vec::new(),
             gap: 0.,
             after_space: true,
-            had_break: false,
             marker: None,
         }
     }
@@ -578,7 +576,6 @@ impl<'a> Reader<'a> {
                     '\n' => {
                         shown.push('\n');
                         column = 0;
-                        self.had_break = true;
                     }
                     other => {
                         shown.push(other);
@@ -645,7 +642,6 @@ impl<'a> Reader<'a> {
         self.trim_space();
         self.append("\n".into());
         self.after_space = true;
-        self.had_break = true;
     }
 
     /// Where a block that ends now stands.
@@ -665,18 +661,8 @@ impl<'a> Reader<'a> {
 
     fn end_block(&mut self) {
         self.trim_space();
-        // A line break at the end of a block adds no row.
-        if let Some((text, _)) = self.pieces.last_mut()
-            && text.ends_with('\n')
-        {
-            text.pop();
-            if text.is_empty() {
-                self.pieces.pop();
-            }
-        }
         self.after_space = true;
-        let had_break = std::mem::take(&mut self.had_break);
-        if self.pieces.is_empty() && !had_break {
+        if self.pieces.is_empty() {
             return;
         }
         let pieces = self.pieces.drain(..);
@@ -994,8 +980,10 @@ impl<'a> Reader<'a> {
             }
             if is_shown && self.stack[depth].is_block {
                 let is_item = self.stack[depth].name == "li";
-                // An item without text still has its row and its sign.
-                self.had_break |= is_item && self.marker.is_some();
+                if is_item && self.marker.is_some() && self.pieces.is_empty() {
+                    // An item without text still has its row and its sign.
+                    self.append("\n".into());
+                }
                 self.end_block();
                 if is_item {
                     self.marker = None;
@@ -1177,8 +1165,6 @@ mod tests {
             }
             if block.is_rule {
                 parts.push("---".into());
-            } else if block.spans.is_empty() {
-                parts.push("(empty row)".into());
             }
             parts.extend(block.spans.iter().map(piece));
             parts.join(" ")
@@ -1375,18 +1361,15 @@ mod tests {
             &["'one\\ntwo\\nthree\\nfour\\nfive'"],
         );
         reads("a <br> b", &["'a\\nb'"]);
-        reads("one<br>", &["'one'"]);
+        reads("one<br>", &["'one\\n'"]);
         reads("<br>a", &["'\\na'"]);
         reads("a<br><br>b", &["'a\\n\\nb'"]);
-        reads("<p>one<br></p><p>two</p>", &["'one'", "^16 'two'"]);
-        reads("<p><br></p>x", &["(empty row)", "^16 'x'"]);
-        reads(
-            "<p>a</p><br><p>b</p>",
-            &["'a'", "^16 (empty row)", "^16 'b'"],
-        );
-        reads("<div>a<br></div>b", &["'a'", "'b'"]);
-        reads("a<br><p>b</p>", &["'a'", "^16 'b'"]);
-        reads("<p>a</p><br>", &["'a'", "^16 (empty row)"]);
+        reads("<p>one<br></p><p>two</p>", &["'one\\n'", "^16 'two'"]);
+        reads("<p><br></p>x", &["'\\n'", "^16 'x'"]);
+        reads("<p>a</p><br><p>b</p>", &["'a'", "^16 '\\n'", "^16 'b'"]);
+        reads("<div>a<br></div>b", &["'a\\n'", "'b'"]);
+        reads("a<br><p>b</p>", &["'a\\n'", "^16 'b'"]);
+        reads("<p>a</p><br>", &["'a'", "^16 '\\n'"]);
         reads(
             "<p>one</p>two<br>three<p>four</p>",
             &["'one'", "^16 'two\\nthree'", "^16 'four'"],
@@ -1516,7 +1499,7 @@ mod tests {
         reads("<li>a</li><li>b</li>", &["'a'", "'b'"]);
         reads(
             "<ul><li></li><li>b</li></ul>",
-            &[">40 (•) (empty row)", ">40 (•) 'b'"],
+            &[">40 (•) '\\n'", ">40 (•) 'b'"],
         );
         reads(
             r#"<ul style="list-style:none"><li>a</li></ul>"#,
@@ -1543,7 +1526,7 @@ mod tests {
         );
         reads(
             "<ul><li>a<br></li><li><br>b</li></ul>",
-            &[">40 (•) 'a'", ">40 (•) '\\nb'"],
+            &[">40 (•) 'a\\n'", ">40 (•) '\\nb'"],
         );
         reads(
             "<p>Hi</p>\n<ul>\n  <li>one</li>\n  <li>two</li>\n</ul>\n<p>Bye</p>\n",
@@ -1664,8 +1647,8 @@ mod tests {
     fn keeps_the_white_space_of_preformatted_text() {
         reads("<pre>\nline1\n  line2</pre>", &["'line1\\n  line2'{mono}"]);
         reads("<pre>a\tb</pre>b", &["'a       b'{mono}", "^16 'b'"]);
-        reads("<pre>a\n</pre>", &["'a'{mono}"]);
-        reads("<pre>\n\n</pre>x", &["(empty row)", "^16 'x'"]);
+        reads("<pre>a\n</pre>", &["'a\\n'{mono}"]);
+        reads("<pre>\n\n</pre>x", &["'\\n'{mono}", "^16 'x'"]);
         reads(r#"<span style="white-space: pre">a  b</span>"#, &["'a  b'"]);
         reads("<listing>\na  b</listing>", &["'a  b'{mono}"]);
     }
@@ -1690,5 +1673,6 @@ mod tests {
         assert_eq!(text.as_ref(), "Sign up now or later");
         assert_eq!(plain("Fish &amp; chips").as_ref(), "Fish & chips");
         assert_eq!(plain("<hr><p></p>").as_ref(), "");
+        assert_eq!(plain("one<br><p><br></p>two").as_ref(), "one two");
     }
 }

@@ -18,8 +18,8 @@ use futures::future::BoxFuture;
 use gpui::{
     AnyView, App, Background, BackgroundExecutor, Bounds, Entity, Focusable, KeyUpEvent, Keystroke,
     Length, Modifiers, MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta,
-    ScrollEvent, SharedString, Size, TestAppContext, VisualTestContext, Window, div, point,
-    prelude::*, px, rgb, size,
+    ScrollEvent, SharedString, Size, TestAppContext, VisualTestContext, Window, WindowOptions, div,
+    point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 
@@ -738,6 +738,30 @@ impl Scene<'_> {
     pub fn hand_in(&mut self) {
         self.click("send");
         self.wait(2.);
+    }
+
+    /// Closes the window. The app keeps the scene, and shows it alone in another window of the
+    /// same size once `meanwhile` is over.
+    pub async fn change_window(&mut self, meanwhile: impl FnOnce(&mut Self)) {
+        let bounds = self.cx.update(|window, _| {
+            window.remove_window();
+            window.window_bounds()
+        });
+        self.cx.run_until_parked();
+        meanwhile(self);
+        self.cx.run_until_parked();
+        let options = WindowOptions {
+            window_bounds: Some(bounds),
+            ..WindowOptions::default()
+        };
+        let view = self.view.clone();
+        let window = self
+            .cx
+            .cx
+            .update(|cx| cx.open_window(options, |_, _| view))
+            .await;
+        *self.cx = VisualTestContext::from_window(window.unwrap().into(), self.cx);
+        self.cx.run_until_parked();
     }
 }
 

@@ -53,7 +53,7 @@ pub(super) fn serve_with_contact(harness: &TestHarness) {
     harness.transport.set_handler(answer_with_contact);
 }
 
-fn answer_with_contact(request: &HttpRequest) -> airship_core::Result<HttpResponse> {
+pub(super) fn answer_with_contact(request: &HttpRequest) -> airship_core::Result<HttpResponse> {
     if request.url.contains(APP_PATH) {
         return listing(json!([payload(
             "app_config",
@@ -412,24 +412,22 @@ async fn content_of_the_previous_contact_disappears_at_once() {
 }
 
 #[tokio::test]
-async fn a_listing_that_arrives_for_the_previous_contact_is_dropped() {
+async fn a_listing_that_arrives_for_the_previous_contact_makes_way_for_the_new_one_at_once() {
     let harness = harness();
-    let remote = remote_data(&harness);
-    let slot: Arc<Mutex<Option<RemoteData>>> = Arc::new(Mutex::new(Some(remote.clone())));
+    let identity = FakeIdentity::new();
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    let to_switch = Mutex::new(Some(remote.clone()));
     harness.transport.set_handler(move |request| {
-        if request.url.contains(APP_PATH) {
-            return listing(json!([payload(
-                "app_config",
-                json!({ "fetch_contact_remote_data": true })
-            )]));
-        }
-        if let Some(remote) = slot.lock().take() {
+        if request.url.contains("contact-1")
+            && let Some(remote) = to_switch.lock().take()
+        {
+            *identity.contact_id.lock() = "contact-2".into();
             remote.contact_changed(&"contact-2".into());
         }
-        listing(json!([payload("personal", json!({}))]))
+        answer_with_contact(request)
     });
     remote.latest().await.unwrap();
-    assert_eq!(types(&remote), ["app_config"]);
+    assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
 }
 
 #[tokio::test]
@@ -641,6 +639,23 @@ async fn contact_content_is_deleted_during_the_opt_out() {
         !is_contact_content_kept(&harness.storage),
         "a quit leaves it"
     );
+}
+
+#[tokio::test]
+async fn a_stored_listing_is_shown_only_to_the_contact_it_is_for() {
+    for (contact, shown, is_kept) in [
+        ("contact-1", &["app_config", "for_contact_1"][..], true),
+        ("contact-2", &["app_config"][..], false),
+    ] {
+        let storage = storage_with_contact_content().await;
+        let next = harness_with(test_config(), storage.clone());
+        serve_with_contact(&next);
+        let identity = FakeIdentity::new();
+        *identity.contact_id.lock() = contact.into();
+        let remote = RemoteData::new(next.context.clone(), identity).unwrap();
+        assert_eq!(types(&remote), shown, "{contact}");
+        assert_eq!(is_contact_content_kept(&storage), is_kept, "{contact}");
+    }
 }
 
 #[tokio::test]

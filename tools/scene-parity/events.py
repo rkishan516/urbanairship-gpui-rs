@@ -9,9 +9,11 @@ CASE is a file as in tools/scene-parity/events/, which are all run when none is 
 
 Every run is done twice, by drive.mjs in the browser and by scene_shot in a window, each against
 a mock server of its own. The in-app events that reached the two servers are compared: how many
-there are, their order, all their fields, and when they came. Ids that are new in every run count
-as equal when both sides have one. What comes after the last step is left out, because the window
-closes then and the page does not. DIR/events.json holds the events and what differs.
+there are, their order, all their fields with their types, and when they came. Ids that are new in
+every run count as equal when both sides have one and repeat it in the same places. What comes after
+the last step is left out, because the window closes then and the page does not. A run without any
+event on both sides compares nothing and did not work. DIR/events.json holds the events and what
+differs.
 
 A time counts from the step of the flow that came before, because the two runners need different
 times to find a button. The events at the opening count from the first of them. A time that an
@@ -24,7 +26,9 @@ The exit code is 0 when nothing differs, 1 when something does, and 2 when a run
 
 import argparse
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -47,10 +51,20 @@ OPENING = [
 ]
 # The user does something in these, and the events that follow are the answer.
 INPUTS = {"click", "drag", "wheel", "type", "key"}
-# Members that are new in every run, or that name the machine. Only their presence is compared.
-RUN_IDS = {"channel_id", "contact_id", "session_id", "trigger_session_id", "message_id",
-           "language", "country"}
+# Members that are new in every run.
+RUN_IDS = {"channel_id", "contact_id", "session_id", "trigger_session_id", "message_id"}
+# Members that name the machine. Only that they say something is compared.
+MACHINE = {"language", "country"}
 TIMES = {"display_time"}
+SECONDS = re.compile(r"\d+(\.\d+)?")
+
+
+def milliseconds(text):
+    """The seconds that `text` names, or None when it is no such number."""
+    if not isinstance(text, str) or not SECONDS.fullmatch(text):
+        return None
+    time_ms = float(text) * 1000
+    return time_ms if math.isfinite(time_ms) else None
 
 
 def recorded(path):
@@ -64,7 +78,9 @@ def recorded(path):
         if request["status"] != 200:
             continue
         for event in request["body"]:
-            time_ms = float(event["time"]) * 1000
+            time_ms = milliseconds(event["time"])
+            if time_ms is None:
+                raise Refusal(f"{path} has an event with the time {event['time']!r}")
             if event["type"].startswith("in_app_"):
                 events.append({"type": event["type"], "ms": time_ms, "data": event["data"]})
             elif event["data"].get("event_name") == TRIGGER:
@@ -108,32 +124,56 @@ def leaves(value, path=""):
         yield path, value
 
 
-def fields_that_differ(web, here, allowed_ms):
+def says_something(value):
+    return isinstance(value, str) and value != ""
+
+
+class SameIds:
+    """Which id of the web stands for which one here, in all events of a run."""
+
+    def __init__(self):
+        self.here, self.web = {}, {}
+
+    def fit(self, web, here):
+        if web not in self.here and here not in self.web:
+            self.here[web], self.web[here] = here, web
+        return self.here.get(web) == here
+
+
+def fields_that_differ(web, here, allowed_ms, ids):
     web, here = dict(leaves(web)), dict(leaves(here))
     for path in sorted(web.keys() | here.keys()):
         name = path.rsplit(".", 1)[-1]
+        both = [side.get(path) for side in (web, here)]
+        times = [milliseconds(it) for it in both] if name in TIMES else [None]
         if path not in here:
             yield f"{path} is {json.dumps(web[path])} on web and missing here"
         elif path not in web:
             yield f"{path} is {json.dumps(here[path])} here and missing on web"
-        elif name in RUN_IDS or web[path] == here[path]:
-            continue
-        elif name in TIMES and type(web[path]) is type(here[path]):
-            apart = abs(float(web[path]) - float(here[path])) * 1000
-            if apart > allowed_ms:
+        elif None not in times:
+            if abs(times[0] - times[1]) > allowed_ms:
                 yield (f"{path} is {web[path]} on web and {here[path]} here, "
                        f"with {round(allowed_ms)} ms allowed")
-        else:
+        elif name in RUN_IDS and all(map(says_something, both)):
+            if not ids.fit(*both):
+                yield (f"{path} is {json.dumps(web[path])} on web and {json.dumps(here[path])} "
+                       f"here, and one of them stands for another id elsewhere")
+        elif name in MACHINE and all(map(says_something, both)):
+            continue
+        elif (name in RUN_IDS | MACHINE | TIMES or type(both[0]) is not type(both[1])
+              or both[0] != both[1]):
             yield f"{path} is {json.dumps(web[path])} on web and {json.dumps(here[path])} here"
 
 
 def compared(web, here, tolerance_ms=TOLERANCE_MS):
     """What differs between two lists of events from `timed`, as sentences."""
+    if not web and not here:
+        raise Refusal("there is nothing to compare, because neither side reports an event")
     order = [[event["type"] for event in side] for side in (web, here)]
     if order[0] != order[1]:
         return [f"web reports {', '.join(order[0]) or 'nothing'}; "
                 f"here come {', '.join(order[1]) or 'none'}"]
-    told, apart = [], [0]
+    told, apart, ids = [], [0], SameIds()
     for index, (theirs, ours) in enumerate(zip(web, here)):
         name = f"{index + 1} {theirs['type']}"
         if theirs["step"] != ours["step"]:
@@ -144,7 +184,7 @@ def compared(web, here, tolerance_ms=TOLERANCE_MS):
         apart.append(ours["ms"] - theirs["ms"])
         allowed = tolerance_ms + max(apart) - min(apart)
         told += [f"{name}: {what}"
-                 for what in fields_that_differ(theirs["data"], ours["data"], allowed)]
+                 for what in fields_that_differ(theirs["data"], ours["data"], allowed, ids)]
     return told
 
 
@@ -230,7 +270,10 @@ def compare_once(run, options, binaries, running):
         except (Refusal, OSError) as trouble:
             entry["error"] = f"{which}: {trouble}"
             return entry
-    entry["differs"] = compared(entry["web"], entry["here"], options.tolerance_ms)
+    try:
+        entry["differs"] = compared(entry["web"], entry["here"], options.tolerance_ms)
+    except Refusal as trouble:
+        entry["error"] = str(trouble)
     return entry
 
 

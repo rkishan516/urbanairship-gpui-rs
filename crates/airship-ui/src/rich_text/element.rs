@@ -255,7 +255,9 @@ fn request_even_rows(extents: Rc<Extents>, window: &mut Window, cx: &mut App) ->
     };
     let rows = window.request_measured_layout(style, move |known, available, window, _| {
         let rows = extents.at(room(known, available), window).even_rows;
-        size(pixel * rows.unwrap_or(0) as f32, px(0.))
+        // GPUI rounds up, and three times a pixel at a scale of 1.75 is a little more than three.
+        let pixels = (rows.unwrap_or(0) as f32 - 0.5).max(0.);
+        size(pixel * pixels, px(0.))
     });
     let mut parent = Style {
         align_self: Some(AlignSelf::Start),
@@ -272,15 +274,15 @@ fn request_even_rows(extents: Rc<Extents>, window: &mut Window, cx: &mut App) ->
 /// GPUI tells where a box is in whole device pixels. The words of a browser start at the part of
 /// a pixel where the layout puts them. This box is a device pixel wide and high, and the probes in
 /// it are moved by parts of that, so their rounding tells where the place is.
-struct Anchor {
+pub(crate) struct Anchor {
     /// In parts of the box of the text.
     at: Point<f32>,
-    pixel: LayoutId,
+    pub pixel: LayoutId,
     probes: [LayoutId; 5],
 }
 
 impl Anchor {
-    fn request(at: Point<f32>, window: &mut Window, cx: &mut App) -> Self {
+    pub fn request(at: Point<f32>, window: &mut Window, cx: &mut App) -> Self {
         let inside = |at: Point<f32>, size| {
             let mut style = Style {
                 position: Position::Absolute,
@@ -303,7 +305,7 @@ impl Anchor {
     }
 
     /// The exact top left of the text whose rounded box is `bounds`.
-    fn origin(&self, bounds: Bounds<Pixels>, window: &mut Window) -> Point<Pixels> {
+    pub fn origin(&self, bounds: Bounds<Pixels>, window: &mut Window) -> Point<Pixels> {
         let scale = window.scale_factor();
         let pixel = window.layout_bounds(self.pixel).origin;
         let probes = self.probes.map(|probe| window.layout_bounds(probe));

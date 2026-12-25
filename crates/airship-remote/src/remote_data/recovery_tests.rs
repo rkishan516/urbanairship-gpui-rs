@@ -10,7 +10,7 @@ use airship_core::{
 use serde_json::{Value, json};
 
 use super::{
-    tests::{serve_with_contact, types},
+    tests::{answer_with_contact, serve_with_contact, types},
     *,
 };
 use crate::testing::{APP_PATH, FakeIdentity, remote_data, serve, settle};
@@ -145,6 +145,35 @@ async fn a_contact_change_during_the_write_leaves_nothing_of_the_previous_contac
 
     assert_eq!(types(&remote), ["app_config"]);
     assert_eq!(harness.storage.get(CONTACT_KEY).unwrap(), None);
+}
+
+/// The wait is the server's, not that of the contact it answered.
+#[tokio::test]
+async fn a_contact_change_does_not_shorten_the_wait_that_the_server_asked_for() {
+    let harness = harness();
+    let identity = FakeIdentity::new();
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    let to_switch = Mutex::new(Some(remote.clone()));
+    harness.transport.set_handler(move |request| {
+        if request.url.contains("contact-1")
+            && let Some(remote) = to_switch.lock().take()
+        {
+            *identity.contact_id.lock() = "contact-2".into();
+            remote.contact_changed(&"contact-2".into());
+            let mut refusal = json_response(429, Value::Null)?;
+            refusal.headers.push(("Retry-After".into(), "60".into()));
+            return Ok(refusal);
+        }
+        answer_with_contact(request)
+    });
+    remote.start();
+    settle().await;
+    harness.clock.advance(Duration::from_secs(59));
+    settle().await;
+    assert_eq!(harness.transport.requests_to("contact-2").len(), 0);
+    harness.clock.advance(Duration::from_secs(1));
+    settle().await;
+    assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
 }
 
 #[tokio::test]

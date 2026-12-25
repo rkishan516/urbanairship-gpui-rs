@@ -31,7 +31,7 @@ pub(crate) use pager_gesture::{Under, note_front};
 pub(crate) use selection::{PressOn, Texts};
 
 use crate::check::can_display;
-use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
+use crate::draw::{Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage};
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
 use crate::paint_order::PaintOrder;
@@ -105,7 +105,7 @@ pub struct SceneView {
     pager_press: Option<PagerPress>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
-    pub(crate) radials: HashMap<(NodeId, usize), Radial>,
+    pub(crate) composites: HashMap<(NodeId, usize), Composite>,
     pub(crate) images: HashMap<(NodeId, usize), RetainedImage>,
     /// The media that the page waits for.
     pub(crate) held_media: HashSet<NodeId>,
@@ -173,7 +173,6 @@ impl SceneView {
             cx.on_focus_lost(window, Self::keep_focus),
             cx.observe_keystrokes(Self::copy_on_key),
             cx.on_release_in(window, |this, window, cx| {
-                this.free_gradients(window);
                 this.restore_focus(window, cx);
             }),
         ];
@@ -190,7 +189,7 @@ impl SceneView {
             front: None,
             pager_press: None,
             scrolls: HashMap::new(),
-            radials: HashMap::new(),
+            composites: HashMap::new(),
             images: HashMap::new(),
             held_media: HashSet::new(),
             media_timeouts: HashMap::new(),

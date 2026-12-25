@@ -5,9 +5,9 @@ use std::time::Duration;
 use airship_layout::model::{Binding, CornerRadius, Icon, Shape, ShapeKind};
 use airship_layout::scene::SceneState;
 use gpui::{
-    Animation, AnimationExt, AnyElement, BorderStyle, Bounds, ContentMask, Corners, ElementId,
-    Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window, canvas, div, point, px,
-    quad, size, transparent_black,
+    Animation, AnimationExt, AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Div,
+    ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Styled,
+    Window, canvas, div, point, px, quad, relative, size, transparent_black,
 };
 
 use super::icon::Glyph;
@@ -90,27 +90,16 @@ pub(super) fn stack(id: impl Into<ElementId>, layers: Vec<Layer>) -> AnyElement 
         .iter()
         .any(|layer| matches!(layer, Layer::Glyph(glyph) if glyph.spins()));
     let area = div().absolute().inset_0();
-    let picture = move |turn: f32| {
-        let layers = layers.clone();
-        canvas(
-            |_, _, _| {},
-            move |area, _, window, _| {
-                for layer in &layers {
-                    layer.paint(area, turn, window);
-                }
-            },
-        )
-        .size_full()
-    };
+    let drawn = move |turn: f32| layers.clone().into_iter().map(move |it| it.draw(turn));
     if spins {
         area.with_animation(
             id,
             Animation::new(SPINNER_TURN).repeat(),
-            move |area, turn| area.child(picture(turn)),
+            move |area, turn| area.children(drawn(turn)),
         )
         .into_any_element()
     } else {
-        area.child(picture(0.)).into_any_element()
+        area.children(drawn(0.)).into_any_element()
     }
 }
 
@@ -122,6 +111,24 @@ fn fit(area: Bounds<Pixels>, aspect_ratio: f32, scale: f32) -> Bounds<Pixels> {
 }
 
 impl Layer {
+    /// An element as large as the parent that starts where the layer does. In the layout that
+    /// place is rounded to whole pixels, as in a browser.
+    fn draw(self, turn: f32) -> Div {
+        let (name, start) = match self {
+            Self::Shape { .. } => ("shape", 0.),
+            Self::Glyph(glyph) => ("icon", (1. - glyph.scale) / 2.),
+        };
+        let paint =
+            move |area, (), window: &mut Window, _: &mut App| self.paint(area, turn, window);
+        div()
+            .debug_selector(|| name.into())
+            .absolute()
+            .top(relative(start))
+            .left(relative(start))
+            .size_full()
+            .child(canvas(|_, _, _| {}, paint).size_full())
+    }
+
     fn paint(&self, area: Bounds<Pixels>, turn: f32, window: &mut Window) {
         match self {
             Self::Glyph(glyph) => glyph.paint(area, turn, window),

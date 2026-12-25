@@ -7,12 +7,13 @@
 
 use std::cell::RefCell;
 use std::panic::Location;
+use std::sync::Arc;
 
 use gpui::{
     A11ySubtreeBuilder, AnyElement, App, Bounds, ContentMask, Corners, CornersRefinement, Edges,
     Element, ElementId, Fill, GlobalElementId, InspectorElementId, InteractiveElement,
-    Interactivity, LayoutId, ParentElement, Pixels, Refineable, Size, StatefulInteractiveElement,
-    Style, StyleRefinement, Styled, Window,
+    Interactivity, LayoutId, ParentElement, Pixels, Refineable, RenderImage, Size,
+    StatefulInteractiveElement, Style, StyleRefinement, Styled, Window,
     accesskit::{Node, Role},
     px,
 };
@@ -50,7 +51,7 @@ impl RoundedRect {
         Self { bounds, radii }
     }
 
-    fn is_square(&self) -> bool {
+    pub fn is_square(&self) -> bool {
         self.radii == Corners::default()
     }
 
@@ -146,6 +147,18 @@ fn cut(rect: RoundedRect) -> Option<Cut> {
 /// outlines around what is painted now.
 pub(crate) fn picture(frame: RoundedRect, placed: Bounds<Pixels>) -> Option<RoundedRect> {
     OUTLINES.with_borrow(|outlines| frame.picture_in(placed, outlines))
+}
+
+/// Paints `image` as large as `bounds`, cut by the [`round_clip`] elements around
+/// it. It is for a canvas in one of them, because GPUI cuts to rectangles only.
+pub fn paint_picture(image: Arc<RenderImage>, bounds: Bounds<Pixels>, window: &mut Window) {
+    let frame = RoundedRect::new(bounds, Corners::default());
+    if let Some(part) = picture(frame, bounds) {
+        // Fails if the graphics card takes no texture of this size.
+        window
+            .paint_image(part.bounds, bounds, part.radii, image, 0, false)
+            .ok();
+    }
 }
 
 /// Ends when it is dropped, so also when painting panics.
@@ -270,9 +283,13 @@ impl<E: Element + Styled> RoundClip<E> {
             return own;
         }
         // The element would paint these over the background that is painted here.
-        let shadows = style.box_shadow.take().unwrap_or_default();
+        let mut shadows = style.box_shadow.take().unwrap_or_default();
         style.background = None;
-        let fill = fill.opacity(style.opacity.unwrap_or(1.));
+        let opacity = style.opacity.unwrap_or(1.);
+        let fill = fill.opacity(opacity);
+        for shadow in &mut shadows {
+            shadow.color = shadow.color.opacity(opacity);
+        }
         let shape = cut.shape();
         window.paint_drop_shadows(bounds, own.radii, &shadows);
         let mask = ContentMask {

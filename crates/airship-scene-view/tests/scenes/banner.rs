@@ -50,6 +50,17 @@ fn the_margin_comes_out_of_a_banners_part_of_the_window(cx: &mut TestAppContext)
     assert_eq!(panel.origin, point(px(270.), px(10.)));
 }
 
+/// As in a browser. Two pixels of the screen are one point here.
+#[gpui::test]
+fn a_banner_halfway_between_two_pixels_goes_right(cx: &mut TestAppContext) {
+    let mut view = banner("top", json!({}), empty("#FF0000"));
+    view["presentation"]["default_placement"]["size"]["width"] = json!(399.5);
+    let mut scene = Scene::open(cx, layout(&view));
+    scene.resize_window(1000., 800.);
+    scene.wait(0.5);
+    assert_eq!(scene.at("panel").origin, point(px(300.5), px(10.)));
+}
+
 #[gpui::test]
 fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
