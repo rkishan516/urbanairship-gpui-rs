@@ -205,14 +205,6 @@ impl Options {
         self
     }
 
-    /// Does not show a message with a custom view unless [`SceneExtensions::provides`] says
-    /// that the app has it. By default such a message shows, and a custom view that nobody
-    /// draws is an empty place in it, as in the web SDK.
-    pub fn require_custom_views(mut self) -> Self {
-        self.hooks.requires_custom_views = true;
-        self
-    }
-
     /// Goes to the app's own page when a message or a push opens a preference center by its id.
     pub fn on_open_preference_center(mut self, open: impl Fn(&str, &mut App) + 'static) -> Self {
         self.hooks.open_preference_center = Some(Rc::new(open));
@@ -282,6 +274,14 @@ impl Options {
         prepare: impl FnOnce(&Airship, &mut App) -> Result<()> + 'static,
     ) -> Self {
         self.before_start = Some(Box::new(prepare));
+        self
+    }
+
+    /// Does not show a message with a custom view unless [`SceneExtensions::provides`] says
+    /// that the app has it. By default such a message shows, and a custom view that nobody
+    /// draws is an empty place in it, as in the web SDK.
+    pub fn require_custom_views(mut self) -> Self {
+        self.hooks.requires_custom_views = true;
         self
     }
 
