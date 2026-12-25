@@ -51,11 +51,17 @@ OPENING = [
 ]
 # The user does something in these, and the events that follow are the answer.
 INPUTS = {"click", "drag", "wheel", "type", "key"}
+# Stands for any index of a list in the places below. An author may use the same names in the
+# reporting context and metadata, so a name alone says nothing.
+EACH = object()
 # Members that are new in every run.
-RUN_IDS = {"channel_id", "contact_id", "session_id", "trigger_session_id", "message_id"}
+RUN_IDS = {("session_id",), ("device", "channel_id"), ("device", "contact_id"),
+           ("id", "message_id"), ("context", "display", "trigger_session_id")}
 # Members that name the machine. Only that they say something is compared.
-MACHINE = {"language", "country"}
-TIMES = {"display_time"}
+MACHINE = {("locale", "language"), ("locale", "country")}
+TIMES = {("resolution", "display_time"), ("page_history", EACH, "display_time"),
+         ("viewed_pages", EACH, "display_time"),
+         ("context", "pager", "page_history", EACH, "display_time")}
 SECONDS = re.compile(r"\d+(\.\d+)?")
 
 
@@ -112,16 +118,22 @@ def timed(events, trigger, steps):
     return events
 
 
-def leaves(value, path=""):
-    """Every value in `value` with its path."""
+def leaves(value, path=()):
+    """Every value in `value` with its path, of keys as text and indexes as numbers."""
     if isinstance(value, dict) and value:
         for key, inner in value.items():
-            yield from leaves(inner, f"{path}.{key}" if path else key)
+            yield from leaves(inner, (*path, key))
     elif isinstance(value, list) and value:
         for index, inner in enumerate(value):
-            yield from leaves(inner, f"{path}[{index}]")
+            yield from leaves(inner, (*path, index))
     else:
         yield path, value
+
+
+def spelled(path):
+    """The path as a sentence names it. A key that could be read as a path is in quotes."""
+    return "".join(f".{part}" if isinstance(part, str) and part.isidentifier()
+                   else f"[{json.dumps(part)}]" for part in path).removeprefix(".")
 
 
 def says_something(value):
@@ -142,27 +154,28 @@ class SameIds:
 
 def fields_that_differ(web, here, allowed_ms, ids):
     web, here = dict(leaves(web)), dict(leaves(here))
-    for path in sorted(web.keys() | here.keys()):
-        name = path.rsplit(".", 1)[-1]
+    for path in sorted(web.keys() | here.keys(), key=spelled):
+        name = spelled(path)
+        place = tuple(EACH if isinstance(part, int) else part for part in path)
         both = [side.get(path) for side in (web, here)]
-        times = [milliseconds(it) for it in both] if name in TIMES else [None]
+        times = [milliseconds(it) for it in both] if place in TIMES else [None]
         if path not in here:
-            yield f"{path} is {json.dumps(web[path])} on web and missing here"
+            yield f"{name} is {json.dumps(web[path])} on web and missing here"
         elif path not in web:
-            yield f"{path} is {json.dumps(here[path])} here and missing on web"
+            yield f"{name} is {json.dumps(here[path])} here and missing on web"
         elif None not in times:
             if abs(times[0] - times[1]) > allowed_ms:
-                yield (f"{path} is {web[path]} on web and {here[path]} here, "
+                yield (f"{name} is {web[path]} on web and {here[path]} here, "
                        f"with {round(allowed_ms)} ms allowed")
-        elif name in RUN_IDS and all(map(says_something, both)):
+        elif place in RUN_IDS and all(map(says_something, both)):
             if not ids.fit(*both):
-                yield (f"{path} is {json.dumps(web[path])} on web and {json.dumps(here[path])} "
+                yield (f"{name} is {json.dumps(web[path])} on web and {json.dumps(here[path])} "
                        f"here, and one of them stands for another id elsewhere")
-        elif name in MACHINE and all(map(says_something, both)):
+        elif place in MACHINE and all(map(says_something, both)):
             continue
-        elif (name in RUN_IDS | MACHINE | TIMES or type(both[0]) is not type(both[1])
+        elif (place in RUN_IDS | MACHINE | TIMES or type(both[0]) is not type(both[1])
               or both[0] != both[1]):
-            yield f"{path} is {json.dumps(web[path])} on web and {json.dumps(here[path])} here"
+            yield f"{name} is {json.dumps(web[path])} on web and {json.dumps(here[path])} here"
 
 
 def compared(web, here, tolerance_ms=TOLERANCE_MS):

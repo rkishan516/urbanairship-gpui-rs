@@ -35,8 +35,9 @@ def recording(*reported, trigger=1000.0, status=200):
 
 
 def display_and_end(display_ms, end_ms, display_time):
-    return [("in_app_display", display_ms, {"session_id": "s", "language": "en", "page_index": 1}),
-            ("in_app_resolution", end_ms, {"display_time": display_time})]
+    return [("in_app_display", display_ms, {"session_id": "s", "locale": {"language": "en"},
+                                              "page_index": 1}),
+            ("in_app_resolution", end_ms, {"resolution": {"display_time": display_time}})]
 
 
 def flow(wait_ms, click_ms):
@@ -93,13 +94,13 @@ class Events(unittest.TestCase):
             'session_id is "s" on web and missing here': lambda it: it[0]["data"].pop("session_id"),
             "extra is null here and missing on web": lambda it: it[0]["data"].update(extra=None),
             "display_time is 1.115 on web and 1.300 here, with 100 ms allowed":
-                lambda it: it[1]["data"].update(display_time="1.300"),
+                lambda it: it[1]["data"]["resolution"].update(display_time="1.300"),
             'display_time is "1.115" on web and 1.115 here':
-                lambda it: it[1]["data"].update(display_time=1.115),
+                lambda it: it[1]["data"]["resolution"].update(display_time=1.115),
             'display_time is "1.115" on web and "nan" here':
-                lambda it: it[1]["data"].update(display_time="nan"),
+                lambda it: it[1]["data"]["resolution"].update(display_time="nan"),
             'display_time is "1.115" on web and "soon" here':
-                lambda it: it[1]["data"].update(display_time="soon"),
+                lambda it: it[1]["data"]["resolution"].update(display_time="soon"),
             "page_index is 1 on web and true here":
                 lambda it: it[0]["data"].update(page_index=True),
             "page_index is 1 on web and 1.0 here":
@@ -108,7 +109,8 @@ class Events(unittest.TestCase):
                 lambda it: it[0]["data"].update(session_id=None),
             'session_id is "s" on web and "" here':
                 lambda it: it[0]["data"].update(session_id=""),
-            'language is "en" on web and "" here': lambda it: it[0]["data"].update(language=""),
+            'language is "en" on web and "" here':
+                lambda it: it[0]["data"]["locale"].update(language=""),
         }
         for expected, change in cases.items():
             with self.subTest(expected):
@@ -116,13 +118,47 @@ class Events(unittest.TestCase):
                 self.assertEqual(len(told), 1, told)
                 self.assertIn(expected, told[0])
         self.assertEqual(changed(lambda it: it[0]["data"].update(session_id="t")), [])
-        self.assertEqual(changed(lambda it: it[0]["data"].update(language="de")), [])
+        self.assertEqual(changed(lambda it: it[0]["data"]["locale"].update(language="de")), [])
+
+    def compared_data(self, web, here):
+        return events.compared(*([{"type": "in_app_display", "step": 0, "after_ms": 0, "ms": 0,
+                                   "data": data}] for data in (web, here)))
+
+    def test_what_an_author_names_like_a_run_id_a_time_or_the_machine_is_compared(self):
+        for place in ["reporting_context", "reporting_metadata"]:
+            for name, web, here in [("country", "NZ", "PE"), ("language", "basic", "cobol"),
+                                    ("session_id", "winter", "summer"),
+                                    ("message_id", "first", "second"),
+                                    ("display_time", "5.000", "5.050")]:
+                with self.subTest(place=place, name=name):
+                    self.assertEqual(
+                        self.compared_data({place: {name: web}}, {place: {name: here}}),
+                        [f'1 in_app_display: {place}.{name} is "{web}" on web and "{here}" here'])
+
+    def test_the_time_of_a_page_may_differ_a_little_wherever_an_event_names_it(self):
+        def pages(time):
+            page = [{"display_time": "1.000"}, {"display_time": time}]
+            return {"context": {"pager": {"page_history": page}}, "page_history": page,
+                    "viewed_pages": page}
+
+        self.assertEqual(self.compared_data(pages("5.000"), pages("5.050")), [])
+        self.assertEqual(len(self.compared_data(pages("5.000"), pages("5.200"))), 3)
+
+    def test_a_key_with_a_dot_or_a_bracket_is_no_path(self):
+        for web, here, name in [({"a.b": 1}, {"a": {"b": 1}}, '["a.b"]'),
+                                ({"a[0]": 1}, {"a": [1]}, '["a[0]"]'),
+                                ({"0": 1}, [1], '["0"]')]:
+            with self.subTest(web):
+                told = self.compared_data({"note": web}, {"note": here})
+                self.assertEqual(len(told), 2, told)
+                self.assertIn(f"note{name} is 1 on web and missing here", "\n".join(told))
 
     def test_an_id_repeats_where_it_does_on_the_other_side(self):
         def side(*ids):
-            names = ("session_id", "trigger_session_id")
             return [{"type": "in_app_display", "step": 0, "after_ms": 0, "ms": 0,
-                     "data": dict(zip(names, ids[at:at + 2]))} for at in range(0, len(ids), 2)]
+                     "data": {"session_id": session,
+                              "context": {"display": {"trigger_session_id": trigger}}}}
+                    for trigger, session in zip(ids[::2], ids[1::2])]
 
         web = side("a", "b", "a", "c")
         self.assertEqual(events.compared(web, side("1", "2", "1", "3")), [])
