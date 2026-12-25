@@ -2,7 +2,13 @@
 
 mod support;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use airship_core::{
     CoreContext, Emitter, Error, EventStream, Feature, MemoryStorage, Permission,
@@ -321,6 +327,52 @@ async fn a_failed_opt_in_leaves_nothing_behind() {
     app.transport
         .expect_calls(&[&format!("subscribe {KEY}"), "unsubscribe"])
         .await;
+}
+
+/// Refuses the next write once told to.
+struct FailsOnce {
+    inner: MemoryStorage,
+    fails: AtomicBool,
+}
+
+impl Storage for FailsOnce {
+    fn get(&self, key: &str) -> Result<Option<Value>> {
+        self.inner.get(key)
+    }
+
+    fn set(&self, key: &str, value: Value) -> Result<()> {
+        if self.fails.swap(false, Ordering::Relaxed) {
+            return Err(Error::Storage("the disk is full".into()));
+        }
+        self.inner.set(key, value)
+    }
+
+    fn remove(&self, key: &str) -> Result<()> {
+        self.inner.remove(key)
+    }
+
+    fn clear(&self) -> Result<()> {
+        self.inner.clear()
+    }
+}
+
+#[tokio::test]
+async fn an_opt_in_that_could_not_be_stored_is_stored_by_the_next_one() {
+    let storage = MemoryStorage::default();
+    let (mut core, _clock) = core_with(config(), &storage);
+    core.storage = Arc::new(FailsOnce {
+        inner: storage.clone(),
+        fails: AtomicBool::new(true),
+    });
+    let push = PushManager::new(&core, Arc::new(FakeTransport::default())).unwrap();
+    let outcome = soon(push.opt_in()).await;
+    assert!(matches!(outcome, Err(Error::Storage(_))), "{outcome:?}");
+    assert!(!push.is_opted_in());
+
+    soon(push.opt_in()).await.unwrap();
+    assert!(push.is_opted_in());
+    let restarted = start(config(), storage, FakeTransport::default());
+    assert!(restarted.push.is_opted_in());
 }
 
 #[tokio::test]
