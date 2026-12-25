@@ -7,7 +7,7 @@ use super::deadline::seconds;
 use super::protocol::SceneEffect;
 use super::tree::Scope;
 use crate::model::{FormCommand, NodeId, Outcome, StateAction, ViewKind};
-use crate::report::{Cause, Interaction, Report, Resolution};
+use crate::report::{Cause, Interaction, PageView, Report, Resolution};
 
 /// What caused an outcome.
 #[derive(Debug, Clone, Default)]
@@ -41,6 +41,12 @@ pub(super) struct Work {
 pub(super) enum Step {
     Run(Outcome),
     Report(Report),
+    /// The view of a page, once it is known whether the page completes its
+    /// pager.
+    ViewPage {
+        pager: usize,
+        view: PageView,
+    },
 }
 
 /// A tap that waits for the validation of its form.
@@ -48,6 +54,19 @@ pub(super) enum Step {
 pub(super) struct PendingTap {
     pub node: NodeId,
     outcomes: Vec<Outcome>,
+}
+
+impl PendingTap {
+    fn needs_form(&self) -> bool {
+        let is_form_step = |it: &Outcome| matches!(it, Outcome::Form { .. });
+        self.outcomes.iter().any(is_form_step)
+    }
+
+    pub fn submits(&self) -> bool {
+        self.outcomes.contains(&Outcome::Form {
+            command: FormCommand::Submit,
+        })
+    }
 }
 
 impl SceneState {
@@ -79,15 +98,17 @@ impl SceneState {
         let outcome = match step {
             Step::Run(outcome) => outcome,
             Step::Report(report) => {
-                if !self.is_over {
-                    self.report(report, &origin);
-                }
+                self.report(report, &origin);
+                return;
+            }
+            Step::ViewPage { pager, view } => {
+                self.report_page_view(pager, view, origin);
                 return;
             }
         };
         // Actions listed after a dismissal still run. Nothing else has a
         // scene left to act on.
-        if self.is_over && !matches!(outcome, Outcome::RunActions { .. }) {
+        if !self.is_open() && !matches!(outcome, Outcome::RunActions { .. }) {
             return;
         }
         match outcome {
@@ -167,16 +188,16 @@ impl SceneState {
     /// form is not valid.
     pub(super) fn tap_button(&mut self, node: NodeId, outcomes: Vec<Outcome>) {
         self.effects.push(SceneEffect::ClearFocus);
-        let is_form_step = |it: &Outcome| matches!(it, Outcome::Form { .. });
-        let needs_form = outcomes.iter().any(is_form_step);
         let tap = PendingTap { node, outcomes };
         match self.origin(node).scope.form {
-            Some(form) if needs_form => self.validate_for(form, tap),
+            Some(form) if tap.needs_form() => self.validate_for(form, tap),
             _ => self.finish_tap(tap),
         }
     }
 
-    pub(super) fn finish_tap(&mut self, PendingTap { node, outcomes }: PendingTap) {
+    pub(super) fn finish_tap(&mut self, tap: PendingTap) {
+        let (needs_form, submits) = (tap.needs_form(), tap.submits());
+        let PendingTap { node, outcomes } = tap;
         let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
             return;
         };
@@ -189,20 +210,19 @@ impl SceneState {
             button: Some(button.identifier.clone()),
             ..self.origin(node)
         };
+        if let Some(form) = origin.scope.form
+            && submits
+            && !self.is_submitted(form)
+        {
+            self.submit_form(form, &origin);
+        }
         if self.layout.legacy.is_none() {
             let tapped = Report::ButtonTapped(Interaction {
                 identifier: button.identifier.clone(),
-                reporting_metadata: button.reporting_metadata.clone(),
+                // Web SDK 2.25.2 leaves it out for a button that needs the form.
+                reporting_metadata: button.reporting_metadata.clone().filter(|_| !needs_form),
             });
             self.report(tapped, &origin);
-        }
-        let submit = Outcome::Form {
-            command: FormCommand::Submit,
-        };
-        if let Some(form) = origin.scope.form
-            && outcomes.contains(&submit)
-        {
-            self.submit_form(form, &origin);
         }
         self.enqueue(&outcomes, &origin);
     }

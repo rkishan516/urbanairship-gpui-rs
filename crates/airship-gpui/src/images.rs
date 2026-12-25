@@ -3,6 +3,7 @@ use std::{sync::Arc, time::Duration};
 use airship::{CoreContext, Error, Result, Transport};
 use airship_core::{HttpRequest, HttpResponse, Method};
 use airship_ui::ImageLoader;
+use data_url::DataUrl;
 use futures::FutureExt;
 use url::Url;
 
@@ -20,6 +21,12 @@ pub(crate) fn image_loader(core: &CoreContext) -> ImageLoader {
 }
 
 async fn fetch(transport: &dyn Transport, url: &str) -> Result<Vec<u8>> {
+    if let Ok(inline) = DataUrl::process(url) {
+        let bytes = inline.decode_to_vec();
+        return bytes
+            .map(|(bytes, _)| bytes)
+            .map_err(|_| Error::InvalidValue("an image inside a layout is damaged".into()));
+    }
     let mut url: Url = url.parse().map_err(|_| invalid(url))?;
     for _ in 0..=MAX_REDIRECTS {
         if !matches!(url.scheme(), "http" | "https") {

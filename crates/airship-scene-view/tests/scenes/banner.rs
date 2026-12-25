@@ -55,45 +55,40 @@ fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
     scene.wait(2.9);
     assert_eq!(resolution(&mut scene), None);
-    scene.wait(0.2);
-    let expected = json!({ "type": "timed_out", "display_time": "3.000" });
-    assert_eq!(resolution(&mut scene), Some(expected));
-    assert!(!scene.is_dismissed(), "it slides out first");
+    scene.wait(0.3);
+    assert_eq!(resolution(&mut scene), None, "it slides out first");
+    assert!(!scene.is_dismissed());
     scene.wait(0.5);
     assert!(scene.is_dismissed());
+    let expected = json!({ "type": "user_dismissed", "display_time": "3.300" });
+    assert_eq!(resolution(&mut scene), Some(expected));
     assert!(!scene.has("panel"));
 }
 
 #[gpui::test]
-fn the_pointer_keeps_a_banner(cx: &mut TestAppContext) {
+fn a_banner_leaves_on_time_under_the_pointer(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
     scene.wait(1.);
     let middle = scene.at("panel").center();
     scene.hover(middle);
-    scene.wait(10.);
-    assert!(scene.has("panel"));
-    scene.hover(point(px(5.), px(500.)));
-    scene.wait(1.5);
-    assert!(scene.has("panel"), "it counts on from where it stopped");
+    scene.wait(1.);
+    scene.start_drag(middle, point(px(0.), px(-3.)));
     scene.wait(1.5);
     assert!(scene.is_dismissed());
+    let expected = json!({ "type": "user_dismissed", "display_time": "3.300" });
+    assert_eq!(resolution(&mut scene), Some(expected));
 }
 
 #[gpui::test]
-fn a_banner_stays_while_it_has_the_keyboard(cx: &mut TestAppContext) {
+fn a_banner_leaves_on_time_with_the_keyboard_in_it(cx: &mut TestAppContext) {
     let extra = json!({ "duration_seconds": 3 });
     let view = column(vec![button("ok", json!({}))]);
     let mut scene = Scene::open(cx, layout(&banner("top", extra, view)));
     scene.press("tab");
     assert_eq!(scene.focused(), "ok label");
-    scene.wait(10.);
-    assert!(scene.has("panel"));
-    scene.press("shift-tab");
-    assert_eq!(scene.focused(), "Host");
-    scene.wait(2.5);
-    assert!(scene.has("panel"), "it counts on from where it stopped");
-    scene.wait(1.);
+    scene.wait(3.5);
     assert!(scene.is_dismissed());
+    assert_eq!(scene.focused(), "Host");
 }
 
 #[gpui::test]
@@ -117,10 +112,10 @@ fn a_banner_is_dragged_out(cx: &mut TestAppContext) {
     );
 
     scene.drag(middle, point(px(0.), px(-60.)));
-    let resolution = resolution(&mut scene).unwrap();
-    assert_eq!(resolution["type"], "user_dismissed");
     scene.wait(0.5);
     assert!(scene.is_dismissed());
+    let resolution = resolution(&mut scene).unwrap();
+    assert_eq!(resolution["type"], "user_dismissed");
 }
 
 #[gpui::test]
@@ -242,7 +237,7 @@ fn a_quick_click_on_a_banner_counts(cx: &mut TestAppContext) {
         window.dispatch_event(PlatformInput::MouseDown(down), cx);
         window.dispatch_event(PlatformInput::MouseUp(up), cx);
     });
-    scene.cx.run_until_parked();
+    scene.wait(0.5);
     assert!(resolution(&mut scene).is_some());
 }
 

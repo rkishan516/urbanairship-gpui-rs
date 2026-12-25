@@ -711,4 +711,11 @@ impl Scene<'_> {
         let copied = self.cx.read_from_clipboard();
         copied.and_then(|it| it.text()).unwrap_or_default()
     }
+
+    /// Presses the button "send" and waits until the form is validated, also
+    /// when a text was typed just before.
+    pub fn hand_in(&mut self) {
+        self.click("send");
+        self.wait(2.);
+    }
 }

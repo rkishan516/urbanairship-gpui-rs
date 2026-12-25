@@ -639,6 +639,7 @@ Different because of GPUI:
 Limits that this SDK sets itself:
 
 - An image can take 128 MB of memory once it is decoded. A longer animation is cut to the frames that fit, and a larger SVG is drawn smaller. Other images above the limit are not shown.
+- A message shows once all its pictures are loaded. If a picture cannot be loaded, or does not arrive within 30 seconds, the message does not show until the app starts again.
 - An SVG image cannot read files or load anything from the network, so pictures and styles that it links to are missing.
 - Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.
 
@@ -659,6 +660,16 @@ Errors and data:
 - Edits of tags, attributes, and lists go out half a second after the last one. `Airship::shutdown` sends them at once.
 - A start within five minutes of the last one uses the stored messages, flags, and preference centers.
 - Sessions are reported only if analytics is on when the app starts. Switching analytics on or off sends no registration.
+- Tags, attributes, and lists that your app edits right before `identify` or `contact.reset` go to the contact they were made for. The Web SDK sends them to the next one.
+
+Events of scenes:
+
+- The resolution goes out after the exit motion, and the display time counts that motion. The actions of a button run before.
+- Every end of a scene is reported as `user_dismissed` without a button. Other messages report as before.
+- Taps of buttons that validate or submit a form carry no reporting metadata.
+- The first page event has no form context. The view of the last page comes after the completion of the pager.
+- The result of a form comes before the button tap, and includes untouched texts and checkboxes. Texts are not trimmed, and spaces satisfy a required text.
+- A form without a submit button reports too. A submitted form reports the type that its layout names, and an NPS form without a score reports no result.
 
 What users see:
 
@@ -672,15 +683,19 @@ What users see:
 - The longer side of the window decides which design of a scene shows.
 - An open scene keeps its colors when the window turns light or dark.
 - Banners and modals come and go with the transitions of the Web SDK.
+- A message shows only once all its pictures are loaded. Pictures in `data:` URLs load too.
+- A banner leaves on time, also under the pointer or with the keyboard in it.
+- Checking or handing in a form takes one second, or up to two right after typing. An edit meanwhile takes the press back. The buttons of an invalid form do nothing until an answer changes.
 - Forms have no heading and no success message of their own.
 - All subscription modals share one memory of when they were shown, unless you give them ids.
 
 Code that no longer compiles:
 
 - `SceneOptions::follows_appearance` is gone.
-- Tags, attributes, and lists that your app edits right before `identify` or `contact.reset` go to the contact they were made for. The Web SDK sends them to the next one.
 - `TagGroupMutation` is a struct with `set` and `change` instead of an enum.
 - `SpanStyle` and `RunStyle` have new fields. Add `..Default::default()` where you build one.
+- If you drive `SceneState` yourself, send `SceneEvent::Gone` once the scene has left the screen. `SceneView::end` does it for a view.
+- `FormAnswer::Nested` no longer has the response type in its report.
 - `Transition::enter` and `Transition::exit` are an `Option<TransitionEffect>`, and `ModalPlacement` has the new field `web`.
 
 ## Tests

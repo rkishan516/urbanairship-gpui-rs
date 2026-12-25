@@ -70,7 +70,10 @@ fn an_embedded_message_takes_the_place_of_the_placeholder(cx: &mut TestAppContex
     app.click(OFFER);
     assert!(app.sees("nothing-new") && !app.sees(OFFER));
     let resolutions = app.until_events("in_app_resolution", 1);
-    assert_eq!(resolutions[0]["data"]["resolution"]["type"], "button_click");
+    assert_eq!(
+        resolutions[0]["data"]["resolution"]["type"],
+        "user_dismissed"
+    );
 
     app.open_screen("home");
     app.open_screen("deals");
@@ -1163,7 +1166,10 @@ mod selectors {
         app.click(OFFER);
         app.until_seen("empty-shelf");
         let resolutions = app.until_events("in_app_resolution", 1);
-        assert_eq!(resolutions[0]["data"]["resolution"]["type"], "button_click");
+        assert_eq!(
+            resolutions[0]["data"]["resolution"]["type"],
+            "user_dismissed"
+        );
         app.assert_no_violations();
     }
 

@@ -3,7 +3,7 @@ use std::{
     time::Duration,
 };
 
-use airship_ui::{ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
+use airship_ui::{ImageLoader, ImageState, LoadedImage, RemoteImage, RemoteImageEvent};
 use futures::{FutureExt, channel::oneshot};
 use gpui::{
     AppContext, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Size, Styled,
@@ -190,4 +190,41 @@ fn animations_advance_by_the_delay_of_each_frame(cx: &mut TestAppContext) {
     assert_eq!(shown_after(50), 2);
     assert_eq!(shown_after(190), 2);
     assert_eq!(shown_after(10), 3);
+}
+
+#[gpui::test]
+fn a_loaded_image_is_there_in_the_first_frame(cx: &mut TestAppContext) {
+    let server = Server::default();
+    let loader = server.loader();
+    let loaded = LoadedImage::decode(PNG.to_vec()).unwrap();
+    let expected = {
+        let (image, cx) = show(&server, cx);
+        server.answer(PNG, cx);
+        image.read_with(cx, |image, _| image.natural_size())
+    };
+    let (stage, cx) = stage(
+        cx,
+        move |_, cx| {
+            [(); 2].map(|()| {
+                let (loaded, loader) = (loaded.clone(), loader.clone());
+                cx.new(|cx| RemoteImage::loaded("https://example.com/a", loaded, loader, cx))
+            })
+        },
+        |images: &mut [Entity<RemoteImage>; 2], _, _| {
+            div().children(images.clone()).into_any_element()
+        },
+    );
+    let images = stage.read_with(cx, |stage: &Stage<_>, _| stage.state.clone());
+    for image in &images {
+        let (state, size) = image.read_with(cx, |image, _| (image.state(), image.natural_size()));
+        assert_eq!((state, size), (ImageState::Ready, expected));
+    }
+    assert!(server.0.lock().unwrap().is_empty(), "nothing is asked for");
+
+    images[0].update(cx, |image, cx| image.set_url("https://example.com/b", cx));
+    assert_eq!(server.take().0, "https://example.com/b");
+    assert_eq!(
+        images[1].read_with(cx, |image, _| image.state()),
+        ImageState::Ready
+    );
 }

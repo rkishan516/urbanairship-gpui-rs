@@ -1,0 +1,101 @@
+{
+  "scene": {
+    "version": 1,
+    "presentation": {
+      "type": "banner",
+      "default_placement": {
+        "size": {
+          "width": "90%",
+          "height": 330
+        },
+        "position": {
+          "horizontal": "center",
+          "vertical": "bottom"
+        },
+        "background_color": {
+          "default": {
+            "type": "hex",
+            "hex": "#FFFFFF",
+            "alpha": 1
+          }
+        }
+      },
+      "duration_seconds": 3
+    },
+    "view": {
+      "type": "pager_controller",
+      "identifier": "tour",
+      "view": {
+        "type": "linear_layout",
+        "direction": "vertical",
+        "items": [
+          {
+            "size": {
+              "width": "100%",
+              "height": 220
+            },
+            "view": {
+              "type": "pager",
+              "items": [
+                {
+                  "identifier": "one",
+                  "view": {
+                    "type": "label",
+                    "text": "First page",
+                    "text_appearance": {
+                      "font_size": 16,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#000000",
+                          "alpha": 1
+                        }
+                      },
+                      "alignment": "center",
+                      "font_families": []
+                    }
+                  }
+                },
+                {
+                  "identifier": "two",
+                  "view": {
+                    "type": "label",
+                    "text": "Second page",
+                    "text_appearance": {
+                      "font_size": 16,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#000000",
+                          "alpha": 1
+                        }
+                      },
+                      "alignment": "center",
+                      "font_families": []
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "runs": {
+    "timeout": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "wait",
+        "ms": 3500
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ]
+  }
+}

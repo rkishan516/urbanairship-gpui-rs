@@ -13,6 +13,7 @@ mod input;
 mod layout;
 mod outcome;
 mod pager;
+mod pictures;
 mod presentation;
 mod preset;
 mod style;

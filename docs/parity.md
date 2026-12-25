@@ -210,7 +210,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| Scenes and their forms, `EmailRegistrationReport`, `SmsRegistrationReport` | Drawn by `AirshipLayer` | different | Rounded corners do not clip what scrolls through them. There are no blend modes and no parallax |
+| Scenes and their forms, `EmailRegistrationReport`, `SmsRegistrationReport` | Drawn by `AirshipLayer` | different | Rounded corners do not clip what scrolls through them. There are no blend modes and no parallax. The events of a scene, their order and their times are those of the Web SDK. A message shows once its pictures are loaded, and not at all if one cannot load. The SDK waits 30 seconds for a picture that never answers, the Web SDK longer. Time in a minimized window does not count as display time. An email address is trimmed before it is reported |
 | Banners, modals and full-screen messages | Drawn by `AirshipLayer` | yes | |
 | HTML messages | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the window. On other systems they show only if the app supplies a web view |
 | Web views in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the scene. On other systems, without a web view from the app, a button opens the page in the browser |
@@ -224,7 +224,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Copy to clipboard | Action `clipboard_action` | yes | |
 | Permission requests from scenes | Action `prompt_permission_action` | different | Needs a delegate for each permission. `airship-gpui` sets the one for notifications, and on Windows the one for the location. On the web this action does nothing in a scene |
 | Email tracking consent in scenes | Sent with the registration | yes | |
-| Text input redaction | Applied to reports | yes | |
+| Text input redaction | Applied to reports | yes | An input that nobody filled in says `REDACTED` too, as on the web |
 | Live announcements for screen readers | Made by the SDK | different | Errors, notifications and new pages are live regions. Nobody has tried it with a screen reader |
 | Left-to-right and right-to-left scenes | `Options::layout_direction` | different | The Web SDK follows the `dir` of the page. Here the language decides, unless the app names the direction |
 | Focus rings and scroll bars from the CSS of the page | `Options::host_style`, `HostStyle` | different | A scene has the focus rings and scroll bars of a browser by default. `button_focus_ring`, `scrollbar_width`, and `scrollbar_colors` change them. No CSS is read |

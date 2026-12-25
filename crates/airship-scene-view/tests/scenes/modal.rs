@@ -104,10 +104,10 @@ fn a_click_outside_can_close_it(cx: &mut TestAppContext) {
     assert!(!scene.is_dismissed(), "a click inside is no click outside");
     scene.reports();
     scene.click_at(panel.origin - point(px(5.), px(5.)));
-    let reports = scene.reports();
-    assert_eq!(reports[0][1]["resolution"]["type"], "user_dismissed");
     scene.wait(0.5);
     assert!(scene.is_dismissed());
+    let reports = scene.reports();
+    assert_eq!(reports[0][1]["resolution"]["type"], "user_dismissed");
 }
 
 #[gpui::test]

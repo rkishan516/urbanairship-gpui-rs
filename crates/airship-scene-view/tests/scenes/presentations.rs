@@ -469,7 +469,7 @@ fn a_scene_keeps_what_the_user_did_when_the_window_changes(cx: &mut TestAppConte
         assert_eq!(scene.at("two text").left(), at.left());
         assert_eq!(scene.focused(), focused);
     }
-    scene.click("send");
+    scene.hand_in();
     let answers = scene.answers().to_string();
     assert!(answers.contains("typed"), "{answers}");
 }

@@ -1,0 +1,345 @@
+{
+  "scene": {
+    "version": 1,
+    "presentation": {
+      "type": "modal",
+      "dismiss_on_touch_outside": true,
+      "default_placement": {
+        "size": {
+          "width": "80%",
+          "height": 540
+        },
+        "position": {
+          "horizontal": "center",
+          "vertical": "center"
+        },
+        "shade_color": {
+          "default": {
+            "type": "hex",
+            "hex": "#000000",
+            "alpha": 0.5
+          }
+        },
+        "background_color": {
+          "default": {
+            "type": "hex",
+            "hex": "#FFFFFF",
+            "alpha": 1
+          }
+        }
+      }
+    },
+    "view": {
+      "type": "form_controller",
+      "identifier": "survey",
+      "response_type": "user_feedback",
+      "submit": "submit_event",
+      "view": {
+        "type": "linear_layout",
+        "direction": "vertical",
+        "items": [
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label",
+              "text": "How was it?",
+              "text_appearance": {
+                "font_size": 16,
+                "color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#000000",
+                    "alpha": 1
+                  }
+                },
+                "alignment": "center",
+                "font_families": []
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "text_input",
+              "identifier": "note",
+              "input_type": "text",
+              "required": false,
+              "text_appearance": {
+                "font_size": 14,
+                "color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#000000",
+                    "alpha": 1
+                  }
+                }
+              },
+              "content_description": "Comment"
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "text_input",
+              "identifier": "extra",
+              "input_type": "text",
+              "required": false,
+              "text_appearance": {
+                "font_size": 14,
+                "color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#000000",
+                    "alpha": 1
+                  }
+                }
+              },
+              "content_description": "More"
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "score",
+              "identifier": "rate",
+              "required": false,
+              "style": {
+                "type": "number_range",
+                "start": 0,
+                "end": 3,
+                "spacing": 2,
+                "bindings": {
+                  "selected": {
+                    "shapes": [],
+                    "text_appearance": {
+                      "font_size": 14,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#000000",
+                          "alpha": 1
+                        }
+                      }
+                    }
+                  },
+                  "unselected": {
+                    "shapes": [],
+                    "text_appearance": {
+                      "font_size": 14,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#000000",
+                          "alpha": 1
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "check",
+              "button_click": [
+                "form_validate"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Check it",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "send",
+              "button_click": [
+                "form_submit",
+                "dismiss"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Send it",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "later",
+              "button_click": [
+                "dismiss"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Not now",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "runs": {
+    "filled-in": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "type",
+        "label": "Comment",
+        "text": "It was good"
+      },
+      {
+        "op": "wait",
+        "ms": 1200
+      },
+      {
+        "op": "click",
+        "text": "2"
+      },
+      {
+        "op": "wait",
+        "ms": 300
+      },
+      {
+        "op": "click",
+        "text": "Check it"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      },
+      {
+        "op": "click",
+        "text": "Send it"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "untouched": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "click",
+        "text": "Send it"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "not-now": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "type",
+        "label": "Comment",
+        "text": "It was good"
+      },
+      {
+        "op": "wait",
+        "ms": 300
+      },
+      {
+        "op": "click",
+        "text": "Not now"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ]
+  }
+}

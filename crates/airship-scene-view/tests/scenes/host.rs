@@ -57,13 +57,17 @@ fn events_come_in_the_order_they_happen(cx: &mut TestAppContext) {
             other => format!("{other:?}"),
         })
         .collect();
-    assert_eq!(names.len(), 6, "{names:?}");
     assert_eq!(
-        names[..3],
-        ["displayed", "in_app_display", "in_app_button_tap"]
+        names,
+        [
+            "displayed",
+            "in_app_display",
+            "in_app_button_tap",
+            r#"{"add_tags_action":String("later")}"#,
+            "in_app_resolution",
+            "dismissed true"
+        ]
     );
-    assert!(names[3..5].contains(&"in_app_resolution".to_owned()));
-    assert_eq!(names[5], "dismissed true");
 }
 
 #[gpui::test]
@@ -75,9 +79,42 @@ fn the_host_can_close_a_scene(cx: &mut TestAppContext) {
         view.dismiss(Resolution::UserDismissed, window, cx);
         view.dismiss(Resolution::UserDismissed, window, cx);
     });
-    assert_eq!(scene.reports().len(), 1);
     scene.wait(1.);
     assert!(scene.is_dismissed());
+    assert_eq!(scene.reports().len(), 1);
+}
+
+/// The window of the scene closes, or the app quits.
+#[gpui::test]
+fn the_host_can_end_a_scene_at_once(cx: &mut TestAppContext) {
+    for (was_leaving, display_time) in [(false, "2.050"), (true, "2.150")] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, full(label("Hello")));
+        scene.wait(2.05);
+        let view = scene.view.clone();
+        if was_leaving {
+            view.update_in(scene.cx, |view, window, cx| {
+                view.dismiss(Resolution::UserDismissed, window, cx);
+            });
+            scene.wait(0.1);
+        }
+        scene.take_events();
+        let events = view.update(scene.cx, |view, cx| view.end(cx));
+        let [
+            SceneViewEvent::Report { report, .. },
+            SceneViewEvent::Dismissed { cancel: false },
+        ] = &events[..]
+        else {
+            panic!("{events:?}");
+        };
+        let resolution = &report.body()["resolution"];
+        assert_eq!(resolution["display_time"], display_time);
+        assert_eq!(resolution["type"], "user_dismissed");
+        assert!(view.update(scene.cx, |view, cx| view.end(cx)).is_empty());
+        scene.wait(1.);
+        assert!(scene.take_events().is_empty(), "nothing is told twice");
+        assert!(!scene.has("panel"));
+    }
 }
 
 #[gpui::test]
@@ -208,11 +245,11 @@ fn older_messages_show_their_parts(cx: &mut TestAppContext) {
         assert!(scene.has("News") && scene.has("Read this") && scene.has("More"));
         assert_eq!(scene.names_of("Dialog"), ["News"]);
         scene.click("Fine");
+        scene.wait(0.5);
+        assert!(scene.is_dismissed());
         let reports = scene.reports();
         let resolution = &reports.last().unwrap()[1]["resolution"];
         assert_eq!(resolution["type"], "button_click");
-        scene.wait(0.5);
-        assert!(scene.is_dismissed());
     }
 }
 

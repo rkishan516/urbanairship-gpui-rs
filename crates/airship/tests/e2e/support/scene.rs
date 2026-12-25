@@ -139,6 +139,7 @@ impl OpenScene {
                     true => DisplayOutcome::Cancelled,
                     false => DisplayOutcome::Finished,
                 };
+                self.send(SceneEvent::Gone);
                 self.close.take().expect("dismissed once")(outcome);
             }
             SceneEffect::ClearFocus | SceneEffect::LoadAsyncView { .. } => {}

@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use super::SceneState;
 use super::async_view::AsyncViewPhase;
 use super::field::{Field, FieldStatus, Input};
 use super::form::FormStatus;
 use super::input::option_of;
+use super::{Life, SceneState};
 use crate::environment::Environment;
 use crate::model::{
     ActionsPayload, AirshipLayout, EventKind, NodeId, ValidationMode, View, ViewKind,
@@ -54,7 +54,7 @@ impl SceneState {
 
     /// False once the scene is dismissed.
     pub fn is_open(&self) -> bool {
-        !self.is_over
+        matches!(self.life, Life::Open)
     }
 
     /// Views that arrived in an async view are included.
@@ -120,7 +120,6 @@ impl SceneState {
             return false;
         }
         match &it.view.kind {
-            ViewKind::Button(_) => !self.forms.iter().any(|it| it.is_waiting_for(node)),
             kind if is_input(kind) => {
                 let has_room = match (option_of(&it.view), it.field.map(|it| &self.fields[it])) {
                     (Some(_), Some(field)) => match &field.input {

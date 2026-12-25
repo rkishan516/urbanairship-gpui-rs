@@ -79,7 +79,10 @@ impl Shown {
     }
 
     fn send(&mut self, event: SceneEvent) -> Vec<Value> {
-        let effects = self.scene.apply(event);
+        let mut effects = self.scene.apply(event);
+        if !self.scene.is_open() {
+            effects.extend(self.scene.apply(SceneEvent::Gone));
+        }
         effects
             .into_iter()
             .map(|it| match it {
@@ -190,9 +193,9 @@ fn a_click_on_a_banner_runs_its_actions() {
     assert_eq!(
         shown.send(SceneEvent::MessageTapped),
         [
-            json!(["in_app_resolution", { "resolution": { "type": "message_click", "display_time": "0.000" } }]),
             json!({ "dismiss": { "cancel": false } }),
             json!({ "actions": actions }),
+            json!(["in_app_resolution", { "resolution": { "type": "message_click", "display_time": "0.000" } }]),
         ]
     );
     assert!(!shown.scene.is_open());
@@ -225,17 +228,17 @@ fn buttons_close_the_message_and_run_actions() {
             Shown::new(layout.clone()).tap(is_button("yes")),
             [
                 json!("clear focus"),
-                resolution("yes"),
                 json!({ "dismiss": { "cancel": false } }),
                 json!({ "actions": { "add_tags_action": "sale" } }),
+                resolution("yes"),
             ]
         );
         assert_eq!(
             Shown::new(layout).tap(is_button("never")),
             [
                 json!("clear focus"),
-                resolution("never"),
                 json!({ "dismiss": { "cancel": true } }),
+                resolution("never"),
             ]
         );
     }
@@ -254,10 +257,10 @@ fn the_close_button_counts_as_the_user_leaving() {
         assert_eq!(
             effects,
             [
+                json!({ "dismiss": { "cancel": false } }),
                 json!(["in_app_resolution", { "resolution": {
                     "type": "user_dismissed", "display_time": "0.000",
                 } }]),
-                json!({ "dismiss": { "cancel": false } }),
             ]
         );
     }

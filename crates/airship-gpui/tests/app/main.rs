@@ -10,6 +10,7 @@ mod inference;
 mod lifecycle;
 mod messages;
 mod notifications;
+mod pictures;
 mod places;
 mod preferences;
 mod push;

@@ -39,12 +39,17 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 | sees the window, theme or frame change | `EnvironmentChanged` |
 | closes on escape, outside click or swipe | `DismissRequested(Resolution::UserDismissed)` |
 | loads an image or video of a page | `MediaLoading`, later `MediaReady`. Optional; the page clock waits. |
+| has taken the scene off the screen, asked by `SceneEffect::Dismiss` or not | `Gone` |
 | lays out a grid | `GridResized` |
 | finishes `ValidateInput` | `InputValidated`, with `Unavailable` when the check itself failed |
 | finishes `LoadAsyncView` | `AsyncViewLoaded` or `AsyncViewFailed` |
 
-A banner's own timeout is counted by `Tick` and needs nothing from the host. After
-`SceneEffect::Dismiss` the scene ignores events. Effects after it, such as actions, still count.
+A banner's own timeout is counted by `Tick` and needs nothing from the host.
+
+`SceneEffect::Dismiss` starts the exit animation. Effects after it, such as actions, still count. Until
+`Gone` the scene listens to `Tick` alone. `Gone` returns the resolution and the pager summaries, as the
+web SDK sends them: when the scene has left the screen, and with the time that the animation took in
+`display_time`. Send it at once if the window closes or the app quits before that.
 
 ## Document
 
@@ -221,8 +226,9 @@ not in list order, then actions. In `actions`, `platform_action_overrides.web` r
 null removes one.
 
 A button tap clears the focus, validates the form if any outcome needs it and stops when that fails,
-reports the tap, submits, and runs the rest. A dismissal by a button resolves as `button_click`, any
-other as `user_dismissed`. Form outcomes outside a button do nothing.
+submits, reports the tap, and runs the rest. So the result of a form comes before the tap that handed
+it in, as on web. Web also reports the tap of a button with a form outcome without its
+`reporting_metadata`, and so does this. Form outcomes outside a button do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 
@@ -248,15 +254,33 @@ other as `user_dismissed`. Form outcomes outside a button do nothing.
 
 | Member | Meaning |
 | --- | --- |
-| `identifier`, `response_type`, `nps_identifier` | copied into reports; the last names the score input |
-| `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. |
+| `identifier` | the name of the form in reports |
+| `response_type` | `nps` makes a report say `nps`, anything else or nothing `form`, whatever the type of the view is |
+| `nps_identifier` | the score input, as `score_id` in the result of an `nps` form |
+| `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. With no form around it, it reports as well. |
 | `validation_mode.type` | `immediate` (default) checks after every change, `on_demand` when a button asks |
 | `form_enabled` | what the inputs need to stay usable |
 
 Fields have `required`, `on_edit`, `on_valid`, `on_error`, and mostly `attribute_name {channel, contact}`
-with an `attribute_value`. Text is trimmed. An empty field that is not required is valid and left out
-of the result. Text inputs run `on_edit`, `on_valid` and `on_error` in both modes, others only on
-demand.
+with an `attribute_value`. An empty field that is not required is valid. In the result an empty text is
+`""`, or `REDACTED` with `redact_input`, checkboxes without a mark are `[]`, and the other inputs are
+left out. A text goes out as it was typed, also as an attribute, and spaces alone count as an answer.
+An email address and a phone number are trimmed, which Web 2.25.2 does not do. Text inputs run
+`on_edit`, `on_valid` and `on_error` in both modes, others only on demand.
+
+A form starts as `pending_validation` in both modes. A validation takes one second, as on web, and the
+form is `validating` meanwhile. Then it is `valid` or `invalid`, and any change makes it
+`pending_validation` again.
+
+- With `immediate`, a text that is left alone for a second starts a validation. Other inputs do not.
+  Buttons with `form_validation` are enabled while the fields are valid by themselves.
+- With `on_demand` only a button starts one. Buttons with `form_validation` are disabled while it runs
+  and when the form is invalid.
+- A button with a form outcome waits for the validation, and until the last edited text was left alone
+  for a second before that. If the form is valid already it goes on at once. If it is invalid the
+  button does nothing until an input changes.
+- Buttons that wait for one validation go on together, the one that submits last. A change of any input
+  takes all of them back.
 
 Email and SMS need a check by the host (`ValidateInput`). It is asked for 1.5 s (email) or 1 s (SMS)
 after the last keystroke, or at once when a button waits for it. On `Unavailable` the scene asks again
@@ -298,14 +322,14 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | Event | Body |
 | --- | --- |
 | `in_app_display` | `{}` |
-| `in_app_resolution` | `{"resolution": {"type": "button_click", "button_id": "b", "display_time": "1.200"}}`, or type `message_click`, `user_dismissed`, `timed_out` |
-| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata` |
+| `in_app_resolution` | `{"resolution": {"type": "user_dismissed", "display_time": "1.200"}}`. Older messages also have `button_click` with a `button_id`, `message_click` and `timed_out` |
+| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata`. The tap of a button with a form outcome has none |
 | `in_app_page_view` | `pager_identifier`, `page_identifier`, `page_index`, `page_count`, `viewed_count`, `completed`, `page_history[]` with the pages before this one, as in `viewed_pages` |
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
 | `in_app_form_display` | `form_identifier`, `form_type`, `form_response_type` |
-| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "r", "children": {}}}}` |
+| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}` |
 
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
@@ -316,8 +340,23 @@ or the `registration` of the chosen country. Web 2.25.2 and Android add it too. 
 the inputs of a nested form, whose addresses it does not register. This registers them, as Android
 does, and reports them with it. View state never has `registration` or `ai_inference`.
 
-The page view goes out before the completion it causes. A dismissal reports the resolution, then a
-summary for each pager. A timeout has no summaries.
+The display event and the context of a form have the `response_type` of the layout, or none. The
+result has `user_feedback` whatever the layout says, and `nps` with a `score_id` only for `nps`. A
+form with `nps` but without an `nps_identifier` is submitted without a result. Web 2.25.2 does all
+of this. A nested form follows the same rule, which was not measured.
+
+The first reports of a scene come in a fixed order, and all of them know the pager. With several
+pages: the page view, which does not know the form yet, page actions without a delay, the display of
+the form, the display of the scene. Web 2.25.2 now and then swaps the last two. With one page: the completion
+of the pager, the display of the form, the display of the scene, the page view. Whenever a page view
+completes a pager, the completion goes out first and the view after everything else of that moment.
+This also holds when the page's own state actions satisfy `pager_completions[]`. Web 2.25.2 does the
+same.
+
+However a scene ends, by a button that
+dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it
+resolves as `user_dismissed` without a `button_id`, followed by a summary for each pager. Web 2.25.2
+does the same.
 
 The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
 and `form {identifier, submitted, type, response_type}`. The button of a tap is only in
@@ -393,9 +432,6 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
 whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
 `AsyncViewError` handling of redirects; whether web reports a dropdown that was set back to its
-first entry as `single_choice` with the value `""` or leaves it out; whether web reports every
-submitted form whose `response_type` is not `nps` as `{"type": "form", "response_type":
-"user_feedback"}`, whatever its view type and `response_type` are (here the type follows the view
-type and the `response_type` of the layout goes out, as on Android); whether Airship keeps a form
+first entry as `single_choice` with the value `""` or leaves it out; whether Airship keeps a form
 result with `ai_inference` that comes from a web channel (the Android SDK sends the key, Web SDK
 2.25.2 never does, and the mock server of this workspace refuses it).
