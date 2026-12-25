@@ -17,11 +17,11 @@ mod pager;
 
 use std::sync::Arc;
 
-use airship_layout::model::{NodeId, ToggleLayoutKind, View, ViewKind};
+use airship_layout::model::{Background, ButtonContent, NodeId, ToggleLayoutKind, View, ViewKind};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, round_clip};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, MouseButton, Refineable, Role, SharedString,
+    AnyElement, Context, ElementId, Hsla, IntoElement, MouseButton, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, hsla, prelude::*,
 };
 
@@ -168,8 +168,24 @@ impl SceneView {
 
     /// The slot of a child that fills the frame of `view`.
     fn inside(&self, view: &View, slot: Slot) -> Slot {
-        slot.within_wrapper()
-            .with_corners(self.inner_corners(view, slot))
+        Slot {
+            behind: self.behind_content(view, slot),
+            ..slot
+                .within_wrapper()
+                .with_corners(self.inner_corners(view, slot))
+        }
+    }
+
+    /// The colour that the content of `view` lies on, if it is a plain one.
+    fn behind_content(&self, view: &View, slot: Slot) -> Option<Hsla> {
+        if !backgrounds(view).is_empty() {
+            return None;
+        }
+        match self.state.background_color(view.id).map(style::hsla) {
+            Some(own) if own.is_opaque() => Some(own),
+            Some(own) => slot.behind.map(|below| below.blend(own)),
+            None => slot.behind,
+        }
     }
 
     /// The corners that the content of `view` has to keep clear of.
@@ -238,6 +254,7 @@ impl SceneView {
                     self.dress(button.relative(), view, slot)
                 })
                 .children(frame.children)
+                .map(|button| self.fade_if_off(button, view, slot))
                 .into_any_element();
         }
         let mut element = div()
@@ -302,6 +319,23 @@ impl SceneView {
 
     fn text_scale(&self) -> f64 {
         self.state.environment().text_scale
+    }
+}
+
+/// The layers between the colour of the view and its content.
+fn backgrounds(view: &View) -> &[Background] {
+    match &view.kind {
+        ViewKind::Container(it) => &it.backgrounds,
+        ViewKind::LinearLayout(it) => &it.backgrounds,
+        ViewKind::Grid(it) => &it.backgrounds,
+        ViewKind::ScrollLayout(it) => &it.backgrounds,
+        ViewKind::Pager(it) => &it.backgrounds,
+        ViewKind::ToggleLayout(it) => &it.backgrounds,
+        ViewKind::Button(it) => match &it.content {
+            ButtonContent::Layout { backgrounds, .. } => backgrounds,
+            _ => &[],
+        },
+        _ => &[],
     }
 }
 

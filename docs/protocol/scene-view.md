@@ -53,7 +53,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
 | `stack_image_view` | images, icons and shapes over each other |
 | `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
-| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. |
+| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. |
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
@@ -102,6 +102,7 @@ Without one:
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
 | Explode transition | fades and comes a little out of its corner, without scaling. The Android and iOS SDKs bring the scene in from that corner across the whole window and do not fade it. |
+| Buttons that cannot be pressed | Over a plain colour the whole button fades as one picture, as on the web. Over an image, a gradient or another view each part of it fades for itself, so its words are fainter than on the web. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |

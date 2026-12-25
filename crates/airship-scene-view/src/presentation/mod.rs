@@ -14,8 +14,8 @@ use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::{RoundClip, round_clip};
 use gpui::{
-    Anchored, AnyElement, Bounds, Context, Div, KeyDownEvent, Length, Pixels, Stateful, Window,
-    anchored, canvas, div, point, prelude::*, px, relative,
+    Anchored, AnyElement, Bounds, Context, Div, Hsla, KeyDownEvent, Length, Pixels, Stateful,
+    Window, anchored, canvas, div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
@@ -142,9 +142,12 @@ impl SceneView {
         }
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
-        let inside = slot
+        let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
+        let background = panel.background.as_ref();
+        let background = background.map(|it| style::hsla(self.state.color(it)));
+        inside.behind = background.filter(Hsla::is_opaque);
         let view = self.state.layout().view.clone();
         let content = self.draw(&view, inside, window, cx);
 
@@ -165,8 +168,8 @@ impl SceneView {
         limits.max_size.width = (size.max_width.and_then(within_width)).or(limits.max_size.width);
         limits.max_size.height =
             (size.max_height.and_then(within_height)).or(limits.max_size.height);
-        if let Some(color) = &panel.background {
-            element = element.bg(style::hsla(self.state.color(color)));
+        if let Some(color) = background {
+            element = element.bg(color);
         }
         element = style::outline(element, &panel.border, &self.state);
         let shadow = panel.shadow.as_ref();

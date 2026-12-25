@@ -90,6 +90,8 @@ pub(crate) struct Slot {
     pub shrink: Shrink,
     /// Where the view sits across the direction of its parent.
     pub align: Option<AlignSelf>,
+    /// The plain colour that the view lies on, where that is known.
+    pub behind: Option<Hsla>,
 }
 
 impl Slot {
@@ -100,6 +102,7 @@ impl Slot {
         corners: SQUARE,
         shrink: Shrink::ToContent,
         align: None,
+        behind: None,
     };
 
     pub fn new(size: Size, parent: Slot) -> Self {
@@ -108,6 +111,7 @@ impl Slot {
             width: Extent::new(size.width, true),
             height: Extent::new(size.height, parent.height.is_known()),
             aspect_ratio: size.aspect_ratio.map(|ratio| ratio as f32),
+            behind: parent.behind,
             ..Self::FILL
         }
     }

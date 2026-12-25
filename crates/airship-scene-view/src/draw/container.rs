@@ -50,6 +50,9 @@ impl SceneView {
             if follows {
                 parent.height = Extent::Part(1.);
             }
+            if !children.is_empty() {
+                parent.behind = None;
+            }
             let across = style::across(item.position.horizontal, is_rtl);
             let down = style::down(item.position.vertical);
             let mut slot = Slot::new(item.size, parent).in_corners_of(parent, across, down);
