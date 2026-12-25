@@ -73,7 +73,6 @@ pub(super) enum Input {
     Choices {
         selected: Vec<Selection>,
         min: usize,
-        max: usize,
     },
     Choice {
         selected: Option<Selection>,
@@ -195,7 +194,6 @@ impl Field {
                 Input::Choices {
                     selected: Vec::new(),
                     min: it.min_selection.unwrap_or(0),
-                    max: it.max_selection.unwrap_or(usize::MAX),
                 },
                 &no_attribute,
                 &it.validation,
@@ -307,9 +305,9 @@ impl Field {
         };
         match &self.input {
             Input::Toggle { is_on, .. } => judged(*is_on || is_optional),
-            Input::Choices { selected, min, max } => judged(
-                (*min..=*max).contains(&selected.len()) && (!selected.is_empty() || is_optional),
-            ),
+            Input::Choices { selected, min } => {
+                judged(selected.len() >= *min && (!selected.is_empty() || is_optional))
+            }
             Input::Choice { selected: None, .. } => FieldStatus::Pending,
             Input::Sms { .. } if !self.is_edited => FieldStatus::Pending,
             Input::Text { text, .. } | Input::Email { text, .. } | Input::Sms { text, .. }

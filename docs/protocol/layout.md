@@ -212,9 +212,11 @@ Beside its own keys, a predicate sees:
 | `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
 
 State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
-`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` once when
-`trigger_when_state_matches` starts to match, and again only after `reset_when_state_matches`.
-It is looked at only when the state has changed, as on mobile.
+`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` each time the state
+comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never
+fires, and after that it fires at the next change also if the state matched all along. What one tap sets
+and changes again does not count. Triggers that set each other off never end on web. Here each fires at
+most 8 times per event from outside.
 
 ## Outcomes
 
@@ -274,7 +276,7 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 | `nps_identifier` | the score input of an `nps_form_controller`, reported as `score_id` |
 | `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. With no form around it, it reports as well. |
 | `validation_mode.type` | `immediate` (default) or `on_demand`, see below |
-| `form_enabled` | what the inputs need to stay usable |
+| `form_enabled` | nothing. The inputs of a form stay usable until the form itself is submitted, whatever this lists. |
 
 Fields have `required`, `on_edit`, `on_valid`, `on_error`, and mostly `attribute_name {channel, contact}`
 with an `attribute_value`. A form and each of its fields have a status, as in Web SDK 2.25.2:
@@ -300,7 +302,10 @@ The host gets the text as it was typed, without the spaces around it. Web 2.25.2
 an email address as valid and leaves it out of the result.
 
 In a pager without `branching`, the fields of every page up to the current one count, also of pages that
-a jump left out. With `branching` only the pages on the way taken count.
+a jump left out. With `branching` only the pages on the way taken count. In a pager inside a page the
+fields count once the outer pager has reached that page and the inner one theirs. Web 2.25.2 counts
+nothing but the pages of the first pager: it loses fields beside it, in a second pager and in a pager
+inside a page.
 
 A field that `visibility` switches off, itself or a view around it, is no part of its form until it is
 switched on for the first time. After that it stays and keeps its answer. It runs `on_valid` and
@@ -315,6 +320,10 @@ Submitting emits, in this order where present, the form result report, `SetAttri
 attribute, and spaces alone count as an answer. `email_registration` and
 `locales[].registration` say how to register; `registration_overrides.email[]` can change that by state.
 A valid form without any answer is submitted too, one without any field is not.
+
+A form inside another one has its own status, at any depth. Submitting one leaves the others as they
+are, so a form with its own `submit` sends its answers before the form around it or after. The answers of
+a child form are lost when the form around it goes out first, as on the web.
 
 A `dropdown_input` holds one choice. Its `options` are a list, the name of a preset,
 `{"type": "preset", "preset"}`, or `{"options"}` with or without a `type`. `selection_mode` is not
@@ -447,11 +456,20 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 - A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
   as a view this version cannot show, so that no layout can use up the stack. The deepest sample
   has 18 views on top of each other. The views around an async view count for its content too.
-- Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one. Here `max_selection`
-  is a limit, a phone number is checked in an `immediate` form too, a check that failed is repeated, an
-  email address counts without the blanks around it, fields beside a pager count, and a submitted child
-  form keeps its answers when the user goes back. The attribute of an answer that was taken back is not
-  set. A form goes out once, also when two different buttons submit it.
+- Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one:
+  - A form goes out once, also when two different buttons submit it while it is being checked. Web
+    sends the same result twice.
+  - The attribute of an answer that was taken back is not set.
+  - A phone number is checked in an `immediate` form too, and a wrong one holds the form back. Web asks
+    for no check there and sends the number as typed. The checked number is the one that is reported.
+  - A check that failed is repeated: by itself in an `immediate` form, at the next press on the button
+    in an `on_demand` form. On web such a form can no longer be sent.
+  - An email address is reported without the blanks around it. Web takes one with blanks as valid and
+    leaves it out of the result.
+  - Fields beside a pager, in a second pager and in a pager inside a page count, each once every pager
+    around it has reached its page. Web counts only those directly on the pages of the outermost first
+    pager, and leaves the others out of the result.
+  - A submitted child form keeps its answers when the user goes back.
 - Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 

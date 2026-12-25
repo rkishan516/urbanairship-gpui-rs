@@ -68,7 +68,7 @@ impl SceneState {
                 }
             }
             ViewKind::PagerController(it) => {
-                self.pagers.push(Pager::new(view.id, it));
+                self.pagers.push(Pager::new(view.id, it, outer));
                 scope.pager = Some(self.pagers.len() - 1);
                 scope.page = None;
             }
@@ -105,6 +105,7 @@ impl SceneState {
         self.triggers.extend(triggers.map(|index| Trigger {
             node: view.id,
             index,
+            firings: 0,
             has_fired: false,
             seen_revision: 0,
         }));
