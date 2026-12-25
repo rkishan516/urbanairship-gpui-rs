@@ -360,6 +360,8 @@ async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
     };
     assert_eq!(call("isMessageReadyToDisplay")["answer"], true);
     assert_eq!(call("messageWillDisplay")["answer"], Value::Null);
+    let told = "1 in-app message was handed over for display";
+    assert!(run.printed.contains(told), "{}", run.printed);
 
     // Nothing is sent for analytics while it is off: before step 10 turns it on, and from
     // step 22 on, which turns data collection off.

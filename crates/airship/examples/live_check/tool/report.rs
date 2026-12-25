@@ -3,7 +3,7 @@
 use super::{
     out::{Console, Output},
     record::Exchange,
-    run::{RESULT, Report, StepReport, state_name},
+    run::{RESULT, Report, Served, StepReport, state_name},
 };
 
 /// A note in the table is cut to this. The whole of it is in the file.
@@ -41,9 +41,9 @@ pub fn print(report: &Report, output: &Output, console: &mut Console) {
         count => format!(", {count} without an answer"),
     };
     console.line(format!(
-        "{} requests recorded{unanswered}; {} files in {}",
-        requests.started,
-        report.files.len(),
+        "{} recorded{unanswered}; {} in {}",
+        counted(requests.started, "request"),
+        counted(report.files.len(), "file"),
         output.dir().display()
     ));
 }
@@ -143,13 +143,17 @@ fn failures(report: &Report, console: &mut Console) {
         .iter()
         .filter(|it| !it.ok && it.skipped)
         .count();
-    if no_window > 0 {
-        console.line(format!(
+    match no_window {
+        0 => {}
+        1 => console.line(format!(
+            "1 of the {steps} steps needs a window and was skipped"
+        )),
+        _ => console.line(format!(
             "{no_window} of the {steps} steps need a window and were skipped"
-        ));
+        )),
     }
     match failed.len() {
-        0 => console.line(format!("no step failed ({steps} steps)")),
+        0 => console.line(format!("no step failed ({})", counted(steps, "step"))),
         1 => console.line("1 step failed:"),
         count => console.line(format!("{count} steps failed:")),
     }
@@ -158,18 +162,17 @@ fn failures(report: &Report, console: &mut Console) {
         console.line(format!("  {} {}: {error}", step.index, step.op));
     }
     if report.stopped {
-        console.line(format!(
-            "the run stopped there: {not_run} steps after it were not run"
-        ));
+        console.line(match not_run {
+            0 => "the run stopped there".to_owned(),
+            1 => "the run stopped there: 1 step after it was not run".to_owned(),
+            _ => format!("the run stopped there: {not_run} steps after it were not run"),
+        });
     }
 }
 
 fn in_app(report: &Report, console: &mut Console) {
     let ready = &report.ready_to_display;
-    console.line(format!(
-        "{} in-app messages were handed over for display",
-        ready.len()
-    ));
+    console.line(handed_over(ready.len()));
     for message in ready {
         let how = message.presentation.as_deref().unwrap_or_default();
         console.line(format!(
@@ -219,7 +222,7 @@ fn in_app(report: &Report, console: &mut Console) {
             format!("{} {state}", count.count())
         });
         console.line(format!(
-            "  schedules in the engine at the end: {}",
+            "  schedules in the engine after the last step: {}",
             counted.collect::<Vec<_>>().join(", ")
         ));
     }
@@ -232,20 +235,52 @@ fn display_type(display_type: airship::DisplayType) -> String {
 }
 
 fn project(report: &Report, console: &mut Console) {
-    let served = &report.project;
-    console.line(format!(
-        "the project serves {} automations in {} answers with remote data: {} messages, of \
-         which this SDK can display {}",
-        served.automations, served.remote_data_answers, served.messages, served.can_display
-    ));
+    for line in served(&report.project) {
+        console.line(line);
+    }
+}
+
+/// A number with its noun: `1 message`, `2 messages`.
+fn counted(count: usize, noun: &str) -> String {
+    match count {
+        1 => format!("1 {noun}"),
+        _ => format!("{count} {noun}s"),
+    }
+}
+
+fn handed_over(count: usize) -> String {
+    match count {
+        0 => "no in-app message was handed over for display".to_owned(),
+        1 => "1 in-app message was handed over for display".to_owned(),
+        _ => format!("{count} in-app messages were handed over for display"),
+    }
+}
+
+/// What the project serves, as far as this run came to know it.
+fn served(served: &Served) -> Vec<String> {
+    if served.remote_data_answers == 0 {
+        // An install that is kept has the data from an earlier run, and the server then answers
+        // that nothing changed. That is not a project without automations.
+        let unknown = "the SDK received no remote data in this run, so what the project has \
+                       set up is not known here";
+        return vec![unknown.to_owned()];
+    }
+    let mut lines = vec![format!(
+        "the project serves {} in {} with remote data: {}, of which this SDK can display {}",
+        counted(served.automations, "automation"),
+        counted(served.remote_data_answers, "answer"),
+        counted(served.messages, "message"),
+        served.can_display
+    )];
     for message in &served.cannot_display {
         let name = message.name.as_deref().unwrap_or_default();
-        console.line(format!(
+        lines.push(format!(
             "  cannot display {} {name:?}: {}",
             message.id,
             short(&message.why)
         ));
     }
+    lines
 }
 
 #[cfg(test)]
@@ -272,6 +307,66 @@ mod tests {
 
         assert_eq!(statuses(&requests), "200x2 201 err 200");
         assert_eq!(statuses(&[]), "-");
+    }
+
+    #[test]
+    fn a_count_takes_the_noun_in_its_number() {
+        assert_eq!(counted(0, "file"), "0 files");
+        assert_eq!(counted(1, "file"), "1 file");
+        assert_eq!(counted(2, "file"), "2 files");
+    }
+
+    #[test]
+    fn the_messages_handed_over_are_told_in_a_sentence() {
+        assert_eq!(
+            handed_over(0),
+            "no in-app message was handed over for display"
+        );
+        assert_eq!(
+            handed_over(1),
+            "1 in-app message was handed over for display"
+        );
+        assert_eq!(
+            handed_over(2),
+            "2 in-app messages were handed over for display"
+        );
+    }
+
+    fn project(answers: usize, messages: usize) -> Served {
+        Served {
+            remote_data_answers: answers,
+            automations: messages,
+            messages,
+            can_display: messages,
+            cannot_display: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_run_without_remote_data_does_not_say_that_the_project_serves_nothing() {
+        let lines = served(&project(0, 0));
+
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("received no remote data"), "{lines:?}");
+        assert!(!lines[0].contains("serves"), "{lines:?}");
+    }
+
+    #[test]
+    fn what_the_project_serves_is_told_in_a_sentence() {
+        assert_eq!(
+            served(&project(1, 1)),
+            [
+                "the project serves 1 automation in 1 answer with remote data: 1 message, of \
+              which this SDK can display 1"
+            ]
+        );
+        assert_eq!(
+            served(&project(3, 2)),
+            [
+                "the project serves 2 automations in 3 answers with remote data: 2 messages, of \
+              which this SDK can display 2"
+            ]
+        );
     }
 
     #[test]

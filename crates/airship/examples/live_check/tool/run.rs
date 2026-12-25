@@ -382,6 +382,17 @@ async fn until(limit: Duration, is_there: impl Fn() -> bool) -> bool {
     true
 }
 
+/// Why a wait for the SDK to be idle ran out.
+fn not_idle(limit: Duration, in_flight: usize) -> String {
+    let ms = limit.as_millis();
+    let in_the_way = match in_flight {
+        0 => "it went on sending requests".to_owned(),
+        1 => "1 request is without an answer".to_owned(),
+        _ => format!("{in_flight} requests are without an answer"),
+    };
+    format!("the SDK was not idle within {ms} ms: {in_the_way}")
+}
+
 /// One call into the SDK, with the error in words.
 async fn within<T>(call: impl Future<Output = airship::Result<T>>) -> Result<T, String> {
     match tokio::time::timeout(CALL_LIMIT, call).await {
@@ -563,10 +574,7 @@ impl Run<'_> {
         }
         let ms = limit.as_millis();
         Err(match what {
-            Awaited::Idle => format!(
-                "the SDK was not idle within {ms} ms: {} requests are without an answer",
-                self.recorder.in_flight()
-            ),
+            Awaited::Idle => not_idle(limit, self.recorder.in_flight()),
             Awaited::NoScene => format!(
                 "an in-app message was still up after {ms} ms: {}",
                 self.stage.up().join(", ")
@@ -766,5 +774,28 @@ impl Home {
             dir: None,
             left_on_disk: (!is_removed).then(|| dir.path().display().to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_for_idle_that_runs_out_says_what_was_in_the_way() {
+        let limit = Duration::from_millis(1500);
+
+        assert_eq!(
+            not_idle(limit, 0),
+            "the SDK was not idle within 1500 ms: it went on sending requests"
+        );
+        assert_eq!(
+            not_idle(limit, 1),
+            "the SDK was not idle within 1500 ms: 1 request is without an answer"
+        );
+        assert_eq!(
+            not_idle(limit, 2),
+            "the SDK was not idle within 1500 ms: 2 requests are without an answer"
+        );
     }
 }
