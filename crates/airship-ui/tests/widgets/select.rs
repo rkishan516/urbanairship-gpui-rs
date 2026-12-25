@@ -1,9 +1,11 @@
 use std::time::Duration;
 
-use airship_ui::{DismissReason, FocusScope, Modal, Select, SelectEvent, SelectOption};
+use airship_ui::{
+    DismissReason, FocusScope, Modal, Select, SelectColors, SelectEvent, SelectOption,
+};
 use gpui::{
-    AppContext, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, Pixels, Styled,
-    TestAppContext, VisualTestContext, div, point, px,
+    AppContext, Entity, Focusable, InteractiveElement, IntoElement, Modifiers, ParentElement,
+    Pixels, Styled, TestAppContext, VisualTestContext, div, point, px, size,
 };
 
 use crate::{Stage, click, press, stage};
@@ -438,4 +440,53 @@ fn a_select_keeps_its_height_without_words(cx: &mut TestAppContext) {
         bounds.size.height
     });
     assert_eq!(heights[0], heights[1]);
+}
+
+/// The top of the control in a window that is 300 px high, how many options it has, and where the
+/// list is then.
+#[gpui::test]
+fn the_options_leave_the_control_in_sight(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |window, cx| (cx.new(|cx| Select::new(vec![], window, cx)), 0.),
+        |(select, top), _, _| {
+            div()
+                .size_full()
+                .pt(px(*top))
+                .line_height(px(ROW - 8.))
+                .child(select.clone())
+                .into_any_element()
+        },
+    );
+    cx.simulate_resize(size(px(400.), px(300.)));
+    let cases = [
+        (20., 3, (40., 126.)),
+        (20., 30, (40., 300.)),
+        (100., 30, (120., 300.)),
+        (200., 3, (114., 200.)),
+        (190., 3, (210., 296.)),
+        (240., 3, (154., 240.)),
+        (200., 30, (0., 200.)),
+    ];
+    for (top, count, (from, to)) in cases {
+        let options = |ix| SelectOption::new(format!("{ix}"), format!("Option {ix}"));
+        let select = stage.update(cx, |stage, cx| {
+            stage.state.1 = top;
+            cx.notify();
+            stage.state.0.clone()
+        });
+        select.update(cx, |it, cx| {
+            it.set_options((0..count).map(options).collect(), cx)
+        });
+        let focus = select.read_with(cx, |it, cx| it.focus_handle(cx));
+        crate::focus(cx, &focus);
+        press(cx, "enter");
+        cx.run_until_parked();
+        let border = SelectColors::default().options_border;
+        let quads = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let list = quads.0.iter().find(|quad| quad.border_color == border);
+        let list = list.expect("the options are drawn").bounds;
+        let edges = [list.top(), list.bottom()].map(|it| it.as_f32() / quads.1);
+        assert_eq!(edges, [from, to], "{count} options at {top}");
+    }
 }

@@ -1,11 +1,11 @@
 mod keys;
 
 use gpui::{
-    AccessibleAction, Action, Anchor, App, Bounds, Context, EventEmitter, FocusHandle, Focusable,
-    Hsla, IntoElement, KeyContext, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
-    PathBuilder, PathStyle, Pixels, Render, Role, ScrollHandle, SharedString, StrokeOptions,
-    StyleRefinement, Subscription, Window, accesskit::ActionData, actions, anchored, canvas,
-    deferred, div, hsla, point, prelude::*, px, white,
+    AccessibleAction, Action, Anchor, App, Bounds, Context, Edges, EventEmitter, FocusHandle,
+    Focusable, Hsla, IntoElement, KeyContext, KeyDownEvent, LineCap, LineJoin, MouseButton,
+    MouseDownEvent, PathBuilder, PathStyle, Pixels, Render, Role, ScrollHandle, SharedString,
+    StrokeOptions, StyleRefinement, Subscription, Window, accesskit::ActionData, actions, anchored,
+    canvas, deferred, div, hsla, point, prelude::*, px, white,
 };
 
 use crate::{
@@ -78,6 +78,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// The [`deferred`] priority that the options draw at, above modals and toasts.
 const OPTIONS_PRIORITY: usize = 1100;
 const MAX_OPTIONS_HEIGHT: Pixels = px(280.);
+/// In a window without room above and below the control.
+const MIN_OPTIONS_HEIGHT: Pixels = px(60.);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectOption {
@@ -160,7 +162,8 @@ impl Open {
 
 /// A drop-down that picks one of many options.
 ///
-/// The options open below the control, or above it if there is no room. The keys
+/// The options open below the control, or above it if there is more room, and
+/// never cover it. The keys
 /// do what they do in a browser on Windows: while the options are closed, an
 /// arrow or the first letters of a label choose at once. While they are open,
 /// they highlight, and escape, tab or a press elsewhere chooses what they led to.
@@ -449,7 +452,22 @@ impl Select {
         }
     }
 
-    fn render_options(&self, open: &Open, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// How high the options can be without covering the control. They open on the side with more
+    /// room if they do not fit below.
+    fn room_for_options(&self, window: &Window) -> Pixels {
+        let edge = window.client_inset().unwrap_or_default();
+        let above = self.bounds.top() - edge;
+        let below = window.viewport_size().height - edge - self.bounds.bottom();
+        let room = above.max(below);
+        room.clamp(MIN_OPTIONS_HEIGHT, MAX_OPTIONS_HEIGHT)
+    }
+
+    fn render_options(
+        &self,
+        open: &Open,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let SelectColors {
             options,
             options_border,
@@ -499,7 +517,7 @@ impl Select {
             .flex()
             .flex_col()
             .w(trigger.size.width)
-            .max_h(MAX_OPTIONS_HEIGHT)
+            .max_h(self.room_for_options(window))
             .overflow_y_scroll()
             .track_scroll(&open.scroll)
             .bg(options)
@@ -522,7 +540,11 @@ impl Select {
         deferred(
             anchored()
                 .attach(trigger, Anchor::BottomLeft)
-                .snap_to_window_with_margin(px(4.))
+                .snap_to_window_with_margin(Edges {
+                    left: px(4.),
+                    right: px(4.),
+                    ..Default::default()
+                })
                 .child(over_pages("layer", list)),
         )
         .with_priority(OPTIONS_PRIORITY)
@@ -629,7 +651,7 @@ impl Render for Select {
         .on_action(|_: &Ignore, _, _| {})
         .children(shown_on_focus(&self.focus, window))
         .when_some(self.open.as_ref(), |root, open| {
-            root.child(self.render_options(open, cx))
+            root.child(self.render_options(open, window, cx))
         })
     }
 }
