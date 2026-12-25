@@ -15,7 +15,7 @@ use std::{
 use airship_gpui::scene_view::{HostPatch, HostPlace};
 use gpui::{
     App, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId, InspectorElementId,
-    LayoutId, MouseDownEvent, Pixels, Style, Window, relative,
+    LayoutId, MouseDownEvent, Pixels, Point, Style, Window, relative,
 };
 use winsafe::{self as w, co, prelude::Handle};
 use wry::{
@@ -23,7 +23,10 @@ use wry::{
     dpi::{LogicalPosition, LogicalSize},
 };
 
-use crate::outline::{Area, Outline};
+use crate::{
+    guest::{self, Arrival, Keyboard},
+    outline::{Area, Outline},
+};
 
 /// A web view inside a GPUI window.
 pub(crate) struct Web {
@@ -37,6 +40,7 @@ pub(crate) struct Web {
     painted: Cell<usize>,
     /// What it loads when it shows for the first time.
     address: Cell<Option<String>>,
+    keyboard: Cell<Keyboard>,
     on_painted: Box<dyn Fn(bool)>,
 }
 
@@ -70,6 +74,7 @@ impl Web {
             outline: RefCell::default(),
             painted: Cell::new(0),
             address: Cell::new(address),
+            keyboard: Cell::default(),
             on_painted: Box::new(on_painted),
         })
     }
@@ -155,16 +160,58 @@ impl Web {
         (self.on_painted)(is_shown);
     }
 
+    /// The top left corner in the GPUI window.
+    pub(crate) fn origin(&self) -> Option<Point<Pixels>> {
+        self.placed.get().map(|placed| placed.bounds.origin)
+    }
+
+    /// The element around the web view has focus.
+    pub(crate) fn arrive(&self, forward: bool) {
+        let arrival = self.with_keyboard(Keyboard::focused);
+        if !self.has_keyboard()
+            && let Err(error) = self.view.focus()
+        {
+            tracing::warn!(%error, "the keyboard did not come to a web view");
+        }
+        if arrival == Arrival::Enter {
+            self.run(&guest::enter(forward));
+        }
+    }
+
+    /// The user pressed the mouse in the page.
+    pub(crate) fn pressed(&self) {
+        self.with_keyboard(Keyboard::pressed);
+    }
+
+    /// The element around the web view lost focus.
+    pub(crate) fn blurred(&self, is_window_active: bool) {
+        if self.with_keyboard(|keyboard| keyboard.blurred(is_window_active)) {
+            self.release_keyboard();
+        }
+    }
+
     /// Gives the keyboard back to the GPUI window, if this web view has it.
-    fn release_keyboard(&self) {
-        let Some((_, child)) = &self.windows else {
-            return;
-        };
-        let has_keyboard =
-            w::HWND::GetFocus().is_some_and(|focus| focus == *child || child.IsChild(&focus));
-        if has_keyboard && let Err(error) = self.view.focus_parent() {
+    pub(crate) fn release_keyboard(&self) {
+        self.with_keyboard(Keyboard::left);
+        if self.has_keyboard()
+            && let Err(error) = self.view.focus_parent()
+        {
             tracing::warn!(%error, "the keyboard did not leave a web view");
         }
+    }
+
+    fn has_keyboard(&self) -> bool {
+        let Some((_, child)) = &self.windows else {
+            return false;
+        };
+        w::HWND::GetFocus().is_some_and(|focus| focus == *child || child.IsChild(&focus))
+    }
+
+    fn with_keyboard<T>(&self, act: impl FnOnce(&mut Keyboard) -> T) -> T {
+        let mut keyboard = self.keyboard.get();
+        let result = act(&mut keyboard);
+        self.keyboard.set(keyboard);
+        result
     }
 }
 

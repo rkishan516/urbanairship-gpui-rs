@@ -4,6 +4,7 @@ mod allow_list;
 pub mod bridge;
 mod close_button;
 mod content;
+pub mod guest;
 #[cfg(target_os = "windows")]
 mod host;
 #[cfg(not(target_os = "windows"))]

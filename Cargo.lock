@@ -466,6 +466,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "serde",
  "serde_json",
  "tao",
  "tracing",

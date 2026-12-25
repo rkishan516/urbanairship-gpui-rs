@@ -17,12 +17,15 @@ use wry::{
 };
 
 use super::{
-    data_directory, nursery,
+    data_directory,
+    input::Input,
+    nursery,
     surface::{Holes, Web, surface},
     window_of,
 };
 use crate::{
     content::Settings,
+    guest::{GuestEvent, GuestMark},
     player::{Player, PlayerEvent, PlayerSettings, Screening, Step, parse_event},
 };
 
@@ -37,6 +40,7 @@ pub(crate) struct VideoView {
     /// An address that is shown as the page it is says nothing about its video.
     is_page: bool,
     web: Option<Rc<Web>>,
+    input: Input,
     _work: Task<()>,
     _watch: Option<Subscription>,
 }
@@ -48,6 +52,7 @@ enum Signal {
         message: String,
     },
     Loaded,
+    Guest(GuestEvent),
     /// The player wants this address in a window of its own.
     Opened(String),
     Painted(bool),
@@ -82,6 +87,7 @@ impl VideoView {
             screening: Screening::new(player, options),
             is_page: page.is_none(),
             web: None,
+            input: Input::new(takes_mouse, |this: &Self| this.web.as_ref(), window, cx),
             _work: Self::work(video.url.clone(), page, takes_mouse, settings, window, cx),
             _watch: watch,
             video,
@@ -163,16 +169,30 @@ impl VideoView {
             }
             Signal::Loaded if self.is_page => vec![Step::TellReady],
             Signal::Loaded => return,
-            Signal::Opened(address) => {
-                if let Some(scene) = self.video.scene.upgrade() {
-                    // The scene tells the app, as for a link of its own.
-                    scene.update(cx, |_, cx| cx.emit(SceneViewEvent::OpenUrl(address)));
-                }
-                return;
+            Signal::Guest(event) => {
+                let web = self.web.clone();
+                let address = web.and_then(|web| self.input.hear(event, &web, window, cx));
+                return self.open(address, cx);
             }
-            Signal::Painted(is_painted) => self.screening.shown(is_painted, wish),
+            Signal::Opened(address) => {
+                let address = self.input.opened(address);
+                return self.open(address, cx);
+            }
+            Signal::Painted(is_painted) => {
+                if is_painted && let Some(web) = &self.web {
+                    self.input.shown(web, window);
+                }
+                self.screening.shown(is_painted, wish)
+            }
         };
         self.take(steps, window, cx);
+    }
+
+    /// The scene tells the app, as for a link of its own.
+    fn open(&self, address: Option<String>, cx: &mut Context<Self>) {
+        if let (Some(address), Some(scene)) = (address, self.video.scene.upgrade()) {
+            scene.update(cx, |_, cx| cx.emit(SceneViewEvent::OpenUrl(address)));
+        }
     }
 
     fn take(&mut self, steps: Vec<Step>, window: &mut Window, cx: &mut Context<Self>) {
@@ -196,6 +216,7 @@ impl Render for VideoView {
         let place = Some(&self.video.place);
         let web = self.web.as_ref();
         div()
+            .track_focus(self.input.focus())
             .size_full()
             .children(web.map(|web| surface(web, "video", place, Holes::Cut)))
     }
@@ -207,13 +228,19 @@ fn player<'a>(
     signals: &UnboundedSender<Signal>,
 ) -> WebViewBuilder<'a> {
     let (said, opened, loaded) = (signals.clone(), signals.clone(), signals.clone());
+    let mark = GuestMark::random();
     let builder = builder
+        .with_initialization_script_for_main_only(mark.script(), false)
         // What the scene draws behind shows around a video that does not fill its place.
         .with_transparent(true)
         .with_ipc_handler(move |request| {
             let source = request.uri().to_string();
             let message = request.into_body();
-            said.unbounded_send(Signal::Said { source, message }).ok();
+            let signal = match mark.read(&message) {
+                Some(event) => Signal::Guest(event),
+                None => Signal::Said { source, message },
+            };
+            said.unbounded_send(signal).ok();
         })
         .with_new_window_req_handler(move |address, _| {
             opened.unbounded_send(Signal::Opened(address)).ok();

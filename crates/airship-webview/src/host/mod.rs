@@ -1,5 +1,6 @@
 //! Web views on Windows: child windows of WebView2 inside the GPUI window.
 
+mod input;
 mod nursery;
 mod page_view;
 mod surface;

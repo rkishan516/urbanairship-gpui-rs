@@ -19,7 +19,9 @@ use serde_json::Value;
 use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder};
 
 use super::{
-    data_directory, nursery,
+    data_directory,
+    input::Input,
+    nursery,
     surface::{Holes, Web, surface},
     window_of,
 };
@@ -27,6 +29,7 @@ use crate::{
     CloseButton,
     bridge::PageEnvironment,
     content::Settings,
+    guest::{GuestEvent, GuestMark},
     page::{PageRequest, PageRules, Visit},
     script,
 };
@@ -46,6 +49,7 @@ pub(crate) struct PageView {
     rules: PageRules,
     page: Option<Rc<Web>>,
     close: Option<Rc<Web>>,
+    input: Input,
     is_close_at_left: bool,
     holes: Holes,
     _work: Task<()>,
@@ -60,6 +64,7 @@ enum Signal {
         source: String,
         message: String,
     },
+    Guest(GuestEvent),
     /// The page wants this address in a window of its own.
     Opened(String),
     ClosePressed,
@@ -93,6 +98,7 @@ impl PageView {
             rules: settings.rules.clone(),
             page: None,
             close: None,
+            input: Input::new(true, |this: &Self| this.page.as_ref(), window, cx),
             is_close_at_left,
             _work: work,
         }
@@ -173,11 +179,22 @@ impl PageView {
                 }
             }
             Signal::Said { source, message } => self.answer(&source, &message, window, cx),
-            Signal::Opened(address) => self.tell_scene(SceneViewEvent::OpenUrl(address), cx),
+            Signal::Guest(event) => {
+                let page = self.page.clone();
+                let address = page.and_then(|page| self.input.hear(event, &page, window, cx));
+                self.open(address, cx);
+            }
+            Signal::Opened(address) => {
+                let address = self.input.opened(address);
+                self.open(address, cx);
+            }
             Signal::ClosePressed => self.dismiss(Resolution::UserDismissed, window, cx),
             Signal::Painted(true) => {
                 if let Some(close) = &self.close {
                     close.raise();
+                }
+                if let Some(page) = &self.page {
+                    self.input.shown(page, window);
                 }
             }
             Signal::Painted(false) => {}
@@ -212,6 +229,12 @@ impl PageView {
             .ok();
     }
 
+    fn open(&mut self, address: Option<String>, cx: &mut Context<Self>) {
+        if let Some(address) = address {
+            self.tell_scene(SceneViewEvent::OpenUrl(address), cx);
+        }
+    }
+
     /// The scene tells the app, as for what happens in the scene itself.
     fn tell_scene(&mut self, event: SceneViewEvent, cx: &mut Context<Self>) {
         self.place.scene().update(cx, |_, cx| cx.emit(event)).ok();
@@ -230,6 +253,7 @@ impl Render for PageView {
             corner.child(surface(close, "close", None, Holes::Unwanted))
         });
         div()
+            .track_focus(self.input.focus())
             .size_full()
             .relative()
             .children(
@@ -244,15 +268,21 @@ impl Render for PageView {
 fn page<'a>(builder: WebViewBuilder<'a>, signals: &UnboundedSender<Signal>) -> WebViewBuilder<'a> {
     let (said, commanded) = (signals.clone(), signals.clone());
     let (opened, loaded) = (signals.clone(), signals.clone());
+    let mark = GuestMark::random();
     let begun = Rc::new(RefCell::new(Visit::default()));
     let visit = begun.clone();
     builder
+        .with_initialization_script_for_main_only(mark.script(), false)
         // What is behind shows until the page has painted, and where it has no background.
         .with_transparent(true)
         .with_ipc_handler(move |request| {
             let source = request.uri().to_string();
             let message = request.into_body();
-            said.unbounded_send(Signal::Said { source, message }).ok();
+            let signal = match mark.read(&message) {
+                Some(event) => Signal::Guest(event),
+                None => Signal::Said { source, message },
+            };
+            said.unbounded_send(signal).ok();
         })
         .with_navigation_handler(move |address| {
             // The browser would ask the system for a program that opens such an address.
