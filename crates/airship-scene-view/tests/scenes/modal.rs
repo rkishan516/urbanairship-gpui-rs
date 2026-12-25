@@ -214,9 +214,39 @@ fn the_window_picks_the_placement(cx: &mut TestAppContext) {
 
     scene.resize_window(1100., 1300.);
     let panel = scene.at("panel");
-    assert_eq!(panel.size.width, px(535.));
+    assert_eq!(
+        panel.size.width,
+        px(520.),
+        "half the window with its margin"
+    );
     assert_eq!(panel.right(), px(1070.));
     assert_eq!(panel.top(), px(610.), "in the middle below the margin");
+}
+
+/// A part of the window is what the panel takes of it with its margin, as a
+/// part of a container is what an item takes of it with its margin.
+#[gpui::test]
+fn the_margin_comes_out_of_a_part_of_the_window(cx: &mut TestAppContext) {
+    let sizes = [
+        json!({ "width": "50%", "height": "25%" }),
+        json!({ "width": "100%", "height": 100, "max_width": "50%", "min_height": "25%" }),
+    ];
+    for stated in sizes {
+        let placement = json!({
+            "size": stated, "margin": { "top": 20, "bottom": 40, "start": 10, "end": 30 },
+        });
+        let view = modal(placement, json!({}), empty("#FFFFFF"));
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, layout(&view));
+        scene.resize_window(1000., 800.);
+        let panel = scene.at("panel");
+        assert_eq!(panel.size, size(px(460.), px(140.)), "{stated}");
+        assert_eq!(
+            panel.origin,
+            point(px(260.), px(320.)),
+            "in the middle of what the margin leaves"
+        );
+    }
 }
 
 #[gpui::test]

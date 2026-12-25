@@ -39,6 +39,22 @@ fn a_banner_slides_in_at_its_edge(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_margin_comes_out_of_a_banners_part_of_the_window(cx: &mut TestAppContext) {
+    let placement = json!({ "default_placement": {
+        "size": { "width": "50%", "height": 100 },
+        "position": { "horizontal": "center", "vertical": "top" },
+        "margin": { "top": 10, "start": 20, "end": 40 },
+    } });
+    let view = banner("top", placement, list("vertical", vec![label("Hello")]));
+    let mut scene = Scene::open(cx, layout(&view));
+    scene.resize_window(1000., 800.);
+    scene.wait(0.5);
+    let panel = scene.at("panel");
+    assert_eq!(panel.size, gpui::size(px(440.), px(100.)));
+    assert_eq!(panel.origin, point(px(270.), px(10.)));
+}
+
+#[gpui::test]
 fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
     scene.wait(2.9);

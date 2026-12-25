@@ -35,7 +35,9 @@ A scene does not wait forever for the host. A page goes on without an image or a
 check of an address and an async view are given up after 60 s.
 
 A modal or banner is never larger than the window without its margin, whatever `min_width` and
-`min_height` say.
+`min_height` say. A percentage of the window is what the box takes of it with its margin, as for an item
+of a container: `width: 50%` with margins of 10 and 30 in a window 1000 wide is 460 wide. The same goes
+for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS SDKs count the same way.
 
 ## View types
 
