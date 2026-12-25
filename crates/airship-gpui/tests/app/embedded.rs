@@ -922,10 +922,12 @@ mod sharing {
 
 /// Places that show the messages of the embedded id that their name is set to.
 mod selectors {
+    use std::{cell::RefCell, rc::Rc};
+
     use airship_gpui::{EmbeddedPlace, EmbeddedSelectors};
     use gpui::{
-        AppContext, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window,
-        div, prelude::*, px, size,
+        AppContext, Context, IntoElement, ParentElement, Pixels, Render, Styled, TestAppContext,
+        Window, canvas, div, prelude::*, px, size, uniform_list,
     };
     use serde_json::{Value, json};
 
@@ -1146,6 +1148,80 @@ mod selectors {
         app.settle();
         let (nook, panel) = (app.until_seen("nook"), app.until_seen("panel"));
         assert_eq!(panel.size, size(nook.size.width / 2., px(50.)));
+    }
+
+    /// A part of the page that draws the place `shelf` twice.
+    struct Pair;
+
+    impl Render for Pair {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().children(["empty-first", "empty-second"].map(|selector| {
+                EmbeddedPlace::new("shelf").placeholder(move |_, _| empty(selector))
+            }))
+        }
+    }
+
+    #[gpui::test]
+    fn the_first_of_two_places_with_one_name_shows_the_message(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        app.add_view(|_, cx| cx.new(|_| Pair));
+        set(&mut app, "shelf", "side_note");
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        assert!(!app.sees("empty-first") && app.sees("empty-second"));
+
+        app.click(OFFER);
+        app.until_events("in_app_resolution", 1);
+        app.until_seen("empty-first");
+        assert!(app.sees("empty-second"));
+        assert_eq!(app.count("in_app_display"), 1);
+    }
+
+    /// A list whose rows are as high as the first one, which has the place `shelf`. It keeps
+    /// where the second row was in each frame.
+    struct Rows(Rc<RefCell<Vec<Pixels>>>);
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let tops = self.0.clone();
+            let second_row = move || {
+                let tops = tops.clone();
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), _, _| tops.borrow_mut().push(bounds.top()),
+                )
+            };
+            let first_row = || EmbeddedPlace::new("shelf").placeholder(|_, _| empty("empty-shelf"));
+            uniform_list("rows", 2, move |rows, _, _| {
+                rows.map(|row| match row {
+                    0 => first_row().into_any_element(),
+                    _ => second_row().into_any_element(),
+                })
+                .collect()
+            })
+            .h(px(200.))
+        }
+    }
+
+    #[gpui::test]
+    fn a_list_can_measure_its_rows_by_a_place(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        set(&mut app, "shelf", "side_note");
+        let tops = Rc::<RefCell<Vec<Pixels>>>::default();
+        let rows = Rows(tops.clone());
+        app.add_view(|_, cx| cx.new(|_| rows));
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        app.until_events("in_app_display", 1);
+        app.click(OFFER);
+        app.until_events("in_app_resolution", 1);
+        app.until_seen("empty-shelf");
+        assert_eq!(app.count("in_app_display"), 1);
+
+        let mut tops = tops.take();
+        tops.dedup();
+        let low = tops[0];
+        assert_eq!(tops, [low, low + px(70.), low]);
     }
 
     #[gpui::test]

@@ -55,9 +55,9 @@ pub(crate) struct Showing {
 pub(crate) enum Content {
     /// Drawn with [`DrawnOnce`], because another view may draw the message in the same frame.
     Scene(Entity<SceneView>),
-    /// Nothing yet. A message counts as displayed when it is first rendered, so a view that the
-    /// app renders hidden keeps it back until it is on the page. The placeholder would say
-    /// meanwhile that there is no message.
+    /// Nothing yet. A message counts as displayed when it is first rendered, and the app may
+    /// render its views hidden. They keep it back until one of them is on the page. The
+    /// placeholder would say meanwhile that there is no message.
     KeptBack,
     Placeholder,
 }
@@ -70,6 +70,14 @@ struct Key {
     window: WindowId,
     id: String,
     slot: WeakEntity<Slot>,
+}
+
+/// Runs after the frame that is under way, and before the next one.
+pub(crate) fn after_frame<T: 'static>(cx: &mut Context<T>, act: impl FnOnce(&mut T) + 'static) {
+    let entity = cx.weak_entity();
+    cx.defer(move |cx| {
+        entity.update(cx, |entity, _| act(entity)).ok();
+    });
 }
 
 /// There is none if the SDK does not run.
@@ -154,10 +162,9 @@ impl Slot {
         let Some(showing) = &self.showing else {
             return Content::Placeholder;
         };
-        let is_on_page = self.is_on_page(view);
-        if is_on_page && !self.is_first(view) {
+        if self.is_on_page(view) && !self.is_first(view) {
             Content::Placeholder
-        } else if is_on_page || showing.is_displayed {
+        } else if showing.is_displayed || !self.on_page.is_empty() {
             Content::Scene(showing.view.clone())
         } else {
             Content::KeptBack
@@ -176,11 +183,7 @@ impl Slot {
     /// the page loses it again if the one that has the message asks after it.
     fn claim(&mut self, view: EntityId, cx: &mut Context<Self>) -> bool {
         if self.drawn_by.is_none() {
-            // Runs after the frame, and before the next one.
-            let slot = cx.weak_entity();
-            cx.defer(move |cx| {
-                slot.update(cx, |slot, _| slot.drawn_by = None).ok();
-            });
+            after_frame(cx, |slot| slot.drawn_by = None);
         }
         if self.drawn_by.is_none() || self.is_first(view) {
             self.drawn_by = Some(view);

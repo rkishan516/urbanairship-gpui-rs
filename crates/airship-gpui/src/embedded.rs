@@ -10,7 +10,7 @@ use gpui::{
 use crate::{
     presence::{Presence, Present, presence_marker},
     sdk::AirshipExt,
-    slot::{Content, DrawnOnce, Slot, is_same, slot},
+    slot::{Content, DrawnOnce, Slot, after_frame, is_same, slot},
 };
 
 type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -286,7 +286,8 @@ impl EmbeddedSelectors {
 /// and counts as displayed again. Keep an `EmbeddedView` yourself where that matters, or to
 /// hear of its messages.
 ///
-/// The name is the element id of the place, so a view draws a place of one name only once.
+/// Several places can have the same name. One of them shows the message, and the others show
+/// their placeholder, as several views for one id do.
 ///
 /// ```no_run
 /// use airship_gpui::{EmbeddedPlace, EmbeddedSelectors, Options};
@@ -336,6 +337,22 @@ impl EmbeddedPlace {
     }
 }
 
+/// Numbers the places with one name that a view draws in a frame, so that each gets an
+/// [`EmbeddedView`] of its own. In two copies of one view the elements have the same ids, and
+/// a click on the second copy does nothing.
+#[derive(Default)]
+struct Places(usize);
+
+impl Places {
+    fn next_number(&mut self, cx: &mut Context<Self>) -> usize {
+        if self.0 == 0 {
+            after_frame(cx, |places| places.0 = 0);
+        }
+        self.0 += 1;
+        self.0
+    }
+}
+
 impl RenderOnce for EmbeddedPlace {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // A view that is made before Airship runs never gets a message, so the place waits.
@@ -347,9 +364,14 @@ impl RenderOnce for EmbeddedPlace {
                 None => Empty.into_any_element(),
             };
         };
+        let places = window.use_keyed_state(self.selector.clone(), cx, |_, _| Places::default());
+        let number = places.update(cx, Places::next_number);
         // The id is a part of the key, so that a name with another id gets another view, and
         // GPUI drops the view for the old id.
-        let key = (ElementId::from(self.selector), embedded_id.clone());
+        let key = (
+            ElementId::from((self.selector, number)),
+            embedded_id.clone(),
+        );
         let view = window.use_keyed_state(key, cx, |window, cx| {
             EmbeddedView::new(embedded_id, window, cx)
         });
