@@ -26,7 +26,9 @@ pub use focus::FocusScope;
 #[doc(hidden)]
 pub use focus::is_focus_before_scope;
 pub use modal::{DismissReason, Modal};
-pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
+pub use remote_image::{
+    ImageError, ImageFit, ImageLoader, ImageState, LoadedImage, RemoteImage, RemoteImageEvent,
+};
 pub use rich_text::{RichText, SpanStyle, TextSpan};
 pub use round_clip::{RoundClip, round_clip};
 pub use select::{Select, SelectColors, SelectEvent, SelectOption};

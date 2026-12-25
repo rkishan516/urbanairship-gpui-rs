@@ -11,6 +11,7 @@ use crate::{
     lifecycle::{self, Lifecycle},
     notifications::Notifier,
     options::{Hooks, Options},
+    pictures::Pictures,
     renderer::Presenter,
     slot::{self, Slots},
     stage::{self, Stage},
@@ -25,6 +26,7 @@ pub(crate) struct Sdk {
     pub airship: Airship,
     pub hooks: Hooks,
     pub images: ImageLoader,
+    pub pictures: Pictures,
     pub stage: Stage,
     pub slots: Slots,
     pub notifier: Notifier,
@@ -73,6 +75,7 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
     let notifier = Notifier::start(options.notifications, position, &airship, cx);
     cx.set_global(Sdk {
         images: image_loader(airship.core()),
+        pictures: Pictures::default(),
         airship: airship.clone(),
         hooks: options.hooks,
         stage: Stage::default(),

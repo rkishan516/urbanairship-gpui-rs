@@ -5,7 +5,7 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 use airship::{
     DisplayOutcome, InAppMessage, Locale, MessageDetails, SceneSession, Scenes,
     layout::{
-        environment::LayoutDirection,
+        environment::{Environment, LayoutDirection},
         legacy::DisplayContent,
         model::{AirshipLayout, AsyncViewAuth},
         scene::{AsyncViewError, InputToValidate, InputVerdict},
@@ -14,12 +14,12 @@ use airship::{
 use airship_scene_view::{
     HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
-use airship_ui::{ImageLoader, Scheme};
+use airship_ui::{ImageLoader, LoadedImage, Scheme};
 use futures::{FutureExt, future::BoxFuture};
 use gpui::{AnyView, App, AppContext, Entity, Global, SharedString, Window};
 use serde_json::{Map, Value};
 
-use crate::{options::SceneExtensions, sdk::Sdk};
+use crate::{options::SceneExtensions, sdk::Sdk, stage};
 
 const RIGHT_TO_LEFT: [&str; 7] = ["ar", "ckb", "dv", "fa", "he", "ur", "yi"];
 
@@ -119,15 +119,34 @@ pub(crate) fn open(
     let user = airship.channel().id();
     let user = user.as_ref().map_or("", |id| id.as_str());
     let mut options = SceneOptions::new(format!("{}:{user}", message.id), window);
-    let locale = airship.locale().get();
-    options.environment.direction = direction(&locale);
-    options.environment.locale = locale.to_string();
-    options.environment.breakpoints = sdk.hooks.breakpoints;
-    if let Some(scheme) = sdk.hooks.scheme {
-        options.environment.dark_mode = scheme == Scheme::Dark;
-        options.follows_appearance = false;
-    }
+    options.follows_appearance = sdk.hooks.scheme.is_none();
+    options.environment = as_the_app_wants(options.environment, sdk);
     cx.new(|cx| SceneView::new(layout, options, services, window, cx))
+}
+
+/// What a scene that opens next will find around it. Without a window it is a guess.
+pub(crate) fn next_environment(cx: &mut App) -> Environment {
+    let window = stage::front_window(cx).or_else(|| cx.windows().first().copied());
+    let around = window.and_then(|window| {
+        let around = window.update(cx, |_, window, _| SceneOptions::new("", window).environment);
+        around.ok()
+    });
+    let around = around.unwrap_or_else(|| Environment {
+        dark_mode: Scheme::from(cx.window_appearance()) == Scheme::Dark,
+        ..Environment::default()
+    });
+    as_the_app_wants(around, cx.global::<Sdk>())
+}
+
+fn as_the_app_wants(mut environment: Environment, sdk: &Sdk) -> Environment {
+    let locale = sdk.airship.locale().get();
+    environment.direction = direction(&locale);
+    environment.locale = locale.to_string();
+    environment.breakpoints = sdk.hooks.breakpoints;
+    if let Some(scheme) = sdk.hooks.scheme {
+        environment.dark_mode = scheme == Scheme::Dark;
+    }
+    environment
 }
 
 pub(crate) fn direction(locale: &Locale) -> LayoutDirection {
@@ -194,6 +213,10 @@ struct Services {
 impl SceneServices for Services {
     fn image_loader(&self) -> ImageLoader {
         self.images.clone()
+    }
+
+    fn loaded_image(&self, url: &str, cx: &App) -> Option<LoadedImage> {
+        cx.try_global::<Sdk>()?.pictures.get(url)
     }
 
     fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {

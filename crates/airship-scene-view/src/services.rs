@@ -5,7 +5,7 @@ use airship_layout::model::{AsyncViewAuth, MediaType, NodeId, VideoOptions};
 use airship_layout::scene::{
     AsyncViewError, InputToValidate, InputVerdict, SceneEvent, VideoPlayback,
 };
-use airship_ui::ImageLoader;
+use airship_ui::{ImageLoader, LoadedImage};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use gpui::{
@@ -21,6 +21,13 @@ use crate::scene_view::SceneView;
 /// Futures are dropped when the scene closes.
 pub trait SceneServices: 'static {
     fn image_loader(&self) -> ImageLoader;
+
+    /// The image at `url`, if the host has it already. The scene then draws it from its first
+    /// frame on, and does not ask the loader for it.
+    fn loaded_image(&self, url: &str, cx: &App) -> Option<LoadedImage> {
+        let _ = (url, cx);
+        None
+    }
 
     /// Asks Airship whether an address can be reached. The scene gives up after
     /// a minute, and asks again.

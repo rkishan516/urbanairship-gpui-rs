@@ -3,12 +3,16 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use airship::{DisplayOutcome, Error, InAppMessage, PreparedMessage, Renderer, Result, Scenes};
+use airship::{
+    DisplayOutcome, Error, InAppMessage, PreparedMessage, Renderer, Result, Scenes,
+    layout::environment::Environment,
+};
 use async_trait::async_trait;
 use futures::{channel::oneshot, future};
 
 use crate::{
     foreground::Foreground,
+    pictures,
     scene::layout_of,
     stage::{self, Display},
 };
@@ -33,14 +37,23 @@ impl Presenter {
 #[async_trait]
 impl Renderer for Presenter {
     async fn prepare(&self, message: &InAppMessage) -> Result<()> {
-        if message.embedded_id().is_some() {
+        if message.embedded_id().is_none() {
+            let (ready, is_ready) = oneshot::channel();
+            self.foreground.send(|cx| stage::when_ready(ready, cx));
+            is_ready
+                .await
+                .map_err(|_| Error::UnsupportedContext("no window has an AirshipLayer".into()))?;
+        }
+        // The display says what is wrong with a message that has no scene.
+        let Ok(layout) = layout_of(message) else {
+            return Ok(());
+        };
+        // Which pictures there are depends on the window, but not whether there are any.
+        if layout.pictures(&Environment::default()).is_empty() {
             return Ok(());
         }
-        let (ready, is_ready) = oneshot::channel();
-        self.foreground.send(|cx| stage::when_ready(ready, cx));
-        is_ready
-            .await
-            .map_err(|_| Error::UnsupportedContext("no window has an AirshipLayer".into()))
+        let pictures = self.foreground.run(move |cx| pictures::load(&layout, cx));
+        pictures.await?.await
     }
 
     async fn display(&self, message: PreparedMessage) -> DisplayOutcome {

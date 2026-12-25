@@ -2,16 +2,21 @@ mod decode;
 mod frames;
 mod svg;
 
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use futures::future::BoxFuture;
 use gpui::{
-    AnyElement, App, Bounds, Context, EventEmitter, IntoElement, Pixels, Render, RenderImage, Role,
+    AnyElement, App, Bounds, Context, EventEmitter, IntoElement, Pixels, Render, Role,
     SharedString, Size, StyleRefinement, Subscription, Task, Window, canvas, div, point,
     prelude::*, px, size,
 };
 
-use decode::{Decoded, decode};
+use decode::decode;
+pub use decode::{ImageError, LoadedImage};
 
 use crate::round_clip::{self, RoundedRect};
 
@@ -79,12 +84,22 @@ enum Load {
 }
 
 struct Picture {
-    image: Arc<RenderImage>,
-    natural_size: Size<Pixels>,
+    loaded: LoadedImage,
     frame: usize,
     /// Shows the next frame of an animation. Only drawing sets it, so an image
     /// that is not on screen stands still.
     next_frame: Option<Task<()>>,
+}
+
+impl Picture {
+    fn new(loaded: LoadedImage) -> Self {
+        loaded.shown.fetch_add(1, Ordering::Relaxed);
+        Self {
+            loaded,
+            frame: 0,
+            next_frame: None,
+        }
+    }
 }
 
 type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -120,8 +135,29 @@ impl RemoteImage {
     /// Starts to load `url` right away.
     pub fn new(url: impl Into<SharedString>, loader: ImageLoader, cx: &mut Context<Self>) -> Self {
         let url = url.into();
+        let load = Self::start(&url, &loader, cx);
+        Self::with_load(url, load, loader, cx)
+    }
+
+    /// Shows `image`, which was loaded from `url`, from the first frame on. `loader` is for
+    /// another address, and for [`reload`](Self::reload).
+    pub fn loaded(
+        url: impl Into<SharedString>,
+        image: LoadedImage,
+        loader: ImageLoader,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_load(url.into(), Load::Ready(Picture::new(image)), loader, cx)
+    }
+
+    fn with_load(
+        url: SharedString,
+        load: Load,
+        loader: ImageLoader,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
-            load: Self::start(&url, &loader, cx),
+            load,
             url,
             loader,
             fit: ImageFit::default(),
@@ -144,7 +180,7 @@ impl RemoteImage {
     /// The size at which one image pixel is one logical pixel, once loaded.
     pub fn natural_size(&self) -> Option<Size<Pixels>> {
         match &self.load {
-            Load::Ready(picture) => Some(picture.natural_size),
+            Load::Ready(picture) => Some(picture.loaded.natural_size),
             Load::Loading { .. } | Load::Failed => None,
         }
     }
@@ -219,18 +255,10 @@ impl RemoteImage {
         Load::Loading { _task: task }
     }
 
-    fn finish(&mut self, result: gpui::Result<Decoded>, cx: &mut Context<Self>) {
+    fn finish(&mut self, result: gpui::Result<LoadedImage>, cx: &mut Context<Self>) {
         match result {
-            Ok(Decoded {
-                image,
-                natural_size,
-            }) => {
-                self.load = Load::Ready(Picture {
-                    image,
-                    natural_size,
-                    frame: 0,
-                    next_frame: None,
-                });
+            Ok(image) => {
+                self.load = Load::Ready(Picture::new(image));
                 cx.emit(RemoteImageEvent::Loaded);
             }
             Err(error) => {
@@ -241,10 +269,13 @@ impl RemoteImage {
         cx.notify();
     }
 
-    /// Takes the image out of the texture atlas of every window.
+    /// Takes the image out of the texture atlas of every window, unless another entity draws
+    /// it too.
     fn free(&mut self, cx: &mut App) {
-        if let Load::Ready(picture) = std::mem::replace(&mut self.load, Load::Failed) {
-            cx.drop_image(picture.image, None);
+        if let Load::Ready(picture) = std::mem::replace(&mut self.load, Load::Failed)
+            && picture.loaded.shown.fetch_sub(1, Ordering::Relaxed) == 1
+        {
+            cx.drop_image(picture.loaded.image, None);
         }
     }
 
@@ -253,11 +284,11 @@ impl RemoteImage {
         let Load::Ready(picture) = &mut self.load else {
             return;
         };
-        if still || picture.image.frame_count() < 2 || picture.next_frame.is_some() {
+        if still || picture.loaded.image.frame_count() < 2 || picture.next_frame.is_some() {
             return;
         }
         // Browsers slow frames without a delay down the same way.
-        let delay = match Duration::from(picture.image.delay(picture.frame)) {
+        let delay = match Duration::from(picture.loaded.image.delay(picture.frame)) {
             delay if delay <= Duration::from_millis(10) => Duration::from_millis(100),
             delay => delay,
         };
@@ -265,7 +296,7 @@ impl RemoteImage {
             cx.background_executor().timer(delay).await;
             this.update(cx, |this, cx| {
                 if let Load::Ready(picture) = &mut this.load {
-                    picture.frame = (picture.frame + 1) % picture.image.frame_count();
+                    picture.frame = (picture.frame + 1) % picture.loaded.image.frame_count();
                     picture.next_frame = None;
                     cx.notify();
                 }
@@ -297,7 +328,7 @@ impl Render for RemoteImage {
             }
         };
 
-        let natural = picture.natural_size;
+        let natural = picture.loaded.natural_size;
         let style = root.style();
         if style.size.height.is_none() && style.aspect_ratio.is_none() {
             if style.size.width.is_none() {
@@ -310,7 +341,7 @@ impl Render for RemoteImage {
             style.aspect_ratio = Some(natural.width / natural.height);
         }
         let corners = style.corner_radii.clone();
-        let (image, frame, fit) = (picture.image.clone(), picture.frame, self.fit);
+        let (image, frame, fit) = (picture.loaded.image.clone(), picture.frame, self.fit);
         root.child(
             canvas(
                 |_, _, _| {},

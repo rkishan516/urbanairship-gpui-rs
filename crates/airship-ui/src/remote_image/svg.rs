@@ -27,7 +27,7 @@ use resvg::{
 };
 
 use super::{
-    decode::{Decoded, MAX_DECODED_BYTES, failure, sniff},
+    decode::{LoadedImage, MAX_DECODED_BYTES, failure, sniff},
     frames::{gif_frames, sound_webp_frames},
 };
 
@@ -48,7 +48,7 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 ///
 /// It refuses files that are far too expensive. Images inside it have to be part
 /// of the file, and an SVG inside an SVG is left out.
-pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
+pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<LoadedImage> {
     // A thread of its own for the stack, and as a panic ends only that.
     let thread = thread::Builder::new()
         .name("airship-svg".into())
@@ -58,7 +58,7 @@ pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
     result.unwrap_or_else(|_| Err(failure("the SVG cannot be drawn").into()))
 }
 
-fn draw(bytes: &[u8]) -> gpui::Result<Decoded> {
+fn draw(bytes: &[u8]) -> gpui::Result<LoadedImage> {
     let too_much = || failure("the SVG is too complex");
     if bytes.len() > MAX_FILE_BYTES {
         return Err(too_much().into());
@@ -100,10 +100,8 @@ fn draw(bytes: &[u8]) -> gpui::Result<Decoded> {
     let mut pixmap = pixmap.ok_or_else(too_much)?;
     let transform = Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    Ok(Decoded {
-        image: Arc::new(to_image(pixmap)?),
-        natural_size: size(px(natural.width()), px(natural.height())),
-    })
+    let natural_size = size(px(natural.width()), px(natural.height()));
+    Ok(LoadedImage::new(to_image(pixmap)?, natural_size))
 }
 
 fn to_image(pixmap: Pixmap) -> gpui::Result<RenderImage> {

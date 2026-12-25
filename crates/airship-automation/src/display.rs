@@ -35,7 +35,7 @@ pub enum DisplayOutcome {
 #[async_trait]
 pub trait Renderer: Send + Sync + 'static {
     /// Loads what the message needs, such as images. The schedule waits and tries again after
-    /// an error.
+    /// an error, and other schedules go on meanwhile.
     async fn prepare(&self, _message: &InAppMessage) -> Result<()> {
         Ok(())
     }

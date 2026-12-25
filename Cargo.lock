@@ -317,6 +317,8 @@ dependencies = [
  "airship-scene-view",
  "airship-ui",
  "async-trait",
+ "base64 0.22.1",
+ "data-url",
  "futures",
  "gpui",
  "gpui_platform",

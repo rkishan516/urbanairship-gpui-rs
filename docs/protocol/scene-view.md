@@ -37,6 +37,10 @@ The clock also counts the way out. The resolution and the pager summaries come a
 `SceneViewEvent::Dismissed`. A host whose window closes, or that quits, calls `SceneView::end`, which
 returns these events at once.
 
+`SceneServices::loaded_image` gives the scene an image that the host has loaded before, which is then
+there in the first frame. airship-gpui loads all pictures of a message before it shows it, see
+[automation.md](automation.md#life-of-a-schedule).
+
 A scene does not wait forever for the host. A page goes on without an image or a video after 30 s. A
 check of an address and an async view are given up after 60 s.
 

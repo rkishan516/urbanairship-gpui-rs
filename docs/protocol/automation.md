@@ -164,6 +164,16 @@ deferred content, additional audience check, renderer assets. An unknown constra
 listing is outdated. If the listing stays the same after a refresh, the trigger is given up, as on
 Android. Web would refresh again.
 
+The last step loads every picture that the scene opens with, on all pages: `media` images, images of
+`backgrounds`, and the images of buttons and stacks, each in the variant of `url_selectors` that fits.
+The message shows once they are all there, so its first frame is complete. If one of them cannot be
+loaded, the message does not show and reports nothing, and the picture is not asked for again until
+the app starts anew. Other messages go on. Videos and images that only `view_overrides` name are not
+waited for. Measured with the Web SDK 2.25.2, for messages that cover the app and for embedded ones.
+Two things differ. Web waits for a server that never answers, and lower priorities wait too, while
+this SDK gives a picture 30 seconds. And an image that browsers know but this SDK cannot draw, such as
+AVIF, does not keep the message away. It shows without that picture.
+
 | Miss behaviour | Execution counted | Afterwards |
 | --- | --- | --- |
 | `penalize` (default) | yes | paused or idle |
