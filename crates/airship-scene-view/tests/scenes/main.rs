@@ -19,6 +19,7 @@ mod images;
 mod inference;
 mod lists;
 mod modal;
+mod nested_pagers;
 mod page_focus;
 mod page_presses;
 mod pagers;

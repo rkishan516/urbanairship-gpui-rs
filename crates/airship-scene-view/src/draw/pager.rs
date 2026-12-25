@@ -4,9 +4,9 @@ use std::rc::Rc;
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
 use airship_ui::{FocusRing, focus_ring_layer, shows_focus_ring};
 use gpui::{
-    AccessibleAction, AnyElement, Bounds, Context, Corners, DispatchPhase, FocusHandle,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, Window,
-    accesskit::Live, canvas, div, prelude::*, px,
+    AccessibleAction, AnyElement, Bounds, Context, Corners, FocusHandle, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Role, Window, accesskit::Live, canvas, div, prelude::*,
+    px,
 };
 
 use super::backdrop::{self, Travel, Way};
@@ -133,7 +133,7 @@ impl SceneView {
 
         let node = view.id;
         let layers_move = backdrop::moves(&pager.backgrounds);
-        let pages = pages.child(follow_pointer(node, area, layers_move, cx));
+        let pages = pages.child(keep_area(area, layers_move));
         let takes_presses = self.state.can_swipe(node) || !pager.gestures.is_empty();
         let pages = pages.when(takes_presses, |pages| {
             pages
@@ -331,62 +331,15 @@ impl SceneView {
     }
 }
 
-/// Keeps where the pager is, and follows the pointer all over the window.
-/// Listens all the time, because a press and its end can come in one frame. It
-/// belongs after the pages: a control on them has to see the release, or it still
-/// waits for it after a drag.
-fn follow_pointer(
-    node: NodeId,
-    area: Rc<Cell<Bounds<Pixels>>>,
-    layers_move: bool,
-    cx: &mut Context<SceneView>,
-) -> impl IntoElement + use<> {
+/// Keeps where the pager is.
+fn keep_area(area: Rc<Cell<Bounds<Pixels>>>, layers_move: bool) -> impl IntoElement {
     let keep = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
         // The layers behind the pages were drawn for another width.
         if area.replace(bounds).size.width != bounds.size.width && layers_move {
             window.request_animation_frame();
         }
     };
-    let scene = cx.weak_entity();
-    let listen = move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut gpui::App| {
-        let (pressed, released) = (scene.clone(), scene.clone());
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                pressed
-                    .update(cx, |this, cx| {
-                        this.front = None;
-                        this.end_press(window, cx);
-                    })
-                    .ok();
-            }
-        });
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture {
-                return;
-            }
-            let is_down = event.pressed_button == Some(MouseButton::Left);
-            scene
-                .update(cx, |this, cx| {
-                    if is_down {
-                        this.drag_pager(node, event.position, cx);
-                    } else {
-                        this.end_press(window, cx);
-                    }
-                })
-                .ok();
-        });
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                released
-                    .update(cx, |this, cx| {
-                        this.front = None;
-                        this.release_pager(node, event.position, window, cx);
-                    })
-                    .ok();
-            }
-        });
-    };
-    canvas(keep, listen).absolute().inset_0()
+    canvas(keep, |_, (), _, _| {}).absolute().inset_0()
 }
 
 /// Whether an indicator of the pager's controller has the action that reads

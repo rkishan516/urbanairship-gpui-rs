@@ -102,7 +102,9 @@ pub struct SceneView {
     /// The view in front where the left button just went down or came up, and
     /// what it is to a pager. In a browser it is the target of the event.
     pub(crate) front: Option<(NodeId, Under)>,
-    pager_press: Option<PagerPress>,
+    /// The press that is under way, for each pager that it is on. The inner one
+    /// comes first.
+    pager_presses: Vec<PagerPress>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) composites: HashMap<(NodeId, usize), Composite>,
@@ -187,7 +189,7 @@ impl SceneView {
             banner: BannerMotion::default(),
             is_press_taken: false,
             front: None,
-            pager_press: None,
+            pager_presses: Vec::new(),
             scrolls: HashMap::new(),
             composites: HashMap::new(),
             images: HashMap::new(),

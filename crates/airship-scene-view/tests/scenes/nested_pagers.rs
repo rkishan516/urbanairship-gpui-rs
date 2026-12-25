@@ -1,0 +1,266 @@
+//! A pager on a page of another one, as measured in the Web SDK.
+
+use airship_layout::environment::LayoutDirection;
+use gpui::{Pixels, Point, TestAppContext, point, px};
+use serde_json::{Value, json};
+
+use crate::pagers::{every_gesture, measured, reported};
+use crate::sample::*;
+use crate::support::{Host, Scene};
+
+/// Every gesture, with a letter before its name that tells the pagers apart.
+fn gestures_of(pager: &str) -> Value {
+    let mut gestures = every_gesture();
+    for gesture in gestures.as_array_mut().unwrap() {
+        let name = gesture["identifier"].as_str().unwrap();
+        gesture["identifier"] = json!(format!("{pager}-{name}"));
+    }
+    json!({ "gestures": gestures })
+}
+
+fn pages(names: &[&str]) -> Vec<Value> {
+    names.iter().map(|name| page(name, json!({}))).collect()
+}
+
+/// `view` is the first page of a pager with two.
+fn around(outer: Value, view: Value) -> Value {
+    let first = json!({ "identifier": "inner", "view": view });
+    tour(outer, vec![first, page("two", json!({}))], vec![])
+}
+
+/// `view` is the page between two others.
+fn between(view: Value) -> Value {
+    let middle = json!({ "identifier": "inner", "view": view });
+    let pages = vec![page("zero", json!({})), middle, page("two", json!({}))];
+    tour(json!({}), pages, vec![])
+}
+
+/// The words of every page that is in view.
+fn in_view(scene: &mut Scene<'_>) -> Vec<&'static str> {
+    let texts = ["zero text", "in1 text", "in2 text", "in3 text", "two text"];
+    texts.into_iter().filter(|it| scene.has(it)).collect()
+}
+
+/// A place on the pages that has no words.
+fn blank(scene: &mut Scene<'_>) -> Point<Pixels> {
+    scene.at("panel").center()
+}
+
+/// Drags the page by 200 px and waits until everything stands still.
+fn drag(scene: &mut Scene<'_>, to: f32) -> Vec<&'static str> {
+    let start = blank(scene);
+    let end = scene.pull(start, &[(to * 20., 0., 60), (to * 200., 0., 60)]);
+    scene.release(end);
+    scene.wait(0.6);
+    in_view(scene)
+}
+
+const LEFT: f32 = -1.;
+const RIGHT: f32 = 1.;
+
+#[gpui::test]
+fn every_pager_under_the_pointer_judges_the_press(cx: &mut TestAppContext) {
+    const TWO: &[&str] = &["in1", "in2"];
+    const ONE: &[&str] = &["in1"];
+    let (inner, outer) = (gestures_of("i"), gestures_of("o"));
+    let none = json!({});
+    for (inner, names, outer, way, expected) in [
+        (&inner, TWO, &outer, &[(0., 0., 100)][..], "i-tap o-tap"),
+        (&inner, TWO, &outer, &[(0., 0., 500)], "i-hold o-hold"),
+        (&inner, TWO, &outer, &[(0., -200., 100)], "i-up o-up"),
+        (&none, TWO, &outer, &[(0., 0., 100)], "o-tap"),
+        (&none, TWO, &outer, &[(0., 0., 500)], "o-hold"),
+        (&none, TWO, &outer, &[(0., -200., 100)], "o-up"),
+        (&inner, TWO, &none, &[(0., 0., 100)], "i-tap"),
+        (&inner, ONE, &outer, &[(0., 0., 100)], "i-tap o-tap"),
+        // The inner pager drags. That is no tap and no hold of its own.
+        (&inner, TWO, &outer, &[(-12., 0., 60)], "o-tap"),
+        (
+            &inner,
+            TWO,
+            &outer,
+            &[(-15., 0., 60), (-20., 0., 800)],
+            "o-hold",
+        ),
+        // The outer pager drags, and the release is not for what is on its page.
+        (&inner, ONE, &outer, &[(-12., 0., 60)], ""),
+        (
+            &inner,
+            ONE,
+            &outer,
+            &[(-15., 0., 60), (-20., 0., 800)],
+            "i-hold",
+        ),
+        // The hold is there before the drag.
+        (
+            &inner,
+            TWO,
+            &outer,
+            &[(0., 0., 700), (-200., 0., 60)],
+            "page i-hold o-hold",
+        ),
+    ] {
+        let mut cx = cx.clone();
+        let view = tour(inner.clone(), pages(names), vec![]);
+        let gestures = &inner["gestures"];
+        let mut scene = Scene::settled(&mut cx, measured(around(outer.clone(), view)));
+        scene.take_events();
+        // The swipe goes at least 250 px, so it begins low.
+        let start = blank(&mut scene) + point(px(0.), px(150.));
+        let way: Vec<_> = way.iter().map(|&(x, y, ms)| (x, y * 1.5, ms)).collect();
+        let end = scene.pull(start, &way);
+        scene.release(end);
+        assert_eq!(
+            reported(&mut scene).join(" "),
+            expected,
+            "{names:?} {gestures} {way:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_carousel_leaves_the_story_around_it_its_gestures(cx: &mut TestAppContext) {
+    let gestures = json!([
+        {
+            "type": "hold", "identifier": "hold",
+            "press_behavior": { "behaviors": ["pager_pause"] },
+            "release_behavior": { "behaviors": ["pager_resume"] },
+        },
+        {
+            "type": "swipe", "identifier": "down", "direction": "down",
+            "behavior": { "behaviors": ["dismiss"] },
+        },
+        {
+            "type": "tap", "identifier": "next", "location": "end",
+            "behavior": { "behaviors": ["pager_next"] },
+        },
+    ]);
+    let carousel = tour(json!({}), pages(&["in1", "in2"]), vec![]);
+    let first = json!({ "identifier": "inner", "view": carousel });
+    let pages = vec![merged(first, lasts(2.)), page("two", json!({}))];
+    let story = measured(tour(json!({ "gestures": gestures }), pages, vec![]));
+    let mut scene = Scene::settled(cx, story);
+
+    let start = blank(&mut scene) + point(px(190.), px(-100.));
+    let end = scene.pull(start, &[]);
+    scene.wait(5.);
+    assert_eq!(in_view(&mut scene), ["in1 text"]);
+    scene.release(end);
+    scene.click_at(start);
+    scene.wait(0.6);
+    assert_eq!(in_view(&mut scene), ["two text"]);
+    let end = scene.pull(start, &[(0., 20., 50), (0., 300., 50)]);
+    scene.release(end);
+    scene.wait(0.6);
+    assert!(scene.is_dismissed());
+}
+
+#[gpui::test]
+fn a_drag_to_the_side_belongs_to_the_inner_pager_if_it_has_pages(cx: &mut TestAppContext) {
+    for with in [false, true] {
+        let mut cx = cx.clone();
+        let look = |id| if with { gestures_of(id) } else { json!({}) };
+        let view = tour(look("i"), pages(&["in1", "in2"]), vec![]);
+        let mut scene = Scene::settled(&mut cx, measured(around(look("o"), view)));
+        let place = scene.at("in1 text").left();
+        assert_eq!(drag(&mut scene, RIGHT), ["in1 text"]);
+        assert_eq!(drag(&mut scene, LEFT), ["in2 text"]);
+
+        // Beyond its last page too, where it follows a third of the way.
+        let start = blank(&mut scene);
+        let end = scene.pull(start, &[(-20., 0., 60), (-200., 0., 60)]);
+        assert_eq!(scene.at("in2 text").left() - place, px(-70.));
+        assert_eq!(in_view(&mut scene), ["in2 text"]);
+        scene.release(end);
+        scene.wait(0.6);
+        assert_eq!(in_view(&mut scene), ["in2 text"]);
+        assert_eq!(drag(&mut scene, RIGHT), ["in1 text"]);
+    }
+}
+
+#[gpui::test]
+fn an_inner_pager_with_one_page_leaves_the_drag_to_the_outer_one(cx: &mut TestAppContext) {
+    for (inner, outer) in [
+        (json!({}), json!({})),
+        (gestures_of("i"), gestures_of("o")),
+        (
+            merged(gestures_of("i"), json!({ "disable_swipe": true })),
+            json!({}),
+        ),
+    ] {
+        let mut cx = cx.clone();
+        let view = tour(inner, pages(&["in1"]), vec![]);
+        let mut scene = Scene::settled(&mut cx, measured(around(outer, view)));
+        let place = scene.at("in1 text").left();
+        let start = blank(&mut scene);
+        let end = scene.pull(start, &[(-20., 0., 60), (-60., 0., 60)]);
+        assert_eq!(scene.at("in1 text").left() - place, px(-60.));
+        assert_eq!(in_view(&mut scene), ["in1 text", "two text"]);
+        scene.release(end);
+        scene.wait(0.6);
+        assert_eq!(drag(&mut scene, LEFT), ["two text"]);
+        assert_eq!(drag(&mut scene, RIGHT), ["in1 text"]);
+    }
+}
+
+#[gpui::test]
+fn an_inner_pager_drags_also_if_the_outer_one_must_not(cx: &mut TestAppContext) {
+    let view = tour(json!({}), pages(&["in1", "in2"]), vec![]);
+    let outer = json!({ "disable_swipe": true });
+    let mut scene = Scene::settled(cx, measured(around(outer, view)));
+    assert_eq!(drag(&mut scene, LEFT), ["in2 text"]);
+}
+
+/// The pages of such a pager stay a scroll area for the browser, which stands at its start.
+#[gpui::test]
+fn an_inner_pager_that_must_not_drag_keeps_the_way_to_the_next_page(cx: &mut TestAppContext) {
+    let next = button("next", json!({ "button_click": ["pager_next"] }));
+    let fixed = json!({ "disable_swipe": true });
+    let view = tour(fixed, pages(&["in1", "in2", "in3"]), vec![next]);
+    let layout = measured(between(view));
+    // The button turns this many of its pages first.
+    for (turns, on) in [(0, "in1 text"), (1, "in2 text"), (2, "in3 text")] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout.clone());
+        assert_eq!(drag(&mut scene, LEFT), ["in1 text"]);
+        for _ in 0..turns {
+            scene.click("next");
+            scene.wait(0.6);
+        }
+        assert_eq!(drag(&mut scene, LEFT), [on]);
+        assert_eq!(drag(&mut scene, RIGHT), ["zero text"], "from {on}");
+    }
+}
+
+/// The mirror image of what was measured from left to right.
+#[gpui::test]
+fn from_right_to_left_it_keeps_the_other_way(cx: &mut TestAppContext) {
+    let fixed = json!({ "disable_swipe": true });
+    let layout = measured(between(tour(fixed, pages(&["in1", "in2"]), vec![])));
+    let mut scene = Scene::with(cx, layout, Host::default(), |options| {
+        options.environment.direction = LayoutDirection::RightToLeft;
+    });
+    scene.wait(0.6);
+    assert_eq!(drag(&mut scene, RIGHT), ["in1 text"]);
+    assert_eq!(drag(&mut scene, RIGHT), ["in1 text"]);
+    assert_eq!(drag(&mut scene, LEFT), ["zero text"]);
+}
+
+#[gpui::test]
+fn a_row_that_scrolls_keeps_the_way_on_which_it_still_can(cx: &mut TestAppContext) {
+    let cells = (1..=6).map(|it| sized(json!(200), json!(300), label(&format!("cell {it}"))));
+    let row = json!({
+        "type": "scroll_layout", "direction": "horizontal",
+        "view": list("horizontal", cells.collect()),
+    });
+    let mut scene = Scene::settled(cx, measured(between(row)));
+    drag(&mut scene, LEFT);
+    assert!(scene.has("cell 1"));
+    drag(&mut scene, LEFT);
+    assert!(!scene.has("two text"));
+    assert_eq!(drag(&mut scene, RIGHT), ["zero text"]);
+    drag(&mut scene, LEFT);
+    let middle = blank(&mut scene);
+    scene.wheel(middle, point(px(-2000.), px(0.)));
+    assert_eq!(drag(&mut scene, LEFT), ["two text"]);
+}

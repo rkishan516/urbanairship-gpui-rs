@@ -154,6 +154,17 @@ The view in front, under the pointer, decides what a press can be:
 - A video file with controls keeps the mouse where `airship-webview` plays it. On the web a press on it counts for
   the page too.
 
+A press on a page that holds another pager is on both. Each judges it for itself, the inner one first:
+
+- Both can report the tap, the hold and the swipe up or down.
+- A drag to the side moves only the inner one, also where it has no page on that side. If it has a single page, the
+  drag moves the outer one 1:1.
+- An inner pager with several pages and `disable_swipe` keeps the drags towards its next page, and moves for none.
+  Those towards the previous page move the outer one, from every page. This was measured from left to right only.
+- A `scroll_layout` that scrolls sideways keeps the drags to a side as long as it can scroll there.
+- After a drag, the pagers around the one that was dragged can still take the press for a tap or a hold. For those on
+  its pages it is no tap.
+
 ## Selecting text
 
 As in a browser, people select the text of labels with the mouse, across labels too, and copy it with
