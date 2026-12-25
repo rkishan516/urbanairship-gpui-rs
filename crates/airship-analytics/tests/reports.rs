@@ -23,6 +23,7 @@ fn object(value: Value) -> Map<String, Value> {
 #[tokio::test]
 async fn a_custom_event_is_sent_with_its_envelope_and_headers() {
     let f = Fixture::new();
+    f.analytics.app_init();
     let event = CustomEvent::new("ate_food")
         .value(34.5)
         .property("breakfast", "pancakes")
@@ -82,6 +83,7 @@ async fn an_invalid_event_is_neither_queued_nor_announced() {
 #[tokio::test]
 async fn a_screen_is_reported_when_the_user_leaves_it() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.track_screen("home").await.unwrap();
     f.advance(Duration::from_millis(2_250)).await;
     assert!(f.sent(WARP9).is_empty());
@@ -149,6 +151,7 @@ async fn time_in_the_background_does_not_count_toward_a_screen() {
 #[tokio::test]
 async fn sibling_reports_keep_the_fields_they_bring() {
     let f = Fixture::new();
+    f.analytics.app_init();
     let body = json!({
         "id": {"message_id": "m-1"},
         "source": "app-defined",
@@ -269,30 +272,41 @@ async fn a_session_is_reported_when_it_starts() {
     );
 }
 
+/// As measured on the Web SDK.
 #[tokio::test]
-async fn a_session_ends_after_a_thirty_minute_break() {
+async fn only_a_start_after_a_thirty_minute_break_begins_another_session() {
+    const MINUTE: Duration = Duration::from_secs(60);
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.foreground();
     let first = f.analytics.session_id();
-    f.advance(Duration::from_secs(3600)).await;
     f.analytics.background();
-    f.advance(Duration::from_secs(30 * 60)).await;
+    f.advance(62 * MINUTE).await;
     f.analytics.foreground();
+    f.deliver().await;
     assert_eq!(f.analytics.session_id(), first);
+    assert_eq!(f.sent(WEB_EVENTS).len(), 1);
     f.analytics.background();
-    f.advance(Duration::from_secs(30 * 60 + 1)).await;
 
-    // A restart alone does not begin a session.
-    let restarted = Fixture::restart(f.harness.storage.clone());
-    assert_eq!(restarted.analytics.session_id(), first);
-    restarted.advance(Duration::from_secs(3600 * 2 + 1)).await;
-    restarted.analytics.app_init();
-    assert_ne!(restarted.analytics.session_id(), first);
+    let soon = Fixture::restart(f.harness.storage.clone());
+    soon.advance((62 + 30) * MINUTE).await;
+    soon.analytics.app_init();
+    soon.deliver().await;
+    assert_eq!(soon.analytics.session_id(), first);
+    assert!(soon.sent(WEB_EVENTS).is_empty());
+
+    let late = Fixture::restart(soon.harness.storage.clone());
+    late.advance((62 + 30 + 31) * MINUTE).await;
+    late.analytics.app_init();
+    late.deliver().await;
+    assert_ne!(late.analytics.session_id(), first);
+    assert_eq!(late.sent(WEB_EVENTS).len(), 1);
 }
 
 #[tokio::test]
 async fn a_notification_click_is_reported_and_credited_with_what_follows() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.foreground();
     f.analytics.background();
     f.advance(Duration::from_secs(1)).await;
@@ -322,6 +336,7 @@ async fn a_notification_click_is_reported_and_credited_with_what_follows() {
 #[tokio::test]
 async fn an_old_notification_click_earns_no_credit() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.foreground();
     let before = f.analytics.session_id();
     f.analytics.background();
@@ -334,6 +349,7 @@ async fn an_old_notification_click_earns_no_credit() {
 #[tokio::test]
 async fn a_notification_button_is_reported_as_a_custom_event() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics
         .notification_button_clicked("send-1", "Yes")
         .unwrap();
@@ -422,13 +438,14 @@ async fn a_refused_identifier_edit_changes_nothing() {
 async fn a_clock_that_was_set_back_neither_prolongs_a_session_nor_credits_a_push() {
     let f = Fixture::new();
     f.advance(Duration::from_secs(24 * 3600)).await;
+    f.analytics.app_init();
     f.analytics.foreground();
     f.analytics.notification_clicked("push-1").unwrap();
     f.analytics.background();
     let earlier = f.analytics.session_id();
 
     let restarted = Fixture::restart(f.harness.storage.clone());
-    restarted.analytics.foreground();
+    restarted.analytics.app_init();
     assert_ne!(restarted.analytics.session_id(), earlier);
     let tracked = restarted.analytics.track(CustomEvent::new("one"));
     tracked.await.unwrap();
