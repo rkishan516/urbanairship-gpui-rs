@@ -1,6 +1,4 @@
-use airship_layout::model::{
-    HorizontalPosition, Modal, ModalPlacement, Position, VerticalPosition,
-};
+use airship_layout::model::{Modal, ModalPlacement};
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::FocusScope;
@@ -13,11 +11,6 @@ use crate::style;
 /// The same as the modals of `airship-ui`, below their open lists.
 const PRIORITY: usize = 1000;
 
-const BOTTOM: Position = Position {
-    horizontal: HorizontalPosition::Center,
-    vertical: VerticalPosition::Bottom,
-};
-
 impl SceneView {
     pub(super) fn present_modal(
         &mut self,
@@ -28,7 +21,7 @@ impl SceneView {
     ) -> AnyElement {
         let viewport = window.viewport_size();
         let is_rtl = self.state.environment().is_rtl();
-        let appearance = self.appearance(BOTTOM, viewport, window, cx);
+        let appearance = self.modal_appearance(window, cx);
         let panel = Panel {
             size: placement.size,
             border: placement.border.clone(),

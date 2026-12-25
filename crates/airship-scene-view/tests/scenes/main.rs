@@ -16,6 +16,7 @@ mod host;
 mod inference;
 mod modal;
 mod pagers;
+mod presentations;
 mod sample;
 mod support;
 mod texts;

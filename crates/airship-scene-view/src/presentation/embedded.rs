@@ -1,16 +1,9 @@
-use airship_layout::model::{
-    Dimension, EmbeddedPlacement, HorizontalPosition, Position, Presentation, VerticalPosition,
-};
+use airship_layout::model::{Dimension, EmbeddedPlacement, Presentation};
 use gpui::{AnyElement, Context, Window, div, prelude::*};
 
 use super::Panel;
 use crate::scene_view::SceneView;
 use crate::style;
-
-const BELOW: Position = Position {
-    horizontal: HorizontalPosition::Center,
-    vertical: VerticalPosition::Bottom,
-};
 
 fn takes_height_from_host(placement: &EmbeddedPlacement) -> bool {
     matches!(placement.size.height, Dimension::Percent(_))
@@ -36,8 +29,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let has_height = takes_height_from_host(placement);
-        let reach = window.viewport_size();
-        let appearance = self.appearance(BELOW, reach, window, cx);
+        let appearance = self.embedded_appearance(window, cx);
         let panel = Panel {
             size: placement.size,
             border: placement.border.clone(),

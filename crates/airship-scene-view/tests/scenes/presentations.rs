@@ -1,0 +1,239 @@
+//! How modals and banners come and go, against what the Web SDK 2.25.2 was seen to do in Chromium.
+
+use airship_layout::report::Resolution;
+use gpui::TestAppContext;
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, layout};
+
+/// What a CSS `ease-in` and `ease-out` have done after half of their time.
+const EASE_IN_HALF: f32 = 0.3154;
+const EASE_OUT_HALF: f32 = 0.6846;
+
+fn dismissing(presentation: impl Fn(Value) -> Value) -> airship_layout::model::AirshipLayout {
+    let close = button("no", json!({ "button_click": ["dismiss"] }));
+    layout(&presentation(column(vec![close])))
+}
+
+/// 300 by 200 in the middle of a window of 1000 by 800.
+fn moving_modal<'a>(cx: &'a mut TestAppContext, transition: &Value) -> Scene<'a> {
+    let mut placement = json!({
+        "size": { "width": 300, "height": 200 }, "shade_color": hex("#000000"),
+        "background_color": hex("#FFFFFF"),
+    });
+    if !transition.is_null() {
+        placement["transition"] = transition.clone();
+    }
+    let modal = dismissing(|view| modal(placement.clone(), json!({}), view));
+    let mut scene = Scene::open(cx, modal);
+    scene.resize_window(1000., 800.);
+    scene
+}
+
+fn both(effect: Value) -> Value {
+    json!({ "in": effect, "out": effect })
+}
+
+fn alpha(scene: &mut Scene<'_>, selector: &'static str) -> f32 {
+    let fill = scene.background_of(selector);
+    fill.and_then(|fill| fill.as_solid()).map_or(0., |it| it.a)
+}
+
+#[track_caller]
+fn assert_near(is: f32, expected: f32, within: f32, what: &str) {
+    assert!(
+        (is - expected).abs() <= within,
+        "{what}: {is}, not {expected}"
+    );
+}
+
+/// How far the panel is from the middle of the window.
+fn shift(scene: &mut Scene<'_>) -> [f32; 2] {
+    let origin = scene.at("panel").origin;
+    [f32::from(origin.x) - 350., f32::from(origin.y) - 300.]
+}
+
+struct Row {
+    name: &'static str,
+    transition: Value,
+    /// Milliseconds of the way in and of the way out.
+    lasts: [u64; 2],
+    /// How far away the panel begins, and where it leaves to.
+    away: [[f32; 2]; 2],
+    /// Whether the panel has an opacity of its own on the way in and on the way out.
+    fades: [bool; 2],
+}
+
+fn rows() -> Vec<Row> {
+    let edge = |horizontal: &str, vertical: &str| {
+        let edge = json!({ "horizontal": horizontal, "vertical": vertical });
+        json!({ "type": "slide", "duration_milliseconds": 400, "edge": edge })
+    };
+    let corner = json!({ "horizontal": "end", "vertical": "bottom" });
+    let row = |name, transition, lasts, away, fades| Row {
+        name,
+        transition,
+        lasts,
+        away: [away, away],
+        fades: [fades, fades],
+    };
+    vec![
+        row("absent", Value::Null, [200, 300], [0., 0.], true),
+        row(
+            "fade",
+            both(json!({ "type": "fade" })),
+            [200, 300],
+            [0., 0.],
+            true,
+        ),
+        row(
+            "slide from the bottom",
+            both(edge("center", "bottom")),
+            [400, 400],
+            [0., 800.],
+            false,
+        ),
+        row(
+            "slide from the start",
+            both(edge("start", "center")),
+            [400, 400],
+            [-1000., 0.],
+            false,
+        ),
+        row(
+            "slide from a corner",
+            both(edge("end", "top")),
+            [400, 400],
+            [1000., -800.],
+            false,
+        ),
+        row(
+            "slide from nowhere",
+            both(edge("center", "center")),
+            [400, 400],
+            [0., 0.],
+            false,
+        ),
+        row(
+            "explode",
+            both(json!({ "type": "explode", "duration_milliseconds": 400, "corner": corner })),
+            [400, 400],
+            [1000., 800.],
+            false,
+        ),
+        Row {
+            name: "only a way in",
+            transition: json!({ "in": edge("center", "top") }),
+            lasts: [400, 300],
+            away: [[0., -800.], [0., 0.]],
+            fades: [false, true],
+        },
+    ]
+}
+
+#[gpui::test]
+fn a_modal_comes_and_goes_like_in_the_web_sdk(cx: &mut TestAppContext) {
+    for row in rows() {
+        let mut cx = cx.clone();
+        let mut scene = moving_modal(&mut cx, &row.transition);
+        let check = |scene: &mut Scene<'_>, way: usize, there: f32, when: &str| {
+            let what = format!("{}, {when}", row.name);
+            assert_near(alpha(scene, "shade"), there, 0.002, &what);
+            let is = shift(scene);
+            for axis in [0, 1] {
+                let away = row.away[way][axis] * (1. - there);
+                assert_near(is[axis], away, 0.5, &what);
+            }
+            // A box outside of the window is not painted.
+            if row.away[way] == [0., 0.] {
+                // The panel lies in the shade, whose opacity counts for it too.
+                let opacity = if row.fades[way] { there * there } else { there };
+                assert_near(alpha(scene, "panel"), opacity, 0.002, &what);
+            }
+        };
+        let half = |way: usize| row.lasts[way] as f64 / 2000.;
+
+        check(&mut scene, 0, 0., "it begins to come");
+        scene.wait(half(0));
+        check(&mut scene, 0, EASE_IN_HALF, "it has half come");
+        scene.wait(half(0));
+        check(&mut scene, 0, 1., "it has come");
+
+        scene.press("escape");
+        check(&mut scene, 1, 1., "it begins to go");
+        scene.wait(half(1));
+        check(&mut scene, 1, 1. - EASE_OUT_HALF, "it has half gone");
+        assert!(!scene.is_dismissed(), "{}", row.name);
+        scene.wait(half(1));
+        assert!(scene.is_dismissed(), "{}", row.name);
+        assert!(!scene.has("panel"), "{}", row.name);
+    }
+}
+
+/// The panel is seen through the shade that carries it.
+#[gpui::test]
+fn a_modal_that_slides_fades_with_its_shade(cx: &mut TestAppContext) {
+    let edge = json!({ "horizontal": "center", "vertical": "bottom" });
+    let slide = json!({ "type": "slide", "duration_milliseconds": 400, "edge": edge });
+    let mut scene = moving_modal(cx, &both(slide));
+    scene.wait(0.3);
+    let there = 0.6220;
+    assert_near(alpha(&mut scene, "shade"), there, 0.002, "the shade");
+    assert_near(alpha(&mut scene, "panel"), there, 0.002, "the panel");
+}
+
+/// 400 by 100, 10 points from its edge of a window of 1000 by 800. A banner slides by its own height,
+/// so that the margin keeps a strip of it in sight.
+#[gpui::test]
+fn a_banner_comes_and_goes_like_in_the_web_sdk(cx: &mut TestAppContext) {
+    let slide = |edge: &str| {
+        let edge = json!({ "horizontal": "center", "vertical": edge });
+        both(json!({ "type": "slide", "duration_milliseconds": 400, "edge": edge }))
+    };
+    let corner = json!({ "horizontal": "start", "vertical": "top" });
+    let explode = both(json!({ "type": "explode", "corner": corner }));
+    let fade = both(json!({ "type": "fade" }));
+    let rows = [
+        ("top", Value::Null, 300, -100.),
+        ("bottom", Value::Null, 300, 100.),
+        ("bottom", slide("top"), 400, 100.),
+        ("bottom", explode, 300, 100.),
+        ("bottom", fade, 300, 0.),
+    ];
+    for (edge, transition, lasts, away) in rows {
+        let what = format!("{edge}, {transition}");
+        let mut view = banner(edge, json!({}), column(vec![label("Hello")]));
+        let placement = &mut view["presentation"]["default_placement"];
+        placement["background_color"] = hex("#FFFFFF");
+        if !transition.is_null() {
+            placement["transition"] = transition;
+        }
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, layout(&view));
+        scene.resize_window(1000., 800.);
+        let home = if edge == "top" { 10. } else { 690. };
+        let half = f64::from(lasts) / 2000.;
+        let shift = |scene: &mut Scene<'_>| f32::from(scene.at("panel").top()) - home;
+        let slides = away != 0.;
+
+        assert_near(shift(&mut scene), away, 0.5, &what);
+        scene.wait(half);
+        assert_near(shift(&mut scene), away * (1. - EASE_IN_HALF), 0.5, &what);
+        let there = if slides { 1. } else { EASE_IN_HALF };
+        assert_near(alpha(&mut scene, "panel"), there, 0.002, &what);
+        scene.wait(half);
+        assert_near(shift(&mut scene), 0., 0.01, &what);
+        assert_near(alpha(&mut scene, "panel"), 1., 0.002, &what);
+
+        let view = scene.view.clone();
+        view.update_in(scene.cx, |view, window, cx| {
+            view.dismiss(Resolution::UserDismissed, window, cx);
+        });
+        scene.wait(half);
+        assert_near(shift(&mut scene), away * EASE_OUT_HALF, 0.5, &what);
+        assert_near(alpha(&mut scene, "panel"), 1. - EASE_OUT_HALF, 0.002, &what);
+        scene.wait(half);
+        assert!(scene.is_dismissed(), "{what}");
+    }
+}

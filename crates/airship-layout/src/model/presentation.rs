@@ -172,10 +172,11 @@ pub struct Device {
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct Transition {
-    #[serde(rename = "in")]
-    pub enter: TransitionEffect,
-    #[serde(rename = "out")]
-    pub exit: TransitionEffect,
+    /// Absent comes as if there were no transition at all.
+    #[serde(default, rename = "in", deserialize_with = "lossy::field")]
+    pub enter: Option<TransitionEffect>,
+    #[serde(default, rename = "out", deserialize_with = "lossy::field")]
+    pub exit: Option<TransitionEffect>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

@@ -24,9 +24,20 @@ out `SceneEffect`s.
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 
 A modal and a banner are laid out in the window, wherever the host renders the entity. They come and go
-over 300 ms unless the layout names a transition, which may take 3 s at most. The shade of a modal
-fades in and out whatever the transition is, also while the modal slides, as in the Android and iOS
-SDKs.
+like in the Web SDK, on the CSS curves `ease-in` and `ease-out`:
+
+| Transition | Modal | Banner |
+| --- | --- | --- |
+| none stated | fades, 200 ms in and 300 ms out | slides over its own edge by its own height, 300 ms, and fades on its way out |
+| `fade` | the same | fades in its place, 300 ms |
+| `slide` | moves by the whole window to or from `edge` | the same as with none, whatever `edge` says |
+| `explode` | moves by the whole window to or from `corner` | the same as with none |
+
+A `duration_milliseconds` wins over these times, up to 3 s, so that no layout keeps the app covered. A
+transition may state only `in` or only `out`. The shade of a modal fades meanwhile and carries the panel,
+so that a panel that moves fades with it, and one that fades itself does so twice. The Web SDK does not
+show a modal at all whose `slide` has no `edge` or whose `explode` has no `corner`. Here the first comes
+from the bottom, and the second fades.
 
 The clock sleeps until `SceneState::next_deadline`, so a scene that waits for the user draws nothing.
 While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden, while the
@@ -101,7 +112,7 @@ Without one:
 | Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
-| Explode transition | fades and comes a little out of its corner, without scaling. The Android and iOS SDKs bring the scene in from that corner across the whole window and do not fade it. |
+| Explode transition of an embedded scene | fades and comes a little out of its corner, without scaling. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
