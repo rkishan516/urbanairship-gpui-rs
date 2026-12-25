@@ -3,6 +3,7 @@
 #![cfg(debug_assertions)]
 
 mod announcements;
+mod app_focus;
 mod backdrops;
 mod banner;
 mod boxes;

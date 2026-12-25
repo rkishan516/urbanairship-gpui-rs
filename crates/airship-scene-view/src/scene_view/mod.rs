@@ -19,8 +19,8 @@ use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
 use gpui::{
-    AnyElement, App, BackgroundExecutor, Context, FocusHandle, Focusable, IntoElement,
-    MouseDownEvent, Render, Subscription, Task, Window, div,
+    AnyElement, App, BackgroundExecutor, Context, FocusHandle, Focusable, Global, IntoElement,
+    MouseDownEvent, Render, Subscription, Task, WeakEntity, Window, div,
 };
 
 use clock::Clock;
@@ -84,6 +84,12 @@ pub(crate) enum Phase {
     Closed,
 }
 
+/// Every scene of the app, for one that takes the focus from another.
+#[derive(Default)]
+struct Scenes(Vec<WeakEntity<SceneView>>);
+
+impl Global for Scenes {}
+
 /// Draws a layout and runs it. See the crate documentation.
 pub struct SceneView {
     pub(crate) state: SceneState,
@@ -94,7 +100,9 @@ pub struct SceneView {
     /// An embedded scene can be on a part of the app that does not show.
     is_on_page: bool,
     pub(crate) focus: FocusHandle,
-    previous_focus: Option<FocusHandle>,
+    /// What had the focus before this scene took it. If that was another scene, what
+    /// had it before that one follows, because that scene can be gone first.
+    previous_focus: Vec<FocusHandle>,
     pub(crate) banner: BannerMotion,
     /// Whether a control or a pager keeps the press that is under way from the
     /// banner behind it.
@@ -163,6 +171,10 @@ impl SceneView {
                 cx.emit(SceneViewEvent::NotDisplayable(reason));
             });
         }
+        let scene = cx.weak_entity();
+        let scenes = &mut cx.default_global::<Scenes>().0;
+        scenes.retain(|it| it.is_upgradable());
+        scenes.push(scene);
         let focus = cx.focus_handle();
         let subscriptions = vec![
             cx.observe_window_bounds(window, |this, window, cx| {
@@ -185,7 +197,7 @@ impl SceneView {
             phase,
             is_on_page: true,
             focus,
-            previous_focus: None,
+            previous_focus: Vec::new(),
             banner: BannerMotion::default(),
             is_press_taken: false,
             front: None,
@@ -309,7 +321,9 @@ impl SceneView {
         self.phase = Phase::Shown {
             since: cx.background_executor().now(),
         };
-        self.previous_focus = window.focused(cx);
+        if let Some(outside) = window.focused(cx) {
+            self.note_previous_focus(outside, window, cx);
+        }
         self.meet_text_model(window, cx);
         let takes_focus = self.takes_window();
         cx.defer_in(window, move |this, window, cx| {
@@ -337,9 +351,32 @@ impl SceneView {
             if keeps_focus(window) {
                 return;
             }
-            self.previous_focus = Some(outside);
+            self.note_previous_focus(outside, window, cx);
         }
         window.focus(page, cx);
+    }
+
+    fn note_previous_focus(
+        &mut self,
+        outside: FocusHandle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let own = cx.entity_id();
+        let scenes = cx.global::<Scenes>().0.iter();
+        // This scene is being updated, so it cannot be read. It does not have the focus.
+        let others = scenes.filter(|it| it.entity_id() != own);
+        let before = others.filter_map(|it| {
+            let scene = it.upgrade()?;
+            let scene = scene.read(cx);
+            let has_it = scene.focus.contains(&outside, window);
+            has_it.then(|| scene.previous_focus.clone())
+        });
+        let before = before
+            .flatten()
+            .filter(|it| it.is_rendered(window) && !self.focus.contains(it, window));
+        let before: Vec<_> = before.collect();
+        self.previous_focus = std::iter::once(outside).chain(before).collect();
     }
 
     fn leave(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -389,16 +426,16 @@ impl SceneView {
         let is_elsewhere = window.focused(cx).is_some_and(|focused| {
             focused.is_rendered(window) && !self.focus.contains(&focused, window)
         });
-        if let Some(previous) = self.previous_focus.take()
-            && !is_elsewhere
-        {
-            if previous.is_rendered(window) {
-                window.focus(&previous, cx);
-            } else {
-                // The scene is still drawn, and the app comes before it.
-                window.focus(&self.focus, cx);
-                window.focus_prev(cx);
-            }
+        let previous = std::mem::take(&mut self.previous_focus);
+        if previous.is_empty() || is_elsewhere {
+            return;
+        }
+        if let Some(previous) = previous.iter().find(|it| it.is_rendered(window)) {
+            window.focus(previous, cx);
+        } else {
+            // The scene is still drawn, and the app comes before it.
+            window.focus(&self.focus, cx);
+            window.focus_prev(cx);
         }
     }
 }

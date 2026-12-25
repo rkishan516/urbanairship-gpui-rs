@@ -196,6 +196,8 @@ Measured with the web SDK 2.25.2 in Chromium.
 - A `scroll_layout` is a tab stop even if it shows all.
 - The first focus passes over a `web_view`, a video and a `custom_view`. Tab comes to them afterwards. On the web it
   comes to a `web_view` only if that lies between two other tab stops of the modal.
+- A scene that closes while it has the focus gives it back to what had it before. If that was another scene that is
+  gone by now, what had it before that one gets it. If nothing of that is there, the stop before the scene gets it.
 
 ## Focus rings
 
