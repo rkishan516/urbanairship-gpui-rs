@@ -1,0 +1,573 @@
+// The harness page, and the functions that run inside it.
+
+const COLOR = /^[#A-Za-z0-9(),.%\s-]+$/;
+
+/**
+ * The page that loads the SDK. The loader does what Airship's documented snippet does: it puts a
+ * promise with an `_async_setup` method under `window.UA`, then adds an async script element to
+ * the head. The SDK script calls `_async_setup` with a function that takes the options and gives
+ * back the SDK, and the promise resolves to it.
+ */
+export function harnessPage({ scriptUrl, options, background }) {
+  if (!COLOR.test(background)) throw new Error(`"${background}" is not a colour this page accepts`);
+  const json = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web SDK reference</title>
+<style>html, body { margin: 0; height: 100%; background: ${background}; }</style>
+</head>
+<body>
+<script data-harness>
+window.__webref = { ready: true, loader: 'the script has not arrived' };
+(function (name, src, options) {
+  var settle;
+  var ready = new Promise(function (resolve, reject) {
+    settle = function (error, sdk) { error ? reject(error) : resolve(sdk); };
+  });
+  ready._async_setup = function (setup) {
+    window.__webref.loader = 'the script asked for the options';
+    try { settle(null, setup(options)); } catch (error) { settle(error); }
+  };
+  window[name] = ready;
+  var script = document.createElement('script');
+  script.src = src;
+  script.async = true;
+  script.id = '_uasdk';
+  script.rel = name;
+  script.onload = function () {
+    if (window.__webref.loader === 'the script has not arrived') window.__webref.loader = 'the script ran and did not ask for the options';
+  };
+  script.onerror = function () { settle(new Error('the SDK script did not load from ' + src)); };
+  document.head.appendChild(script);
+})('UA', ${json(scriptUrl)}, ${json(options)});
+</script>
+</body>
+</html>
+`;
+}
+
+/**
+ * The calls of the Web SDK behind each op. Each function runs inside the page, so it can use
+ * nothing but its two arguments and the page's globals.
+ */
+export const SDK_OPS = {
+  'privacy.enable': (sdk, step) => sdk.privacyManager.enable(...step.features),
+  'privacy.disable': (sdk, step) => sdk.privacyManager.disable(...step.features),
+  data_collection: (sdk, step) => sdk.setDataCollectionEnabled(step.enabled),
+  create: (sdk) => sdk.create(),
+  'contact.reset': (sdk) => sdk.contact.reset(),
+  'contact.identify': (sdk, step) => sdk.contact.identify(step.id),
+  'contact.attributes': async (sdk, step) => {
+    const editor = await sdk.contact.editAttributes();
+    for (const [name, value] of Object.entries(step.set ?? {})) editor.set(name, value);
+    for (const name of step.remove ?? []) editor.remove(name);
+    return editor.apply();
+  },
+  'locale.set': (sdk, step) => sdk.locale.set({ language: step.language, country: step.country }),
+  'channel.tags': async (sdk, step) => {
+    const editor = await sdk.channel.editTags();
+    if (step.set) editor.set(step.group, step.set);
+    if (step.add) editor.add(step.group, step.add);
+    if (step.remove) editor.remove(step.group, step.remove);
+    return editor.apply();
+  },
+  'channel.id': (sdk) => sdk.channel.id(),
+  'iaa.paused': (sdk, step) => sdk.components.inAppAutomation.setPaused(step.value),
+  'iaa.display_delegate': (sdk, step) => {
+    const plain = (value) => {
+      try {
+        return JSON.parse(JSON.stringify(value));
+      } catch (error) {
+        return { unreadable: String(error) };
+      }
+    };
+    const report = (callback, args, answer) =>
+      window.__webrefReport(JSON.stringify({ callback, args: plain(args), answer }));
+    window.__webref.ready = step.ready;
+    return sdk.components.inAppAutomation.setDisplayDelegate({
+      isMessageReadyToDisplay: (...args) => {
+        const answer = window.__webref.ready;
+        report('isMessageReadyToDisplay', args, answer);
+        return answer;
+      },
+      messageWillDisplay: (...args) => report('messageWillDisplay', args, null),
+      messageFinishedDisplaying: (...args) => report('messageFinishedDisplaying', args, null),
+    });
+  },
+  screen: (sdk, step) => sdk.analytics.trackScreen(step.name),
+  event: (sdk, step) =>
+    new sdk.CustomEvent(step.name, step.value ?? undefined, step.properties ?? undefined).track(),
+};
+
+/**
+ * Everything the runner asks of the page besides the SDK calls. It is one function, because it is
+ * sent to the page as text: `(pageLibrary)().tree()`.
+ */
+export function pageLibrary() {
+  const NOT_DRAWN = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'TITLE', 'BASE']);
+  const CLICKABLE =
+    'button, [role=button], a[href], [role=link], input[type=button], input[type=submit], ' +
+    'input[type=checkbox], input[type=radio], [role=radio], [role=checkbox], [role=switch], ' +
+    '[role=option], [role=tab], [role=menuitem], select, summary, label';
+  const FIELD = 'input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=hidden]), textarea, [contenteditable=true], [contenteditable=""], [role=textbox], select';
+
+  const squash = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+  const round = (number) => Math.round(number * 100) / 100;
+
+  /** The elements the SDK added to the page: everything in the body that the harness did not put there. */
+  const roots = () =>
+    [...document.body.children, ...[...document.documentElement.children].filter((el) => el !== document.head && el !== document.body)]
+      .filter((el) => !NOT_DRAWN.has(el.tagName) && !el.hasAttribute('data-harness'));
+
+  let canvas;
+  const colour = (value) => {
+    if (!value) return null;
+    let parts = null;
+    const plain = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+%?))?\s*\)$/);
+    if (plain) {
+      const alpha = plain[4] === undefined ? 1 : plain[4].endsWith('%') ? parseFloat(plain[4]) / 100 : parseFloat(plain[4]);
+      parts = [Number(plain[1]), Number(plain[2]), Number(plain[3]), alpha * 255];
+    } else {
+      canvas ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      canvas.canvas.width = 1;
+      canvas.canvas.height = 1;
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = '#000';
+      canvas.fillStyle = value;
+      canvas.fillRect(0, 0, 1, 1);
+      parts = [...canvas.getImageData(0, 0, 1, 1).data];
+    }
+    return `#${parts.map((part) => Math.max(0, Math.min(255, Math.round(part))).toString(16).padStart(2, '0')).join('')}`;
+  };
+  const alphaOf = (hex) => (hex ? parseInt(hex.slice(7, 9), 16) / 255 : 0);
+
+  const ownText = (el) =>
+    squash([...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join(' '));
+
+  const labelledBy = (el) => {
+    const ids = el.getAttribute('aria-labelledby');
+    if (!ids) return '';
+    const scope = el.getRootNode();
+    return squash(ids.split(/\s+/).map((id) => scope.getElementById?.(id)?.textContent ?? '').join(' '));
+  };
+
+  /** The name assistive technology would read: what a user means by "the control called X". */
+  const nameOf = (el) =>
+    squash(el.getAttribute('aria-label')) ||
+    labelledBy(el) ||
+    (el.tagName === 'INPUT' && ['button', 'submit'].includes(el.type) ? squash(el.value) : '') ||
+    squash(el.tagName === 'IMG' ? el.alt : '') ||
+    squash(el.innerText ?? el.textContent) ||
+    squash(el.querySelector?.('img[alt]')?.alt) ||
+    squash(el.getAttribute('title'));
+
+  const kindOf = (el, style, rect, background) => {
+    const tag = el.tagName;
+    const role = el.getAttribute('role');
+    const type = (el.getAttribute('type') ?? '').toLowerCase();
+    if (tag === 'VIDEO') return 'video';
+    if (tag === 'IFRAME') return /youtube|youtu\.be|vimeo|video/i.test(el.src) ? 'video' : 'web';
+    if (role === 'switch') return 'toggle';
+    if (role === 'checkbox' || (tag === 'INPUT' && type === 'checkbox')) return 'checkbox';
+    if (role === 'radio' || (tag === 'INPUT' && type === 'radio')) return 'radio';
+    if (tag === 'SELECT' || role === 'combobox' || role === 'listbox') return 'dropdown';
+    if (tag === 'TEXTAREA' || role === 'textbox' || el.isContentEditable) return 'input';
+    if (tag === 'INPUT') return ['button', 'submit', 'reset'].includes(type) ? 'button' : 'input';
+    if (tag === 'BUTTON' || role === 'button' || role === 'link' || (tag === 'A' && el.hasAttribute('href'))) return 'button';
+    if (tag === 'IMG' || tag === 'PICTURE' || role === 'img') return tag === 'svg' ? 'icon' : 'image';
+    if (tag.toLowerCase() === 'svg') return 'icon';
+    if (tag === 'CANVAS' || tag === 'HR' || tag === 'PROGRESS' || role === 'progressbar') return 'other';
+    const children = [...el.children];
+    if (children.some((child) => child.hasAttribute('data-scene-item-id'))) return 'pager';
+    if (
+      children.length >= 2 &&
+      children.every((child) => child.tagName.toLowerCase() === 'svg' && !child.hasAttribute('role') && child.querySelector('ellipse, circle, rect'))
+    ) {
+      return 'indicator';
+    }
+    const covers = rect.width >= innerWidth - 1 && rect.height >= innerHeight - 1;
+    const alpha = alphaOf(background);
+    if (covers && alpha > 0 && alpha < 1) return 'shade';
+    if (ownText(el)) return 'label';
+    const painted =
+      alpha > 0 ||
+      style.backgroundImage !== 'none' ||
+      (style.borderTopStyle !== 'none' && parseFloat(style.borderTopWidth) > 0) ||
+      (style.borderLeftStyle !== 'none' && parseFloat(style.borderLeftWidth) > 0) ||
+      style.boxShadow !== 'none';
+    return painted ? 'container' : null;
+  };
+
+  const LEAVES = new Set(['icon', 'image', 'video', 'radio', 'checkbox', 'toggle', 'indicator', 'input', 'dropdown']);
+
+  const radiusOf = (style, rect) => {
+    const first = style.borderTopLeftRadius.split(' ')[0];
+    const number = parseFloat(first);
+    if (!Number.isFinite(number)) return 0;
+    return round(first.endsWith('%') ? (Math.min(rect.width, rect.height) * number) / 100 : number);
+  };
+
+  const intersect = (a, b) => {
+    const x = Math.max(a.x, b.x);
+    const y = Math.max(a.y, b.y);
+    const right = Math.min(a.x + a.w, b.x + b.w);
+    const bottom = Math.min(a.y + a.h, b.y + b.h);
+    return right > x && bottom > y ? { x, y, w: right - x, h: bottom - y } : null;
+  };
+
+  /**
+   * Walks what the SDK drew, shadow roots and same-origin frames included, and calls `visit` for
+   * each element with where it is and what its ancestors do to it.
+   */
+  const walk = (visit) => {
+    const step = (el, path, context) => {
+      if (el.nodeType !== 1 || NOT_DRAWN.has(el.tagName)) return;
+      const view = el.ownerDocument.defaultView;
+      const style = view.getComputedStyle(el);
+      if (style.display === 'none') return;
+      const box = el.getBoundingClientRect();
+      const rect = { x: box.x + context.dx, y: box.y + context.dy, w: box.width, h: box.height, width: box.width, height: box.height };
+      const opacity = context.opacity * parseFloat(style.opacity || '1');
+      const hidden = context.hidden || style.visibility === 'hidden';
+      // The SDK marks the pages of a pager that are not the current one this way.
+      const inert =
+        context.inert ||
+        el.hasAttribute('inert') ||
+        (el.getAttribute('aria-hidden') === 'true' && el.getAttribute('aria-disabled') === 'true');
+      // An ancestor that hides its overflow does not clip a fixed element.
+      const clip = style.position === 'fixed' ? context.viewport : context.clip;
+      const shown = intersect(rect, clip);
+      const here = { ...context, opacity, hidden, inert, clip };
+      const descend = visit(el, style, rect, path, { ...here, shown });
+      if (descend === false) return;
+      const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
+      const next = {
+        ...here,
+        inButton: context.inButton || descend === 'button',
+        clip: clips ? (shown ?? { x: 0, y: 0, w: 0, h: 0 }) : clip,
+      };
+      let index = 0;
+      if (el.shadowRoot) for (const child of el.shadowRoot.children) step(child, `${path}/${index++}`, next);
+      if (el.tagName === 'IFRAME') {
+        let inner = null;
+        try {
+          inner = el.contentDocument;
+        } catch {
+          inner = null;
+        }
+        if (inner?.documentElement) {
+          step(inner.documentElement, `${path}/${index++}`, {
+            ...next,
+            dx: rect.x + el.clientLeft,
+            dy: rect.y + el.clientTop,
+            clip: shown ?? { x: 0, y: 0, w: 0, h: 0 },
+            viewport: shown ?? { x: 0, y: 0, w: 0, h: 0 },
+          });
+        }
+        return;
+      }
+      for (const child of el.children) step(child, `${path}/${index++}`, next);
+    };
+    const viewport = { x: 0, y: 0, w: innerWidth, h: innerHeight };
+    roots().forEach((root, index) =>
+      step(root, String(index), { dx: 0, dy: 0, opacity: 1, hidden: false, inert: false, inButton: false, clip: viewport, viewport }),
+    );
+  };
+
+  /** The geometry of what the SDK drew, as `tree-<name>.json` holds it. */
+  const tree = () => {
+    const nodes = [];
+    walk((el, style, rect, path, context) => {
+      if (rect.w <= 0 || rect.h <= 0) return true;
+      const background = alphaOf(colour(style.backgroundColor)) > 0 ? colour(style.backgroundColor) : null;
+      let kind = kindOf(el, style, rect, background);
+      if (kind === 'label' && context.inButton) kind = null;
+      if (kind === null) return true;
+      const texted = kind === 'button' ? [el, ...el.querySelectorAll('*')].find((inner) => ownText(inner)) ?? el : el;
+      const font = texted === el ? style : texted.ownerDocument.defaultView.getComputedStyle(texted);
+      const hasText = ['label', 'button', 'input', 'dropdown'].includes(kind);
+      // A node that only holds others has no text of its own: its labels carry it.
+      const unnamed = ['container', 'shade', 'pager', 'indicator', 'other'].includes(kind);
+      const node = {
+        path,
+        kind,
+        text: unnamed
+          ? null
+          : kind === 'label'
+            ? ownText(el)
+            : kind === 'input'
+              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || null
+              : kind === 'dropdown' && el.tagName === 'SELECT'
+                ? squash(el.selectedOptions?.[0]?.textContent) || null
+                : kind === 'icon' || kind === 'video' || kind === 'web'
+                  ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title')) || null
+                  : nameOf(el) || null,
+        x: round(rect.x),
+        y: round(rect.y),
+        w: round(rect.w),
+        h: round(rect.h),
+        color: hasText ? colour(font.color) : null,
+        background,
+        font_family: hasText ? font.fontFamily : null,
+        font_size: hasText ? round(parseFloat(font.fontSize)) : null,
+        font_weight: hasText ? Number(font.fontWeight) || font.fontWeight : null,
+        radius: radiusOf(style, rect),
+        opacity: round(context.opacity),
+        visible: !context.hidden && context.opacity > 0 && context.shown !== null,
+        tag: el.tagName.toLowerCase(),
+      };
+      const role = el.getAttribute('role');
+      if (role) node.role = role;
+      if (el.hasAttribute('data-scene-item-id')) node.item_id = el.getAttribute('data-scene-item-id');
+      if (kind === 'image') {
+        node.src = el.currentSrc || el.src || null;
+        node.loaded = Boolean(el.complete && el.naturalWidth > 0);
+        node.natural = el.naturalWidth ? { w: el.naturalWidth, h: el.naturalHeight } : null;
+        node.fit = style.objectFit;
+      }
+      if (kind === 'video' || kind === 'web') node.src = el.currentSrc || el.src || null;
+      if (kind === 'input') {
+        node.placeholder = el.getAttribute('placeholder');
+        node.label = squash(el.getAttribute('aria-label')) || labelledBy(el) || null;
+        node.input_type = el.getAttribute('type');
+      }
+      if (kind === 'dropdown' && el.tagName === 'SELECT') {
+        node.multiple = el.multiple;
+        node.options = [...el.options].map((option) => squash(option.textContent));
+      }
+      if (['radio', 'checkbox', 'toggle'].includes(kind)) {
+        node.checked = el.getAttribute('aria-checked') ?? (typeof el.checked === 'boolean' ? String(el.checked) : null);
+      }
+      if (style.backgroundImage !== 'none') node.background_image = style.backgroundImage.slice(0, 300);
+      if (parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none') {
+        node.border = { width: round(parseFloat(style.borderTopWidth)), color: colour(style.borderTopColor) };
+      }
+      if (style.boxShadow !== 'none') node.shadow = style.boxShadow;
+      if (hasText) {
+        node.text_align = font.textAlign;
+        node.line_height = font.lineHeight;
+      }
+      nodes.push(node);
+      if (kind === 'button') return 'button';
+      return !LEAVES.has(kind);
+    });
+    return { viewport: { w: innerWidth, h: innerHeight }, nodes };
+  };
+
+  /** Whether an in-app message is on screen, and the elements that hold it. */
+  const scene = () => {
+    const drawn = tree().nodes.filter((node) => node.visible);
+    return {
+      on_screen: drawn.length > 0,
+      nodes: drawn.length,
+      roots: roots().map((root) => {
+        const box = root.getBoundingClientRect();
+        return {
+          tag: root.tagName.toLowerCase(),
+          class: root.getAttribute('class'),
+          children: [...root.children].map((child) => `${child.tagName.toLowerCase()}.${child.getAttribute('class') ?? ''}`),
+          rect: [box.x, box.y, box.width, box.height].map(round),
+        };
+      }),
+    };
+  };
+
+  /** Every animation and transition on what the SDK drew: the running ones and the configured ones. */
+  const motion = () => {
+    const inside = (el) => roots().some((root) => root === el || root.contains(el));
+    const describe = (el) => `${el.tagName.toLowerCase()}${el.getAttribute('class') ? `.${el.getAttribute('class').split(/\s+/).join('.')}` : ''}${el.getAttribute('role') ? `[role=${el.getAttribute('role')}]` : ''}`;
+    const running = document.getAnimations().filter((animation) => animation.effect?.target && inside(animation.effect.target)).map((animation) => {
+      const timing = animation.effect.getComputedTiming();
+      return {
+        on: describe(animation.effect.target),
+        name: animation.animationName ?? animation.transitionProperty ?? null,
+        kind: animation.constructor.name,
+        state: animation.playState,
+        duration_ms: timing.duration,
+        delay_ms: timing.delay,
+        easing: animation.effect.getTiming().easing,
+        fill: timing.fill,
+        keyframes: animation.effect.getKeyframes?.().map((frame) => {
+          const { offset, easing, composite, computedOffset, ...properties } = frame;
+          return { offset: computedOffset, ...properties };
+        }),
+      };
+    });
+    const configured = [];
+    walk((el, style) => {
+      const animated = style.animationName !== 'none' && style.animationDuration !== '0s';
+      const moving = style.transitionDuration.split(',').some((duration) => parseFloat(duration) > 0);
+      if (animated || moving) {
+        configured.push({
+          on: describe(el),
+          animation: animated ? `${style.animationName} ${style.animationDuration} ${style.animationTimingFunction} delay ${style.animationDelay} fill ${style.animationFillMode}` : null,
+          transition: moving ? `${style.transitionProperty} ${style.transitionDuration} ${style.transitionTimingFunction} delay ${style.transitionDelay}` : null,
+        });
+      }
+      return true;
+    });
+    return { running, configured };
+  };
+
+  /** How many animations and transitions on what the SDK drew are still running and will end. */
+  const moving = () => {
+    const inside = (el) => roots().some((root) => root === el || root.contains(el));
+    return document.getAnimations().filter((animation) => {
+      const target = animation.effect?.target;
+      const ends = Number.isFinite(animation.effect?.getComputedTiming().endTime);
+      return target && inside(target) && ends && ['running', 'pending'].includes(animation.playState);
+    }).length;
+  };
+
+  /**
+   * The element a tree node was made from, by its path. For a button it is the element that holds
+   * the button's text, since that is the one whose font the node reports.
+   */
+  const textElement = (path) => {
+    let found = null;
+    walk((el, style, rect, at) => {
+      if (at === path) found = el;
+      return found === null && (path === at || path.startsWith(`${at}/`));
+    });
+    if (!found) return null;
+    return [found, ...found.querySelectorAll('*')].find((inner) => ownText(inner)) ?? found;
+  };
+
+  const centre = (el, context, rect) => {
+    const shown = context.shown ?? { x: rect.x, y: rect.y, w: rect.w, h: rect.h };
+    return { x: round(shown.x + shown.w / 2), y: round(shown.y + shown.h / 2) };
+  };
+
+  const collect = (selector) => {
+    const found = [];
+    walk((el, style, rect, path, context) => {
+      if (el.matches(selector)) found.push({ el, rect, context, path });
+      return true;
+    });
+    return found;
+  };
+
+  const usable = (entry) =>
+    entry.rect.w > 0 &&
+    entry.rect.h > 0 &&
+    !entry.context.hidden &&
+    !entry.context.inert &&
+    entry.context.opacity > 0 &&
+    entry.context.shown !== null;
+
+  /** The point to click for the control with this visible text or accessible name. */
+  const clickTarget = (text, index) => {
+    const wanted = squash(text);
+    const all = collect(CLICKABLE).filter(usable).map((entry) => ({ ...entry, name: nameOf(entry.el) }));
+    let matches = all.filter((entry) => entry.name === wanted);
+    if (matches.length === 0) matches = all.filter((entry) => entry.name.toLowerCase() === wanted.toLowerCase());
+    // A label that wraps its control and the control itself are one thing to click.
+    matches = matches.filter((entry) => !matches.some((other) => other !== entry && entry.el.contains(other.el)));
+    if (matches.length === 0) {
+      const texts = collect('*').filter(usable).filter((entry) => ownText(entry.el) === wanted);
+      matches = texts.map((entry) => ({ ...entry, name: wanted }));
+    }
+    const names = [...new Set(all.map((entry) => entry.name).filter(Boolean))].slice(0, 40);
+    if (matches.length <= index) return { found: false, count: matches.length, controls: names };
+    const chosen = matches[index];
+    const point = centre(chosen.el, chosen.context, chosen.rect);
+    const hit = chosen.context.dx === 0 && chosen.context.dy === 0 ? document.elementFromPoint(point.x, point.y) : null;
+    return {
+      found: true,
+      count: matches.length,
+      ...point,
+      tag: chosen.el.tagName.toLowerCase(),
+      role: chosen.el.getAttribute('role'),
+      name: chosen.name,
+      hit: hit ? (chosen.el === hit || chosen.el.contains(hit) || hit.contains(chosen.el) ? 'target' : `${hit.tagName.toLowerCase()}.${hit.getAttribute('class') ?? ''}`) : null,
+    };
+  };
+
+  const fieldLabels = (el) => {
+    const labels = [el.getAttribute('aria-label'), labelledBy(el), el.getAttribute('placeholder'), el.getAttribute('title'), el.getAttribute('name')];
+    for (const label of el.labels ?? []) labels.push(label.textContent);
+    const wrapping = el.closest('label');
+    if (wrapping) labels.push(wrapping.textContent);
+    return labels.map(squash).filter(Boolean);
+  };
+
+  /** The point to click for the field with this label or placeholder. */
+  const fieldTarget = (label) => {
+    const wanted = squash(label).toLowerCase();
+    const all = collect(FIELD).filter(usable).map((entry) => ({ ...entry, labels: fieldLabels(entry.el) }));
+    const chosen = all.find((entry) => entry.labels.some((each) => each.toLowerCase() === wanted));
+    if (!chosen) return { found: false, fields: all.map((entry) => entry.labels) };
+    return { found: true, ...centre(chosen.el, chosen.context, chosen.rect), tag: chosen.el.tagName.toLowerCase(), labels: chosen.labels };
+  };
+
+  /** Where the keyboard focus is, through shadow roots. */
+  const focus = () => {
+    const chain = [];
+    let active = document.activeElement;
+    while (active) {
+      chain.push({
+        tag: active.tagName.toLowerCase(),
+        class: active.getAttribute('class'),
+        role: active.getAttribute('role'),
+        tabindex: active.getAttribute('tabindex'),
+        name: nameOf(active).slice(0, 80),
+        item_id: active.getAttribute('data-scene-item-id'),
+        in_sdk: roots().some((root) => root === active || root.contains(active)),
+      });
+      active = active.shadowRoot?.activeElement ?? null;
+    }
+    return { has_focus: document.hasFocus(), chain };
+  };
+
+  /** Names, and only names, of what the SDK stored in this origin. */
+  const storage = async () => {
+    const names = (read) => {
+      try {
+        return read();
+      } catch (error) {
+        return { error: String(error) };
+      }
+    };
+    const databases = indexedDB.databases ? await indexedDB.databases().catch((error) => ({ error: String(error) })) : [];
+    const registrations = navigator.serviceWorker
+      ? await navigator.serviceWorker.getRegistrations().catch((error) => ({ error: String(error) }))
+      : null;
+    return {
+      secure_context: isSecureContext,
+      local_storage: names(() => Object.keys(localStorage).sort()),
+      session_storage: names(() => Object.keys(sessionStorage).sort()),
+      indexed_db: Array.isArray(databases) ? databases.map((database) => ({ name: database.name, version: database.version })) : databases,
+      cookies: names(() => document.cookie.split(';').map((cookie) => cookie.split('=')[0].trim()).filter(Boolean).sort()),
+      caches: self.caches ? await caches.keys().catch((error) => ({ error: String(error) })) : null,
+      service_workers: Array.isArray(registrations) ? registrations.map((registration) => registration.scope) : registrations,
+      notification_permission: self.Notification ? Notification.permission : null,
+    };
+  };
+
+  /** The whole DOM the SDK made, as text, for a person who wants to see how it draws. */
+  const dom = () => {
+    const lines = [];
+    walk((el, style, rect, path, context) => {
+      const attributes = [...el.attributes]
+        .filter((attribute) => attribute.name !== 'style' && attribute.name !== 'd')
+        .map((attribute) => `${attribute.name}=${JSON.stringify(attribute.value.slice(0, 80))}`)
+        .join(' ');
+      const text = ownText(el);
+      lines.push(
+        `${'  '.repeat(path.split('/').length - 1)}${el.tagName.toLowerCase()} ${attributes} [${[rect.x, rect.y, rect.w, rect.h].map(Math.round).join(',')}]` +
+          ` position=${style.position} display=${style.display}` +
+          (style.zIndex !== 'auto' ? ` z=${style.zIndex}` : '') +
+          (alphaOf(colour(style.backgroundColor)) > 0 ? ` background=${style.backgroundColor}` : '') +
+          (context.hidden ? ' hidden' : '') +
+          (text ? ` font=${style.fontFamily}/${style.fontSize}/${style.fontWeight} color=${style.color} text=${JSON.stringify(text.slice(0, 60))}` : ''),
+      );
+      return el.tagName.toLowerCase() !== 'svg';
+    });
+    return lines.join('\n');
+  };
+
+  return { tree, scene, motion, moving, textElement, clickTarget, fieldTarget, focus, storage, dom };
+}
