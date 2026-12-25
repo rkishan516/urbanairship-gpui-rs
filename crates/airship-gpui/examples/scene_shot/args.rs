@@ -9,7 +9,7 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
 
   --scene FILE        draw this scene file, without the SDK and without a server
   --mock URL          start the SDK against the mock server at URL; the flow triggers the scene
-  --flow FILE         the steps to run (with --scene: wait for the scene, then one shot \"open\")
+  --flow FILE         the steps to run (--scene alone: one shot \"open\" when the images are in)
   --out DIR           where the pictures, the trees and result.json go
   --viewport WxH      the size of the window in pixels at scale 1 (480x640)
   --background RGB    the colour behind the scene (#1f2329)

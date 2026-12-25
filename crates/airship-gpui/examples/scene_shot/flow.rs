@@ -30,11 +30,14 @@ const KNOWN_OPS: [&str; 20] = [
     "key",
 ];
 
-/// Used when `--scene` comes without `--flow`.
+/// Used when `--scene` comes without `--flow`. A scene asks for its images when it is first
+/// drawn, which is why a short wait comes before the wait for them.
 const SCENE_FLOW: &str = r#"{
   "name": "scene",
   "steps": [
     {"op": "wait_for", "what": "scene", "timeout_ms": 10000},
+    {"op": "wait", "ms": 500},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 20000},
     {"op": "wait", "ms": 1500},
     {"op": "shot", "name": "open"}
   ]
@@ -660,13 +663,24 @@ mod tests {
     }
 
     #[test]
-    fn the_flow_for_a_scene_file_waits_and_takes_one_picture() {
+    fn the_flow_for_a_scene_file_waits_for_the_scene_and_its_images_and_takes_one_picture() {
         let flow = Flow::for_scene();
 
-        let names: Vec<&str> = flow.steps.iter().map(|step| step.name.as_str()).collect();
-        assert_eq!(names, ["wait_for", "wait", "shot"]);
+        let awaited: Vec<Awaited> = flow
+            .steps
+            .iter()
+            .filter_map(|step| match step.op {
+                Op::WaitFor { what, .. } => Some(what),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(awaited, [Awaited::Scene, Awaited::Idle]);
+        let shots: Vec<usize> = (0..flow.steps.len())
+            .filter(|&index| matches!(flow.steps[index].op, Op::Shot { .. }))
+            .collect();
+        assert_eq!(shots, [flow.steps.len() - 1], "one picture, at the end");
         assert_eq!(
-            flow.steps[2].op,
+            flow.steps[shots[0]].op,
             Op::Shot {
                 name: "open".into()
             }

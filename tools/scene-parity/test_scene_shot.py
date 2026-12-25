@@ -7,10 +7,14 @@ window does not take the keyboard and the pointer is not moved. SCENE_SHOT_BIN n
 scene_shot to use. Without it the example is built with cargo first, into CARGO_TARGET_DIR.
 """
 
+import http.server
+import io
 import json
 import os
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -75,6 +79,38 @@ def colours(picture):
     return {colour for _count, colour in picture.convert("RGB").getcolors(maxcolors=1 << 24)}
 
 
+def serve_slowly(body, seconds):
+    """A server on a free local port that answers every GET with `body` after `seconds`."""
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            time.sleep(seconds)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_arguments):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def modal_with_image(url):
+    return {
+        "source": "app-defined", "name": "slow image", "display_type": "modal",
+        "display": {
+            "template": "media_header_body", "background_color": "#ffffff",
+            "heading": {"text": "Slow image", "color": "#000000", "size": 20},
+            "media": {"url": url, "type": "image", "description": "A red square"},
+            "buttons": [{"id": "ok", "label": {"text": "OK", "color": "#ffffff"},
+                         "background_color": "#0000ff", "behavior": "dismiss"}],
+        },
+    }
+
+
 class SceneShot(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="scene-shot-test-")
@@ -102,9 +138,30 @@ class SceneShot(unittest.TestCase):
             self.assertIn((0, 255, 0), seen, "the green border of this modal")
         result = self.result(self.out / "run")
         self.assertEqual(result["runner"], "gpui-window")
-        self.assertEqual([step["op"] for step in result["steps"]], ["wait_for", "wait", "shot"])
+        self.assertEqual([step["op"] for step in result["steps"]][-1], "shot")
         self.assertTrue(all(step["ok"] for step in result["steps"]), result["steps"])
         self.assertEqual(result["scale"]["picture"], 1)
+
+    def test_the_picture_waits_for_the_images_of_the_scene(self):
+        red = io.BytesIO()
+        Image.new("RGB", (64, 64), (255, 0, 0)).save(red, "PNG")
+        server = serve_slowly(red.getvalue(), seconds=3)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        scene = self.out / "slow-image.json"
+        address = f"http://127.0.0.1:{server.server_port}/red.png"
+        scene.write_text(json.dumps(modal_with_image(address)), encoding="utf-8")
+
+        code, _out, err = run("--scene", scene, "--out", self.out / "run")
+
+        result = self.result(self.out / "run")
+        self.assertEqual(code, 0, err + json.dumps(result["steps"], indent=1))
+        self.assertEqual([(fetch["url"], fetch["ok"]) for fetch in result["fetched"]],
+                         [(address, True)])
+        with Image.open(self.out / "run" / "open.png") as picture:
+            red = sum(count for count, colour in picture.convert("RGB").getcolors(1 << 24)
+                      if colour == (255, 0, 0))
+        self.assertGreater(red, 1000, "the image, which took 3 seconds to come")
 
     def test_the_tree_places_the_parts_of_the_scene(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
