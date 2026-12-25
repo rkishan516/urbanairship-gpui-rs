@@ -1,0 +1,403 @@
+"""Compares two geometry trees of one scene, node by node.
+
+    python -I tools/scene-parity/treediff.py REFERENCE CANDIDATE [--out FILE] [--tolerance PX]
+
+REFERENCE is the tree-<name>.json that the Web SDK tool wrote and CANDIDATE the one that
+scene_shot wrote, though any two trees of the same format will do. The report is JSON, on
+standard output or in the file that --out names. The exit code is 0 when the trees say the
+same, 1 when they differ, and 2 when a tree could not be read, in which case there is no report.
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+PLACE = ("x", "y", "w", "h")
+COLOURS = ("color", "background")
+# Members whose null means that the tool could not read them. A background that is null is a
+# value: nothing is painted there.
+MEASURES = {"font_size": "font_size", "font_weight": None, "radius": "radius", "opacity": "opacity"}
+# How much of the larger of two rectangles the smaller must cover for two nodes of unlike text,
+# or of no text, to count as the same node.
+SAME_PLACE = 0.5
+
+
+class Refusal(Exception):
+    """An input that cannot be compared."""
+
+
+def squash(text):
+    return " ".join(text.split()) if isinstance(text, str) else ""
+
+
+def number(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        try:
+            return float(value) if "." in value else int(value)
+        except ValueError:
+            return None
+    return None
+
+
+def colour(value):
+    """The four channels of "#rrggbb" or "#rrggbbaa", or None when there is no colour."""
+    if not isinstance(value, str) or not re.fullmatch(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})", value):
+        return None
+    digits = value[1:].lower() + ("ff" if len(value) == 7 else "")
+    return tuple(int(digits[at:at + 2], 16) for at in (0, 2, 4, 6))
+
+
+def spelled(channels):
+    return "#" + "".join(f"{channel:02x}" for channel in channels)
+
+
+def first_family(value):
+    """The first name of a list of fonts as CSS writes it, without quotes and in lower case."""
+    if not isinstance(value, str):
+        return None
+    first = value.split(",")[0].strip().strip("\"'").strip().lower()
+    return first or None
+
+
+def plain(value):
+    """A number without a needless fraction, so that 4.0 reads as 4."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def read_tree(path):
+    try:
+        tree = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as error:
+        raise Refusal(f"{path} cannot be read: {error.strerror or error}") from error
+    except ValueError as error:
+        raise Refusal(f"{path} is not JSON: {error}") from error
+    viewport = tree.get("viewport") if isinstance(tree, dict) else None
+    nodes = tree.get("nodes") if isinstance(tree, dict) else None
+    if (not isinstance(viewport, dict) or number(viewport.get("w")) is None
+            or number(viewport.get("h")) is None):
+        raise Refusal(f"{path} is no tree: it has no viewport with w and h")
+    if not isinstance(nodes, list):
+        raise Refusal(f"{path} is no tree: it has no list of nodes")
+    for index, node in enumerate(nodes):
+        if not isinstance(node, dict) or not isinstance(node.get("kind"), str):
+            raise Refusal(f"{path} is no tree: node {index} has no kind")
+    return tree
+
+
+def rect(node):
+    values = [number(node.get(member)) for member in PLACE]
+    return None if None in values else tuple(values)
+
+
+def closeness(one, other):
+    """1 for the same rectangle, less the further apart two are, 0 when one has none."""
+    if one is None or other is None:
+        return 0.0
+    return 1.0 / (1.0 + sum(abs(a - b) for a, b in zip(one, other)))
+
+
+def overlap(one, other):
+    """The share of the larger rectangle that both cover."""
+    if one is None or other is None:
+        return 0.0
+    width = min(one[0] + one[2], other[0] + other[2]) - max(one[0], other[0])
+    height = min(one[1] + one[3], other[1] + other[3]) - max(one[1], other[1])
+    larger = max(one[2] * one[3], other[2] * other[3])
+    return width * height / larger if width > 0 and height > 0 and larger > 0 else 0.0
+
+
+class Side:
+    """The nodes of one tree, with the kinds as the other tree would write them."""
+
+    def __init__(self, tree, other):
+        written_as = other.get("written_as")
+        written_as = written_as if isinstance(written_as, dict) else {}
+        self.nodes = tree["nodes"]
+        self.kinds = [written_as.get(node["kind"], node["kind"]) for node in self.nodes]
+        self.texts = [squash(node.get("text")) for node in self.nodes]
+        self.rects = [rect(node) for node in self.nodes]
+
+
+def pair_up(reference, candidate):
+    """Pairs of positions in the two sides, each with whether the pair keeps the order."""
+    pairs = in_order(reference, candidate)
+    taken_reference = {a for a, _ in pairs}
+    taken_candidate = {b for _, b in pairs}
+    free_reference = [at for at in range(len(reference.nodes)) if at not in taken_reference]
+    free_candidate = [at for at in range(len(candidate.nodes)) if at not in taken_candidate]
+    found = [(a, b, True) for a, b in pairs]
+
+    # The same kind and text at another place in the order.
+    for at in list(free_reference):
+        if not reference.texts[at]:
+            continue
+        twin = next(
+            (other for other in free_candidate
+             if candidate.kinds[other] == reference.kinds[at]
+             and candidate.texts[other] == reference.texts[at]),
+            None,
+        )
+        if twin is not None:
+            found.append((at, twin, False))
+            free_reference.remove(at)
+            free_candidate.remove(twin)
+
+    # The same kind at the same place, whatever the text.
+    near = sorted(
+        ((overlap(reference.rects[a], candidate.rects[b]), a, b)
+         for a in free_reference for b in free_candidate
+         if reference.kinds[a] == candidate.kinds[b]),
+        key=lambda entry: (-entry[0], entry[1], entry[2]),
+    )
+    for share, a, b in near:
+        if share >= SAME_PLACE and a in free_reference and b in free_candidate:
+            found.append((a, b, False))
+            free_reference.remove(a)
+            free_candidate.remove(b)
+
+    return sorted(found), free_reference, free_candidate
+
+
+def in_order(reference, candidate):
+    """The most pairs of equal kind and text that keep the order of both sides. Among equally
+    many, the most with a text, then the ones whose rectangles lie closest."""
+    rows, columns = len(reference.nodes), len(candidate.nodes)
+    nothing = (0, 0, 0.0)
+    best = [[nothing] * (columns + 1) for _ in range(rows + 1)]
+    step = [[None] * (columns + 1) for _ in range(rows + 1)]
+    for a in range(rows - 1, -1, -1):
+        for b in range(columns - 1, -1, -1):
+            choices = []
+            if (reference.kinds[a] == candidate.kinds[b]
+                    and reference.texts[a] == candidate.texts[b]):
+                count, texts, near = best[a + 1][b + 1]
+                gained = (
+                    count + 1,
+                    texts + (1 if reference.texts[a] else 0),
+                    near + closeness(reference.rects[a], candidate.rects[b]),
+                )
+                choices.append((gained, "pair"))
+            choices.append((best[a + 1][b], "skip reference"))
+            choices.append((best[a][b + 1], "skip candidate"))
+            best[a][b], step[a][b] = max(choices, key=lambda choice: choice[0])
+    pairs, a, b = [], 0, 0
+    while a < rows and b < columns:
+        if step[a][b] == "pair":
+            pairs.append((a, b))
+            a, b = a + 1, b + 1
+        elif step[a][b] == "skip reference":
+            a += 1
+        else:
+            b += 1
+    return pairs
+
+
+def compare_pair(reference, candidate, tolerance):
+    """What differs between two nodes, and which members one of them could not tell."""
+    differences, unread = {}, []
+
+    def measure(member, limit):
+        one, other = number(reference.get(member)), number(candidate.get(member))
+        if one is None and other is None:
+            return
+        if one is None or other is None:
+            unread.append(member)
+        elif abs(other - one) > limit:
+            differences[member] = {
+                "reference": plain(one), "candidate": plain(other),
+                "by": plain(round(other - one, 2)),
+            }
+
+    for member in PLACE:
+        measure(member, tolerance["position"])
+    for member, named in MEASURES.items():
+        measure(member, tolerance[named] if named else 0)
+
+    for member in COLOURS:
+        one, other = colour(reference.get(member)), colour(candidate.get(member))
+        if one is None and other is None:
+            continue
+        if one is None or other is None:
+            if member == "background":
+                differences[member] = {
+                    "reference": spelled(one) if one else None,
+                    "candidate": spelled(other) if other else None,
+                }
+            else:
+                unread.append(member)
+            continue
+        by = max(abs(a - b) for a, b in zip(one, other))
+        if by > tolerance["colour"]:
+            differences[member] = {
+                "reference": spelled(one), "candidate": spelled(other), "by": by,
+            }
+
+    one = first_family(reference.get("font_family"))
+    other = first_family(candidate.get("font_family"))
+    if one is None or other is None:
+        if one is not other:
+            unread.append("font_family")
+    elif one != other:
+        differences["font_family"] = {"reference": one, "candidate": other}
+
+    one, other = squash(reference.get("text")), squash(candidate.get("text"))
+    if one and other and one != other:
+        differences["text"] = {"reference": one, "candidate": other}
+    elif bool(one) != bool(other):
+        unread.append("text")
+
+    return differences, unread
+
+
+def brief(node):
+    told = {member: node.get(member) for member in ("path", "kind", "text", *PLACE)}
+    told["visible"] = node.get("visible", True) is not False
+    return told
+
+
+def compare(reference_tree, candidate_tree, tolerance):
+    reference = Side(reference_tree, candidate_tree)
+    candidate = Side(candidate_tree, reference_tree)
+    pairs, free_reference, free_candidate = pair_up(reference, candidate)
+
+    differing, out_of_order, kinds_not_told, visible, not_compared = [], [], [], [], {}
+    for a, b, keeps_order in pairs:
+        one, other = reference.nodes[a], candidate.nodes[b]
+        named = {
+            "kind": one["kind"],
+            "text": squash(one.get("text")) or squash(other.get("text")) or None,
+            "reference_path": one.get("path"),
+            "candidate_path": other.get("path"),
+        }
+        differences, unread = compare_pair(one, other, tolerance)
+        for member in unread:
+            not_compared[member] = not_compared.get(member, 0) + 1
+        if differences:
+            differing.append({**named, "differences": differences})
+        if not keeps_order:
+            out_of_order.append(named)
+        if one["kind"] != other["kind"]:
+            kinds_not_told.append(
+                {**named, "reference_kind": one["kind"], "candidate_kind": other["kind"]}
+            )
+        seen = [node.get("visible", True) is not False for node in (one, other)]
+        if seen[0] != seen[1]:
+            visible.append({**named, "reference": seen[0], "candidate": seen[1]})
+
+    def lone(side, free, other_tree):
+        left_out = other_tree.get("left_out")
+        left_out = left_out if isinstance(left_out, list) else []
+        shown, hidden, expected = [], [], []
+        for at in free:
+            told = brief(side.nodes[at])
+            if told["kind"] in left_out:
+                expected.append(told)
+            elif told["visible"]:
+                shown.append(told)
+            else:
+                hidden.append(told)
+        return shown, hidden, expected
+
+    only_reference, hidden_reference, left_out_reference = lone(
+        reference, free_reference, candidate_tree
+    )
+    only_candidate, hidden_candidate, left_out_candidate = lone(
+        candidate, free_candidate, reference_tree
+    )
+
+    viewports = [
+        {"w": plain(number(tree["viewport"]["w"])), "h": plain(number(tree["viewport"]["h"]))}
+        for tree in (reference_tree, candidate_tree)
+    ]
+    same_viewport = viewports[0] == viewports[1]
+    is_same = same_viewport and not differing and not only_reference and not only_candidate
+    return {
+        "tolerance": tolerance,
+        "viewport": {"reference": viewports[0], "candidate": viewports[1], "same": same_viewport},
+        "nodes": {
+            "reference": len(reference.nodes), "candidate": len(candidate.nodes),
+            "paired": len(pairs),
+        },
+        "verdict": "same" if is_same else "different",
+        "differing": differing,
+        "only_reference": only_reference,
+        "only_candidate": only_candidate,
+        "hidden_only_reference": hidden_reference,
+        "hidden_only_candidate": hidden_candidate,
+        "left_out": left_out_reference + left_out_candidate,
+        "kinds_not_told": kinds_not_told,
+        "not_compared": not_compared,
+        "visible": visible,
+        "out_of_order": out_of_order,
+    }
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(
+        prog="treediff.py", allow_abbrev=False,
+        description="Compares two geometry trees of one scene, node by node.",
+    )
+    parser.add_argument("reference", help="tree-<name>.json of the Web SDK tool")
+    parser.add_argument("candidate", help="tree-<name>.json of scene_shot")
+    parser.add_argument("--out", metavar="FILE",
+                        help="write the report here, not to standard output")
+    parser.add_argument("--tolerance", type=float, default=1.0, metavar="PX",
+                        help="how far x, y, w and h may be apart (1)")
+    parser.add_argument("--colour-tolerance", type=int, default=0, metavar="N",
+                        help="how far a channel of a colour may be apart, of 255 (0)")
+    parser.add_argument("--font-size-tolerance", type=float, default=0.5, metavar="PX",
+                        help="how far font sizes may be apart (0.5)")
+    parser.add_argument("--radius-tolerance", type=float, default=0.5, metavar="PX",
+                        help="how far corner radii may be apart (0.5)")
+    parser.add_argument("--opacity-tolerance", type=float, default=0.01, metavar="SHARE",
+                        help="how far opacities may be apart, of 1 (0.01)")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    try:
+        options = arguments(argv)
+    except SystemExit as stop:
+        return 2 if stop.code else 0
+    tolerance = {
+        "position": options.tolerance,
+        "colour": options.colour_tolerance,
+        "font_size": options.font_size_tolerance,
+        "radius": options.radius_tolerance,
+        "opacity": options.opacity_tolerance,
+    }
+    try:
+        reference, candidate = read_tree(options.reference), read_tree(options.candidate)
+    except Refusal as refusal:
+        print(f"treediff: {refusal}", file=sys.stderr)
+        return 2
+
+    report = {
+        "reference": options.reference, "candidate": options.candidate,
+        **compare(reference, candidate, tolerance),
+    }
+    text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+    if options.out:
+        out = Path(options.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8", newline="\n")
+    else:
+        sys.stdout.write(text)
+
+    print(
+        f"treediff: {report['verdict']}: {len(report['differing'])} of "
+        f"{report['nodes']['paired']} pairs differ, {len(report['only_reference'])} only in the "
+        f"reference, {len(report['only_candidate'])} only in the candidate",
+        file=sys.stderr,
+    )
+    return 0 if report["verdict"] == "same" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
