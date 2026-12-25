@@ -33,6 +33,13 @@ const CALL_LIMIT: Duration = Duration::from_secs(60);
 /// reports for half a second, so a window of that length could end just before a report
 /// leaves.
 const QUIET: Duration = Duration::from_millis(750);
+/// A call that only queues its work returns before the SDK sends anything. Each step is given
+/// this long without a request before the next one begins: a request is then listed under the
+/// step that set it off, and it has its answer before the run goes on or ends.
+const FOLLOW: Duration = Duration::from_millis(150);
+/// A step is not followed for longer than this. A request that takes longer is still listed
+/// under the step in which it started.
+const FOLLOW_LIMIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(25);
 const LOOK_LIMIT: Duration = Duration::from_secs(2);
 /// How long the SDK may take to send what it still holds when the run ends.
@@ -202,6 +209,8 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         embedded: Vec::new(),
         places: (0, BTreeSet::new()),
     };
+    // What the SDK sends on its own when it starts is not the doing of the first step.
+    run.follow().await;
     let mut steps = Vec::new();
     // How many requests had started when each step began.
     let mut starts = Vec::new();
@@ -216,6 +225,13 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         };
         let ms = millis(begun.elapsed());
         if stopped_at.is_none() {
+            let is_wait = matches!(
+                step.action,
+                Action::Wait(_) | Action::WaitFor { .. } | Action::Window
+            );
+            if !is_wait {
+                run.follow().await;
+            }
             run.look().await;
         }
         if !done.ok && step.is_required {
@@ -537,12 +553,7 @@ impl Run<'_> {
     async fn wait_for(&mut self, what: Awaited, limit: Duration) -> Result<Option<String>, String> {
         let begun = Instant::now();
         let is_there = || match what {
-            // The quiet time counts from the start of the wait at the earliest, so that what
-            // the step before set off is seen leaving.
-            Awaited::Idle => {
-                let quiet = self.recorder.quiet();
-                quiet.is_some_and(|quiet| quiet.min(begun.elapsed()) >= QUIET)
-            }
+            Awaited::Idle => self.is_quiet(QUIET, begun),
             Awaited::Scene => self.stage.is_occupied(),
             Awaited::NoScene => !self.stage.is_occupied(),
         };
@@ -568,6 +579,19 @@ impl Run<'_> {
                 )
             }
         })
+    }
+
+    /// Whether no request is in flight and none started or ended for `time`. The time counts
+    /// from `since` at the earliest, so that what was set off just before is seen leaving.
+    fn is_quiet(&self, time: Duration, since: Instant) -> bool {
+        let quiet = self.recorder.quiet();
+        quiet.is_some_and(|quiet| quiet.min(since.elapsed()) >= time)
+    }
+
+    /// Waits until what a step set off has left the SDK and has its answer.
+    async fn follow(&self) {
+        let begun = Instant::now();
+        until(FOLLOW_LIMIT, || self.is_quiet(FOLLOW, begun)).await;
     }
 
     /// Where the schedules stand, for the reader who wonders why nothing came up.

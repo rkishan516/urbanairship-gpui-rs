@@ -393,6 +393,66 @@ async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_is_listed_under_the_step_that_set_it_off() {
+    let bench = Bench::new().await;
+    // None of these calls waits for its request: the SDK sends it in the background.
+    let flow = bench.flow(
+        "edits",
+        json!(["contacts", "tags_and_attributes"]),
+        json!([
+            {"op": "create"},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
+            {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+            {"op": "locale.set", "language": "en", "country": "GB"},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    let steps = run.steps();
+    let caused = |index: usize| -> Vec<String> {
+        let requests = steps[index]["requests"].as_array().unwrap();
+        let line = |it: &Value| {
+            format!(
+                "{} {}",
+                it["method"].as_str().unwrap(),
+                it["path"].as_str().unwrap()
+            )
+        };
+        requests.iter().map(line).collect()
+    };
+    let channel = bench.server.channels()[0].id.clone();
+    let contact = bench.server.named_users()[USER].clone();
+    assert!(
+        caused(2).contains(&format!("POST /api/contacts/{contact}")),
+        "{}",
+        run.printed
+    );
+    assert!(
+        caused(3).contains(&format!("PUT /api/channels/sdk/batch/{channel}")),
+        "{}",
+        run.printed
+    );
+    assert!(
+        caused(4).contains(&format!("PUT /api/web-channels/{channel}")),
+        "{}",
+        run.printed
+    );
+    // The last step is followed as well: nothing is cut off by the end of the run.
+    let result = run.result();
+    assert_eq!(result["after_last_step"], json!([]));
+    assert_eq!(result["requests"]["without_answer"], 0, "{}", run.printed);
+    // What the SDK sends on its own when it starts is not laid at the door of the first step.
+    let listing = format!("/api/remote-data/app/{}/web/", bench.server.app_key());
+    let at_start = result["before_first_step"].as_array().unwrap();
+    assert_eq!(at_start.len(), 1, "{}", run.printed);
+    assert_eq!(at_start[0]["path"], listing.as_str());
+    assert_eq!(caused(0)[0], "POST /api/web-channels", "{}", run.printed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_screen_is_reported_when_the_user_moves_on() {
     let bench = Bench::new().await;
     let flow = bench.flow(
