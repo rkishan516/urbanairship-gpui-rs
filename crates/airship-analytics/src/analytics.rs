@@ -115,8 +115,11 @@ impl Analytics {
 
     /// Validates the event and queues it.
     ///
-    /// Fails with [`Error::MissingChannel`] while there is no channel, as the Web SDK refuses a
-    /// custom event while no channel is registered. With
+    /// Fails with the first of these that applies, as the Web SDK does: [`Error::Validation`] for
+    /// an event it cannot report, [`Error::MissingChannel`] while there is no channel, and an
+    /// error that [`is_reporting_disabled`](Error::is_reporting_disabled) while analytics are off.
+    ///
+    /// With
     /// [`custom_events_wait_for_channel`](airship_core::ConfigBuilder::custom_events_wait_for_channel)
     /// the event is kept instead, and sent once there is a channel. It is also kept while the SDK
     /// replaces a channel that the server lost.
@@ -342,12 +345,13 @@ impl Recorder {
     }
 
     fn track(&self, event: &CustomEvent, now: &Moment) -> Result<Tracked> {
-        let _recording = self.require_enabled()?;
+        let _recording = self.recording.lock();
         event.validate()?;
         let waits = self.core.config.custom_events_wait_for_channel;
         if !waits && !self.identity.has_channel() {
             return Err(Error::MissingChannel);
         }
+        self.core.privacy.require(Feature::Analytics)?;
         let mut data = event.data(now.url.as_deref());
         if let Some(send_id) = self.session(now).send_id {
             data.insert("conversion_send_id".into(), send_id.into());

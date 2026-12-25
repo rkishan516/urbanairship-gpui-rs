@@ -54,6 +54,38 @@ async fn nothing_is_recorded_while_analytics_are_off() {
 }
 
 #[tokio::test]
+async fn an_event_is_checked_before_the_channel_and_the_channel_before_privacy() {
+    // What is in effect, and the answers without a channel and with one.
+    let missing = Err(Error::MissingChannel);
+    let table = [
+        ([].into(), missing.clone(), Ok(())),
+        (
+            [Feature::Analytics].into(),
+            missing.clone(),
+            Err(Error::AnalyticsDisabled),
+        ),
+        (
+            Feature::ALL.into(),
+            missing,
+            Err(Error::DataCollectionDisabled),
+        ),
+    ];
+    for (off, without_channel, with_channel) in table {
+        let f = Fixture::new();
+        let off: airship_core::FeatureSet = off;
+        f.harness.context.privacy.disable(off.clone()).unwrap();
+        for (channel, answer) in [(None, without_channel), (Some("channel-1"), with_channel)] {
+            f.identity.channel.send_replace(channel.map(Into::into));
+            let row = format!("off: {off:?}, channel: {channel:?}");
+            let tracked = f.analytics.track(CustomEvent::new("app_opened")).await;
+            assert_eq!(tracked.map(drop), answer, "{row}");
+            let invalid = f.analytics.track(CustomEvent::new("")).await;
+            assert!(matches!(invalid, Err(Error::Validation(_))), "{row}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn turning_analytics_off_discards_queued_reports() {
     for by_handle in [true, false] {
         let f = Fixture::new();
