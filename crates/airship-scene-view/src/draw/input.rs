@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use airship_layout::model::{
     Dropdown, LabelRelation, NodeId, TextAppearance, TextInput as TextInputModel, TextInputType,
-    View,
+    View, ViewKind,
 };
 use airship_layout::scene::SceneEvent;
 use airship_ui::{
@@ -369,8 +369,13 @@ impl SceneView {
         let name = self
             .description(view.id)
             .or_else(|| self.name_from_label(view, LabelRelation::Labels))
-            .unwrap_or_else(|| placeholder.clone());
+            .unwrap_or_else(|| match view.kind {
+                // As in a browser, where it is the value until an option is chosen.
+                ViewKind::Dropdown(_) => SharedString::default(),
+                _ => placeholder.clone(),
+            });
         let name = match self.name_from_label(view, LabelRelation::Describes) {
+            Some(more) if name.is_empty() => more,
             Some(more) => format!("{name}. {more}").into(),
             None => name,
         };

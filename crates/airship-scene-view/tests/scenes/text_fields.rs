@@ -324,7 +324,7 @@ fn a_field_is_as_high_as_its_view(cx: &mut TestAppContext) {
         text_input("name", "text", json!({ "place_holder": "Name" })),
         text_input("age", "number", json!({ "place_holder": "Age" })),
         text_input("phone", "sms", json!({ "place_holder": "Phone" })),
-        dropdown(json!({ "place_holder": "Size" })),
+        dropdown(json!({ "content_description": "Size" })),
         text_input("mobile", "sms", locales),
     ];
     let views = views.map(|view| sized(json!(300), json!(60), view));

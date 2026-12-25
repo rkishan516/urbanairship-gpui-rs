@@ -245,7 +245,7 @@ impl Select {
 
     /// The name that assistive technology reads for the control.
     pub fn set_label(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.label = Some(label.into());
+        self.label = Some(label.into()).filter(|label| !label.is_empty());
         cx.notify();
     }
 
@@ -560,7 +560,8 @@ impl Focusable for Select {
 
 impl Render for Select {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let spoken = self.selected().map(|option| option.name().clone());
+        let spoken = self.selected().map_or(&self.placeholder, |it| it.name());
+        let spoken = Some(spoken.clone()).filter(|words| !words.is_empty());
         let selected = self.selected().map(|option| option.label.clone());
         let shown = selected.as_ref().unwrap_or(&self.placeholder);
         let words = plain_text(one_line(shown), self.letter_spacing, Some(1));
@@ -600,7 +601,6 @@ impl Render for Select {
             .when(!self.disabled, |root| {
                 root.aria_expanded(self.open.is_some())
             })
-            .aria_placeholder(self.placeholder.clone())
             .when_some(self.label.clone(), |root, label| root.aria_label(label))
             .when_some(spoken, |root, value| root.aria_value(value))
             .relative()

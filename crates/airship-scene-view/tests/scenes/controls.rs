@@ -757,7 +757,7 @@ fn the_first_entry_of_a_dropdown_takes_the_answer_back(cx: &mut TestAppContext) 
     assert_eq!(scene.named("Size")["value"], "Large");
     scene.click("size");
     scene.press("home enter");
-    assert_eq!(scene.named("Size")["value"], Value::Null);
+    assert_eq!(scene.named("Size")["value"], "Pick one");
     scene.hand_in();
     assert_eq!(scene.answers(), json!({ "size": "" }));
 }
