@@ -19,13 +19,19 @@ use crate::style::{Extent, SQUARE, Slot};
 pub(crate) struct PagerMotion {
     /// The page that was drawn last, and its place on the path.
     page: Option<(usize, usize)>,
-    has_turned: bool,
+    /// `None` until the focus is on that page.
+    news: Option<News>,
     pub track: Track,
     focus: Option<FocusHandle>,
     /// Of the box around the page, whichever one it is.
     page_focus: Option<FocusHandle>,
     /// Where the pager is in the window.
     pub area: Rc<Cell<Bounds<Pixels>>>,
+}
+
+/// What a screen reader is told of a new page, apart from its words.
+struct News {
+    has_number: bool,
 }
 
 impl SceneView {
@@ -59,7 +65,6 @@ impl SceneView {
         };
 
         let motion = self.pagers.entry(view.id).or_default();
-        let has_turned = motion.has_turned;
         let area = motion.area.clone();
         let focus = motion.focus.get_or_insert_with(|| cx.focus_handle());
         let focus = focus.clone();
@@ -166,7 +171,7 @@ impl SceneView {
                 })
         });
         children.push(pages.into_any_element());
-        if has_turned && count > 1 {
+        if count > 1 {
             children.extend(self.draw_page_news(view.id, pager, page, place, count));
         }
         let mut frame = Frame::column(children);
@@ -185,10 +190,10 @@ impl SceneView {
         place: usize,
         count: usize,
     ) -> Option<AnyElement> {
+        let news = self.pagers.get(&node)?.news.as_ref()?;
+        let number = news.has_number.then(|| format!("{} / {count}", place + 1));
         let words = pager.items.get(page).map(|item| self.spoken(&item.view));
         let words = words.filter(|words| !words.is_empty());
-        let number = asks_for_number(&self.state.layout().view, node)
-            .then(|| format!("{} / {count}", place + 1));
         let news = match (number, words) {
             (Some(number), Some(words)) => format!("{number}. {words}"),
             (Some(number), None) => number,
@@ -245,7 +250,13 @@ impl SceneView {
         let is_let_go = matches!(motion.track, Track::Follows(_)) && !is_dragged;
         let from = match motion.page.replace((page, place)) {
             Some((before, was)) if before != page => {
-                motion.has_turned = true;
+                motion.news = None;
+                let focus = motion.focus.as_ref();
+                let is_inside = focus.is_some_and(|it| it.contains_focused(window, cx));
+                // The number is also the name of the pager, and a screen reader says that when
+                // the focus comes from outside.
+                let has_number = is_inside && asks_for_number(&self.state.layout().view, node);
+                self.tell_of_page(node, page, News { has_number }, window, cx);
                 if let Some(drag) = self.drag_on(node) {
                     drag.interrupt();
                 }
@@ -272,6 +283,27 @@ impl SceneView {
             }
         }
         px(offset)
+    }
+
+    /// Has a screen reader read `news` after the focus. The focus moves when this frame is done,
+    /// the reader hears of that with the next one, and it cuts off what it reads by then.
+    fn tell_of_page(
+        &self,
+        node: NodeId,
+        page: usize,
+        news: News,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |this, _, cx| {
+                let motion = this.pagers.entry(node).or_default();
+                if motion.page.is_some_and(|(now, _)| now == page) {
+                    motion.news = Some(news);
+                    cx.notify();
+                }
+            });
+        });
     }
 
     /// From a page to the next one, in px to the right.
