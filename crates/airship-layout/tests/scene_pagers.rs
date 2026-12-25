@@ -378,6 +378,44 @@ fn several_steps_at_once_view_only_the_page_they_end_on() {
 }
 
 /// Played on Web SDK 2.25.2.
+/// A page that is left before the tap is over was viewed, but it never began.
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_page_that_is_left_at_once_does_not_run_its_actions() {
+    let act = |name: &str| json!({ "type": "airship_action", "actions": { name: true } });
+    let set = json!({
+        "type": "state_action", "action": { "type": "set", "key": "on", "value": true },
+    });
+    let next = &steps(&["next"])[0];
+    for (display, tap) in [
+        (vec![act("p2"), next.clone()], vec![next.clone()]),
+        (vec![act("p2"), set.clone()], vec![next.clone()]),
+        (vec![act("p2")], vec![next.clone(), set]),
+    ] {
+        let begins =
+            |name: &str| json!([{ "identifier": name, "delay": 0, "outcomes": [act(name)] }]);
+        let second =
+            json!({ "display_outcomes": display, "automated_actions": begins("p2 began") });
+        let third = json!({ "automated_actions": begins("p3 began") });
+        let pages = pager(vec![
+            plain("p1"),
+            page("p2", second),
+            page("p3", third),
+            plain("p4"),
+        ]);
+        let on = json!({ "state_triggers": [{
+            "identifier": "on", "trigger_when_state_matches": key_equals("on", json!(true)),
+            "on_trigger": { "outcomes": [next] },
+        }] });
+        let go = button("go", json!({ "outcomes": tap }));
+        let mut stage = Stage::new(with_state(controller(pages, vec![label("on", on), go])));
+        let (reports, actions) = tap_go(&mut stage);
+        assert_eq!(reports, ["in_app_page_view p2", "in_app_page_view p3"]);
+        assert_eq!(actions, ["p2", "p3 began"]);
+        assert_eq!(stage.scene.next_deadline(), None);
+    }
+}
+
 #[test]
 fn a_step_that_closes_the_scene_leaves_the_page_before_it_unseen() {
     let mut outcomes = steps(&["next", "next"]);

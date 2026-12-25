@@ -316,7 +316,10 @@ form the other two always do. A name that is not listed here is passed over. All
 - Several page steps at once, in one list of outcomes, are one turn, as on web. Only the page they end
   on is viewed. The pages in between are not in the summary, and their actions do not run. Steps that
   end where they began view nothing. Coming to the last page on the way completes a pager without
-  `branching`. When the last step closes the scene, the page before it is not viewed either.
+  `branching`. One with `branching` is completed on the page where the turn ends. When the last step
+  closes the scene, the page before it is not viewed either.
+- A page that is left at once by its own `display_outcomes` or by a trigger is viewed and those actions
+  run, but none of its `automated_actions`, also those without a delay. As on web.
 
 ### Triggers at open
 

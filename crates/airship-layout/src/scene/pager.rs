@@ -406,7 +406,7 @@ impl SceneState {
         })
     }
 
-    /// Reports the page that came on screen and starts it.
+    /// Reports the page that came on screen.
     fn announce_page(&mut self, index: usize, has_met_end: bool) {
         let now = self.clock;
         self.latest_pager = Some(index);
@@ -452,7 +452,21 @@ impl SceneState {
             }
             self.enqueue(&item.on_display, &origin);
         }
-        self.advance_pager(index, Duration::ZERO);
+    }
+
+    /// Starts the actions without a delay of the pages that are still there
+    /// once the scene is at rest. A page that was left at once runs none.
+    pub(super) fn start_pages(&mut self) {
+        for index in 0..self.pagers.len() {
+            self.advance_pager(index, Duration::ZERO);
+        }
+    }
+
+    /// Whether `start_pages` has something to start.
+    pub(super) fn has_page_to_start(&self) -> bool {
+        self.pagers
+            .iter()
+            .any(|it| self.is_running(it) && it.next_action() == Some(Duration::ZERO))
     }
 
     /// Reports the view of a page whose own actions have run.

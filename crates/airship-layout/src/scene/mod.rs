@@ -319,6 +319,9 @@ impl SceneState {
             // scene.
             self.refresh_triggers(&mut seen);
             if self.queue.is_empty() {
+                self.start_pages();
+            }
+            if self.queue.is_empty() {
                 return;
             }
         }
@@ -419,7 +422,7 @@ impl SceneState {
             has_changed |= self.refresh_page(pager);
         }
         // The pages around a form are reported before it.
-        if self.queue.is_empty() {
+        if self.queue.is_empty() && !self.has_page_to_start() {
             has_changed |= self.refresh_displayed_forms(None);
         }
         for view in 0..self.async_views.len() {
