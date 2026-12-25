@@ -20,6 +20,8 @@ COLOURS = ("color", "background")
 # Members whose null means that the tool could not read them. A background that is null is a
 # value: nothing is painted there.
 MEASURES = {"font_size": "font_size", "font_weight": None, "radius": "radius", "opacity": "opacity"}
+# What a node says, and what a field is called.
+WORDS = ("text", "name")
 # Whether a control is on and whether the picture of an image is there.
 STATES = ("checked", "loaded")
 # How much of the larger of two rectangles the smaller must cover for two nodes of unlike text,
@@ -344,12 +346,13 @@ def compare_pair(reference, candidate, tolerance):
         elif one != other:
             differences[member] = {"reference": one, "candidate": other}
 
-    one, other = reference.get("text"), candidate.get("text")
-    if one is None or other is None:
-        if one is not other:
-            unread.append("text")
-    elif squash(one) != squash(other):
-        differences["text"] = {"reference": squash(one), "candidate": squash(other)}
+    for member in WORDS:
+        one, other = reference.get(member), candidate.get(member)
+        if one is None or other is None:
+            if one is not other:
+                unread.append(member)
+        elif squash(one) != squash(other):
+            differences[member] = {"reference": squash(one), "candidate": squash(other)}
 
     return differences, unread
 

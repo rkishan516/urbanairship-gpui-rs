@@ -427,6 +427,9 @@ pub struct Node {
     pub path: String,
     pub kind: Kind,
     pub text: Option<String>,
+    /// What a text input or a dropdown is called. `Some(None)` when that could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<Option<String>>,
     pub x: Option<f64>,
     pub y: Option<f64>,
     pub w: Option<f64>,
@@ -863,12 +866,13 @@ impl Tree {
                 style_taken[style] = true;
             }
             let style = style.map(|index| &styles[index]);
-            let written = node.value.as_ref().filter(|value| {
-                matches!(kind, Kind::Dropdown | Kind::Input) && !value.trim().is_empty()
-            });
-            let text = written.unwrap_or(&node.text);
-            let has_text = !matches!(kind, Kind::Container | Kind::Shade)
-                && (written.is_some() || node.is_name_known);
+            let name = node.is_name_known.then_some(&node.text);
+            let is_field = matches!(kind, Kind::Dropdown | Kind::Input);
+            let text = match kind {
+                Kind::Container | Kind::Shade => None,
+                _ if is_field => Some(node.value.clone().unwrap_or_default()),
+                _ => name.cloned(),
+            };
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
             let letters = || {
                 glyphs
@@ -876,7 +880,7 @@ impl Tree {
                     .filter(|glyph| node.rect.is_some_and(|rect| rect.holds(glyph.rect)))
             };
             let must_have_letters = match kind {
-                Kind::Label => !text.is_empty(),
+                Kind::Label => !node.text.is_empty(),
                 Kind::Button => holds_label(&node.path),
                 _ => false,
             };
@@ -896,7 +900,8 @@ impl Tree {
                 Node {
                     path: node.path.clone(),
                     kind,
-                    text: has_text.then(|| text.clone()),
+                    text,
+                    name: is_field.then(|| name.cloned()),
                     x: rect.map(|rect| rect.x),
                     y: rect.map(|rect| rect.y),
                     w: rect.map(|rect| rect.w),
@@ -934,6 +939,7 @@ impl Tree {
                         kind_when_painted(quad)
                     },
                     text: None,
+                    name: None,
                     x: Some(round(quad.rect.x)),
                     y: Some(round(quad.rect.y)),
                     w: Some(round(quad.rect.w)),
@@ -960,7 +966,8 @@ impl Tree {
                 nodes: "the accessibility tree of the window, read through UI Automation: kind, \
                         text and rectangle as measured. The label of a button is left out, and so \
                         is a node that only holds others and paints nothing. A dropdown is as \
-                        large as the box painted around it. A scroll bar is one node, without \
+                        large as the box painted around it. The text of a dropdown or a text \
+                        input is what is in it, and its name stands apart. A scroll bar is one node, without \
                         its colours. Path q<n> is the \
                         n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
@@ -1590,8 +1597,8 @@ mod tests {
             nodes(&tree),
             [
                 json!(["container", null, 30.0, 190.0, 420.0, 200.0]),
-                json!(["dropdown", "Harbour", 39.0, 202.0, 402.0, 48.0]),
-                json!(["dropdown", "Pier", 40.0, 306.0, 400.0, 28.0]),
+                json!(["dropdown", "", 39.0, 202.0, 402.0, 48.0]),
+                json!(["dropdown", "", 40.0, 306.0, 400.0, 28.0]),
             ]
         );
         let dropdown = by_path(&tree, "1");
@@ -1600,7 +1607,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dropdown_and_a_field_say_what_is_in_them() {
+    fn a_dropdown_and_a_field_say_what_is_in_them_and_what_they_are_called() {
         let holding = |control: &str, value: Option<&str>| {
             let mut node = node(1, control, "Harbour", [2504., 1032., 400., 28.]);
             node.value = value.map(Into::into);
@@ -1613,15 +1620,36 @@ mod tests {
                 holding("Edit", Some("South pier")),
                 holding("Edit", Some("")),
                 holding("CheckBox", Some("on")),
+                UiaNode {
+                    name: None,
+                    ..holding("Edit", Some("South pier"))
+                },
             ]),
             &[],
             &[],
         );
 
-        let texts: Vec<_> = nodes(&tree).iter().map(|node| node[1].clone()).collect();
+        let said: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| {
+                [
+                    node["text"].clone(),
+                    node.get("name").into_iter().cloned().collect(),
+                ]
+            })
+            .collect();
         assert_eq!(
-            texts,
-            ["North pier", "Harbour", "South pier", "Harbour", "Harbour"]
+            said,
+            [
+                [json!("North pier"), json!(["Harbour"])],
+                [json!(""), json!(["Harbour"])],
+                [json!("South pier"), json!(["Harbour"])],
+                [json!(""), json!(["Harbour"])],
+                [json!("Harbour"), json!([])],
+                [json!("South pier"), json!([null])],
+            ]
         );
     }
 

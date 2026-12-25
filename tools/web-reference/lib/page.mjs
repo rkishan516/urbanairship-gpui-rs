@@ -251,6 +251,14 @@ export function pageLibrary() {
 
   const givenName = (el) => squash(el.getAttribute('aria-label')) || labelledBy(el);
 
+  /** The name a browser computes for a field, which its content is no part of. */
+  const fieldName = (el) =>
+    labelledBy(el) ||
+    squash(el.getAttribute('aria-label')) ||
+    squash([...(el.labels ?? [])].map((label) => label.textContent).join(' ')) ||
+    squash(el.getAttribute('title')) ||
+    squash(el.getAttribute('placeholder'));
+
   /** The name assistive technology would read: what a user means by "the control called X". */
   const nameOf = (el) =>
     givenName(el) ||
@@ -547,9 +555,9 @@ export function pageLibrary() {
           : kind === 'label'
             ? labelText(el)
             : kind === 'input'
-              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || givenName(el)
+              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder'))
               : kind === 'dropdown' && el.tagName === 'SELECT'
-                ? squash(el.selectedOptions?.[0]?.textContent) || givenName(el)
+                ? squash(el.selectedOptions?.[0]?.textContent)
                 : kind === 'icon' || kind === 'video' || kind === 'web'
                   ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title'))
                   : nameOf(el),
@@ -577,9 +585,9 @@ export function pageLibrary() {
         node.fit = style.objectFit;
       }
       if (kind === 'video' || kind === 'web') node.src = el.currentSrc || el.src || null;
+      if (kind === 'input' || kind === 'dropdown') node.name = fieldName(el);
       if (kind === 'input') {
         node.placeholder = el.getAttribute('placeholder');
-        node.label = givenName(el) || null;
         node.input_type = el.getAttribute('type');
       }
       if (kind === 'dropdown' && el.tagName === 'SELECT') {

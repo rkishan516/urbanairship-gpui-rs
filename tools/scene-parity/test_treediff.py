@@ -294,6 +294,28 @@ class Trees(unittest.TestCase):
                 )
                 self.assertEqual(report["not_compared"], {})
 
+    def test_the_name_of_a_field_is_compared_with_the_name_and_what_is_in_it_with_that(self):
+        def field(text, **members):
+            return tree(node("input", text, 80, 440, 320, 48, **members))
+
+        for text, name, other_text, other_name, told in (
+            ("Harbor", "Your harbor", "Harbor", "Your harbor", {}),
+            ("Harbor", "", "Harbor", "", {}),
+            ("Harbor", "Your harbor", "Harbor", "",
+             {"name": {"reference": "Your harbor", "candidate": ""}}),
+            ("Harbor", "Your harbor", "Your harbor", "Your harbor",
+             {"text": {"reference": "Harbor", "candidate": "Your harbor"}}),
+        ):
+            with self.subTest(text=text, name=name, other_text=other_text, other_name=other_name):
+                code, report, _ = self.diff(
+                    field(text, name=name), field(other_text, name=other_name)
+                )
+                found = report["differing"][0]["differences"] if report["differing"] else {}
+                self.assertEqual((code, found), (1 if told else 0, told))
+
+        code, report, _ = self.diff(field("Harbor", name="Your harbor"), field("Harbor", name=None))
+        self.assertEqual((code, report["not_compared"]), (0, {"name": 1}))
+
     def test_a_name_that_could_not_be_read_is_counted_and_not_compared(self):
         code, report, err = self.diff(modal(), modal(text=None))
 

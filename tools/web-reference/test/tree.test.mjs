@@ -134,11 +134,31 @@ test('a control without a name has an empty text, which is not the null of a nod
     ['image', ''],
     ['icon', ''],
     ['input', ''],
-    ['input', 'Close'],
+    ['input', ''],
     ['dropdown', ''],
-    ['dropdown', 'Close'],
+    ['dropdown', ''],
     ['container', null],
   ]);
+});
+
+test('a field says what is in it and what it is called, each on its own', () => {
+  const box = [0, 0, 200, 48];
+  const field = (attrs, more = {}) => Object.assign(el('input', box, { attrs }), more);
+  const hint = { placeholder: 'Harbor' };
+  const labels = [{ textContent: ' Your harbor ' }];
+  const said = (node) => {
+    const [{ text, name }] = treeOf([node]).nodes;
+    return [text, name];
+  };
+  assert.deepEqual(said(field({ ...hint, 'aria-label': 'Your harbor' })), ['Harbor', 'Your harbor']);
+  assert.deepEqual(said(field({ ...hint, 'aria-label': 'Your harbor' }, { value: 'North' })), ['North', 'Your harbor']);
+  assert.deepEqual(said(field({ ...hint, title: 'Where to' }, { labels })), ['Harbor', 'Your harbor']);
+  assert.deepEqual(said(field({ ...hint, title: 'Where to' })), ['Harbor', 'Where to']);
+  assert.deepEqual(said(field(hint, { value: 'North' })), ['North', 'Harbor'], 'a browser takes the placeholder for the name');
+  assert.deepEqual(said(field({})), ['', '']);
+  const chosen = [{ textContent: 'North pier' }];
+  assert.deepEqual(said(Object.assign(el('select', box, { attrs: { 'aria-label': 'Pier' } }), { selectedOptions: chosen })), ['North pier', 'Pier']);
+  assert.ok(!('name' in treeOf([el('button', box, { text: 'Go' })]).nodes[0]), 'the text of a button is its name');
 });
 
 test('the parts of a scene are named by the kinds of the contract, in the order they are drawn', () => {
