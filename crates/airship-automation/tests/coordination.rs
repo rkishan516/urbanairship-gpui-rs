@@ -147,6 +147,43 @@ async fn a_message_the_host_held_back_is_offered_again_after_a_pause() {
 }
 
 #[tokio::test]
+async fn a_message_held_back_while_the_user_was_away_is_offered_on_the_return() {
+    let device = Device::with(json!([modal("m", json!({}))])).await;
+    let host = Arc::new(Host::default());
+    device.automation.set_display_delegate(Some(host.clone()));
+    device.emit(AppEvent::Background).await;
+    device.custom_event("go").await;
+    assert_eq!(host.calls(), ["ready? m"]);
+    host.is_ready.store(true, Ordering::Relaxed);
+    device.emit(AppEvent::Foreground).await;
+    assert_eq!(host.calls(), ["ready? m", "will m"]);
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn a_message_the_host_held_back_is_offered_again_when_another_closes() {
+    /// Has no time for message a until it says so.
+    #[derive(Default)]
+    struct Busy {
+        has_time: AtomicBool,
+    }
+    #[async_trait]
+    impl DisplayDelegate for Busy {
+        async fn is_ready_to_display(&self, message: &MessageDetails) -> bool {
+            message.name != "message a" || self.has_time.load(Ordering::Relaxed)
+        }
+    }
+    let device = Device::with(json!([modal("a", json!({})), modal("b", json!({}))])).await;
+    let host = Arc::new(Busy::default());
+    device.automation.set_display_delegate(Some(host.clone()));
+    device.custom_event("go").await;
+    assert_eq!(device.screen.shown(), ["b"]);
+    host.has_time.store(true, Ordering::Relaxed);
+    device.screen.finish().await;
+    assert_eq!(device.screen.shown(), ["b", "a"]);
+}
+
+#[tokio::test]
 async fn the_host_is_told_what_the_schedule_says_about_its_message() {
     #[derive(Default)]
     struct Listener(Mutex<Vec<MessageDetails>>);
