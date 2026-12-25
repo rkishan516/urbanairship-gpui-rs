@@ -134,6 +134,12 @@
         "part": "request",
         "kind": "only_left",
         "reason": "This SDK asks for no contact while contacts are switched off. The Web SDK asks for one whatever is switched on."
+      },
+      {
+        "endpoint": "GET /api/remote-data/app/{app_key}/web/",
+        "part": "request",
+        "kind": "order",
+        "reason": "The registration and the listing in the new language go out at the same moment. Neither needs the answer of the other."
       }
     ],
     "desktop": [
