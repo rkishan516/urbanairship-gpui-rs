@@ -185,6 +185,9 @@ class Events(unittest.TestCase):
 
         self.assertEqual(self.compared_data(pages("5.000"), pages("5.050")), [])
         self.assertEqual(len(self.compared_data(pages("5.000"), pages("5.200"))), 3)
+        endless = pages("9" * 400)
+        self.assertEqual(len(self.compared_data(pages("5.000"), endless)), 3)
+        self.assertEqual(len(self.compared_data(pages("8" * 400), endless)), 3)
 
     def test_a_key_with_a_dot_or_a_bracket_is_no_path(self):
         for web, here, name in [({"a.b": 1}, {"a": {"b": 1}}, '["a.b"]'),
@@ -213,8 +216,8 @@ class Events(unittest.TestCase):
             events.compared([], [])
 
     def test_an_event_without_a_time_is_no_recording(self):
-        for time in ["nan", "inf", "soon"]:
-            with self.subTest(time):
+        for time in ["nan", "inf", "soon", "9" * 400]:
+            with self.subTest(time[:4]):
                 record = self.folder / "mock.jsonl"
                 record.write_text(recording(*display_and_end(200, 1315, "1.115"))
                                   .replace('"1001.315"', f'"{time}"'), encoding="utf-8")
