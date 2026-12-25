@@ -41,7 +41,7 @@ async fn the_first_start_registers_a_channel_and_the_second_finds_it() {
 async fn an_app_started_offline_catches_up_once_it_is_online() {
     let world = World::new().await;
     world.network.disconnect();
-    let app = world.launch();
+    let app = world.launch_with(|config| config.custom_events_wait_for_channel(true));
     let ready = app.airship.ready().now_or_never();
     assert_eq!(ready, Some(Ok(())), "nothing waits for the network");
 

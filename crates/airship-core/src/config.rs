@@ -109,6 +109,10 @@ pub struct Config {
     pub audience_check_ttl: Duration,
     pub feature_flag_deferred_ttl: Duration,
     pub request_timeout: Duration,
+    /// When true, a custom event that is tracked while there is no channel waits for one and is
+    /// sent then. When false, tracking it fails with `Error::MissingChannel`, as the Web SDK
+    /// rejects `track()` while no channel is registered.
+    pub custom_events_wait_for_channel: bool,
 }
 
 impl Config {
@@ -137,6 +141,7 @@ impl Config {
                 audience_check_ttl: Duration::from_secs(10 * 60),
                 feature_flag_deferred_ttl: Duration::from_secs(10 * 60),
                 request_timeout: Duration::from_secs(60),
+                custom_events_wait_for_channel: false,
             },
             enabled_features_given: false,
         }
@@ -172,6 +177,9 @@ impl ConfigBuilder {
         subscription_list_ttl: Duration,
         remote_data_refresh_interval: Duration,
         request_timeout: Duration,
+        /// Lets a custom event that is tracked while there is no channel wait for one. Without
+        /// it the event is refused with `Error::MissingChannel`, as on the web.
+        custom_events_wait_for_channel: bool,
     }
 
     pub fn vapid_public_key(mut self, key: impl Into<String>) -> Self {

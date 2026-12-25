@@ -28,7 +28,7 @@ async fn an_app_that_starts_with_everything_off_stays_silent_until_it_is_allowed
 #[tokio::test]
 async fn an_event_made_while_contacts_were_off_is_not_tied_to_a_later_user() {
     let world = World::new().await;
-    let app = world.launch();
+    let app = world.launch_with(|config| config.custom_events_wait_for_channel(true));
     let privacy = app.airship.privacy();
     privacy.disable([Feature::Contacts]).unwrap();
     app.wait_for(app.airship.analytics().track(CustomEvent::new("private")))

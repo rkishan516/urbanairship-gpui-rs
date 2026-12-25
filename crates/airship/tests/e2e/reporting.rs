@@ -73,3 +73,37 @@ async fn an_event_names_the_url_the_app_reported_last() {
     );
     app.finish().await;
 }
+
+#[tokio::test]
+async fn an_event_before_the_channel_is_refused_and_never_sent() {
+    let world = World::new().await;
+    let app = world.launch();
+    let early = app.airship.analytics().track(CustomEvent::new("early"));
+    let refused = app.wait_for(early).await;
+    assert_eq!(refused.unwrap_err(), Error::MissingChannel);
+
+    app.create_channel().await;
+    let on_time = app.airship.analytics().track(CustomEvent::new("on_time"));
+    app.wait_for(on_time).await.unwrap();
+    let events = app.until_events("enhanced_custom_event", 1).await;
+    app.settle().await;
+    assert_eq!(field(&events, "/data/event_name"), ["on_time"]);
+    let server = app.server.clone();
+    app.finish().await;
+    assert_eq!(server.events_of_type("enhanced_custom_event").len(), 1);
+}
+
+#[tokio::test]
+async fn an_app_can_let_its_events_wait_for_the_channel() {
+    let world = World::new().await;
+    let app = world.launch_with(|config| config.custom_events_wait_for_channel(true));
+    let early = app.airship.analytics().track(CustomEvent::new("early"));
+    app.wait_for(early).await.unwrap();
+    app.settle().await;
+    assert_eq!(app.server.requests_to("/warp9/"), []);
+
+    app.create_channel().await;
+    let events = app.until_events("enhanced_custom_event", 1).await;
+    assert_eq!(field(&events, "/data/event_name"), ["early"]);
+    app.finish().await;
+}

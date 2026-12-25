@@ -113,6 +113,11 @@ impl Analytics {
     }
 
     /// Validates the event and queues it.
+    ///
+    /// Fails with [`Error::MissingChannel`] while there is no channel, as the Web SDK rejects
+    /// `track()` then. With
+    /// [`custom_events_wait_for_channel`](airship_core::ConfigBuilder::custom_events_wait_for_channel)
+    /// the event is kept instead, and sent once there is a channel.
     pub async fn track(&self, event: CustomEvent) -> Result<Tracked> {
         let now = self.moment();
         self.run(move |recorder| recorder.track(&event, &now)).await
@@ -340,6 +345,10 @@ impl Recorder {
     fn track(&self, event: &CustomEvent, now: &Moment) -> Result<Tracked> {
         let _recording = self.require_enabled()?;
         event.validate()?;
+        let waits = self.core.config.custom_events_wait_for_channel;
+        if !waits && self.identity.current_channel_id().is_none() {
+            return Err(Error::MissingChannel);
+        }
         let url = self.presence.lock().url.clone();
         let mut data = event.data(url.as_deref());
         if let Some(send_id) = self.session(now).send_id {
