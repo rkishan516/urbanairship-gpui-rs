@@ -313,7 +313,8 @@ async fn the_break_counts_from_the_last_minutes_of_use() {
         (40, false, 41, false),
         (40, false, 71, true),
         (40, true, 69, false),
-        (4, true, 32, false),
+        (4, true, 34, false),
+        (4, true, 35, true),
         (4, false, 32, true),
     ];
     for (minutes, leaves, restart, begins) in table {
