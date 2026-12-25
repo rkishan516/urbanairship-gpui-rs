@@ -1,10 +1,12 @@
 //! What the user sees and does with each kind of view.
 
-use gpui::{TestAppContext, point, px, size};
+use airship_layout::environment::LayoutDirection;
+use airship_scene_view::can_display;
+use gpui::{Hsla, Pixels, TestAppContext, point, px, rgb, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{BROWSER_RING, Scene, full};
+use crate::support::{BROWSER_RING, Host, Scene, full};
 
 /// `view` in a form, above a button that hands the form in.
 fn asked(view: Value) -> airship_layout::model::AirshipLayout {
@@ -109,13 +111,17 @@ fn image_and_layout_buttons_are_buttons_too(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
     let name = text_input("name", "text", json!({ "required": true }));
-    let mut scene = Scene::open(cx, asked(name));
-    scene.reports();
-    scene.hand_in();
-    assert_eq!(scene.reports(), [] as [Value; 0]);
+    let next = merged(
+        setter("next", "is_open", json!(true)),
+        json!({ "enabled": ["form_validation"] }),
+    );
+    let secret = visible_when(label("Secret"), "is_open", json!(true));
+    let mut scene = Scene::open(cx, full(with_state(form(vec![name, next, secret]))));
+    scene.click("next");
+    assert!(!scene.has("Secret"));
     scene.fill("name", "Ada");
-    scene.hand_in();
-    assert_eq!(scene.answers(), json!({ "name": "Ada" }));
+    scene.click("next");
+    assert!(scene.has("Secret"));
 }
 
 #[gpui::test]
@@ -221,6 +227,19 @@ fn a_translated_label_shows_the_words_of_the_host(cx: &mut TestAppContext) {
     assert_eq!(scene.names_of("Dialog"), ["Guten Tag"]);
 }
 
+/// As browsers read it out.
+#[gpui::test]
+fn a_heading_that_names_no_level_is_of_the_second(cx: &mut TestAppContext) {
+    let heading = json!({ "accessibility_role": { "type": "heading" } });
+    let texts = vec![label("Today"), merged(label("News"), heading)];
+    let mut scene = Scene::open(cx, full(column(texts)));
+    assert_eq!(scene.names_of("Dialog"), ["News"]);
+    let spoken = scene.spoken().into_iter();
+    let levels = spoken.filter(|node| node["role"] == "Heading");
+    let levels: Vec<_> = levels.map(|node| node["level"].clone()).collect();
+    assert_eq!(levels, [2]);
+}
+
 #[gpui::test]
 fn checkboxes_choose_several_up_to_a_limit(cx: &mut TestAppContext) {
     let mut scene = Scene::open(
@@ -257,18 +276,17 @@ fn radio_buttons_choose_one(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "color": "blue" }));
 }
 
+fn switch() -> Value {
+    let toggle_colors = json!({ "on": hex("#00AA00"), "off": hex("#AAAAAA") });
+    json!({
+        "type": "toggle", "identifier": "news", "content_description": "News",
+        "style": { "type": "switch", "toggle_colors": toggle_colors },
+    })
+}
+
 #[gpui::test]
 fn a_switch_turns_on_and_off(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(
-        cx,
-        asked(json!({
-            "type": "toggle", "identifier": "news", "content_description": "News",
-            "style": {
-                "type": "switch",
-                "toggle_colors": { "on": hex("#00AA00"), "off": hex("#AAAAAA") },
-            },
-        })),
-    );
+    let mut scene = Scene::open(cx, asked(switch()));
     let is_on = |scene: &mut Scene<'_>| scene.named("News")["toggled"].clone();
     let off = is_on(&mut scene);
     scene.click("news");
@@ -278,6 +296,132 @@ fn a_switch_turns_on_and_off(cx: &mut TestAppContext) {
     scene.click("news");
     scene.hand_in();
     assert_eq!(scene.answers(), json!({ "news": true }));
+}
+
+#[derive(Debug, PartialEq)]
+struct Part {
+    /// Left, top, width and height in the view.
+    place: [f32; 4],
+    /// The radii, from the top left to the bottom left.
+    corners: [f32; 4],
+    /// The width of the line on the top, right, bottom and left. A part without
+    /// a line is filled.
+    line: [f32; 4],
+}
+
+/// What is painted in this colour, from the left to the right of the view.
+fn parts(scene: &mut Scene<'_>, view: &'static str, color: u32) -> Vec<Part> {
+    let corner = scene.at(view).origin;
+    let color = Hsla::from(rgb(color));
+    let mut parts: Vec<Part> = Vec::new();
+    scene.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        for quad in window.painted_quads() {
+            let is_filled = quad.background == color.into();
+            if !is_filled && quad.border_color != color {
+                continue;
+            }
+            let points = |it: gpui::ScaledPixels| it.as_f32() / scale;
+            let (at, size) = (quad.bounds.origin, quad.bounds.size);
+            let (radii, line) = (quad.corner_radii, quad.border_widths);
+            let part = Part {
+                place: [
+                    points(at.x) - f32::from(corner.x),
+                    points(at.y) - f32::from(corner.y),
+                    points(size.width),
+                    points(size.height),
+                ],
+                corners: [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
+                ]
+                .map(points),
+                line: [line.top, line.right, line.bottom, line.left].map(points),
+            };
+            // A box with round corners is painted in pieces. The last ones know
+            // its corners.
+            match parts.last_mut() {
+                Some(last) if last.place == part.place => *last = part,
+                _ => parts.push(part),
+            }
+        }
+    });
+    parts.sort_by(|a, b| a.place[0].total_cmp(&b.place[0]));
+    parts
+}
+
+/// The places are those of the Web SDK 2.25.2, which does not mirror the figure
+/// where text runs from right to left.
+#[gpui::test]
+fn a_switch_is_a_figure_at_the_start_of_its_box(cx: &mut TestAppContext) {
+    let mut expect = |[width, height]: [Value; 2], direction, left: f32| {
+        let switch = list("vertical", vec![sized(width, height, switch())]);
+        let layout = full(form(vec![switch]));
+        let mut scene = Scene::with(cx, layout, Host::default(), move |options| {
+            options.environment.direction = direction;
+        });
+        scene.wait(0.5);
+        let ring = Part {
+            place: [left, 6., 20., 20.],
+            corners: [10.; 4],
+            line: [2.; 4],
+        };
+        let bar = Part {
+            place: [left + 18., 10., 14., 12.],
+            corners: [0., 6., 6., 0.],
+            line: [0.; 4],
+        };
+        assert_eq!(parts(&mut scene, "news", 0xAAAAAA), [ring, bar]);
+        scene.click("news");
+        let bar = Part {
+            place: [left, 10., 14., 12.],
+            corners: [6., 0., 0., 6.],
+            line: [2., 0., 2., 2.],
+        };
+        let circle = Part {
+            place: [left + 12., 6., 20., 20.],
+            corners: [10.; 4],
+            line: [0.; 4],
+        };
+        assert_eq!(parts(&mut scene, "news", 0x00AA00), [bar, circle]);
+        assert_eq!(parts(&mut scene, "news", 0xAAAAAA), []);
+        scene.at("news").size
+    };
+    let auto = [json!("auto"), json!("auto")];
+    let own = expect(auto, LayoutDirection::LeftToRight, 0.);
+    assert_eq!(own, size(px(32.), px(32.)));
+    let large = [json!(60), json!(40)];
+    expect(large.clone(), LayoutDirection::LeftToRight, 0.);
+    expect(large, LayoutDirection::RightToLeft, 28.);
+    let small = [json!(30), json!(20)];
+    expect(small, LayoutDirection::LeftToRight, 0.);
+}
+
+/// As on the web, where the look decides for all but radio buttons.
+#[gpui::test]
+fn a_screen_reader_calls_a_toggle_what_it_looks_like(cx: &mut TestAppContext) {
+    let both = |kind: &str| {
+        let slide = json!({ "style": switch()["style"] });
+        column(vec![
+            option(kind, "box"),
+            merged(option(kind, "slide"), slide),
+        ])
+    };
+    let chosen =
+        |kind: &str, view: Value| json!({ "type": kind, "identifier": "chosen", "view": view });
+    let checkboxes = chosen("checkbox_controller", both("checkbox"));
+    let radio_buttons = chosen("radio_input_controller", both("radio_input"));
+    for (view, roles) in [
+        (both("toggle"), ["CheckBox", "Switch"]),
+        (checkboxes, ["CheckBox", "Switch"]),
+        (radio_buttons, ["RadioButton"; 2]),
+    ] {
+        let mut scene = Scene::open(cx, asked(view));
+        let found = ["box", "slide"].map(|name| scene.named(name)["role"].clone());
+        assert_eq!(found, roles);
+    }
 }
 
 #[gpui::test]
@@ -296,6 +440,8 @@ fn toggle_layouts_choose_with_a_view_of_their_own(cx: &mut TestAppContext) {
         "view": column(vec![plan("basic"), plan("pro")]),
     });
     let mut scene = Scene::open(cx, asked(column(vec![news, plans])));
+    assert_eq!(scene.names_of("Switch"), ["News, please"]);
+    assert_eq!(scene.names_of("RadioButton"), ["basic plan", "pro plan"]);
     scene.click("News, please");
     scene.click("basic");
     scene.click("pro");
@@ -303,25 +449,158 @@ fn toggle_layouts_choose_with_a_view_of_their_own(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "news": true, "plan": "pro" }));
 }
 
+/// As pale as the Web SDK 2.25.2 draws it, once for everything in it.
 #[gpui::test]
-fn a_score_is_a_row_of_numbers(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(
-        cx,
-        asked(json!({
-            "type": "score", "identifier": "rating", "required": true,
-            "style": {
-                "type": "number_range", "start": 0, "end": 10, "spacing": 2, "bindings": bindings(),
-            },
-        })),
-    );
-    let first = scene.at("score-0");
-    let last = scene.at("score-10");
-    assert_eq!(first.origin.y, last.origin.y);
-    assert_eq!(last.right(), scene.at("panel").right());
+fn an_input_that_is_off_is_pale(cx: &mut TestAppContext) {
+    let blue = json!({ "background_color": hex("#0000FF") });
+    let inner = merged(label("Agree"), blue.clone());
+    let views = [
+        switch(),
+        json!({ "type": "basic_toggle_layout", "identifier": "agree", "view": inner }),
+        text_input("name", "text", json!({})),
+        sizes(json!({})),
+        merged(rating(json!({})), json!({ "required": false })),
+    ];
+    let views = views.map(|view| merged(view, blue.clone()));
+    let mut scene = Scene::open(cx, asked(column(views.into())));
+    let names = [
+        "news", "agree", "Agree", "name", "size", "rating", "score-1",
+    ];
+    let strengths = |scene: &mut Scene<'_>| {
+        names.map(|name| scene.background_of(name).unwrap().as_solid().unwrap().a)
+    };
+    scene.wait(0.5);
+    assert_eq!(strengths(&mut scene), [1.; 7]);
+    scene.click("send");
+    scene.wait(1.5);
+    assert_eq!(strengths(&mut scene), [0.38; 7]);
+}
+
+/// A score with numbers from 0 to 2, unless `style` says otherwise.
+fn rating(style: Value) -> Value {
+    let plain = json!({
+        "type": "number_range", "start": 0, "end": 2, "spacing": 4, "bindings": bindings(),
+    });
+    json!({ "type": "score", "identifier": "rating", "required": true, "style": merged(plain, style) })
+}
+
+#[gpui::test]
+fn a_score_takes_the_last_number_that_was_chosen(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(rating(json!({ "end": 10 }))));
     scene.click("score-3");
     scene.click("score-9");
     scene.hand_in();
     assert_eq!(scene.answers(), json!({ "rating": 9 }));
+}
+
+/// Compares a score with the one that the Web SDK 2.25.2 shows, which has this
+/// area and squares of this side. Each line is the number of its squares and
+/// the place of the first one.
+fn expect_squares(
+    cx: &mut TestAppContext,
+    [width, height]: [Value; 2],
+    style: Value,
+    [area_width, area_height, side]: [f32; 3],
+    lines: &[(usize, f32, f32)],
+) {
+    let score = sized(width, height, rating(style.clone()));
+    let mut scene = Scene::open(cx, full(list("vertical", vec![score])));
+    let area = scene.at("rating");
+    let near = |found: Pixels, wanted: f32| (f32::from(found) - wanted).abs() < 0.6;
+    assert!(
+        near(area.size.width, area_width) && near(area.size.height, area_height),
+        "{style}: {area:?}"
+    );
+    let places = lines.iter().flat_map(|(count, left, top)| {
+        (0..*count).map(move |index| (left + index as f32 * (side + 4.), *top))
+    });
+    for (number, (left, top)) in NUMBERS.into_iter().zip(places) {
+        let found = scene.at(number) - area.origin;
+        assert!(
+            near(found.left(), left)
+                && near(found.top(), top)
+                && near(found.size.width, side)
+                && near(found.size.height, side),
+            "{style}: {number} is at {found:?} instead of {left}, {top}"
+        );
+    }
+}
+
+const NUMBERS: [&str; 11] = [
+    "score-0", "score-1", "score-2", "score-3", "score-4", "score-5", "score-6", "score-7",
+    "score-8", "score-9", "score-10",
+];
+
+fn digits(font_size: f64) -> Value {
+    let look = json!({ "shapes": [], "text_appearance": { "font_size": font_size } });
+    json!({ "bindings": { "selected": look, "unselected": look } })
+}
+
+fn wrapped(last: i64, most: Value) -> Value {
+    json!({ "end": last, "wrapping": { "line_spacing": 6, "max_items_per_line": most } })
+}
+
+#[gpui::test]
+fn the_numbers_of_a_score_are_squares_in_the_middle_of_their_line(cx: &mut TestAppContext) {
+    let auto = || [json!(464), json!("auto")];
+    expect_squares(cx, auto(), json!({}), [464., 44., 44.], &[(3, 162., 0.)]);
+    let high = [json!(464), json!(100)];
+    expect_squares(cx, high, json!({}), [464., 100., 44.], &[(3, 162., 0.)]);
+    let flat = [json!(464), json!(20)];
+    expect_squares(cx, flat, json!({}), [464., 20., 20.], &[(3, 198., 0.)]);
+    let many = json!({ "end": 10 });
+    expect_squares(cx, auto(), many, [464., 38.5, 38.5], &[(11, 0., 0.)]);
+    let larger = [464., 57.6, 57.6];
+    expect_squares(cx, auto(), digits(24.), larger, &[(3, 141.6, 0.)]);
+    expect_squares(cx, auto(), digits(40.), [464., 66., 66.], &[(3, 129., 0.)]);
+    let mut mixed = digits(14.);
+    mixed["bindings"]["selected"] = digits(40.)["bindings"]["selected"].clone();
+    expect_squares(cx, auto(), mixed, [464., 66., 66.], &[(3, 129., 0.)]);
+}
+
+#[gpui::test]
+fn the_numbers_of_a_score_that_wraps_do_not_shrink(cx: &mut TestAppContext) {
+    let narrow = [json!(200), json!("auto")];
+    let lines = [(4, 6., 0.), (4, 6., 50.), (3, 30., 100.)];
+    let free = json!(null);
+    expect_squares(cx, narrow, wrapped(10, free), [200., 144., 44.], &lines);
+    let high = [json!(400), json!(200)];
+    let lines = [(6, 58., 53.), (2, 154., 103.)];
+    expect_squares(cx, high, wrapped(7, json!(6)), [400., 200., 44.], &lines);
+    let flat = [json!(400), json!(40)];
+    let line = [(8, 10., -2.)];
+    expect_squares(cx, flat, wrapped(7, json!(0)), [400., 40., 44.], &line);
+    let large = merged(digits(40.), wrapped(7, json!(null)));
+    let auto = [json!(400), json!("auto")];
+    let lines = [(4, 2., 0.), (4, 2., 102.)];
+    expect_squares(cx, auto, large, [400., 198., 96.], &lines);
+    let hugging = [json!("auto"), json!("auto")];
+    let lines = [(3, 74., 0.), (3, 74., 50.)];
+    expect_squares(cx, hugging, wrapped(5, json!(3)), [288., 94., 44.], &lines);
+}
+
+#[gpui::test]
+fn the_numbers_of_a_score_begin_where_the_text_does(cx: &mut TestAppContext) {
+    let layout = full(column(vec![rating(json!({}))]));
+    let mut scene = Scene::with(cx, layout, Host::default(), |options| {
+        options.environment.direction = LayoutDirection::RightToLeft;
+    });
+    assert!(scene.at("score-0").left() > scene.at("score-1").right());
+    assert!(scene.at("score-1").left() > scene.at("score-2").right());
+}
+
+/// The Web SDK shows such a scene with an empty score.
+#[gpui::test]
+fn a_score_without_a_first_or_last_number_is_empty(cx: &mut TestAppContext) {
+    for missing in ["start", "end"] {
+        let mut score = rating(json!({}));
+        score["style"].as_object_mut().unwrap().remove(missing);
+        let layout = full(column(vec![label("Rate us"), score]));
+        assert_eq!(can_display(&layout, &Host::default()), Ok(()), "{missing}");
+        let mut scene = Scene::open(cx, layout);
+        assert!(scene.has("Rate us") && scene.has("rating"), "{missing}");
+        assert!(!scene.has("score-0") && !scene.has("score-2"), "{missing}");
+    }
 }
 
 /// A dropdown that asks for a size.
@@ -412,9 +691,10 @@ fn text_inputs_take_text_of_every_kind(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_grid_puts_more_beside_each_other_when_it_is_wide(cx: &mut TestAppContext) {
+    let space = json!({ "type": "fixed", "space": 10 });
     let grid = json!({
         "type": "grid_layout", "identifier": "cards",
-        "config": { "columns": { "type": "fixed", "count": 1 }, "column_spacing": 10 },
+        "config": { "columns": { "type": "fixed", "count": 1 }, "column_spacing": space },
         "grid_state": { "conditions": { "size": [
             { "width": { "at_least": 600 }, "value": "wide" }, { "value": "narrow" },
         ] } },
@@ -423,7 +703,7 @@ fn a_grid_puts_more_beside_each_other_when_it_is_wide(cx: &mut TestAppContext) {
                 "scope": ["$grids", "current", "conditions"], "key": "size",
                 "value": { "equals": "wide" },
             },
-            "value": { "columns": { "type": "fixed", "count": 2 }, "column_spacing": 10 },
+            "value": { "columns": { "type": "fixed", "count": 2 }, "column_spacing": space },
         }] },
         "items": [{ "view": label("a") }, { "view": label("b") }],
     });
@@ -453,17 +733,12 @@ fn a_scroll_layout_scrolls(cx: &mut TestAppContext) {
     assert_eq!(scene.at("last").origin.y, before - px(300.));
 }
 
-/// The server decides about the number, and each place in a line is an element.
+/// The server decides about the numbers, and each one is an element.
 #[gpui::test]
-fn a_line_of_scores_has_a_limited_number_of_places(cx: &mut TestAppContext) {
-    let rating = json!({
-        "type": "score", "identifier": "rating",
-        "style": {
-            "type": "number_range", "start": 0, "end": 10, "spacing": 0, "bindings": bindings(),
-            "wrapping": { "line_spacing": 2, "max_items_per_line": u32::MAX },
-        },
-    });
-    let mut scene = Scene::open(cx, asked(rating));
+fn a_score_draws_a_limited_number_of_numbers(cx: &mut TestAppContext) {
+    let wrapping = json!({ "line_spacing": 2, "max_items_per_line": u32::MAX });
+    let endless = rating(json!({ "end": i64::MAX, "wrapping": wrapping }));
+    let mut scene = Scene::open(cx, asked(endless));
     scene.click("score-7");
     scene.hand_in();
     assert_eq!(scene.answers()["rating"], 7);

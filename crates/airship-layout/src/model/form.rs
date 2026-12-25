@@ -110,18 +110,6 @@ pub struct SmsLocale {
     pub prefix: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub registration: Option<SmsRegistration>,
-    #[serde(default, deserialize_with = "lossy::field")]
-    pub validation_hints: SmsValidationHints,
-}
-
-/// Digit counts of the national number, without the calling code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(default)]
-pub struct SmsValidationHints {
-    #[serde(deserialize_with = "lossy::field")]
-    pub min_digits: Option<usize>,
-    #[serde(deserialize_with = "lossy::field")]
-    pub max_digits: Option<usize>,
 }
 
 /// Changes to registrations that depend on the view state at submit time.

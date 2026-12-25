@@ -5,27 +5,20 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing};
 use gpui::{
-    AnyElement, Context, ElementId, MouseButton, Role, SharedString, Toggled, Window, div,
-    prelude::*, px, white,
+    AnyElement, Context, Div, ElementId, Hsla, MouseButton, Role, SharedString, Toggled, Window,
+    div, prelude::*, px,
 };
 
+use super::squares::{Arrangement, Squares};
 use super::{Frame, Name, filling, graphic, hugs, identifier, part_id};
 use crate::scene_view::SceneView;
-use crate::style::{self, Slot};
-
-const SWITCH_WIDTH: f32 = 48.;
-const SWITCH_HEIGHT: f32 = 28.;
-const THUMB_GAP: f32 = 3.;
-
-/// The least height of a score that is as high as its numbers need.
-const SCORE_HEIGHT: f64 = 32.;
+use crate::style::{self, Extent, Slot};
 
 impl SceneView {
     pub(super) fn draw_toggle(
         &mut self,
         view: &View,
         style: &ToggleStyle,
-        role: Role,
         slot: Slot,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -38,19 +31,7 @@ impl SceneView {
                 } else {
                     &toggle_colors.off
                 };
-                let thumb = px(SWITCH_HEIGHT - 2. * THUMB_GAP);
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .w(px(SWITCH_WIDTH))
-                    .h(px(SWITCH_HEIGHT))
-                    .px(px(THUMB_GAP))
-                    .rounded_full()
-                    .bg(style::hsla(self.state.color(color)))
-                    .when(is_on != self.is_rtl(), |track| track.justify_end())
-                    .child(div().size(thumb).rounded_full().bg(white()).shadow_sm())
-                    .into_any_element()
+                switch(is_on, style::hsla(self.state.color(color))).into_any_element()
             }
             ToggleStyle::Checkbox { bindings } => {
                 let binding = if is_on {
@@ -69,8 +50,17 @@ impl SceneView {
                     .into_any_element()
             }
         };
+        let role = match (&view.kind, style) {
+            (ViewKind::RadioInput(_), _) => Role::RadioButton,
+            (_, ToggleStyle::Switch { .. }) => Role::Switch,
+            (_, ToggleStyle::Checkbox { .. }) => Role::CheckBox,
+        };
         let mut frame = Frame::column(vec![control]).with_role(role);
-        frame.layout = frame.layout.items_center().justify_center();
+        frame.layout = match style {
+            ToggleStyle::Checkbox { .. } => frame.layout.items_center().justify_center(),
+            ToggleStyle::Switch { .. } if self.is_rtl() => frame.layout.items_end(),
+            ToggleStyle::Switch { .. } => frame.layout.items_start(),
+        };
         frame.toggled = Some(is_on);
         if let Some(name) = self.name_from_label(view, LabelRelation::Labels) {
             frame.name = Name::Else(name);
@@ -91,7 +81,8 @@ impl SceneView {
         let mut children = self.draw_backdrops(view.id, &toggle.backgrounds, inside, cx);
         children.extend(self.draw(&toggle.view, inside, window, cx));
         let mut frame = Frame::column(children).with_role(match toggle.kind {
-            ToggleLayoutKind::Basic { .. } | ToggleLayoutKind::Checkbox { .. } => Role::CheckBox,
+            ToggleLayoutKind::Basic { .. } => Role::Switch,
+            ToggleLayoutKind::Checkbox { .. } => Role::CheckBox,
             ToggleLayoutKind::Radio { .. } | ToggleLayoutKind::Score { .. } => Role::RadioButton,
         });
         frame.toggled = Some(self.state.is_selected(view.id));
@@ -110,79 +101,66 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ScoreStyle::NumberRange {
-            start,
-            end,
             spacing,
             bindings,
             wrapping,
+            ..
         } = &score.style;
         // A layout from the server could ask for any number of them.
-        let numbers: Vec<i64> = (*start..=*end).take(MOST_SCORES).collect();
-        let per_line = wrapping
-            .as_ref()
-            .and_then(|it| it.max_items_per_line)
-            .map_or(numbers.len(), |most| most as usize)
-            .clamp(1, MOST_SCORES);
-        let wraps_freely = wrapping
-            .as_ref()
-            .is_some_and(|it| it.max_items_per_line.is_none());
+        let numbers = score.style.numbers().into_iter().flatten();
+        let numbers: Vec<i64> = numbers.take(MOST_SCORES).collect();
         let selected = self.state.score(view.id);
         let count = numbers.len();
-        let is_rtl = self.is_rtl();
-        let gap = style::points(spacing.max(0.));
-        let mut rows = Vec::new();
-        for (row_index, row) in numbers.chunks(per_line).enumerate() {
-            let mut line = div()
-                .flex()
-                .gap_x(gap)
-                .w_full()
-                .when(is_rtl, |line| line.flex_row_reverse())
-                .when(!hugs(slot.height), |line| line.flex_1().min_h_0())
-                .when(wraps_freely, |line| line.flex_wrap().gap_y(gap));
-            for (index, number) in row.iter().enumerate() {
-                let is_selected = selected == Some(*number);
-                let binding = if is_selected {
-                    &bindings.selected
-                } else {
-                    &bindings.unselected
-                };
-                let appearance = binding.text_appearance.clone().unwrap_or_default();
-                let height = (self.font_size(&appearance) * 2.4).max(SCORE_HEIGHT);
-                let layers = graphic::binding(binding, &self.state);
-                let id = score_id(view.id, *number);
-                let place = row_index * per_line + index + 1;
-                let mut item = self
-                    .score_button(view.id, *number, id.clone(), cx)
-                    .aria_toggled(Toggled::from(is_selected))
-                    .aria_position_in_set(place)
-                    .aria_size_of_set(count);
-                item.style().refine(&self.text_style(&appearance, cx));
-                line = line.child(
-                    item.relative()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .map(|item| {
-                            if wraps_freely {
-                                item.flex_none().w(style::points(height))
-                            } else {
-                                item.flex_1().min_w_0()
-                            }
-                        })
-                        .when(hugs(slot.height), |item| item.h(style::points(height)))
-                        .child(graphic::stack((id, "mark"), layers))
-                        .child(div().relative().child(number.to_string())),
-                );
-            }
-            // The last line keeps the item width of the others.
-            for _ in row.len()..per_line {
-                line = line.child(div().flex_1().min_w_0());
-            }
-            rows.push(line.into_any_element());
+        let mut font_size: f64 = 0.;
+        for binding in [&bindings.selected, &bindings.unselected] {
+            let appearance = binding.text_appearance.clone().unwrap_or_default();
+            font_size = font_size.max(self.font_size(&appearance));
         }
-        let mut frame = Frame::column(rows).with_role(Role::RadioGroup);
-        let line_spacing = wrapping.as_ref().map_or(0., |it| it.line_spacing.max(0.));
-        frame.layout = frame.layout.gap_y(style::points(line_spacing));
+        let mut items = Vec::new();
+        for (index, number) in numbers.into_iter().enumerate() {
+            let is_selected = selected == Some(number);
+            let binding = if is_selected {
+                &bindings.selected
+            } else {
+                &bindings.unselected
+            };
+            let appearance = binding.text_appearance.clone().unwrap_or_default();
+            let layers = graphic::binding(binding, &self.state);
+            let id = score_id(view.id, number);
+            let mut item = self
+                .score_button(view.id, number, id.clone(), cx)
+                .aria_toggled(Toggled::from(is_selected))
+                .aria_position_in_set(index + 1)
+                .aria_size_of_set(count);
+            item.style().refine(&self.text_style(&appearance, cx));
+            items.push(
+                item.relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size_full()
+                    .child(graphic::stack((id, "mark"), layers))
+                    .child(div().relative().child(number.to_string()))
+                    .into_any_element(),
+            );
+        }
+        let squares = Squares {
+            items,
+            arrangement: Arrangement {
+                count,
+                font_size: font_size as f32,
+                gap: spacing.max(0.) as f32,
+                wrapping: *wrapping,
+                is_rtl: self.is_rtl(),
+            },
+            has_height: !hugs(slot.height),
+        };
+        let mut slot = slot;
+        if hugs(slot.width) && wrapping.is_none() {
+            slot.width = Extent::Part(1.);
+        }
+        let mut frame = Frame::column(vec![squares.into_any_element()]).with_role(Role::RadioGroup);
+        frame.layout = self.dim_when_off(frame.layout, view.id);
         if let Some(name) = self.name_from_label(view, LabelRelation::Labels) {
             frame.name = Name::Else(name);
         }
@@ -201,6 +179,8 @@ impl SceneView {
             .aria_label(score.to_string())
             .debug_selector(|| format!("score-{score}"))
             .disabled(!self.state.is_enabled(node))
+            // The score is dimmed as a whole.
+            .opacity(1.)
             .focus_ring(FocusRing::Auto)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -232,6 +212,26 @@ impl SceneView {
 }
 
 const MOST_SCORES: usize = 100;
+
+/// The figure of the Web SDK. It fills the thumb while it is on, and the track
+/// while it is off, and draws the other part as a line.
+fn switch(is_on: bool, color: Hsla) -> Div {
+    let thumb = div().absolute().top(px(6.)).size(px(20.)).rounded_full();
+    let track = div().absolute().top(px(10.)).w(px(14.)).h(px(12.));
+    let parts = if is_on {
+        let line = track.border_t_2().border_l_2().border_b_2();
+        [
+            line.left_0().rounded_l(px(6.)).border_color(color),
+            thumb.left(px(12.)).bg(color),
+        ]
+    } else {
+        [
+            thumb.left_0().border_2().border_color(color),
+            track.left(px(18.)).rounded_r(px(6.)).bg(color),
+        ]
+    };
+    div().flex_none().relative().size(px(32.)).children(parts)
+}
 
 fn score_id(node: NodeId, score: i64) -> ElementId {
     (part_id(node, "score"), score.to_string()).into()

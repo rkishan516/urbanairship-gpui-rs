@@ -7,7 +7,7 @@ use crate::services::{HostNeed, SceneServices};
 /// Something in a layout that would leave a hole in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Obstacle {
-    /// A view type of a newer or other platform.
+    /// A view that cannot be read, or nothing but views of unknown types.
     Unsupported { view_type: String, reason: String },
     /// A custom view that the host does not provide.
     CustomView { name: String },
@@ -51,7 +51,10 @@ impl fmt::Display for NotDisplayable {
 
 impl std::error::Error for NotDisplayable {}
 
-/// Whether every part of `layout` can be drawn with `services`.
+/// Whether `layout` can be drawn with `services`.
+///
+/// A view of an unknown type leaves its place empty, as on the web, and is an
+/// obstacle only if the scene has nothing else.
 ///
 /// A web page inside a scene and a video are no obstacle, because the user can
 /// open them outside. An HTML in-app message is one: it is nothing but the page,
@@ -60,9 +63,11 @@ pub fn can_display(
     layout: &AirshipLayout,
     services: &dyn SceneServices,
 ) -> Result<(), NotDisplayable> {
+    let is_blank = layout.view.is_blank();
     let mut obstacles = Vec::new();
     layout.view.walk(&mut |view: &View| {
         let obstacle = match &view.kind {
+            ViewKind::Unsupported(it) if !it.is_known && !is_blank => return,
             ViewKind::Unsupported(it) => Obstacle::Unsupported {
                 view_type: it.view_type.clone(),
                 reason: it.reason.clone(),

@@ -1,5 +1,6 @@
 //! Form controllers and inputs.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -53,17 +54,26 @@ pub enum FormKind {
     #[serde(rename = "nps_form_controller")]
     Nps {
         /// Identifier of the score input that holds the rating.
-        #[serde(rename = "nps_identifier")]
-        score_id: String,
+        #[serde(default, rename = "nps_identifier", deserialize_with = "lossy::field")]
+        score_id: Option<String>,
     },
 }
 
 impl FormKind {
-    /// The value of `form_type` and `type` in reports.
-    pub fn as_str(&self) -> &'static str {
+    /// The score input that holds the rating. An NPS form that names none is a
+    /// form like any other.
+    pub fn score_id(&self) -> Option<&str> {
         match self {
-            Self::Form => "form",
-            Self::Nps { .. } => "nps",
+            Self::Form => None,
+            Self::Nps { score_id } => score_id.as_deref(),
+        }
+    }
+
+    /// The value of `type` in the state that views see.
+    pub fn as_str(&self) -> &'static str {
+        match self.score_id() {
+            Some(_) => "nps",
+            None => "form",
         }
     }
 }
@@ -184,11 +194,12 @@ pub struct Score {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScoreStyle {
+    /// See [`ScoreStyle::numbers`] for `start` and `end`.
     NumberRange {
-        /// First number, inclusive.
-        start: i64,
-        /// Last number, inclusive.
-        end: i64,
+        #[serde(default, deserialize_with = "lossy::field")]
+        start: Option<i64>,
+        #[serde(default, deserialize_with = "lossy::field")]
+        end: Option<i64>,
         #[serde(default, deserialize_with = "lossy::field")]
         spacing: f64,
         bindings: Bindings,
@@ -196,6 +207,15 @@ pub enum ScoreStyle {
         #[serde(default, deserialize_with = "lossy::field")]
         wrapping: Option<ScoreWrapping>,
     },
+}
+
+impl ScoreStyle {
+    /// The numbers to pick from. There are none in a layout that leaves out the
+    /// first or the last one, as on the web.
+    pub fn numbers(&self) -> Option<RangeInclusive<i64>> {
+        let Self::NumberRange { start, end, .. } = self;
+        Some((*start)?..=(*end)?)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]

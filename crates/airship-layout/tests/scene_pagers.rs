@@ -8,6 +8,7 @@ use airship_layout::environment::{Environment, LayoutDirection};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, Swipe};
 use serde_json::{Value, json};
+use support::form;
 use support::stage::{Stage, button, column, key_equals, label, setter, with_state};
 
 fn page(identifier: &str, extra: Value) -> Value {
@@ -138,7 +139,7 @@ fn the_first_reports_name_the_pager_and_come_in_a_fixed_order() {
     let survey = |pages: Vec<Value>| {
         json!({
             "type": "form_controller", "identifier": "survey", "submit": "submit_event",
-            "view": controller(pager(pages), vec![]),
+            "view": controller(pager(pages), vec![form::toggle("news", false)]),
         })
     };
     let one_page = [

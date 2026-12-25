@@ -19,8 +19,9 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
-- Refuse a message whose `unsupported_views()` is not empty if showing a part of it is worse than
-  showing none. Such a view renders as nothing.
+- `unsupported_views()` lists the views that this version cannot show. If the type of one is unknown
+  (`is_known` is false), leave its place empty and show the rest, as web does. Refuse the message if a
+  view of a known type cannot be read. Web shows nothing of most of those.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -156,6 +157,15 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
 
+The columns of a grid are `{type: "fixed", count}` or `{type: "fit", min_width, max_width, max}`, which is
+as many as fit. `column_spacing` and `row_spacing` are `{type: "fixed", space}` or
+`{type: "spread", min_space, max_space}`, which takes up the space that the cells leave. A plain number is
+ignored, as on web. An item covers `config.column_span` columns from `config.column_start` on, counted
+from 0. `partial_row_position` places the rows that are not full. `content_position {horizontal, vertical}`
+places all of it, at the start and at the top when it is absent. A percentage as the height of an item is
+a part of its row, or with `percent_height_basis: "tallest_row"` of the tallest row that holds such an
+item. With `cell_aspect_ratio` the height of a row follows from the width of a column.
+
 The `accessibility_role` `{type: "list_view"}` makes a linear layout or a grid a list. The items of the
 list are the items with the role `list_item`, or all cells of the grid.
 
@@ -189,8 +199,8 @@ Beside its own keys, a predicate sees:
 | Path | Holds |
 | --- | --- |
 | `$forms.current.status.type` | `valid`, `invalid`, `pending_validation`, `validating`, `error`, `submitted` |
-| `$forms.current.data.type` | `form` or `nps`, then with `score_id` |
-| `$forms.current.data.children.<id>` | `{type, value, status: {type, result?}}`. An untouched text is `""` (null on Android). |
+| `$forms.current.data.type` | `form` or `nps`, then with `score_id`, as on Android. Web has neither. |
+| `$forms.current.data.children.<id>` | `{type, value, status: {type}}`, without `value` while nothing is chosen. An untouched text is `""` (null on Android). A submitted child form is a `form` or `nps_form` with `{children}` as its value. |
 | `$pagers.current.paused` | boolean |
 | `$video.current` | `playing`, `muted`. Both true without a controller, and in one until something switches them, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
@@ -227,10 +237,12 @@ null removes one.
 
 A button tap clears the focus, validates the form if any outcome needs it and stops when that fails,
 submits, reports the tap, and runs the rest. So the result of a form comes before the tap that handed
-it in, as on web. Web also reports the tap of a button with a form outcome without its
-`reporting_metadata`, and so does this. Form outcomes outside a button do nothing.
+it in, and before every other tap that waited with it, as on web. Web also reports the tap of a button
+with a form outcome without its `reporting_metadata`, and so does this. Form outcomes outside a button
+do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
+Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
 
 ## Pagers
 
@@ -255,48 +267,51 @@ it in, as on web. Web also reports the tap of a button with a form outcome witho
 | Member | Meaning |
 | --- | --- |
 | `identifier` | the name of the form in reports |
-| `response_type` | `nps` makes a report say `nps`, anything else or nothing `form`, whatever the type of the view is |
-| `nps_identifier` | the score input, as `score_id` in the result of an `nps` form |
+| `response_type` | `nps` makes the reports of a form say `nps`, anything else or nothing `form`, whatever the type of its view is |
+| `nps_identifier` | the score input of an `nps_form_controller`, reported as `score_id` |
 | `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. With no form around it, it reports as well. |
-| `validation_mode.type` | `immediate` (default) checks after every change, `on_demand` when a button asks |
+| `validation_mode.type` | `immediate` (default) or `on_demand`, see below |
 | `form_enabled` | what the inputs need to stay usable |
 
 Fields have `required`, `on_edit`, `on_valid`, `on_error`, and mostly `attribute_name {channel, contact}`
-with an `attribute_value`. An empty field that is not required is valid. In the result an empty text is
-`""`, or `REDACTED` with `redact_input`, checkboxes without a mark are `[]`, and the other inputs are
-left out. A text goes out as it was typed, also as an attribute, and spaces alone count as an answer.
-An email address and a phone number are trimmed, which Web 2.25.2 does not do. Text inputs run
-`on_edit`, `on_valid` and `on_error` in both modes, others only on demand.
+with an `attribute_value`. A form and each of its fields have a status, as in Web SDK 2.25.2:
 
-A form starts as `pending_validation` in both modes. A validation takes one second, as on web, and the
-form is `validating` meanwhile. Then it is `valid` or `invalid`, and any change makes it
-`pending_validation` again.
+- A choice is `valid` or `invalid` at once. A text is `validating` for 1 s after the last keystroke, an
+  email address or a phone number until the host has answered too. A text that was emptied is settled at
+  once. An untouched field is `pending_validation` if it is required. A radio, score, dropdown or SMS
+  input is so even if it is not.
+- A form starts as `pending_validation`. A button that validates or submits makes it `validating`. The
+  verdict comes 1 s later, or 1 s after the last text is settled, and only then the button goes on. It
+  is `valid`, `invalid`, or `error` when a check could not be carried out.
+- With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
+  `pending_validation`, and a button that was waiting does nothing more.
+- `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
+  A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`.
+- `form_validation` turns a view off while an `on_demand` form is `validating` or `invalid`, and while
+  an `immediate` form lacks an answer that it requires. After the submission it stays off.
 
-- With `immediate`, a text that is left alone for a second starts a validation. Other inputs do not.
-  Buttons with `form_validation` are enabled while the fields are valid by themselves.
-- With `on_demand` only a button starts one. Buttons with `form_validation` are disabled while it runs
-  and when the form is invalid.
-- A button with a form outcome waits for the validation, and until the last edited text was left alone
-  for a second before that. If the form is valid already it goes on at once. If it is invalid the
-  button does nothing until an input changes.
-- Buttons that wait for one validation go on together, the one that submits last. A change of any input
-  takes all of them back.
-
-Email and SMS need a check by the host (`ValidateInput`). It is asked for 1.5 s (email) or 1 s (SMS)
-after the last keystroke, or at once when a button waits for it. On `Unavailable` the scene asks again
-after 3 s, doubling up to 15 s. A verdict on older text is dropped. SMS inputs check the digit counts
-of `locales[].validation_hints` first. Digits of every script count, and the host gets the number as
-it was typed.
+Email and SMS need a check by the host (`ValidateInput`), which is asked for 1 s after the last
+keystroke. On `Unavailable` the field has an `error`. The next press of a button asks again, and an
+`immediate` form asks by itself after 3 s, doubling up to 15 s. A verdict on older text is dropped.
+The host gets the text as it was typed, without the spaces around it. Web 2.25.2 keeps them, takes such
+an email address as valid and leaves it out of the result.
 
 In a pager without `branching`, the fields of every page up to the current one count, also of pages that
 a jump left out. With `branching` only the pages on the way taken count.
+
+A field that `visibility` switches off, itself or a view around it, is no part of its form until it is
+switched on for the first time. After that it stays and keeps its answer. It runs `on_valid` and
+`on_error` only while it is on, and once more when it comes back to a form with a verdict.
 
 Two fields of a form should not share an identifier. If they do, one that the user changed counts,
 and one that was left alone does not replace it.
 
 Submitting emits, in this order where present, the form result report, `SetAttributes` and
-`RegisterChannels`. `email_registration` and `locales[].registration` say how to register;
-`registration_overrides.email[]` can change that by state. A valid form without any answer is submitted too, with empty `children`.
+`RegisterChannels`. The report has the `valid` fields. One that was left empty is in it as `""` or
+`[]`, but an email address or a phone number is left out. A text goes out as it was typed, also as an
+attribute, and spaces alone count as an answer. `email_registration` and
+`locales[].registration` say how to register; `registration_overrides.email[]` can change that by state.
+A valid form without any answer is submitted too, one without any field is not.
 
 A `dropdown_input` holds one choice. Its `options` are a list, the name of a preset,
 `{"type": "preset", "preset"}`, or `{"options"}` with or without a `type`. `selection_mode` is not
@@ -323,27 +338,27 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | --- | --- |
 | `in_app_display` | `{}` |
 | `in_app_resolution` | `{"resolution": {"type": "user_dismissed", "display_time": "1.200"}}`. Older messages also have `button_click` with a `button_id`, `message_click` and `timed_out` |
-| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata`. The tap of a button with a form outcome has none |
+| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata`. The tap of a button with a form outcome has none, as on web |
 | `in_app_page_view` | `pager_identifier`, `page_identifier`, `page_index`, `page_count`, `viewed_count`, `completed`, `page_history[]` with the pages before this one, as in `viewed_pages` |
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
-| `in_app_form_display` | `form_identifier`, `form_type`, `form_response_type` |
-| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}` |
+| `in_app_form_display` | `form_identifier`, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
+| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}`, or `"type": "nps", "response_type": "nps", "score_id": "rating"` |
+
+As on web, a form with another `response_type`, or with none, is reported under `user_feedback`. A
+form with the `response_type` `nps` that names no score is submitted without this event.
 
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
-form. With `redact_input` it is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
+form with the `response_type` of its layout. It is of the type `nps` with a `score_id` if it names a score.
+A text with `redact_input` is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`,
+also when it is empty.
 An email or SMS child whose address the form registers also has `registration`. It holds the options
 that go into `RegisterChannels`, which are the `email_registration` after the overrides of the form
 or the `registration` of the chosen country. Web 2.25.2 and Android add it too. Web leaves it out for
 the inputs of a nested form, whose addresses it does not register. This registers them, as Android
 does, and reports them with it. View state never has `registration` or `ai_inference`.
-
-The display event and the context of a form have the `response_type` of the layout, or none. The
-result has `user_feedback` whatever the layout says, and `nps` with a `score_id` only for `nps`. A
-form with `nps` but without an `nps_identifier` is submitted without a result. Web 2.25.2 does all
-of this. A nested form follows the same rule, which was not measured.
 
 The first reports of a scene come in a fixed order, and all of them know the pager. With several
 pages: the page view, which does not know the form yet, page actions without a delay, the display of
@@ -358,8 +373,13 @@ dismisses or cancels, a step past the last page, Escape, a press outside or the 
 resolves as `user_dismissed` without a `button_id`, followed by a summary for each pager. Web 2.25.2
 does the same.
 
+A form reports its display when it has its first field, on whatever page. One inside another form
+goes first. A form that was switched off itself reports it again when it comes back. A form without any
+field never does.
+
 The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
-and `form {identifier, submitted, type, response_type}`. The button of a tap is only in
+and `form {identifier, submitted, type, response_type}`. The form is the one that was displayed or
+handed in last, also for a tap inside another one, as on web. The button of a tap is only in
 `LayoutContext::button_identifier`, because web does not send it.
 
 ## Content that loads later
@@ -424,14 +444,16 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 - A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
   as a view this version cannot show, so that no layout can use up the stack. The deepest sample
   has 18 views on top of each other. The views around an async view count for its content too.
-- In immediate mode a field whose check failed keeps its error until the next try, and does not go
-  back to pending.
+- Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one. Here `max_selection`
+  is a limit, a phone number is checked in an `immediate` form too, a check that failed is repeated, an
+  email address counts without the blanks around it, fields beside a pager count, and a submitted child
+  form keeps its answers when the user goes back. The attribute of an answer that was taken back is not
+  set. A form goes out once, also when two different buttons submit it.
 - Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 
 Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
 whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
-`AsyncViewError` handling of redirects; whether web reports a dropdown that was set back to its
-first entry as `single_choice` with the value `""` or leaves it out; whether Airship keeps a form
-result with `ai_inference` that comes from a web channel (the Android SDK sends the key, Web SDK
-2.25.2 never does, and the mock server of this workspace refuses it).
+`AsyncViewError` handling of redirects; whether Airship keeps a form result with `ai_inference` that
+comes from a web channel (the Android SDK sends the key, Web SDK 2.25.2 never does, and the mock server
+of this workspace refuses it).

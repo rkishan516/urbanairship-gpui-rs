@@ -212,7 +212,7 @@ pub enum ViewKind {
     TextInput(TextInput),
     Dropdown(Dropdown),
     /// A type this version does not know, or a known type that did not decode.
-    /// Renders as nothing.
+    /// Its place stays empty.
     Unsupported(Unsupported),
 }
 
@@ -220,6 +220,8 @@ pub enum ViewKind {
 pub struct Unsupported {
     pub view_type: String,
     pub reason: String,
+    /// Whether the type is known and only this view of it did not decode.
+    pub is_known: bool,
 }
 
 impl View {
@@ -300,6 +302,15 @@ impl View {
             child.walk(visit);
         }
     }
+
+    /// Whether it comes down to nothing but views that this version cannot read.
+    pub fn is_blank(&self) -> bool {
+        let children = self.children();
+        if children.is_empty() {
+            return matches!(self.kind, ViewKind::Unsupported(_));
+        }
+        children.iter().all(|child| child.is_blank())
+    }
 }
 
 impl<'de> Deserialize<'de> for View {
@@ -322,6 +333,7 @@ impl ViewKind {
             return Self::Unsupported(Unsupported {
                 view_type: String::new(),
                 reason: "the view has no type".into(),
+                is_known: false,
             });
         };
         let view_type = view_type.to_owned();
@@ -329,12 +341,14 @@ impl ViewKind {
             return Self::Unsupported(Unsupported {
                 view_type,
                 reason: format!("it is inside more than {} views", View::MAX_DEPTH - 1),
+                is_known: true,
             });
         }
         Self::decode(&view_type, Value::Object(object)).unwrap_or_else(|reason| {
             Self::Unsupported(Unsupported {
                 view_type,
                 reason: reason.to_string(),
+                is_known: true,
             })
         })
     }
@@ -376,9 +390,11 @@ impl ViewKind {
             "score" => read(value, Self::Score),
             "text_input" => read(value, Self::TextInput),
             "dropdown_input" => read(value, Self::Dropdown),
-            other => Err(serde::de::Error::custom(format!(
-                "unknown view type {other}"
-            ))),
+            other => Ok(Self::Unsupported(Unsupported {
+                view_type: other.to_owned(),
+                reason: format!("unknown view type {other}"),
+                is_known: false,
+            })),
         }
     }
 }

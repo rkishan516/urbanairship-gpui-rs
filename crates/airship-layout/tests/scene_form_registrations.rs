@@ -20,7 +20,7 @@ fn email(identifier: &str, registration: Value) -> Value {
 /// host accepts it as `validated`.
 fn enter(stage: &mut Stage, input: &str, typed: &str, validated: &str) {
     stage.type_text(input, typed);
-    stage.wait(1.5);
+    stage.wait(1.0);
     stage.answer_check(InputVerdict::Valid(validated.into()));
 }
 
@@ -95,6 +95,7 @@ fn the_reported_options_are_those_after_the_overrides_of_the_form() {
     stage.tap("ads");
     stage.tap_and_validate("send");
     stage.answer_check(InputVerdict::Valid("a@b.co".into()));
+    stage.wait(1.0);
     assert_eq!(
         reported(&mut stage)["email"]["registration"],
         json!({ "type": "commercial", "commercial_opted_in": true, "properties": { "b": 2 } })
@@ -141,11 +142,12 @@ fn the_view_state_does_not_say_how_an_address_is_registered() {
     enter(&mut stage, "inner", "c@d.co", "c@d.co");
     stage.tap("save");
     let shown = &stage.state("send")["$forms"]["current"]["data"]["children"];
-    let address = json!({ "type": "email_input", "value": "a@b.co" });
-    assert_eq!(shown["email"]["status"]["result"], address);
-    assert_eq!(shown["email"].get("registration"), None);
     assert_eq!(
-        shown["child"]["children"],
+        shown["email"],
+        json!({ "type": "email_input", "value": "a@b.co", "status": { "type": "valid" } })
+    );
+    assert_eq!(
+        shown["child"]["value"]["children"],
         json!({ "inner": { "type": "email_input", "value": "c@d.co" } })
     );
 }

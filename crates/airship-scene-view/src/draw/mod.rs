@@ -17,6 +17,8 @@ mod input;
 mod label;
 mod list;
 mod pager;
+mod rows;
+mod squares;
 
 pub(crate) use container::can_scroll;
 
@@ -157,20 +159,14 @@ impl SceneView {
                 let shown = content.unwrap_or_else(|| it.placeholder.clone());
                 self.draw_wrapped(view, &shown, slot, window, cx)?
             }
-            ViewKind::Checkbox(it) => {
-                self.draw_toggle(view, &it.style, Role::CheckBox, slot, window, cx)
-            }
-            ViewKind::RadioInput(it) => {
-                self.draw_toggle(view, &it.style, Role::RadioButton, slot, window, cx)
-            }
-            ViewKind::Toggle(it) => {
-                self.draw_toggle(view, &it.style, Role::Switch, slot, window, cx)
-            }
+            ViewKind::Checkbox(it) => self.draw_toggle(view, &it.style, slot, window, cx),
+            ViewKind::RadioInput(it) => self.draw_toggle(view, &it.style, slot, window, cx),
+            ViewKind::Toggle(it) => self.draw_toggle(view, &it.style, slot, window, cx),
             ViewKind::ToggleLayout(it) => self.draw_toggle_layout(view, it, slot, window, cx),
             ViewKind::Score(it) => self.draw_score(view, it, slot, cx),
             ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
             ViewKind::Dropdown(it) => self.draw_dropdown(view, it, slot, window, cx),
-            ViewKind::Unsupported(_) => return None,
+            ViewKind::Unsupported(_) => slot.apply(div()).into_any_element(),
         };
         Some(self.as_list_item(view, element))
     }
@@ -381,6 +377,15 @@ impl SceneView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
             }))
+    }
+
+    /// As pale as the Web SDK shows a control that takes no input.
+    fn dim_when_off<E: Styled>(&self, control: E, node: NodeId) -> E {
+        if self.state.is_enabled(node) {
+            control
+        } else {
+            control.opacity(button::OFF)
+        }
     }
 
     /// A page can give what is a `<button>` in the Web SDK another ring.

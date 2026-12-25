@@ -290,7 +290,7 @@ async fn forms() {
         "secret": {"type": "text_input", "value": "REDACTED", "is_redacted": true},
         "email": {"type": "email_input", "value": "a@b.test"},
         "sms": {"type": "sms_input", "value": "15550100"},
-        "inner": {"type": "nps", "response_type": "nps", "score_id": "s",
+        "inner": {"type": "nps", "score_id": "s",
             "children": {"s": {"type": "score", "value": 9}}},
     });
     assert_eq!(
