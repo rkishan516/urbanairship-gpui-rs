@@ -127,8 +127,8 @@ pub struct VariantAudience {
 struct Wire {
     id: String,
     triggers: Vec<Value>,
-    created: Option<String>,
-    last_updated: Option<String>,
+    created: Option<Value>,
+    last_updated: Option<Value>,
     group: Option<String>,
     metadata: Option<Value>,
     priority: Option<f64>,
@@ -170,12 +170,12 @@ impl Schedule {
         let wire = Wire::deserialize(json).map_err(invalid)?;
         let date = |value: Option<String>| {
             value
-                .map(|value| {
-                    parse_iso8601(&value).ok_or_else(|| invalid(format!("bad date {value:?}")))
-                })
+                .map(|value| date_ms(&value).ok_or_else(|| invalid(format!("bad date {value:?}"))))
                 .transpose()
         };
-        let created_ms = date(wire.created)?.unwrap_or(listed_ms);
+        // A schedule can do without these two, so whatever is no date counts as missing.
+        let date_if_any = |value: Option<Value>| date_ms(value?.as_str()?);
+        let created_ms = date_if_any(wire.created).unwrap_or(listed_ms);
         let triggers = wire
             .triggers
             .iter()
@@ -200,11 +200,7 @@ impl Schedule {
                 end_ms: date(wire.end)?,
             },
             created_ms,
-            // It only breaks ties, so a date that cannot be read is no reason to refuse the item.
-            updated_ms: wire
-                .last_updated
-                .and_then(|date| parse_iso8601(&date))
-                .unwrap_or(created_ms),
+            updated_ms: date_if_any(wire.last_updated).unwrap_or(created_ms),
             priority: wire.priority.unwrap_or(0.0) as i64,
             limit: LimitRules::new(
                 wire.limit.map(|limit| limit.max(0.0) as u64),
@@ -258,6 +254,11 @@ impl Schedule {
 fn member<T: serde::de::DeserializeOwned>(value: Option<Value>, name: &str) -> Result<T> {
     let value = present(value).ok_or_else(|| invalid(format!("`{name}` is missing")))?;
     serde_json::from_value(value).map_err(|error| invalid(format!("{name}: {error}")))
+}
+
+/// A date without a time is its midnight in UTC.
+fn date_ms(text: &str) -> Option<i64> {
+    parse_iso8601(text).or_else(|| parse_iso8601(&format!("{text}T00:00:00Z")))
 }
 
 fn present(value: Option<Value>) -> Option<Value> {
@@ -333,6 +334,28 @@ mod tests {
         assert!(schedule.active.contains(1_767_225_600_000));
         assert!(!schedule.active.contains(1_767_225_599_999));
         assert!(!schedule.active.contains(1_769_904_000_000));
+    }
+
+    #[test]
+    fn odd_dates_of_creation_and_edit_are_no_reason_to_refuse() {
+        let dates = |created: &Value, last_updated: &Value| {
+            let schedule = parse(json!({"created": created, "last_updated": last_updated}));
+            (schedule.created_ms, schedule.updated_ms)
+        };
+        let (day, day_ms) = (json!("2026-01-01"), 1_767_225_600_000);
+        assert_eq!(parse(json!({"end": day})).active.end_ms, Some(day_ms));
+        assert_eq!(dates(&day, &Value::Null), (day_ms, day_ms));
+        assert_eq!(dates(&Value::Null, &day), (7, day_ms));
+        for no_date in [
+            json!("yesterday"),
+            json!(""),
+            json!(day_ms),
+            json!({"date": day}),
+            json!(true),
+        ] {
+            assert_eq!(dates(&day, &no_date), (day_ms, day_ms), "{no_date}");
+            assert_eq!(dates(&no_date, &day), (7, day_ms), "{no_date}");
+        }
     }
 
     #[test]
