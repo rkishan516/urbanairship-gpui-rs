@@ -16,6 +16,8 @@ closes then and the page does not. DIR/events.json holds the events and what dif
 A time counts from the step of the flow that came before, because the two runners need different
 times to find a button. The events at the opening count from the first of them. A time that an
 event names in its body may in addition differ by as much as the runners have moved apart.
+A case waits for more than a second between typing and a button of the form, because the Web SDK
+counts that second from the last key, and the runners need different times to get to the button.
 
 The exit code is 0 when nothing differs, 1 when something does, and 2 when a run did not work.
 """
