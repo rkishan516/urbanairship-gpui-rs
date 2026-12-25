@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { endBrowserOf } from '../web-reference/lib/cdp.mjs';
 import { readRecording } from '../web-reference/lib/recording.mjs';
 import { compare, nothingCompared, renderText } from '../web-reference/wirediff.mjs';
-import { exitCode, flowLine, languageOf, runProblem } from './lib/outcome.mjs';
+import { exitCode, flowLine, languageOf, refusedIn, runProblem } from './lib/outcome.mjs';
 import { allowListFrom, builtPrograms, CARGO_BUILD, chosenFlows, flowsFrom, parseArguments, USAGE, UsageError } from './lib/plan.mjs';
 import { Processes } from './lib/processes.mjs';
 
@@ -31,16 +31,17 @@ export const flowEnvironment = (url) => ({
 });
 
 /** How each program is started. */
-const programsFrom = ({ mockServer, liveCheck }) => ({
-  mock: ({ scene, scene_event: event }) => ({
+const programsFrom = ({ mockServer, liveCheck, sceneShot }) => ({
+  mock: ({ scene, scene_event: event }, record) => ({
     file: mockServer,
-    args: [...(scene ? ['--scene', scene] : []), ...(event ? ['--scene-event', event] : [])],
+    args: [...(scene ? ['--scene', scene] : []), ...(event ? ['--scene-event', event] : []), ...(record ? ['--record', record] : [])],
   }),
   web: ({ flow, out, kept, language }) => ({
     file: process.execPath,
     args: [DRIVE, '--flow', flow, '--out', out, '--profile', kept, '--language', language],
   }),
   ours: ({ flow, out, kept }) => ({ file: liveCheck, args: ['--flow', flow, '--out', out, '--storage', kept] }),
+  window: ({ flow, out, url }) => ({ file: sceneShot, args: ['--mock', url, '--flow', flow, '--out', out] }),
 });
 
 /** Removes a directory and says whether it is gone. Windows holds the files of an ended browser for a while. */
@@ -62,14 +63,17 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
     const directory = join(out, flow.name, side);
     // The name is new each time, because the files of the run before may still be held.
     const kept = join(out, KEPT, `${flow.name}-${side}-${process.pid}-${started}`);
-    mkdirSync(directory, { recursive: true });
-    const server = await processes.serve({ ...programs.mock(flow), log: join(directory, 'mock.log') });
+    const drawn = side === 'ours' && flow.window;
+    // The client that draws the scene records nothing, so its server does.
+    const record = drawn ? join(directory, '1', 'requests.jsonl') : undefined;
+    mkdirSync(record ? dirname(record) : directory, { recursive: true });
+    const server = await processes.serve({ ...programs.mock(flow, record), log: join(directory, 'mock.log') });
     try {
       let last;
       for (const [index, file] of flow.runs.entries()) {
         if (index > 0) await processes.pause(flow.pause_ms ?? 0);
         last = join(directory, String(index + 1));
-        const program = programs[side]({ flow: file, out: last, kept, language });
+        const program = programs[drawn ? 'window' : side]({ flow: file, out: last, kept, language, url: server.url, record });
         const ended = await processes.run({
           ...program,
           env: { ...flowEnvironment(server.url), ...program.env },
@@ -80,7 +84,9 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
         const dead = server.endedBy();
         if (dead !== undefined) return { problem: `${side}: the mock server ended with code ${dead} before the flow did` };
         const result = join(last, 'result.json');
-        const problem = runProblem(ended, existsSync(result) ? readJson(result) : null, flow.may_fail);
+        const told = existsSync(result) ? readJson(result) : null;
+        if (told && drawn) told.problems = refusedIn(readRecording(record));
+        const problem = runProblem(ended, told, flow.may_fail);
         if (problem) return { problem: `${side}, run ${index + 1}: ${problem}` };
       }
       return { lines: readRecording(join(last, 'requests.jsonl')) };
@@ -175,11 +181,11 @@ async function main(argv) {
       return 0;
     }
     const chosen = chosenFlows(flows, options.flows);
-    const allowFor = allowListFrom(readJson(options.allow ?? here('allow.json')), flows.map((flow) => flow.name));
+    const allowFor = allowListFrom(readJson(options.allow ?? here('allow.json')), flows);
     const out = resolve(options.out);
     claim(out);
-    const { mockServer, liveCheck } = options;
-    const programs = programsFrom(mockServer && liveCheck ? { mockServer, liveCheck } : { ...build(), ...(mockServer && { mockServer }), ...(liveCheck && { liveCheck }) });
+    const given = Object.fromEntries(['mockServer', 'liveCheck', 'sceneShot'].filter((name) => options[name]).map((name) => [name, options[name]]));
+    const programs = programsFrom(Object.keys(given).length === 3 ? given : { ...build(), ...given });
     return await compareFlows({ flows: chosen, allowFor, out, programs, print, processes });
   } catch (error) {
     if (interrupted) return 130;

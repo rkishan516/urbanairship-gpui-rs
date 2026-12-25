@@ -12,6 +12,7 @@ compares the requests of the two. Without a FLOW it runs every flow that is not 
   --out DIR            where the outputs go, one directory per flow
   --allow FILE         the differences that are known and accepted (default: allow.json of the tool)
   --live-check FILE    a built live_check (default: cargo builds it)
+  --scene-shot FILE    a built scene_shot (default: cargo builds it)
   --mock-server FILE   a built airship-mock-server (default: cargo builds it)
   --list               print the flows
   --help               print this text
@@ -21,7 +22,7 @@ Exit code 0: no difference is open. 1: differences are open. 2: the tool or a fl
 
 export class UsageError extends Error {}
 
-const VALUES = { '--out': 'out', '--allow': 'allow', '--live-check': 'liveCheck', '--mock-server': 'mockServer' };
+const VALUES = { '--out': 'out', '--allow': 'allow', '--live-check': 'liveCheck', '--scene-shot': 'sceneShot', '--mock-server': 'mockServer' };
 const SWITCHES = { '--list': 'list', '--help': 'help', '-h': 'help' };
 
 export function parseArguments(argv) {
@@ -53,6 +54,7 @@ const MEMBERS = {
   runs: [(value) => Array.isArray(value) && value.length > 0 && value.every(text), '"runs" names no flow file'],
   scene: [(value) => value === undefined || text(value), '"scene" is not a file'],
   scene_event: [(value) => value === undefined || text(value), '"scene_event" is not the name of an event'],
+  window: [(value) => value === undefined || value === true, '"window" is not true'],
   pause_ms: [(value) => value === undefined || value >= 0, '"pause_ms" is not a time'],
   may_fail: [(value) => value === undefined || (Array.isArray(value) && value.every(text)), '"may_fail" is not a list of ops'],
   left_out: [(value) => value === undefined || text(value), '"left_out" gives no reason'],
@@ -70,6 +72,8 @@ export function flowsFrom(parsed, base) {
     for (const [member, [fits, problem]] of Object.entries(MEMBERS)) if (!fits(flow[member])) refuse(problem);
     if (names.has(flow.name)) refuse('the name is used twice');
     names.add(flow.name);
+    if (flow.window && !flow.scene) refuse('it has a window and no scene to show in it');
+    if (flow.window && flow.runs.length > 1) refuse('a client with a window keeps nothing for a second run');
     const found = { ...flow, runs: flow.runs.map((file) => resolve(base, file)) };
     if (flow.scene) found.scene = resolve(base, flow.scene);
     return found;
@@ -86,24 +90,27 @@ export function chosenFlows(flows, wanted) {
 }
 
 /** Checks an allow list and returns which entries count for a flow. */
-export function allowListFrom(parsed, flowNames) {
+export function allowListFrom(parsed, flows) {
   const everywhere = allowEntries(parsed);
+  const withoutWindow = allowEntries({ allow: parsed.without_window ?? [] });
   const inFlow = new Map();
   for (const [name, entries] of Object.entries(parsed.flows ?? {})) {
-    if (!flowNames.includes(name)) throw new UsageError(`the allow list names the flow "${name}", which does not exist`);
+    if (!flows.some((flow) => flow.name === name)) throw new UsageError(`the allow list names the flow "${name}", which does not exist`);
     try {
       inFlow.set(name, allowEntries({ allow: entries }));
     } catch (error) {
       throw new UsageError(`${name}: ${error.message}`);
     }
   }
-  return (name) => [...everywhere, ...(inFlow.get(name) ?? [])];
+  const hasWindow = (name) => flows.some((flow) => flow.name === name && flow.window);
+  return (name) => [...everywhere, ...(hasWindow(name) ? [] : withoutWindow), ...(inFlow.get(name) ?? [])];
 }
 
 export const CARGO_BUILD = [
   'build',
   ...['-p', 'airship-mock-server', '--bin', 'airship-mock-server'],
   ...['-p', 'airship', '--example', 'live_check'],
+  ...['-p', 'airship-gpui', '--example', 'scene_shot'],
   '--message-format=json-render-diagnostics',
 ];
 
@@ -118,5 +125,5 @@ export function builtPrograms(printed) {
     if (!executables.has(name)) throw new Error(`cargo named no program for ${name}`);
     return executables.get(name);
   };
-  return { mockServer: program('airship-mock-server'), liveCheck: program('live_check') };
+  return { mockServer: program('airship-mock-server'), liveCheck: program('live_check'), sceneShot: program('scene_shot') };
 }

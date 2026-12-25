@@ -1,12 +1,6 @@
 {
   "allow": [
     {
-      "part": "headers",
-      "kind": "missing",
-      "path": "user-agent",
-      "reason": "A browser adds its own to every request. Ours names no HTTP library and no system, and no answer is known to depend on it."
-    },
-    {
       "endpoint": "POST /warp9/ > enhanced_custom_event *",
       "part": "body",
       "kind": "missing",
@@ -19,6 +13,14 @@
       "kind": "missing",
       "path": "$.data.interaction_type",
       "reason": "It is url for the address of the page, which a desktop app has not until it calls Airship::set_url."
+    }
+  ],
+  "without_window": [
+    {
+      "part": "headers",
+      "kind": "missing",
+      "path": "user-agent",
+      "reason": "A browser adds its own to every request. Ours names no HTTP library and no system, and no answer is known to depend on it."
     },
     {
       "endpoint": "GET /images/*",

@@ -43,11 +43,26 @@ const CLIENT = `
   fs.writeFileSync(out + '/result.json', JSON.stringify({ site: process.env.AIRSHIP_SITE, language: process.env.SEEN_LANGUAGE, steps: failed }));
 `;
 
+/**
+ * Stands for a client with a window, whose requests are in the recording of its server and not in
+ * its own output.
+ */
+const WINDOW = `
+  const fs = require('node:fs');
+  const [out, record, status, sent, url] = process.argv.slice(1);
+  const line = (path, status) => JSON.stringify({ method: 'POST', path, headers: {}, query: {}, body: {}, status });
+  fs.appendFileSync(record, ['a', 'b'].map((word) => line('/' + word, Number(status))).join('\\n') + '\\n');
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(out + '/result.json', JSON.stringify({ steps: [], site: url, stopped: null, sent_at_end: { ok: sent === 'yes', ms: 1, error: sent === 'yes' ? null : 'timed out' } }));
+  process.exitCode = sent === 'yes' ? 0 : 1;
+`;
+
 const node = (source, ...args) => ({ file: process.execPath, args: ['-e', source, ...args] });
 
-function programs({ web = 'a b', ours = 'a b', webStep = '', server = SERVER, flowServer = server, webClient = CLIENT, pause = 0 } = {}) {
+function programs({ web = 'a b', ours = 'a b', webStep = '', server = SERVER, flowServer = server, webClient = CLIENT, pause = 0, windowStatus = 200, windowSent = 'yes' } = {}) {
   return {
     mock: ({ name }) => node(name === 'small' ? flowServer : server),
+    window: ({ out, url, record }) => node(WINDOW, out, record, windowStatus, windowSent, url),
     web: ({ out, kept, language }) => ({ ...node(webClient, out, kept, web, webStep, pause), env: { SEEN_LANGUAGE: language } }),
     ours: ({ out, kept }) => node(CLIENT, out, kept, ours),
   };
@@ -129,6 +144,29 @@ test('a flow in which a client sent nothing has no result', async () => {
   assert.equal(code, 2);
   assert.match(printed, /^small +failed +Web SDK: no request of the SDK/m);
   removed(out);
+});
+
+/** A web client that sends just what the client with a window sends. */
+const PLAIN = SILENT.replace("''", "['a', 'b'].map((word) => JSON.stringify({ method: 'POST', path: '/' + word, headers: {}, query: {}, body: {}, status: 200 })).join('\\n')");
+
+test('a flow with a window runs the client that draws the scene and compares what its server recorded', async () => {
+  const { code, printed, out, read } = await compared({ flow: { window: true }, webClient: PLAIN });
+  assert.equal(code, 0, printed);
+  assert.match(printed, /^small +ok +0 open/m);
+  assert.match(read('small/ours/1/result.json').site, /^http:\/\/mock\//);
+  assert.equal(readFileSync(join(out, 'small/ours/1/requests.jsonl'), 'utf8').trim().split('\n').length, 2);
+  removed(out);
+});
+
+test('a flow with a window whose requests were refused or not all sent has no result', async () => {
+  const refused = await compared({ flow: { window: true }, webClient: PLAIN, windowStatus: 400 });
+  assert.equal(refused.code, 2);
+  assert.match(refused.printed, /^small +failed +ours, run 1: POST \/a got 400, and 1 more/m);
+  const unsent = await compared({ flow: { window: true }, webClient: PLAIN, windowSent: 'no' });
+  assert.equal(unsent.code, 2);
+  assert.match(unsent.printed, /^small +failed +ours, run 1: the SDK did not send everything: timed out/m);
+  removed(refused.out);
+  removed(unsent.out);
 });
 
 test('a server that does not start ends the tool with its words', async () => {

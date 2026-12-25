@@ -19,6 +19,8 @@ export function runProblem(ended, result, mayFail = []) {
   const failed = result.steps.find((step) => !step.ok && !mayFail.includes(step.op));
   if (failed) return `step ${failed.index} (${failed.op}) failed: ${failed.error}`;
   if (result.error) return result.error;
+  if (result.stopped) return result.stopped;
+  if (result.sent_at_end?.ok === false) return `the SDK did not send everything: ${result.sent_at_end.error}`;
   const problems = (result.problems ?? []).filter((problem) => !mayFail.includes(problem.op)).map(refusedRequest);
   problems.push(...(result.harness_errors ?? []).map(({ where, error }) => `${where}: ${error}`));
   if (problems.length > 0) return `${problems[0]}${problems.length > 1 ? `, and ${problems.length - 1} more` : ''}`;
@@ -26,8 +28,12 @@ export function runProblem(ended, result, mayFail = []) {
   return ended.code === 1 && !explained ? 'ended with code 1 and names no reason' : null;
 }
 
+/** The requests of a recording that got no good answer, for a client that does not name them itself. */
+export const refusedIn = (lines) =>
+  lines.filter(({ status }) => status == null || status >= 400).map(({ method, path, status }) => ({ method, path, status }));
+
 function refusedRequest({ op, method, path, status, error }) {
-  const where = method ? `${method} ${path} in ${op} got ${status ?? 'no answer'}` : op;
+  const where = method ? `${method} ${path}${op ? ` in ${op}` : ''} got ${status ?? 'no answer'}` : op;
   return error ? `${where}: ${error}` : where;
 }
 

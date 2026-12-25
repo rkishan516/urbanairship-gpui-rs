@@ -4,6 +4,7 @@ import { basename, dirname } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadFlow } from '../../web-reference/lib/flow.mjs';
+import { compare } from '../../web-reference/wirediff.mjs';
 import { allowListFrom, flowsFrom } from '../lib/plan.mjs';
 import { flowEnvironment } from '../wire-parity.mjs';
 
@@ -24,6 +25,18 @@ test('every flow file of the tool belongs to a flow', () => {
 });
 
 test('the allow list of the tool has a reason for every entry and names only flows that exist', () => {
-  const allowFor = allowListFrom(readJson('../allow.json'), flows.map((flow) => flow.name));
+  const allowFor = allowListFrom(readJson('../allow.json'), flows);
   assert.ok(allowFor('desktop').length > 0);
+});
+
+test('no entry of the allow list covers a report of a scene in a flow that shows one', () => {
+  const allowFor = allowListFrom(readJson('../allow.json'), flows);
+  const line = (path, body) => ({ method: 'POST', path, headers: {}, query: {}, body, status: 200 });
+  const reports = [
+    line('/warp9/', [{ type: 'in_app_display', event_id: 'a', time: '1', data: {} }]),
+    line('/api/metered-usage', { usage: [{ usage_type: 'web_impression' }] }),
+  ];
+  const shown = flows.filter((flow) => flow.window);
+  assert.ok(shown.length > 0);
+  for (const { name } of shown) assert.equal(compare(reports, [line('/other', {})], { allow: allowFor(name) }).covered, 0, name);
 });
