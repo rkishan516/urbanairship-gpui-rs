@@ -2,7 +2,7 @@
 // Runs the real Airship Web SDK in headless Microsoft Edge and records what it sends and shows.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { join, resolve } from 'node:path';
@@ -29,6 +29,9 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
+  --push-worker FILE   the script to serve at /push-worker.js (default: a 404)
+  --notifications S    granted, denied or prompt, the page's permission to show notifications
+                       (default: what the headless browser says)
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
   --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
@@ -40,6 +43,7 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
 /** Where the SDK script comes from, per site. */
 export const SCRIPT_HOSTS = { eu: 'aswpsdkeu.com', us: 'aswpsdkus.com' };
 const SCRIPT_PATH = '/notify/v2/ua-sdk.min.js';
+const WORKER_PATH = '/push-worker.js';
 
 /**
  * Hosts of Airship's API. In a mock run a request to one of them is answered by the mock server.
@@ -153,6 +157,13 @@ export function parseArguments(argv) {
         break;
       case '--allow-host':
         options.allowHosts.push(value().toLowerCase());
+        break;
+      case '--push-worker':
+        options.pushWorker = value();
+        break;
+      case '--notifications':
+        options.notifications = value();
+        if (!['granted', 'denied', 'prompt'].includes(options.notifications)) throw new UsageError('--notifications is granted, denied or prompt');
         break;
       case '--sdk-options':
         try {
@@ -376,6 +387,9 @@ async function run(options) {
 
   const { background, htmlAttributes } = options;
   const page = harnessPage({ scriptUrl, options: report.sdk_options, background, hostCss, htmlAttributes });
+  const served = new Map();
+  if (options.pushWorker !== undefined) served.set(WORKER_PATH, { type: 'text/javascript', body: readFileSync(options.pushWorker), omitted: 'push worker' });
+  served.set(new URL(options.page, options.origin).pathname, { type: 'text/html', body: Buffer.from(page), omitted: 'harness page' });
   // Each run gets a profile of its own name: the one of the run before may still be held.
   await removeOldProfiles(out);
   const profileDir = resolve(options.profile ?? join(out, `${PROFILE_PREFIX}${process.pid}-${startedAt}`));
@@ -498,14 +512,11 @@ async function run(options) {
     };
     switch (kind) {
       case 'page': {
-        const found = new URL(request.url).pathname === new URL(options.page, options.origin).pathname;
-        const headers = [{ name: 'content-type', value: 'text/html; charset=utf-8' }];
-        await reply('Fetch.fulfillRequest', {
-          responseCode: found ? 200 : 404,
-          responseHeaders: headers,
-          body: Buffer.from(found ? page : '').toString('base64'),
-        });
-        settle({ status: found ? 200 : 404, headers, body: null, replaceBody: found ? { omitted: 'harness page' } : null });
+        const found = served.get(new URL(request.url).pathname);
+        const status = found ? 200 : 404;
+        const headers = [{ name: 'content-type', value: `${found?.type ?? 'text/html'}; charset=utf-8` }];
+        await reply('Fetch.fulfillRequest', { responseCode: status, responseHeaders: headers, body: found?.body.toString('base64') ?? '' });
+        settle({ status, headers, body: null, replaceBody: found ? { omitted: found.omitted } : null });
         return;
       }
       case 'preflight': {
@@ -916,6 +927,9 @@ async function run(options) {
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: options.colorScheme }] });
     // A headless page has no focus of its own, and a scene that takes the focus must be able to.
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    if (options.notifications) {
+      await cdp.send('Browser.setPermission', { permission: { name: 'notifications' }, setting: options.notifications, origin: options.origin });
+    }
     const navigated = await send('Page.navigate', { url: `${options.origin}${options.page}` });
     if (navigated.errorText) throw new Error(`the harness page did not load: ${navigated.errorText}`);
     await evaluate('window.UA.then(() => true)', 30000).catch(async (error) => {

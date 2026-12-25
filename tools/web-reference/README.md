@@ -41,6 +41,9 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
+  --push-worker FILE   the script to serve at /push-worker.js (default: a 404)
+  --notifications S    granted, denied or prompt, the page's permission to show notifications
+                       (default: what the headless browser says)
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
   --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
@@ -111,7 +114,7 @@ Every request of the page is intercepted. In a mock run it falls into one of the
 
 | Kind | What it is | What happens |
 | --- | --- | --- |
-| `page` | the page's own origin | answered by the tool, 200 at the page's path and 404 elsewhere |
+| `page` | the page's own origin | answered by the tool, 200 at the page's path and for `--push-worker`, 404 elsewhere |
 | `script` | a `GET` over https to the SDK's script host | let through |
 | `preflight` | a CORS preflight to an API host or to the mock | answered 204 with the headers a browser demands |
 | `api` | one of Airship's API hosts | the same method, path, query, headers and body go to the mock, and its answer goes to the page with CORS headers |
@@ -129,7 +132,7 @@ In a live run the tool still answers the page's own origin. Every other request 
 Measured with Web SDK 2.25.2 in Edge 159.
 
 - A secure context. `http://localhost` is one. For any other `http:` origin the tool starts the browser with the flag that treats that origin as secure. No SDK code is changed.
-- A service worker script. The SDK registers `/push-worker.js` when it starts. The tool answers 404, the SDK logs an error to the console and carries on.
+- A service worker script. The SDK registers `/push-worker.js` when it starts. Without `--push-worker` the tool answers 404, the SDK logs an error to the console and carries on. With it the SDK's push worker runs, but a mock run cannot reach the browser's push service, so the page needs a stand-in for `PushManager`.
 - The debugger must resume every target it is offered. Otherwise the service worker stays paused and `window.UA` never resolves.
 - IndexedDB and `sessionStorage`. The new profile of each run has both.
 - Focus. A headless page has none, so the tool turns on focus emulation. A scene can then take the focus as it does in a window.
