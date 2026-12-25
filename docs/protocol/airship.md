@@ -46,7 +46,9 @@ centers carry one. All actions of a map run, whatever the others do, and in no o
   also without consent, until the app schedules the same id again (ours).
 
 This SDK hands only `http`, `https`, `mailto`, `tel` and `sms` URLs to the system. Any other scheme
-needs a navigation handler, because it could start whatever program the user has installed.
+needs a navigation handler, because it could start whatever program the user has installed. A
+relative URL starts from the page on web. Here it starts from the base that the navigation handler
+names, and fails without one.
 
 ## A click on a notification
 

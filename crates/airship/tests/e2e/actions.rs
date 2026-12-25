@@ -348,3 +348,24 @@ async fn a_path_the_router_refuses_is_opened_by_the_sdk() {
     );
     app.finish().await;
 }
+
+#[tokio::test]
+async fn a_relative_url_that_the_router_leaves_is_opened_from_its_base() {
+    let app = App::registered().await;
+    let went = Arc::default();
+    app.airship
+        .set_navigation_handler(Some(router(Arc::clone(&went))));
+    for refused_or_outside in ["/app/gone?id=1", "/elsewhere"] {
+        app.click(json!({ "open_external_url_action": refused_or_outside }))
+            .await;
+    }
+    assert!(went.lock().is_empty());
+    assert_eq!(
+        app.host.did(),
+        [
+            "opened https://tidewater.example/app/gone?id=1",
+            "opened https://tidewater.example/elsewhere"
+        ]
+    );
+    app.finish().await;
+}

@@ -18,6 +18,12 @@ pub trait NavigationHandler: Send + Sync + 'static {
     ///
     /// `is_user_interaction` is false when nobody clicked, as with an automation's actions.
     async fn open_url(&self, url: &str, is_user_interaction: bool) -> bool;
+
+    /// The address that a relative URL starts from when it is opened outside the app, as it starts
+    /// from the page on the web. Without one, a relative URL cannot be opened there.
+    fn base_url(&self) -> Option<&Url> {
+        None
+    }
 }
 
 /// Actions that need the desktop. Called on the SDK's runtime, never on the UI thread.
@@ -60,7 +66,7 @@ impl AppHost for NoHost {}
 ///
 /// The SDK waits for `navigate`. When it fails, the SDK opens the URL as it opens one outside
 /// the base. This is what the Web SDK's `createRouterNavigationHandler` does, with the base URL
-/// in place of the page's origin and `basePath`.
+/// in place of the page's origin and `basePath`. Relative URLs start from the base.
 ///
 /// ```
 /// use airship::{NavigationHandler, RouterNavigation};
@@ -133,6 +139,10 @@ where
             }
         }
     }
+
+    fn base_url(&self) -> Option<&Url> {
+        Some(&self.base)
+    }
 }
 
 /// Opens URLs through the app's handler, or else through its host.
@@ -162,16 +172,15 @@ impl Links {
 
     pub async fn open(&self, url: &str, is_user_interaction: bool) -> Result<()> {
         let handler = self.0.handler.read().clone();
-        if let Some(handler) = handler
+        if let Some(handler) = &handler
             && handler.open_url(url, is_user_interaction).await
         {
             return Ok(());
         }
-        self.open_outside(url).await
-    }
-
-    async fn open_outside(&self, url: &str) -> Result<()> {
-        let url = Url::parse(url)
+        let base = handler.as_ref().and_then(|handler| handler.base_url());
+        let url = Url::options()
+            .base_url(base)
+            .parse(url)
             .map_err(|error| Error::InvalidValue(format!("cannot open {url:?}: {error}")))?;
         if !EXTERNAL_SCHEMES.contains(&url.scheme()) {
             return Err(Error::InvalidValue(format!(
