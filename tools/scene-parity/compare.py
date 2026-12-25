@@ -20,10 +20,9 @@ import sys
 import textwrap
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-# The kinds of node whose rectangle holds letters. A button counts as a whole, because the
-# trees do not say where in it the label is.
+# The kinds of node whose rectangle holds letters.
 TEXT_KINDS = ("label", "button", "input", "dropdown")
 # Letters reach over the rectangle of their node by a pixel or two.
 TEXT_MARGIN = 2
@@ -103,39 +102,76 @@ def text_nodes(tree):
             yield node, place
 
 
-def text_areas(trees, size):
-    """A picture that is white where a tree has text on show."""
+def inside(kind, place, picture):
+    """The pixels of a node that can hold letters, without the border of a box. None when the
+    picture has none of them."""
+    x, y, w, h = place
+    edge = BOX_EDGE * min(w, h) if kind in BOX_KINDS else 0
+    box = (
+        max(math.floor(x + edge), 0), max(math.floor(y + edge), 0),
+        min(math.ceil(x + w - edge), picture.width), min(math.ceil(y + h - edge), picture.height),
+    )
+    return box if box[0] < box[2] and box[1] < box[3] else None
+
+
+def flat_ground(area):
+    """The colour under the letters of an area, or None when no colour covers enough of it."""
+    pixels = area.width * area.height
+    count, ground = max(area.getcolors(pixels))
+    return ground if count >= FLAT_SHARE * pixels else None
+
+
+def text_areas(trees, reference, candidate, tolerance):
+    """A picture that is white where a tree has text on show. The rectangle of a label counts as a
+    whole. In a box only the letters count, so that a wrong fill is not taken for text."""
+    size = (max(reference.width, candidate.width), max(reference.height, candidate.height))
     areas = Image.new("L", size, 0)
     draw = ImageDraw.Draw(areas)
-    for tree in trees:
-        for _node, (x, y, w, h) in text_nodes(tree):
-            draw.rectangle(
-                (
-                    math.floor(x - TEXT_MARGIN),
-                    math.floor(y - TEXT_MARGIN),
-                    math.ceil(x + w + TEXT_MARGIN) - 1,
-                    math.ceil(y + h + TEXT_MARGIN) - 1,
-                ),
-                fill=255,
-            )
+    for node, place in (found for tree in trees for found in text_nodes(tree)):
+        if node["kind"] in BOX_KINDS:
+            for picture in (reference, candidate):
+                box = inside(node["kind"], place, picture)
+                letters = letters_in(picture.crop(box), tolerance) if box else None
+                if letters:
+                    areas.paste(255, box[:2], letters)
+            continue
+        x, y, w, h = place
+        draw.rectangle(
+            (
+                math.floor(x - TEXT_MARGIN),
+                math.floor(y - TEXT_MARGIN),
+                math.ceil(x + w + TEXT_MARGIN) - 1,
+                math.ceil(y + h + TEXT_MARGIN) - 1,
+            ),
+            fill=255,
+        )
     return areas
+
+
+def letters_in(area, tolerance):
+    """White where an area is not its ground, and the margin around that. None without a flat
+    ground, because nothing then tells the letters from what is under them."""
+    ground = flat_ground(area)
+    if ground is None:
+        return None
+    off = distances(Image.new("RGB", area.size, ground), area, area.size)
+    inked = off.point([0 if value <= tolerance else 255 for value in range(256)])
+    return inked.filter(ImageFilter.MaxFilter(2 * TEXT_MARGIN + 1))
 
 
 def apart(one, other):
     return max(abs(a - b) for a, b in zip(one, other))
 
 
-def ink_of(picture, box, tolerance):
-    """The colour of the letters in a box, or None when all of it has one colour. The first value
-    says whether the box can be judged: under the letters there has to be a flat colour."""
-    area = picture.crop(box)
-    pixels = area.width * area.height
-    colours = area.getcolors(pixels)
-    count, ground = max(colours)
-    if count < FLAT_SHARE * pixels:
+def ink_of(area, tolerance):
+    """The colour of the letters in an area, or None when all of it has one colour. The first
+    value says whether the area can be judged: under the letters there has to be a flat colour."""
+    ground = flat_ground(area)
+    if ground is None:
         return False, None
     inked = sorted(
-        ((apart(colour, ground), count, colour) for count, colour in colours
+        ((apart(colour, ground), count, colour)
+         for count, colour in area.getcolors(area.width * area.height)
          if apart(colour, ground) > tolerance),
         reverse=True,
     )
@@ -155,18 +191,14 @@ def ink_of(picture, box, tolerance):
 def compare_ink(tree, reference, candidate, tolerance):
     """The colour of each text of a tree, in the same place of both pictures."""
     texts, not_judged = [], []
-    width = min(reference.width, candidate.width)
-    height = min(reference.height, candidate.height)
-    for node, (x, y, w, h) in text_nodes(tree):
-        edge = BOX_EDGE * min(w, h) if node["kind"] in BOX_KINDS else 0
-        box = (
-            max(math.floor(x + edge), 0), max(math.floor(y + edge), 0),
-            min(math.ceil(x + w - edge), width), min(math.ceil(y + h - edge), height),
-        )
-        if box[0] >= box[2] or box[1] >= box[3]:
+    for node, place in text_nodes(tree):
+        boxes = [inside(node["kind"], place, picture) for picture in (reference, candidate)]
+        if not all(boxes):
             continue
+        x, y, w, h = place
         named = {"kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h}
-        inks = [ink_of(picture, box, tolerance) for picture in (reference, candidate)]
+        inks = [ink_of(picture.crop(box), tolerance)
+                for picture, box in zip((reference, candidate), boxes)]
         if not all(can_be_judged for can_be_judged, _ink in inks):
             not_judged.append(named)
             continue
@@ -357,7 +389,9 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = text_areas([tree for _name, tree in trees], size) if trees else None
+    text = None
+    if trees:
+        text = text_areas([tree for _name, tree in trees], reference, candidate, tolerance)
 
     pixels = size[0] * size[1]
     whole = told(pixels, measure(distance.histogram(), tolerance))

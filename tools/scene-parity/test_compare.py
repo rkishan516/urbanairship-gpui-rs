@@ -264,7 +264,7 @@ class Pictures(unittest.TestCase):
 
     def test_text_areas_are_the_shown_text_nodes_of_both_trees(self):
         reference = tree(("label", 30, 20, 40, 12, True), ("container", 20, 10, 80, 60, True))
-        candidate = tree(("button", 30, 50, 40, 12, True), ("label", 0, 0, 20, 8, False),
+        candidate = tree(("label", 30, 50, 40, 12, True), ("label", 0, 0, 20, 8, False),
                          ("image", 60, 12, 20, 6, True))
 
         _code, report, _err = self.compare(
@@ -276,27 +276,51 @@ class Pictures(unittest.TestCase):
         self.assertEqual(report["areas"]["from"], ["reference tree", "candidate tree"])
         self.assertEqual(report["areas"]["text"]["pixels"], 2 * 44 * 16)
 
-    def test_a_node_of_a_kind_that_holds_letters_is_a_text_area(self):
-        kinds = {
-            "label": True, "button": True, "input": True, "dropdown": True,
-            "container": False, "image": False, "icon": False, "pager": False,
-            "indicator": False, "toggle": False, "checkbox": False, "radio": False,
-            "video": False, "web": False, "shade": False, "other": False,
-        }
-        for kind, holds_letters in kinds.items():
-            with self.subTest(kind=kind):
-                one = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
-
-                _code, report, _err = self.compare(picture(), picture(), "--reference-tree", one)
-
-                self.assertEqual(
-                    report["areas"]["text"]["pixels"], 44 * 16 if holds_letters else 0
-                )
-
     def letters(self, ink, fill=WHITE, frame=None):
         """The picture of a node of 40x12 at (30, 20), with strokes of one colour as its text."""
         strokes = [(36 + 6 * step, 24, 2, 5, ink) for step in range(4)] if ink else []
         return picture((30, 20, 40, 12, frame or fill), (31, 21, 38, 10, fill), *strokes)
+
+    def test_the_letters_of_a_box_are_its_text_area_and_its_fill_is_not(self):
+        whole = 44 * 16
+        # Four strokes of 2x5, 6 pixels apart, with 2 pixels around them.
+        strokes = 24 * 9
+        kinds = {
+            "label": whole, "button": strokes, "input": strokes, "dropdown": strokes,
+            "container": 0, "image": 0, "icon": 0, "pager": 0, "indicator": 0, "toggle": 0,
+            "checkbox": 0, "radio": 0, "video": 0, "web": 0, "shade": 0, "other": 0,
+        }
+        shown = self.letters((0, 0, 0), fill=(0, 85, 204))
+        empty = self.letters(None, fill=(0, 85, 204))
+        for kind, pixels in kinds.items():
+            one = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+            for name, pair in (("both", (shown, shown)), ("one", (empty, shown))):
+                with self.subTest(kind=kind, letters=name):
+                    _code, report, _err = self.compare(*pair, "--reference-tree", one)
+
+                    self.assertEqual(report["areas"]["text"]["pixels"], pixels)
+
+    def test_another_fill_of_a_button_is_above_the_limit_of_the_rest(self):
+        for kind in ("button", "input", "dropdown"):
+            for ink in (WHITE, None):
+                with self.subTest(kind=kind, ink=ink):
+                    shown = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+
+                    code, report, err = self.compare(
+                        self.letters(ink, fill=(0, 85, 204)), self.letters(ink, fill=(255, 0, 0)),
+                        "--reference-tree", shown, "--max-other-share", "0.01",
+                    )
+
+                    self.assertEqual((code, report["verdict"]), (1, "above"))
+                    self.assertIn("share of the rest", err)
+
+    def test_a_box_without_a_flat_fill_has_no_text_area(self):
+        shown = self.save("tree.json", tree(("button", 30, 40, 40, 12, True)))
+        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
+
+        _code, report, _err = self.compare(photo, photo, "--reference-tree", shown)
+
+        self.assertEqual(report["areas"]["text"]["pixels"], 0)
 
     def test_a_text_in_another_colour_is_above_the_limit_of_the_ink(self):
         shown = self.save("tree.json", tree(("label", 30, 20, 40, 12, True)))
