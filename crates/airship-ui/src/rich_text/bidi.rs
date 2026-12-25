@@ -36,8 +36,9 @@ impl Order {
         Self { is_rtl, levels }
     }
 
-    /// The pieces of a part of a line, from left to right on the screen.
-    pub(super) fn pieces(&self, text: &str, range: Range<usize>) -> Vec<Piece> {
+    /// The pieces of a part of a line, from left to right on the screen. `styles` are the places
+    /// where a style starts. No piece from right to left has more than one.
+    pub(super) fn pieces(&self, text: &str, range: Range<usize>, styles: &[usize]) -> Vec<Piece> {
         let Some(levels) = &self.levels else {
             let kind = PieceKind::LeftToRight;
             return vec![Piece { range, kind }];
@@ -53,8 +54,9 @@ impl Order {
             let at = range.start + ix;
             let level = if at < words_end { levels[at] } else { base };
             let end = at + character.len_utf8();
+            let is_cut = level.is_rtl() && styles.contains(&at);
             match runs.last_mut() {
-                Some((run, last)) if *last == level => run.end = end,
+                Some((run, last)) if *last == level && !is_cut => run.end = end,
                 _ => runs.push((at..end, level)),
             }
         }
@@ -141,7 +143,17 @@ mod tests {
 
     /// The pieces of `text` as they stand on the screen, with `/` between them.
     fn shown(text: &str, is_rtl: bool) -> String {
-        let pieces = Order::of(text, is_rtl).pieces(text, 0..text.len());
+        shown_in_styles(&[text], is_rtl)
+    }
+
+    fn shown_in_styles(styles: &[&str], is_rtl: bool) -> String {
+        let text = &styles.concat();
+        let starts = styles.iter().scan(0, |at, style| {
+            *at += style.len();
+            Some(*at - style.len())
+        });
+        let starts: Vec<_> = starts.collect();
+        let pieces = Order::of(text, is_rtl).pieces(text, 0..text.len(), &starts);
         let pieces = pieces.into_iter().map(|piece| match piece.kind {
             PieceKind::Mark(mark) => mark.to_string(),
             PieceKind::LeftToRight | PieceKind::RightToLeft => text[piece.range].to_owned(),
@@ -165,6 +177,27 @@ mod tests {
         ] {
             assert_eq!(shown(text, false), left_to_right, "{text}");
             assert_eq!(shown(text, true), right_to_left, "{text}");
+        }
+    }
+
+    #[test]
+    fn marks_at_the_edge_of_a_style_stand_between_its_words() {
+        for (styles, left_to_right, right_to_left) in [
+            (&["שלום", " עולם"][..], "עולם/ /שלום", "עולם/ /שלום"),
+            (&["שלום ", "עולם"], "עולם/ /שלום", "עולם/ /שלום"),
+            (&["שלום, ", " עולם"], "עולם/ / /,/שלום", "עולם/ / /,/שלום"),
+            (
+                &["אב ", "(גד)", " הו"],
+                "הו/ /(/גד/)/ /אב",
+                "הו/ /(/גד/)/ /אב",
+            ),
+            (&["אב", " 12 גד"], "גד/ /12/ /אב", "גד/ /12/ /אב"),
+            (&["אב", " x גד"], "אב/ x /גד", "גד/ /x/ /אב"),
+            (&["a", "b אב"], "ab /אב", "אב/ /ab"),
+        ] {
+            let shown = |is_rtl| shown_in_styles(styles, is_rtl);
+            assert_eq!(shown(false), left_to_right, "{styles:?}");
+            assert_eq!(shown(true), right_to_left, "{styles:?}");
         }
     }
 

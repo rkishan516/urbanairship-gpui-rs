@@ -56,7 +56,7 @@ fn plain(text: &'static str) -> Text {
 }
 
 /// A window in which GPUI's test platform shapes text with DirectWrite.
-fn directwrite() -> TestAppContext {
+pub fn directwrite() -> TestAppContext {
     let fonts = gpui_platform::current_platform(false).text_system();
     TestAppContext::build_with_text_system(TestDispatcher::new(0), None, fonts)
 }

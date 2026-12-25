@@ -483,27 +483,28 @@ impl Source {
             x += segment.line.width();
             segments.push(segment);
         };
-        for piece in self.order.pieces(&self.text, range) {
-            let runs = self.runs.iter();
-            let runs = runs.filter_map(|run| Some((run, overlap(&run.range, &piece.range)?)));
+        // GPUI finds the colours of a line from left to right, so from right to left each style is
+        // a line.
+        let starts: Vec<_> = self.runs.iter().map(|run| run.range.start).collect();
+        for piece in self.order.pieces(&self.text, range, &starts) {
             let style = |run: &Run, len| TextRun {
                 len,
                 ..run.style.clone()
             };
             if piece.kind != PieceKind::LeftToRight {
-                // GPUI finds the colours of a line from left to right, so each style is a line.
-                for (run, part) in runs.collect::<Vec<_>>().into_iter().rev() {
-                    let styles = [style(run, part.len())];
-                    let start = part.start;
-                    match piece.kind {
-                        PieceKind::Mark(mark) => {
-                            push(mark.encode_utf8(&mut [0; 4]), start, run, &styles, false);
-                        }
-                        _ => push(&self.text[part], start, run, &styles, true),
+                let run = self.run_at(piece.range.start);
+                let styles = [style(run, piece.range.len())];
+                let start = piece.range.start;
+                match piece.kind {
+                    PieceKind::Mark(mark) => {
+                        push(mark.encode_utf8(&mut [0; 4]), start, run, &styles, false);
                     }
+                    _ => push(&self.text[piece.range], start, run, &styles, true),
                 }
                 continue;
             }
+            let runs = self.runs.iter();
+            let runs = runs.filter_map(|run| Some((run, overlap(&run.range, &piece.range)?)));
             let mut runs = runs.peekable();
             while let Some((first, mut part)) = runs.next() {
                 let mut styles = vec![style(first, part.len())];
