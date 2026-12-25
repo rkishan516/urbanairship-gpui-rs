@@ -1,5 +1,6 @@
 //! Form controllers and inputs.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -184,11 +185,12 @@ pub struct Score {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScoreStyle {
+    /// See [`ScoreStyle::numbers`] for `start` and `end`.
     NumberRange {
-        /// First number, inclusive.
-        start: i64,
-        /// Last number, inclusive.
-        end: i64,
+        #[serde(default, deserialize_with = "lossy::field")]
+        start: Option<i64>,
+        #[serde(default, deserialize_with = "lossy::field")]
+        end: Option<i64>,
         #[serde(default, deserialize_with = "lossy::field")]
         spacing: f64,
         bindings: Bindings,
@@ -196,6 +198,15 @@ pub enum ScoreStyle {
         #[serde(default, deserialize_with = "lossy::field")]
         wrapping: Option<ScoreWrapping>,
     },
+}
+
+impl ScoreStyle {
+    /// The numbers to pick from. There are none in a layout that leaves out the
+    /// first or the last one, as on the web.
+    pub fn numbers(&self) -> Option<RangeInclusive<i64>> {
+        let Self::NumberRange { start, end, .. } = self;
+        Some((*start)?..=(*end)?)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]

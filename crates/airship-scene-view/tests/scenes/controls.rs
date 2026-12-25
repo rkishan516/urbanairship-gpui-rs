@@ -1,10 +1,12 @@
 //! What the user sees and does with each kind of view.
 
-use gpui::{TestAppContext, point, px, size};
+use airship_layout::environment::LayoutDirection;
+use airship_scene_view::can_display;
+use gpui::{Pixels, TestAppContext, point, px, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{Host, Scene, full};
 
 /// `view` in a form, above a button that hands the form in.
 fn asked(view: Value) -> airship_layout::model::AirshipLayout {
@@ -213,25 +215,131 @@ fn toggle_layouts_choose_with_a_view_of_their_own(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "news": true, "plan": "pro" }));
 }
 
+/// A score with numbers from 0 to 2, unless `style` says otherwise.
+fn rating(style: Value) -> Value {
+    let plain = json!({
+        "type": "number_range", "start": 0, "end": 2, "spacing": 4, "bindings": bindings(),
+    });
+    json!({ "type": "score", "identifier": "rating", "required": true, "style": merged(plain, style) })
+}
+
 #[gpui::test]
-fn a_score_is_a_row_of_numbers(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(
-        cx,
-        asked(json!({
-            "type": "score", "identifier": "rating", "required": true,
-            "style": {
-                "type": "number_range", "start": 0, "end": 10, "spacing": 2, "bindings": bindings(),
-            },
-        })),
-    );
-    let first = scene.at("score-0");
-    let last = scene.at("score-10");
-    assert_eq!(first.origin.y, last.origin.y);
-    assert_eq!(last.right(), scene.at("panel").right());
+fn a_score_takes_the_last_number_that_was_chosen(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(rating(json!({ "end": 10 }))));
     scene.click("score-3");
     scene.click("score-9");
     scene.click("send");
     assert_eq!(scene.answers(), json!({ "rating": 9 }));
+}
+
+/// Compares a score with the one that the Web SDK 2.25.2 shows, which has this
+/// area and squares of this side. Each line is the number of its squares and
+/// the place of the first one.
+fn expect_squares(
+    cx: &mut TestAppContext,
+    [width, height]: [Value; 2],
+    style: Value,
+    [area_width, area_height, side]: [f32; 3],
+    lines: &[(usize, f32, f32)],
+) {
+    let score = sized(width, height, rating(style.clone()));
+    let mut scene = Scene::open(cx, full(list("vertical", vec![score])));
+    let area = scene.at("rating");
+    let near = |found: Pixels, wanted: f32| (f32::from(found) - wanted).abs() < 0.6;
+    assert!(
+        near(area.size.width, area_width) && near(area.size.height, area_height),
+        "{style}: {area:?}"
+    );
+    let places = lines.iter().flat_map(|(count, left, top)| {
+        (0..*count).map(move |index| (left + index as f32 * (side + 4.), *top))
+    });
+    for (number, (left, top)) in NUMBERS.into_iter().zip(places) {
+        let found = scene.at(number) - area.origin;
+        assert!(
+            near(found.left(), left)
+                && near(found.top(), top)
+                && near(found.size.width, side)
+                && near(found.size.height, side),
+            "{style}: {number} is at {found:?} instead of {left}, {top}"
+        );
+    }
+}
+
+const NUMBERS: [&str; 11] = [
+    "score-0", "score-1", "score-2", "score-3", "score-4", "score-5", "score-6", "score-7",
+    "score-8", "score-9", "score-10",
+];
+
+fn digits(font_size: f64) -> Value {
+    let look = json!({ "shapes": [], "text_appearance": { "font_size": font_size } });
+    json!({ "bindings": { "selected": look, "unselected": look } })
+}
+
+fn wrapped(last: i64, most: Value) -> Value {
+    json!({ "end": last, "wrapping": { "line_spacing": 6, "max_items_per_line": most } })
+}
+
+#[gpui::test]
+fn the_numbers_of_a_score_are_squares_in_the_middle_of_their_line(cx: &mut TestAppContext) {
+    let auto = || [json!(464), json!("auto")];
+    expect_squares(cx, auto(), json!({}), [464., 44., 44.], &[(3, 162., 0.)]);
+    let high = [json!(464), json!(100)];
+    expect_squares(cx, high, json!({}), [464., 100., 44.], &[(3, 162., 0.)]);
+    let flat = [json!(464), json!(20)];
+    expect_squares(cx, flat, json!({}), [464., 20., 20.], &[(3, 198., 0.)]);
+    let many = json!({ "end": 10 });
+    expect_squares(cx, auto(), many, [464., 38.5, 38.5], &[(11, 0., 0.)]);
+    let larger = [464., 57.6, 57.6];
+    expect_squares(cx, auto(), digits(24.), larger, &[(3, 141.6, 0.)]);
+    expect_squares(cx, auto(), digits(40.), [464., 66., 66.], &[(3, 129., 0.)]);
+    let mut mixed = digits(14.);
+    mixed["bindings"]["selected"] = digits(40.)["bindings"]["selected"].clone();
+    expect_squares(cx, auto(), mixed, [464., 66., 66.], &[(3, 129., 0.)]);
+}
+
+#[gpui::test]
+fn the_numbers_of_a_score_that_wraps_do_not_shrink(cx: &mut TestAppContext) {
+    let narrow = [json!(200), json!("auto")];
+    let lines = [(4, 6., 0.), (4, 6., 50.), (3, 30., 100.)];
+    let free = json!(null);
+    expect_squares(cx, narrow, wrapped(10, free), [200., 144., 44.], &lines);
+    let high = [json!(400), json!(200)];
+    let lines = [(6, 58., 53.), (2, 154., 103.)];
+    expect_squares(cx, high, wrapped(7, json!(6)), [400., 200., 44.], &lines);
+    let flat = [json!(400), json!(40)];
+    let line = [(8, 10., -2.)];
+    expect_squares(cx, flat, wrapped(7, json!(0)), [400., 40., 44.], &line);
+    let large = merged(digits(40.), wrapped(7, json!(null)));
+    let auto = [json!(400), json!("auto")];
+    let lines = [(4, 2., 0.), (4, 2., 102.)];
+    expect_squares(cx, auto, large, [400., 198., 96.], &lines);
+    let hugging = [json!("auto"), json!("auto")];
+    let lines = [(3, 74., 0.), (3, 74., 50.)];
+    expect_squares(cx, hugging, wrapped(5, json!(3)), [288., 94., 44.], &lines);
+}
+
+#[gpui::test]
+fn the_numbers_of_a_score_begin_where_the_text_does(cx: &mut TestAppContext) {
+    let layout = full(column(vec![rating(json!({}))]));
+    let mut scene = Scene::with(cx, layout, Host::default(), |options| {
+        options.environment.direction = LayoutDirection::RightToLeft;
+    });
+    assert!(scene.at("score-0").left() > scene.at("score-1").right());
+    assert!(scene.at("score-1").left() > scene.at("score-2").right());
+}
+
+/// The Web SDK shows such a scene with an empty score.
+#[gpui::test]
+fn a_score_without_a_first_or_last_number_is_empty(cx: &mut TestAppContext) {
+    for missing in ["start", "end"] {
+        let mut score = rating(json!({}));
+        score["style"].as_object_mut().unwrap().remove(missing);
+        let layout = full(column(vec![label("Rate us"), score]));
+        assert_eq!(can_display(&layout, &Host::default()), Ok(()), "{missing}");
+        let mut scene = Scene::open(cx, layout);
+        assert!(scene.has("Rate us") && scene.has("rating"), "{missing}");
+        assert!(!scene.has("score-0") && !scene.has("score-2"), "{missing}");
+    }
 }
 
 /// A dropdown that asks for a size.
@@ -362,17 +470,12 @@ fn a_scroll_layout_scrolls(cx: &mut TestAppContext) {
     assert_eq!(scene.at("last").origin.y, before - px(300.));
 }
 
-/// The server decides about the number, and each place in a line is an element.
+/// The server decides about the numbers, and each one is an element.
 #[gpui::test]
-fn a_line_of_scores_has_a_limited_number_of_places(cx: &mut TestAppContext) {
-    let rating = json!({
-        "type": "score", "identifier": "rating",
-        "style": {
-            "type": "number_range", "start": 0, "end": 10, "spacing": 0, "bindings": bindings(),
-            "wrapping": { "line_spacing": 2, "max_items_per_line": u32::MAX },
-        },
-    });
-    let mut scene = Scene::open(cx, asked(rating));
+fn a_score_draws_a_limited_number_of_numbers(cx: &mut TestAppContext) {
+    let wrapping = json!({ "line_spacing": 2, "max_items_per_line": u32::MAX });
+    let endless = rating(json!({ "end": i64::MAX, "wrapping": wrapping }));
+    let mut scene = Scene::open(cx, asked(endless));
     scene.click("score-7");
     scene.click("send");
     assert_eq!(scene.answers()["rating"], 7);

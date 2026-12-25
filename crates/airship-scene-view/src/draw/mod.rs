@@ -13,6 +13,7 @@ mod indicator;
 mod input;
 mod label;
 mod pager;
+mod squares;
 
 use std::sync::Arc;
 
