@@ -283,6 +283,29 @@ impl EmbeddedSelectors {
 /// hear of its messages.
 ///
 /// The name is the element id of the place, so a view draws a place of one name only once.
+///
+/// ```no_run
+/// use airship_gpui::{EmbeddedPlace, EmbeddedSelectors, Options};
+/// use gpui::{App, Context, Window, div, prelude::*, px};
+///
+/// struct Sidebar;
+///
+/// impl Render for Sidebar {
+///     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+///         let offers = EmbeddedPlace::new("sidebar-offers")
+///             .placeholder(|_, _| div().child("No offers today"));
+///         div().w(px(320.)).h(px(240.)).child(offers)
+///     }
+/// }
+///
+/// fn with_places(options: Options) -> Options {
+///     options.embedded_selectors([("sidebar-offers", "home_offers")])
+/// }
+///
+/// fn show_winter_offers(cx: &mut App) {
+///     EmbeddedSelectors::set("sidebar-offers", "winter_offers", cx);
+/// }
+/// ```
 #[derive(IntoElement)]
 pub struct EmbeddedPlace {
     selector: SharedString,

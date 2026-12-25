@@ -25,6 +25,45 @@ use crate::{options::SceneExtensions, sdk::Sdk};
 const RIGHT_TO_LEFT: [&str; 7] = ["ar", "ckb", "dv", "fa", "he", "ur", "yi"];
 
 /// Draws the custom views of messages, as an `InAppCustomViewDelegate` does for the web SDK.
+///
+/// ```no_run
+/// use std::{collections::HashMap, rc::Rc};
+///
+/// use airship_gpui::{CustomViewDelegate, set_custom_view_delegate};
+/// use gpui::{AnyView, App, Context, Window, div, prelude::*};
+///
+/// struct StoreMap {
+///     city: String,
+/// }
+///
+/// impl Render for StoreMap {
+///     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+///         div().child(format!("Stores in {}", self.city))
+///     }
+/// }
+///
+/// struct ShopViews;
+///
+/// impl CustomViewDelegate for ShopViews {
+///     fn custom_view_shown(
+///         &self,
+///         name: &str,
+///         properties: &HashMap<String, String>,
+///         _: &mut Window,
+///         cx: &mut App,
+///     ) -> Option<AnyView> {
+///         if name != "store_map" {
+///             return None;
+///         }
+///         let city = properties.get("city")?.clone();
+///         Some(cx.new(|_| StoreMap { city }).into())
+///     }
+/// }
+///
+/// fn draw_custom_views(cx: &mut App) {
+///     set_custom_view_delegate(Some(Rc::new(ShopViews)), cx);
+/// }
+/// ```
 pub trait CustomViewDelegate: 'static {
     /// Called once for each custom view of a message, when its place is first drawn, with the
     /// name and the properties that the message gives it. The values are text, as on the web.
