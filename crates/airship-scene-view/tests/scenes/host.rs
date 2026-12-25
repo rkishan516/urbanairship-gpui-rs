@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use airship_layout::legacy::DisplayContent;
-use airship_layout::model::{AirshipLayout, View};
+use airship_layout::model::{
+    AirshipLayout, HorizontalPosition, MediaFit, Position, VerticalPosition, View,
+};
 use airship_layout::report::Resolution;
 use airship_layout::scene::AsyncViewError;
 use airship_scene_view::{
@@ -351,8 +353,6 @@ fn a_video_player_of_the_host_follows_the_scene(cx: &mut TestAppContext) {
     );
     let view = json!({ "type": "video_controller", "identifier": "videos", "view": view });
     let mut scene = Scene::with(cx, full(view), host, |_| {});
-    assert!(scene.has("still"));
-    scene.click("play");
     assert!(scene.has("playing"));
     let player = player.borrow_mut().take().unwrap();
     assert_eq!(player.url, "https://example.com/video.mp4");
@@ -360,7 +360,68 @@ fn a_video_player_of_the_host_follows_the_scene(cx: &mut TestAppContext) {
         .cx
         .update(|window, cx| player.set_playing(false, window, cx));
     scene.cx.run_until_parked();
-    assert!(scene.has("Paused"));
+    assert!(scene.has("still") && scene.has("Paused"));
+    scene.click("play");
+    assert!(scene.has("playing") && !scene.has("Paused"));
+}
+
+#[gpui::test]
+fn a_video_player_of_the_host_knows_its_fit_and_whether_its_story_is_paused(
+    cx: &mut TestAppContext,
+) {
+    let player = Rc::new(RefCell::new(None));
+    let made = player.clone();
+    let host = Host {
+        provides_video: true,
+        host_view: Some(Box::new(move |wanted, _, cx| {
+            let HostView::Video(video) = wanted else {
+                return None;
+            };
+            *made.borrow_mut() = Some(video.clone());
+            Some(AnyView::from(cx.new(|_| Player { video })))
+        })),
+        ..Host::default()
+    };
+    let clip = json!({
+        "type": "media", "media_type": "video", "url": "https://example.com/video.mp4",
+        "media_fit": "fit_crop", "position": { "horizontal": "start", "vertical": "top" },
+    });
+    let page = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(200), clip),
+            sized(
+                json!("100%"),
+                json!(30),
+                button("halt", json!({ "button_click": ["pager_pause"] })),
+            ),
+            sized(
+                json!("100%"),
+                json!(30),
+                button("resume", json!({ "button_click": ["pager_resume"] })),
+            ),
+        ],
+    );
+    let story = json!({
+        "type": "pager_controller", "identifier": "story",
+        "view": { "type": "pager", "items": [{ "identifier": "one", "view": page }] },
+    });
+    let mut scene = Scene::with(cx, full(story), host, |_| {});
+    let player = player.borrow_mut().take().unwrap();
+
+    assert_eq!(player.fit, MediaFit::FitCrop);
+    assert_eq!(
+        player.position,
+        Some(Position {
+            horizontal: HorizontalPosition::Start,
+            vertical: VerticalPosition::Top,
+        })
+    );
+    assert!(!scene.cx.update(|_, cx| player.is_held(cx)));
+    scene.click("halt");
+    assert!(scene.cx.update(|_, cx| player.is_held(cx)));
+    scene.click("resume");
+    assert!(!scene.cx.update(|_, cx| player.is_held(cx)));
 }
 
 /// What the host heard about the place of its view, in order.

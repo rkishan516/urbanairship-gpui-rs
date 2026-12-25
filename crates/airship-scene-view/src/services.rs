@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use airship_layout::model::{AsyncViewAuth, MediaType, NodeId, VideoOptions};
+use airship_layout::model::{AsyncViewAuth, MediaFit, MediaType, NodeId, Position, VideoOptions};
 use airship_layout::scene::{
     AsyncViewError, InputToValidate, InputVerdict, SceneEvent, VideoPlayback,
 };
@@ -131,6 +131,10 @@ pub struct VideoPlayer {
     pub url: String,
     pub media_type: MediaType,
     pub options: VideoOptions,
+    /// How the picture fills the place.
+    pub fit: MediaFit,
+    /// Where [`MediaFit::FitCrop`] crops. The Web SDK crops every video around its middle.
+    pub position: Option<Position>,
     /// Whether it is a decoration behind other content.
     pub is_background: bool,
     pub place: HostPlace,
@@ -144,6 +148,15 @@ impl VideoPlayer {
             .upgrade()
             .map(|scene| scene.read(cx).state().video(self.node))
             .unwrap_or_default()
+    }
+
+    /// Whether the pages around the video stand still, because a button or a long press paused
+    /// them. The video pauses with them, and [`Self::set_playing`] is not for that.
+    pub fn is_held(&self, cx: &App) -> bool {
+        self.scene
+            .upgrade()
+            .and_then(|scene| scene.read(cx).state().pager(self.node))
+            .is_some_and(|pager| pager.is_paused)
     }
 
     /// The user used the player's own play button.

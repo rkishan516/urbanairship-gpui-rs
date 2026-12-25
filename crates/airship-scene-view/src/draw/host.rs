@@ -66,6 +66,8 @@ impl SceneView {
             url: url.clone(),
             media_type: media.media_type,
             options,
+            fit: media.media_fit,
+            position: media.position,
             is_background: false,
             place: self.place_of(view, cx),
             node: view.id,
