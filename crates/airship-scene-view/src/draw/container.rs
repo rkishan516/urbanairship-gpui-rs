@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Container, ContainerItem, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View,
-    ViewKind,
+    Container, ContainerItem, Dimension, Direction, LinearLayout, Margin, MediaType, Position,
+    ScrollLayout, VerticalPosition, View, ViewKind,
 };
 use airship_ui::{FocusRing, Layers, ScrollArea, ScrollState};
 use gpui::{
@@ -41,6 +41,7 @@ impl SceneView {
         let mut children = self.draw_backdrops(view.id, &container.backgrounds, inside, cx);
         let mut layers = Layers::default();
         for item in &container.items {
+            let (position, margin) = place_of(item, inside);
             // In a container that hugs its content, a part of the height means a
             // part of what the other items need.
             let follows = has_natural_height
@@ -53,8 +54,8 @@ impl SceneView {
             if !children.is_empty() {
                 parent.behind = None;
             }
-            let across = style::across(item.position.horizontal, is_rtl);
-            let down = style::down(item.position.vertical);
+            let across = style::across(position.horizontal, is_rtl);
+            let down = style::down(position.vertical);
             let mut slot = Slot::new(item.size, parent).in_corners_of(parent, across, down);
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
@@ -62,21 +63,21 @@ impl SceneView {
             if !slot.height.is_known() && can_scroll(&item.view) {
                 slot.shrink = Shrink::ToRoom;
             }
-            let mut open_edges = style::open_edges(item.size, item.margin, is_rtl);
-            let is_padded = can_pad(slot, item.margin, is_rtl);
+            let mut open_edges = style::open_edges(item.size, margin, is_rtl);
+            let is_padded = can_pad(slot, margin, is_rtl);
             let child = if is_padded {
-                open_edges = style::less(open_edges, item.margin, is_rtl);
-                let sides = Sides::without_margin(item.margin, is_rtl);
+                open_edges = style::less(open_edges, margin, is_rtl);
+                let sides = Sides::without_margin(margin, is_rtl);
                 let inside = slot.with_corners(sides.corners(slot.corners));
                 self.draw(&item.view, inside, window, cx).map(Nest::new)
             } else {
-                self.draw_item(&item.view, slot, item.margin, window, cx)
+                self.draw_item(&item.view, slot, margin, window, cx)
             };
             let Some(child) = child else { continue };
             let layer = layers.layer(open_edges, !self.is_in_what_is_tapped());
-            let mut cell = cell_of(item, slot, follows, is_rtl);
+            let mut cell = cell_of(slot, position, margin, follows, is_rtl);
             if is_padded {
-                cell = style::pad(cell, item.margin, is_rtl);
+                cell = style::pad(cell, margin, is_rtl);
             }
             children.push(child.into_layer(layer).within(cell).finish());
         }
@@ -303,11 +304,37 @@ fn can_pad(slot: Slot, margin: Margin, is_rtl: bool) -> bool {
         && is_simple(slot.height)
 }
 
-/// The one cell of the grid that a container is, for `item`. One that `follows` takes no part in
-/// the size of the cell.
-fn cell_of(item: &ContainerItem, slot: Slot, follows: bool, is_rtl: bool) -> StyleRefinement {
+/// Where a container puts `item`, and the margin that counts there.
+///
+/// A picture of free height gets the height of a container that has one, on top of
+/// its margin, and is in the middle of that. So the margin at the side it is placed
+/// at moves it, and the other one goes past the edge of the container.
+fn place_of(item: &ContainerItem, inside: Slot) -> (Position, Margin) {
+    let (mut position, mut margin) = (item.position, item.margin);
+    let is_picture =
+        matches!(&item.view.kind, ViewKind::Media(media) if media.media_type == MediaType::Image);
+    if is_picture && item.size.height == Dimension::Auto && inside.height.is_known() {
+        match position.vertical {
+            VerticalPosition::Top => (margin.top, margin.bottom) = (2. * margin.top, 0.),
+            VerticalPosition::Bottom => (margin.top, margin.bottom) = (0., 2. * margin.bottom),
+            VerticalPosition::Center => {}
+        }
+        position.vertical = VerticalPosition::Center;
+    }
+    (position, margin)
+}
+
+/// The one cell of the grid that a container is, for one item. One that `follows` takes no part
+/// in the size of the cell.
+fn cell_of(
+    slot: Slot,
+    position: Position,
+    margin: Margin,
+    follows: bool,
+    is_rtl: bool,
+) -> StyleRefinement {
     let cell = StyleRefinement::default().flex();
-    let cell = style::place(cell, item.position, is_rtl);
+    let cell = style::place(cell, position, is_rtl);
     let cell = if follows {
         cell.absolute().inset_0()
     } else {
@@ -316,7 +343,7 @@ fn cell_of(item: &ContainerItem, slot: Slot, follows: bool, is_rtl: bool) -> Sty
     match slot.width {
         // A child that is too wide shows its start, wherever it is placed.
         Extent::Points(width) if !is_rtl => {
-            cell.min_w(px(width) + style::points(item.margin.start + item.margin.end))
+            cell.min_w(px(width) + style::points(margin.start + margin.end))
         }
         _ => cell,
     }

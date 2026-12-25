@@ -94,3 +94,28 @@ fn a_picture_with_only_a_height_is_as_wide_as_its_proportions_say(cx: &mut TestA
         assert_eq!(scene.at("image").size, size_of(30., 30.), "{parent}");
     }
 }
+
+/// The Web SDK gives such a picture the whole height of the container, without
+/// taking its margins off, and shows it in the middle of that.
+#[gpui::test]
+fn a_picture_of_free_height_is_in_the_middle_of_its_container(cx: &mut TestAppContext) {
+    let top_of = |cx: &mut TestAppContext, vertical: &str, height: Value| {
+        let picture = json!({ "type": "container", "items": [{
+            "view": media(json!({})),
+            "size": { "width": 60, "height": "auto" },
+            "position": { "horizontal": "start", "vertical": vertical },
+            "margin": { "top": 20, "bottom": 10, "start": 0, "end": 0 },
+        }] });
+        let box_of = json!({ "size": { "width": 200, "height": height } });
+        let mut scene = Scene::settled(cx, layout(&modal(box_of, json!({}), picture)));
+        let (image, panel) = (scene.at("image"), scene.at("panel"));
+        assert_eq!(image.size, size_of(60., 60.));
+        f32::from(image.top() - panel.top())
+    };
+    assert_eq!(top_of(cx, "top", json!(100)), 40.);
+    assert_eq!(top_of(cx, "center", json!(100)), 25.);
+    assert_eq!(top_of(cx, "bottom", json!(100)), 10.);
+    for vertical in ["top", "center", "bottom"] {
+        assert_eq!(top_of(cx, vertical, json!("auto")), 20., "{vertical}");
+    }
+}
