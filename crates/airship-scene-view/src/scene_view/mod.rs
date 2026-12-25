@@ -26,6 +26,7 @@ pub(crate) use pager_gesture::{Press, Wheel};
 use crate::check::can_display;
 use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
 use crate::event::SceneViewEvent;
+use crate::paint_order::PaintOrder;
 use crate::presentation::{BannerMotion, exit_duration};
 use crate::services::SceneServices;
 
@@ -105,6 +106,7 @@ pub struct SceneView {
     pub(crate) label_runs: LabelRuns,
     pub(crate) controls: Controls,
     pub(crate) hosted: HashMap<NodeId, Hosted>,
+    pub(crate) paint_order: Rc<PaintOrder>,
     pub(crate) grid_widths: GridWidths,
     pub(crate) pagers: HashMap<NodeId, PagerMotion>,
     /// Events that came up while drawing.
@@ -181,6 +183,7 @@ impl SceneView {
             label_runs: LabelRuns::default(),
             controls: Controls::default(),
             hosted: HashMap::new(),
+            paint_order: Rc::default(),
             grid_widths: GridWidths::new(),
             pagers: HashMap::new(),
             later: Vec::new(),
@@ -328,6 +331,7 @@ impl Focusable for SceneView {
 
 impl Render for SceneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.paint_order.clear();
         if self.phase == Phase::Closed {
             return div().into_any_element();
         }

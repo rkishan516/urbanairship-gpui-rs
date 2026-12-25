@@ -14,6 +14,7 @@ use gpui::{
 };
 use serde_json::{Map, Value};
 
+use crate::paint_order::HostPlace;
 use crate::scene_view::SceneView;
 
 /// What a scene needs from the app around it.
@@ -104,6 +105,7 @@ pub enum HostView {
     },
     Web {
         url: String,
+        place: HostPlace,
     },
     Video(VideoPlayer),
 }
@@ -113,7 +115,7 @@ impl HostView {
     pub(crate) fn source(&self) -> &str {
         match self {
             Self::Custom { name, .. } => name,
-            Self::Web { url } => url,
+            Self::Web { url, .. } => url,
             Self::Video(video) => &video.url,
         }
     }
@@ -131,6 +133,7 @@ pub struct VideoPlayer {
     pub options: VideoOptions,
     /// Whether it is a decoration behind other content.
     pub is_background: bool,
+    pub place: HostPlace,
     pub(crate) node: NodeId,
 }
 

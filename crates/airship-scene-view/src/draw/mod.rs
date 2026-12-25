@@ -17,7 +17,7 @@ mod pager;
 
 use std::sync::Arc;
 
-use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
+use airship_layout::model::{CornerRadius, NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, round_clip};
 use gpui::{
@@ -33,6 +33,7 @@ pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
 pub(crate) use pager::{PagerMotion, SLIDE, Slide};
 
+use crate::paint_order::shows_itself;
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Slot};
 
@@ -224,6 +225,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selector = selector(view);
+        let cover = self.cover(view, slot);
         let name = match frame.name {
             Name::Inside => None,
             Name::Description => self.description(view.id),
@@ -242,6 +244,7 @@ impl SceneView {
                     button.style().refine(&frame.layout);
                     self.dress(button.relative(), view, slot)
                 })
+                .children(cover)
                 .children(frame.children)
                 .into_any_element();
         }
@@ -257,8 +260,30 @@ impl SceneView {
             })
             .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
+            .children(cover)
             .children(frame.children);
         round_clip(element).into_any_element()
+    }
+
+    /// What notes that `view` hides the views of the host under it, if it does. Content comes
+    /// after it, so that a host view inside is not under it.
+    fn cover(&self, view: &View, slot: Slot) -> Option<AnyElement> {
+        let background = self.state.background_color(view.id);
+        let is_cover = shows_itself(view) || background.is_some_and(|color| color.alpha >= 1.);
+        let border = self.state.border(view.id);
+        let border = border.and_then(|it| it.stroke_width).unwrap_or(0.);
+        is_cover
+            .then(|| self.cover_marker(self.corners(view, slot), border))
+            .flatten()
+    }
+
+    /// Nothing while the scene has no view of the host that it could cover.
+    fn cover_marker(&self, corners: CornerRadius, border: f64) -> Option<AnyElement> {
+        let has_hosts = self.hosted.values().any(Hosted::is_drawn);
+        has_hosts.then(|| {
+            let marker = self.paint_order.marker(None, corners, border);
+            marker.into_any_element()
+        })
     }
 
     /// A button that taps `view`. The press stays with it, so that the pager

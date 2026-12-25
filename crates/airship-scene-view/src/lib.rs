@@ -19,6 +19,7 @@
 mod check;
 mod draw;
 mod event;
+mod paint_order;
 mod presentation;
 mod scene_view;
 mod services;
@@ -26,6 +27,7 @@ mod style;
 
 pub use check::{NotDisplayable, Obstacle, can_display};
 pub use event::SceneViewEvent;
+pub use paint_order::{HostPatch, HostPlace};
 pub use scene_view::{SceneOptions, SceneView};
 pub use services::{HostArea, HostAreaFollower};
 pub use services::{HostNeed, HostView, SceneServices, VideoPlayer};
