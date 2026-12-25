@@ -14,10 +14,10 @@ use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEvent, SceneState};
-use airship_ui::Scheme;
+use airship_ui::{Scheme, ScrollState};
 use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, IntoElement, MouseDownEvent, Render,
-    ScrollHandle, Subscription, Task, Window, div,
+    Subscription, Task, Window, div,
 };
 
 use clock::Clock;
@@ -100,7 +100,7 @@ pub struct SceneView {
     /// pager or the banner behind it.
     pub(crate) is_press_taken: bool,
 
-    pub(crate) scrolls: HashMap<NodeId, ScrollHandle>,
+    pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) radials: HashMap<(NodeId, usize), Radial>,
     pub(crate) images: HashMap<(NodeId, usize), RetainedImage>,
     /// The media that the page waits for.

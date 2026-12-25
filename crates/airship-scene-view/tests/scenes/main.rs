@@ -18,5 +18,6 @@ mod inference;
 mod modal;
 mod pagers;
 mod sample;
+mod scrolling;
 mod support;
 mod texts;

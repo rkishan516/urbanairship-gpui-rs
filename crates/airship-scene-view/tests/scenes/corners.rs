@@ -48,11 +48,13 @@ fn what_scrolls_is_cut_by_round_corners(cx: &mut TestAppContext) {
     let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": tall });
     let mut scene = Scene::open(cx, rounded(view));
     scene.wait(0.5);
-    assert_eq!(in_corners(&mut scene, 10.), ["red"; 4]);
+    // The scroll bar lies in the corners on the right.
+    let beside_the_bar = ["red", "other", "other", "red"];
+    assert_eq!(in_corners(&mut scene, 10.), beside_the_bar);
     assert_eq!(in_corners(&mut scene, 2.), ["other"; 4], "at rest");
     let middle = scene.at("panel").center();
     scene.wheel(middle, point(px(0.), px(-50.)));
-    assert_eq!(in_corners(&mut scene, 10.), ["red"; 4]);
+    assert_eq!(in_corners(&mut scene, 10.), beside_the_bar);
     assert_eq!(in_corners(&mut scene, 2.), ["other"; 4], "on its way");
 }
 
