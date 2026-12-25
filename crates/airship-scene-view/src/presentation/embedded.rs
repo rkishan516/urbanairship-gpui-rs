@@ -1,9 +1,9 @@
-use airship_layout::model::{Dimension, EmbeddedPlacement, Presentation};
-use gpui::{AnyElement, Context, Window, div, prelude::*};
+use airship_layout::model::{ConstrainedSize, Dimension, EmbeddedPlacement, Presentation};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, relative};
 
-use super::Panel;
+use super::{Panel, limit};
 use crate::scene_view::SceneView;
-use crate::style;
+use crate::style::{self, Extent};
 
 fn takes_height_from_host(placement: &EmbeddedPlacement) -> bool {
     matches!(placement.size.height, Dimension::Percent(_))
@@ -12,7 +12,7 @@ fn takes_height_from_host(placement: &EmbeddedPlacement) -> bool {
 impl SceneView {
     /// Whether this is an embedded scene whose height is a share of the height of the host's
     /// element. The host has to give that element a height then. Any other embedded scene
-    /// brings its height along.
+    /// brings its height along, and is in the middle of an element that is higher.
     pub fn takes_height_from_host(&self) -> bool {
         let Presentation::Embedded(embedded) = &self.state.layout().presentation else {
             return false;
@@ -21,17 +21,35 @@ impl SceneView {
         takes_height_from_host(placement)
     }
 
-    /// Fills the element of the host, or takes the height of its content.
+    /// The scene in the middle of the host's element, as in the Web SDK.
+    ///
+    /// The element keeps the height that the host gives it. Without one it is as high as the
+    /// scene with its margins, where a percentage counts as `auto`. After that a percentage is a
+    /// part of the whole element, margins included. Only the width ends at the margins. A scene
+    /// that is too high in pixels or by its content begins at its top margin, and the element
+    /// cuts off the rest.
     pub(super) fn present_embedded(
         &mut self,
         placement: &EmbeddedPlacement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let has_height = takes_height_from_host(placement);
+        let size = placement.size;
+        let is_share = takes_height_from_host(placement);
+        let is_rtl = self.state.environment().is_rtl();
         let appearance = self.embedded_appearance(window, cx);
+        let has_height = size.height != Dimension::Auto;
         let panel = Panel {
-            size: placement.size,
+            size: ConstrainedSize {
+                height: if has_height {
+                    Dimension::Percent(100.)
+                } else {
+                    Dimension::Auto
+                },
+                min_height: None,
+                max_height: None,
+                ..size
+            },
             border: placement.border.clone(),
             background: placement.background_color.clone(),
             shadow: None,
@@ -45,17 +63,35 @@ impl SceneView {
             .left(appearance.shift.x)
             .top(appearance.shift.y)
             .opacity(appearance.opacity);
-        let space = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
+        let (left, right) = style::left_and_right(placement.margin, is_rtl);
+        let panel = panel
+            .ml(style::points(left.max(0.)))
+            .mr(style::points(right.max(0.)));
+
+        let row = div()
             .w_full()
-            .min_h_0()
-            .when(has_height, |space| space.h_full())
-            .overflow_hidden();
-        style::pad(space, placement.margin, self.state.environment().is_rtl())
-            .child(panel)
+            .flex()
+            .justify_center()
+            .mt(style::points(placement.margin.top.max(0.)))
+            .mb(style::points(placement.margin.bottom.max(0.)));
+        let mut row = match Extent::new(size.height, true) {
+            Extent::Points(value) => row.h(px(value)),
+            Extent::Part(part) => row.h(relative(part)),
+            Extent::Hug => row,
+        };
+        row.style().min_size.height = size.min_height.and_then(|it| limit(it, None));
+        row.style().max_size.height = size.max_height.and_then(|it| limit(it, None));
+        // The track of a grid is what a percentage counts from, also when the height of the
+        // track comes from its content. One that grows with the content keeps a scene that is
+        // too high at its top margin.
+        div()
+            .grid()
+            .grid_cols(1)
+            .when(is_share, |place| place.grid_rows(1))
+            .items_center()
+            .size_full()
+            .overflow_hidden()
+            .child(row.child(panel))
             .into_any_element()
     }
 }

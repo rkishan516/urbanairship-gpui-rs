@@ -26,11 +26,15 @@ fn placeholder<E: IntoElement>(draw: impl Fn(&mut Window, &mut App) -> E + 'stat
 /// Shows the most important message, and after it is closed the next one. A message that
 /// shows stays until it is closed, also when a more important one comes.
 ///
-/// The view is as wide as its parent, and as high as the message. A message whose height is a
-/// percentage takes it of the parent, so give the parent a height. Without one, a percentage
-/// below 100 can cut the message off. If the parent is in a flex column, for example, a message
-/// with a height of 80 % shows only the upper 80 % of its content, and nobody can click the
-/// rest. Without a message the view is as high as its placeholder.
+/// The view is as wide as its parent, and as high as the message with its margins. GPUI does not
+/// tell it whether the parent has more room, so an app that wants the message in the middle of a
+/// higher parent centres the view there.
+///
+/// A message whose height is a percentage takes it of the parent instead, and is in the middle
+/// of it. Give the parent a height then, and no other children. Without a height, a percentage
+/// below 100 cuts the message off. With a height of 80 %, for example, it shows only 80 % of its
+/// content, and nobody can click the rest. Without a message the view is as high as its
+/// placeholder.
 ///
 /// Every view shows a copy of its own, on a page of its own, and counts as displayed when it is
 /// first drawn with the message. Only the first display of a message is an impression. While the

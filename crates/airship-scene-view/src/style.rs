@@ -218,7 +218,7 @@ impl Sides {
     }
 }
 
-fn left_and_right(margin: Margin, is_rtl: bool) -> (f64, f64) {
+pub(crate) fn left_and_right(margin: Margin, is_rtl: bool) -> (f64, f64) {
     if is_rtl {
         (margin.end, margin.start)
     } else {
