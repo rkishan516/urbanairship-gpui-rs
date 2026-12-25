@@ -98,14 +98,15 @@ fn parse(document: &Value, config: &Config) -> Option<FeatureSet> {
 
 #[derive(Clone)]
 struct State {
-    /// `None` until the app or the user chooses. The default counts until then.
+    /// `None` until the app or the user chooses. The default counts until then. Opt-in mode
+    /// starts with the choice of nothing.
     stored: Option<FeatureSet>,
     remotely_disabled: FeatureSet,
 }
 
 struct Inner {
     storage: Arc<dyn Storage>,
-    /// What is on while nothing is stored: nothing in opt-in mode.
+    /// What is on while nothing is stored.
     default_enabled: FeatureSet,
     analytics_allowed: bool,
     state: RwLock<State>,
@@ -142,15 +143,19 @@ pub struct PrivacyManager(Arc<Inner>);
 impl PrivacyManager {
     pub fn new(storage: Arc<dyn Storage>, config: &Config) -> Result<Self> {
         let stored = storage.get(KEY)?;
-        let stored = stored.as_ref().and_then(|document| parse(document, config));
-        let default_enabled = if config.data_collection_opt_in {
-            FeatureSet::new()
-        } else {
-            config.enabled_features.clone()
-        };
+        let mut stored = stored.as_ref().and_then(|document| parse(document, config));
+        if stored.is_none() && config.data_collection_opt_in {
+            // A later version of the app may leave opt-in mode. Who was never asked did not agree.
+            let features = FeatureSet::new();
+            let document = Document {
+                features: &features,
+            };
+            storage.write(KEY, &document)?;
+            stored = Some(features);
+        }
         Ok(Self(Arc::new(Inner {
             storage,
-            default_enabled,
+            default_enabled: config.enabled_features.clone(),
             analytics_allowed: !config.disable_analytics,
             state: RwLock::new(State {
                 stored,
