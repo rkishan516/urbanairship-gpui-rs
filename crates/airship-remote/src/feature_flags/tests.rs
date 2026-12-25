@@ -367,13 +367,27 @@ async fn a_deferred_flag_is_decided_by_the_server() {
     let flag = fixture.cool().await;
     assert!(flag.eligible);
     assert_eq!(flag.data, Some(json!({ "a": 1 })));
-    assert_eq!(
-        fixture.interaction(&flag).await["reporting_metadata"],
-        json!({ "flag": "deferred" })
-    );
     let body = json_body(&fixture.harness.transport.requests_to(DEFERRED_PATH)[0]);
     assert_eq!(body["channel_id"], "channel-1");
     assert_eq!(body["contact_id"], "contact-1");
+}
+
+#[tokio::test]
+async fn an_interaction_with_a_deferred_flag_reports_the_metadata_of_the_listing() {
+    for is_eligible in [true, false] {
+        let fixture = Fixture::new(&[cool_deferred(json!({}))]);
+        let answer = json!({
+            "is_eligible": is_eligible,
+            "reporting_metadata": { "flag": "deferred" },
+        });
+        fixture.answer([json_response(200, answer)]);
+        let flag = fixture.cool().await;
+        assert_eq!(flag.eligible, is_eligible);
+        assert_eq!(
+            fixture.interaction(&flag).await["reporting_metadata"],
+            json!({ "flag": "cool" })
+        );
+    }
 }
 
 #[tokio::test]

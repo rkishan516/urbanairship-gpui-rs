@@ -173,6 +173,7 @@ superseded, latest first.
 
 | Rule | Origin |
 | --- | --- |
+| `reporting_metadata` of an answer is not used. Interactions report that of the listing | web |
 | Answers are kept for 10 minutes by default | web |
 | `ttl` replaces the default, with a minimum of 60 s | mobile |
 | An answer belongs to one URL, `last_updated`, channel and contact | ours |
