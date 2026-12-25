@@ -1,11 +1,13 @@
 //! The message for one embedded id in one window, whichever views there are for it.
 
-use std::sync::Arc;
+use std::{panic::Location, sync::Arc};
 
 use airship::{DisplayOutcome, EmbeddedMessage, EmbeddedViews, SceneSession};
 use airship_scene_view::{SceneView, SceneViewEvent};
 use gpui::{
-    App, AppContext, Context, Entity, EntityId, Subscription, Task, WeakEntity, Window, WindowId,
+    AnyElement, App, AppContext, Bounds, Context, Element, ElementId, Entity, EntityId,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Subscription, Task,
+    WeakEntity, Window, WindowId,
 };
 
 use crate::{
@@ -13,6 +15,19 @@ use crate::{
     sdk::{self, AirshipExt, Sdk},
 };
 
+/// One message for all views with the same embedded id in the same window.
+///
+/// While such views are on the page, exactly one of them has the message and draws it: the one
+/// that came first. The others have no message and draw their placeholder. When it leaves the
+/// page, the next one has the message, with the same [`SceneView`], so the message goes on
+/// where it was and is not displayed a second time.
+///
+/// While no such view is on the page, the message waits for all of them. Each says that it has
+/// it, and the first to come on the page gets it.
+///
+/// GPUI tells only after a frame which views were in it. The views in a frame therefore settle
+/// among themselves, with [`DrawnOnce`], which of them draws the message there: the one that
+/// has it, or if that one is not in the frame, the first that is new on the page.
 pub(crate) struct Slot {
     id: String,
     offers: EmbeddedViews,
@@ -23,8 +38,8 @@ pub(crate) struct Slot {
     showing: Option<Showing>,
     /// The views that are drawn, in the order in which they came.
     on_page: Vec<EntityId>,
-    /// The view that shows the message. It stays the one while no view is drawn.
-    host: Option<EntityId>,
+    /// The view that draws the message in the frame that is under way.
+    drawn_by: Option<EntityId>,
     _follow: Task<()>,
 }
 
@@ -34,6 +49,17 @@ pub(crate) struct Showing {
     pub is_displayed: bool,
     session: SceneSession,
     _events: Subscription,
+}
+
+/// What a view draws in a frame.
+pub(crate) enum Content {
+    /// Drawn with [`DrawnOnce`], because another view may draw the message in the same frame.
+    Scene(Entity<SceneView>),
+    /// Nothing yet. A message counts as displayed when it is first rendered, and the app may
+    /// render its views hidden. They keep it back until one of them is on the page. The
+    /// placeholder would say meanwhile that there is no message.
+    KeptBack,
+    Placeholder,
 }
 
 /// Where the views of a window find the slot that they share.
@@ -46,6 +72,14 @@ struct Key {
     slot: WeakEntity<Slot>,
 }
 
+/// Runs after the frame that is under way, and before the next one.
+pub(crate) fn after_frame<T: 'static>(cx: &mut Context<T>, act: impl FnOnce(&mut T) + 'static) {
+    let entity = cx.weak_entity();
+    cx.defer(move |cx| {
+        entity.update(cx, |entity, _| act(entity)).ok();
+    });
+}
+
 /// There is none if the SDK does not run.
 pub(crate) fn slot(id: &str, window: &mut Window, cx: &mut App) -> Option<Entity<Slot>> {
     let window_id = window.window_handle().window_id();
@@ -54,8 +88,9 @@ pub(crate) fn slot(id: &str, window: &mut Window, cx: &mut App) -> Option<Entity
         .iter()
         .find(|it| it.window == window_id && it.id == id)
         .and_then(|it| it.slot.upgrade());
-    if known.is_some() {
-        return known;
+    if let Some(slot) = known {
+        slot.update(cx, |slot, cx| slot.refresh(window, cx));
+        return Some(slot);
     }
     let slot = cx.new(|cx| Slot::new(id, window, cx));
     let key = Key {
@@ -81,7 +116,13 @@ impl Slot {
                     return;
                 }
                 // Fails while the app keeps the views without a window.
-                this.update_in(cx, Self::show_first).ok();
+                this.update_in(cx, |this, window, cx| {
+                    this.show_first(window, cx);
+                    // A view that was made during a draw has taken over the change already, but
+                    // GPUI drops a notification from a draw.
+                    cx.notify();
+                })
+                .ok();
             }
         });
         let mut this = Self {
@@ -91,7 +132,7 @@ impl Slot {
             closed: Vec::new(),
             showing: None,
             on_page: Vec::new(),
-            host: None,
+            drawn_by: None,
             _follow: follow,
         };
         this.refresh(window, cx);
@@ -111,25 +152,57 @@ impl Slot {
         self.listed = listed;
     }
 
-    /// The message, if `view` is the place for it.
+    /// The message, if `view` has it.
     pub fn showing_in(&self, view: EntityId) -> Option<&Showing> {
-        let is_place = self.host.is_none_or(|host| host == view);
-        self.showing.as_ref().filter(|_| is_place)
+        let has_it = self.on_page.is_empty() || self.is_first(view);
+        self.showing.as_ref().filter(|_| has_it)
+    }
+
+    pub fn content_of(&self, view: EntityId) -> Content {
+        let Some(showing) = &self.showing else {
+            return Content::Placeholder;
+        };
+        if self.is_on_page(view) && !self.is_first(view) {
+            Content::Placeholder
+        } else if showing.is_displayed || !self.on_page.is_empty() {
+            Content::Scene(showing.view.clone())
+        } else {
+            Content::KeptBack
+        }
     }
 
     pub fn is_on_page(&self, view: EntityId) -> bool {
         self.on_page.contains(&view)
     }
 
+    fn is_first(&self, view: EntityId) -> bool {
+        self.on_page.first() == Some(&view)
+    }
+
+    /// Whether `view` draws the message in the frame that is under way. A view that is new on
+    /// the page loses it again if the one that has the message asks after it.
+    fn claim(&mut self, view: EntityId, cx: &mut Context<Self>) -> bool {
+        if self.drawn_by.is_none() {
+            after_frame(cx, |slot| slot.drawn_by = None);
+        }
+        if self.drawn_by.is_none() || self.is_first(view) {
+            self.drawn_by = Some(view);
+        }
+        self.drawn_by == Some(view)
+    }
+
     pub fn came_on_page(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         self.on_page.push(view);
         self.show_first(window, cx);
-        self.choose_host(window, cx);
+        cx.notify();
+        self.sync_clock(window, cx);
     }
 
+    /// The view is no longer drawn, or gone for good.
     pub fn left_page(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         self.on_page.retain(|it| *it != view);
-        self.choose_host(window, cx);
+        cx.notify();
+        self.sync_clock(window, cx);
     }
 
     /// The window of the view closed, but the app keeps the view.
@@ -140,19 +213,6 @@ impl Slot {
         {
             showing.view.update(cx, |view, _| view.window_closed());
         }
-    }
-
-    /// The view is gone for good.
-    pub fn forget(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        self.host = self.host.filter(|host| *host != view);
-        self.left_page(view, window, cx);
-    }
-
-    fn choose_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.host.is_some_and(|host| self.is_on_page(host)) {
-            self.host = self.on_page.first().copied().or(self.host);
-        }
-        self.sync_clock(window, cx);
         cx.notify();
     }
 
@@ -232,6 +292,78 @@ impl Slot {
         {
             self.close(message, outcome);
             self.show_first(window, cx);
+        }
+    }
+}
+
+/// Draws the message, but only in one view per frame.
+///
+/// GPUI places all elements of a frame before it paints the first one. When a view is asked to
+/// paint, it is therefore settled which view draws the message.
+pub(crate) struct DrawnOnce {
+    slot: Entity<Slot>,
+    view: EntityId,
+    scene: AnyElement,
+}
+
+impl DrawnOnce {
+    pub fn new(slot: Entity<Slot>, view: EntityId, scene: Entity<SceneView>) -> Self {
+        Self {
+            slot,
+            view,
+            scene: scene.into_any_element(),
+        }
+    }
+}
+
+impl Element for DrawnOnce {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.scene.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.slot.update(cx, |slot, cx| slot.claim(self.view, cx)) {
+            self.scene.prepaint(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if self.slot.read(cx).drawn_by == Some(self.view) {
+            self.scene.paint(window, cx);
         }
     }
 }
