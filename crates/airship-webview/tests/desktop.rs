@@ -199,7 +199,8 @@ async fn a_page_in_the_place_of_a_video_does_not_speak_for_it(
     run: &mut Run<'_>,
     ours: &Server,
 ) -> Outcome {
-    let script = "ipc.postMessage(JSON.stringify({ player: 'ended' })); \
+    let script = "for (const said of [{ player: 'ready', playing: true, muted: true }, \
+                  { player: 'ended' }]) ipc.postMessage(JSON.stringify(said)); \
                   setTimeout(() => say('spoke'), 1000);";
     run.open(video("youtube", &ours.page("speaks", script)))?;
     run.until("the page spoke", |_| ours.heard("spoke")).await?;
