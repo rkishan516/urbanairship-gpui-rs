@@ -10,15 +10,25 @@ export function languageOf(lines) {
 
 /**
  * Why a run cannot be compared, or null. `ended` is how the client ended, `result` its result.json
- * and `mayFail` the ops that may be refused. Code 1 alone is no reason: a client also uses it for a
- * refused request, which the comparison shows.
+ * and `mayFail` the ops that may be refused. A request that was refused or lost is a reason of its
+ * own, because the comparison would show what follows from it as a difference between the SDKs.
  */
 export function runProblem(ended, result, mayFail = []) {
   if (ended.cut) return ended.cut;
   if (![0, 1].includes(ended.code) || !result) return `ended with code ${ended.code}${result ? '' : ' and left no result'}`;
   const failed = result.steps.find((step) => !step.ok && !mayFail.includes(step.op));
   if (failed) return `step ${failed.index} (${failed.op}) failed: ${failed.error}`;
-  return result.error ?? null;
+  if (result.error) return result.error;
+  const problems = (result.problems ?? []).filter((problem) => !mayFail.includes(problem.op)).map(refusedRequest);
+  problems.push(...(result.harness_errors ?? []).map(({ where, error }) => `${where}: ${error}`));
+  if (problems.length > 0) return `${problems[0]}${problems.length > 1 ? `, and ${problems.length - 1} more` : ''}`;
+  const explained = result.steps.some((step) => !step.ok) || (result.problems ?? []).length > 0;
+  return ended.code === 1 && !explained ? 'ended with code 1 and names no reason' : null;
+}
+
+function refusedRequest({ op, method, path, status, error }) {
+  const where = method ? `${method} ${path} in ${op} got ${status ?? 'no answer'}` : op;
+  return error ? `${where}: ${error}` : where;
 }
 
 export function flowLine({ name, open, covered, problem }) {

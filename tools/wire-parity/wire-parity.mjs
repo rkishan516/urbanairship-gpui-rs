@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { endBrowserOf } from '../web-reference/lib/cdp.mjs';
 import { readRecording } from '../web-reference/lib/recording.mjs';
-import { compare, renderText } from '../web-reference/wirediff.mjs';
+import { compare, nothingCompared, renderText } from '../web-reference/wirediff.mjs';
 import { exitCode, flowLine, languageOf, runProblem } from './lib/outcome.mjs';
 import { allowListFrom, builtPrograms, CARGO_BUILD, chosenFlows, flowsFrom, parseArguments, USAGE, UsageError } from './lib/plan.mjs';
 import { Processes } from './lib/processes.mjs';
@@ -77,6 +77,8 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
           limitMs: RUN_LIMIT_MS,
         });
         if (side === 'web' && ended.cut) endBrowserOf(kept);
+        const dead = server.endedBy();
+        if (dead !== undefined) return { problem: `${side}: the mock server ended with code ${dead} before the flow did` };
         const result = join(last, 'result.json');
         const problem = runProblem(ended, existsSync(result) ? readJson(result) : null, flow.may_fail);
         if (problem) return { problem: `${side}, run ${index + 1}: ${problem}` };
@@ -110,7 +112,8 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
         const report = compare(web.lines, ours.lines, { allow, names: { left: 'Web SDK', right: 'this SDK' } });
         writeFileSync(join(directory, 'wirediff.txt'), renderText(report));
         writeFileSync(join(directory, 'wirediff.json'), `${JSON.stringify(report, null, 2)}\n`);
-        Object.assign(outcome, { open: report.open, covered: report.covered });
+        const nothing = nothingCompared(report);
+        Object.assign(outcome, nothing ? { problem: nothing } : { open: report.open, covered: report.covered });
         for (const entry of allow) {
           seen.add(entry);
           if (!report.unused_allow.includes(entry)) needed.add(entry);

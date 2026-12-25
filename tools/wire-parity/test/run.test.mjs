@@ -15,13 +15,23 @@ const TOOL = fileURLToPath(new URL('../wire-parity.mjs', import.meta.url));
  */
 const SERVER = "console.log('url  http://mock/' + process.pid); setInterval(() => {}, 1000)";
 
+/** Stands for a client that reached no server. */
+const SILENT = `
+  const fs = require('node:fs');
+  const [out] = process.argv.slice(1);
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(out + '/requests.jsonl', '');
+  fs.writeFileSync(out + '/result.json', JSON.stringify({ steps: [] }));
+`;
+
 /**
  * Stands for a client. It registers a channel and sends one request per word of `sends`. It adds
  * its run to a file in the directory it keeps, as a client adds to its storage.
  */
 const CLIENT = `
   const fs = require('node:fs');
-  const [out, kept, sends, step] = process.argv.slice(1);
+  const [out, kept, sends, step, pause] = process.argv.slice(1);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(pause ?? 0));
   fs.mkdirSync(out, { recursive: true });
   fs.mkdirSync(kept, { recursive: true });
   fs.appendFileSync(kept + '/runs', 'x');
@@ -35,10 +45,10 @@ const CLIENT = `
 
 const node = (source, ...args) => ({ file: process.execPath, args: ['-e', source, ...args] });
 
-function programs({ web = 'a b', ours = 'a b', webStep = '', server = SERVER } = {}) {
+function programs({ web = 'a b', ours = 'a b', webStep = '', server = SERVER, flowServer = server, webClient = CLIENT, pause = 0 } = {}) {
   return {
-    mock: () => node(server),
-    web: ({ out, kept, language }) => ({ ...node(CLIENT, out, kept, web, webStep), env: { SEEN_LANGUAGE: language } }),
+    mock: ({ name }) => node(name === 'small' ? flowServer : server),
+    web: ({ out, kept, language }) => ({ ...node(webClient, out, kept, web, webStep, pause), env: { SEEN_LANGUAGE: language } }),
     ours: ({ out, kept }) => node(CLIENT, out, kept, ours),
   };
 }
@@ -103,6 +113,21 @@ test('a flow with a step that failed has no result, and its servers are gone', a
   assert.equal(code, 2);
   assert.match(printed, /^small +failed +web, run 1: step 1 \(event\) failed: no name/m);
   serverIsGone(read('small/web/1/result.json').site);
+  removed(out);
+});
+
+test('a flow whose server ended before the clients did has no result', async () => {
+  const dying = "console.log('url  http://mock/' + process.pid); setTimeout(() => process.exit(3), 50)";
+  const { code, printed, out } = await compared({ flowServer: dying, pause: 400 });
+  assert.equal(code, 2);
+  assert.match(printed, /^small +failed +web: the mock server ended with code 3 before the flow did/m);
+  removed(out);
+});
+
+test('a flow in which a client sent nothing has no result', async () => {
+  const { code, printed, out } = await compared({ webClient: SILENT });
+  assert.equal(code, 2);
+  assert.match(printed, /^small +failed +Web SDK: no request of the SDK/m);
   removed(out);
 });
 
