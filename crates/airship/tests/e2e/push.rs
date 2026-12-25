@@ -228,6 +228,36 @@ async fn the_opt_in_follows_the_permission_and_the_feature() {
 }
 
 #[tokio::test]
+async fn the_notification_permission_is_told_the_way_a_browser_tells_it() {
+    use airship::NotificationPermission::{Denied, Granted, Prompt};
+    let app = App::registered().await;
+    let push = app.airship.push();
+    assert!(push.is_supported(), "the SDK was given a push service");
+    let permission = app.wait_for(push.notification_permission()).await;
+    assert_eq!(permission, None, "nothing on this host grants or denies");
+
+    let user = Arc::new(FakePermission::answered_with(PermissionStatus::Granted));
+    let permissions = app.airship.permissions();
+    permissions.set_delegate(Permission::DisplayNotifications, user.clone());
+    let told = [
+        (PermissionStatus::NotDetermined, Some(Prompt)),
+        (PermissionStatus::Denied, Some(Denied)),
+        (PermissionStatus::Granted, Some(Granted)),
+        (PermissionStatus::NotSupported, None),
+    ];
+    for (status, expected) in told {
+        user.change_to(status);
+        let permission = app.wait_for(push.notification_permission()).await;
+        assert_eq!(permission, expected, "while the host says {status:?}");
+    }
+    assert_eq!(
+        serde_json::json!([Granted, Denied, Prompt]).to_string(),
+        r#"["granted","denied","prompt"]"#
+    );
+    app.finish().await;
+}
+
+#[tokio::test]
 async fn a_restart_keeps_the_subscription() {
     let world = World::new().await;
     let first = world.launch();
@@ -263,6 +293,32 @@ async fn without_a_push_service_there_is_no_push() {
         "{refused:?}"
     );
     crate::support::assert_no_violations(&world.server);
+}
+
+/// The web resolves true or false. Here an error says why the server does not know yet.
+#[tokio::test]
+async fn an_opt_out_tells_whether_the_server_knows_and_only_register_ends_it() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let (app, _events) = app.subscribed().await;
+    app.settle().await;
+
+    world.network.disconnect();
+    let unheard = app.wait_for(app.airship.push().opt_out()).await;
+    assert!(unheard.is_err(), "{unheard:?}");
+    assert!(!app.airship.push().is_opted_in(), "the choice stands");
+    world.network.connect();
+    app.until_opted_in(false).await;
+    assert_eq!(app.wait_for(app.airship.push().opt_out()).await, Ok(()));
+
+    app.airship.foreground();
+    app.settle().await;
+    assert!(!app.airship.push().is_opted_in());
+    assert_eq!(app.channel().registration["opt_in"], false);
+    app.wait_for(app.airship.register()).await.unwrap();
+    app.until_opted_in(true).await;
+    app.finish().await;
 }
 
 #[tokio::test]
