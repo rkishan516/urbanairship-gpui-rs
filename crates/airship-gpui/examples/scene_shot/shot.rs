@@ -114,22 +114,25 @@ fn glyphs_of(window: &Window) -> Vec<Glyph> {
     let plain = scene
         .monochrome_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color)));
+        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
     let smoothed = scene
         .subpixel_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color)));
+        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
     let coloured = scene
         .polychrome_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, None));
+        .map(|it| (it.bounds, it.content_mask.bounds, None, it.order));
     plain
         .chain(smoothed)
         .chain(coloured)
-        .filter_map(|(bounds, mask, color)| {
+        .filter_map(|(bounds, mask, color, order)| {
+            let mask = rect_of(mask, scale);
             Some(Glyph {
-                rect: rect_of(bounds, scale).common(rect_of(mask, scale))?,
+                rect: rect_of(bounds, scale).common(mask)?,
+                mask,
                 color: color.map(bytes_of),
+                order,
             })
         })
         .collect()
@@ -143,15 +146,23 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
         .into_iter()
         .map(|quad| {
             let widths = quad.border_widths;
+            let radii = quad.corner_radii;
             let has_width = [widths.top, widths.right, widths.bottom, widths.left]
                 .into_iter()
                 .any(|width| f64::from(width) > 0.0);
             QuadPart {
                 rect: rect(quad.bounds),
                 background: quad.background.as_solid().map(bytes_of),
-                radius: f64::from(quad.corner_radii.top_left) / scale,
+                radius: [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
+                ]
+                .map(|radius| f64::from(radius) / scale),
                 bordered: has_width && !quad.border_color.is_transparent(),
                 mask: rect(quad.content_mask.bounds),
+                order: quad.order,
             }
         })
         .collect()

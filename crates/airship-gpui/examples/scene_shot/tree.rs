@@ -44,8 +44,26 @@ pub struct UiaNode {
     #[serde(default)]
     pub enabled: bool,
     pub value: Option<String>,
+    /// What an empty field shows.
+    #[serde(default)]
+    pub placeholder: Option<String>,
     pub toggle: Option<String>,
     pub selected: Option<bool>,
+}
+
+impl UiaDump {
+    /// UI Automation tells the placeholder of a text field only. That of a dropdown is one of
+    /// these, which the scene file declares: the only one, or the one that is also its name.
+    pub fn tell_placeholders(&mut self, declared: &[String]) {
+        for node in &mut self.nodes {
+            if kind_of(node) == Kind::Dropdown {
+                node.placeholder = match declared {
+                    [only] => Some(only.clone()),
+                    _ => node.name.clone().filter(|name| declared.contains(name)),
+                };
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -169,6 +187,14 @@ pub struct Located {
     pub checked: Option<&'static str>,
 }
 
+/// The radius of each corner: top left, top right, bottom right, bottom left.
+pub type Corners = [f64; 4];
+
+/// The larger radius of the two at each corner.
+fn rounder(one: Corners, other: Corners) -> Corners {
+    std::array::from_fn(|at| one[at].max(other[at]))
+}
+
 /// A rectangle as the renderer got it, in pixels of the viewport. GPUI hands over a rectangle
 /// that has a border or round corners in parts: its middle and four strips around it. Each part
 /// has the bounds of the whole and may paint in its own corner of them only.
@@ -177,11 +203,12 @@ pub struct QuadPart {
     pub rect: Rect,
     /// Red, green, blue, alpha. `None` when it is not one flat colour.
     pub background: Option<[u8; 4]>,
-    pub radius: f64,
+    pub radius: Corners,
     /// Whether it has a border of some width that can be seen.
     pub bordered: bool,
     /// Where it may paint.
     pub mask: Rect,
+    pub order: u32,
 }
 
 /// A rectangle the window painted, in pixels of the viewport.
@@ -191,8 +218,11 @@ pub struct PaintedQuad {
     /// The flat colour that fills it. `None` when a gradient fills it, and when it is a border
     /// around nothing.
     pub background: Option<[u8; 4]>,
-    pub radius: f64,
+    pub radius: Corners,
     pub bordered: bool,
+    /// Of two things that overlap, the one with the larger order was painted later. Of the same
+    /// order, GPUI paints the rectangles before the letters and pictures.
+    pub order: u32,
 }
 
 impl PaintedQuad {
@@ -213,7 +243,7 @@ impl PaintedQuad {
             });
             match same {
                 Some(it) => {
-                    it.radius = it.radius.max(part.radius);
+                    it.radius = rounder(it.radius, part.radius);
                     it.has_width |= part.bordered;
                     it.shown.push(shown);
                 }
@@ -222,6 +252,7 @@ impl PaintedQuad {
                     background: part.background,
                     radius: part.radius,
                     has_width: part.bordered,
+                    order: part.order,
                     shown: vec![shown],
                 }),
             }
@@ -235,6 +266,7 @@ impl PaintedQuad {
                     background: it.background,
                     radius: it.radius,
                     bordered: it.has_width,
+                    order: it.order,
                 });
                 continue;
             }
@@ -244,7 +276,7 @@ impl PaintedQuad {
                 .find(|quad| quad.rect == it.rect && !quad.bordered);
             match around {
                 Some(quad) => {
-                    quad.radius = quad.radius.max(it.radius);
+                    quad.radius = rounder(quad.radius, it.radius);
                     quad.bordered = true;
                 }
                 None => painted.push(Self {
@@ -252,6 +284,7 @@ impl PaintedQuad {
                     background: None,
                     radius: it.radius,
                     bordered: true,
+                    order: it.order,
                 }),
             }
         }
@@ -263,8 +296,9 @@ impl PaintedQuad {
 struct Gathered {
     rect: Rect,
     background: Option<[u8; 4]>,
-    radius: f64,
+    radius: Corners,
     has_width: bool,
+    order: u32,
     /// Where each part painted.
     shown: Vec<Rect>,
 }
@@ -302,6 +336,10 @@ pub struct Glyph {
     pub rect: Rect,
     /// Red, green, blue, alpha. `None` for a picture letter, which brings its own colours.
     pub color: Option<[u8; 4]>,
+    /// Where it may paint.
+    pub mask: Rect,
+    /// As in `PaintedQuad`.
+    pub order: u32,
 }
 
 /// The colour that most of `glyphs` have, the first of equally many.
@@ -427,6 +465,9 @@ pub struct Node {
     pub path: String,
     pub kind: Kind,
     pub text: Option<String>,
+    /// What a text input or a dropdown is called. `Some(None)` when that could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<Option<String>>,
     pub x: Option<f64>,
     pub y: Option<f64>,
     pub w: Option<f64>,
@@ -436,9 +477,12 @@ pub struct Node {
     pub font_family: Option<String>,
     pub font_size: Option<f64>,
     pub font_weight: Option<u32>,
-    pub radius: Option<f64>,
+    pub radius: Option<Corners>,
     pub opacity: Option<f64>,
     pub visible: bool,
+    /// The part of a text that shows, when a parent cuts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Rect>,
     /// Whether a checkbox, a radio button or a toggle is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<&'static str>,
@@ -542,11 +586,17 @@ pub fn locate(dump: &UiaDump, viewport: Viewport) -> Result<Vec<Located>, String
             rect,
             is_inside: rect.is_some_and(inside),
             enabled: node.enabled,
-            value: node.value.clone(),
+            value: held(node),
             checked: checked(node),
         });
     }
     Ok(located)
+}
+
+fn held(node: &UiaNode) -> Option<String> {
+    let is_empty = |text: &String| text.trim().is_empty();
+    let value = node.value.as_ref().filter(|value| !is_empty(value));
+    value.or(node.placeholder.as_ref()).cloned()
 }
 
 fn screen_rect(node: &UiaNode) -> Option<Rect> {
@@ -816,6 +866,19 @@ impl Tree {
                 .min_by(|&a, &b| quads[a].rect.area().total_cmp(&quads[b].rect.area()))
         };
 
+        // How many rectangles are painted under a picture.
+        let below = |rect: Rect| {
+            let picture = glyphs
+                .iter()
+                .filter(|it| it.color.is_none() && rect.holds(it.rect))
+                .map(|it| it.order)
+                .min();
+            quads.iter().rposition(|quad| match picture {
+                Some(order) => quad.order <= order && quad.rect.overlaps(rect),
+                None => quad.rect.is_about(rect),
+            })
+        };
+
         let mut is_thumb = vec![false; quads.len()];
         for index in 1..quads.len() {
             is_thumb[index] = are_scrollbar(quads[index - 1].rect, quads[index].rect);
@@ -828,8 +891,15 @@ impl Tree {
             if node.kind == Kind::Label && is_in_button(&node.path) {
                 continue;
             }
+            // GPUI paints no rectangle for a picture, so one at its place is another box.
+            let is_picture = node.kind == Kind::Image;
+            if let Some(quad) = node.rect.filter(|_| is_picture).and_then(below) {
+                // A rectangle comes after the nodes of the same place.
+                place = place.max(quad + 2);
+            }
             let quad = node
                 .rect
+                .filter(|_| !is_picture)
                 .and_then(|rect| {
                     (0..quads.len())
                         .find(|&index| !taken[index] && quads[index].rect.is_about(rect))
@@ -863,12 +933,13 @@ impl Tree {
                 style_taken[style] = true;
             }
             let style = style.map(|index| &styles[index]);
-            let written = node.value.as_ref().filter(|value| {
-                matches!(kind, Kind::Dropdown | Kind::Input) && !value.trim().is_empty()
-            });
-            let text = written.unwrap_or(&node.text);
-            let has_text = !matches!(kind, Kind::Container | Kind::Shade)
-                && (written.is_some() || node.is_name_known);
+            let name = node.is_name_known.then_some(&node.text);
+            let is_field = matches!(kind, Kind::Dropdown | Kind::Input);
+            let text = match kind {
+                Kind::Container | Kind::Shade => None,
+                _ if is_field => node.value.clone(),
+                _ => name.cloned(),
+            };
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
             let letters = || {
                 glyphs
@@ -876,7 +947,7 @@ impl Tree {
                     .filter(|glyph| node.rect.is_some_and(|rect| rect.holds(glyph.rect)))
             };
             let must_have_letters = match kind {
-                Kind::Label => !text.is_empty(),
+                Kind::Label => !node.text.is_empty(),
                 Kind::Button => holds_label(&node.path),
                 _ => false,
             };
@@ -891,12 +962,24 @@ impl Tree {
                     None => main_color(letters()),
                 }
             };
+            // Letters of what lies behind the cut part may be in the rectangle too. Theirs is the
+            // wider mask, because a parent that cuts lies in what holds both.
+            let shown = node
+                .rect
+                .filter(|_| matches!(kind, Kind::Label | Kind::Button))
+                .zip(
+                    letters()
+                        .map(|glyph| glyph.mask)
+                        .min_by(|a, b| a.area().total_cmp(&b.area())),
+                )
+                .and_then(|(rect, mask)| rect.common(mask).filter(|shown| *shown != rect));
             placed.push((
                 place,
                 Node {
                     path: node.path.clone(),
                     kind,
-                    text: has_text.then(|| text.clone()),
+                    text,
+                    name: is_field.then(|| name.cloned()),
                     x: rect.map(|rect| rect.x),
                     y: rect.map(|rect| rect.y),
                     w: rect.map(|rect| rect.w),
@@ -906,7 +989,7 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: quad.map(|quad| round(quad.radius)),
+                    radius: quad.map(|quad| quad.radius.map(round)),
                     opacity: None,
                     visible: is_in_viewport && (!is_unwritten || quad.is_some()),
                     checked: node
@@ -915,6 +998,7 @@ impl Tree {
                     loaded: (kind == Kind::Image && is_in_viewport)
                         .then(|| letters().any(|glyph| glyph.color.is_none())),
                     declared: style.map(Declared::from),
+                    shown,
                 },
             ));
         }
@@ -934,6 +1018,7 @@ impl Tree {
                         kind_when_painted(quad)
                     },
                     text: None,
+                    name: None,
                     x: Some(round(quad.rect.x)),
                     y: Some(round(quad.rect.y)),
                     w: Some(round(quad.rect.w)),
@@ -943,12 +1028,13 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: (!is_track).then(|| round(quad.radius)),
+                    radius: (!is_track).then(|| quad.radius.map(round)),
                     opacity: None,
                     visible: quad.rect.overlaps(whole),
                     checked: None,
                     loaded: None,
                     declared: None,
+                    shown: None,
                 },
             ));
         }
@@ -960,11 +1046,16 @@ impl Tree {
                 nodes: "the accessibility tree of the window, read through UI Automation: kind, \
                         text and rectangle as measured. The label of a button is left out, and so \
                         is a node that only holds others and paints nothing. A dropdown is as \
-                        large as the box painted around it. A scroll bar is one node, without \
+                        large as the box painted around it. The text of a dropdown or a text \
+                        input is what is in it, and its name stands apart. A scroll bar is one node, without \
                         its colours. Path q<n> is the \
                         n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
-                                        node, as measured; null when it painted none there",
+                                        node, as measured; null when it painted none there. \
+                                        A rectangle at the place of an image is a node of \
+                                        its own. \
+                                        The four radii are those of the top left, top right, \
+                                        bottom right and bottom left corner",
                 color: "the colour that most letters inside the rectangle were painted in, as \
                         measured, with the opacity of the parents in its alpha; #00000000 for a \
                         painted rectangle whose text has no letter. A label counts without the \
@@ -979,7 +1070,8 @@ impl Tree {
                 opacity: "cannot be read, always null",
                 visible: "whether the rectangle reaches into the viewport and, for a text, \
                           whether a letter of it was painted. What a parent cuts off, as a \
-                          scrolling one does, still counts as visible when it is no text",
+                          scrolling one does, still counts as visible when it is no text. \
+                          shown is the part of a text that its parents leave, when they cut it",
                 checked_and_loaded: "checked is what a checkbox, a radio button or a toggle \
                                      tells UI Automation. loaded says whether a picture was \
                                      painted in the rectangle of an image",
@@ -1049,8 +1141,9 @@ mod tests {
                 h: rect[3],
             },
             background: Some(background),
-            radius,
+            radius: [radius; 4],
             bordered: false,
+            order: 0,
         }
     }
 
@@ -1061,9 +1154,10 @@ mod tests {
         QuadPart {
             rect: rect_of(rect),
             background: Some(background),
-            radius,
+            radius: [radius; 4],
             bordered: false,
             mask: rect_of(mask),
+            order: 0,
         }
     }
 
@@ -1087,6 +1181,8 @@ mod tests {
                 h: 10.,
             },
             color: Some(color),
+            mask: quad([0., 0., 480., 640.], [0; 4], 0.).rect,
+            order: 0,
         }
     }
 
@@ -1223,10 +1319,10 @@ mod tests {
             "what only holds others has no text"
         );
         assert_eq!(dialog["background"], "#ffffffff");
-        assert_eq!(dialog["radius"], 12.0);
+        assert_eq!(dialog["radius"], json!([12.0, 12.0, 12.0, 12.0]));
         let button = by_path(&tree, "1/2");
         assert_eq!(button["background"], "#008000ff");
-        assert_eq!(button["radius"], 0.0);
+        assert_eq!(button["radius"], json!([0.0, 0.0, 0.0, 0.0]));
         assert_eq!(by_path(&tree, "1/0")["background"], Value::Null);
         assert_eq!(tree["nodes"].as_array().unwrap().len(), 4, "{tree}");
     }
@@ -1252,7 +1348,7 @@ mod tests {
         let line = by_path(&tree, "q3");
         assert_eq!(line["kind"], "container");
         assert_eq!(line["text"], Value::Null);
-        assert_eq!(line["radius"], 1.0);
+        assert_eq!(line["radius"], json!([1.0, 1.0, 1.0, 1.0]));
 
         let paths: Vec<_> = tree["nodes"]
             .as_array()
@@ -1455,6 +1551,28 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_a_parent_cuts_says_which_part_of_it_shows() {
+        let dump = dump_of([
+            node(1, "Text", "Whole", [2504., 920., 100., 20.]),
+            node(1, "Text", "Cut", [2504., 950., 100., 60.]),
+        ]);
+        let area = quad([40., 90., 200., 60.], [255; 4], 0.).rect;
+        let inside = |at| Glyph {
+            mask: area,
+            ..glyph(at, BLACK)
+        };
+        let below = glyph([60., 170.], BLACK);
+        let glyphs = [inside([42., 105.]), inside([42., 135.]), below];
+        let tree = build_with(&dump, &[], &glyphs, &[]);
+
+        assert_eq!(by_path(&tree, "1").get("shown"), None);
+        assert_eq!(
+            by_path(&tree, "2")["shown"],
+            json!({"x": 40., "y": 130., "w": 100., "h": 20.})
+        );
+    }
+
+    #[test]
     fn a_text_of_picture_letters_is_on_show_without_a_colour() {
         let picture = Glyph {
             color: None,
@@ -1508,6 +1626,44 @@ mod tests {
     }
 
     #[test]
+    fn a_rectangle_at_the_place_of_a_picture_is_a_box_of_its_own() {
+        const AT: [f64; 4] = [40., 100., 400., 300.];
+        let dump = dump_of([
+            node(1, "Image", "A boat", [2504., 920., 400., 300.]),
+            node(1, "Text", "Tide table", [2520., 940., 100., 20.]),
+        ]);
+        let boxed = |background, order| PaintedQuad {
+            order,
+            ..quad(AT, background, 0.)
+        };
+        let picture = Glyph {
+            rect: boxed([0; 4], 0).rect,
+            color: None,
+            mask: boxed([0; 4], 0).rect,
+            order: 2,
+        };
+        let quads = [boxed([255; 4], 2), boxed([0, 0, 0, 0x66], 3)];
+        let letter = glyph([60., 125.], BLACK);
+        let tree = build_with(&dump, &quads, &[letter, picture], &[]);
+
+        let said: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| json!([node["path"], node["kind"], node["background"]]))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                json!(["q0", "container", "#ffffffff"]),
+                json!(["1", "image", null]),
+                json!(["2", "label", null]),
+                json!(["q1", "container", "#00000066"]),
+            ]
+        );
+    }
+
+    #[test]
     fn an_image_says_whether_its_picture_was_painted() {
         let mut dump = modal();
         dump.nodes.truncate(2);
@@ -1523,6 +1679,7 @@ mod tests {
                 h: 50.,
             },
             color: None,
+            ..glyph([x, 20.], BLACK)
         };
         let tree = build_with(&dump, &[], &[picture(10.), glyph([130., 40.], BLACK)], &[]);
 
@@ -1590,21 +1747,25 @@ mod tests {
             nodes(&tree),
             [
                 json!(["container", null, 30.0, 190.0, 420.0, 200.0]),
-                json!(["dropdown", "Harbour", 39.0, 202.0, 402.0, 48.0]),
-                json!(["dropdown", "Pier", 40.0, 306.0, 400.0, 28.0]),
+                json!(["dropdown", null, 39.0, 202.0, 402.0, 48.0]),
+                json!(["dropdown", null, 40.0, 306.0, 400.0, 28.0]),
             ]
         );
         let dropdown = by_path(&tree, "1");
         assert_eq!(dropdown["background"], "#f9f9f9ff");
-        assert_eq!(dropdown["radius"], 8.0);
+        assert_eq!(dropdown["radius"], json!([8.0, 8.0, 8.0, 8.0]));
     }
 
     #[test]
-    fn a_dropdown_and_a_field_say_what_is_in_them() {
+    fn a_dropdown_and_a_field_say_what_is_in_them_and_what_they_are_called() {
         let holding = |control: &str, value: Option<&str>| {
             let mut node = node(1, control, "Harbour", [2504., 1032., 400., 28.]);
             node.value = value.map(Into::into);
             node
+        };
+        let waiting = |node| UiaNode {
+            placeholder: Some("Any pier".into()),
+            ..node
         };
         let tree = build(
             &dump_of([
@@ -1613,16 +1774,80 @@ mod tests {
                 holding("Edit", Some("South pier")),
                 holding("Edit", Some("")),
                 holding("CheckBox", Some("on")),
+                UiaNode {
+                    name: None,
+                    ..holding("Edit", Some("South pier"))
+                },
+                waiting(holding("ComboBox", None)),
+                waiting(holding("Edit", Some(""))),
+                waiting(holding("Edit", Some("South pier"))),
             ]),
             &[],
             &[],
         );
 
-        let texts: Vec<_> = nodes(&tree).iter().map(|node| node[1].clone()).collect();
+        let said: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| {
+                [
+                    node["text"].clone(),
+                    node.get("name").into_iter().cloned().collect(),
+                ]
+            })
+            .collect();
         assert_eq!(
-            texts,
-            ["North pier", "Harbour", "South pier", "Harbour", "Harbour"]
+            said,
+            [
+                [json!("North pier"), json!(["Harbour"])],
+                [json!(null), json!(["Harbour"])],
+                [json!("South pier"), json!(["Harbour"])],
+                [json!(null), json!(["Harbour"])],
+                [json!("Harbour"), json!([])],
+                [json!("South pier"), json!([null])],
+                [json!("Any pier"), json!(["Harbour"])],
+                [json!("Any pier"), json!(["Harbour"])],
+                [json!("South pier"), json!(["Harbour"])],
+            ]
         );
+    }
+
+    #[test]
+    fn a_dropdown_in_which_nothing_is_chosen_says_the_placeholder_of_the_scene_file() {
+        let texts = |placeholders: &[&str]| {
+            let empty = |name| node(1, "ComboBox", name, [2504., 1032., 400., 28.]);
+            let mut chosen = empty("Pick a pier");
+            chosen.value = Some("North pier".into());
+            let mut dump = dump_of([empty("Pick a pier"), empty("Your harbour"), chosen]);
+            // Windows reports an empty help text for them.
+            for node in &mut dump.nodes {
+                node.placeholder = Some(String::new());
+            }
+            dump.tell_placeholders(
+                &placeholders
+                    .iter()
+                    .map(|it| it.to_string())
+                    .collect::<Vec<_>>(),
+            );
+            let tree = build(&dump, &[], &[]);
+            nodes(&tree)
+                .iter()
+                .map(|node| node[1].clone())
+                .collect::<Vec<_>>()
+        };
+
+        let known = json!("Pick a pier");
+        let chosen = json!("North pier");
+        assert_eq!(
+            texts(&["Pick a pier"]),
+            [known.clone(), known.clone(), chosen.clone()]
+        );
+        assert_eq!(
+            texts(&["Pick a pier", "Any"]),
+            [known, json!(null), chosen.clone()]
+        );
+        assert_eq!(texts(&[]), [json!(null), json!(null), chosen]);
     }
 
     #[test]
@@ -1708,6 +1933,24 @@ mod tests {
         let painted = PaintedQuad::from_parts(&parts);
 
         assert_eq!(painted, [quad(CARD, WHITE, 12.)]);
+    }
+
+    #[test]
+    fn every_corner_of_a_painted_rectangle_is_kept() {
+        const CARD: [f64; 4] = [60., 128., 360., 384.];
+        const WHITE: [u8; 4] = [255, 255, 255, 255];
+        let corners = [12., 8., 0., 4.];
+        let mut parts = vec![part(CARD, WHITE, 0., [72., 140., 336., 360.])];
+        parts.extend(strips(CARD, 12.).map(|strip| QuadPart {
+            radius: corners,
+            ..part(CARD, WHITE, 0., strip)
+        }));
+
+        let painted = PaintedQuad::from_parts(&parts);
+
+        assert_eq!(painted[0].radius, corners);
+        let tree = build(&dump_of([]), &painted, &[]);
+        assert_eq!(by_path(&tree, "q0")["radius"], json!(corners));
     }
 
     #[test]
@@ -1940,7 +2183,8 @@ mod tests {
         dump.nodes
             .push(node(2, "Edit", "Email", [2535., 1200., 300., 40.]));
         let mut placeholder = node(2, "Edit", "", [2535., 1250., 300., 40.]);
-        placeholder.value = Some("Your name".into());
+        placeholder.value = Some(String::new());
+        placeholder.placeholder = Some("Your name".into());
         dump.nodes.push(placeholder);
         let nodes = locate(&dump, VIEWPORT).unwrap();
 

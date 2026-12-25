@@ -120,6 +120,7 @@ class RunAll(unittest.TestCase):
 
         self.assertEqual(code, 1, said)
         self.assertIn("1 of 2 scenes ran to the end, not: html-sized-airship", said)
+        self.assertIn("run_all: html-sized-airship: step 0 (wait_for): the scene cannot be drawn", said)
         report = self.report()
         self.assertEqual(report["failed"], ["html-sized-airship"])
         web_page, modal = report["scenes"]

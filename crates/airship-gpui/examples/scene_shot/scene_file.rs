@@ -78,6 +78,20 @@ impl SceneFile {
         Ok(Self { layout, shape })
     }
 
+    /// What the dropdowns show while nothing is chosen, each text once.
+    pub fn dropdown_placeholders(&self) -> Vec<String> {
+        let mut texts = Vec::new();
+        self.layout.view.walk(&mut |view| {
+            if let ViewKind::Dropdown(dropdown) = &view.kind {
+                let text = dropdown.placeholder.clone().unwrap_or_default();
+                if !texts.contains(&text) {
+                    texts.push(text);
+                }
+            }
+        });
+        texts
+    }
+
     /// The style of each label, in the order of the file: what the file declares, and where it
     /// declares nothing, what the scene view draws then.
     pub fn text_styles(&self, dark: bool) -> Vec<TextStyle> {
@@ -193,6 +207,27 @@ mod tests {
         let file = SceneFile::parse(&wrapped).unwrap();
         assert_eq!(file.shape, Shape::WrappedLayout);
         assert_eq!(texts(&file), ["Welcome"]);
+    }
+
+    #[test]
+    fn each_placeholder_of_a_dropdown_is_listed_once() {
+        let dropdown = |placeholder: &str| {
+            format!(
+                r#"{{"size": {{"width": "100%", "height": 40}}, "view": {{
+                    "type": "dropdown_input", "identifier": "d", {placeholder}
+                    "text_appearance": {{"font_size": 14}},
+                    "options": {{"type": "default", "options": [{{"reporting_value": "a", "label": "A"}}]}}}}}}"#
+            )
+        };
+        let [pick, none] = [r#""place_holder": "Pick a pier","#, ""].map(dropdown);
+        let layout = format!(
+            r#"{{"presentation": {{"type": "modal", "default_placement": {{"size": {{"width": "80%", "height": "60%"}}}}}},
+            "view": {{"type": "form_controller", "identifier": "f", "submit": "submit_event", "view": {{
+                "type": "linear_layout", "direction": "vertical", "items": [{pick}, {none}, {pick}]}}}}}}"#
+        );
+        let file = SceneFile::parse(&layout).unwrap();
+
+        assert_eq!(file.dropdown_placeholders(), ["Pick a pier", ""]);
     }
 
     #[test]

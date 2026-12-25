@@ -203,6 +203,32 @@ class Events(unittest.TestCase):
         return events.compared(*([{"type": "in_app_display", "step": 0, "after_ms": 0, "ms": 0,
                                    "data": data}] for data in (web, here)))
 
+    def test_events_of_one_millisecond_have_no_order(self):
+        def side(*reported):
+            return self.side([("in_app_display", 200, {}), *reported], flow(1000, 10))
+
+        summary, end = "in_app_pager_summary", "in_app_resolution"
+        together = side((summary, 1315, {}), (end, 1315, {}))
+        crossed = side((end, 1315, {}), (summary, 1315, {}))
+        apart = side((end, 1315, {}), (summary, 1316, {}))
+        for web, here in [(together, crossed), (together, apart), (apart, together)]:
+            self.assertEqual(events.compared(web, here), [])
+        told = events.compared(side((summary, 1315, {}), (end, 1316, {})), apart)
+        self.assertEqual(len(told), 1, told)
+        self.assertIn("here come in_app_display, in_app_resolution, in_app_pager_summary", told[0])
+        self.assertNotIsInstance(told[0], events.Passing)
+        self.assertEqual(len(events.compared(together, side((end, 1315, {}), (end, 1315, {})))), 1)
+
+        view = "in_app_page_view"
+        first, second = {"page_index": 0}, {"page_index": 1}
+        web = side((view, 1315, first), (view, 1315, second))
+        self.assertEqual(events.compared(web, side((view, 1315, second), (view, 1315, first))), [])
+        self.assertEqual(
+            len(events.compared(web, side((view, 1315, second), (view, 1315, second)))), 1)
+        web = side((view, 1315, first), (view, 1317, second))
+        self.assertEqual(
+            len(events.compared(web, side((view, 1315, second), (view, 1317, first)))), 2)
+
     def test_what_an_author_names_like_a_run_id_a_time_or_the_machine_is_compared(self):
         for place in ["reporting_context", "reporting_metadata"]:
             for name, web, here in [("country", "NZ", "PE"), ("language", "basic", "cobol"),
@@ -308,7 +334,7 @@ class Events(unittest.TestCase):
 
     def test_a_later_attempt_forgives_times_and_the_known_order_only(self):
         web = self.side(display_and_end(200, 1315, "1.115"), flow(1000, 10))
-        form = {"type": "in_app_form_display", "step": 0, "after_ms": 0, "ms": 0, "data": {}}
+        form = {"type": "in_app_form_display", "step": 0, "after_ms": 0, "ms": 1, "data": {}}
 
         def changed(change):
             here = copy.deepcopy(web)

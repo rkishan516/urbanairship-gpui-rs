@@ -342,20 +342,20 @@ This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `ar
 { "viewport": { "w": 480, "h": 640 },
   "nodes": [ { "path": "0/0/0/1", "kind": "label", "text": "Welcome aboard", "x": 48, "y": 152, "w": 191.63, "h": 28.8,
     "color": "#1b2a38ff", "background": null, "font_family": "sans-serif, \"sans-serif\"", "font_size": 24,
-    "font_weight": 700, "radius": 0, "opacity": 1 } ] }
+    "font_weight": 700, "radius": [0, 0, 0, 0], "opacity": 1 } ] }
 ```
 
-The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read, or that the kind does not have, is `null`. The `text` of a control without an accessible name is empty. The nodes are in drawing order.
+The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read, or that the kind does not have, is `null`. The `text` of a control without an accessible name is empty. The `text` of a text field or a dropdown is what is in it, and `name` is the name the browser computes for it: its label, else its `title`, else its placeholder. The nodes are in drawing order.
 
 The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on. The other formatted parts are no nodes. A link that begins and ends on different lines is as wide as its words, without the blank at the end of a line.
 
 A box that the SDK draws around a control at the same place, or as the frame around a text field, is no node of its own. The control has its fill, its corners and its border. The box stays when the control lets it show. The fill of a checkbox is that of the shape the SDK draws for it. After an `indicator` each of its dots is a `container`. A `scrollbar` is listed when it takes room, without colours, because the page does not tell them.
 
-The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `placeholder`, `label`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `text_align` and `line_height`. The file also has `fonts`, the fonts the browser really drew with per computed font family.
+The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `name`, `placeholder`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `text_align` and `line_height`. The file also has `rings`, the outlines on show, each with the rectangle of its element and its `style`, `width`, `offset` and `color`. The browser's own focus ring has the style `auto`. It also has `fonts`, the fonts the browser really drew with per computed font family.
 
-`visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out.
+`visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out. A text that is cut away in part has the member `shown`, with `x`, `y`, `w` and `h` of the part that is left.
 
-`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius. A radius of more than half the shorter side is written as that half, because the browser draws no more. A button that draws no words has `color` null, also when it has a name that is read out.
+`radius` holds the radii of the top left, top right, bottom right and bottom left corner, as a viewer sees them. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius. Radii that do not fit beside each other on a side are written as the browser draws them, which is all four smaller by the same factor. So a bar of 46 pixels with radii of 40 pixels at its top corners only keeps them. A corner that is wider than high is a list of its two radii, across and down. A button that draws no words has `color` null, also when it has a name that is read out.
 
 ## What was measured
 

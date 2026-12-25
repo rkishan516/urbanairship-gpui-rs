@@ -5,7 +5,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::{
     args::{Args, Scheme, Source},
-    flow::{Awaited, ConfigUse, Drag, Flow, Key, Op, Spot, Target, WindowOp},
+    flow::{Awaited, ConfigUse, Drag, Flow, Key, Op, Spot, Step, Target, WindowOp},
     images::{self, Activity, Fetches, Watched},
     outputs,
     pictures::{Pictures, address},
@@ -62,6 +62,8 @@ pub struct Plan {
     subject: Subject,
     /// What the scene file says about its labels, for the trees.
     styles: Vec<TextStyle>,
+    /// What the dropdowns of the scene show while nothing is chosen.
+    placeholders: Vec<String>,
     pictures: Arc<Pictures>,
     helper: PathBuf,
 }
@@ -93,15 +95,21 @@ impl Plan {
                 .map_err(|error| format!("{}: {error}", file.display())),
             None => Ok(Flow::for_scene()),
         };
-        let (subject, styles, flow) = match &args.source {
+        let (subject, styles, placeholders, flow) = match &args.source {
             Source::Scene(file) => {
                 let scene = read_scene(file)?;
                 let styles = scene.text_styles(dark);
+                let placeholders = scene.dropdown_placeholders();
                 let subject = Subject::Scene {
                     layout: Arc::new(scene.layout),
                     shape: scene.shape,
                 };
-                (subject, styles, read_flow(ConfigUse::Ignored)?)
+                (
+                    subject,
+                    styles,
+                    placeholders,
+                    read_flow(ConfigUse::Ignored)?,
+                )
             }
             Source::Mock(mock) => {
                 let flow = read_flow(ConfigUse::Required)?;
@@ -110,11 +118,14 @@ impl Plan {
                     .as_ref()
                     .ok_or("--mock needs a flow with a config")?;
                 let subject = Subject::Mock(Box::new(sdk::config(settings, mock)?));
-                let styles = match &args.styles_from {
-                    Some(file) => read_scene(file)?.text_styles(dark),
-                    None => Vec::new(),
+                let (styles, placeholders) = match &args.styles_from {
+                    Some(file) => {
+                        let scene = read_scene(file)?;
+                        (scene.text_styles(dark), scene.dropdown_placeholders())
+                    }
+                    None => Default::default(),
                 };
-                (subject, styles, flow)
+                (subject, styles, placeholders, flow)
             }
         };
         let pictures = Arc::new(Pictures::read(&args.pictures)?);
@@ -129,6 +140,7 @@ impl Plan {
             flow,
             subject,
             styles,
+            placeholders,
             pictures,
             helper,
         })
@@ -161,7 +173,8 @@ async fn perform(plan: Plan, cx: &mut AsyncApp) -> u8 {
     let secrets = [token.as_str()];
     let complain = |reason: String| eprintln!("scene_shot: {}", without(&reason, &secrets));
 
-    let mut run = match Run::open(plan, cx).await {
+    let reader = start_reader(&plan, cx).await;
+    let mut run = match Run::open(plan, reader, cx).await {
         Ok(run) => run,
         Err(reason) => {
             complain(reason);
@@ -174,11 +187,28 @@ async fn perform(plan: Plan, cx: &mut AsyncApp) -> u8 {
     let file = run.plan.args.out.join(outputs::RESULT);
     let hide_urls = run.plan.args.hide_urls;
     let result = run.into_result(steps, stopped, end);
+    for failure in result.failures(&secrets, hide_urls) {
+        complain(failure);
+    }
     if let Err(error) = std::fs::write(&file, result.to_json(&secrets, hide_urls)) {
         complain(format!("{} could not be written: {error}", file.display()));
         return STEP_FAILED;
     }
     code
+}
+
+/// The script that reads the tree, or why it did not start. The steps that need it say so then.
+async fn start_reader(plan: &Plan, cx: &mut AsyncApp) -> SharedReader {
+    let is_needed = |step: &Step| matches!(&step.op, Op::Window(op) if op.reads_the_tree());
+    let reader = if plan.flow.steps.iter().any(is_needed) {
+        let script = plan.helper.clone();
+        cx.background_executor()
+            .spawn(async move { uia::Reader::start(&script) })
+            .await
+    } else {
+        Err("no step needs the tree".into())
+    };
+    Arc::new(Mutex::new(reader))
 }
 
 /// What the scenes in the window told their host so far, and what the SDK asked of the app.
@@ -327,8 +357,11 @@ impl From<Result<Option<String>, String>> for Outcome {
     }
 }
 
+type SharedReader = Arc<Mutex<Result<uia::Reader, String>>>;
+
 struct Run {
     plan: Plan,
+    reader: SharedReader,
     /// `None` when the run draws a scene file.
     session: Option<Session>,
     window: AnyWindowHandle,
@@ -340,7 +373,7 @@ struct Run {
 }
 
 impl Run {
-    async fn open(plan: Plan, cx: &mut AsyncApp) -> Result<Self, String> {
+    async fn open(plan: Plan, reader: SharedReader, cx: &mut AsyncApp) -> Result<Self, String> {
         let Args {
             viewport,
             background,
@@ -444,6 +477,7 @@ impl Run {
         }
         Ok(Self {
             plan,
+            reader,
             session,
             window,
             watch,
@@ -723,10 +757,16 @@ impl Run {
     }
 
     async fn read_tree(&self, cx: &mut AsyncApp) -> Result<UiaDump, String> {
-        let script = self.plan.helper.clone();
-        cx.background_executor()
-            .spawn(async move { uia::read(&script) })
-            .await
+        let reader = self.reader.clone();
+        let mut dump = cx
+            .background_executor()
+            .spawn(async move {
+                let mut reader = reader.lock().unwrap_or_else(PoisonError::into_inner);
+                reader.as_mut().map_err(|error| error.clone())?.read()
+            })
+            .await?;
+        dump.tell_placeholders(&self.plan.placeholders);
+        Ok(dump)
     }
 
     fn in_window<R>(

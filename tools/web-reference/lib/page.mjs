@@ -251,6 +251,14 @@ export function pageLibrary() {
 
   const givenName = (el) => squash(el.getAttribute('aria-label')) || labelledBy(el);
 
+  /** The name a browser computes for a field, which its content is no part of. */
+  const fieldName = (el) =>
+    labelledBy(el) ||
+    squash(el.getAttribute('aria-label')) ||
+    squash([...(el.labels ?? [])].map((label) => label.textContent).join(' ')) ||
+    squash(el.getAttribute('title')) ||
+    squash(el.getAttribute('placeholder'));
+
   /** The name assistive technology would read: what a user means by "the control called X". */
   const nameOf = (el) =>
     givenName(el) ||
@@ -303,13 +311,36 @@ export function pageLibrary() {
 
   const LEAVES = new Set(['icon', 'image', 'video', 'radio', 'checkbox', 'toggle', 'indicator', 'input', 'dropdown']);
 
-  const radiusOf = (style, rect) => {
-    const first = style.borderTopLeftRadius.split(' ')[0];
-    const number = parseFloat(first);
-    if (!Number.isFinite(number)) return 0;
-    const side = Math.min(rect.width, rect.height);
-    return round(Math.min(first.endsWith('%') ? (side * number) / 100 : number, side / 2));
+  /**
+   * How far the top left, top right, bottom right and bottom left corner reach across and down.
+   * Radii that do not fit beside each other on a side shrink, all by the same factor:
+   * https://www.w3.org/TR/css-backgrounds-3/#corner-overlap
+   */
+  const cornersOf = (style, rect) => {
+    const asked = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((corner) => {
+      const [across, down = across] = style[`border${corner}Radius`].split(' ');
+      return [[across, rect.width], [down, rect.height]].map(([value, side]) => {
+        const number = parseFloat(value) || 0;
+        return value.endsWith('%') ? (side * number) / 100 : number;
+      });
+    });
+    const [topLeft, topRight, bottomRight, bottomLeft] = asked;
+    const factor = Math.min(
+      1,
+      rect.width / (topLeft[0] + topRight[0]),
+      rect.width / (bottomLeft[0] + bottomRight[0]),
+      rect.height / (topLeft[1] + bottomLeft[1]),
+      rect.height / (topRight[1] + bottomRight[1]),
+    );
+    return asked.map((corner) => corner.map((reach) => reach * factor));
   };
+
+  /** The corners as the tree holds them: one number, or two when a corner is wider than high. */
+  const radiusOf = (corners) =>
+    corners.map((corner) => {
+      const [across, down] = corner.map(round);
+      return across === down ? across : [across, down];
+    });
 
   const intersect = (a, b) => {
     const x = Math.max(a.x, b.x);
@@ -346,14 +377,14 @@ export function pageLibrary() {
       const descend = visit(el, style, rect, path, { ...here, shown });
       if (descend === false) return;
       const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
-      const corner = radiusOf(style, rect);
+      const corners = cornersOf(style, rect);
       const next = {
         ...here,
         inButton: context.inButton || descend === 'button',
         inLabel: context.inLabel || descend === 'label',
         clip: clips ? (shown ?? { x: 0, y: 0, w: 0, h: 0 }) : clip,
         // The SDK may round a dialog on an element that paints nothing and cuts what is inside.
-        rounded: clips && corner > 0 ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, radius: corner } : here.rounded,
+        rounded: clips && corners.flat().some((reach) => reach > 0) ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, corners } : here.rounded,
       };
       let index = 0;
       if (el.shadowRoot) for (const child of el.shadowRoot.children) step(child, `${path}/${index++}`, next);
@@ -446,7 +477,7 @@ export function pageLibrary() {
     if (!found) return null;
     const [shape, style] = found;
     const isRound = ['ellipse', 'circle'].includes(shape.tagName.toLowerCase());
-    return { background: colour(style.fill), radius: isRound ? round(Math.min(whole.width, whole.height) / 2) : null };
+    return { background: colour(style.fill), radius: isRound ? radiusOf(Array(4).fill([whole.width / 2, whole.height / 2])) : null };
   };
 
   /** The room that the scroll bars of an element take. What is painted there is not in the page. */
@@ -463,6 +494,8 @@ export function pageLibrary() {
   };
 
   const CONTROLS = new Set(['button', 'input', 'toggle', 'checkbox', 'radio', 'dropdown']);
+
+  const hasSameCorners = (one, other) => JSON.stringify(one.radius) === JSON.stringify(other.radius);
 
   /**
    * The nodes without the boxes that the SDK draws around a control and in its place. What shows of
@@ -490,7 +523,7 @@ export function pageLibrary() {
       if (control.background === null) {
         control.background = frame.background;
         control.radius = frame.radius;
-      } else if (frame.background !== null && (alphaOf(control.background) < 1 || control.radius !== frame.radius)) {
+      } else if (frame.background !== null && (alphaOf(control.background) < 1 || !hasSameCorners(control, frame))) {
         return true;
       }
       if (frame.border) control.border ??= frame.border;
@@ -501,9 +534,23 @@ export function pageLibrary() {
   /** The geometry of what the SDK drew, as `tree-<name>.json` holds it. */
   const tree = () => {
     const nodes = [];
+    const rings = [];
     walk((el, style, rect, path, context) => {
       if (rect.w <= 0 || rect.h <= 0) return true;
       const visible = !context.hidden && context.opacity > 0 && context.shown !== null;
+      if (visible && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) {
+        rings.push({
+          path,
+          x: round(rect.x),
+          y: round(rect.y),
+          w: round(rect.w),
+          h: round(rect.h),
+          style: style.outlineStyle,
+          width: parseFloat(style.outlineWidth),
+          offset: parseFloat(style.outlineOffset),
+          color: colour(style.outlineColor),
+        });
+      }
       const drawn = (kind, path, { x, y, w, h }, { background, radius }) => ({
         path,
         kind,
@@ -539,6 +586,9 @@ export function pageLibrary() {
       const cut = context.rounded;
       const paints = background !== null || style.backgroundImage !== 'none' || ['image', 'video', 'web'].includes(kind);
       const fills = cut !== null && ['x', 'y', 'w', 'h'].every((side) => Math.abs(rect[side] - cut[side]) < 0.5);
+      const corners = cornersOf(style, rect).map((corner, at) =>
+        paints && fills ? corner.map((reach, way) => Math.max(reach, cut.corners[at][way])) : corner,
+      );
       const node = {
         path,
         kind,
@@ -547,9 +597,9 @@ export function pageLibrary() {
           : kind === 'label'
             ? labelText(el)
             : kind === 'input'
-              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || givenName(el)
+              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder'))
               : kind === 'dropdown' && el.tagName === 'SELECT'
-                ? squash(el.selectedOptions?.[0]?.textContent) || givenName(el)
+                ? squash(el.selectedOptions?.[0]?.textContent)
                 : kind === 'icon' || kind === 'video' || kind === 'web'
                   ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title'))
                   : nameOf(el),
@@ -562,11 +612,14 @@ export function pageLibrary() {
         font_family: hasText ? font.fontFamily : null,
         font_size: hasText ? round(parseFloat(font.fontSize)) : null,
         font_weight: hasText ? Number(font.fontWeight) || font.fontWeight : null,
-        radius: paints && fills ? Math.max(radiusOf(style, rect), cut.radius) : radiusOf(style, rect),
+        radius: radiusOf(corners),
         opacity: round(context.opacity),
         visible,
         tag: el.tagName.toLowerCase(),
       };
+      const part = hasText && visible ? intersect(box, context.clip) : null;
+      const shown = part && { x: round(part.x), y: round(part.y), w: round(part.w), h: round(part.h) };
+      if (shown && ['x', 'y', 'w', 'h'].some((side) => shown[side] !== node[side])) node.shown = shown;
       const role = el.getAttribute('role');
       if (role) node.role = role;
       if (el.hasAttribute('data-scene-item-id')) node.item_id = el.getAttribute('data-scene-item-id');
@@ -577,9 +630,9 @@ export function pageLibrary() {
         node.fit = style.objectFit;
       }
       if (kind === 'video' || kind === 'web') node.src = el.currentSrc || el.src || null;
+      if (kind === 'input' || kind === 'dropdown') node.name = fieldName(el);
       if (kind === 'input') {
         node.placeholder = el.getAttribute('placeholder');
-        node.label = givenName(el) || null;
         node.input_type = el.getAttribute('type');
       }
       if (kind === 'dropdown' && el.tagName === 'SELECT') {
@@ -627,7 +680,7 @@ export function pageLibrary() {
       if (kind === 'button' || kind === 'label') return kind;
       return !LEAVES.has(kind);
     });
-    return { viewport: { w: innerWidth, h: innerHeight }, nodes: withoutFrames(nodes) };
+    return { viewport: { w: innerWidth, h: innerHeight }, nodes: withoutFrames(nodes), rings };
   };
 
   /** Whether an in-app message is on screen, and the elements that hold it. */

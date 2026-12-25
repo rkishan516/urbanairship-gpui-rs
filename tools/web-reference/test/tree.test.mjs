@@ -6,6 +6,24 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pageLibrary } from '../lib/page.mjs';
 
+/** The style of an element with these radii: one for all corners, or one for each from the top left on. */
+function rounded(...radii) {
+  const [topLeft, topRight = topLeft, bottomRight = topLeft, bottomLeft = topLeft] = radii;
+  return {
+    borderTopLeftRadius: topLeft,
+    borderTopRightRadius: topRight,
+    borderBottomRightRadius: bottomRight,
+    borderBottomLeftRadius: bottomLeft,
+  };
+}
+
+/** The radius of a node whose four corners are alike. */
+function evenRadius({ radius }) {
+  if (radius === null) return null;
+  assert.deepEqual(radius, Array(4).fill(radius[0]));
+  return radius[0];
+}
+
 const STYLE = {
   display: 'block',
   visibility: 'visible',
@@ -20,7 +38,7 @@ const STYLE = {
   borderTopColor: 'rgb(0, 0, 0)',
   borderLeftStyle: 'none',
   borderLeftWidth: '0px',
-  borderTopLeftRadius: '0px',
+  ...rounded('0px'),
   boxShadow: 'none',
   color: 'rgb(0, 0, 0)',
   fontFamily: '"Times New Roman"',
@@ -29,6 +47,10 @@ const STYLE = {
   textAlign: 'start',
   lineHeight: 'normal',
   objectFit: 'fill',
+  outlineStyle: 'none',
+  outlineWidth: '3px',
+  outlineOffset: '0px',
+  outlineColor: 'rgb(0, 0, 0)',
   fill: 'rgb(0, 0, 0)',
   stroke: 'none',
   strokeWidth: '1px',
@@ -134,25 +156,45 @@ test('a control without a name has an empty text, which is not the null of a nod
     ['image', ''],
     ['icon', ''],
     ['input', ''],
-    ['input', 'Close'],
+    ['input', ''],
     ['dropdown', ''],
-    ['dropdown', 'Close'],
+    ['dropdown', ''],
     ['container', null],
   ]);
+});
+
+test('a field says what is in it and what it is called, each on its own', () => {
+  const box = [0, 0, 200, 48];
+  const field = (attrs, more = {}) => Object.assign(el('input', box, { attrs }), more);
+  const hint = { placeholder: 'Harbor' };
+  const labels = [{ textContent: ' Your harbor ' }];
+  const said = (node) => {
+    const [{ text, name }] = treeOf([node]).nodes;
+    return [text, name];
+  };
+  assert.deepEqual(said(field({ ...hint, 'aria-label': 'Your harbor' })), ['Harbor', 'Your harbor']);
+  assert.deepEqual(said(field({ ...hint, 'aria-label': 'Your harbor' }, { value: 'North' })), ['North', 'Your harbor']);
+  assert.deepEqual(said(field({ ...hint, title: 'Where to' }, { labels })), ['Harbor', 'Your harbor']);
+  assert.deepEqual(said(field({ ...hint, title: 'Where to' })), ['Harbor', 'Where to']);
+  assert.deepEqual(said(field(hint, { value: 'North' })), ['North', 'Harbor'], 'a browser takes the placeholder for the name');
+  assert.deepEqual(said(field({})), ['', '']);
+  const chosen = [{ textContent: 'North pier' }];
+  assert.deepEqual(said(Object.assign(el('select', box, { attrs: { 'aria-label': 'Pier' } }), { selectedOptions: chosen })), ['North pier', 'Pier']);
+  assert.ok(!('name' in treeOf([el('button', box, { text: 'Go' })]).nodes[0]), 'the text of a button is its name');
 });
 
 test('the parts of a scene are named by the kinds of the contract, in the order they are drawn', () => {
   const tree = treeOf([
     el('div', [0, 0, 480, 0], { attrs: { class: '_ua-reset' } }, [
       el('div', [0, 0, 480, 640], { style: { backgroundColor: 'rgba(0, 0, 0, 0.5)' } }, [
-        el('div', [24, 96, 432, 448], { attrs: { role: 'dialog' }, style: { ...WHITE, borderTopLeftRadius: '12px' } }, [
+        el('div', [24, 96, 432, 448], { attrs: { role: 'dialog' }, style: { ...WHITE, ...rounded('12px') } }, [
           el('div', [24, 96, 432, 400], {}, [
             el('div', [24, 96, 432, 400], { attrs: { 'data-scene-item-id': 'welcome', tabindex: '0' } }, [
               el('span', [48, 150, 384, 30], {
                 text: 'Welcome aboard',
                 style: { color: 'rgb(27, 36, 48)', fontFamily: 'sans-serif', fontSize: '24px', fontWeight: '700' },
               }),
-              el('div', [48, 260, 384, 48], { attrs: { role: 'button', tabindex: '0' }, style: { backgroundColor: 'rgb(15, 118, 85)', borderTopLeftRadius: '8px' } }, [
+              el('div', [48, 260, 384, 48], { attrs: { role: 'button', tabindex: '0' }, style: { backgroundColor: 'rgb(15, 118, 85)', ...rounded('8px') } }, [
                 el('span', [200, 274, 80, 20], { text: 'Continue', style: { color: 'rgb(255, 255, 255)', fontWeight: '700' } }),
               ]),
             ]),
@@ -183,7 +225,7 @@ test('the parts of a scene are named by the kinds of the contract, in the order 
   const [shade, dialog, , label, button] = tree.nodes;
   assert.equal(shade.background, '#00000080');
   assert.deepEqual(
-    { x: dialog.x, y: dialog.y, w: dialog.w, h: dialog.h, background: dialog.background, radius: dialog.radius },
+    { x: dialog.x, y: dialog.y, w: dialog.w, h: dialog.h, background: dialog.background, radius: evenRadius(dialog) },
     { x: 24, y: 96, w: 432, h: 448, background: '#ffffffff', radius: 12 },
   );
   assert.deepEqual(
@@ -192,7 +234,7 @@ test('the parts of a scene are named by the kinds of the contract, in the order 
   );
   // A button is listed with the colour and the font of the text inside it.
   assert.deepEqual(
-    { color: button.color, background: button.background, weight: button.font_weight, radius: button.radius },
+    { color: button.color, background: button.background, weight: button.font_weight, radius: evenRadius(button) },
     { color: '#ffffffff', background: '#0f7655ff', weight: 700, radius: 8 },
   );
 });
@@ -285,16 +327,16 @@ test('a box around a link or around labels is no label', () => {
 
 test('a box that fills an ancestor which cuts it to rounded corners is listed with those corners', () => {
   const tree = treeOf([
-    el('div', [24, 128, 432, 384], { attrs: { role: 'dialog' }, style: { borderTopLeftRadius: '12px', overflowX: 'hidden', overflowY: 'hidden' } }, [
+    el('div', [24, 128, 432, 384], { attrs: { role: 'dialog' }, style: { ...rounded('12px'), overflowX: 'hidden', overflowY: 'hidden' } }, [
       el('div', [24, 128, 432, 384], { style: WHITE }, [
-        el('div', [40, 264, 400, 43], { style: { backgroundColor: 'rgb(99, 175, 241)', borderTopLeftRadius: '4px' } }),
+        el('div', [40, 264, 400, 43], { style: { backgroundColor: 'rgb(99, 175, 241)', ...rounded('4px') } }),
         el('div', [24, 128, 432, 100], { style: { backgroundColor: 'rgb(238, 238, 238)' } }),
       ]),
     ]),
   ]);
 
   assert.deepEqual(
-    tree.nodes.map((node) => [node.background, node.radius]),
+    tree.nodes.map((node) => [node.background, evenRadius(node)]),
     [
       ['#ffffffff', 12],
       ['#63aff1ff', 4],
@@ -303,12 +345,33 @@ test('a box that fills an ancestor which cuts it to rounded corners is listed wi
   );
 });
 
-test('a corner is as round as the box lets it be, and not as round as the style asks for', () => {
-  const pill = (width, height, radius) =>
-    treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, borderTopLeftRadius: radius } })]).nodes[0].radius;
-  assert.equal(pill(168, 40, '100px'), 20);
-  assert.equal(pill(40, 168, '75%'), 20);
-  assert.equal(pill(168, 40, '8px'), 8);
+test('every corner has its own radius, from the top left on in the order of the clock', () => {
+  const corners = rounded('12px', '8px', '0px', '4px');
+  const [box] = treeOf([el('div', [0, 0, 200, 100], { style: { ...WHITE, ...corners } })]).nodes;
+  assert.deepEqual(box.radius, [12, 8, 0, 4]);
+
+  const cut = { ...rounded('0px', '0px', '16px', '0px'), overflowX: 'hidden', overflowY: 'hidden' };
+  const inner = el('div', [0, 0, 200, 100], { style: { ...WHITE, ...corners } });
+  const [filled] = treeOf([el('div', [0, 0, 200, 100], { style: cut }, [inner])]).nodes;
+  assert.deepEqual(filled.radius, [12, 8, 16, 4], 'one of the two cuts each corner');
+});
+
+test('radii that do not fit beside each other shrink together, as CSS says', () => {
+  const drawn = (width, height, ...radii) =>
+    treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, ...rounded(...radii) } })]).nodes[0].radius;
+  assert.deepEqual(drawn(168, 40, '100px'), [20, 20, 20, 20]);
+  assert.deepEqual(drawn(168, 40, '8px'), [8, 8, 8, 8]);
+  assert.deepEqual(drawn(370, 46, '40px', '40px', '0px', '0px'), [40, 40, 0, 0], 'nothing beside them on the short sides');
+  assert.deepEqual(drawn(370, 46, '60px', '60px', '0px', '0px'), [46, 46, 0, 0]);
+  assert.deepEqual(drawn(100, 100, '90px', '60px', '10px', '0px'), [60, 40, 6.67, 0], 'the fullest side sets the scale for all');
+});
+
+test('a corner that is wider than high is written with both radii', () => {
+  const drawn = (width, height, ...radii) =>
+    treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, ...rounded(...radii) } })]).nodes[0].radius;
+  assert.deepEqual(drawn(200, 80, '10%'), Array(4).fill([20, 8]));
+  assert.deepEqual(drawn(200, 80, '12px 6px', '0px'), [[12, 6], 0, [12, 6], [12, 6]]);
+  assert.deepEqual(drawn(80, 80, '50%'), [40, 40, 40, 40]);
 });
 
 test('a button that shows no words has a name to read out and no colour of a text', () => {
@@ -319,12 +382,30 @@ test('a button that shows no words has a name to read out and no colour of a tex
   assert.deepEqual([button([], 'x').text, button([], 'x').color], ['Close', '#000000ff']);
 });
 
-test('rounded corners of an ancestor that lets its content overflow are not those of the box inside', () => {
+test('a text that an ancestor cuts says which part of it shows', () => {
   const tree = treeOf([
-    el('div', [24, 128, 432, 384], { style: { borderTopLeftRadius: '12px' } }, [el('div', [24, 128, 432, 384], { style: WHITE })]),
+    el('div', [24, 96, 432, 200], { style: { ...WHITE, overflowX: 'hidden', overflowY: 'hidden' } }, [
+      el('span', [48, 120, 200, 20], { text: 'Whole' }),
+      el('span', [48, 280, 200, 40], { text: 'Cut' }),
+    ]),
   ]);
 
-  assert.deepEqual(tree.nodes.map((node) => node.radius), [0]);
+  assert.deepEqual(
+    tree.nodes.map((node) => [node.text, node.h, node.shown]),
+    [
+      [null, 200, undefined],
+      ['Whole', 20, undefined],
+      ['Cut', 40, { x: 48, y: 280, w: 200, h: 16 }],
+    ],
+  );
+});
+
+test('rounded corners of an ancestor that lets its content overflow are not those of the box inside', () => {
+  const tree = treeOf([
+    el('div', [24, 128, 432, 384], { style: { ...rounded('12px') } }, [el('div', [24, 128, 432, 384], { style: WHITE })]),
+  ]);
+
+  assert.deepEqual(tree.nodes.map((node) => evenRadius(node)), [0]);
 });
 
 test('what an ancestor clips away, hides or keeps from being drawn is told apart from what shows', () => {
@@ -363,10 +444,10 @@ test('a link over two lines ends with its last letter, not with the blank the li
 
 test('a box that is drawn around a control and again on it is listed once, with the control', () => {
   const at = [170, 364, 140, 44];
-  const box = (backgroundColor) => ({ backgroundColor, borderTopLeftRadius: '8px' });
+  const box = (backgroundColor) => ({ backgroundColor, ...rounded('8px') });
   const button = (style, text) => el('div', at, { attrs: { role: 'button' }, style, text });
   const page = (outer, inner) => treeOf([el('div', at, { style: outer }, [button(inner, 'Go on')])]).nodes
-    .map((node) => [node.kind, node.background, node.radius]);
+    .map((node) => [node.kind, node.background, evenRadius(node)]);
   const [green, red, veil, none] = ['rgb(0, 128, 0)', 'rgb(255, 0, 0)', 'rgba(255, 0, 0, 0.5)', STYLE.backgroundColor];
 
   assert.deepEqual(page(box(green), box(green)), [['button', '#008000ff', 8]]);
@@ -397,7 +478,7 @@ test('a checkbox has the fill of the shape that covers it, and not that of its m
     box(shape('path', [44, 270, 24, 24], { fill: 'none' })),
   ]);
   assert.deepEqual(
-    nodes.map((node) => [node.kind, node.background, node.radius]),
+    nodes.map((node) => [node.kind, node.background, evenRadius(node)]),
     [
       ['checkbox', '#101010ff', null],
       ['checkbox', '#ff0000ff', 12],
@@ -410,7 +491,7 @@ test('each dot of a page indicator is a box with its colour', () => {
   const dot = (x, fill) => el('svg', [x, 629, 7, 7], { draws: true }, [el('svg', [x, 629, 7, 7], {}, [el('ellipse', [x, 629, 7, 7], { style: { fill } })])]);
   const { nodes } = treeOf([el('div', [224, 629, 32, 7], {}, [dot(230, 'rgb(123, 124, 132)'), dot(243, 'rgb(188, 189, 194)')])]);
   assert.deepEqual(
-    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background, node.radius]),
+    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background, evenRadius(node)]),
     [
       ['0', 'indicator', 224, 629, 32, 7, null, 0],
       ['0/0', 'container', 230, 629, 7, 7, '#7b7c84ff', 3.5],
@@ -419,13 +500,29 @@ test('each dot of a page indicator is a box with its colour', () => {
   );
 });
 
+test('the tree lists the outlines on show, also around an element that is no node', () => {
+  const line = { outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '-2px', outlineColor: 'rgb(0, 120, 215)' };
+  const { nodes, rings } = treeOf([
+    el('div', [40, 100, 400, 300], { style: line }, [
+      el('button', [60, 120, 100, 40], { text: 'Go on', style: { outlineStyle: 'auto', outlineWidth: '1px', outlineColor: 'rgb(16, 16, 16)' } }),
+      el('button', [60, 180, 100, 40], { text: 'Not now', style: { ...line, outlineWidth: '0px' } }),
+      el('button', [60, 240, 100, 40], { text: 'Never', style: { ...line, visibility: 'hidden' } }),
+    ]),
+  ]);
+  assert.deepEqual(rings, [
+    { path: '0', x: 40, y: 100, w: 400, h: 300, style: 'solid', width: 2, offset: -2, color: '#0078d7ff' },
+    { path: '0/0', x: 60, y: 120, w: 100, h: 40, style: 'auto', width: 1, offset: 0, color: '#101010ff' },
+  ]);
+  assert.equal(nodes.length, 3);
+});
+
 test('the frame that runs right around a text field belongs to the field', () => {
-  const frame = { backgroundColor: 'rgb(249, 249, 249)', borderTopLeftRadius: '8px', borderTopWidth: '1px', borderTopStyle: 'solid' };
+  const frame = { backgroundColor: 'rgb(249, 249, 249)', ...rounded('8px'), borderTopWidth: '1px', borderTopStyle: 'solid' };
   const page = (inset) => treeOf([
     el('div', [40, 140, 400, 120], { style: frame }, [
       el('textarea', [40 + inset, 140 + inset, 400 - 2 * inset, 120 - 2 * inset]),
     ]),
-  ]).nodes.map((node) => [node.kind, node.x, node.background, node.radius, node.border?.width]);
+  ]).nodes.map((node) => [node.kind, node.x, node.background, evenRadius(node), node.border?.width]);
 
   assert.deepEqual(page(1), [['input', 41, '#f9f9f9ff', 8, 1]]);
   assert.deepEqual(page(6).map(([kind]) => kind), ['container', 'input'], 'room between the frame and the field');

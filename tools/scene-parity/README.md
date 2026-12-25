@@ -103,7 +103,7 @@ Both SDKs get the scene from the mock server here, as an app gets it from Airshi
 
 Two text engines draw a letter with different pixels, so two pictures with text never match. `compare.py` counts the text and the rest apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ. With `--max-ink-distance 32` it does so when the letters of a text have another colour in the two pictures, or only one picture has them. The rectangle of a text is judged by the trees, and its letters by `compare.py`.
 
-With any limit, `compare.py` also ends with 1 when an icon is another drawing, lies more than 1.5 pixels off or is in one picture only, and when a frame or a line at a control or a text is in one picture only. The Web SDK draws a black focus ring around the first control of a scene that opens, and a blue line around a scroll area that comes first. `scene_shot` draws both too. If only one picture has such a mark, the printed lines name the control or the area, and also the texts and icons that the line runs through.
+With any limit, `compare.py` also ends with 1 when an icon is another drawing, lies more than 1.5 pixels off or is in one picture only, and when a frame or a line at a control or a text is in one picture only. The Web SDK draws a black focus ring around the first control of a scene that opens, and a blue line around a scroll area that comes first. `scene_shot` draws both too. If only one picture has such a mark, the printed lines name the control or the area, and also the texts and icons that the line runs through. `treediff.py` leaves these two marks to `compare.py`. It says `1 focus ring in both, whose look compare.py judges`, or `1 focus ring only in the reference, which compare.py judges`. With the second line a scene that differs in nothing else ends with 1 in `compare.py` and with `same` in `treediff.py`. Any other ring or frame that only one side has is a difference in both trees, also when its colour is too pale for `compare.py`.
 
 With any limit and a tree, `compare.py` also ends with 1 when an image, a checkbox, a radio button or a toggle shows something else in more than 2 percent of its own pixels. The whole picture is so large that a missing check mark does not show in its share. The line names the control and the share. The words over a picture do not count. In equal scenes that share was 0 for controls and at most 0.4 percent for images, also for a photo that was made eight times smaller. A missing check mark of 14 pixels in a box of 24 gave 8.7 percent or more, another picture 69 percent or more.
 
@@ -140,6 +140,8 @@ To run each scene through the whole SDK, add `--mock` and leave out `--image-cac
 | `run_all.py` | every scene ended with 0 | at least one scene did not, or a picture has one flat colour while its tree has nodes | nothing ran |
 | `compare.py` | no limit was exceeded | a limit was exceeded, or the sizes differ | the pictures could not be compared: one of them has one flat colour, or no text could be judged for `--max-ink-distance`. Or an input cannot be read, and nothing was written |
 | `treediff.py` | the trees say the same | the trees differ | the trees could not be compared: one of them shows nothing of a scene, only a shade, boxes without a fill, or no visible node. Or a tree cannot be read, and there is no report |
+
+A run that ends with 1 says why on stderr. `scene_shot` names each step that failed, with the name of the shot, and `run_all.py` puts the name of the scene before it.
 
 Without a limit, `compare.py` judges nothing and ends with 0. The 2 of `compare.py` and `treediff.py` is never a pass. When the scene did not come up on either side, the two pictures and the two trees are equal and say nothing about the scene.
 
@@ -242,8 +244,9 @@ These steps are done in the window.
 - A point is `[x, y]` in pixels from the top left corner of the viewport.
 - `idle` means that no request is in flight and none has started for 500 ms.
 - A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
-- A `shot` takes the picture and then reads the tree. That takes one to three seconds, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
+- A `shot` takes the picture and then reads the tree. That takes about a second, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
 - A `click` on a text and a `type` read the tree first, so they take as long.
+- The script that reads the tree is a PowerShell that starts once, before the first step, when a step of the flow needs it. It has 75 seconds to start, which a busy computer can need, and 25 seconds for each answer. When the window has no tree after 5 seconds, the step fails.
 - A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is a control with a text of its own. The click goes to the middle of its rectangle, which holds other words when the link goes over several lines, so click such a link with `at`.
 - A `drag` with `points` presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is an extra wait between the press and the first move.
 - The note of a `drag` step says how late its events came at most. When that number is large, the window saw a slower movement than the flow describes.
@@ -308,8 +311,9 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | --- | --- |
 | `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
-| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what was chosen or typed, else its name. A control without an accessible name has an empty text |
-| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there. A scroll bar has `null` for both, and only `compare.py` sees the colour of its thumb |
+| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what is in it: what was chosen or typed, else the placeholder. UI Automation does not tell the placeholder of a dropdown, so it comes from the scene file: the only one there, or the one that is also the name of the dropdown. Else the text is `null` and is not compared. A control without an accessible name has an empty text |
+| `name` | on a dropdown and a text field only: its accessible name, which is empty when it has none |
+| `background`, `radius` | the colour of the rectangle that was painted there, and the radii of its top left, top right, bottom right and bottom left corner. An `image` has `null` for both, because a rectangle at its place is a node of its own. A scroll bar has `null` for both, and only `compare.py` sees the colour of its thumb |
 | `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
@@ -317,6 +321,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `checked` | `true`, `false` or `mixed` of a checkbox, a radio button or a toggle. Other nodes do not have it |
 | `loaded` | whether the picture of an `image` was painted. An icon has `false`. An image outside the viewport does not have it |
 | `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
+| `shown` | on a label or a button that a scroll area or another parent cuts: `x`, `y`, `w` and `h` of the part that is left. The place of the node is still that of the whole. `compare.py` judges only the letters in that part when both trees have it, and `treediff.py` does not compare it |
 
 Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A scroll bar is one node, thumb included. A pager has no node, and a video is a button with the text `Watch video`.
 
@@ -362,14 +367,14 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `only_reference`, `only_candidate` | visible nodes without a partner |
 | `hidden_only_reference`, `hidden_only_candidate` | hidden nodes without a partner |
 | `left_out` | nodes of a kind that the other tree says it leaves out |
-| `rings` | boxes without a fill that lie by the same 1 to 5 pixels around another node, as a focus ring does. Only the tree of `scene_shot` has them, so the verdict leaves them out and `compare.py` judges the ring |
+| `rings` | the focus rings that the verdict leaves out, because `compare.py` judges them. `in` says which side has the ring. With `both`, the web tree lists the outline and the tree of `scene_shot` has the boxes that paint it. With `reference`, it is one of the two that `scene_shot` is known to leave out when a scene opens: the browser's own ring, or the blue line of a scroll area. Any other ring that one side lacks stands under `only_reference` or `only_candidate`, with the kind `ring` for an outline |
 | `in_neither` | the kinds that both trees leave out. A scene may show them, and `treediff.py` cannot know |
 | `kinds_not_told` | pairs whose kinds differ because one tree cannot tell them apart |
 | `not_compared` | how often only one of the trees knew a member |
 | `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
 | `out_of_order` | pairs at another place in the order |
 
-`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. An empty `text` is a value too, so a control that lost its accessible name is a difference. Of a list of font families only the first name counts.
+`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. The Web SDK writes the fill of an image on the image and `scene_shot` as a box below it, and the two count as the same. Any other `null` means that the member is not compared. An empty `text` or `name` is a value too, so a control that lost its accessible name is a difference. The name of a field is compared with the name and its content with the content. Of a list of font families only the first name counts.
 
 ## Limits
 

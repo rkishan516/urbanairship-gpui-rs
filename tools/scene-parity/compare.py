@@ -461,6 +461,34 @@ def flat_ground(area, holes=()):
     return ground if count >= FLAT_SHARE * sum(count for count, _colour in colours) else None
 
 
+def cut_texts(trees):
+    """Writes the `cut` of each text that its parents cut in every tree that has it: what shows
+    of it in any of them. Where one side does not cut it, all of its rectangle is judged."""
+    found = [list(text_nodes(tree)) for tree in trees]
+    for at, texts in enumerate(found):
+        others = found[:at] + found[at + 1:]
+        for node, place in texts:
+            twins = [other for there in others for other, its_place in there
+                     if other["kind"] == node["kind"] and is_same_place(place, its_place)]
+            parts = [it.get("shown") for it in (node, *twins)]
+            if all(parts):
+                node["cut"] = (
+                    min(math.floor(part["x"]) for part in parts),
+                    min(math.floor(part["y"]) for part in parts),
+                    max(math.ceil(part["x"] + part["w"]) for part in parts),
+                    max(math.ceil(part["y"] + part["h"]) for part in parts),
+                )
+
+
+def within_cut(node, box):
+    """What a cut leaves of a box of the text, or None when that is nothing."""
+    if not box or "cut" not in node:
+        return box
+    left, top, right, bottom = node["cut"]
+    box = max(box[0], left), max(box[1], top), min(box[2], right), min(box[3], bottom)
+    return box if box[0] < box[2] and box[1] < box[3] else None
+
+
 def text_areas(trees, icons, reference, candidate, tolerance):
     """A picture that is white where a tree has text on show. The rectangle of a label counts as a
     whole. In a box only the letters count, so that a wrong fill is not taken for text. An icon is
@@ -471,21 +499,20 @@ def text_areas(trees, icons, reference, candidate, tolerance):
     for node, place in (found for tree in trees for found in text_nodes(tree)):
         if node["kind"] in BOX_KINDS:
             for picture in (reference, candidate):
-                box = inside(node["kind"], place, picture)
+                box = within_cut(node, inside(node["kind"], place, picture))
                 letters = letters_in(picture.crop(box), tolerance) if box else None
                 if letters:
                     areas.paste(255, box[:2], letters)
             continue
         x, y, w, h = place
-        draw.rectangle(
-            (
-                math.floor(x - TEXT_MARGIN),
-                math.floor(y - TEXT_MARGIN),
-                math.ceil(x + w + TEXT_MARGIN) - 1,
-                math.ceil(y + h + TEXT_MARGIN) - 1,
-            ),
-            fill=255,
-        )
+        box = within_cut(node, (
+            math.floor(x - TEXT_MARGIN),
+            math.floor(y - TEXT_MARGIN),
+            math.ceil(x + w + TEXT_MARGIN),
+            math.ceil(y + h + TEXT_MARGIN),
+        ))
+        if box:
+            draw.rectangle((*box[:2], box[2] - 1, box[3] - 1), fill=255)
     return ImageChops.subtract(areas, icons)
 
 
@@ -640,7 +667,7 @@ def ink_areas(trees, picture_size):
     them. The links and the marks of a label are judged on their own."""
     everything = Image.new("1", picture_size)
     for node, place in texts_of(trees):
-        box = inside(node["kind"], place, everything)
+        box = within_cut(node, inside(node["kind"], place, everything))
         if not box:
             continue
         links, marks = parts_of_label(trees, place) if node["kind"] == "label" else ([], [])
@@ -656,7 +683,7 @@ def ink_areas(trees, picture_size):
         yield named, box, holes
         for x, y, w, h in marks:
             within = [x + MARK_EDGE, y + MARK_EDGE, w - 2 * MARK_EDGE, h - 2 * MARK_EDGE]
-            box = inside("label", within, everything)
+            box = within_cut(node, inside("label", within, everything))
             if box:
                 yield {**named, "kind": "mark", "x": x, "y": y, "w": w, "h": h}, box, []
 
@@ -919,6 +946,7 @@ def main(argv=None):
     text = drawings = lines = small = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
+        cut_texts(only_trees)
         places = drawings_of(only_trees, size)
         drawings = compare_drawings(places, reference, candidate, tolerance)
         icons = icon_areas(drawings, reference, candidate, tolerance)
