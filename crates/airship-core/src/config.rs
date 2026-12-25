@@ -72,7 +72,9 @@ impl Site {
             && url.username().is_empty()
             && url.password().is_none()
             && url.query().is_none()
-            && url.fragment().is_none();
+            && url.fragment().is_none()
+            // A path that is joined to it would name a host.
+            && !url.path().starts_with("//");
         if is_address {
             return Ok(());
         }
