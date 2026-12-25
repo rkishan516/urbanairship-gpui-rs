@@ -3,10 +3,11 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use airship::{
-    Action, ActionContext, ActionOutcome, DisplayOutcome, Error, Permission, PermissionStatus,
-    Result, ScheduleState,
+    Action, ActionContext, ActionOutcome, DisplayOutcome, Error, Permission, PermissionDelegate,
+    PermissionStatus, Result, ScheduleState,
 };
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::support::{App, FakeHost, FakePermission, World, field, packed_layout, scene_on_screen};
@@ -197,6 +198,40 @@ async fn a_scene_asks_for_push_and_reports_the_answer() {
         app.channel().registration["push_address"].is_string()
     })
     .await;
+    app.finish().await;
+}
+
+/// Notes for each request whether a user gesture started it.
+#[derive(Default)]
+struct NotesGestures(Mutex<Vec<bool>>);
+
+#[async_trait]
+impl PermissionDelegate for NotesGestures {
+    async fn check(&self) -> PermissionStatus {
+        PermissionStatus::NotDetermined
+    }
+
+    async fn request(&self) -> PermissionStatus {
+        PermissionStatus::NotDetermined
+    }
+
+    async fn request_permission(&self, is_user_interaction: bool) -> PermissionStatus {
+        self.0.lock().push(is_user_interaction);
+        self.request().await
+    }
+}
+
+#[tokio::test]
+async fn a_delegate_learns_whether_a_user_gesture_ran_the_action() {
+    let app = App::registered().await;
+    let delegate = Arc::new(NotesGestures::default());
+    let permissions = app.airship.permissions();
+    permissions.set_delegate(Permission::Location, delegate.clone());
+    let ask = json!({ "prompt_permission_action": { "permission": "location" } });
+    app.run(ask.clone(), ActionContext::user_interaction())
+        .await;
+    app.run(ask, ActionContext::passive()).await;
+    assert_eq!(*delegate.0.lock(), [true, false]);
     app.finish().await;
 }
 
