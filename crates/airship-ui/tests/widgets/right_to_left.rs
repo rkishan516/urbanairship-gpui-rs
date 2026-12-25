@@ -165,3 +165,25 @@ fn styled_words_keep_their_order_in_rows_that_wrap() {
     }
     cx.quit();
 }
+
+#[test]
+fn a_drag_over_a_bracket_after_a_hebrew_word_selects_only_the_bracket() {
+    let mut cx = directwrite();
+    let text = "ab (אבגד) cd";
+    let drawn = DrawnText::default();
+    let shown = Text {
+        drawn: drawn.clone(),
+        spans: vec![(text, plain())],
+        is_rtl: false,
+        width: 400.,
+    };
+    cx.add_window_view(|_, _| shown);
+    let bracket = text.find(')').unwrap();
+    let place = |x: usize| drawn.place_at(point(px(x as f32 + 0.5), px(16.))).unwrap();
+    let over: Vec<_> = (0..400)
+        .filter(|x| place(*x).under == Some(bracket))
+        .collect();
+    let (first, last) = (over[0], over[over.len() - 1]);
+    assert_eq!(place(first).edge..place(last).edge, bracket..bracket + 1);
+    cx.quit();
+}

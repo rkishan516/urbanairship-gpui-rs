@@ -4,10 +4,11 @@ use gpui::{
     Bounds, Corners, Font, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
     ShapedRun, SharedString, Size, TextAlign, TextRun, Window, fill, point, px, size,
 };
+use unicode_bidi::Level;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    bidi::{Order, PieceKind},
+    bidi::{Character, Order, PieceKind, caret},
     placement,
 };
 
@@ -104,7 +105,9 @@ struct Segment {
     x: Pixels,
     /// Where the segment starts in the source, or `None` for the ellipsis.
     start: Option<usize>,
+    /// Whether its letters follow each other to the left.
     is_rtl: bool,
+    level: Level,
     line: ShapedLine,
     line_height: Pixels,
     letters: Letters,
@@ -130,6 +133,7 @@ struct Row {
 pub(super) struct Flow {
     rows: Vec<Row>,
     size: Size<Pixels>,
+    is_rtl: bool,
 }
 
 /// A place in a text, in bytes from its start.
@@ -207,6 +211,7 @@ impl Flow {
         let mut flow = Self {
             rows: Vec::with_capacity(broken.len()),
             size: Size::default(),
+            is_rtl: source.order.is_rtl,
         };
         let last = broken.len().saturating_sub(1);
         for (ix, row) in broken.into_iter().enumerate() {
@@ -333,27 +338,37 @@ impl Flow {
         }
         let x = position.x - row.indent;
         let is_in_row = position.y >= row.y && position.y < row.y + row.height;
-        let mut place = TextPlace {
-            edge: row.range.start,
-            under: None,
-        };
-        let mut nearest = None;
+        let mut characters = Vec::new();
+        let mut sides = Vec::new();
         for segment in &row.segments {
             let Some(start) = segment.start else { continue };
-            for (ix, character) in segment.line.text.grapheme_indices(true) {
-                let (left, right) = (segment.x_at(ix), segment.x_at(ix + character.len()));
-                if is_in_row && x >= left.min(right) && x < left.max(right) {
-                    place.under = Some(start + ix);
-                }
-                for (edge, offset) in [(left, ix), (right, ix + character.len())] {
-                    let away = (x - edge).abs();
-                    if nearest.is_none_or(|nearest| away < nearest) {
-                        nearest = Some(away);
-                        place.edge = start + offset;
-                    }
-                }
+            let mut add = |(ix, character): (usize, &str)| {
+                let end = ix + character.len();
+                let (a, b) = (segment.x_at(ix), segment.x_at(end));
+                sides.push((a.min(b), a.max(b)));
+                characters.push(Character {
+                    range: start + ix..start + end,
+                    level: segment.level,
+                });
+            };
+            let in_text = segment.line.text.grapheme_indices(true);
+            if segment.is_rtl {
+                in_text.rev().for_each(&mut add);
+            } else {
+                in_text.for_each(&mut add);
             }
         }
+        // The first character that ends behind the pointer, which can be in the room before it.
+        let near = sides.iter().position(|(_, right)| x < *right);
+        let near = near.unwrap_or(sides.len().saturating_sub(1));
+        let side = sides.get(near);
+        let is_over = side.is_some_and(|(left, right)| is_in_row && x >= *left && x < *right);
+        let is_right_half = side.is_some_and(|(left, right)| x - *left > *right - x);
+        let edge = near + usize::from(is_right_half);
+        let place = TextPlace {
+            edge: caret(&characters, edge, self.is_rtl).unwrap_or(row.range.start),
+            under: is_over.then(|| characters[near].range.start),
+        };
         Some(place)
     }
 
@@ -476,13 +491,15 @@ impl Source {
     fn shape(&self, range: Range<usize>, window: &Window) -> Vec<Segment> {
         let mut segments = Vec::new();
         let mut x = px(0.);
-        let mut push = |text: &str, start: usize, first: &Run, styles: &[TextRun], is_rtl| {
-            let text = SharedString::from(text.to_owned());
-            let mut segment = shape_segment(text, Some(start), first, styles, x, window);
-            segment.is_rtl = is_rtl;
-            x += segment.line.width();
-            segments.push(segment);
-        };
+        let mut push =
+            |text: &str, start: usize, first: &Run, styles: &[TextRun], level, is_rtl| {
+                let text = SharedString::from(text.to_owned());
+                let mut segment = shape_segment(text, Some(start), first, styles, x, window);
+                segment.level = level;
+                segment.is_rtl = is_rtl;
+                x += segment.line.width();
+                segments.push(segment);
+            };
         // GPUI finds the colours of a line from left to right, so from right to left each style is
         // a line.
         let starts: Vec<_> = self.runs.iter().map(|run| run.range.start).collect();
@@ -497,9 +514,13 @@ impl Source {
                 let start = piece.range.start;
                 match piece.kind {
                     PieceKind::Mark(mark) => {
-                        push(mark.encode_utf8(&mut [0; 4]), start, run, &styles, false);
+                        let mark = mark.to_string();
+                        push(&mark, start, run, &styles, piece.level, false);
                     }
-                    _ => push(&self.text[piece.range], start, run, &styles, true),
+                    _ => {
+                        let text = &self.text[piece.range];
+                        push(text, start, run, &styles, piece.level, true);
+                    }
                 }
                 continue;
             }
@@ -514,7 +535,8 @@ impl Source {
                     styles.push(style(run, next.len()));
                     part.end = next.end;
                 }
-                push(&self.text[part.clone()], part.start, first, &styles, false);
+                let text = &self.text[part.clone()];
+                push(text, part.start, first, &styles, piece.level, false);
             }
         }
         segments
@@ -757,6 +779,7 @@ fn shape_segment(
         x,
         start,
         is_rtl: false,
+        level: Level::ltr(),
         line_height: run.line_height,
         letters,
         baseline: letters.baseline(run.line_height, window),
