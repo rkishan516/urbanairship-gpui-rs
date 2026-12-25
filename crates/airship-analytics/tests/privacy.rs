@@ -87,8 +87,21 @@ async fn an_event_is_checked_before_the_channel_and_the_channel_before_privacy()
             let row = format!("off: {off:?}, channel: {channel:?}");
             let tracked = f.analytics.track(CustomEvent::new("app_opened")).await;
             assert_eq!(tracked.map(drop), answer, "{row}");
-            let invalid = f.analytics.track(CustomEvent::new("")).await;
-            assert!(matches!(invalid, Err(Error::Validation(_))), "{row}");
+            let too_long = "a".repeat(256);
+            for (what, event) in [
+                ("empty name", CustomEvent::new("")),
+                ("long name", CustomEvent::new(&too_long)),
+                (
+                    "long transaction id",
+                    CustomEvent::new("app_opened").transaction_id(&too_long),
+                ),
+            ] {
+                let invalid = f.analytics.track(event).await;
+                assert!(
+                    matches!(invalid, Err(Error::Validation(_))),
+                    "{what}, {row}"
+                );
+            }
         }
     }
 }
