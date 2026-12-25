@@ -11,6 +11,7 @@ use gpui::{
 use crate::{
     focus::{clickable, disable, shown_on_focus},
     keys,
+    over_pages::over_pages,
     rich_text::plain_text,
 };
 
@@ -448,7 +449,7 @@ impl Select {
             anchored()
                 .attach(trigger, Anchor::BottomLeft)
                 .snap_to_window_with_margin(px(4.))
-                .child(list),
+                .child(over_pages("layer", list)),
         )
         .with_priority(OPTIONS_PRIORITY)
     }

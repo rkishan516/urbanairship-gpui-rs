@@ -42,7 +42,7 @@ pub(crate) use label::LabelRuns;
 pub(crate) use pager::{PagerMotion, SLIDE, Slide};
 
 use self::list::as_list;
-use crate::paint_order::shows_itself;
+use crate::paint_order::{Mark, mark_of, shows_itself};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Slot};
 
@@ -331,23 +331,25 @@ impl SceneView {
         round_clip(element).into_any_element()
     }
 
-    /// What notes that `view` hides the views of the host under it, if it does. Content comes
-    /// after it, so that a host view inside is not under it.
+    /// What notes that `view` hides or shades the views of the host under it, if it does.
+    /// Content comes after it, so that a host view inside is not under it.
     fn cover(&self, view: &View, slot: Slot) -> Option<AnyElement> {
         let background = self.state.background_color(view.id);
-        let is_cover = shows_itself(view) || background.is_some_and(|color| color.alpha >= 1.);
+        let mark = if shows_itself(view) {
+            Some(Mark::Cover)
+        } else {
+            background.and_then(mark_of)
+        };
         let border = self.state.border(view.id);
         let border = border.and_then(|it| it.stroke_width).unwrap_or(0.);
-        is_cover
-            .then(|| self.cover_marker(self.corners(view, slot), border))
-            .flatten()
+        self.cover_marker(mark?, self.corners(view, slot), border)
     }
 
     /// Nothing while the scene has no view of the host that it could cover.
-    fn cover_marker(&self, corners: CornerRadius, border: f64) -> Option<AnyElement> {
+    fn cover_marker(&self, mark: Mark, corners: CornerRadius, border: f64) -> Option<AnyElement> {
         let has_hosts = self.hosted.values().any(Hosted::is_drawn);
         has_hosts.then(|| {
-            let marker = self.paint_order.marker(None, corners, border);
+            let marker = self.paint_order.marker(mark, corners, border);
             marker.into_any_element()
         })
     }

@@ -1,0 +1,71 @@
+# Presses and looks as a user would, in the window with the given title on the desktop of this process.
+# Reads one command a line, "press <x> <y>" or "color <x> <y>" with pixels of the window's inside, and answers with one line.
+param([string]$Title)
+$ErrorActionPreference = 'Stop'
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class Hands {
+    [StructLayout(LayoutKind.Sequential)] struct At { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct Area { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string kind, string title);
+    [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr window, At at, uint skip);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref At at);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr window, ref At at);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window, out Area area);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr on, uint how);
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr wide, IntPtr low);
+
+    static IntPtr Window(string title) {
+        IntPtr window = FindWindowW(null, title);
+        if (window == IntPtr.Zero) throw new Exception("no window");
+        return window;
+    }
+
+    // The message goes to the window that lies there, which is where the mouse would send it.
+    public static void Press(string title, int x, int y) {
+        IntPtr under = Window(title);
+        At screen = new At { X = x, Y = y };
+        ClientToScreen(under, ref screen);
+        At own;
+        while (true) {
+            own = screen;
+            ScreenToClient(under, ref own);
+            IntPtr child = ChildWindowFromPointEx(under, own, 1 | 2 | 4);
+            if (child == IntPtr.Zero || child == under) break;
+            under = child;
+        }
+        IntPtr place = (IntPtr)((own.Y << 16) | (own.X & 0xFFFF));
+        PostMessageW(under, 0x0200, IntPtr.Zero, place);
+        PostMessageW(under, 0x0201, (IntPtr)1, place);
+        Thread.Sleep(20);
+        PostMessageW(under, 0x0202, IntPtr.Zero, place);
+    }
+
+    public static string Color(string title, int x, int y) {
+        IntPtr window = Window(title);
+        Area area;
+        GetClientRect(window, out area);
+        using (Bitmap picture = new Bitmap(area.Right, area.Bottom))
+        using (Graphics on = Graphics.FromImage(picture)) {
+            IntPtr into = on.GetHdc();
+            bool printed = PrintWindow(window, into, 1 | 2);
+            on.ReleaseHdc(into);
+            if (!printed) throw new Exception("no picture");
+            Color found = picture.GetPixel(x, y);
+            return found.R + " " + found.G + " " + found.B;
+        }
+    }
+}
+'@
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+    $verb, $x, $y = $line.Split(' ')
+    try {
+        if ($verb -eq 'press') { [Hands]::Press($Title, $x, $y); $answer = 'done' }
+        else { $answer = [Hands]::Color($Title, $x, $y) }
+    } catch { $answer = 'failed: ' + $_.Exception.GetBaseException().Message }
+    [Console]::Out.WriteLine($answer)
+}

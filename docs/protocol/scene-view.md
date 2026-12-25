@@ -177,7 +177,9 @@ A child window also covers what the scene draws later at the same place, for exa
 closes it. So a host view gets a `HostPlace`. It names the shape that the last frame gave the view, and
 the patches that later items painted over it, where that frame painted them. The host cuts those patches
 out of its window. Such a hole shows the background of the scene around the item, and not the page or
-the video.
+the video. A plain colour with an alpha below 1 is no hole. `HostPlace::shades` names it with its place,
+and the host shows it in its own window: `airship-webview` runs a script that lays it over the page.
+Gradients and images that let the page through are not named.
 
 ## Known differences
 

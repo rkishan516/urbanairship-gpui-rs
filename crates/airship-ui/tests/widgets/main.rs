@@ -8,6 +8,7 @@ mod controls;
 #[cfg(windows)]
 mod kerning;
 mod modal;
+mod over_pages;
 mod remote_image;
 mod rich_text;
 mod round_clip;
