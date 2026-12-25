@@ -232,10 +232,11 @@ pub(crate) fn clicked_button(arguments: &str) -> Option<&str> {
     arguments.strip_prefix(BUTTON)
 }
 
-/// The name under which Windows keeps a notification. It takes 64 characters at most.
-pub(crate) fn system_tag(tag: &str) -> String {
+/// Stands for a text of any length where only a short and plain one will do. Windows takes 64
+/// characters at most as the tag of a notification.
+pub(crate) fn plain_name(text: &str) -> String {
     let mut hasher = DefaultHasher::new();
-    tag.hash(&mut hasher);
+    text.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
@@ -468,10 +469,10 @@ mod tests {
     #[test]
     fn a_tag_of_any_length_fits_windows() {
         let long = "airship:".to_owned() + &"sailing".repeat(40);
-        assert_eq!(system_tag(&long), system_tag(&long));
-        assert_ne!(system_tag(&long), system_tag("airship:sailing"));
+        assert_eq!(plain_name(&long), plain_name(&long));
+        assert_ne!(plain_name(&long), plain_name("airship:sailing"));
         for tag in [long.as_str(), "airship:sailing", ""] {
-            let short = system_tag(tag);
+            let short = plain_name(tag);
             assert!((1..=64).contains(&short.len()), "{short}");
         }
     }

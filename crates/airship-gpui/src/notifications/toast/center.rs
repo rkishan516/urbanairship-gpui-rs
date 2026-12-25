@@ -30,7 +30,7 @@ use windows::{
 use windows_registry::CURRENT_USER;
 
 use super::{
-    Answer, Command, Event, Line, Pictures, Toast, clicked_button, picture_extension, system_tag,
+    Answer, Command, Event, Line, Pictures, Toast, clicked_button, picture_extension, plain_name,
 };
 
 /// An app user model id is no longer.
@@ -78,10 +78,11 @@ impl Identity {
         format!(r"Software\Classes\AppUserModelId\{}", self.id)
     }
 
-    /// Where the pictures of the notifications lie while Windows reads them.
+    /// Where the pictures of the notifications lie while Windows reads them. The SDK empties it,
+    /// so the id is not its name: that can read as a path to somewhere else.
     fn folder(&self) -> PathBuf {
         let folder = std::env::temp_dir().join("airship-notifications");
-        folder.join(&self.id)
+        folder.join(plain_name(&self.id))
     }
 
     /// Windows takes the notification of an app it does not know, and shows nothing.
@@ -267,7 +268,7 @@ impl Center {
         let notifier = self.notifier()?;
         self.prepare();
         self.count += 1;
-        let system_tag = system_tag(&tag);
+        let system_tag = plain_name(&tag);
         let mut files = Files::default();
         let mut file = |kind: &str, bytes: Option<Vec<u8>>| {
             let bytes = bytes?;
@@ -416,6 +417,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use std::{
+        collections::HashSet,
         process,
         sync::{Arc, Mutex, MutexGuard},
         thread::{self, JoinHandle, sleep},
@@ -632,6 +634,29 @@ mod tests {
         assert_eq!(of(r"C:\Apps\---.exe"), None);
         assert_eq!(of(""), None);
         assert_eq!(Identity::chosen(" ", "Tidewater"), None);
+    }
+
+    /// The SDK empties the folder. An id that reads as a path must not lead it anywhere else.
+    #[test]
+    fn every_app_has_a_folder_of_its_own_for_its_pictures() {
+        let ids = [
+            "example.tidewater",
+            r"example.tidewater\beta",
+            "example/tidewater",
+            "example:tidewater",
+            r"C:\Apps\Tidewater",
+            r"..\..",
+            "..",
+            ".",
+        ];
+        let all = std::env::temp_dir().join("airship-notifications");
+        let folders = ids.map(|id| {
+            let folder = Identity::chosen(id, "Tidewater").unwrap().folder();
+            assert_eq!(folder.parent(), Some(&*all), "{id}");
+            assert!(folder.file_name().is_some(), "{id}");
+            folder
+        });
+        assert_eq!(HashSet::from(folders).len(), ids.len());
     }
 
     #[test]
