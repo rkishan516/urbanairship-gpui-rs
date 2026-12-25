@@ -318,6 +318,30 @@ async fn a_contact_replaced_by_the_server_is_a_conflict_and_old_edits_stay_with_
 }
 
 #[tokio::test]
+async fn an_edit_does_not_join_one_that_waits_for_the_contact_before() {
+    let session = Session::with_channel().await;
+    let identity = &session.identity;
+    identity.contact.identify("ann").await.unwrap();
+    session.pass(2 * 3600).await;
+    session.answer("/api/contacts/contact-ann", 503, json!({}));
+    add_tag(&session, "for-ann");
+    settle().await;
+    session.answer(IDENTIFY, 200, contact("other", true));
+    identity.contact_token().await.unwrap();
+    assert_eq!(identity.contact.id(), Some("other".into()));
+    add_tag(&session, "for-other");
+
+    session.recover();
+    session.harness.transport.clear();
+    session.pass(600).await;
+    assert_eq!(
+        session.bodies("/api/contacts/contact-ann"),
+        [tagged("for-ann")]
+    );
+    assert_eq!(session.bodies("/api/contacts/other"), [tagged("for-other")]);
+}
+
+#[tokio::test]
 async fn the_token_is_reused_until_it_is_about_to_expire() {
     let session = Session::with_channel().await;
     let identity = &session.identity;
