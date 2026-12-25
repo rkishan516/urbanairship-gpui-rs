@@ -176,9 +176,14 @@ impl Web {
         let (Some(windows), Some(placed)) = (&self.windows, self.placed.get()) else {
             return;
         };
+        let place = Area::on_screen(placed.bounds, placed.scale);
+        let room = windows.0.GetClientRect().unwrap_or_default();
         let cloth = outline.map(|outline| Cloth {
-            place: Area::on_screen(placed.bounds, placed.scale),
-            outline,
+            room: w::SIZE {
+                cx: room.right,
+                cy: room.bottom,
+            },
+            outline: outline.moved(place.left, place.top),
         });
         if self.curtain.get().is_none() && cloth.is_some() {
             self.curtain

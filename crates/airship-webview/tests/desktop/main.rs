@@ -28,9 +28,9 @@ use airship_gpui::{
 use airship_webview::{UrlAllowList, WebContent};
 use apart::Hands;
 use gpui::{
-    AnyView, App, AppContext, AsyncApp, Bounds, Context, Entity, IntoElement, Render, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, deferred, div, point,
-    prelude::*, px, size,
+    AnyView, App, AppContext, AsyncApp, Bounds, Context, Entity, IntoElement, Render, ScrollEvent,
+    SharedString, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, canvas,
+    deferred, div, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 use server::Server;
@@ -134,6 +134,7 @@ async fn open_window(
                 is_painted: true,
                 has_layer: false,
                 heard: Vec::new(),
+                mouse: Vec::new(),
             })
         })
     });
@@ -186,6 +187,9 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
         &mut run, &hands, ours
     ));
     case!(hosted::a_faint_layer_takes_the_mouse_where_it_moved(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::a_faint_layer_loses_no_turn_of_the_wheel(
         &mut run, &hands, ours
     ));
     case!(hosted::the_disc_of_a_close_button_shows_once_over_its_page(
@@ -424,6 +428,8 @@ struct Stage {
     /// Whether the app draws something of its own over the message.
     has_layer: bool,
     heard: Vec<String>,
+    /// What GPUI hears of the mouse wheels, wherever it is.
+    mouse: Vec<String>,
 }
 
 impl Stage {
@@ -467,10 +473,26 @@ impl Render for Stage {
             .bg(gpui::green())
             .occlude()
             .on_click(cx.listener(|this, _, _, _| this.heard.push("layer pressed".into())));
-        div().size_full().children(scene).children(
-            self.has_layer
-                .then(|| deferred(over_pages("layer", layer)).with_priority(OVER_MODALS)),
-        )
+        let stage = cx.entity();
+        let ear = canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(move |it: &ScrollEvent, phase, _, cx| {
+                    if phase.capture() {
+                        let said = format!("{:?} {:?} {:?}", it.delta, it.position, it.modifiers);
+                        stage.update(cx, |stage, _| stage.mouse.push(said));
+                    }
+                });
+            },
+        );
+        div()
+            .size_full()
+            .child(ear.absolute())
+            .children(scene)
+            .children(
+                self.has_layer
+                    .then(|| deferred(over_pages("layer", layer)).with_priority(OVER_MODALS)),
+            )
     }
 }
 

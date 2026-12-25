@@ -212,9 +212,17 @@ impl Hands {
         self.act(format!("press {x} {y}")).await
     }
 
-    /// Turns the mouse wheel down by one notch.
-    pub async fn wheel(&self, x: i32, y: i32) -> Result<(), String> {
-        self.act(format!("wheel {x} {y}")).await
+    /// Turns the wheel of `message` by `way`, of which a notch has 120.
+    pub async fn turn(
+        &self,
+        (x, y): (i32, i32),
+        message: co::WM,
+        way: i16,
+        times: usize,
+    ) -> Result<(), String> {
+        let message = message.raw();
+        self.act(format!("turn {x} {y} {message} {way} {times}"))
+            .await
     }
 
     async fn act(&self, words: String) -> Result<(), String> {

@@ -449,7 +449,7 @@ pub async fn a_faint_layer_takes_the_mouse_where_it_moved(
     until_shows(run, hands, (280., 170.), green).await?;
     until_shows(run, hands, (280., 310.), veiled).await?;
     let (x, y) = run.pixels(280., 310.)?;
-    hands.wheel(x, y).await?;
+    hands.turn((x, y), co::WM::MOUSEWHEEL, -120, 1).await?;
     until_shows(run, hands, (280., 170.), veiled).await?;
     run.stage(|_, window, _| window.resize(size(px(520.), px(420.))))?;
     // The scene is in the middle of the window, so it went 50 to the right.
@@ -470,6 +470,62 @@ pub async fn a_faint_layer_takes_the_mouse_where_it_moved(
     .await;
     run.stage(|_, window, _| window.resize(size(px(420.), px(420.))))?;
     outcome
+}
+
+/// Each turn moves the scene, and with it the page and what takes the mouse from it.
+pub async fn a_faint_layer_loses_no_turn_of_the_wheel(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    const TIMES: usize = 40;
+    let turns = [
+        ("down", co::WM::MOUSEWHEEL, -120),
+        ("up", co::WM::MOUSEWHEEL, 120),
+        ("a bit down", co::WM::MOUSEWHEEL, -7),
+        ("right", co::WM::MOUSEHWHEEL, 120),
+        ("a bit left", co::WM::MOUSEHWHEEL, -7),
+    ];
+    let mut heard = Vec::new();
+    // Where no page is under the layer, GPUI hears the mouse from Windows.
+    for (name, width) in [("beside", "50%"), ("over", "100%")] {
+        let items = [
+            at("start", width, page_that_feels(ours, name)),
+            at("end", "50%", veil("container", 0.5)),
+        ];
+        run.open(scene(json!({
+            "type": "scroll_layout", "direction": "vertical", "view": {
+                "type": "linear_layout", "direction": "vertical", "items": [{
+                    "size": { "width": "100%", "height": 6000 },
+                    "view": { "type": "container", "items": items },
+                }],
+            },
+        })))?;
+        run.until("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+            .await?;
+        run.wait(Duration::from_millis(500)).await;
+        let place = run.pixels(280., 210.)?;
+        for (way, message, by) in turns {
+            run.stage(|stage, _, _| stage.mouse.clear())?;
+            hands.turn(place, message, by, TIMES).await?;
+            run.wait(Duration::from_secs(1)).await;
+            let mouse = run.stage(|stage, _, _| mem::take(&mut stage.mouse))?;
+            eprintln!("{name}, {way}: {} of {TIMES}", mouse.len());
+            heard.push((name, way, mouse));
+        }
+    }
+    let (beside, over) = heard.split_at(turns.len());
+    for ((_, way, beside), (_, _, over)) in beside.iter().zip(over) {
+        check(
+            &format!("{way}: all {TIMES} are heard beside a page"),
+            beside.len() == TIMES,
+        )?;
+        check(
+            &format!("{way}: over a page {over:?} is {beside:?}"),
+            over == beside,
+        )?;
+    }
+    Ok(())
 }
 
 pub async fn the_disc_of_a_close_button_shows_once_over_its_page(

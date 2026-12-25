@@ -161,6 +161,10 @@ fn the_mouse_is_kept_from_what_lies_under_a_faint_layer() {
     let outline = kept(&[right], 1.5).unwrap();
     assert!(outline.shows_at(225, 75) && !outline.shows_at(224, 75));
 
+    let in_window = kept(&[right, low], 1.).unwrap().moved(100, 40);
+    assert!(in_window.shows_at(250, 90) && !in_window.shows_at(249, 90));
+    assert!(in_window.shows_at(299, 120) && !in_window.shows_at(310, 120));
+
     assert_eq!(kept(&[], 1.), None);
     assert_eq!(kept(&[layer(0., 0., 100., 300.)], 1.), None);
 }

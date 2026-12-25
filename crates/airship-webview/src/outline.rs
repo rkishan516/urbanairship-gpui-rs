@@ -91,6 +91,17 @@ impl Outline {
         })
     }
 
+    /// The same, counted from a point that is so far to the left and above.
+    pub fn moved(mut self, x: i32, y: i32) -> Self {
+        for area in self.shows.iter_mut().chain(&mut self.holes) {
+            area.left += x;
+            area.top += y;
+            area.right += x;
+            area.bottom += y;
+        }
+        self
+    }
+
     pub fn shows_at(&self, x: i32, y: i32) -> bool {
         let is_in = |areas: &[Area]| areas.iter().any(|area| area.contains(x, y));
         is_in(&self.shows) && !is_in(&self.holes)

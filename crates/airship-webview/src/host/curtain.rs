@@ -18,18 +18,21 @@ use futures::{
 };
 use gpui::{
     App, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
-    Window, point, px,
+    Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window, point, px,
 };
-use winsafe::{self as w, co, gui, prelude::*};
+use winsafe::{self as w, co, gui, msg, prelude::*};
 
 use super::surface::{Windows, child_of, region_of, window_of_thread};
-use crate::outline::{Area, Outline};
+use crate::{mouse::Wheel, outline::Outline};
 
 /// The part of a web view that the mouse is kept from.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Cloth {
-    /// Where the web view is in the GPUI window, in pixels of the screen.
-    pub(crate) place: Area,
+    /// The inside of the GPUI window, in pixels of the screen. The curtain is as large, so that
+    /// it stays where it is while the web view moves: a turn of the wheel must not fall into a
+    /// gap between two steps of it.
+    pub(crate) room: w::SIZE,
+    /// Counted from the corner of the GPUI window.
     pub(crate) outline: Outline,
 }
 
@@ -57,8 +60,15 @@ enum Word {
 #[derive(Clone, Copy)]
 enum Deed {
     Move,
-    Down { button: MouseButton, clicks: usize },
-    Up { button: MouseButton },
+    Down {
+        button: MouseButton,
+        clicks: usize,
+    },
+    Up {
+        button: MouseButton,
+    },
+    /// By so many lines.
+    Turn(Point<f32>),
 }
 
 impl Curtain {
@@ -154,33 +164,23 @@ impl Curtain {
         if is_hung && above.as_ref() == Some(window) {
             return;
         }
-        let Area {
-            left,
-            top,
-            right,
-            bottom,
-        } = cloth.place;
-        let hung = region_of(&cloth.outline)
+        let (order, keep) = match above {
+            Some(above) if above == *window => (w::HwndPlace::None, co::SWP::NOZORDER),
+            Some(above) => (w::HwndPlace::Hwnd(above), co::SWP::default()),
+            None => (w::HwndPlace::Place(co::HWND_PLACE::TOP), co::SWP::default()),
+        };
+        let keep = keep | co::SWP::NOACTIVATE;
+        let hung = window
+            .SetWindowPos(order, w::POINT::default(), cloth.room, keep)
+            .and_then(|()| region_of(&cloth.outline))
             // Windows owns the region of a window.
-            .and_then(|mut region| window.SetWindowRgn(&region.leak(), false))
-            .and_then(|()| {
-                let (order, keep) = match above {
-                    Some(above) if above == *window => (w::HwndPlace::None, co::SWP::NOZORDER),
-                    Some(above) => (w::HwndPlace::Hwnd(above), co::SWP::default()),
-                    None => (w::HwndPlace::Place(co::HWND_PLACE::TOP), co::SWP::default()),
-                };
-                window.SetWindowPos(
-                    order,
-                    w::POINT { x: left, y: top },
-                    w::SIZE {
-                        cx: right - left,
-                        cy: bottom - top,
-                    },
-                    keep | co::SWP::NOACTIVATE | co::SWP::SHOWWINDOW,
-                )
-            });
+            .and_then(|mut region| window.SetWindowRgn(&region.leak(), false));
         match hung {
-            Ok(()) => *self.hung.borrow_mut() = Some(cloth.clone()),
+            Ok(()) => {
+                // Not before it has its region, or it takes the mouse from the whole window.
+                window.ShowWindow(co::SW::SHOWNA);
+                *self.hung.borrow_mut() = Some(cloth.clone());
+            }
             Err(error) => tracing::warn!(%error, "the mouse goes to a page under a faint layer"),
         }
     }
@@ -197,6 +197,9 @@ impl Drop for Curtain {
 
 /// A window that is not made yet. Its thread must never wait for the one of GPUI, which waits for
 /// it when it moves the window.
+///
+/// What it leaves to Windows may go on to the GPUI window at once, and GPUI drops what comes while
+/// it moves this one. So all that GPUI scrolls or presses by has to go through `words`.
 fn window_that_tells(words: &UnboundedSender<Word>) -> gui::WindowMain {
     let window = gui::WindowMain::new(gui::WindowMainOpts {
         class_name: "AirshipCurtain",
@@ -249,6 +252,26 @@ fn window_that_tells(words: &UnboundedSender<Word>) -> gui::WindowMain {
             Ok(())
         }
     });
+    for message in [co::WM::MOUSEWHEEL, co::WM::MOUSEHWHEEL] {
+        let (own, says) = (window.clone(), words.clone());
+        // winsafe mixes up the parts of `WM_MOUSEHWHEEL`.
+        window.on().wm(message, move |it: msg::Wm| {
+            let (keys, distance) = halves(it.wparam);
+            let keys = held(keys);
+            let turn = match message {
+                co::WM::MOUSEWHEEL => wheel().turned(distance, keys.has(co::MK::SHIFT)),
+                _ => wheel().turned_sideways(distance),
+            };
+            let (x, y) = halves(it.lparam as usize);
+            let (x, y) = (x.into(), y.into());
+            let top = own.hwnd().GetParent();
+            if let Ok(at) = top.and_then(|it| it.ScreenToClient(w::POINT { x, y })) {
+                let deed = Deed::Turn(turn);
+                says.unbounded_send(Word::Mouse { at, keys, deed }).ok();
+            }
+            Ok(0)
+        });
+    }
     macro_rules! button {
         ($button:expr, $down:ident, $twice:ident, $up:ident) => {
             for clicks in [1, 2] {
@@ -320,6 +343,41 @@ fn in_parent(window: &w::HWND, at: w::POINT) -> Option<w::POINT> {
     window.GetParent().ok()?.ScreenToClient(screen).ok()
 }
 
+/// The low and the high 16 bits of what comes with a message.
+fn halves(it: usize) -> (i16, i16) {
+    (it as i16, (it >> 16) as i16)
+}
+
+/// The keys and buttons that are down when a message comes, without unsafe code.
+fn held(keys: i16) -> co::MK {
+    [
+        co::MK::LBUTTON,
+        co::MK::RBUTTON,
+        co::MK::MBUTTON,
+        co::MK::SHIFT,
+        co::MK::CONTROL,
+        co::MK::XBUTTON1,
+        co::MK::XBUTTON2,
+    ]
+    .into_iter()
+    .filter(|key| keys as u16 & key.raw() != 0)
+    .fold(co::MK::default(), |all, key| all | key)
+}
+
+/// Read for each turn, since the user may change it.
+fn wheel() -> Wheel {
+    let kept = |name| {
+        let place = Some("Control Panel\\Desktop");
+        let value = w::HKEY::CURRENT_USER.RegGetValue(place, Some(name), co::RRF::RT_REG_SZ);
+        match value {
+            Ok(w::RegistryValue::Sz(text)) => Some(text),
+            _ => None,
+        }
+    };
+    let (lines, characters) = (kept("WheelScrollLines"), kept("WheelScrollChars"));
+    Wheel::of(lines.as_deref(), characters.as_deref())
+}
+
 fn pressed(keys: co::MK) -> Option<MouseButton> {
     [
         (co::MK::LBUTTON, MouseButton::Left),
@@ -357,6 +415,13 @@ fn input_of(at: w::POINT, keys: co::MK, deed: Deed, scale: f32) -> PlatformInput
             position,
             modifiers,
             click_count: 1,
+        }),
+        Deed::Turn(lines) => PlatformInput::Scroll(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(lines),
+            modifiers,
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
         }),
     }
 }
