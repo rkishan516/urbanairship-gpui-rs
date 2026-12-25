@@ -154,3 +154,19 @@ fn dots_of_another_pager_do_not_ask_for_this_one(cx: &mut TestAppContext) {
     scene.wait(0.4);
     assert_eq!(scene.names_of("Status"), ["Your name send label"]);
 }
+
+#[gpui::test]
+fn a_screen_reader_finds_neither_dots_nor_bars(cx: &mut TestAppContext) {
+    let mut found = |below: Vec<Value>| {
+        let pages = vec![page("one", json!({})), page("two", json!({}))];
+        let mut scene = Scene::open(cx, full(tour(json!({}), pages, below)));
+        scene.spoken()
+    };
+    let without = found(vec![]);
+    for marks in [dots(), bars()] {
+        let words = json!({ "content_description": "Where you are" });
+        let described = merged(marks.clone(), words);
+        assert_eq!(found(vec![marks]), without);
+        assert_eq!(found(vec![described]), without);
+    }
+}

@@ -61,7 +61,7 @@ enum Name {
     Description,
     /// This, unless the view has a description.
     Else(SharedString),
-    /// Nothing. Something inside has the name.
+    /// Nothing. Something inside has the name, or the view is only to be seen.
     Inside,
 }
 

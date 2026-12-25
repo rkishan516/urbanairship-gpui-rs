@@ -357,7 +357,7 @@ fn a_control_on_a_page_keeps_its_press(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn dots_and_names_say_which_page_it_is(cx: &mut TestAppContext) {
+fn a_pager_says_which_page_it_is(cx: &mut TestAppContext) {
     let dots = json!({
         "type": "pager_indicator", "spacing": 4, "bindings": bindings(),
     });

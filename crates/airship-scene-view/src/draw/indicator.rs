@@ -1,5 +1,5 @@
 use airship_layout::model::{PagerIndicator, StoryIndicator, StorySource, StoryStyle, View};
-use gpui::{AnyElement, Context, Role, SharedString, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, div, prelude::*, px, relative};
 
 use super::{Frame, Name, graphic, hugs, part_id};
 use crate::scene_view::SceneView;
@@ -43,7 +43,7 @@ impl SceneView {
                 .child(graphic::stack(id, layers))
                 .into_any_element()
         });
-        let mut frame = Frame::column(dots.collect()).with_role(Role::Image);
+        let mut frame = Frame::column(dots.collect());
         let layout = frame
             .layout
             .items_start()
@@ -55,7 +55,7 @@ impl SceneView {
         } else {
             layout.flex_row()
         };
-        frame.name = Name::Else(place(index, count));
+        frame.name = Name::Inside;
         self.frame(view, slot, frame, cx)
     }
 
@@ -112,7 +112,7 @@ impl SceneView {
                 .child(bar.bg(progress_color))
                 .into_any_element()
         });
-        let mut frame = Frame::column(segments.collect()).with_role(Role::Image);
+        let mut frame = Frame::column(segments.collect());
         let spacing = style::points(spacing.unwrap_or_default().max(0.));
         let layout = frame.layout.items_center().gap_x(spacing);
         frame.layout = if is_rtl {
@@ -123,12 +123,7 @@ impl SceneView {
         if hugs(slot.height) {
             frame.layout = frame.layout.h(px(BAR));
         }
-        frame.name = Name::Else(place(position.index, position.path.len()));
+        frame.name = Name::Inside;
         self.frame(view, slot, frame, cx)
     }
-}
-
-/// Numbers alone, because the layout has no words for this.
-fn place(index: usize, count: usize) -> SharedString {
-    format!("{} / {count}", index + 1).into()
 }
