@@ -218,6 +218,7 @@ reports the tap, submits, and runs the rest. A dismissal by a button resolves as
 other as `user_dismissed`. Form outcomes outside a button do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
+Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
 
 ## Pagers
 

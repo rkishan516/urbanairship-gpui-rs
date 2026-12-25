@@ -109,12 +109,13 @@ impl SceneState {
         }
     }
 
-    /// Whether the view takes input. Draw it dimmed when not.
+    /// Whether the view itself takes input. Draw a control dimmed when not.
+    /// What is inside a view that takes none may take some all the same.
     pub fn is_enabled(&self, node: NodeId) -> bool {
         let Some(it) = self.nodes.get(&node) else {
             return false;
         };
-        if !self.is_allowed(node) {
+        if !self.allows(&it.view.common.enable_behaviors, node) {
             return false;
         }
         match &it.view.kind {
@@ -132,21 +133,6 @@ impl SceneState {
             }
             _ => true,
         }
-    }
-
-    /// Whether the behaviours of the view and of those around it allow it.
-    fn is_allowed(&self, node: NodeId) -> bool {
-        let mut current = Some(node);
-        while let Some(id) = current {
-            let Some(it) = self.nodes.get(&id) else {
-                return false;
-            };
-            if !self.allows(&it.view.common.enable_behaviors, id) {
-                return false;
-            }
-            current = it.parent;
-        }
-        true
     }
 
     /// Whether the message as a whole takes a click, see

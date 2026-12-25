@@ -9,7 +9,7 @@ use airship_layout::model::AttributeValue;
 use airship_layout::scene::{FieldStatus, FormStatus, InputVerdict, SceneEffect, SceneEvent};
 use serde_json::{Map, Value, json};
 use support::form::{checkbox, form, form_result, radio, score, sms, submit, text, toggle};
-use support::stage::{Stage, button, column, label};
+use support::stage::{Stage, button, column, label, setter, with_state};
 
 const MODES: [&str; 2] = ["on_demand", "immediate"];
 
@@ -456,6 +456,49 @@ fn a_button_for_valid_forms_follows_the_required_answers_of_an_immediate_form() 
     stage.tap("send");
     stage.wait(5.0);
     assert_eq!(stage.take_reports(), Vec::<Value>::new());
+}
+
+#[test]
+fn a_view_that_waits_for_the_form_does_not_hold_back_what_is_inside_it() {
+    let waiting = |identifier: &str, view: Value| {
+        let tapped = json!({ "type": "set", "key": identifier, "value": true });
+        let more = json!({
+            "identifier": identifier,
+            "enabled": ["form_validation"],
+            "event_handlers": [{ "type": "tap", "state_actions": [tapped] }],
+        });
+        with(view, more)
+    };
+    let inside = || {
+        column(vec![
+            setter("inner", "inner", json!(true)),
+            toggle("news", false),
+            text("note", "text", false),
+        ])
+    };
+    let card = json!({ "type": "button_layout", "view": inside() });
+    for outer in [card, inside()] {
+        let words = waiting("words", label("Words", json!({})));
+        let mut stage = Stage::new(with_state(form(
+            "immediate",
+            vec![text("name", "text", true), words, waiting("outer", outer)],
+        )));
+        let tapped = |stage: &mut Stage| {
+            for view in ["Words", "outer", "inner"] {
+                stage.tap(view);
+            }
+            ["words", "outer", "inner"].map(|key| stage.state("name")[key] == json!(true))
+        };
+        assert_eq!(tapped(&mut stage), [false, false, true]);
+        stage.tap("news");
+        stage.type_text("note", "Hi");
+        let given = answers(&stage, "name");
+        assert_eq!(given["news"]["value"], json!(true));
+        assert_eq!(given["note"]["value"], json!("Hi"));
+
+        stage.type_text("name", "Ada");
+        assert_eq!(tapped(&mut stage), [true; 3]);
+    }
 }
 
 #[test]
