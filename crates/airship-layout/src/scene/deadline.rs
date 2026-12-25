@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::SceneState;
+use super::field::Field;
 use super::form::FormStatus;
 use super::pager::Pager;
 use crate::model::{Presentation, ValidationMode};
@@ -27,9 +28,11 @@ impl SceneState {
         let variables = self.variables.iter().filter_map(|it| it.next_expiry());
         let requests = self.async_views.iter().filter_map(|it| it.retry_at);
         let checks = (0..self.forms.len()).flat_map(|it| self.planned_checks(it));
+        let inferences = self.fields.iter().filter_map(Field::next_inference);
         let moments = variables
             .chain(requests)
             .chain(checks)
+            .chain(inferences)
             .chain(self.banner_timeout())
             .map(|at| at.saturating_sub(self.clock));
         let pages = self

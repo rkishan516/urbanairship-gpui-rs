@@ -1,6 +1,8 @@
 //! The dropdown: where its options come from, and what choosing and clearing
 //! does.
 
+#![allow(clippy::unwrap_used)]
+
 mod support;
 
 use airship_layout::model::ViewKind;

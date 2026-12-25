@@ -10,6 +10,7 @@ use super::form::{
     ValidationMode,
 };
 use super::graphic::{Background, Bindings, Icon, Override, ToggleStyle};
+use super::inference::AiInference;
 use super::outcome::Outcomes;
 use super::preset;
 use super::style::TextAppearance;
@@ -231,6 +232,10 @@ pub struct TextInput {
     pub validation: Validation,
     #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
     pub overrides: TextInputOverrides,
+    /// What a model of the app is to derive from the text. Number, text and
+    /// multiline inputs only.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub ai_inference: Option<AiInference>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

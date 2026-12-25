@@ -71,6 +71,9 @@ impl SceneState {
             "$grids",
             json!({ "conditions": self.grid_conditions(scope.grid) }),
         );
+        if let Some(is_available) = self.text_inference {
+            put("$ai", json!({ "text_input_inference": is_available }));
+        }
         context.insert("$environment".into(), self.environment.to_payload());
         context.into()
     }

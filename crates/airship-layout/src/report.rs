@@ -111,6 +111,9 @@ pub struct FormResult {
     pub score_id: Option<String>,
     /// By input identifier. Holds only valid inputs that have an answer.
     pub answers: IndexMap<String, FormAnswer>,
+    /// What the app's model made of the text inputs among `answers` that
+    /// asked it, by input identifier.
+    pub inferences: IndexMap<String, Inferred>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +129,16 @@ pub enum FormAnswer {
     /// The validated number.
     Sms(String),
     Form(FormResult),
+}
+
+/// What the app's model made of the text of one input.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Inferred {
+    /// Holds the part of the answer that the layout lets leave the device.
+    /// `None` when it lets none.
+    Success(Option<Value>),
+    /// The model could not be used, or its answer did not fit.
+    Failed,
 }
 
 impl PageCount {
@@ -263,7 +276,10 @@ impl FormResult {
         let children: Map<_, _> = self
             .answers
             .iter()
-            .map(|(id, answer)| (id.clone(), answer.to_json()))
+            .map(|(id, answer)| {
+                let inferred = self.inferences.get(id).map(Inferred::to_json);
+                (id.clone(), with(answer.to_json(), "ai_inference", inferred))
+            })
             .collect();
         with(body, "children", Some(children.into()))
     }
@@ -289,6 +305,15 @@ impl FormAnswer {
             Self::Form(result) => return result.to_json(),
         };
         json!({ "type": kind, "value": value })
+    }
+}
+
+impl Inferred {
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Success(output) => with(json!({ "result": "success" }), "output", output.clone()),
+            Self::Failed => json!({ "result": "failed" }),
+        }
     }
 }
 

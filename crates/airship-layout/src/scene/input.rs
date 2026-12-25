@@ -63,6 +63,7 @@ impl SceneState {
         field.is_edited = true;
         field.changed_at = self.clock;
         field.check = Check::Idle;
+        field.plan_inference(self.text_inference, self.clock);
         // An error stays up while the input is still wrong.
         field.status = if was_invalid && field.verdict() == Some(FieldStatus::Invalid) {
             FieldStatus::Invalid

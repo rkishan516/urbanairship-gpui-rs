@@ -109,6 +109,11 @@ impl Form {
         self.waiting.as_ref().is_some_and(|it| it.node == node)
     }
 
+    /// Whether a button waits for the validation in progress.
+    pub fn is_awaited(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// Whether the status lets a `form_validation` view be used.
     fn allows_validated_views(&self) -> bool {
         match self.status {
@@ -369,20 +374,26 @@ impl SceneState {
 
     fn form_result(&self, form: usize) -> FormResult {
         let it = &self.forms[form];
-        let mut answers = IndexMap::new();
+        let mut entries = IndexMap::new();
         for field in it.active.iter().map(|it| &self.fields[*it]) {
             let answer = match field.input {
                 Input::ChildForm(child) => Some(FormAnswer::Form(self.form_result(child))),
                 _ => field.answer(),
             };
             if let Some(answer) = answer {
-                field.enter(&mut answers, answer);
+                field.enter(&mut entries, (answer, field.inferred()));
             }
+        }
+        let (mut answers, mut inferences) = (IndexMap::new(), IndexMap::new());
+        for (identifier, (answer, inferred)) in entries {
+            inferences.extend(inferred.map(|it| (identifier.clone(), it)));
+            answers.insert(identifier, answer);
         }
         FormResult {
             form: it.info(),
             score_id: it.score_id(),
             answers,
+            inferences,
         }
     }
 
@@ -472,6 +483,9 @@ impl SceneState {
                 .or_else(|| field.answer().map(|it| it.to_json()));
             let mut payload = child_form.unwrap_or_else(|| field.input.payload());
             payload["status"] = field_status_payload(field.status, result);
+            if let Some(ai) = field.inference_payload() {
+                payload["status"]["ai"] = ai;
+            }
             field.enter(&mut children, payload);
         }
         let mut data = json!({ "type": form.kind.as_str(), "children": children });

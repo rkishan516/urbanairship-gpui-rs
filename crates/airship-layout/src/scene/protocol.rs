@@ -6,7 +6,8 @@ use serde_json::{Map, Value};
 
 use crate::environment::Environment;
 use crate::model::{
-    AsyncViewAuth, AttributeName, AttributeValue, EmailRegistration, NodeId, SmsRegistration,
+    AiInference, AsyncViewAuth, AttributeName, AttributeValue, EmailRegistration, NodeId,
+    SmsRegistration,
 };
 use crate::report::{Cause, LayoutContext, Report, Resolution};
 
@@ -94,6 +95,20 @@ pub enum SceneEvent {
         request: ValidationRequestId,
         verdict: InputVerdict,
     },
+    /// The app has a model that reads text, or it has one that cannot be used
+    /// now. A scene that is never told knows of no model and leaves
+    /// `ai_inference` alone, as the Web SDK does. A text that was typed before
+    /// this event is put to the model when it changes.
+    TextInferenceChanged {
+        is_available: bool,
+    },
+    /// The answer to `SceneEffect::InferFromText`. `None` when the model gave
+    /// none. An output that does not fit `AiInference::output_schema` counts
+    /// as none.
+    TextInferred {
+        request: InferenceRequestId,
+        output: Option<Value>,
+    },
     /// The body of the answer to `SceneEffect::LoadAsyncView`.
     AsyncViewLoaded {
         controller: NodeId,
@@ -139,6 +154,8 @@ impl SceneEvent {
             | Self::MediaLoading(_)
             | Self::MediaReady(_)
             | Self::InputValidated { .. }
+            | Self::TextInferenceChanged { .. }
+            | Self::TextInferred { .. }
             | Self::AsyncViewLoaded { .. }
             | Self::AsyncViewFailed { .. }
             | Self::GridResized { .. } => Cause::Scene,
@@ -181,6 +198,14 @@ pub enum SceneEffect {
         request: ValidationRequestId,
         input: InputToValidate,
     },
+    /// Put `text` to the app's model and answer with
+    /// `SceneEvent::TextInferred`. The text is trimmed and not empty. Asked
+    /// 2 seconds after the last keystroke, or at once when a button waits.
+    InferFromText {
+        request: InferenceRequestId,
+        text: String,
+        inference: AiInference,
+    },
     /// Fetch the JSON and answer with `AsyncViewLoaded` or `AsyncViewFailed`.
     /// The web SDK gives up after 60 seconds.
     LoadAsyncView {
@@ -213,6 +238,11 @@ pub enum ChannelRegistration {
 /// changed since is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ValidationRequestId(pub(super) u64);
+
+/// Pairs an answer of the model with the text it was asked about. An answer
+/// about text that has changed since is dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InferenceRequestId(pub(super) u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputToValidate {
