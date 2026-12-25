@@ -283,8 +283,10 @@ impl Airship {
         self.0.analytics.clear_screen().await
     }
 
-    /// Where the user is, for automations that wait for a URL.
+    /// Where the user is, for automations that wait for a URL. A custom event without an
+    /// interaction id then reports this address, as the Web SDK reports the address of the page.
     pub fn set_url(&self, url: &Url) {
+        self.0.analytics.set_url(url.as_str());
         self.0.in_app.set_url(url);
     }
 

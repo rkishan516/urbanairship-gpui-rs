@@ -136,6 +136,13 @@ impl Analytics {
         self.recorder.presence.lock().screen.name().map(Into::into)
     }
 
+    /// Where the user is, as an address. A custom event that names no interaction id reports
+    /// the last address given here, as the Web SDK reports the address of the page. Kept for
+    /// this run only, whatever the privacy choices are.
+    pub fn set_url(&self, url: impl Into<String>) {
+        self.recorder.presence.lock().url = Some(url.into());
+    }
+
     pub fn session_id(&self) -> Option<String> {
         self.recorder.sessions.current_id()
     }
@@ -248,6 +255,8 @@ struct Presence {
     /// Whether analytics are not in effect.
     is_paused: bool,
     screen: Screen,
+    /// The address the application reported last.
+    url: Option<String>,
 }
 
 /// Turns what happened into queued reports and app events.
@@ -331,7 +340,8 @@ impl Recorder {
     fn track(&self, event: &CustomEvent, now: &Moment) -> Result<Tracked> {
         let _recording = self.require_enabled()?;
         event.validate()?;
-        let mut data = event.data();
+        let url = self.presence.lock().url.clone();
+        let mut data = event.data(url.as_deref());
         if let Some(send_id) = self.session(now).send_id {
             data.insert("conversion_send_id".into(), send_id.into());
         }

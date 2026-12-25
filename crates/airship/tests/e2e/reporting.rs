@@ -50,3 +50,26 @@ async fn the_web_sdks_error_kinds_can_be_told_apart() {
     assert!(matches!(error, Err(Error::FeatureDisabled(_))), "{error:?}");
     app.finish().await;
 }
+
+#[tokio::test]
+async fn an_event_names_the_url_the_app_reported_last() {
+    let app = App::registered().await;
+    let track = async |name: &str| {
+        let tracked = app.airship.analytics().track(CustomEvent::new(name));
+        app.wait_for(tracked).await.unwrap();
+    };
+    track("before").await;
+    let cart = "https://app.example/cart?step=2#pay";
+    app.airship.set_url(&cart.parse().unwrap());
+    track("after").await;
+
+    let events = app.until_events("enhanced_custom_event", 2).await;
+    assert_eq!(field(&events, "/data/event_name"), ["before", "after"]);
+    let (missing, url) = (serde_json::Value::Null, serde_json::json!("url"));
+    assert_eq!(field(&events, "/data/interaction_type"), [&missing, &url]);
+    assert_eq!(
+        field(&events, "/data/interaction_id"),
+        [&missing, &serde_json::json!(cart)]
+    );
+    app.finish().await;
+}
