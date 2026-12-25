@@ -4,7 +4,7 @@ use gpui::{TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{Host, Scene, full};
 
 /// What a field without a width takes in the font of the tests at 16 px: 19 letters of 9.6 px,
 /// which count as 10, the 24 px of the widest one and 5 px of padding on each side.
@@ -90,6 +90,39 @@ fn caret(scene: &mut Scene<'_>, field: &'static str) -> [f32; 2] {
     });
     assert_eq!(carets.len(), 1, "{carets:?}");
     carets[0]
+}
+
+/// How far below the top of the box `selector` the line under the first words in it is.
+fn line_in(scene: &mut Scene<'_>, selector: &'static str) -> f32 {
+    let area = scene.at(selector);
+    let (lines, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+    let area = area.scale(scale);
+    let mut lines = lines.iter();
+    let line = lines.find(|line| area.contains(&line.bounds.center()));
+    let line = line.expect("the words have a line").bounds.top();
+    (line - area.top()).as_f32() / scale
+}
+
+/// The baseline of a browser is at a whole pixel: on this screen the letters reach 45 px up and
+/// 12 px down, and 4 px over the row of 50.6 px. The line is 0.618 of the descent away from it,
+/// and above it, as the font of the tests has a negative descent.
+#[gpui::test]
+fn words_in_a_field_stand_on_the_baseline_of_a_browser(cx: &mut TestAppContext) {
+    let look = json!({ "color": hex("#000000"), "styles": ["underlined"] });
+    let notes = json!({ "place_holder": "Words", "text_appearance": look });
+    let notes = text_input("notes", "text_multiline", notes);
+    let view = form(vec![list(
+        "vertical",
+        vec![sized(json!(300), json!(100), notes)],
+    )]);
+    let mut scene = Scene::with(cx, full(view), Host::default(), |options| {
+        options.environment.text_scale = 1.375;
+    });
+    let baseline = line_in(&mut scene, "notes") - 5. + 0.618 * 6.05;
+    // The line itself is at a whole pixel of the screen, which is half a pixel here.
+    assert!((baseline - 20.5).abs() < 0.26, "{baseline}");
 }
 
 /// Letters are 9.6 px wide at this size in the font of the tests.

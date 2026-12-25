@@ -20,7 +20,7 @@ use crate::scroll_area::IDLE;
 pub(crate) use element::Anchor;
 use element::RichTextElement;
 pub use element::{DrawnText, TextSelection};
-pub use layout::TextPlace;
+pub use layout::{TextPlace, text_baseline};
 pub(crate) use layout::{break_points, spaced};
 
 /// How a [`TextSpan`] differs from the text style around the element.
