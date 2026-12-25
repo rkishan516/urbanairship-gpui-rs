@@ -56,6 +56,7 @@ impl SceneView {
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
             }
+            let outside = slot.around(item.margin).width;
             let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
                 continue;
             };
@@ -65,10 +66,15 @@ impl SceneView {
             } else {
                 cell.col_start(1).row_start(1).min_w_0().min_h_0()
             };
+            let cell = match outside {
+                // A child that is too wide shows its start, wherever it is placed.
+                Extent::Points(width) if !is_rtl => cell.min_w(px(width)),
+                _ => cell,
+            };
             children.push(cell.into_any_element());
         }
         let mut frame = Frame::column(children);
-        frame.layout = StyleRefinement::default().grid().grid_cols(1).grid_rows(1);
+        frame.layout = style::clip(StyleRefinement::default().grid().grid_cols(1).grid_rows(1));
         self.frame(view, slot, frame, cx)
     }
 
@@ -155,7 +161,7 @@ impl SceneView {
             children.extend(self.draw_item(&item.view, slot, item.margin, window, cx));
         }
 
-        let layout = StyleRefinement::default().flex().items_center();
+        let layout = style::clip(StyleRefinement::default().flex().items_center());
         let spacing = style::points(linear.spacing.max(0.));
         let mut frame = Frame::column(children);
         frame.layout = match (is_vertical, is_rtl) {

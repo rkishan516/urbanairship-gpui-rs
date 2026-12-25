@@ -1,0 +1,98 @@
+//! Where containers, rows and columns put their children, and what shows of them.
+
+use gpui::{TestAppContext, point, px};
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, layout};
+
+const RED: u32 = 0xFF0000;
+const BLUE: u32 = 0x0000FF;
+
+/// `child` in the top left corner of a modal of 300 by 200 points.
+fn placed(width: Value, height: Value, child: Value) -> Value {
+    let size = json!({ "width": 300, "height": 200 });
+    let start = json!({ "horizontal": "start", "vertical": "top" });
+    let item = merged(sized(width, height, child), json!({ "position": start }));
+    modal(json!({ "size": size }), json!({}), stack(vec![item]))
+}
+
+fn stack(items: Vec<Value>) -> Value {
+    json!({ "type": "container", "items": items })
+}
+
+fn red(width: Value, height: Value) -> Value {
+    sized(width, height, empty("#FF0000"))
+}
+
+fn blue(width: Value, height: Value) -> Value {
+    sized(width, height, empty("#0000FF"))
+}
+
+/// What shows of the red and of the blue boxes.
+fn seen(cx: &mut TestAppContext, scene: Value) -> [Vec<[f32; 4]>; 2] {
+    let mut scene = Scene::settled(cx, layout(&scene));
+    [RED, BLUE].map(|color| scene.boxes("panel", color))
+}
+
+#[gpui::test]
+fn a_container_cuts_a_child_that_is_too_large(cx: &mut TestAppContext) {
+    let stripes = |direction: &str, width: i32, height: i32| {
+        let stripe = |view: fn(Value, Value) -> Value| view(json!(width), json!(height));
+        list(direction, vec![stripe(red), stripe(blue), stripe(red)])
+    };
+    let wide = stack(vec![sized(
+        json!(120),
+        json!(20),
+        stripes("horizontal", 40, 20),
+    )]);
+    let [red, blue] = seen(cx, placed(json!(100), json!(20), wide));
+    assert_eq!(red, [[0., 0., 40., 20.], [80., 0., 20., 20.]]);
+    assert_eq!(
+        blue,
+        [[40., 0., 40., 20.]],
+        "it starts where the box starts"
+    );
+
+    let high = stack(vec![sized(
+        json!(50),
+        json!(60),
+        stripes("vertical", 50, 20),
+    )]);
+    let [red, blue] = seen(cx, placed(json!(50), json!(40), high));
+    assert_eq!(red, [[0., 0., 50., 10.], [0., 30., 50., 10.]]);
+    assert_eq!(blue, [[0., 10., 50., 20.]], "it is in the middle");
+}
+
+#[gpui::test]
+fn a_row_or_column_cuts_what_does_not_fit(cx: &mut TestAppContext) {
+    let row = list(
+        "horizontal",
+        vec![red(json!(150), json!(20)), blue(json!(150), json!(20))],
+    );
+    let [red_boxes, blue_boxes] = seen(cx, placed(json!(200), json!(20), row));
+    assert_eq!(red_boxes, [[0., 0., 150., 20.]]);
+    assert_eq!(blue_boxes, [[150., 0., 50., 20.]]);
+
+    let column = list(
+        "vertical",
+        vec![red(json!(20), json!(30)), blue(json!(20), json!(30))],
+    );
+    let [red_boxes, blue_boxes] = seen(cx, placed(json!(20), json!(50), column));
+    assert_eq!(red_boxes, [[0., 0., 20., 30.]]);
+    assert_eq!(blue_boxes, [[0., 30., 20., 20.]]);
+}
+
+#[gpui::test]
+fn a_button_does_not_react_where_it_is_cut_off(cx: &mut TestAppContext) {
+    let close = button("close", json!({ "button_click": ["dismiss"] }));
+    let row = list("horizontal", vec![sized(json!(150), json!(40), close)]);
+    let mut scene = Scene::settled(cx, layout(&placed(json!(100), json!(40), row)));
+    let corner = scene.at("panel").origin;
+    scene.click_at(corner + point(px(120.), px(20.)));
+    scene.wait(1.);
+    assert!(!scene.is_dismissed());
+    scene.click_at(corner + point(px(80.), px(20.)));
+    scene.wait(1.);
+    assert!(scene.is_dismissed());
+}

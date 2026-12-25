@@ -5,7 +5,9 @@ use airship_layout::model::{
     VerticalPosition,
 };
 use airship_layout::scene::SceneState;
-use gpui::{AlignSelf, BoxShadow, Hsla, Pixels, Styled, point, px, relative};
+use gpui::{
+    AlignSelf, BoxShadow, Hsla, Overflow, Pixels, StyleRefinement, Styled, point, px, relative,
+};
 
 pub(crate) fn hsla(color: Rgba) -> Hsla {
     gpui::Rgba {
@@ -285,6 +287,13 @@ pub(crate) fn place<E: Styled>(row: E, position: Position, is_rtl: bool) -> E {
         VerticalPosition::Center => row.items_center(),
         VerticalPosition::Bottom => row.items_end(),
     }
+}
+
+/// Cuts what does not fit. The view still takes the room that its content needs.
+pub(crate) fn clip(mut layout: StyleRefinement) -> StyleRefinement {
+    layout.overflow.x = Some(Overflow::Clip);
+    layout.overflow.y = Some(Overflow::Clip);
+    layout
 }
 
 pub(crate) fn shadow(shadow: &Shadow, state: &SceneState) -> Option<BoxShadow> {

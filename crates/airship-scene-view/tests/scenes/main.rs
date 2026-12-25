@@ -5,6 +5,7 @@
 mod announcements;
 mod backdrops;
 mod banner;
+mod boxes;
 mod clock;
 mod controls;
 mod corners;
