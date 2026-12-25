@@ -436,6 +436,20 @@ class Trees(unittest.TestCase):
         self.assertEqual(written["reference"], str(reference))
         self.assertIn("1 of 5 pairs differ", done.stderr)
 
+    def test_a_piped_report_holds_every_text(self):
+        wave = "Welcome \U0001F44B"
+        reference = self.write("reference.json", modal(text=wave))
+        candidate = self.write("candidate.json", modal(text=wave, x=90))
+
+        done = subprocess.run(
+            [sys.executable, "-I", str(HERE / "treediff.py"), str(reference), str(candidate)],
+            capture_output=True, timeout=60,
+        )
+
+        self.assertEqual(done.returncode, 1, done.stderr)
+        report = json.loads(done.stdout.decode("utf-8"))
+        self.assertEqual([pair["text"] for pair in report["differing"]], [wave])
+
     def test_an_option_that_does_not_exist_is_refused(self):
         code, report, err = self.diff(modal(), modal(), "--tolerence", "3")
 

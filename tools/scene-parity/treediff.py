@@ -400,4 +400,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # A pipe on Windows has the code page of the system, which lacks most characters.
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())
