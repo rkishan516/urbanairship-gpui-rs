@@ -306,7 +306,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `opacity` | always `null` |
 | `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
 
-Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. A page indicator is written as `image`, and so is an icon, unless it has no node at all. A pager has no node, and a video is a button with the text `Watch video`.
+Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A pager has no node, and a video is a button with the text `Watch video`.
 
 ## `run_all.py` reference
 
@@ -361,7 +361,7 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - `scene_shot` has no web view. The `wait_for` step of an `html` message fails and gives this reason.
 - With `--embedded` the place has a size and nothing else. The Web SDK cuts off a scene that is higher than its place, and `EmbeddedView` leaves that to the app, so the two pictures of such a scene differ.
 - The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
-- `scene_shot` gives a page indicator its whole place and lists each dot as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
+- `scene_shot` lists each dot of a page indicator as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
 - `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size or weight shows only in the rectangle of its text. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
 - A wrong colour on less than half of a button counts as its letters. `--max-ink-distance` sees it, `--max-other-share` does not.

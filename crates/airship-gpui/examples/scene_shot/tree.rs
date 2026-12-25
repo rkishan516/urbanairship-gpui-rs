@@ -870,7 +870,7 @@ impl Tree {
                         after the last node before it that has one",
                 unreadable_nodes: dump.unreadable,
             },
-            written_as: BTreeMap::from([("icon", Kind::Image), ("indicator", Kind::Image)]),
+            written_as: BTreeMap::from([("icon", Kind::Image)]),
             left_out: ["pager", "icon"],
             nodes: placed.into_iter().map(|(_, node)| node).collect(),
         })
