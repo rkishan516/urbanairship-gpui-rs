@@ -20,4 +20,5 @@ mod pagers;
 mod sample;
 mod selection;
 mod support;
+mod text_fields;
 mod texts;

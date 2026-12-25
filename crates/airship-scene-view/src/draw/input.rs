@@ -9,12 +9,13 @@ use airship_ui::{
     InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
-    StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, point, prelude::*, px,
-    relative,
+    AnyElement, App, BoxShadow, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable,
+    Role, SharedString, StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, point,
+    prelude::*, px, relative,
 };
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
+use crate::fonts;
 use crate::scene_view::{PressOn, SceneView};
 use crate::style::{self, Slot};
 
@@ -61,6 +62,19 @@ struct Look {
     is_clearable: bool,
 }
 
+/// How much room for text a field in this style has when nothing says its width.
+fn own_width(style: &StyleRefinement, window: &Window) -> Pixels {
+    let mut text = window.text_style();
+    text.refine(&style.text);
+    let size = text.font_size.to_pixels(window.rem_size());
+    let fonts = window.text_system();
+    let font = fonts.resolve_font(&text.font());
+    fonts::field_width(
+        fonts.layout_width(font, size, 'x'),
+        fonts.bounding_box(font, size).size.width,
+    )
+}
+
 impl SceneView {
     pub(super) fn draw_text_input(
         &mut self,
@@ -73,13 +87,18 @@ impl SceneView {
         let is_multiline = input.input_type == TextInputType::TextMultiline;
         let placeholder = input.placeholder.clone().unwrap_or_default();
         let mut look = self.look(view, &input.text_appearance, placeholder.into(), window);
-        look.style = look.style.flex_1().min_w_0();
-        if is_multiline && !hugs(slot.height) {
-            look.style = look.style.h_full();
-        }
         let mut children = Vec::new();
         if input.input_type == TextInputType::Sms && !input.locales.is_empty() {
             children.push(self.draw_locales(view, input, &look, window, cx));
+        }
+        look.style = if hugs(slot.width) && !is_multiline {
+            let width = own_width(&look.style, window) + px(2. * PADDING);
+            look.style.w(width).min_w_0()
+        } else {
+            look.style.flex_1().min_w_0()
+        };
+        if is_multiline && !hugs(slot.height) {
+            look.style = look.style.h_full();
         }
         children.push(self.sync_text_input(view.id, is_multiline, look, window, cx));
         if let Some(icon) = self.state.icon(view.id) {
