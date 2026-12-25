@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,8 @@ pub(super) struct Inner {
     pub rail: Cell<Option<Rail>>,
     pub press: Cell<Option<Press>>,
     motion: Cell<Option<Motion>>,
+    /// What had the focus when the area was drawn the last time.
+    last_focus: RefCell<Option<FocusHandle>>,
 }
 
 /// What the left button of the mouse holds on the bar.
@@ -50,6 +52,7 @@ impl ScrollState {
             rail: Cell::default(),
             press: Cell::default(),
             motion: Cell::default(),
+            last_focus: RefCell::default(),
         }))
     }
 
@@ -193,6 +196,12 @@ impl Inner {
         }
         window.refresh();
         true
+    }
+
+    /// Tells whether something else has got the focus since the area was drawn.
+    pub fn has_new_focus(&self, window: &Window, cx: &App) -> bool {
+        let focus = window.focused(cx);
+        self.last_focus.replace(focus.clone()) != focus
     }
 
     /// Scrolls at once and ends a motion. Tells whether the content moved.

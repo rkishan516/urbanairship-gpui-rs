@@ -405,3 +405,121 @@ fn a_row_leaves_the_wheel_to_the_area_around_it(cx: &mut TestAppContext) {
     );
     assert_eq!(seen, [[40., 0.], [40., 30.], [40., 483.], [40., 483.]]);
 }
+
+/// Each of `views` at its height, below 500 points of nothing.
+fn far_apart(views: Vec<(f64, Value)>) -> airship_layout::model::AirshipLayout {
+    let gap = || sized(json!("100%"), json!(500), empty("#00FF00"));
+    let views = views.into_iter();
+    let mut items: Vec<_> = views
+        .flat_map(|(height, view)| [gap(), sized(json!("100%"), json!(height), view)])
+        .collect();
+    items.push(gap());
+    let content = merged(list("vertical", items), json!({ "identifier": "content" }));
+    let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": content });
+    let area = list("vertical", vec![sized(json!("100%"), json!(293), view)]);
+    around(merged(form(vec![]), json!({ "view": area })))
+}
+
+fn scroll_to(scene: &mut Scene, wanted: f32) {
+    let middle = scene.at("scroll").center();
+    let by = gone(scene) - wanted;
+    scene.wheel(middle, point(px(0.), px(by)));
+    assert_eq!(gone(scene), wanted);
+}
+
+#[gpui::test]
+fn a_control_that_gets_the_focus_comes_into_view(cx: &mut TestAppContext) {
+    let button = |name| button(name, json!({}));
+    let views = vec![
+        (40., button("one")),
+        (40., button("two")),
+        (500., button("high")),
+    ];
+    let mut scene = Scene::settled(cx, far_apart(views));
+    let mut gone_after = |from: Option<f32>, keys| {
+        if let Some(from) = from {
+            scroll_to(&mut scene, from);
+        }
+        scene.press(keys);
+        scene.wait(0.1);
+        gone(&mut scene)
+    };
+    let to_two = "shift-tab tab";
+    assert_eq!(gone_after(None, "tab tab"), 373.5, "hidden");
+    assert_eq!(gone_after(Some(767.), "tab"), 787., "half below");
+    assert_eq!(
+        gone_after(Some(800.), to_two),
+        913.5,
+        "after the one before"
+    );
+    assert_eq!(gone_after(Some(520.), "shift-tab"), 500., "half above");
+    assert_eq!(gone_after(Some(1030.), "tab"), 1030., "in view");
+    assert_eq!(
+        gone_after(Some(1330.), "tab"),
+        1580.,
+        "higher than the area"
+    );
+    assert_eq!(gone_after(Some(0.), "a"), 0., "only when it gets the focus");
+}
+
+#[gpui::test]
+fn every_kind_of_control_comes_into_view(cx: &mut TestAppContext) {
+    let views = vec![
+        (40., text_input("name", "text", json!({}))),
+        (
+            40.,
+            json!({
+                "type": "dropdown_input", "identifier": "size", "place_holder": "Pick one",
+                "text_appearance": { "font_size": 14, "color": hex("#000000") },
+                "options": { "type": "default", "options": [
+                    { "reporting_value": "s", "label": "Small" },
+                ] },
+            }),
+        ),
+        (40., label("[terms](https://example.com/terms)")),
+    ];
+    let mut scene = Scene::settled(cx, far_apart(views));
+    scene.press("tab");
+    for middle in [520., 1060., 1600.] {
+        scene.press("tab");
+        scene.wait(0.1);
+        let shown = gone(&mut scene) + 293. / 2.;
+        assert!((shown - middle).abs() < 20., "{shown} for {middle}");
+    }
+}
+
+#[gpui::test]
+fn two_nested_areas_bring_a_control_into_view(cx: &mut TestAppContext) {
+    let space = |height| sized(json!("100%"), json!(height), empty("#00FF00"));
+    let inner = list(
+        "vertical",
+        vec![
+            space(400),
+            sized(json!("100%"), json!(40), button("deep", json!({}))),
+            space(400),
+        ],
+    );
+    let inner = merged(inner, json!({ "identifier": "inside" }));
+    let inner = json!({ "type": "scroll_layout", "direction": "vertical", "view": inner });
+    let content = list(
+        "vertical",
+        vec![
+            space(1000),
+            sized(json!("100%"), json!(200), inner),
+            space(1000),
+        ],
+    );
+    let content = merged(content, json!({ "identifier": "content" }));
+    let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": content });
+    let mut scene = Scene::settled(cx, around(view));
+    let top = scene.at("content").top();
+    scene.press("tab tab");
+    scene.wait(0.1);
+    let gone = top - scene.at("content").top();
+    assert_eq!(gone, px(953.5), "the inner area itself");
+    scene.press("tab");
+    scene.wait(0.1);
+    assert_eq!(top - scene.at("content").top(), gone);
+    let inside = scene.at("content").top() + px(1000.) - scene.at("inside").top();
+    assert_eq!(inside, px(320.));
+}

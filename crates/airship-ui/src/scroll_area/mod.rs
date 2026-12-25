@@ -25,7 +25,7 @@ use crate::round_clip::round_clip;
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 use crate::text_input::CONTEXT;
 use bar::{Palette, Part, Rail, Sizes};
-use keys::{Focused, Step};
+use keys::{Focused, Step, way_to_show};
 
 pub(crate) use keys::IDLE;
 pub use state::ScrollState;
@@ -123,6 +123,38 @@ impl ScrollArea {
                 cx.stop_propagation();
             }
         });
+    }
+
+    /// Lays out the content for painting, and brings a control in it into view that
+    /// has just got the focus. The content moves with the next frame.
+    fn place(
+        &self,
+        region: &mut AnyElement,
+        shown: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let state = &self.state.0;
+        // One of an element before this area.
+        let earlier = window.take_autoscroll();
+        region.prepaint(window, cx);
+        let is_new = state.has_new_focus(window, cx);
+        if let Some(mut control) = window.take_autoscroll() {
+            let along = |at: Point<Pixels>| f32::from((at - shown.origin).along(self.axis));
+            let (start, end) = (along(control.origin), along(control.bottom_right()));
+            let way = way_to_show(start, end, shown.size.along(self.axis).into());
+            let before = state.gone(self.axis);
+            if is_new && way != 0. && state.jump(self.axis, way, window) {
+                window.request_animation_frame();
+                let moved = px(state.gone(self.axis) - before);
+                control.origin = control.origin.apply_along(self.axis, |at| at - moved);
+            }
+            window.request_autoscroll(control);
+        } else if state.focus.is_focused(window) && window.last_input_was_keyboard() {
+            window.request_autoscroll(shown);
+        } else if let Some(earlier) = earlier {
+            window.request_autoscroll(earlier);
+        }
     }
 
     /// The part of the area that shows content, and the bar beside or below it.
@@ -279,14 +311,14 @@ impl Element for ScrollArea {
         let Some(sizes) = sizes else {
             self.state.0.rail.take();
             self.state.0.press.take();
-            laid.region.prepaint(window, cx);
+            self.place(&mut laid.region, bounds, window, cx);
             return Placed { whole, bar: None };
         };
         let (shown, bar) = self.split(bounds, sizes.bar);
         let room = shown.size.map(AvailableSpace::Definite);
         laid.region.layout_as_root(room, window, cx);
         window.with_element_offset(shown.origin - bounds.origin, |window| {
-            laid.region.prepaint(window, cx);
+            self.place(&mut laid.region, shown, window, cx);
         });
         let handle = &self.state.0.handle;
         let rail = Rail::new(

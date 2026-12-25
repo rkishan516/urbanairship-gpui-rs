@@ -17,7 +17,7 @@ use gpui::{
     accesskit::ActionData, div, hsla, prelude::*, px,
 };
 
-use crate::focus::disable;
+use crate::focus::{disable, shown_on_focus};
 pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
@@ -420,6 +420,7 @@ impl Render for TextInput {
                 root.on_scroll(cx.listener(Self::scroll_wheel))
             })
             .child(TextElement(cx.entity()))
+            .children(shown_on_focus(&self.focus, window))
     }
 }
 

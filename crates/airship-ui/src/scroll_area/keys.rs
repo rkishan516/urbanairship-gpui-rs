@@ -65,6 +65,23 @@ impl Step {
     }
 }
 
+/// How far to scroll so that a control shows that got the focus. It goes from
+/// `start` to `end` in an area that shows what is from 0 to `length`.
+pub(super) fn way_to_show(start: f32, end: f32, length: f32) -> f32 {
+    let is_hidden = end <= 0. || start >= length;
+    let is_inside = start >= 0. && end <= length;
+    let fills_area = start <= 0. && end >= length;
+    if is_hidden {
+        (start + end - length) / 2.
+    } else if is_inside || fills_area {
+        0.
+    } else if start.abs() < (end - length).abs() {
+        start
+    } else {
+        end - length
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +92,25 @@ mod tests {
         let key = Keystroke::parse(key).unwrap();
         let step = Step::of_key(&key.key, key.modifiers, axis, focused);
         step.map_or(0., |step| step.distance(293.))
+    }
+
+    #[test]
+    fn a_control_comes_into_view_as_in_a_browser() {
+        // Start and end of the control in an area that is 100 pixels long.
+        let table = [
+            ("inside", 10., 30., 0.),
+            ("all of the area", 0., 100., 0.),
+            ("more than the area", -20., 130., 0.),
+            ("cut at the start", -5., 15., -5.),
+            ("cut at the end", 90., 110., 10.),
+            ("touches the end", 100., 120., 60.),
+            ("touches the start", -20., 0., -60.),
+            ("long, its start is nearer", 10., 140., 10.),
+            ("long, its end is nearer", -140., 90., -10.),
+        ];
+        for (name, start, end, way) in table {
+            assert_eq!(way_to_show(start, end, 100.), way, "{name}");
+        }
     }
 
     #[test]
