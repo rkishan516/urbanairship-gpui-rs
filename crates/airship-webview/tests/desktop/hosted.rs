@@ -558,6 +558,38 @@ pub async fn an_html_message_ends_with_its_browser(run: &mut Run<'_>, ours: &Ser
         .await
 }
 
+pub async fn a_page_needs_no_directory_that_the_browser_does_not_use(
+    run: &mut Run<'_>,
+    ours: &Server,
+) -> Outcome {
+    let unusable = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    shows_a_page_with(run, ours, &unusable).await
+}
+
+async fn shows_a_page_with(run: &mut Run<'_>, ours: &Server, directory: &Path) -> Outcome {
+    run.stage(|stage, _, cx| {
+        let content = WebContent::new(cx).data_directory(directory);
+        stage.services = Rc::new(Services(content));
+    })?;
+    run.open(json!({ "html": html(&ours.page("data", "say('data')")) }))?;
+    run.until("the page loaded", |_| ours.heard("say?data"))
+        .await
+}
+
+/// Takes these rights to a directory from everybody.
+fn deny(directory: &Path, rights: &str) -> Outcome {
+    let is_denied = Command::new("icacls.exe")
+        .arg(directory)
+        .args(["/deny", &format!("*S-1-1-0:(OI)(CI)({rights})")])
+        .creation_flags(co::CREATE::NO_WINDOW.raw())
+        .output()
+        .is_ok_and(|output| output.status.success());
+    check(
+        &format!("{rights} is denied in {}", directory.display()),
+        is_denied,
+    )
+}
+
 /// A browser that cannot use its directory asks the user about it, and WebView2 waits a minute
 /// for an answer.
 pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &Server) -> Outcome {
@@ -566,13 +598,7 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
     // Longer than a path of the browser may be.
     let long = nowhere.join("a".repeat(120)).join("b".repeat(120));
     fs::create_dir_all(&closed).map_err(|error| error.to_string())?;
-    let is_closed = Command::new("icacls.exe")
-        .arg(&closed)
-        .args(["/deny", "*S-1-1-0:(OI)(CI)(W)"])
-        .creation_flags(co::CREATE::NO_WINDOW.raw())
-        .output()
-        .is_ok_and(|output| output.status.success());
-    check("nobody may write to the closed directory", is_closed)?;
+    deny(&closed, "W")?;
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
 
     let short = Duration::from_secs(5);

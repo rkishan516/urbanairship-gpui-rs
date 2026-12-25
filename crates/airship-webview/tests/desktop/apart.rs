@@ -31,18 +31,20 @@ pub fn is_apart() -> bool {
 }
 
 /// Runs the ignored test `name` of this program on a desktop that nobody sees and whose keyboard
-/// is not the user's. The browsers that it starts are there too.
-pub fn run(name: &str) {
+/// is not the user's. The browsers that it starts are there too. `variables` go to its environment.
+pub fn run(name: &str, variables: &[(&str, &str)]) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let id = now.expect("a clock").as_millis();
+    let id = format!("{name}-{}", now.expect("a clock").as_millis());
     let desktop = format!("airship-webview-{id}");
     let _kept = w::HDESK::CreateDesktop(&desktop, None, co::DESKTOP_RIGHTS::GENERIC_ALL, None)
         .expect("a desktop");
 
     let program = std::env::current_exe().expect("the test program");
     let said = format!("{}/desktop-{id}.txt", env!("CARGO_TARGET_TMPDIR"));
+    let set = |(name, value): &(&str, &str)| format!("set {name}={value}&& ");
+    let set: String = variables.iter().chain(&[(MARK, "yes")]).map(set).collect();
     let line = format!(
-        "cmd.exe /d /s /c \"set {MARK}=yes&& \"{}\" --exact {name} --ignored --nocapture > \"{said}\" 2>&1\"",
+        "cmd.exe /d /s /c \"{set}\"{}\" --exact {name} --ignored --nocapture > \"{said}\" 2>&1\"",
         program.display()
     );
     let mut place = w::WString::from_str(&desktop);

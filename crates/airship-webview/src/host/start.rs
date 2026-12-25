@@ -6,7 +6,7 @@
 
 use std::{
     env, fs, io,
-    path::Path,
+    path::{self, Path, PathBuf},
     process,
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread,
@@ -15,12 +15,19 @@ use std::{
 
 use winsafe::{EnumWindows, GetCurrentProcessId, HPROCESS, HPROCESSLIST, HWND, SysResult, co};
 
-/// Whether a browser can keep its data below `directory`, which is made if it is not there.
-pub(super) fn check(directory: &Path) -> io::Result<()> {
+/// Where a browser keeps its data when the app names `directory`.
+pub(super) fn profile(directory: &Path) -> io::Result<PathBuf> {
+    // With this variable WebView2 does not look at what the app names.
+    let of_the_machine = env::var_os("WEBVIEW2_USER_DATA_FOLDER").filter(|it| !it.is_empty());
+    let directory = of_the_machine.as_deref().map_or(directory, Path::new);
     // WebView2 takes a relative path from the program, not from the current directory.
     let program = env::current_exe()?;
-    let profile = program.with_file_name(directory).join("EBWebView");
-    fs::create_dir_all(&profile)?;
+    path::absolute(program.with_file_name(directory).join("EBWebView"))
+}
+
+/// Whether a browser can write to `profile`, which is made if it is not there.
+pub(super) fn check(profile: &Path) -> io::Result<()> {
+    fs::create_dir_all(profile)?;
     let attempt = profile.join(format!("airship-{}", process::id()));
     fs::write(&attempt, [])?;
     fs::remove_file(attempt)

@@ -65,10 +65,11 @@ pub(crate) fn make(
         return Err("the app quits".into());
     }
     if let Some(directory) = &data_directory {
-        start::check(directory).map_err(|error| {
+        let profile = start::profile(directory)?;
+        start::check(&profile).map_err(|error| {
             format!(
                 "no browser can keep its data in {}: {error}",
-                directory.display()
+                profile.display()
             )
         })?;
     }

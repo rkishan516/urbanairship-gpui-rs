@@ -45,13 +45,30 @@ type Outcome = Result<(), String>;
 #[ignore = "needs the WebView2 runtime and takes a minute"]
 fn pages_and_videos_behave_in_a_window() {
     if apart::is_apart() {
-        in_a_window();
+        in_a_window(play);
     } else {
-        apart::run("pages_and_videos_behave_in_a_window");
+        apart::run("pages_and_videos_behave_in_a_window", &[]);
     }
 }
 
-fn in_a_window() {
+/// WebView2 takes the directory of this variable, whatever the app says.
+#[test]
+#[ignore = "needs the WebView2 runtime"]
+fn pages_show_with_the_browser_data_of_the_machine() {
+    if apart::is_apart() {
+        in_a_window(play_elsewhere);
+    } else {
+        let elsewhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/webview-elsewhere");
+        apart::run(
+            "pages_show_with_the_browser_data_of_the_machine",
+            &[("WEBVIEW2_USER_DATA_FOLDER", elsewhere)],
+        );
+    }
+}
+
+fn in_a_window(
+    play: impl AsyncFnOnce(Rc<Services>, &Server, &Server, &mut AsyncApp) -> Outcome + 'static,
+) {
     // What goes wrong with a page is said in warnings.
     tracing_subscriber::fmt()
         .with_max_level(LevelFilter::WARN)
@@ -91,7 +108,10 @@ macro_rules! case {
     };
 }
 
-async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut AsyncApp) -> Outcome {
+async fn open_window(
+    services: Rc<Services>,
+    cx: &mut AsyncApp,
+) -> Result<WindowHandle<Stage>, String> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(60.), px(60.)),
@@ -115,7 +135,23 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
             })
         })
     });
-    let window = opening.await.map_err(|error| error.to_string())?;
+    opening.await.map_err(|error| error.to_string())
+}
+
+async fn play_elsewhere(
+    services: Rc<Services>,
+    ours: &Server,
+    _: &Server,
+    cx: &mut AsyncApp,
+) -> Outcome {
+    let window = open_window(services, cx).await?;
+    let mut run = Run { window, cx };
+    case!(hosted::a_page_needs_no_directory_that_the_browser_does_not_use(&mut run, ours));
+    Ok(())
+}
+
+async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut AsyncApp) -> Outcome {
+    let window = open_window(services, cx).await?;
     let hands = Hands::start()?;
     let mut run = Run { window, cx };
     case!(a_page_that_is_not_on_the_list_does_not_load(
