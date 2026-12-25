@@ -322,7 +322,8 @@ error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10
 `_italic_`, `~~struck~~`, `==highlight==`, `^^super^^`, `,{sub},`, `[text]{color:name}`, `[text](address)`
 and bare `http(s)://` and `www.` addresses. Headings, lists, code, HTML and entities are plain text,
 as in the web SDK. Links go to http, https, mailto, tel, sms and relative addresses; one with another
-scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). iOS
+scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). A link
+without a colour is #0000EE, and #FF0000 while it is pressed, and only `styles` gives it a line. iOS
 draws a highlight without a colour in rgb(255, 214, 10) at 30 percent. A style colour names an entry
 of `references.colors`; an unknown name keeps the label's colour.
 

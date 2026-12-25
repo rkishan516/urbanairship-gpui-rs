@@ -11,7 +11,7 @@ use airship_layout::scene::{LabelContent, SceneEvent};
 use airship_ui::{RichText, SpanStyle, TextSpan};
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, Role, SharedString, StyleRefinement, div, font,
-    prelude::*, relative,
+    prelude::*, relative, rgb,
 };
 
 use super::{Frame, Name, graphic, hugs, part_id};
@@ -194,17 +194,19 @@ impl SceneView {
         }
         if let Some(link) = &run.style.link {
             span.link = Some(link.clone().into());
-            match &markdown.anchor {
-                Some(anchor) => {
-                    let color = anchor.color.as_ref();
-                    span.color = color.map(|color| style::hsla(self.state.color(color)));
-                    span.bold |= anchor.styles.contains(&TextStyle::Bold);
-                    span.italic |= anchor.styles.contains(&TextStyle::Italic);
-                    span.underline = anchor.styles.contains(&TextStyle::Underlined);
+            let anchor = markdown.anchor.as_ref();
+            let color = anchor.and_then(|it| it.color.as_ref());
+            match color {
+                Some(color) => span.color = Some(style::hsla(self.state.color(color))),
+                None => {
+                    span.color = Some(rgb(LINK).into());
+                    span.pressed_color = Some(rgb(PRESSED_LINK).into());
                 }
-                // Without a look of its own, a link still has to stand out.
-                None => span.underline = true,
             }
+            let has = |style| anchor.is_some_and(|it| it.styles.contains(&style));
+            span.bold |= has(TextStyle::Bold);
+            span.italic |= has(TextStyle::Italic);
+            span.underline = has(TextStyle::Underlined);
         }
         TextSpan::new(run.text.clone(), span)
     }
@@ -327,6 +329,10 @@ impl SceneView {
 
 /// The system makes a picture of each letter. A layout may not ask for any size.
 const LARGEST_FONT: f64 = 500.;
+
+/// The colours that browsers give to a link that has none.
+const LINK: u32 = 0x0000ee;
+const PRESSED_LINK: u32 = 0xff0000;
 
 /// What a highlight looks like when the layout gives no colour.
 const HIGHLIGHT: Hsla = Hsla {

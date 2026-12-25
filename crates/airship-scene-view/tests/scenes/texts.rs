@@ -1,6 +1,6 @@
 //! Where the words of a label and of a button are drawn.
 
-use gpui::{TestAppContext, px, rgb};
+use gpui::{Hsla, Modifiers, MouseButton, TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -245,4 +245,72 @@ fn a_field_shows_the_letters_that_reach_out_of_the_row(cx: &mut TestAppContext) 
         above >= 13. * 1.33 / 2. && below >= 13. * 1.33 / 2.,
         "{above} above and {below} below the middle"
     );
+}
+
+/// A label with one link, whose look the layout gives as `anchor`.
+fn linked<'a>(cx: &'a mut TestAppContext, anchor: Value, look: Value) -> Scene<'a> {
+    let label = json!({
+        "type": "label", "text": LINK,
+        "text_appearance": merged(json!({ "font_size": 10, "color": hex("#000000") }), look),
+        "markdown": { "appearance": anchor },
+    });
+    Scene::settled(cx, full(column(vec![label])))
+}
+
+const LINK: &str = "[Read more](https://example.com/more)";
+
+fn line_colors(scene: &mut Scene<'_>) -> Vec<Hsla> {
+    let lines = scene.cx.update(|window, _| window.painted_underlines());
+    lines.iter().map(|line| line.color).collect()
+}
+
+#[gpui::test]
+fn a_link_is_blue_and_has_a_line_only_when_its_look_asks_for_one(cx: &mut TestAppContext) {
+    let red = json!({ "color": hex("#ff0000"), "styles": ["underlined"] });
+    for (anchor, look, expected) in [
+        (json!({}), json!({}), vec![]),
+        (json!({ "anchor": {} }), json!({}), vec![]),
+        (
+            json!({ "anchor": { "styles": ["bold"] } }),
+            json!({}),
+            vec![],
+        ),
+        (
+            json!({}),
+            json!({ "styles": ["underlined"] }),
+            vec![0x0000ee],
+        ),
+        (
+            json!({ "anchor": { "styles": ["underlined"] } }),
+            json!({}),
+            vec![0x0000ee],
+        ),
+        (json!({ "anchor": red }), json!({}), vec![0xff0000]),
+    ] {
+        let mut scene = linked(cx, anchor.clone(), look.clone());
+        let expected: Vec<Hsla> = expected.into_iter().map(|it| rgb(it).into()).collect();
+        assert_eq!(line_colors(&mut scene), expected, "{anchor} in {look}");
+    }
+}
+
+#[gpui::test]
+fn a_link_without_a_colour_of_its_own_is_red_while_the_mouse_is_down(cx: &mut TestAppContext) {
+    for (color, pressed) in [(None, 0xff0000), (Some("#008000"), 0x008000)] {
+        let mut anchor = json!({ "styles": ["underlined"] });
+        if let Some(color) = color {
+            anchor["color"] = hex(color);
+        }
+        let mut scene = linked(cx, json!({ "anchor": anchor }), json!({}));
+        let free = line_colors(&mut scene);
+        let middle = scene.at(LINK).center();
+        let button = MouseButton::Left;
+        scene
+            .cx
+            .simulate_mouse_down(middle, button, Modifiers::none());
+        assert_eq!(line_colors(&mut scene), [rgb(pressed).into()], "{color:?}");
+        let away = scene.at("panel").bottom_right() - point(px(5.), px(5.));
+        scene.cx.simulate_mouse_up(away, button, Modifiers::none());
+        assert_eq!(line_colors(&mut scene), free, "{color:?} let go elsewhere");
+        assert_eq!(scene.urls(), [] as [&str; 0]);
+    }
 }

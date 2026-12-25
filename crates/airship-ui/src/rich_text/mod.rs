@@ -4,9 +4,9 @@ mod layout;
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
+    App, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
 };
 
 use crate::focus::{clickable, control_focus};
@@ -20,6 +20,8 @@ pub struct SpanStyle {
     pub underline: bool,
     pub strikethrough: bool,
     pub color: Option<Hsla>,
+    /// The colour of a link while the mouse button is down on it.
+    pub pressed_color: Option<Hsla>,
     /// The colour behind the text.
     pub highlight: Option<Hsla>,
     pub size: Option<Pixels>,
@@ -130,7 +132,14 @@ struct Link {
 
 impl RenderOnce for RichText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (links, spans) = join_links(self.spans);
+        let (links, mut spans) = join_links(self.spans);
+        let pressed = window.use_keyed_state((self.id.clone(), "pressed"), cx, |_, _| None);
+        let pressed_link: Option<usize> = *pressed.read(cx);
+        for (span, link) in &mut spans {
+            if link.is_some() && *link == pressed_link {
+                span.style.color = span.style.pressed_color.or(span.style.color);
+            }
+        }
         let text: SharedString = spans
             .iter()
             .map(|(span, _)| span.text.as_ref())
@@ -182,16 +191,18 @@ impl RenderOnce for RichText {
             .when_some(self.on_link, |base, on_link| {
                 // `on_click` would tell assistive technology that the whole text can be
                 // clicked. The links in it can.
-                let pressed =
-                    window.use_keyed_state((self.id.clone(), "pressed"), cx, |_, _| None::<usize>);
                 let down = pressed.clone();
+                let away = pressed.clone();
                 let under = drawn.clone();
                 base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
                     let link = under.link_at(event.position);
-                    down.update(cx, |pressed, _| *pressed = link);
+                    down.update(cx, |pressed, cx| set_pressed(pressed, link, cx));
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    away.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                 })
                 .on_mouse_up(MouseButton::Left, move |event, window, cx| {
-                    let pressed = pressed.update(cx, |pressed, _| pressed.take());
+                    let pressed = pressed.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                     if let Some(link) = pressed
                         && drawn.link_at(event.position) == pressed
                     {
@@ -203,6 +214,18 @@ impl RenderOnce for RichText {
             .child(element)
             .children(stops)
     }
+}
+
+/// Returns the link that was pressed before.
+fn set_pressed(
+    pressed: &mut Option<usize>,
+    link: Option<usize>,
+    cx: &mut Context<Option<usize>>,
+) -> Option<usize> {
+    if *pressed != link {
+        cx.notify();
+    }
+    std::mem::replace(pressed, link)
 }
 
 /// The links in `spans`, and each span with the index of the link it is part of.
