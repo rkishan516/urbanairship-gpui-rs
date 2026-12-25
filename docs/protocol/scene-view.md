@@ -19,7 +19,7 @@ out `SceneEffect`s.
 
 | Presentation | Drawn as |
 | --- | --- |
-| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, it takes no focus when it opens, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
+| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
 | banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time goes on under the pointer, during a drag and while it has keyboard focus, as on the web. |
 | embedded | in place, in the middle of the host's element and by the rules in [layout.md](layout.md), except that a width in points ends at the margins too. It comes and goes at once, whatever `transition` says. Escape is left to the host. |
 
@@ -162,6 +162,23 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 - A banner whose text is dragged stays where it is.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 
+## Where the focus goes
+
+Measured with the web SDK 2.25.2 in Chromium.
+
+| What opens | What gets the focus |
+| --- | --- |
+| a scene with a pager of two pages or more, in any presentation | the box around its page |
+| any other modal with a shade | its first tab stop, which can be a control, a `scroll_layout` or the box of a `pager_controller`. The dialog, if it has none |
+| any other scene | nothing. The app keeps the focus |
+
+- Each new page takes the focus, whatever turned it and whatever had the focus, also a control of the app. Only an
+  open modal keeps it from a page behind.
+- A pager of two pages or more that appears later takes the focus too. Of several that appear at once the last one
+  gets it, or the one that is on the page of another.
+- Tab comes to the box of the `pager_controller`, then to the pager, to its page, and to what is on the page.
+- A `scroll_layout` is a tab stop even if it shows all.
+
 ## Focus rings
 
 Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints them.
@@ -170,7 +187,8 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 | --- | --- |
 | button, link, checkbox, radio button, toggle, score, a banner that is one button | the ring of the browser |
 | `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above the content |
-| `pager` | the ring of the browser, below the page |
+| `pager`, `pager_controller` | the ring of the browser, below what is in it |
+| a page of a pager | none |
 | `text_input`, `dropdown_input` | no ring. The border has 0.7 of its opacity |
 | a modal in which nothing takes the keyboard | the ring of the browser around the whole dialog |
 
@@ -230,5 +248,6 @@ the video.
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
+| Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a line at most 100 scores |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |

@@ -21,7 +21,9 @@ pub(crate) struct PagerMotion {
     page: Option<(usize, usize)>,
     has_turned: bool,
     pub track: Track,
-    pub focus: Option<FocusHandle>,
+    focus: Option<FocusHandle>,
+    /// Of the box around the page, whichever one it is.
+    page_focus: Option<FocusHandle>,
     /// Where the pager is in the window.
     pub area: Rc<Cell<Bounds<Pixels>>>,
 }
@@ -41,6 +43,7 @@ impl SceneView {
         let place = position.as_ref().map_or(0, |it| it.index);
         let path = position.map_or_else(Vec::new, |it| it.path);
         let count = path.len();
+        let last = self.pagers.entry(view.id).or_default().page;
         let offset = self.move_pages(view.id, (page, place), window, cx);
         let others = self.pages_beside(view.id, place, &path, offset);
         let travel = self.travel_of_pages(view.id, place, count, offset);
@@ -60,8 +63,10 @@ impl SceneView {
         let area = motion.area.clone();
         let focus = motion.focus.get_or_insert_with(|| cx.focus_handle());
         let focus = focus.clone();
+        let page_focus = motion.page_focus.get_or_insert_with(|| cx.focus_handle());
+        let page_focus = page_focus.clone();
         let id = part_id(view.id, "pages");
-        let is_marked = count > 1 && shows_focus_ring(&id, &focus, window, cx);
+        let is_marked = shows_focus_ring(&id, &focus, window, cx);
         // The pages cover it, and the frame around them cuts it.
         let ring = is_marked.then(|| focus_ring_layer(FocusRing::Auto, Corners::default(), px(0.)));
         let mut pages = div()
@@ -74,6 +79,12 @@ impl SceneView {
             .w_full()
             .when(inside.height.is_known(), |pages| pages.h_full())
             .children(ring);
+        // The last pager that asks gets the focus. One that is new asks before those on its page,
+        // one with a new page after them, and those on a page that only looks in do not.
+        if last.is_none() && count > 1 {
+            self.page_to_focus = Some(page_focus.clone());
+        }
+        let asked = self.page_to_focus.clone();
         for (other, at) in others {
             let Some(item) = pager.items.get(other) else {
                 continue;
@@ -84,6 +95,7 @@ impl SceneView {
             let other = self.draw(&item.view, inside, window, cx);
             pages = pages.child(
                 div()
+                    .id(part_id(item.view.id, "page"))
                     .absolute()
                     .top_0()
                     .left(at)
@@ -91,21 +103,28 @@ impl SceneView {
                     .children(other),
             );
         }
-        let current = pager
-            .items
-            .get(page)
-            .and_then(|item| self.draw(&item.view, inside, window, cx));
-        pages = pages.child(
-            div()
-                .relative()
-                .left(offset)
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .w_full()
-                .when(inside.height.is_known(), |page| page.h_full())
-                .children(current),
-        );
+        self.page_to_focus = asked;
+        if let Some(item) = pager.items.get(page) {
+            let current = self.draw(&item.view, inside, window, cx);
+            pages = pages.child(
+                div()
+                    .id(part_id(item.view.id, "page"))
+                    // A screen reader finds the focus only on what has a role.
+                    .role(Role::Group)
+                    .track_focus(&page_focus.clone().tab_stop(true))
+                    .relative()
+                    .left(offset)
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .w_full()
+                    .when(inside.height.is_known(), |page| page.h_full())
+                    .children(current),
+            );
+        }
+        if last.is_some_and(|(last, _)| last != page) {
+            self.page_to_focus = Some(page_focus);
+        }
 
         let node = view.id;
         let layers_move = backdrop::moves(&pager.backgrounds);
@@ -126,11 +145,10 @@ impl SceneView {
                     }),
                 )
         });
+        let pages = pages.role(Role::Group).track_focus(&focus.tab_stop(true));
         let pages = pages.when(count > 1, |pages| {
             pages
-                .role(Role::Group)
                 .aria_label(format!("{} / {count}", place + 1))
-                .track_focus(&focus.tab_stop(true))
                 .on_a11y_action(AccessibleAction::Click, {
                     let scene = cx.weak_entity();
                     move |_, window, cx| {
@@ -228,12 +246,6 @@ impl SceneView {
         let from = match motion.page.replace((page, place)) {
             Some((before, was)) if before != page => {
                 motion.has_turned = true;
-                // The focused control leaves with its page.
-                if let Some(focus) = motion.focus.clone()
-                    && focus.contains_focused(window, cx)
-                {
-                    window.defer(cx, move |window, cx| window.focus(&focus, cx));
-                }
                 if let Some(drag) = self.drag_on(node) {
                     drag.interrupt();
                 }

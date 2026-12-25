@@ -13,7 +13,7 @@ const BLUE: u32 = 0x0078d7;
 fn a_focused_button_has_the_ring_of_a_browser(cx: &mut TestAppContext) {
     let view = column(vec![button("one", json!({})), button("two", json!({}))]);
     let mut scene = Scene::settled(cx, full(view));
-    scene.press("tab tab");
+    scene.press("tab");
     assert_eq!(scene.lines_around("two"), BROWSER_RING);
     assert_eq!(scene.lines_around("one"), []);
 }
@@ -23,10 +23,10 @@ fn a_ring_stays_while_the_mouse_moves(cx: &mut TestAppContext) {
     let view = column(vec![button("one", json!({})), button("two", json!({}))]);
     let mut scene = Scene::settled(cx, full(view));
     scene.press("tab");
-    let other = scene.at("two").center();
+    let other = scene.at("one").center();
     scene.hover(other);
-    assert_eq!(scene.lines_around("one"), BROWSER_RING);
-    scene.click("two");
+    assert_eq!(scene.lines_around("two"), BROWSER_RING);
+    scene.click("one");
     assert_eq!(scene.lines_around("one"), []);
     assert_eq!(scene.lines_around("two"), []);
 }
@@ -38,9 +38,9 @@ fn a_ring_lies_over_the_border_of_a_control(cx: &mut TestAppContext) {
     let mut scene = Scene::settled(cx, full(view));
     let ring = [(0xffffff, 2., 1.), (0x101010, 2., 0.)];
     scene.press("tab");
-    assert_eq!(scene.lines_around("thin")[1..], ring);
-    scene.press("tab");
     assert_eq!(scene.lines_around("thick")[1..], ring);
+    scene.press("tab");
+    assert_eq!(scene.lines_around("thin")[1..], ring);
 }
 
 #[gpui::test]
@@ -53,9 +53,9 @@ fn every_kind_of_choice_has_the_ring(cx: &mut TestAppContext) {
     let view = form(vec![toggle, score]);
     let mut scene = Scene::settled(cx, full(view));
     scene.press("tab");
-    assert_eq!(scene.lines_around("news"), BROWSER_RING);
-    scene.press("tab");
     assert_eq!(scene.lines_around("score-1"), BROWSER_RING);
+    scene.press("shift-tab");
+    assert_eq!(scene.lines_around("news"), BROWSER_RING);
 }
 
 #[gpui::test]
@@ -83,25 +83,31 @@ fn sized_box(height: u32) -> serde_json::Value {
 }
 
 #[gpui::test]
-fn the_ring_of_a_pager_lies_below_its_page(cx: &mut TestAppContext) {
-    let filled = |identifier: &str| json!({ "identifier": identifier, "view": empty("#EEEEEE") });
-    let view = tour(json!({}), vec![filled("a"), filled("b")], vec![]);
-    let mut scene = Scene::settled(cx, full(view));
-    scene.press("tab");
-    assert_eq!(scene.lines_around("pages"), BROWSER_RING);
-    let area = scene.at("pages");
-    scene.cx.update(|window, _| {
-        let quads = window.painted_quads();
-        let page = gpui::rgb(0xeeeeee).into();
-        let page = quads.iter().rposition(|quad| quad.background == page);
-        let area = area.scale(window.scale_factor());
-        let ring = quads.iter().rposition(|quad| {
-            quad.bounds.contains(&area.origin)
-                && quad.bounds != area
-                && quad.border_widths.top > px(0.).scale(1.)
-        });
-        assert!(ring.is_some() && ring < page, "{ring:?} {page:?}");
-    });
+fn a_page_has_no_ring(cx: &mut TestAppContext) {
+    let pages = ["one", "two"].map(|name| page(name, json!({})));
+    let mut scene = Scene::settled(cx, modal_of(tour(json!({}), pages.into(), vec![])));
+    scene.press("a");
+    assert_eq!(scene.stop(), "page: one text");
+    assert_eq!(scene.lines_around("pages"), []);
+}
+
+/// What is in the box covers the half of the ring that lies inside, if it has a colour.
+#[gpui::test]
+fn the_rings_of_a_pager_and_its_controller_lie_below_the_page(cx: &mut TestAppContext) {
+    for (view, color) in [(empty("#EEEEEE"), 0xeeeeee), (label("Hello"), 0x101010)] {
+        let mut cx = cx.clone();
+        let pages = vec![page("only", json!({ "view": view }))];
+        let mut scene = Scene::settled(
+            &mut cx,
+            modal_of(tour(json!({}), pages, vec![label("Below")])),
+        );
+        for (keys, name) in [("a", "controller"), ("tab", "pages")] {
+            scene.press(keys);
+            assert_eq!(scene.lines_around(name), BROWSER_RING, "{name}");
+            let inside = scene.at(name).origin + point(px(0.5), px(50.));
+            assert_eq!(scene.color_at(inside), color, "{name}");
+        }
+    }
 }
 
 #[gpui::test]
@@ -124,8 +130,8 @@ fn a_focused_input_has_a_paler_border_and_no_ring(cx: &mut TestAppContext) {
         assert!(!scene.lines_around("name").contains(&BROWSER_RING[1]));
         (name, size)
     };
-    assert_eq!(look("tab"), (0.7, 1.));
     assert_eq!(look("tab"), (1., 0.7));
+    assert_eq!(look("tab"), (0.7, 1.));
     scene.click("name");
     assert_eq!(strength(&mut scene, "name"), 0.7);
 }
@@ -157,12 +163,13 @@ fn a_dialog_without_anything_to_focus_has_the_ring_itself(cx: &mut TestAppContex
 fn a_dialog_with_a_stop_has_no_ring(cx: &mut TestAppContext) {
     let link = label("[Help](https://example.com)");
     let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": label("Text") });
-    let pages = vec![page("only", json!({}))];
+    // Its box has a ring, which is not to be taken for that of the dialog.
+    let tour = tour(json!({}), vec![page("only", json!({}))], vec![]);
     let views = [
         column(vec![button("ok", json!({}))]),
         column(vec![link]),
         scroll,
-        tour(json!({}), pages, vec![]),
+        list("vertical", vec![sized(json!("50%"), json!(100), tour)]),
         form(vec![text_input("name", "text", json!({}))]),
     ];
     for view in views {

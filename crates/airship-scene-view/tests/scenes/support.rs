@@ -16,10 +16,10 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
-    AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Length,
-    Modifiers, MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta, ScrollEvent,
-    SharedString, Size, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb,
-    size,
+    AnyView, App, Background, BackgroundExecutor, Bounds, Entity, Focusable, KeyUpEvent, Keystroke,
+    Length, Modifiers, MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta,
+    ScrollEvent, SharedString, Size, TestAppContext, VisualTestContext, Window, div, point,
+    prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 
@@ -739,4 +739,62 @@ impl Scene<'_> {
         self.click("send");
         self.wait(2.);
     }
+}
+
+/// Where the keyboard is.
+impl Scene<'_> {
+    /// What has the focus. The boxes of a pager have no name of their own, so each is called by
+    /// what it is, and a page by its first words. "scene" is the scene itself, "" anything else
+    /// that a screen reader does not find.
+    pub fn stop(&mut self) -> String {
+        let focus = self
+            .view
+            .read_with(self.cx, |view, cx| view.focus_handle(cx));
+        let is_scene = self.cx.update(|window, _| focus.is_focused(window));
+        let tree = self.accessibility();
+        let id = tree["gpui_focus"].as_str().unwrap_or_default();
+        let node = &tree["nodes"][id];
+        // Such as `NamedInteger("page", 4)`.
+        let part = node["element_id"]
+            .as_str()
+            .and_then(|it| it.split('"').nth(1));
+        match part {
+            Some("page") => format!("page: {}", first_words(&tree, id)),
+            Some("pages") => "pager".to_owned(),
+            Some("controller") => "controller".to_owned(),
+            _ if is_scene => "scene".to_owned(),
+            _ => words_of(node).to_owned(),
+        }
+    }
+
+    /// What the tab key comes to until it is back where it started.
+    pub fn round(&mut self) -> Vec<String> {
+        let start = self.stop();
+        let mut stops = Vec::new();
+        while stops.last() != Some(&start) {
+            assert!(stops.len() < 20, "{start} does not come back: {stops:?}");
+            self.press("tab");
+            stops.push(self.stop());
+        }
+        stops
+    }
+}
+
+/// The first text in the node `id`. What only has a name is no text.
+fn first_words(tree: &Value, id: &str) -> String {
+    let node = &tree["nodes"][id];
+    if let Some(own) = node["aria"]["value"].as_str() {
+        return own.to_owned();
+    }
+    let children = node["children"].as_array().into_iter().flatten();
+    let mut words = children.map(|child| first_words(tree, child.as_str().unwrap()));
+    words.find(|it| !it.is_empty()).unwrap_or_default()
+}
+
+fn words_of(node: &Value) -> &str {
+    let words = [&node["aria"]["label"], &node["aria"]["value"]];
+    words
+        .into_iter()
+        .find_map(Value::as_str)
+        .unwrap_or_default()
 }

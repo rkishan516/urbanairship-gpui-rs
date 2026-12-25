@@ -15,6 +15,7 @@ mod input;
 mod label;
 mod list;
 mod pager;
+mod pager_controller;
 
 pub(crate) use container::can_scroll;
 
@@ -140,7 +141,10 @@ impl SceneView {
             ViewKind::Pager(it) => self.draw_pager(view, it, slot, window, cx),
             ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, cx),
             ViewKind::StoryIndicator(it) => self.draw_story_indicator(view, it, slot, cx),
-            ViewKind::PagerController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
+            ViewKind::PagerController(it) => {
+                let content = self.draw_wrapped(view, &it.view, slot, window, cx)?;
+                self.over_focus_box(view, content, window, cx)
+            }
             ViewKind::FormController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
             ViewKind::StateController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
             ViewKind::VideoController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
@@ -494,6 +498,7 @@ fn is_stop(view: &View) -> bool {
         | ViewKind::TextInput(_)
         | ViewKind::Dropdown(_)
         | ViewKind::Pager(_)
+        | ViewKind::PagerController(_)
         | ViewKind::ScrollLayout(_)
         | ViewKind::WebView(_)
         | ViewKind::CustomView(_) => true,

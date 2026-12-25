@@ -317,7 +317,8 @@ fn right_to_left_mirrors_the_pages(cx: &mut TestAppContext) {
 fn keys_and_the_wheel_turn_no_page(cx: &mut TestAppContext) {
     let mut other = cx.clone();
     let mut scene = Scene::open(&mut other, full(tour(json!({}), three(), vec![])));
-    scene.press("tab right");
+    // On the page, its controller and the pager.
+    scene.press("right tab right tab right");
     assert_eq!(shown(&mut scene), ["one text"]);
     let middle = scene.at("pages").center();
     for _ in 0..5 {
@@ -327,7 +328,7 @@ fn keys_and_the_wheel_turn_no_page(cx: &mut TestAppContext) {
 
     // Nor do they stand in for the gestures of a story.
     let mut scene = Scene::open(cx, full(story()));
-    scene.press("tab right down");
+    scene.press("right down tab tab right down");
     scene.cx.simulate_keystrokes("space");
     assert_eq!(shown(&mut scene), ["one text"]);
     scene.wait(1.7);
@@ -338,8 +339,10 @@ fn keys_and_the_wheel_turn_no_page(cx: &mut TestAppContext) {
 fn a_button_that_ends_with_the_pages_keeps_its_place(cx: &mut TestAppContext) {
     let buttons = vec![turner("next", "pager_next"), button("more", json!({}))];
     let mut scene = Scene::open(cx, full(tour(json!({}), three(), buttons)));
-    scene.press("tab tab enter enter");
+    scene.press("tab enter tab enter");
     assert_eq!(shown(&mut scene), ["three text"]);
+    scene.press("tab");
+    assert_eq!(scene.focused(), "next label");
     scene.press("tab");
     assert_eq!(scene.focused(), "more label");
 }
@@ -721,28 +724,6 @@ fn reports_say_on_which_page_they_happened(cx: &mut TestAppContext) {
     assert_eq!(
         (pager.page_identifier.as_str(), pager.page_index),
         ("two", 1)
-    );
-}
-
-#[gpui::test]
-fn focus_stays_where_the_user_turns_pages(cx: &mut TestAppContext) {
-    let first = json!({ "identifier": "one", "view": turner("start", "pager_next") });
-    let mut pages = three();
-    pages[0] = first;
-    let mut scene = Scene::open(
-        cx,
-        full(tour(json!({}), pages, vec![turner("next", "pager_next")])),
-    );
-    // The button on the page leaves with it, so the pager gets the next key.
-    scene.press("tab tab enter");
-    assert_eq!(shown(&mut scene), ["two text"]);
-    assert_eq!(scene.focused(), "2 / 3");
-    scene.press("tab enter");
-    assert_eq!(shown(&mut scene), ["three text"]);
-    assert_eq!(
-        scene.focused(),
-        "next label",
-        "a button that stays keeps it"
     );
 }
 

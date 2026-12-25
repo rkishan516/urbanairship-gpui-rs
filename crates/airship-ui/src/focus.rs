@@ -183,9 +183,18 @@ pub(crate) fn step_unless_modal(
     }
 }
 
-fn is_in_modal(window: &Window) -> bool {
+/// Whether an open modal has the focus. It keeps it until it closes.
+#[doc(hidden)]
+pub fn is_in_modal(window: &Window) -> bool {
     let contexts = window.context_stack();
     contexts.iter().any(|it| it.contains(MODAL_CONTEXT))
+}
+
+/// Focuses the first tab stop in `container`, or `container` itself if it has none.
+#[doc(hidden)]
+pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus(container, cx);
+    step_within(container, Window::focus_next, window, cx);
 }
 
 fn step_within(
