@@ -479,6 +479,7 @@ async fn a_request_is_listed_under_the_step_that_set_it_off() {
             {"op": "contact.identify", "id": "${TEST_USER}"},
             {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
             {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
             {"op": "locale.set", "language": "en", "country": "GB"},
         ]),
     );
@@ -499,18 +500,19 @@ async fn a_request_is_listed_under_the_step_that_set_it_off() {
         requests.iter().map(line).collect()
     };
     let channel = bench.server.channels()[0].id.clone();
+    // Edits wait for others to join them, so they leave during the wait.
     assert!(
-        caused(2).contains(&format!("POST /api/contacts/{}", run.stand_in())),
+        caused(4).contains(&format!("POST /api/contacts/{}", run.stand_in())),
         "{}",
         run.printed
     );
     assert!(
-        caused(3).contains(&format!("PUT /api/channels/sdk/batch/{channel}")),
+        caused(4).contains(&format!("PUT /api/channels/sdk/batch/{channel}")),
         "{}",
         run.printed
     );
     assert!(
-        caused(4).contains(&format!("PUT /api/web-channels/{channel}")),
+        caused(5).contains(&format!("PUT /api/web-channels/{channel}")),
         "{}",
         run.printed
     );
@@ -518,11 +520,8 @@ async fn a_request_is_listed_under_the_step_that_set_it_off() {
     let result = run.result();
     assert_eq!(result["after_last_step"], json!([]));
     assert_eq!(result["requests"]["without_answer"], 0, "{}", run.printed);
-    // What the SDK sends on its own when it starts is not laid at the door of the first step.
-    let listing = format!("/api/remote-data/app/{}/web/", bench.server.app_key());
-    let at_start = result["before_first_step"].as_array().unwrap();
-    assert_eq!(at_start.len(), 1, "{}", run.printed);
-    assert_eq!(at_start[0]["path"], listing.as_str());
+    // Nothing goes out before the app asks for a channel.
+    assert_eq!(result["before_first_step"], json!([]), "{}", run.printed);
     assert_eq!(caused(0)[0], "POST /api/web-channels", "{}", run.printed);
 }
 
@@ -868,6 +867,19 @@ async fn a_refused_request_counts_though_the_sdk_recovers_from_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_without_an_answer_fails_the_run() {
     let bench = Bench::new().await;
+    let storage = bench.storage("install");
+    // Nothing is asked for before there is a channel. This run makes one and gets no listing, so
+    // the next run asks for it at its start.
+    bench
+        .server
+        .fail_next("/api/remote-data/app/*/web/", 9, 500);
+    let create = bench.flow(
+        "create",
+        json!(["in_app_automation"]),
+        json!([{"op": "create"}]),
+    );
+    let first = bench.run(&create, &["--storage", &storage]).await;
+    assert_eq!(first.steps()[0]["ok"], true, "{}", first.printed);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await;
     let listener = listener.unwrap();
     let hangs_up = format!("http://{}", listener.local_addr().unwrap());
@@ -879,7 +891,7 @@ async fn a_request_without_an_answer_fails_the_run() {
     );
 
     let run = bench
-        .run_with(&flow, &[], |env| {
+        .run_with(&flow, &["--storage", &storage], |env| {
             env.insert("AIRSHIP_SITE", hangs_up);
         })
         .await;
@@ -1156,6 +1168,13 @@ async fn a_contact_has_one_stand_in_wherever_the_run_names_it() {
     // The second run has the contact from its storage. No answer names it, only the requests do.
     let identify = "/api/contacts/identify/v2_web";
     assert_eq!(second.requests("POST", identify), Vec::<Value>::new());
+    // It has the listing of the contact from there too, so only the first run asks for it.
+    let listing = format!("/api/remote-data-contact/web/{}", first.stand_in());
+    assert!(
+        !first.requests("GET", &listing).is_empty(),
+        "{}",
+        first.printed
+    );
     let ids = bench.contact_ids();
     for (run, stand_in) in [(&first, first.stand_in()), (&second, "<contact-1>".into())] {
         assert_eq!(run.code, 0, "{}", run.printed);
@@ -1163,8 +1182,6 @@ async fn a_contact_has_one_stand_in_wherever_the_run_names_it() {
             assert!(!run.printed.contains(id), "{id}: {}", run.printed);
             assert!(!run.written().contains(id), "{id} is in a file");
         }
-        let path = format!("/api/remote-data-contact/web/{stand_in}");
-        assert!(!run.requests("GET", &path).is_empty(), "{}", run.printed);
         let path = format!("/api/contacts/{stand_in}");
         assert_eq!(run.requests("POST", &path).len(), 1, "{}", run.printed);
         assert!(run.result()["steps"].to_string().contains(&path));

@@ -15,6 +15,7 @@ airship-preference-view.workspace = true
 airship-scene-view.workspace = true
 airship-ui.workspace = true
 async-trait.workspace = true
+data-url = "0.3.2"
 futures.workspace = true
 gpui.workspace = true
 serde_json.workspace = true
@@ -26,6 +27,7 @@ airship-core = { workspace = true, features = ["testing"] }
 airship-mock-server.workspace = true
 # The README shows it.
 airship-webview = { path = "../airship-webview" }
+base64.workspace = true
 # `bench-support` lets the example read the letters that a window painted.
 gpui = { workspace = true, features = ["bench-support", "test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }

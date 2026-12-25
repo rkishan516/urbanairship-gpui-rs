@@ -1,0 +1,50 @@
+{
+  "scene": "../../../crates/airship-layout/tests/fixtures/scenes/modal.json",
+  "runs": {
+    "button": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "click",
+        "text": "Dial Modem"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "escape": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "key",
+        "key": "Escape"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "outside": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "click",
+        "at": [
+          240,
+          12
+        ]
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ]
+  }
+}

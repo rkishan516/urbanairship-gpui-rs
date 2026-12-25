@@ -135,8 +135,18 @@ async fn a_branching_pager_reports_minus_one_pages() {
             "page_count": -1, "viewed_count": 1, "completed": false, "page_history": []
         }),
     );
+    let completed = event(
+        "in_app_pager_completed",
+        &channel,
+        json!({
+            "id": { "message_id": "m-1" },
+            "context": {},
+            "pager_identifier": "feedback_pages", "page_identifier": "feedback", "page_index": 0,
+            "page_count": -1
+        }),
+    );
 
-    let (status, body) = client.report(&channel, json!([viewed])).await;
+    let (status, body) = client.report(&channel, json!([viewed, completed])).await;
 
     assert_eq!(status, 200, "{body}");
     client.assert_no_violations();

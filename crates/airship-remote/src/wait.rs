@@ -3,17 +3,25 @@ use std::time::Duration;
 use airship_core::{Clock, Error, Result};
 
 /// The longest anyone waits for a refresh, or a refresh for the channel or contact.
-const MAX_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const MAX_WAIT: Duration = Duration::from_secs(15);
 
 /// Bounds calls that can otherwise wait for as long as the device is offline.
 pub(crate) async fn within_limit<T>(
     clock: &dyn Clock,
     call: impl Future<Output = Result<T>>,
 ) -> Result<T> {
+    within(clock, MAX_WAIT, call).await
+}
+
+pub(crate) async fn within<T>(
+    clock: &dyn Clock,
+    limit: Duration,
+    call: impl Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::select! {
         biased;
         result = call => result,
-        () = clock.sleep(MAX_WAIT) => Err(Error::Timeout),
+        () = clock.sleep(limit) => Err(Error::Timeout),
     }
 }
 

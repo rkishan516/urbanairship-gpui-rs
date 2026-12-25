@@ -144,6 +144,8 @@ pub(crate) struct State {
     pub contact_waiters: Vec<(ContactWait, Reply)>,
     pub channel_edits_in_flight: Option<u64>,
     pub contact_edits_in_flight: Option<u64>,
+    /// `None` until the app edits something in this process. Stored edits do not wait.
+    pub last_edit_ms: Option<i64>,
     /// Why the last contact request failed. Present until the contact lane tries again.
     pub contact_failure: Option<Error>,
     /// Someone needs a fresh contact token. Set at start so a session begins with a resolve.
@@ -328,6 +330,7 @@ impl Engine {
                 contact_waiters: Vec::new(),
                 channel_edits_in_flight: None,
                 contact_edits_in_flight: None,
+                last_edit_ms: None,
                 contact_failure: None,
                 token_wanted: true,
                 announced_opt_in: false,
@@ -478,6 +481,7 @@ impl Engine {
                 state.channel.settle(|channel| *channel = before);
                 return Err(error);
             }
+            state.last_edit_ms = Some(self.now_ms());
         }
         self.notify();
         Ok(())
@@ -507,7 +511,9 @@ impl Engine {
                 |cache: &mut SubscriptionCache| *cache = SubscriptionCache::default();
             saved.push(state.subscriptions.enforce(forget_lists));
         }
-        if !chosen.contains(&Feature::Contacts) {
+        if chosen.contains(&Feature::Contacts) {
+            saved.push(state.contact.enforce(ContactRecord::turn_on));
+        } else {
             let channel_exists = state.channel.id.is_some();
             let seq = state.next_seq();
             let turn_off = |contact: &mut ContactRecord| {

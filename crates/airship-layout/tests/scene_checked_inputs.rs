@@ -36,7 +36,7 @@ fn an_email_is_checked_by_the_host_after_a_typing_pause() {
     assert_eq!(asked, InputToValidate::Email("a@b.co".into()));
     assert!(stage.is_enabled("send"));
 
-    stage.tap("send");
+    stage.tap_and_validate("send");
     let effects = stage.take();
     assert!(
         effects.contains(&SceneEffect::RegisterChannels(vec![
@@ -81,7 +81,11 @@ fn a_verdict_on_older_text_is_dropped() {
         request,
         verdict: InputVerdict::Valid("old@example.com".into()),
     });
-    assert!(!stage.is_enabled("send"));
+    stage.wait(1.2);
+    assert_eq!(
+        stage.scene.form_status(stage.id("send")),
+        Some(FormStatus::Validating)
+    );
 }
 
 #[test]
@@ -136,7 +140,7 @@ fn a_button_waits_for_the_host_and_then_goes_on() {
     ));
     stage.type_text("email", "a@b.co");
     assert_eq!(stage.take(), []);
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert!(!stage.is_enabled("send"), "one tap is enough");
     assert_eq!(stage.effects.len(), 2, "{:?}", stage.effects);
     stage.answer_check(InputVerdict::Valid("a@b.co".into()));
@@ -146,7 +150,7 @@ fn a_button_waits_for_the_host_and_then_goes_on() {
     assert_eq!(context.cause, Cause::User, "the tap, not the verdict");
     assert_eq!(
         stage.take_report_types(),
-        ["in_app_button_tap", "in_app_form_result"]
+        ["in_app_form_result", "in_app_button_tap"]
     );
 }
 
@@ -174,14 +178,18 @@ fn an_sms_number_is_checked_for_its_country() {
         index: 1,
     });
     assert_eq!(stage.scene.sms_locale(phone), 1);
-    assert!(!stage.is_enabled("send"), "another country, another check");
+    assert_ne!(
+        stage.scene.form_status(phone),
+        Some(FormStatus::Valid),
+        "another country, another check"
+    );
     stage.send(SceneEvent::SmsLocaleSelected {
         input: phone,
         index: 0,
     });
     stage.wait(1.0);
     stage.answer_check(InputVerdict::Valid("15551234567".into()));
-    stage.tap("send");
+    stage.tap_and_validate("send");
     let effects = stage.take();
     assert!(effects.contains(&SceneEffect::RegisterChannels(vec![
         ChannelRegistration::Sms {
@@ -213,7 +221,7 @@ fn email_options_can_depend_on_the_state() {
     let mut stage = Stage::new(controller);
     stage.type_text("email", "a@b.co");
     stage.tap("ads");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     stage.answer_check(InputVerdict::Valid("a@b.co".into()));
     let registered = stage.take().into_iter().find_map(|it| match it {
         SceneEffect::RegisterChannels(channels) => Some(channels),
@@ -235,7 +243,7 @@ fn a_phone_number_can_be_typed_in_the_digits_of_any_script() {
     for number in ["٢٠١٥٥٥٠١٢٣", "२०१५५५०१२३"] {
         let mut stage = Stage::new(form("on_demand", vec![sms(true), submit()]));
         stage.type_text("phone", number);
-        stage.tap("send");
+        stage.tap_and_validate("send");
         let asked = stage.answer_check(InputVerdict::Valid(number.into()));
         assert!(
             matches!(&asked, InputToValidate::Sms { number: it, .. } if it == number),

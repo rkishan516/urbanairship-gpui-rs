@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use airship_layout::report::Resolution;
 use airship_layout::scene::{AsyncViewError, InputVerdict};
+use airship_scene_view::SceneViewEvent;
 use gpui::{TestAppContext, VisualTestContext, WindowOptions};
 use serde_json::{Value, json};
 
@@ -139,9 +140,10 @@ fn the_display_time_counts_the_rest_too(cx: &mut TestAppContext) {
     view.update_in(scene.cx, |view, window, cx| {
         view.dismiss(Resolution::UserDismissed, window, cx);
     });
+    scene.wait(1.);
     let reports = scene.reports();
     let resolved = reports.iter().find(|it| it[0] == "in_app_resolution");
-    assert_eq!(resolved.unwrap()[1]["resolution"]["display_time"], "12.300");
+    assert_eq!(resolved.unwrap()[1]["resolution"]["display_time"], "12.600");
 }
 
 #[gpui::test]
@@ -190,4 +192,24 @@ async fn a_page_ends_on_time_between_two_windows(cx: &mut TestAppContext) {
     let mut other = VisualTestContext::from_window(other.unwrap().into(), scene.cx);
     other.run_until_parked();
     assert!(other.debug_bounds("two text").is_some());
+}
+
+/// The app keeps the view, and the time up to the end of its window counts.
+#[gpui::test]
+fn time_without_a_window_does_not_count(cx: &mut TestAppContext) {
+    let size = json!({ "width": "100%", "height": "100%" });
+    let mut scene = Scene::open(cx, layout(&embedded(size, label("Hello"))));
+    let view = scene.view.clone();
+    scene.wait(3.05);
+    view.update(scene.cx, |view, _| view.window_closed());
+    scene.wait(60.);
+    view.update_in(scene.cx, |view, window, cx| {
+        view.set_on_page(true, window, cx);
+    });
+    scene.wait(1.);
+    let events = view.update(scene.cx, |view, cx| view.end(cx));
+    let Some(SceneViewEvent::Report { report, .. }) = events.first() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(report.body()["resolution"]["display_time"], "4.050");
 }

@@ -67,7 +67,7 @@ async fn a_survey_reports_its_pages_and_answers() {
 
     let resolutions = app.until_events("in_app_resolution", 1).await;
     let resolution = &resolutions[0]["data"]["resolution"];
-    assert_eq!(resolution["button_id"], "submit");
+    assert_eq!(resolution["type"], "user_dismissed");
     assert_eq!(resolution["display_time"], "5.000");
     let summaries = app.until_events("in_app_pager_summary", 1).await;
     let pages = summaries[0]["data"]["viewed_pages"].as_array().unwrap();

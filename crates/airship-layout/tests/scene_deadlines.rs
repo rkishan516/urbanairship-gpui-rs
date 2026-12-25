@@ -137,8 +137,10 @@ fn checks_of_the_host_are_due_after_their_pauses() {
     ));
     assert_eq!(next(&stage), None);
     stage.type_text("email", "a@b.co");
-    assert_eq!(next(&stage), Some(1.5));
-    stage.wait(1.5);
+    assert_eq!(next(&stage), Some(1.), "the form is validated by then");
+    stage.wait(1.);
+    assert_eq!(next(&stage), Some(0.5));
+    stage.wait(0.5);
     assert_eq!(next(&stage), None, "the host has it");
     stage.answer_check(InputVerdict::Unavailable);
     assert_eq!(next(&stage), Some(3.), "the first retry");
@@ -155,12 +157,14 @@ fn a_form_that_waits_for_a_tap_retries_only_then() {
     ));
     stage.type_text("email", "a@b.co");
     assert_eq!(next(&stage), None);
-    stage.tap("send");
+    stage.tap_and_validate("send");
     stage.answer_check(InputVerdict::Unavailable);
     assert_eq!(next(&stage), None);
     stage.wait(1.);
     stage.tap("send");
-    assert_eq!(next(&stage), Some(2.));
+    assert_eq!(next(&stage), Some(1.), "the validation");
+    stage.wait(1.);
+    assert_eq!(next(&stage), Some(1.), "the check");
 }
 
 fn later(backoff: f64) -> Stage {

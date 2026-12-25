@@ -6,6 +6,8 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::placement;
+
 const ELLIPSIS: &str = "\u{2026}";
 /// Rounding must not wrap text that was measured to fit.
 const TOLERANCE: Pixels = px(0.5);
@@ -26,11 +28,39 @@ pub(super) struct Run {
 impl Run {
     /// How far below the top of a row the baseline of this style is.
     pub(super) fn baseline(&self, window: &Window) -> Pixels {
-        let style = TextRun {
-            len: 1,
-            ..self.style.clone()
-        };
-        shape_segment(" ".into(), None, self, &[style], px(0.), window).baseline
+        Letters::of(self, window).baseline(self.line_height, window)
+    }
+}
+
+/// How far the letters of a font reach above and below their baseline, in whole device pixels.
+/// Other fonts in the same line do not count, so these are not the numbers of a shaped line.
+#[derive(Clone, Copy)]
+struct Letters {
+    ascent: Pixels,
+    descent: Pixels,
+}
+
+impl Letters {
+    fn of(run: &Run, window: &Window) -> Self {
+        let fonts = window.text_system();
+        let font = fonts.resolve_font(&run.style.font);
+        let scale = window.scale_factor();
+        let whole = |length: Pixels| (length.abs() * scale).round() / scale;
+        Self {
+            ascent: whole(fonts.ascent(font, run.font_size)),
+            descent: whole(fonts.descent(font, run.font_size)),
+        }
+    }
+
+    fn height(self) -> Pixels {
+        self.ascent + self.descent
+    }
+
+    fn baseline(self, line_height: Pixels, window: &Window) -> Pixels {
+        let scale = window.scale_factor();
+        let [row, ascent, descent] =
+            [line_height, self.ascent, self.descent].map(|it| it.as_f32() * scale);
+        px(placement::baseline(row, ascent, descent) / scale)
     }
 }
 
@@ -59,6 +89,7 @@ struct Segment {
     start: Option<usize>,
     line: ShapedLine,
     line_height: Pixels,
+    letters: Letters,
     baseline: Pixels,
     raise: Pixels,
 }
@@ -95,8 +126,8 @@ pub struct TextPlace {
 /// A row of which something is selected. All places are from the top left of the text.
 pub(super) struct SelectedRow {
     pub(super) area: Bounds<Pixels>,
-    /// All its words in the colour of a selection, with their top left and line height.
-    pub(super) words: Vec<(Point<Pixels>, ShapedLine, Pixels)>,
+    /// All its words in the colour of a selection, with the place where their baseline starts.
+    pub(super) words: Vec<(Point<Pixels>, ShapedLine)>,
 }
 
 struct BrokenRow {
@@ -223,9 +254,8 @@ impl Flow {
     /// The same rectangles, but only as high as the font.
     pub(super) fn letter_bounds(&self, source: &Source) -> Vec<(usize, Bounds<Pixels>)> {
         self.bounds_of_links(source, |row, segment| {
-            let ascent = segment.line.ascent.round();
-            let height = ascent + segment.line.descent.round();
-            (row.y + row.baseline - ascent, height)
+            let top = row.y + row.baseline - segment.letters.ascent;
+            (top, segment.letters.height())
         })
     }
 
@@ -338,7 +368,7 @@ impl Flow {
             let extent = size(right - left, row.height);
             let words = shown().map(|(start, segment)| {
                 let line = source.recolored(segment, start, color, window);
-                (row.origin_of(segment), line, segment.line_height)
+                (row.baseline_of(segment), line)
             });
             found.push(SelectedRow {
                 area: Bounds::new(origin, extent),
@@ -358,18 +388,18 @@ impl Flow {
         })
     }
 
-    /// Every segment with its top left corner and line height.
-    pub(super) fn segments(&self) -> impl Iterator<Item = (Point<Pixels>, &ShapedLine, Pixels)> {
+    /// Every segment with the place where its baseline starts.
+    pub(super) fn segments(&self) -> impl Iterator<Item = (Point<Pixels>, &ShapedLine)> {
         self.rows.iter().flat_map(|row| {
             let segments = row.segments.iter();
-            segments.map(|it| (row.origin_of(it), &it.line, it.line_height))
+            segments.map(|it| (row.baseline_of(it), &it.line))
         })
     }
 }
 
 impl Row {
-    fn origin_of(&self, segment: &Segment) -> Point<Pixels> {
-        let y = self.y + self.baseline - segment.baseline - segment.raise;
+    fn baseline_of(&self, segment: &Segment) -> Point<Pixels> {
+        let y = self.y + self.baseline - segment.raise;
         point(self.indent + segment.x, y)
     }
 }
@@ -468,7 +498,7 @@ impl Source {
                 let x = |at| segment.x + segment.line.x_for_index(at - start);
                 Some((x(part.start), x(part.end), segment))
             });
-            let (left, mut right, letters) = parts.reduce(|a, b| {
+            let (left, mut right, largest) = parts.reduce(|a, b| {
                 let is_larger = b.2.line.font_size > a.2.line.font_size;
                 let largest = if is_larger { b.2 } else { a.2 };
                 (a.0.min(b.0), a.1.max(b.1), largest)
@@ -479,10 +509,9 @@ impl Source {
                     right += self.width(words_end..covered.end, window);
                 }
             }
-            let ascent = letters.line.ascent.round();
             let bounds = Bounds::new(
-                point(left, baseline - letters.raise - ascent),
-                size(right - left, ascent + letters.line.descent.abs().round()),
+                point(left, baseline - largest.raise - largest.letters.ascent),
+                size(right - left, largest.letters.height()),
             );
             let radius = |is_end| if is_end { mark.radius } else { px(0.) };
             let start = radius(covered.start == extent.start);
@@ -611,11 +640,13 @@ fn shape_segment(
     if run.letter_spacing != px(0.) {
         *line = Arc::new(spaced(&line, &line.text, run.letter_spacing));
     }
+    let letters = Letters::of(run, window);
     Segment {
         x,
         start,
         line_height: run.line_height,
-        baseline: (run.line_height - line.ascent - line.descent) / 2. + line.ascent,
+        letters,
+        baseline: letters.baseline(run.line_height, window),
         raise: run.raise,
         line,
     }

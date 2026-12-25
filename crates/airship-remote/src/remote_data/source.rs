@@ -39,8 +39,8 @@ pub(super) struct State {
     pub record: Option<Record>,
     /// Counts the events that made the listing stale.
     demand: u64,
-    /// The demand the last refresh met. `None` until a refresh succeeds in this process.
-    met: Option<u64>,
+    /// The demand the listing meets. A stored one meets that of a new process.
+    met: u64,
     /// The server rejected content from the current record, so a 304 is not good enough.
     pub refetch_whole: bool,
     failures: u32,
@@ -64,7 +64,7 @@ impl State {
             {
                 Freshness::Outdated
             }
-            Some(_) if self.met != Some(self.demand) => Freshness::Stale,
+            Some(_) if self.met != self.demand => Freshness::Stale,
             Some(_) => Freshness::Current,
         }
     }
@@ -103,16 +103,9 @@ impl State {
         self.last_error = None;
     }
 
-    /// A refresh that only lacked a channel says nothing about how the next one will go.
-    pub fn channel_expected(&mut self) {
-        if self.last_error == Some(Error::MissingChannel) {
-            self.recovered();
-        }
-    }
-
     pub fn succeeded(&mut self, record: Record, demand: u64) {
         self.record = Some(record);
-        self.met = Some(demand);
+        self.met = demand;
         if self.demand == demand {
             self.refetch_whole = false;
         }

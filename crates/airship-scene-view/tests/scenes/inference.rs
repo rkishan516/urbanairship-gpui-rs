@@ -192,7 +192,7 @@ fn the_sample_scene_waits_for_the_model_and_shows_the_page_that_it_names(cx: &mu
     assert!(is_on_page(&mut scene, "How was your experience?"));
 
     asked.answer.send(Some(json!("shipping"))).ok();
-    scene.cx.run_until_parked();
+    scene.wait(2.);
     assert!(is_on_page(&mut scene, "Shipping issue"));
     assert!(!is_on_page(&mut scene, "How was your experience?"));
 }

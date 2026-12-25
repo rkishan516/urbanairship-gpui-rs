@@ -123,7 +123,9 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
         writeFileSync(join(directory, 'wirediff.txt'), renderText(report));
         writeFileSync(join(directory, 'wirediff.json'), `${JSON.stringify(report, null, 2)}\n`);
         // With kept storage a client can have nothing to send. An earlier run shows that it does send.
-        const isQuiet = web.sentBefore && ours.sentBefore && report.open > 0;
+        // Two quiet clients do the same. When only one is quiet, what the other one sent has to be open.
+        const bothQuiet = !sentSomething(web.lines) && !sentSomething(ours.lines);
+        const isQuiet = web.sentBefore && ours.sentBefore && (bothQuiet || report.open > 0);
         const nothing = isQuiet ? null : nothingCompared(report);
         Object.assign(outcome, nothing ? { problem: nothing } : { open: report.open, covered: report.covered });
         for (const entry of allow) {

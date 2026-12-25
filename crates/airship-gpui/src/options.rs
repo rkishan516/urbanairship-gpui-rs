@@ -258,6 +258,7 @@ impl Options {
     /// center. Returning false leaves it to the system. The flag is false when nobody clicked,
     /// as with an automation's actions. A relative URL arrives whole once the app has told
     /// [`airship::Airship::set_url`] where the user is, and as it is before that.
+    /// [`airship::is_plain_web_link`] tells web pages from everything else.
     pub fn on_open_url(mut self, open: impl Fn(&str, bool, &mut App) -> bool + 'static) -> Self {
         self.hooks.open_url = Some(Rc::new(open));
         self

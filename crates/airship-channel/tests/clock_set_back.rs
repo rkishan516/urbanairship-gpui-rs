@@ -45,6 +45,7 @@ async fn old_edits_are_no_longer_mentioned() {
     let session = after_clock_was_ahead(DAY, async |session| {
         let editor = session.identity.channel.edit_tags();
         editor.add("plan", ["gold"]).apply().unwrap();
+        session.pass(1).await;
     })
     .await;
     assert_eq!(session.identity.audience_overrides(), Default::default());
@@ -90,6 +91,7 @@ async fn a_small_correction_loses_nothing() {
         session.identity.contact.identify("ann").await.unwrap();
         let editor = session.identity.channel.edit_tags();
         editor.add("plan", ["gold"]).apply().unwrap();
+        session.pass(1).await;
     })
     .await;
     assert_eq!(session.identity.contact.named_user_id(), Some("ann".into()));

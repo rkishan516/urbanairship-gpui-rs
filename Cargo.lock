@@ -318,6 +318,8 @@ dependencies = [
  "airship-ui",
  "airship-webview",
  "async-trait",
+ "base64 0.22.1",
+ "data-url",
  "futures",
  "gpui",
  "gpui_platform",

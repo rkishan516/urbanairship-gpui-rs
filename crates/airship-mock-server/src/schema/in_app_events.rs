@@ -53,7 +53,7 @@ pub fn in_app_event(kind: &str, f: &mut Fields) -> bool {
         }
         "in_app_pager_completed" => {
             page(f);
-            f.required("page_count", count);
+            f.required("page_count", page_count);
         }
         "in_app_pager_summary" => {
             f.required("pager_identifier", text);

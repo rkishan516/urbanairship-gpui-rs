@@ -15,7 +15,7 @@ use airship_core::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::{prompt_identity::PromptIdentity, remote_data::RemoteData, wait::within_limit};
+use crate::{remote_data::RemoteData, wait::within_limit};
 use deferred::DeferredFlags;
 use evaluate::{Asker, Evaluator, Halt};
 
@@ -62,7 +62,6 @@ impl FeatureFlags {
         remote: RemoteData,
         sink: Arc<dyn EventSink>,
     ) -> Self {
-        let identity: Arc<dyn Identity> = Arc::new(PromptIdentity(identity));
         Self(Arc::new(Inner {
             evaluator: Evaluator {
                 core: core.clone(),
@@ -80,9 +79,8 @@ impl FeatureFlags {
     /// [`FeatureFlag::exists`].
     ///
     /// Fails when the listing or the server's decision is unavailable and nothing usable is
-    /// cached. Treat that as "not eligible for now", not as an answer. A flag that depends on the
-    /// channel or contact fails with [`Error::MissingChannel`] while there is no channel and none
-    /// is being created.
+    /// cached. Treat that as "not eligible for now", not as an answer. Every flag fails with
+    /// [`Error::MissingChannel`] while there is no channel and none is being created.
     pub async fn get(&self, name: &str) -> Result<FeatureFlag> {
         let inner = self.0.clone();
         let name = name.to_owned();
@@ -124,6 +122,9 @@ impl FeatureFlags {
 impl Inner {
     async fn get(&self, name: String) -> Result<FeatureFlag> {
         self.core.privacy.require(Feature::FeatureFlags)?;
+        if !self.identity.is_channel_expected() {
+            return Err(Error::MissingChannel);
+        }
         let mut refreshed = self.remote.refresh_if_due().await;
         let asker = Asker {
             channel_id: self.identity.current_channel_id(),
