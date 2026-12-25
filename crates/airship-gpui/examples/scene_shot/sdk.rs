@@ -570,7 +570,7 @@ mod tests {
             name: "A message".into(),
             campaigns: None,
             extras: None,
-            message_type: "transactional".into(),
+            message_type: Some("transactional".into()),
         };
 
         let answer = futures::executor::block_on(async {
