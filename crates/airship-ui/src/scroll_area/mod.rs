@@ -195,7 +195,6 @@ impl Element for ScrollArea {
             child,
             id: content.clone(),
         });
-        let overflows = self.state.0.handle.max_offset().along(self.axis) > px(0.);
         let mut region = div()
             .id(self.id.clone())
             .flex()
@@ -217,7 +216,7 @@ impl Element for ScrollArea {
             })
             .overflow_hidden()
             .track_scroll(&self.state.0.handle)
-            .track_focus(&self.state.0.focus.clone().tab_stop(overflows))
+            .track_focus(&self.state.0.focus.clone().tab_stop(true))
             .when(self.state.0.focus.is_focused(window), |region| {
                 region.key_context(IDLE)
             })

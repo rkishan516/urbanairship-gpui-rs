@@ -338,3 +338,14 @@ fn the_thumb_gets_darker_under_the_pointer(cx: &mut TestAppContext) {
     scene.hover(track);
     assert_eq!(scene.boxes("scrollbar", 0x636363).len(), 0);
 }
+
+#[gpui::test]
+fn an_area_that_shows_all_is_a_tab_stop(cx: &mut TestAppContext) {
+    let content = column(vec![button("first", json!({}))]);
+    let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": content });
+    let mut scene = Scene::settled(cx, around(view));
+    scene.press("tab");
+    assert_ne!(scene.focused(), "first label");
+    scene.press("tab");
+    assert_eq!(scene.focused(), "first label");
+}
