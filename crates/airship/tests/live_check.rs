@@ -713,6 +713,31 @@ async fn a_disabled_feature_sends_nothing_and_its_steps_fail_the_run() {
     assert!(channel.tags.is_empty(), "{:?}", channel.tags);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drag_and_a_turn_of_the_wheel_are_skipped_like_a_click() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "pointer",
+        json!(["contacts"]),
+        json!([
+            {"op": "click", "at": [200, 300]},
+            {"op": "drag", "from": [300, 200], "to": [100, 200]},
+            {"op": "drag", "points": [[300, 200, 0], [100, 200, 80]]},
+            {"op": "wheel", "at": [200, 300], "dy": 120},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    let steps = run.steps();
+    assert_eq!(steps.len(), 4);
+    for step in steps {
+        assert_eq!(step["skipped"], true, "{step}");
+        assert_eq!(step["note"], "needs a window", "{step}");
+    }
+}
+
 fn result_failed(run: &Outcome) -> u64 {
     run.result()["failed"].as_u64().unwrap()
 }

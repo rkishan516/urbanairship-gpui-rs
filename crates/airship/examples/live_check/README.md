@@ -185,7 +185,7 @@ The tool names any other member of `config` in a note, and does not use it.
 | `event` | `name`, `value`, a number or `null`, and `properties`, an object | `analytics().track(event)` | `new sdk.CustomEvent(name, value, properties).track()` |
 | `wait` | `ms` | None. The tool sleeps | None |
 | `wait_for` | `what`, and `timeout_ms`, which is 10000 when absent | None. The tool watches the SDK | None |
-| `shot`, `click`, `type`, `key` | Any | None. The tool skips the step with the note `needs a window` | None |
+| `shot`, `click`, `type`, `key`, `drag`, `wheel` | Any | None. The tool skips the step with the note `needs a window` | None |
 
 These rules apply to every flow:
 

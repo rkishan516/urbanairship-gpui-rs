@@ -348,7 +348,7 @@ fn action(op: &str, step: &Members) -> Result<Action, String> {
                 None => DEFAULT_WAIT_FOR,
             },
         },
-        "shot" | "click" | "type" | "key" => Action::Window,
+        "shot" | "click" | "type" | "key" | "drag" | "wheel" => Action::Window,
         unknown => return Err(format!("unknown op {unknown:?}")),
     })
 }
