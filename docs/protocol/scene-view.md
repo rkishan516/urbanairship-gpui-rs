@@ -66,7 +66,7 @@ What a screen reader is told by itself, as Windows UI Automation raises it for a
 | When | Told |
 | --- | --- |
 | A modal opens | the opening of a dialog that has the first text of the scene as its name |
-| A pager turns | one polite status, "2 / 3" and then the words of the page in reading order. The page that a scene opens with is not told. |
+| A pager turns | one polite status with the words of the page in reading order. "2 / 3" comes before them where a `pager_indicator` or `story_indicator` of the same `pager_controller` has `automated_accessibility_actions` with `announce`. The page that a scene opens with is not told. |
 | A label with `is_accessibility_alert` appears, or its text changes | its `content_description`, or else its text, at once |
 | A wrong input | "Invalid input", at once |
 

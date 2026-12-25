@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View};
+use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, BoxShadow, Context, Div, FocusHandle, KeyDownEvent,
     KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, accesskit::Live, canvas, div,
@@ -187,7 +187,7 @@ impl SceneView {
         });
         children.push(pages.into_any_element());
         if has_turned && count > 1 {
-            children.push(self.draw_page_news(view.id, pager, page, place, count));
+            children.extend(self.draw_page_news(view.id, pager, page, place, count));
         }
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
@@ -204,21 +204,25 @@ impl SceneView {
         page: usize,
         place: usize,
         count: usize,
-    ) -> AnyElement {
-        let mut news = format!("{} / {count}", place + 1);
+    ) -> Option<AnyElement> {
         let words = pager.items.get(page).map(|item| self.spoken(&item.view));
-        if let Some(words) = words.filter(|words| !words.is_empty()) {
-            news.push_str(". ");
-            news.push_str(&words);
-        }
-        div()
+        let words = words.filter(|words| !words.is_empty());
+        let number = asks_for_number(&self.state.layout().view, node)
+            .then(|| format!("{} / {count}", place + 1));
+        let news = match (number, words) {
+            (Some(number), Some(words)) => format!("{number}. {words}"),
+            (Some(number), None) => number,
+            (None, Some(words)) => words.to_string(),
+            (None, None) => return None,
+        };
+        let news = div()
             .id(part_id(node, "news"))
             .absolute()
             .size(px(0.))
             .role(Role::Status)
             .aria_label(news)
-            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
-            .into_any_element()
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite));
+        Some(news.into_any_element())
     }
 
     fn pager_focus(
@@ -370,4 +374,35 @@ fn measure(area: Rc<Cell<Bounds<Pixels>>>, layers_move: bool) -> impl IntoElemen
         .left_0()
         .w(relative(1.))
         .h(relative(1.))
+}
+
+/// Whether an indicator of the pager's controller has the action that reads
+/// the number of a page out.
+fn asks_for_number(root: &View, pager: NodeId) -> bool {
+    fn controller_of<'a>(
+        view: &'a View,
+        pager: NodeId,
+        above: Option<&'a View>,
+    ) -> Option<&'a View> {
+        if view.id == pager {
+            return above;
+        }
+        let above = match view.kind {
+            ViewKind::PagerController(_) => Some(view),
+            _ => above,
+        };
+        let mut children = view.children().into_iter();
+        children.find_map(|child| controller_of(child, pager, above))
+    }
+    fn asks(view: &View) -> bool {
+        match &view.kind {
+            ViewKind::PagerIndicator(it) => !it.automated_accessibility_actions.is_empty(),
+            ViewKind::StoryIndicator(it) => !it.automated_accessibility_actions.is_empty(),
+            // Its indicators are its own.
+            ViewKind::PagerController(_) => false,
+            _ => view.children().into_iter().any(|child| asks(child)),
+        }
+    }
+    controller_of(root, pager, None)
+        .is_some_and(|controller| controller.children().into_iter().any(|child| asks(child)))
 }
