@@ -108,13 +108,21 @@ impl InAppAutomation {
 
     /// Holds messages back. Triggers still count, and embedded messages still appear.
     pub fn pause(&self) {
-        self.change(|settings| settings.is_paused = true);
+        self.change(|settings| {
+            settings.is_paused = true;
+            settings.holds_messages = true;
+        });
     }
 
-    /// Lets messages show again. The display delegate is asked again about those it held back.
+    /// Ends a pause. The messages that waited show one after the other, and the display delegate
+    /// is asked again about those it held back. This differs from the Web SDK on purpose. The Web
+    /// SDK shows one of the messages and leaves the others until something else triggers, and it
+    /// asks its delegate about a message only once.
     pub fn resume(&self) {
-        self.change(|settings| settings.is_paused = false);
-        self.notify_display_conditions_changed();
+        let was_paused = |settings: &mut Settings| std::mem::take(&mut settings.is_paused);
+        if self.0.controls.change(was_paused) {
+            self.send(Command::Resume);
+        }
     }
 
     pub fn is_paused(&self) -> bool {

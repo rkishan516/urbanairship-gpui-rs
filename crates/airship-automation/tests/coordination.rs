@@ -118,6 +118,48 @@ async fn the_config_can_start_paused() {
     assert_eq!(device.screen.shown(), ["m"]);
 }
 
+#[tokio::test]
+async fn a_pause_right_after_a_resume_holds() {
+    let device = Device::with(json!([modal("m", json!({}))])).await;
+    device.automation.pause();
+    device.automation.resume();
+    device.automation.pause();
+    device.custom_event("go").await;
+    assert!(device.screen.shown().is_empty());
+    device.automation.resume();
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+/// The Web SDK shows one of them. The others wait until something else triggers.
+#[tokio::test]
+async fn after_a_pause_all_that_waited_shows_one_after_the_other() {
+    for starts_paused in [false, true] {
+        let config = test_config().start_in_paused_state(starts_paused);
+        let device = Device::configured(config, MemoryStorage::default());
+        let (a, b, c) = (
+            modal("a", json!({"priority": 1})),
+            modal("b", json!({"priority": 2})),
+            modal("c", json!({"priority": 3})),
+        );
+        device.server.list(json!([c, a, b]));
+        device.start().await;
+        if !starts_paused {
+            device.automation.pause();
+        }
+        device.custom_event("go").await;
+        device.pass(600).await;
+        assert!(device.screen.shown().is_empty());
+        device.automation.resume();
+        settle().await;
+        assert_eq!(device.screen.shown(), ["a"]);
+        device.screen.finish().await;
+        assert_eq!(device.screen.shown(), ["a", "b"]);
+        device.screen.finish().await;
+        assert_eq!(device.screen.shown(), ["a", "b", "c"]);
+    }
+}
+
 /// Writes down what it is told.
 #[derive(Default)]
 struct Host {
@@ -185,6 +227,50 @@ async fn a_message_the_host_held_back_is_offered_again_after_a_pause() {
     settle().await;
     assert_eq!(host.calls(), ["ready? m", "will m"]);
     assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn a_host_that_refuses_is_asked_once_for_each_resume() {
+    let device = Device::with(json!([modal("m", json!({}))])).await;
+    let host = Arc::new(Host::default());
+    device.automation.set_display_delegate(Some(host.clone()));
+    device.custom_event("go").await;
+    assert_eq!(host.calls(), ["ready? m"]);
+    for seconds in [0, 1, 14, 15, 16, 600] {
+        device.automation.pause();
+        device.pass(seconds).await;
+        device.automation.resume();
+        settle().await;
+        assert_eq!(host.calls(), ["ready? m"], "a pause of {seconds} seconds");
+        device.automation.resume();
+        settle().await;
+        assert!(host.calls().is_empty(), "nothing was paused");
+    }
+}
+
+/// The engine may get to the event before it learns that the pause is over.
+#[tokio::test]
+async fn an_event_right_before_a_resume_does_not_make_it_ask_twice() {
+    for _ in 0..50 {
+        let device = Device::with(json!([modal("m", json!({}))])).await;
+        let host = Arc::new(Host::default());
+        device.automation.set_display_delegate(Some(host.clone()));
+        device.automation.pause();
+        device.custom_event("go").await;
+        let other = json!({"event_name": "other"});
+        device
+            .harness
+            .context
+            .app_events
+            .emit(AppEvent::CustomEvent {
+                name: "other".into(),
+                value: None,
+                body: other,
+            });
+        device.automation.resume();
+        settle().await;
+        assert_eq!(host.calls(), ["ready? m"]);
+    }
 }
 
 #[tokio::test]

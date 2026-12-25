@@ -257,7 +257,7 @@ impl Engine {
     fn must_wait(&self, entry: &Entry, prepared: &Prepared) -> bool {
         let is_paused = match &prepared.content {
             Runnable::Message(message) if message.embedded_id().is_none() => {
-                self.controls.get().is_paused
+                self.controls.get().holds_messages
             }
             _ => false,
         };

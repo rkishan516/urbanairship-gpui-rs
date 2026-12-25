@@ -71,6 +71,8 @@ pub(crate) enum Command {
     Refresh,
     /// Whatever made the host refuse a message may be over.
     AskAgain,
+    /// The host ended a pause.
+    Resume,
     Observe(TriggerEvent),
     /// The features in effect or [chosen](airship_core::PrivacyManager::chosen) changed. Holds
     /// the chosen ones.
@@ -307,6 +309,11 @@ impl Engine {
         match command {
             Command::Refresh => {}
             Command::AskAgain => self.forget_refusals(),
+            Command::Resume => {
+                self.controls
+                    .change(|settings| settings.holds_messages = settings.is_paused);
+                self.forget_refusals();
+            }
             Command::Observe(event) => self.observe(event, self.core.clock.now_ms()),
             Command::Privacy(chosen) => self.on_privacy_change(&chosen),
             Command::Status(reply) => {

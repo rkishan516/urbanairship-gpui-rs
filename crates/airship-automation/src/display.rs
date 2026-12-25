@@ -105,6 +105,9 @@ pub(crate) struct Controls(Mutex<Settings>);
 #[derive(Clone, Default)]
 pub(crate) struct Settings {
     pub is_paused: bool,
+    /// Set together with `is_paused`, and cleared by the engine as it forgets the refusals. It
+    /// would otherwise ask the delegate before that and again after it.
+    pub holds_messages: bool,
     /// Least time between two messages.
     pub interval: Duration,
     pub delegate: Option<Arc<dyn DisplayDelegate>>,
@@ -115,6 +118,7 @@ impl Controls {
     pub fn new(is_paused: bool, interval: Duration) -> Self {
         Self(Mutex::new(Settings {
             is_paused,
+            holds_messages: is_paused,
             interval,
             ..Settings::default()
         }))
@@ -124,7 +128,7 @@ impl Controls {
         self.0.lock().clone()
     }
 
-    pub fn change(&self, change: impl FnOnce(&mut Settings)) {
-        change(&mut self.0.lock());
+    pub fn change<T>(&self, change: impl FnOnce(&mut Settings) -> T) -> T {
+        change(&mut self.0.lock())
     }
 }
