@@ -95,12 +95,15 @@ impl Default for SelectColors {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectEvent {
-    /// The user chose another option. [`Select::set_selected`] does not emit this.
+    /// The user chose another option or took the choice back.
+    /// [`Select::set_selected`] does not emit this.
     Changed,
 }
 
-/// The open list of options.
+/// The open list. Its rows are the options, after the row that takes the
+/// choice back if the select has one.
 struct Open {
+    /// The row that enter chooses.
     highlighted: Option<usize>,
     scroll: ScrollHandle,
 }
@@ -124,6 +127,7 @@ pub struct Select {
     label: Option<SharedString>,
     disabled: bool,
     required: bool,
+    clearable: bool,
     colors: SelectColors,
     style: StyleRefinement,
     focused_style: StyleRefinement,
@@ -150,6 +154,7 @@ impl Select {
             label: None,
             disabled: false,
             required: false,
+            clearable: false,
             colors: SelectColors::default(),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
@@ -205,6 +210,15 @@ impl Select {
         cx.notify();
     }
 
+    /// Puts a row with the placeholder above the options. Choosing it takes
+    /// the choice back and emits [`SelectEvent::Changed`] like any other
+    /// change, after which [`Select::selected`] is `None`.
+    pub fn set_clearable(&mut self, clearable: bool, cx: &mut Context<Self>) {
+        self.clearable = clearable;
+        self.open = None;
+        cx.notify();
+    }
+
     pub fn set_colors(&mut self, colors: SelectColors, cx: &mut Context<Self>) {
         self.colors = colors;
         cx.notify();
@@ -240,7 +254,7 @@ impl Select {
             scroll: ScrollHandle::new(),
         });
         self.typed.text.clear();
-        self.highlight(self.selected.unwrap_or(0), cx);
+        self.highlight(self.selected.map_or(0, |option| self.row_of(option)), cx);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -249,13 +263,22 @@ impl Select {
         }
     }
 
-    fn highlight(&mut self, option: usize, cx: &mut Context<Self>) {
-        let Some(last) = self.options.len().checked_sub(1) else {
+    /// How many rows stand above the options.
+    fn rows_above(&self) -> usize {
+        usize::from(self.clearable)
+    }
+
+    fn row_of(&self, option: usize) -> usize {
+        option + self.rows_above()
+    }
+
+    fn highlight(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(last) = self.row_of(self.options.len()).checked_sub(1) else {
             return;
         };
         if let Some(open) = &mut self.open {
-            open.highlighted = Some(option.min(last));
-            open.scroll.scroll_to_item(option.min(last));
+            open.highlighted = Some(row.min(last));
+            open.scroll.scroll_to_item(row.min(last));
             cx.notify();
         }
     }
@@ -264,9 +287,12 @@ impl Select {
         self.open.as_ref()?.highlighted
     }
 
-    fn choose(&mut self, option: Option<usize>, cx: &mut Context<Self>) {
+    /// Chooses what this row of the list stands for.
+    fn choose(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
         self.close(cx);
-        if option.is_some() && option != self.selected {
+        let Some(row) = row else { return };
+        let option = row.checked_sub(self.rows_above());
+        if option != self.selected {
             self.selected = option;
             cx.emit(SelectEvent::Changed);
         }
@@ -281,8 +307,10 @@ impl Select {
             .options
             .iter()
             .position(|option| option.label.as_ref() == wanted.as_ref());
-        if option.is_some() {
-            self.choose(option, cx);
+        if let Some(option) = option {
+            self.choose(Some(self.row_of(option)), cx);
+        } else if self.clearable && (wanted.is_empty() || **wanted == *self.placeholder) {
+            self.choose(Some(0), cx);
         }
     }
 
@@ -328,7 +356,7 @@ impl Select {
             .iter()
             .position(|option| option.label.to_lowercase().starts_with(&self.typed.text));
         if let Some(found) = found {
-            self.highlight(found, cx);
+            self.highlight(self.row_of(found), cx);
         }
         cx.stop_propagation();
     }
@@ -340,14 +368,22 @@ impl Select {
             highlight,
             ..
         } = self.colors;
-        let count = self.options.len();
-        let rows = self.options.iter().enumerate().map(|(ix, option)| {
+        let count = self.row_of(self.options.len());
+        let clear = self.clearable.then(|| self.placeholder.clone());
+        let of_options = self.options.iter().map(|option| option.label.clone());
+        let labels = clear.into_iter().chain(of_options);
+        // While no option is chosen, the row that says so is.
+        let chosen = match self.selected {
+            Some(option) => Some(self.row_of(option)),
+            None => self.clearable.then_some(0),
+        };
+        let rows = labels.enumerate().map(|(ix, label)| {
             let highlighted = open.highlighted == Some(ix);
             let row = div()
                 .id(ix)
                 .role(Role::ListBoxOption)
-                .aria_label(option.label.clone())
-                .aria_selected(self.selected == Some(ix))
+                .aria_label(label.clone())
+                .aria_selected(chosen == Some(ix))
                 .aria_position_in_set(ix + 1)
                 .aria_size_of_set(count)
                 .px_2()
@@ -365,7 +401,12 @@ impl Select {
                         cx.notify();
                     }
                 }))
-                .child(option.label.clone());
+                // A row without a text is as tall as the others.
+                .child(if label.is_empty() {
+                    SharedString::new_static("\u{a0}")
+                } else {
+                    label
+                });
             clickable(
                 row,
                 cx.listener(move |select, _, _, cx| select.choose(Some(ix), cx)),
@@ -556,5 +597,26 @@ mod tests {
         };
         assert_eq!(choose("Nepal").as_deref(), Some("np"));
         assert_eq!(choose("Atlantis").as_deref(), Some("np"));
+    }
+
+    #[gpui::test]
+    fn assistive_technology_takes_the_choice_back(cx: &mut TestAppContext) {
+        let (select, cx) = cx.add_window_view(|window, cx| {
+            let mut select = Select::new(vec![SelectOption::new("in", "India")], window, cx);
+            select.set_placeholder("Any country", cx);
+            select
+        });
+        let mut choose = |label: &str, clearable: bool| {
+            select.update(cx, |select, cx| {
+                select.set_clearable(clearable, cx);
+                select.choose_requested(Some(&ActionData::Value(label.into())), cx);
+                select.selected().map(|option| option.value.to_string())
+            })
+        };
+        assert_eq!(choose("India", false).as_deref(), Some("in"));
+        assert_eq!(choose("Any country", false).as_deref(), Some("in"));
+        assert_eq!(choose("Any country", true), None);
+        assert_eq!(choose("India", true).as_deref(), Some("in"));
+        assert_eq!(choose("", true), None);
     }
 }

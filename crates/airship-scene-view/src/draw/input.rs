@@ -55,6 +55,8 @@ struct Look {
     is_disabled: bool,
     is_required: bool,
     options: Vec<SelectOption>,
+    /// Whether a select starts with a row that takes the choice back.
+    is_clearable: bool,
 }
 
 impl SceneView {
@@ -119,7 +121,8 @@ impl SceneView {
         let node = view.id;
         let selected = self.state.sms_locale(node);
         self.sync_select(node, Some(selected), look, window, cx, move |index| {
-            SceneEvent::SmsLocaleSelected { input: node, index }
+            let index = index?;
+            Some(SceneEvent::SmsLocaleSelected { input: node, index })
         })
     }
 
@@ -144,13 +147,19 @@ impl SceneView {
                 Some(SelectOption::new(index.to_string(), label))
             })
             .collect();
+        // As on the web, where the first entry of a dropdown that may stay
+        // without an answer shows the placeholder and stands for no answer.
+        look.is_clearable = !dropdown.validation.required;
         let node = view.id;
         let selected = self.state.selected_option(node);
         let select = self.sync_select(node, selected, look, window, cx, move |index| {
-            SceneEvent::OptionSelected {
-                dropdown: node,
-                index,
-            }
+            Some(match index {
+                Some(index) => SceneEvent::OptionSelected {
+                    dropdown: node,
+                    index,
+                },
+                None => SceneEvent::OptionCleared { dropdown: node },
+            })
         });
         self.frame_field(view, slot, vec![select], cx)
     }
@@ -234,6 +243,7 @@ impl SceneView {
             is_disabled: !self.state.is_enabled(view.id),
             is_required: is_required(view),
             options: Vec::new(),
+            is_clearable: false,
         }
     }
 
@@ -296,6 +306,8 @@ impl SceneView {
         control.entity.clone().into_any_element()
     }
 
+    /// `chosen` says what the scene hears when the user chooses the option
+    /// with this index, or none.
     fn sync_select(
         &mut self,
         node: NodeId,
@@ -303,7 +315,7 @@ impl SceneView {
         look: Look,
         window: &mut Window,
         cx: &mut Context<Self>,
-        chosen: impl Fn(usize) -> SceneEvent + 'static,
+        chosen: impl Fn(Option<usize>) -> Option<SceneEvent> + 'static,
     ) -> AnyElement {
         let ring = self.focus_ring();
         let control = self.controls.selects.entry(node).or_insert_with(|| {
@@ -315,8 +327,8 @@ impl SceneView {
                         .read(cx)
                         .selected()
                         .and_then(|it| it.value.parse().ok());
-                    if let Some(index) = index {
-                        this.apply(chosen(index), window, cx);
+                    if let Some(event) = chosen(index) {
+                        this.apply(event, window, cx);
                     }
                 });
             Control {
@@ -332,6 +344,9 @@ impl SceneView {
                 }
                 if control.look.as_ref().map(|it| it.is_disabled) != Some(look.is_disabled) {
                     select.set_disabled(look.is_disabled, cx);
+                }
+                if control.look.as_ref().map(|it| it.is_clearable) != Some(look.is_clearable) {
+                    select.set_clearable(look.is_clearable, cx);
                 }
                 select.set_label(look.name.clone(), cx);
                 select.set_placeholder(look.placeholder.clone(), cx);

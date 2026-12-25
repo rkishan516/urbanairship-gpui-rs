@@ -5,6 +5,7 @@
 
 mod embedded;
 mod forms;
+mod inference;
 mod lifecycle;
 mod messages;
 mod notifications;
@@ -12,5 +13,6 @@ mod places;
 mod preferences;
 mod push;
 mod quick_start;
+mod registrations;
 mod support;
 mod windows;

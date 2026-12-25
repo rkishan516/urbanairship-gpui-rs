@@ -5,14 +5,15 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use super::SceneState;
-use super::field::{Check, FieldStatus, Input, Signal};
+use super::field::{Check, Field, FieldStatus, Input, Signal};
 use super::outcome::{Origin, PendingTap};
 use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect, ValidationRequestId};
 use crate::model::{
-    EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, SmsLocale,
-    ValidationMode,
+    EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
-use crate::report::{FormAnswer, FormContext, FormInfo, FormResult, Report};
+use crate::report::{
+    AnswerDetail, FormAnswer, FormContext, FormInfo, FormResult, Registered, Report,
+};
 
 #[derive(Debug, Clone)]
 pub(super) struct Form {
@@ -33,6 +34,16 @@ pub(super) struct Form {
     /// A field changed since the status was worked out.
     is_stale: bool,
     pub is_display_reported: bool,
+}
+
+/// Who reads a form result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    /// Airship, in the event of the submission. As on Android, only this
+    /// result has details.
+    Airship,
+    /// The views of a parent form, in their state.
+    Views,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +118,11 @@ impl Form {
 
     pub fn is_waiting_for(&self, node: NodeId) -> bool {
         self.waiting.as_ref().is_some_and(|it| it.node == node)
+    }
+
+    /// Whether a button waits for the validation in progress.
+    pub fn is_awaited(&self) -> bool {
+        self.waiting.is_some()
     }
 
     /// Whether the status lets a `form_validation` view be used.
@@ -349,7 +365,7 @@ impl SceneState {
 
     /// Hands in the answers of a form that is valid.
     pub(super) fn submit_form(&mut self, form: usize, origin: &Origin) {
-        let result = self.form_result(form);
+        let result = self.form_result(form, Reader::Airship);
         self.forms[form].status = FormStatus::Submitted;
         if self.forms[form].is_child {
             // The parent picks the answers up when it is submitted itself.
@@ -367,22 +383,54 @@ impl SceneState {
         }
     }
 
-    fn form_result(&self, form: usize) -> FormResult {
+    fn form_result(&self, form: usize, reader: Reader) -> FormResult {
         let it = &self.forms[form];
-        let mut answers = IndexMap::new();
+        let mut entries = IndexMap::new();
         for field in it.active.iter().map(|it| &self.fields[*it]) {
             let answer = match field.input {
-                Input::ChildForm(child) => Some(FormAnswer::Form(self.form_result(child))),
+                Input::ChildForm(child) => Some(FormAnswer::Form(self.form_result(child, reader))),
                 _ => field.answer(),
             };
-            if let Some(answer) = answer {
-                field.enter(&mut answers, answer);
-            }
+            let Some(answer) = answer else { continue };
+            let detail = match reader {
+                Reader::Airship => self.detail(it, field),
+                Reader::Views => None,
+            };
+            field.enter(&mut entries, (answer, detail));
+        }
+        let (mut answers, mut details) = (IndexMap::new(), IndexMap::new());
+        for (identifier, (answer, detail)) in entries {
+            details.extend(detail.map(|it| (identifier.clone(), it)));
+            answers.insert(identifier, answer);
         }
         FormResult {
             form: it.info(),
             score_id: it.score_id(),
             answers,
+            details,
+        }
+    }
+
+    fn detail(&self, form: &Form, field: &Field) -> Option<AnswerDetail> {
+        let inferred = field.inferred().map(AnswerDetail::Inferred);
+        inferred.or_else(|| self.registered(form, field).map(AnswerDetail::Registered))
+    }
+
+    /// The options that the address of a field is registered with. `None` for
+    /// a field without an address, and for an address that is only collected.
+    fn registered(&self, form: &Form, field: &Field) -> Option<Registered> {
+        match &field.input {
+            Input::Email { registration, .. } => {
+                let state = self.context(form.node);
+                form.overrides
+                    .resolve_email(&field.identifier, registration.as_ref(), state)
+                    .map(Registered::Email)
+            }
+            input @ Input::Sms { .. } => {
+                let sender = input.locale()?.registration.clone();
+                sender.map(Registered::Sms)
+            }
+            _ => None,
         }
     }
 
@@ -407,23 +455,12 @@ impl SceneState {
                     value,
                 });
             }
-            match (&field.input, field.answer()) {
-                (Input::Email { registration, .. }, Some(FormAnswer::Email(address))) => {
-                    let state = self.context(it.node);
-                    let options =
-                        it.overrides
-                            .resolve_email(&field.identifier, registration.as_ref(), state);
-                    channels.extend(
-                        options.map(|options| ChannelRegistration::Email { address, options }),
-                    );
+            match (field.answer(), self.registered(it, field)) {
+                (Some(FormAnswer::Email(address)), Some(Registered::Email(options))) => {
+                    channels.push(ChannelRegistration::Email { address, options });
                 }
-                (input @ Input::Sms { .. }, Some(FormAnswer::Sms(address))) => {
-                    let options = input
-                        .locale()
-                        .and_then(|SmsLocale { registration, .. }| registration.clone());
-                    channels.extend(
-                        options.map(|options| ChannelRegistration::Sms { address, options }),
-                    );
+                (Some(FormAnswer::Sms(address)), Some(Registered::Sms(options))) => {
+                    channels.push(ChannelRegistration::Sms { address, options });
                 }
                 _ => {}
             }
@@ -464,7 +501,7 @@ impl SceneState {
         let mut children = IndexMap::new();
         for field in form.active.iter().map(|it| &self.fields[*it]) {
             let child_form = match field.input {
-                Input::ChildForm(child) => Some(self.form_result(child).to_json()),
+                Input::ChildForm(child) => Some(self.form_result(child, Reader::Views).to_json()),
                 _ => None,
             };
             let result = child_form
@@ -472,6 +509,9 @@ impl SceneState {
                 .or_else(|| field.answer().map(|it| it.to_json()));
             let mut payload = child_form.unwrap_or_else(|| field.input.payload());
             payload["status"] = field_status_payload(field.status, result);
+            if let Some(ai) = field.inference_payload() {
+                payload["status"]["ai"] = ai;
+            }
             field.enter(&mut children, payload);
         }
         let mut data = json!({ "type": form.kind.as_str(), "children": children });

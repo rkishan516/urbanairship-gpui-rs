@@ -142,6 +142,8 @@ impl OpenScene {
                 self.close.take().expect("dismissed once")(outcome);
             }
             SceneEffect::ClearFocus | SceneEffect::LoadAsyncView { .. } => {}
+            // These scenes run in an app without a model, which is never asked.
+            SceneEffect::InferFromText { .. } => {}
         }
     }
 }

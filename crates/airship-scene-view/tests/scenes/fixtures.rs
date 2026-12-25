@@ -104,3 +104,23 @@ fn every_sample_draws_on_a_desktop(cx: &mut TestAppContext) {
 fn every_sample_draws_in_a_tiny_window(cx: &mut TestAppContext) {
     draw_all(cx, 120., 90.);
 }
+
+#[test]
+fn an_app_without_views_of_its_own_is_refused_only_the_samples_that_need_one() {
+    let refusal = |(name, layout): (String, AirshipLayout)| {
+        let reason = airship_scene_view::can_display(&layout, &Host::default()).err()?;
+        Some((name, reason.to_string()))
+    };
+    let refused: Vec<(String, String)> = all().into_iter().filter_map(refusal).collect();
+    let page = "there is no web view to show https://airship.com";
+    let custom_view = "the custom view ad_custom_view is not provided";
+    let expected = [
+        ("html-fullscreen-airship", page),
+        ("html-sized-airship", page),
+        ("html-sized-too-tall-airship", page),
+        ("html-sized-too-wide-airship", page),
+        ("custom_view", custom_view),
+    ]
+    .map(|(name, reason)| (name.to_owned(), reason.to_owned()));
+    assert_eq!(refused, expected);
+}

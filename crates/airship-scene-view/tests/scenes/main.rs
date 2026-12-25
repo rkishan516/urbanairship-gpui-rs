@@ -13,6 +13,7 @@ mod embedded;
 mod fixtures;
 mod forms;
 mod host;
+mod inference;
 mod modal;
 mod pagers;
 mod sample;

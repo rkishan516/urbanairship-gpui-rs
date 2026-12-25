@@ -8,6 +8,8 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
+use crate::model::{EmailRegistration, SmsRegistration};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
     Displayed,
@@ -111,6 +113,9 @@ pub struct FormResult {
     pub score_id: Option<String>,
     /// By input identifier. Holds only valid inputs that have an answer.
     pub answers: IndexMap<String, FormAnswer>,
+    /// What the event says about some of `answers` beside their value, by
+    /// input identifier.
+    pub details: IndexMap<String, AnswerDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +131,33 @@ pub enum FormAnswer {
     /// The validated number.
     Sms(String),
     Form(FormResult),
+}
+
+/// What a form result says about an answer beside its value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnswerDetail {
+    /// For a text whose input asks the app's model.
+    Inferred(Inferred),
+    /// For an address that the form registers. An address that is only
+    /// collected has no detail.
+    Registered(Registered),
+}
+
+/// What the app's model made of the text of one input.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Inferred {
+    /// Holds the part of the answer that the layout lets leave the device.
+    /// `None` when it lets none.
+    Success(Option<Value>),
+    /// The model could not be used, or its answer did not fit.
+    Failed,
+}
+
+/// The options that an address from a form is registered with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Registered {
+    Email(EmailRegistration),
+    Sms(SmsRegistration),
 }
 
 impl PageCount {
@@ -263,7 +295,15 @@ impl FormResult {
         let children: Map<_, _> = self
             .answers
             .iter()
-            .map(|(id, answer)| (id.clone(), answer.to_json()))
+            .map(|(id, answer)| {
+                let mut child = answer.to_json();
+                match self.details.get(id) {
+                    Some(AnswerDetail::Inferred(it)) => child["ai_inference"] = it.to_json(),
+                    Some(AnswerDetail::Registered(it)) => child["registration"] = it.to_json(),
+                    None => {}
+                }
+                (id.clone(), child)
+            })
             .collect();
         with(body, "children", Some(children.into()))
     }
@@ -289,6 +329,25 @@ impl FormAnswer {
             Self::Form(result) => return result.to_json(),
         };
         json!({ "type": kind, "value": value })
+    }
+}
+
+impl Inferred {
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Success(output) => with(json!({ "result": "success" }), "output", output.clone()),
+            Self::Failed => json!({ "result": "failed" }),
+        }
+    }
+}
+
+impl Registered {
+    /// In the words of the layout, as the Web SDK and Android report it.
+    fn to_json(&self) -> Value {
+        match self {
+            Self::Email(options) => json!(options),
+            Self::Sms(options) => json!(options),
+        }
     }
 }
 
