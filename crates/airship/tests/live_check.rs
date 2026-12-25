@@ -446,11 +446,8 @@ async fn a_request_is_listed_under_the_step_that_set_it_off() {
     let result = run.result();
     assert_eq!(result["after_last_step"], json!([]));
     assert_eq!(result["requests"]["without_answer"], 0, "{}", run.printed);
-    // What the SDK sends on its own when it starts is not laid at the door of the first step.
-    let listing = format!("/api/remote-data/app/{}/web/", bench.server.app_key());
-    let at_start = result["before_first_step"].as_array().unwrap();
-    assert_eq!(at_start.len(), 1, "{}", run.printed);
-    assert_eq!(at_start[0]["path"], listing.as_str());
+    // Nothing goes out before the app asks for a channel.
+    assert_eq!(result["before_first_step"], json!([]), "{}", run.printed);
     assert_eq!(caused(0)[0], "POST /api/web-channels", "{}", run.printed);
 }
 

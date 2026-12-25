@@ -16,40 +16,35 @@ fn split_by(identifier: &str) -> Value {
     } })
 }
 
-fn without_channel(rows: &[Value]) -> Fixture {
-    let fixture = Fixture::new(rows);
-    *fixture.identity.has_no_channel.lock() = true;
-    fixture
-}
-
 #[tokio::test]
-async fn a_flag_that_needs_no_channel_is_decided_at_once() {
-    for (audience, eligible) in [(everybody(), true), (nobody(), false)] {
-        let fixture = without_channel(&[cool(json!({ "audience_selector": audience }))]);
-        assert_eq!(fixture.cool().await.eligible, eligible);
-        assert!(!fixture.flags.get("other").await.unwrap().exists);
-    }
-}
-
-#[tokio::test]
-async fn a_flag_that_needs_a_channel_fails_at_once() {
+async fn no_flag_is_decided_before_the_app_wants_a_channel() {
     let rows = [
-        cool(json!({ "audience_selector": split_by("channel") })),
+        cool(json!({})),
         cool(json!({ "audience_selector": split_by("contact") })),
         cool_deferred(json!({})),
     ];
     for row in rows {
-        let fixture = without_channel(std::slice::from_ref(&row));
-        let outcome = fixture.flags.get("cool").await;
-        assert_eq!(outcome, Err(Error::MissingChannel), "{row}");
-        assert_eq!(fixture.asked(), 0);
+        // The listing is there, from a run that had a channel.
+        let earlier = Fixture::new(std::slice::from_ref(&row));
+        earlier.flags.get("other").await.unwrap();
+        let storage = earlier.harness.storage.clone();
+        let fixture = Fixture::on(
+            harness_with(test_config(), storage),
+            std::slice::from_ref(&row),
+        );
+        fixture.identity.has_channel.send_replace(false);
+        for name in ["cool", "other"] {
+            let outcome = fixture.flags.get(name).await;
+            assert_eq!(outcome, Err(Error::MissingChannel), "{row}");
+        }
+        assert!(fixture.harness.transport.requests().is_empty());
     }
 }
 
 #[tokio::test]
 async fn a_flag_waits_for_the_contact_while_the_channel_is_being_created() {
     let fixture = Fixture::new(&[cool(json!({ "audience_selector": split_by("contact") }))]);
-    *fixture.identity.is_offline.lock() = true;
+    fixture.identity.is_offline.send_replace(true);
     let flags = fixture.flags.clone();
     let asked = tokio::spawn(async move { flags.get("cool").await });
     crate::testing::settle().await;

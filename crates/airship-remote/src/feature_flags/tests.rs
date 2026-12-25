@@ -528,7 +528,12 @@ async fn a_listing_that_stays_outdated_is_an_error() {
 
 #[tokio::test]
 async fn a_cached_listing_covers_for_a_failed_refresh_unless_a_row_forbids_it() {
-    for (forbidden, expected) in [(false, true), (true, false)] {
+    let refresh_due = Duration::from_secs(5 * 60);
+    for (pause, forbidden, expected) in [
+        (Duration::ZERO, true, true),
+        (refresh_due, false, true),
+        (refresh_due, true, false),
+    ] {
         let rows = [with_id(
             cool(json!({ "evaluation_options": { "disallow_stale_value": forbidden } })),
             "id-2",
@@ -544,6 +549,7 @@ async fn a_cached_listing_covers_for_a_failed_refresh_unless_a_row_forbids_it() 
             .harness
             .transport
             .set_handler(|_| Err(Error::Network("offline".into())));
+        second.harness.clock.advance(pause);
         assert_eq!(second.flags.get("cool").await.is_ok(), expected);
     }
 }

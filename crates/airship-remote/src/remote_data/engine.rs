@@ -24,13 +24,14 @@ use super::{
 };
 use crate::{
     app_config::AppConfig,
-    prompt_identity::PromptIdentity,
-    wait::{time_left, within_limit},
+    wait::{MAX_WAIT, time_left, within, within_limit},
 };
 
 const RANDOM_VALUE_KEY: &str = "remote_data.random_value";
 const RANDOM_VALUES: u16 = 10_000;
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
+/// The listing of the app does without the contact after this long.
+const APP_PATIENCE: Duration = Duration::from_secs(5);
 
 pub(super) struct Engine {
     pub core: CoreContext,
@@ -52,7 +53,7 @@ impl Engine {
             is_random_value_stored: AtomicBool::new(random_value.is_some()),
             random_value: random_value.unwrap_or_else(|| rand::random_range(0..RANDOM_VALUES)),
             core,
-            identity: Arc::new(PromptIdentity(identity)),
+            identity,
             app: Source::default(),
             contact: Arc::default(),
             is_foreground: AtomicBool::new(true),
@@ -85,7 +86,9 @@ impl Engine {
                 return;
             }
             // Held so that a refresh does not store the listing again.
-            let _state = contact.state.lock();
+            let mut state = contact.state.lock();
+            // Contacts that come back are no change of contact.
+            state.contact_id = None;
             if let Err(error) = storage.remove(storage_key(RemoteDataSource::Contact)) {
                 tracing::warn!(%error, "could not delete contact remote data");
             }
@@ -144,7 +147,7 @@ impl Engine {
         Some(time_left(fetched_at_ms, self.interval(), now_ms))
     }
 
-    fn is_due(&self, source: RemoteDataSource) -> bool {
+    pub fn is_due(&self, source: RemoteDataSource) -> bool {
         self.freshness(source) != Freshness::Current
             || self
                 .interval_left(source)
@@ -162,17 +165,23 @@ impl Engine {
         if !self.may_fetch() {
             return Err(Error::DataCollectionDisabled);
         }
-        if self.identity.is_channel_expected() {
-            slot.state.lock().channel_expected();
+        if !self.identity.is_channel_expected() {
+            return Err(Error::MissingChannel);
         }
         if let Some(error) = slot.state.lock().backing_off(self.core.clock.now_ms()) {
             return Err(error);
         }
-        let demand = slot.state.lock().begin();
         let settled = match source {
-            RemoteDataSource::App => Ok(()),
-            RemoteDataSource::Contact => self.settle_contact().await,
+            RemoteDataSource::App => {
+                // Another contact would make the listing stale as soon as it is there.
+                if self.is_due(source) {
+                    let _ = self.settle_contact(APP_PATIENCE).await;
+                }
+                Ok(())
+            }
+            RemoteDataSource::Contact => self.settle_contact(MAX_WAIT).await,
         };
+        let demand = slot.state.lock().begin();
         if settled.is_ok() && !self.is_due(source) {
             slot.state.lock().recovered();
             return Ok(());
@@ -237,8 +246,16 @@ impl Engine {
     }
 
     /// Finds out whose listing is needed, and discards the one of a previous contact.
-    async fn settle_contact(&self) -> Result<()> {
-        let contact = within_limit(&*self.core.clock, self.identity.contact()).await?;
+    async fn settle_contact(&self, limit: Duration) -> Result<()> {
+        let contact = async {
+            self.identity.channel_id().await?;
+            if self.contact_source_enabled() && self.is_due(RemoteDataSource::Contact) {
+                // First, because Airship may name another contact with a new token.
+                self.identity.contact_token().await?;
+            }
+            self.identity.contact().await
+        };
+        let contact = within(&*self.core.clock, limit, contact).await?;
         self.expect_contact(&contact.contact_id);
         Ok(())
     }
@@ -380,17 +397,17 @@ impl Engine {
 
     /// Notes who the contact is now and discards a listing that belongs to someone else. The app
     /// listing is looked at again too, because the next user must not act on an old one.
-    pub fn expect_contact(&self, contact_id: &ContactId) -> bool {
+    pub fn expect_contact(&self, contact_id: &ContactId) {
         let mut state = self.contact.state.lock();
         if state.contact_id.as_ref() == Some(contact_id) {
-            return false;
+            return;
         }
         let previous = state.contact_id.replace(contact_id.clone());
         self.drop_contact_record(state);
         if previous.is_some() {
             self.mark_stale(RemoteDataSource::App);
+            self.mark_stale(RemoteDataSource::Contact);
         }
-        true
     }
 
     fn drop_contact_record(&self, mut state: MutexGuard<'_, State>) {
@@ -455,6 +472,16 @@ impl Engine {
         self.contact.wake.notify_one();
     }
 
+    /// Without in-app automation nothing needs the listing of a contact that comes back, until
+    /// somebody asks for it.
+    fn privacy_changed(&self) {
+        self.app.wake.notify_one();
+        let privacy = &self.core.privacy;
+        if !self.contact_source_enabled() || privacy.is_enabled(Feature::InAppAutomation) {
+            self.contact.wake.notify_one();
+        }
+    }
+
     /// Keeps `source` fresh until the task is dropped.
     pub async fn keep_fresh(self: Arc<Self>, source: RemoteDataSource) {
         loop {
@@ -467,9 +494,15 @@ impl Engine {
                     None => std::future::pending().await,
                 }
             };
+            let first_channel = async {
+                if self.identity.has_channel() || self.identity.channel_id().await.is_err() {
+                    std::future::pending().await
+                }
+            };
             tokio::select! {
                 () = self.source(source).wake.notified() => {}
                 () = timer => {}
+                () = first_channel => {}
             }
         }
     }
@@ -480,7 +513,11 @@ impl Engine {
             RemoteDataSource::App => true,
             RemoteDataSource::Contact => self.contact_source_enabled(),
         };
-        if !enabled || !self.may_fetch() || !self.is_foreground.load(Ordering::Acquire) {
+        if !enabled
+            || !self.may_fetch()
+            || !self.identity.is_channel_expected()
+            || !self.is_foreground.load(Ordering::Acquire)
+        {
             return None;
         }
         let retry_in = self
@@ -509,7 +546,7 @@ impl Engine {
                         self.mark_stale(RemoteDataSource::App);
                         self.mark_stale(RemoteDataSource::Contact);
                     }
-                    Some(_) = privacy.recv() => self.wake_all(),
+                    Some(_) = privacy.recv() => self.privacy_changed(),
                     Some(event) = app_events.recv() => match event {
                         AppEvent::Foreground => {
                             self.is_foreground.store(true, Ordering::Release);

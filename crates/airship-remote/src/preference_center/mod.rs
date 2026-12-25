@@ -38,6 +38,8 @@ impl PreferenceCenters {
         Self { remote }
     }
 
+    /// Fails with [`Error::MissingChannel`](airship_core::Error::MissingChannel) while there is no
+    /// channel and none is being created.
     pub async fn list(&self) -> Result<Vec<PreferenceCenter>> {
         Ok(model::preference_centers(&*self.remote.latest().await?))
     }
@@ -65,7 +67,7 @@ impl PreferenceCenters {
         Box::pin(stream::unfold((self.remote.watch(), None), next))
     }
 
-    /// `None` when no preference center has this id.
+    /// `None` when no preference center has this id. Fails like [`Self::list`].
     pub async fn get(&self, id: &str) -> Result<Option<PreferenceCenter>> {
         let centers = self.list().await?;
         Ok(centers.into_iter().find(|center| center.id == id))

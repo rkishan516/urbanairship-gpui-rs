@@ -13,6 +13,7 @@ use airship_core::{
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::RemoteData;
 
@@ -37,10 +38,12 @@ pub fn app_payload(payload_type: &str, data: Value) -> RemoteDataPayload {
 pub struct FakeIdentity {
     pub contact_id: Mutex<ContactId>,
     pub token: Mutex<String>,
-    /// While set, the contact never settles.
-    pub is_offline: Mutex<bool>,
-    /// While set, nobody asked for a channel, and what needs one waits.
-    pub has_no_channel: Mutex<bool>,
+    /// Who the contact is once somebody asks for its token.
+    pub contact_of_next_token: Mutex<Option<ContactId>>,
+    /// While true, the contact does not settle.
+    pub is_offline: watch::Sender<bool>,
+    /// While false, nobody asked for a channel, and what needs one waits.
+    pub has_channel: watch::Sender<bool>,
 }
 
 impl FakeIdentity {
@@ -48,33 +51,35 @@ impl FakeIdentity {
         Arc::new(Self {
             contact_id: Mutex::new("contact-1".into()),
             token: Mutex::new("token-1".into()),
-            is_offline: Mutex::new(false),
-            has_no_channel: Mutex::new(false),
+            contact_of_next_token: Mutex::default(),
+            is_offline: watch::Sender::new(false),
+            has_channel: watch::Sender::new(true),
         })
     }
+}
+
+async fn until(state: &watch::Sender<bool>, wanted: bool) {
+    let _ = state.subscribe().wait_for(|now| *now == wanted).await;
 }
 
 #[async_trait]
 impl Identity for FakeIdentity {
     fn current_channel_id(&self) -> Option<ChannelId> {
-        (!*self.has_no_channel.lock()).then(|| "channel-1".into())
+        self.has_channel.borrow().then(|| "channel-1".into())
     }
 
     fn is_channel_expected(&self) -> bool {
-        !*self.has_no_channel.lock()
+        *self.has_channel.borrow()
     }
 
     async fn channel_id(&self) -> Result<ChannelId> {
-        if *self.has_no_channel.lock() {
-            std::future::pending::<()>().await;
-        }
+        until(&self.has_channel, true).await;
         Ok("channel-1".into())
     }
 
     async fn contact(&self) -> Result<ContactInfo> {
-        if *self.is_offline.lock() || *self.has_no_channel.lock() {
-            std::future::pending::<()>().await;
-        }
+        until(&self.has_channel, true).await;
+        until(&self.is_offline, false).await;
         Ok(ContactInfo {
             contact_id: self.contact_id.lock().clone(),
             named_user_id: None,
@@ -83,6 +88,9 @@ impl Identity for FakeIdentity {
     }
 
     async fn contact_token(&self) -> Result<String> {
+        if let Some(contact) = self.contact_of_next_token.lock().take() {
+            *self.contact_id.lock() = contact;
+        }
         Ok(self.token.lock().clone())
     }
 

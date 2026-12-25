@@ -43,7 +43,8 @@ impl RemoteData {
         })))
     }
 
-    /// Refreshes now, then on every trigger until the last handle is dropped.
+    /// Refreshes as soon as there is a channel, then on every trigger until the last handle is
+    /// dropped.
     pub fn start(&self) {
         let mut tasks = self.0.tasks.lock();
         if !tasks.is_empty() {
@@ -67,15 +68,14 @@ impl RemoteData {
     }
 
     /// The listing after a refresh, if one is due. When the refresh fails or is slow the cached
-    /// listing is returned. It is an error if there has never been one, or while data collection is
-    /// off.
+    /// listing is returned. It is an error if there has never been one, while data collection is
+    /// off, or before the app asked for a channel.
     pub async fn latest(&self) -> Result<Arc<RemoteDataSnapshot>> {
         let refreshed = self.refresh_if_due().await;
         let snapshot = self.snapshot();
         match refreshed {
-            Err(error) if error == Error::DataCollectionDisabled || !self.has_app_listing() => {
-                Err(error)
-            }
+            Err(error @ (Error::DataCollectionDisabled | Error::MissingChannel)) => Err(error),
+            Err(error) if !self.has_app_listing() => Err(error),
             _ => Ok(snapshot),
         }
     }
@@ -87,9 +87,7 @@ impl RemoteData {
 
     /// Call when the contact id changes. Drops the previous contact's content at once.
     pub fn contact_changed(&self, contact_id: &ContactId) {
-        if self.0.engine.expect_contact(contact_id) {
-            self.0.engine.mark_stale(RemoteDataSource::Contact);
-        }
+        self.0.engine.expect_contact(contact_id);
     }
 
     pub(crate) fn snapshot(&self) -> Arc<RemoteDataSnapshot> {
@@ -106,9 +104,9 @@ impl RemoteData {
             .is_some()
     }
 
-    /// Whether the app listing answers for the current locale and every trigger so far.
+    /// Whether nothing speaks for another look at the app listing yet.
     pub(crate) fn is_app_listing_current(&self) -> bool {
-        self.0.engine.freshness(RemoteDataSource::App) == Freshness::Current
+        !self.0.engine.is_due(RemoteDataSource::App)
     }
 
     /// Stops waiting after a while, but the refresh itself goes on.
