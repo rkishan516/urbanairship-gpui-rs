@@ -86,7 +86,7 @@ fn a_typing_pause_ends_after_a_long_rest(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(view));
     scene.wait(30.);
     scene.fill("mail", "a@b.co");
-    scene.wait(1.4);
+    scene.wait(0.9);
     assert_eq!(scene.host.inputs.borrow().len(), 0);
     scene.wait(0.1);
     let (_, answer) = scene.host.inputs.borrow_mut().pop().unwrap();

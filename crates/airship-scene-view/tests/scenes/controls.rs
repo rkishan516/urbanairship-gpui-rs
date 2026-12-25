@@ -96,13 +96,17 @@ fn image_and_layout_buttons_are_buttons_too(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
     let name = text_input("name", "text", json!({ "required": true }));
-    let mut scene = Scene::open(cx, asked(name));
-    scene.reports();
-    scene.click("send");
-    assert_eq!(scene.reports(), [] as [Value; 0]);
+    let next = merged(
+        setter("next", "is_open", json!(true)),
+        json!({ "enabled": ["form_validation"] }),
+    );
+    let secret = visible_when(label("Secret"), "is_open", json!(true));
+    let mut scene = Scene::open(cx, full(with_state(form(vec![name, next, secret]))));
+    scene.click("next");
+    assert!(!scene.has("Secret"));
     scene.fill("name", "Ada");
-    scene.click("send");
-    assert_eq!(scene.answers(), json!({ "name": "Ada" }));
+    scene.click("next");
+    assert!(scene.has("Secret"));
 }
 
 #[gpui::test]
