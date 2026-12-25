@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use airship_automation::{
     DisplayOutcome::{Cancelled, NotDisplayable},
     ScheduleState::*,
@@ -151,6 +153,50 @@ async fn only_between_start_and_end() {
     assert_eq!(device.state("m").await, Some(Idle));
     device.pass(60).await;
     assert_eq!(device.state("m").await, Some(Finished));
+}
+
+#[tokio::test]
+async fn a_session_lasts_until_the_user_is_away_for_half_an_hour() {
+    let each_session = json!({"triggers": [{"type": "active_session", "goal": 1}]});
+    let device = Device::with(json!([modal("m", each_session)])).await;
+    device.emit(AppEvent::AppInit).await;
+    device.emit(AppEvent::Foreground).await;
+    assert_eq!(device.screen.shown(), ["m"]);
+    device.screen.finish().await;
+
+    device.emit(AppEvent::Background).await;
+    device.pass(29 * 60).await;
+    device.emit(AppEvent::Foreground).await;
+    assert_eq!(
+        device.screen.shown(),
+        ["m"],
+        "a short break began a session"
+    );
+
+    device.emit(AppEvent::Background).await;
+    device.pass(31 * 60).await;
+    device.emit(AppEvent::Foreground).await;
+    assert_eq!(device.screen.shown(), ["m", "m"]);
+}
+
+#[tokio::test]
+async fn a_session_goes_on_after_a_quick_restart() {
+    let each_session = json!({"triggers": [{"type": "active_session", "goal": 1}]});
+    let device = Device::with(json!([modal("m", each_session)])).await;
+    device.emit(AppEvent::AppInit).await;
+    assert_eq!(device.screen.shown(), ["m"]);
+    device.screen.finish().await;
+
+    let device = device.restart(Duration::from_secs(10 * 60)).await;
+    device.emit(AppEvent::AppInit).await;
+    assert!(
+        device.screen.shown().is_empty(),
+        "a restart began a session"
+    );
+
+    let device = device.restart(Duration::from_secs(31 * 60)).await;
+    device.emit(AppEvent::AppInit).await;
+    assert_eq!(device.screen.shown(), ["m"]);
 }
 
 #[tokio::test]
