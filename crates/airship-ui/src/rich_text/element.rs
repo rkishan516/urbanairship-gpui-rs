@@ -255,7 +255,9 @@ fn request_even_rows(extents: Rc<Extents>, window: &mut Window, cx: &mut App) ->
     };
     let rows = window.request_measured_layout(style, move |known, available, window, _| {
         let rows = extents.at(room(known, available), window).even_rows;
-        size(pixel * rows.unwrap_or(0) as f32, px(0.))
+        // GPUI rounds up, and three times a pixel at a scale of 1.75 is a little more than three.
+        let pixels = (rows.unwrap_or(0) as f32 - 0.5).max(0.);
+        size(pixel * pixels, px(0.))
     });
     let mut parent = Style {
         align_self: Some(AlignSelf::Start),

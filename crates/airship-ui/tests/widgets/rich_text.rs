@@ -555,3 +555,42 @@ fn raised_text_is_at_a_part_of_a_pixel(cx: &mut TestAppContext) {
     assert_eq!(under(3.1), None);
     assert_eq!(under(3.3), Some(0));
 }
+
+#[gpui::test]
+fn a_text_is_as_high_as_its_rows_at_each_scale_of_the_display(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (0, 0.),
+        |(rows, line), _, _| {
+            let text = RichText::new("text", [span(&vec!["words"; *rows].join("\n"))]);
+            div()
+                .flex()
+                .flex_col()
+                .text_size(px(FONT))
+                .line_height(px(*line))
+                .child(text)
+                .child(div().debug_selector(|| "below".into()).size(px(LINE)))
+                .into_any_element()
+        },
+    );
+    let mut wrong = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for line in [16.8, 18., 19.2, 20., 21., 48.] {
+            for rows in 1..=26 {
+                stage.update(cx, |stage, cx| {
+                    stage.state = (rows, line);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let below = cx.debug_bounds("below").expect("the box is drawn");
+                let height = f32::from(below.origin.y);
+                if (height - rows as f32 * line).abs() > 1.5 / scale {
+                    let high = height / line;
+                    wrong.push(format!("{scale}: {rows} rows of {line} px are {high:.1}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
