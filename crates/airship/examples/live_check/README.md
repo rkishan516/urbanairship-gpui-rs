@@ -142,7 +142,7 @@ Most calls into the SDK only queue a change. The SDK sends it later, and the cal
 
 ### A request belongs to the step during which it started
 
-Most calls into the SDK return before the SDK sends anything. After each step, the tool therefore waits until the SDK has neither started nor finished a request for 150 ms. It waits for 5 seconds at most. The tool does not wait after `wait`, after `wait_for`, or after a step that needs a window.
+Most calls into the SDK return before the SDK sends anything. After each step, the tool therefore waits until every request has its answer and the SDK has neither started nor finished a request for 150 ms. It waits for 5 seconds at most. The tool does not wait after `wait`, after `wait_for`, or after a step that needs a window.
 
 A request that starts later belongs to the step that runs at that time. Analytics gathers events for half a second before it sends them. In the table above, the event of step 14 leaves during step 15.
 
