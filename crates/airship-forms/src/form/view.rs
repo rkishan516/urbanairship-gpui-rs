@@ -1,6 +1,6 @@
-use airship_ui::{Button, FocusScope, RichText, Toggle, ToggleStyle};
+use airship_ui::{Button, FocusScope, Toggle, ToggleStyle};
 use gpui::{
-    AnyElement, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Render, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, accesskit::Live, div,
     prelude::FluentBuilder, px, text,
 };
@@ -9,15 +9,41 @@ use super::{
     Phase, SubscriptionForm,
     field::{Field, FieldKind},
 };
-use crate::{FormSize, FormString, Palette, markup};
+use crate::{
+    FormSize, FormString, Palette,
+    markup::{self, Base},
+};
+
+/// What a form is drawn with.
+#[derive(Clone, Copy)]
+struct Look {
+    palette: Palette,
+    /// What the texts start from.
+    text: Base,
+    heading: Base,
+}
 
 impl Render for SubscriptionForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.palette;
+        let rem = window.rem_size();
+        // The sizes of `text_sm`, `text_base` and `text_xl`.
+        let text = Base::form(
+            match self.size {
+                FormSize::Small => rem * 0.875,
+                FormSize::Large => rem,
+            },
+            palette.accent,
+        );
+        let look = Look {
+            palette,
+            text,
+            heading: text.with_size(rem * 1.25),
+        };
         let content = if self.is_complete() {
-            self.success(palette).into_any_element()
+            self.success(look).into_any_element()
         } else {
-            self.questions(palette, cx).into_any_element()
+            self.questions(look, cx).into_any_element()
         };
         div()
             .id("subscription-form")
@@ -45,7 +71,12 @@ impl Render for SubscriptionForm {
 }
 
 impl SubscriptionForm {
+    /// The heading as assistive technology reads it.
     pub(crate) fn heading(&self) -> SharedString {
+        markup::plain(&self.heading_markup())
+    }
+
+    fn heading_markup(&self) -> SharedString {
         self.strings.get(if self.is_complete() {
             FormString::SuccessHeading
         } else {
@@ -61,18 +92,17 @@ impl SubscriptionForm {
         self.palette
     }
 
-    fn title(&self) -> Stateful<Div> {
-        let heading = self.heading();
+    fn title(&self, look: Look) -> Stateful<Div> {
         div()
             .id("heading")
             .role(Role::Heading)
-            .aria_label(heading.clone())
+            .aria_label(self.heading())
             .text_xl()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child(heading)
+            .child(self.html("heading-text", &self.heading_markup(), &look.heading))
     }
 
-    fn success(&self, palette: Palette) -> impl IntoElement {
+    fn success(&self, look: Look) -> impl IntoElement {
         let confirms = self.fields.iter().any(|field| {
             let FieldKind::Email(channel) = &field.kind else {
                 return false;
@@ -89,16 +119,20 @@ impl SubscriptionForm {
             .debug_selector(|| "success".into())
             .role(Role::Status)
             .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
-            .aria_label(message.clone())
+            .aria_label(markup::plain(&message))
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.title())
-            .child(div().text_color(palette.muted).child(message))
+            .child(self.title(look))
+            .child(div().text_color(look.palette.muted).child(self.html(
+                "success-text",
+                &message,
+                &look.text,
+            )))
     }
 
-    fn questions(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let submit = self.submit_button(palette, cx);
+    fn questions(&self, look: Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let submit = self.submit_button(look, cx);
         let shares_row = self.size == FormSize::Small
             && matches!(self.fields.as_slice(), [field] if !field.has_country_choice());
         let (beside, below) = if shares_row {
@@ -110,7 +144,7 @@ impl SubscriptionForm {
         let fields = self
             .fields
             .iter()
-            .map(|field| self.field(field, beside.take(), palette).into_any_element());
+            .map(|field| self.field(field, beside.take(), look).into_any_element());
         let fields: Vec<AnyElement> = fields.collect();
         let terms_error = self.was_submitted && !self.accepts_terms;
         let footer = self.strings.get(FormString::Footer);
@@ -118,27 +152,27 @@ impl SubscriptionForm {
             .flex()
             .flex_col()
             .gap_3()
-            .child(self.title())
+            .child(self.title(look))
             .children(fields)
-            .child(self.terms(palette, cx))
+            .child(self.terms(look, cx))
             .children(
-                terms_error.then(|| self.error("terms-error", FormString::TermsRequired, palette)),
+                terms_error.then(|| self.error("terms-error", FormString::TermsRequired, look)),
             )
             .children(below)
             .children(
                 self.problem
-                    .map(|problem| self.error("problem", problem, palette)),
+                    .map(|problem| self.error("problem", problem, look)),
             )
             .when(!footer.is_empty(), |form| {
-                form.child(div().text_color(palette.muted).child(self.rich_text(
-                    "footer",
-                    &footer,
-                    palette.accent,
-                )))
+                form.child(
+                    div()
+                        .text_color(look.palette.muted)
+                        .child(self.html("footer", &footer, &look.text)),
+                )
             })
     }
 
-    fn field(&self, field: &Field, submit: Option<Button>, palette: Palette) -> impl IntoElement {
+    fn field(&self, field: &Field, submit: Option<Button>, look: Look) -> impl IntoElement {
         let id = field.id();
         let country = match &field.kind {
             FieldKind::Phone { country, .. } => country.clone(),
@@ -171,14 +205,14 @@ impl SubscriptionForm {
                     )
                     .children(submit),
             )
-            .children(field.error.map(|error| self.error("error", error, palette)))
+            .children(field.error.map(|error| self.error("error", error, look)))
     }
 
-    fn terms(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = markup::plain(&markup::parse(&self.terms, palette.accent));
+    fn terms(&self, look: Look, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = look.palette;
         Toggle::checkbox("terms", self.accepts_terms)
             .debug_selector(|| "terms".into())
-            .aria_label(label)
+            .aria_label(markup::plain(&self.terms))
             .items_start()
             .disabled(self.is_submitting())
             .focus_handle(&self.terms_focus)
@@ -195,14 +229,15 @@ impl SubscriptionForm {
                 form.accepts_terms = *accepts;
                 form.edited(None, cx);
             }))
-            .child(div().flex_1().min_w_0().mt(px(-2.)).child(self.rich_text(
+            .child(div().flex_1().min_w_0().mt(px(-2.)).child(self.html(
                 "terms-text",
                 &self.terms,
-                palette.accent,
+                &look.text,
             )))
     }
 
-    fn submit_button(&self, palette: Palette, cx: &mut Context<Self>) -> Button {
+    fn submit_button(&self, look: Look, cx: &mut Context<Self>) -> Button {
+        let palette = look.palette;
         let submitting = matches!(self.phase, Phase::Submitting);
         let label = self.strings.get(if submitting {
             FormString::Submitting
@@ -211,6 +246,7 @@ impl SubscriptionForm {
         });
         Button::new("submit")
             .debug_selector(|| "submit".into())
+            .aria_label(markup::plain(&label))
             .disabled(submitting)
             .flex_none()
             .px_4()
@@ -224,25 +260,24 @@ impl SubscriptionForm {
             .hover(|style| style.opacity(0.9))
             .active(|style| style.opacity(0.75))
             .on_click(cx.listener(|form, _, window, cx| form.submit(window, cx)))
-            .child(text!(label))
+            // A link inside a button would take the click from it.
+            .child(markup::draw("submit-text", &label, &look.text, None))
     }
 
-    fn error(&self, id: &'static str, error: FormString, palette: Palette) -> Stateful<Div> {
+    fn error(&self, id: &'static str, error: FormString, look: Look) -> Stateful<Div> {
         let message = self.strings.get(error);
         div()
             .id(id)
             .debug_selector(move || id.into())
             .role(Role::Alert)
             .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive))
-            .aria_label(message.clone())
-            .text_color(palette.error)
-            .child(message)
+            .aria_label(markup::plain(&message))
+            .text_color(look.palette.error)
+            .child(self.html("error-text", &message, &look.text))
     }
 
-    fn rich_text(&self, id: &'static str, markup: &str, link_color: Hsla) -> RichText {
-        let open_url = self.environment.open_url.clone();
-        RichText::new(id, markup::parse(markup, link_color))
-            .focus_ring(link_color)
-            .on_link(move |link, _, cx| open_url(link, cx))
+    /// Draws a text that the web puts into the page as HTML. Its links open.
+    fn html(&self, id: &'static str, markup: &str, base: &Base) -> Div {
+        markup::draw(id, markup, base, Some(&self.environment.open_url))
     }
 }

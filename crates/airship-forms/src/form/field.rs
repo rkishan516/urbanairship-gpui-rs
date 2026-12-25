@@ -5,6 +5,7 @@ use super::SubscriptionForm;
 use crate::{
     address,
     i18n::Strings,
+    markup,
     options::{EmailChannel, SmsChannel},
     text::FormString,
     theme::Palette,
@@ -146,7 +147,7 @@ impl Field {
         self.error = error;
         let name = strings.get(self.name());
         let label = match error {
-            Some(error) => format!("{name}. {}", strings.get(error)).into(),
+            Some(error) => format!("{name}. {}", markup::plain(&strings.get(error))).into(),
             None => name,
         };
         self.input

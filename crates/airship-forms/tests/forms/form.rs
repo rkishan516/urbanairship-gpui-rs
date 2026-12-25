@@ -8,7 +8,7 @@ use airship_forms::{
     Translations,
 };
 use futures::FutureExt;
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, Pixels, TestAppContext, VisualTestContext, px};
 use serde_json::json;
 
 use crate::support::{Computer, Sent, Server, click, fill, press, quit, says, settle, show};
@@ -414,4 +414,91 @@ fn the_size_decides_where_the_button_goes(cx: &mut TestAppContext) {
     let large = open(cx, large);
     let (field, button) = bounds(large.cx);
     assert!(field.bottom() <= button.top());
+}
+
+/// On the web every one of these texts goes into the page as HTML.
+fn html_texts() -> SubscriptionOptions {
+    let terms = concat!(
+        "<p>I accept:</p>",
+        r#"<ul><li>the <a href="https://shop.example/terms">terms</a></li>"#,
+        "<li>the &lt;small&gt; print &copy; 2026</li></ul>",
+    );
+    let text = FormText::new(terms)
+        .set(FormString::Heading, "Sign <b>up</b> &amp; save")
+        .set(FormString::Submit, "<span>Join</span> us")
+        .set(
+            FormString::Footer,
+            "<p>One.</p><p>Two <xyz>three</xyz>.</p>",
+        )
+        .set(FormString::InvalidEmail, "<strong>No</strong> address")
+        .set(FormString::SuccessHeading, "<em>Thanks</em>!")
+        .set(FormString::SuccessMessage, "See <code>you</code> soon.");
+    let mut options = options(email());
+    options.text = Translations::new("en", text);
+    options
+}
+
+#[gpui::test]
+fn texts_are_read_as_the_html_they_are_on_the_web(cx: &mut TestAppContext) {
+    let page = open(cx, html_texts());
+    for text in [
+        "Sign up & save",
+        "Join us",
+        "I accept:",
+        "the terms",
+        "the <small> print © 2026",
+        "One.",
+        "Two three.",
+    ] {
+        assert!(says(page.cx, text), "{text}");
+    }
+    for markup in ["<b>", "&amp;", "<span>", "<p>", "<li>", "<xyz>", "&copy;"] {
+        assert!(!says(page.cx, markup), "{markup}");
+    }
+
+    fill(page.cx, "email", "ann@shop");
+    click(page.cx, "terms");
+    click(page.cx, "submit");
+    assert!(says(page.cx, "No address") && !says(page.cx, "<strong>"));
+
+    page.cx.simulate_input(".example");
+    click(page.cx, "submit");
+    assert_eq!(page.server.sent().len(), 1);
+    assert!(says(page.cx, "Thanks!") && says(page.cx, "See you soon."));
+    assert!(!says(page.cx, "<em>") && !says(page.cx, "<code>"));
+}
+
+#[gpui::test]
+fn a_link_in_a_list_of_the_terms_opens(cx: &mut TestAppContext) {
+    let page = open(cx, html_texts());
+    fill(page.cx, "email", "ann@shop.example");
+    // To the submit button, the terms, and the link in their list.
+    press(page.cx, "tab tab tab enter");
+    assert_eq!(
+        page.cx.opened_url().as_deref(),
+        Some("https://shop.example/terms")
+    );
+}
+
+#[gpui::test]
+fn paragraphs_and_lists_stand_where_a_browser_puts_them(cx: &mut TestAppContext) {
+    let page = open(cx, html_texts());
+    let mut row = |selector| page.cx.debug_bounds(selector).expect(selector);
+    let is_near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.5);
+
+    let [intro, first, second] = ["terms-text-0", "terms-text-1", "terms-text-2"].map(&mut row);
+    assert!(
+        is_near(first.left() - intro.left(), px(40.)),
+        "the items of a list stand 40 pixels further in"
+    );
+    // The small form writes 14 pixels high, and a paragraph keeps that much room.
+    assert!(is_near(first.top() - intro.bottom(), px(14.)));
+    assert!(
+        is_near(second.top(), first.bottom()),
+        "no room between items"
+    );
+
+    let [one, two] = ["footer-0", "footer-1"].map(&mut row);
+    assert!(is_near(two.top() - one.bottom(), px(14.)));
+    assert!(is_near(one.left(), two.left()));
 }

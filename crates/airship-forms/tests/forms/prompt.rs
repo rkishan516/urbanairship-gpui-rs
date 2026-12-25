@@ -373,7 +373,8 @@ fn one_call_can_bring_its_own_texts_and_its_own_wait(cx: &mut TestAppContext) {
     let deny = |cx: &mut _| click(cx, "deny");
     ask(&prompt, &computer, deny, cx);
     let asked = PromptEvent::Suppressed(Suppression::AskedRecently);
-    assert_eq!(ask(&prompt, &computer, |_| {}, cx), [asked.clone()]);
+    let again = ask(&prompt, &computer, |_| {}, cx);
+    assert_eq!(again, std::slice::from_ref(&asked));
 
     let mut events = cx.events(&prompt);
     let sooner = |options: &mut PromptOptions| {
@@ -492,4 +493,38 @@ fn texts_follow_the_locale_one_by_one(cx: &mut TestAppContext) {
 
     let (_, german) = start_in(cx, &Computer::new(), &services, options, "de-DE");
     assert!(says(german, "Not now"));
+}
+
+#[gpui::test]
+fn texts_are_read_as_the_html_they_are_on_the_web(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    let text = PromptText::default()
+        .set(PromptString::Title, "News &amp; <i>offers</i>?")
+        .set(
+            PromptString::Message,
+            "<p>First.</p><p>Second &mdash; <b>really</b>.</p>",
+        )
+        .set(PromptString::Accept, "<b>Yes</b>, please")
+        .set(PromptString::Deny, "<u>No</u> thanks");
+    options.text = options.text.with("en", text);
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let read_and_accept = |cx: &mut VisualTestContext| {
+        for text in [
+            "News & offers?",
+            "First.",
+            "Second — really.",
+            "Yes, please",
+            "No thanks",
+        ] {
+            assert!(says(cx, text), "{text}");
+        }
+        for markup in ["<p>", "&amp;", "<b>", "<u>", "<i>", "&mdash;"] {
+            assert!(!says(cx, markup), "{markup}");
+        }
+        click(cx, "accept");
+    };
+    let events = ask(&prompt, &computer, read_and_accept, cx);
+    assert!(events.contains(&PromptEvent::OptedIn), "{events:?}");
 }

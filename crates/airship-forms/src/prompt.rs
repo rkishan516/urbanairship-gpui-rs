@@ -8,12 +8,13 @@ use gpui::{
     AnyElement, AnyWindowHandle, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, Task, WeakFocusHandle, Window, canvas, div,
-    point, prelude::FluentBuilder, px, text,
+    point, prelude::FluentBuilder, px,
 };
 
 use crate::{
-    Environment, OptInServices, OptInStatus, PromptString, PromptText, Theme, Timing,
+    Environment, OpenUrl, OptInServices, OptInStatus, PromptString, PromptText, Theme, Timing,
     i18n::{Strings, Translations},
+    markup::{self, Base},
     timing::{Grain, Schedule, Stay, Step},
 };
 
@@ -319,6 +320,7 @@ impl OptInPrompt {
             theme: asked.theme.clone(),
             strings: strings.clone(),
             logo: logo.clone(),
+            open_url: self.environment.open_url.clone(),
             focus: cx.focus_handle(),
             came_from: None,
             is_retired: false,
@@ -387,6 +389,7 @@ struct Face {
     theme: Theme,
     strings: Strings<PromptString>,
     logo: Option<Entity<RemoteImage>>,
+    open_url: OpenUrl,
     focus: FocusHandle,
     /// What had focus before the user tabbed in here.
     came_from: Option<(AnyWindowHandle, WeakFocusHandle)>,
@@ -445,16 +448,26 @@ impl Face {
 
     fn alert(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.theme.palette(window);
+        let rem = window.rem_size();
+        // The sizes of `text_sm` and `text_base`.
+        let text = Base::prompt(rem * 0.875, palette.accent);
+        let title = text.with_size(rem);
+        let html = |id: &'static str, string, base: &Base| {
+            markup::draw(id, &self.strings.get(string), base, Some(&self.open_url))
+        };
         let button = |id: &'static str, label| {
+            let label = self.strings.get(label);
             Button::new(id)
                 .debug_selector(move || id.into())
+                .aria_label(markup::plain(&label))
                 .px_4()
                 .py_2()
                 .rounded(self.theme.corner_radius)
                 .focus_ring(palette.text)
                 .hover(|style| style.opacity(0.85))
                 .active(|style| style.opacity(0.7))
-                .child(text!(self.strings.get(label)))
+                // A link inside a button would take the click from it.
+                .child(markup::draw(id, &label, &text, None))
         };
         div()
             .debug_selector(|| "alert".into())
@@ -485,13 +498,13 @@ impl Face {
                         div()
                             .text_base()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(text!(self.strings.get(PromptString::Title))),
+                            .child(html("title", PromptString::Title, &title)),
                     )
-                    .child(
-                        div()
-                            .text_color(palette.muted)
-                            .child(text!(self.strings.get(PromptString::Message))),
-                    )
+                    .child(div().text_color(palette.muted).child(html(
+                        "message",
+                        PromptString::Message,
+                        &text,
+                    )))
                     .child(
                         div()
                             .pt_1()
@@ -519,7 +532,7 @@ impl Face {
         let palette = self.theme.palette(window);
         Button::new("bell")
             .debug_selector(|| "bell".into())
-            .aria_label(self.strings.get(PromptString::Title))
+            .aria_label(markup::plain(&self.strings.get(PromptString::Title)))
             .size(px(60.))
             .p_4()
             .rounded_full()
