@@ -21,7 +21,7 @@ use super::input::{
 use super::outcome::Outcomes;
 use super::pager::{Pager, PagerController, PagerIndicator, StoryIndicator};
 use super::style::{Border, Shadow};
-use super::widget::{Button, IconView, Label, Media, StackImageView};
+use super::widget::{Button, ButtonContent, IconView, Label, Media, StackImageView};
 use crate::lossy;
 use crate::predicate::Predicate;
 
@@ -220,9 +220,12 @@ pub enum ViewKind {
 pub struct Unsupported {
     pub view_type: String,
     pub reason: String,
-    /// Whether the Web SDK shows nothing of a scene with such a view. Without this it leaves the
-    /// place of the view empty, as it does for a type that it does not know.
+    /// Whether the Web SDK shows nothing of a scene with such a view on screen. Without this it
+    /// leaves the place of the view empty, as it does for a type that it does not know.
     pub is_known: bool,
+    /// Whether it does so while the view is hidden or on a later page as well. It asks all views
+    /// for their pictures before it shows any.
+    pub stops_unseen: bool,
 }
 
 impl View {
@@ -306,6 +309,11 @@ impl View {
 
     /// Whether it comes down to nothing but views that this version cannot read.
     pub fn is_blank(&self) -> bool {
+        if let ViewKind::Button(it) = &self.kind
+            && matches!(it.content, ButtonContent::Label { .. })
+        {
+            return false;
+        }
         let children = self.children();
         if children.is_empty() {
             return matches!(self.kind, ViewKind::Unsupported(_));
@@ -335,6 +343,7 @@ impl ViewKind {
                 view_type: String::new(),
                 reason: "the view has no type".into(),
                 is_known: false,
+                stops_unseen: false,
             });
         };
         let view_type = view_type.to_owned();
@@ -343,13 +352,17 @@ impl ViewKind {
                 view_type,
                 reason: format!("it is inside more than {} views", View::MAX_DEPTH - 1),
                 is_known: true,
+                stops_unseen: false,
             });
         }
-        Self::decode(&view_type, Value::Object(object)).unwrap_or_else(|reason| {
+        let value = Value::Object(object);
+        let stops_unseen = has_no_picture(&view_type, &value);
+        Self::decode(&view_type, value).unwrap_or_else(|reason| {
             Self::Unsupported(Unsupported {
                 view_type,
                 reason: reason.to_string(),
                 is_known: true,
+                stops_unseen,
             })
         })
     }
@@ -360,16 +373,21 @@ impl ViewKind {
                 view_type: view_type.to_owned(),
                 reason,
                 is_known: false,
+                stops_unseen: false,
             }));
         }
         if let Some(missing) = missing_in_items(view_type, &value) {
             return Err(serde_json::Error::custom(missing));
         }
-        if has_unknown_icon(view_type, &value) {
-            value["type"] = "stack_image_button".into();
+        let empty = without_its_picture(view_type, &value);
+        if let Some(empty) = empty {
+            value["type"] = empty.into();
             value["items"] = Value::Array(Vec::new());
         }
-        match view_type {
+        if view_type == "media" && value["media_type"] == "video" && value["url"].is_null() {
+            value["url"] = "".into();
+        }
+        match empty.unwrap_or(view_type) {
             "container" => read(value, Self::Container),
             "linear_layout" => read(value, Self::LinearLayout),
             "grid_layout" => read(value, Self::Grid),
@@ -409,6 +427,7 @@ impl ViewKind {
                 view_type: other.to_owned(),
                 reason: format!("unknown view type {other}"),
                 is_known: false,
+                stops_unseen: false,
             })),
         }
     }
@@ -423,6 +442,10 @@ fn left_out(view_type: &str, value: &Value) -> Option<String> {
             };
             let is_known = MediaType::deserialize(&value["media_type"]).is_ok();
             (!is_known).then(|| format!("unknown media type {media_type}"))
+        }
+        "custom_view" => {
+            let has_name = value.get("name").is_some_and(Value::is_string);
+            (!has_name).then(|| "the custom view has no name".into())
         }
         "pager_indicator" => {
             let has_bindings = value.get("bindings").is_some_and(|it| !it.is_null());
@@ -445,7 +468,7 @@ fn missing_in_items(view_type: &str, value: &Value) -> Option<&'static str> {
         items.any(|item| item.get(key).is_none_or(Value::is_null))
     };
     if lacks("view") {
-        Some("an item has no view")
+        Some(NO_VIEW)
     } else if is_linear && lacks("size") {
         Some("an item has no size")
     } else {
@@ -453,14 +476,41 @@ fn missing_in_items(view_type: &str, value: &Value) -> Option<&'static str> {
     }
 }
 
-/// The Web SDK draws such a button without a picture.
-fn has_unknown_icon(view_type: &str, value: &Value) -> bool {
-    let image = value.get("image").filter(|_| view_type == "image_button");
-    image.is_some_and(|image| {
-        image.get("type").and_then(Value::as_str) == Some("icon")
-            && (image.get("icon").and_then(Value::as_str))
-                .is_some_and(|name| IconName::ALL.iter().all(|it| it.as_str() != name))
-    })
+/// Whether the view, if it cannot be read, is one that the Web SDK fails on while it looks for
+/// the pictures of a scene.
+fn has_no_picture(view_type: &str, value: &Value) -> bool {
+    match view_type {
+        "image_button" => true,
+        "media" => value["media_type"] == "image",
+        _ => missing_in_items(view_type, value) == Some(NO_VIEW),
+    }
+}
+
+const NO_VIEW: &str = "an item has no view";
+
+/// The type with nothing in it that stands for this view, if it is a button or an icon without a
+/// picture that can be read. The Web SDK draws such a view empty.
+fn without_its_picture(view_type: &str, value: &Value) -> Option<&'static str> {
+    let has_no_icon = |it: &Value| {
+        let name = it.get("icon").and_then(Value::as_str);
+        !name.is_some_and(|name| IconName::ALL.iter().any(|it| it.as_str() == name))
+    };
+    match view_type {
+        "icon_view" => {
+            let is_empty = value.get("icon").is_none_or(has_no_icon);
+            is_empty.then_some("empty_view")
+        }
+        "image_button" => {
+            let image = value.get("image").filter(|it| it.is_object())?;
+            let is_empty = match image.get("type").and_then(Value::as_str) {
+                Some("icon") => has_no_icon(image),
+                Some("url") => image.get("url").is_none(),
+                _ => true,
+            };
+            is_empty.then_some("stack_image_button")
+        }
+        _ => None,
+    }
 }
 
 /// Views decode views, so what one level takes from the stack counts. A call of

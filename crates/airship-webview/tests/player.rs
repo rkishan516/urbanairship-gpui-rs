@@ -310,6 +310,7 @@ fn a_video_fills_its_place_as_the_web_sdk_does() {
     for (fit, style) in [
         (MediaFit::CenterInside, "contain"),
         (MediaFit::Center, "contain"),
+        (MediaFit::Stretch, "contain"),
         (MediaFit::CenterCrop, "cover"),
         (MediaFit::FitCrop, "cover"),
     ] {

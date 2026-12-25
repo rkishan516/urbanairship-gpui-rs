@@ -145,7 +145,8 @@ impl SceneView {
     }
 
     /// The view of the host, or nothing if the host has none. The host makes it
-    /// after this frame, so that it may read the scene.
+    /// after this frame, so that it may read the scene. It is not asked for a
+    /// page or a video without an address, whose place stays empty as on the web.
     fn draw_hosted(
         &mut self,
         view: &View,
@@ -157,6 +158,12 @@ impl SceneView {
     ) -> Option<AnyElement> {
         let node = view.id;
         let source = wanted.source().to_owned();
+        if source.is_empty() {
+            if self.hosted.remove(&node).is_some() {
+                self.later.push(SceneEvent::MediaReady(node));
+            }
+            return Some(div().size_full().into_any_element());
+        }
         let known = self.hosted.get(&node).filter(|it| it.source == source);
         match known.map(|it| &it.answer) {
             Some(Answer::Drawn(hosted)) => {

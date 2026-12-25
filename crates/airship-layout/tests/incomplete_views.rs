@@ -5,7 +5,10 @@
 
 mod support;
 
-use airship_layout::model::{AirshipLayout, ButtonContent, TextInputType, View, ViewKind};
+use airship_layout::model::{
+    AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, LayoutColor, MediaFit, Rgba,
+    TextInputType, ToggleStyle, View, ViewKind,
+};
 use serde_json::{Value, json};
 use support::form::checkbox;
 use support::stage::{black, button, column, label};
@@ -83,6 +86,106 @@ fn a_view_that_the_web_shows_is_read() {
 }
 
 #[test]
+fn the_label_of_a_button_can_be_any_view() {
+    let label = |label: Value| {
+        let button = json!({ "type": "label_button", "identifier": "it", "label": label });
+        let layout = read(column(vec![words(), button]));
+        assert_eq!(layout.stopping_views(), Vec::<&_>::new());
+        let ViewKind::LinearLayout(rows) = &layout.view.kind else {
+            panic!()
+        };
+        let ViewKind::Button(button) = &rows.items[1].view.kind else {
+            panic!("{:?}", rows.items[1].view.kind)
+        };
+        button.content.view().unwrap().kind.clone()
+    };
+    assert!(matches!(
+        label(json!({ "type": "empty_view" })),
+        ViewKind::Empty
+    ));
+    assert!(matches!(
+        label(column(vec![words()])),
+        ViewKind::LinearLayout(_)
+    ));
+    assert!(matches!(
+        label(without(words(), "type")),
+        ViewKind::Label(_)
+    ));
+    for nothing in [
+        json!({}),
+        json!("Send"),
+        with(words(), "type", json!("hologram")),
+    ] {
+        assert!(matches!(label(nothing), ViewKind::Unsupported(_)));
+    }
+}
+
+/// The Web SDK shows it, with nothing in it.
+#[test]
+fn a_button_with_an_unreadable_label_is_not_blank() {
+    let button = |label| json!({ "type": "label_button", "identifier": "it", "label": label });
+    assert!(!stops(button(json!({}))));
+    assert!(stops(button(json!(null))));
+    assert!(stops(button(column(vec![without(words(), "text")]))));
+}
+
+/// Measured with a picture of 40x20 in a box of 200x200: without a fit all of it shows, with one
+/// that the Web SDK does not know it is pulled over the whole box.
+#[test]
+fn a_picture_needs_no_fit() {
+    let on_its_own = |picture| match &view(&read(picture)).kind {
+        ViewKind::Media(media) => media.media_fit,
+        other => panic!("{other:?}"),
+    };
+    let in_a_button = |mut picture: Value| {
+        picture["type"] = "url".into();
+        let button = json!({ "type": "image_button", "identifier": "it", "image": picture });
+        match &view(&read(button)).kind {
+            ViewKind::Button(button) => match &button.content {
+                ButtonContent::Image {
+                    image: ButtonImage::Url(image),
+                    ..
+                } => image.media_fit,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    };
+    let behind = |mut picture: Value| {
+        picture["type"] = "media".into();
+        let button = json!({
+            "type": "button_layout", "identifier": "it", "view": words(), "backgrounds": [picture],
+        });
+        match &view(&read(button)).kind {
+            ViewKind::Button(button) => match &button.content {
+                ButtonContent::Layout { backgrounds, .. } => match &backgrounds[0].fill {
+                    BackgroundFill::Media(media) => media.media_fit,
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    };
+    let places: [&dyn Fn(Value) -> MediaFit; 3] = [&on_its_own, &in_a_button, &behind];
+    for fit in places {
+        assert_eq!(fit(without(media(), "media_fit")), MediaFit::CenterInside);
+        assert_eq!(
+            fit(with(media(), "media_fit", json!(null))),
+            MediaFit::Stretch
+        );
+        assert_eq!(
+            fit(with(media(), "media_fit", json!("odd"))),
+            MediaFit::Stretch
+        );
+        assert_eq!(
+            fit(with(media(), "media_fit", json!("center_crop"))),
+            MediaFit::CenterCrop
+        );
+    }
+}
+
+#[test]
 fn a_button_with_an_unknown_icon_stays_a_button() {
     let layout = read(icon_button("hologram"));
     let ViewKind::Button(button) = &view(&layout).kind else {
@@ -98,6 +201,65 @@ fn a_button_with_an_unknown_icon_stays_a_button() {
 }
 
 #[test]
+fn a_picture_that_cannot_be_read_leaves_its_view_empty() {
+    let color = black();
+    for picture in [
+        json!({ "type": "icon", "color": color }),
+        json!({ "type": "icon", "icon": null, "color": color }),
+        json!({ "icon": "close", "color": color }),
+        json!({ "type": "hologram" }),
+        json!({ "type": "url" }),
+    ] {
+        let layout = read(with(icon_button("close"), "image", picture.clone()));
+        let ViewKind::Button(button) = &view(&layout).kind else {
+            panic!("{picture}")
+        };
+        assert!(
+            matches!(&button.content, ButtonContent::Stack { items, .. } if items.is_empty()),
+            "{picture}"
+        );
+    }
+    for icon in [
+        json!(null),
+        json!({}),
+        json!({ "icon": "hologram", "color": color }),
+    ] {
+        let layout = read(json!({ "type": "icon_view", "icon": icon }));
+        assert_eq!(view(&layout).kind, ViewKind::Empty, "{icon}");
+    }
+}
+
+#[test]
+fn a_part_without_a_colour_is_not_painted() {
+    for color in [None, Some(json!(null))] {
+        let mut icon = json!({ "type": "icon", "icon": "close" });
+        let mut colors = json!({ "on": black() });
+        if let Some(color) = color {
+            icon["color"] = color.clone();
+            colors["off"] = color;
+        }
+        let layout = read(json!({ "type": "icon_view", "icon": icon }));
+        let ViewKind::IconView(shown) = &view(&layout).kind else {
+            panic!()
+        };
+        assert_eq!(shown.icon.color, LayoutColor::from(Rgba::TRANSPARENT));
+        let switch = json!({
+            "type": "toggle", "identifier": "it",
+            "style": { "type": "switch", "toggle_colors": colors },
+        });
+        let layout = read(switch);
+        let ViewKind::Toggle(toggle) = &view(&layout).kind else {
+            panic!()
+        };
+        let ToggleStyle::Switch { toggle_colors } = &toggle.style else {
+            panic!()
+        };
+        assert_eq!(toggle_colors.off, LayoutColor::from(Rgba::TRANSPARENT));
+        assert_ne!(toggle_colors.on, toggle_colors.off);
+    }
+}
+
+#[test]
 fn a_view_that_the_web_leaves_out_keeps_its_neighbours() {
     for (view, reason) in [
         (without(media(), "media_type"), "unknown media type"),
@@ -108,6 +270,10 @@ fn a_view_that_the_web_leaves_out_keeps_its_neighbours() {
         (
             json!({ "type": "pager_indicator", "spacing": 4 }),
             "the indicator has no bindings",
+        ),
+        (
+            json!({ "type": "custom_view" }),
+            "the custom view has no name",
         ),
     ] {
         let layout = read(column(vec![words(), view]));
@@ -143,7 +309,7 @@ fn a_view_without_which_the_web_shows_nothing_stops_the_scene() {
             with(words(), "text", json!(null)),
             "invalid type: null, expected a string",
         ),
-        (without(media(), "media_fit"), "missing field `media_fit`"),
+        (without(media(), "url"), "missing field `url`"),
         (
             without(input(), "text_appearance"),
             "missing field `text_appearance`",
@@ -160,4 +326,69 @@ fn a_view_without_which_the_web_shows_nothing_stops_the_scene() {
         assert_eq!(found[0].reason, reason);
         assert!(found[0].is_known, "{reason}");
     }
+}
+
+fn stops(view: Value) -> bool {
+    !read(view).stopping_views().is_empty()
+}
+
+fn hidden(view: Value) -> Value {
+    let never = json!({ "key": "never", "value": { "equals": "yes" } });
+    let mut around = column(vec![view]);
+    around["visibility"] = json!({ "default": false, "invert_when_state_matches": never });
+    column(vec![words(), around])
+}
+
+/// The Web SDK builds only what is switched on. It asks the whole scene for pictures first.
+#[test]
+fn a_hidden_view_stops_the_scene_only_if_its_picture_is_missing() {
+    let nothing = |kind: &str| json!({ "type": kind, "identifier": "it" });
+    for harmless in [
+        without(words(), "text"),
+        without(words(), "text_appearance"),
+        without(input(), "text_appearance"),
+        nothing("label_button"),
+        nothing("toggle"),
+        nothing("scroll_layout"),
+        nothing("button_layout"),
+        nothing("dropdown_input"),
+    ] {
+        assert!(stops(column(vec![words(), harmless.clone()])), "{harmless}");
+        assert!(!stops(hidden(harmless.clone())), "{harmless}");
+    }
+    let items = json!([{ "size": { "width": 10, "height": 10 } }]);
+    for harmful in [
+        without(media(), "url"),
+        nothing("image_button"),
+        json!({ "type": "container", "items": items }),
+        json!({ "type": "pager", "items": items }),
+        json!({ "type": "linear_layout", "direction": "vertical", "items": items }),
+        json!({
+            "type": "grid_layout", "items": items,
+            "config": { "columns": { "type": "fixed", "count": 2 } },
+        }),
+    ] {
+        assert!(stops(hidden(harmful.clone())), "{harmful}");
+    }
+    assert!(!stops(hidden(media())));
+}
+
+/// The Web SDK builds the page that shows and the next one.
+#[test]
+fn a_view_on_a_later_page_does_not_stop_the_scene() {
+    let pages = |bad: usize| {
+        let page = |index| match index == bad {
+            true => without(words(), "text"),
+            false => words(),
+        };
+        let items: Vec<_> = (0..4)
+            .map(|index| json!({ "identifier": index.to_string(), "view": page(index) }))
+            .collect();
+        let pager = json!({ "type": "pager", "items": items });
+        json!({ "type": "pager_controller", "identifier": "pages", "view": pager })
+    };
+    assert_eq!(
+        [0, 1, 2, 3].map(|bad| stops(pages(bad))),
+        [true, true, false, false]
+    );
 }

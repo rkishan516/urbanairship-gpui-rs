@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value, json};
 
 use super::graphic::{Background, Override};
 use super::style::{Direction, HorizontalPosition, Margin, Position, Size};
@@ -111,6 +112,8 @@ pub struct ItemOverrides {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Grid {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     pub config: GridConfig,
     #[serde(deserialize_with = "lossy::list")]
@@ -165,6 +168,7 @@ fn size_or_full_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Size, D:
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct GridConfig {
+    #[serde(deserialize_with = "columns")]
     pub columns: GridColumns,
     #[serde(default, deserialize_with = "lossy::field")]
     pub column_spacing: GridSpacing,
@@ -184,18 +188,35 @@ pub struct GridConfig {
     pub percent_height_basis: PercentHeightBasis,
 }
 
+/// Columns that cannot be read count as none, which puts all cells below each other. The Web SDK
+/// draws them on top of each other in one row.
+fn columns<'de, D: Deserializer<'de>>(deserializer: D) -> Result<GridColumns, D::Error> {
+    const NONE: GridColumns = GridColumns::Fixed { count: 0 };
+    let mut object: Map<String, Value> = Map::deserialize(deserializer)?;
+    if object.get("type").is_some_and(|it| it == "fit") {
+        let width = object.get("min_width").filter(|it| !it.is_null());
+        let width = width.ok_or_else(|| D::Error::missing_field("min_width"))?;
+        if ColumnWidth::deserialize(width).is_err() {
+            if object.get("max").and_then(Value::as_u64).is_none() {
+                return Ok(NONE);
+            }
+            object["min_width"] = json!({ "type": "fixed", "size": 0 });
+        }
+    }
+    Ok(serde_json::from_value(Value::Object(object)).unwrap_or(NONE))
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GridColumns {
-    Fixed {
-        count: u32,
-    },
+    /// One column if the count is 0.
+    Fixed { count: u32 },
     /// As many columns as fit, up to `max`.
     Fit {
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lossy::field")]
         max: Option<u32>,
         min_width: ColumnWidth,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "lossy::field")]
         max_width: Option<ColumnWidth>,
     },
 }
@@ -295,6 +316,8 @@ pub struct ScrollLayout {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct WebView {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub url: String,
 }
 
@@ -319,6 +342,8 @@ pub struct StateController {
 /// Owns playback and sound for the videos below it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct VideoController {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     /// Identifiers of the videos it controls. Absent means all of them.
     #[serde(default, deserialize_with = "lossy::optional_list")]
@@ -339,17 +364,30 @@ pub struct VideoGroup {
 /// Shows a placeholder until its content arrives.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AsyncViewController {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
+    #[serde(deserialize_with = "request")]
     pub request: AsyncViewRequest,
     #[serde(default, deserialize_with = "lossy::field")]
     pub retry: RetryPolicy,
     pub placeholder: Arc<View>,
 }
 
+fn request<'de, D: Deserializer<'de>>(deserializer: D) -> Result<AsyncViewRequest, D::Error> {
+    let object: Map<String, Value> = Map::deserialize(deserializer)?;
+    let request = serde_json::from_value(Value::Object(object));
+    Ok(request.unwrap_or(AsyncViewRequest::Content {
+        url: String::new(),
+        auth: None,
+    }))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AsyncViewRequest {
     Content {
+        /// Empty if the layout asks for nothing that can be loaded. The placeholder stays then.
         url: String,
         #[serde(default)]
         auth: Option<AsyncViewAuth>,

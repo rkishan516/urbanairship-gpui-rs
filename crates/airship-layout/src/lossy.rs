@@ -1,7 +1,7 @@
 //! Serde helpers that keep one bad value from discarding its neighbours.
 
 use indexmap::IndexMap;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -13,6 +13,27 @@ where
 {
     let value = Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// Decodes an object that says in `type` what it is. One that says none of the `known` names counts
+/// as `otherwise`.
+pub(crate) fn tagged<'de, D, T>(
+    deserializer: D,
+    known: &[&str],
+    otherwise: &str,
+) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let mut value = Value::deserialize(deserializer)?;
+    if let Value::Object(object) = &mut value {
+        let stated = object.get("type").and_then(Value::as_str);
+        if !stated.is_some_and(|it| known.contains(&it)) {
+            object.insert("type".into(), otherwise.into());
+        }
+    }
+    serde_json::from_value(value).map_err(D::Error::custom)
 }
 
 /// Decodes an array and drops the items that do not decode.

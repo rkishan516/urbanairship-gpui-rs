@@ -57,6 +57,42 @@ fn a_button_works_with_the_keyboard(cx: &mut TestAppContext) {
     assert!(scene.has("Second"));
 }
 
+/// The Web SDK leaves 12 points around the content where the button is as large as it.
+#[gpui::test]
+fn a_label_button_draws_whatever_view_is_its_label(cx: &mut TestAppContext) {
+    let button =
+        |label: Value| json!({ "type": "label_button", "identifier": "it", "label": label });
+    let words = |of: &str| {
+        column(vec![
+            label(&format!("{of} one")),
+            label(&format!("{of} two")),
+        ])
+    };
+    let rows = [
+        sized(json!("100%"), json!(20), label("First")),
+        sized(json!("100%"), json!("auto"), button(words("tall"))),
+        sized(json!("100%"), json!(20), label("Second")),
+        sized(
+            json!("100%"),
+            json!("auto"),
+            button(json!({ "type": "empty_view" })),
+        ),
+        sized(json!("100%"), json!(20), label("Third")),
+        sized(json!("100%"), json!(50), button(words("low"))),
+        sized(json!("100%"), json!(20), label("Last")),
+    ];
+    let mut scene = Scene::settled(cx, full(list("vertical", rows.to_vec())));
+    let top = |scene: &mut Scene, name: &'static str| scene.at(name).top();
+    let first = top(&mut scene, "First");
+    let one = top(&mut scene, "tall one");
+    assert_eq!(one - first, px(32.));
+    let [second, third, last] = ["Second", "Third", "Last"].map(|it| top(&mut scene, it));
+    assert_eq!(third - second, px(44.));
+    assert_eq!(last - third, px(70.));
+    assert_eq!(top(&mut scene, "low one") - third, px(20.));
+    assert_eq!(second - scene.at("tall two").bottom(), px(12.));
+}
+
 #[gpui::test]
 fn image_and_layout_buttons_are_buttons_too(cx: &mut TestAppContext) {
     let tap = |key: &str| json!([{ "type": "tap", "state_actions": [{ "type": "set", "key": key, "value": true }] }]);

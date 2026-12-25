@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_ui::round_clip;
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, white};
+use gpui::{AnyElement, Context, StyleRefinement, Window, div, prelude::*, px, white};
 
 use super::label::WordsOf;
 use super::{Frame, Name, hugs};
@@ -25,7 +27,7 @@ impl SceneView {
         let mut frame = Frame::column(Vec::new());
         match &button.content {
             ButtonContent::Label { label } => {
-                self.fill_label_button(&mut frame, label, slot, cx);
+                self.fill_label_button(&mut frame, label, slot, inside, window, cx);
             }
             ButtonContent::Image { .. } => {
                 let image = self.state.button_image(view.id).cloned();
@@ -102,11 +104,25 @@ impl SceneView {
     fn fill_label_button(
         &mut self,
         frame: &mut Frame,
-        view: &View,
+        view: &Arc<View>,
         slot: Slot,
+        inside: Slot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let padded = |mut layout: StyleRefinement| {
+            if hugs(slot.width) {
+                layout = layout.px(px(PADDING));
+            }
+            if hugs(slot.height) {
+                layout = layout.py(px(PADDING));
+            }
+            layout
+        };
         let ViewKind::Label(label) = &view.kind else {
+            frame.layout = padded(frame.layout.clone());
+            frame.name = Name::Else(self.spoken(view));
+            frame.children.extend(self.draw(view, inside, window, cx));
             return;
         };
         if !self.state.is_visible(view.id) {
@@ -118,13 +134,7 @@ impl SceneView {
         if content.appearance.alignment.is_none() {
             layout = layout.justify_center().text_center();
         }
-        if hugs(slot.width) {
-            layout = layout.px(px(PADDING));
-        }
-        if hugs(slot.height) {
-            layout = layout.py(px(PADDING));
-        }
-        frame.layout = layout;
+        frame.layout = padded(layout);
         frame.name = Name::Else(self.plain(view.id, &content, &text));
         frame.children = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
     }

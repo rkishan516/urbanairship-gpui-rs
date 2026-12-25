@@ -19,11 +19,17 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
-- `unsupported_views()` lists the views that this version cannot show. If `is_known` is false, leave
-  the place of the view empty and show the rest, as web does. That is a view of an unknown type, media
-  without a known `media_type`, or a `pager_indicator` without `bindings`. Refuse the message for any
-  other. Web shows nothing of it if a label has no `text` or `text_appearance`, media no `media_fit`,
-  a `text_input` no `text_appearance`, or an item of a layout no `view`.
+- `unsupported_views()` lists the views that this version cannot show. Refuse the message if
+  `stopping_views()` lists any. Leave the place of the others empty and show the rest, as web does. Empty
+  stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
+  a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
+  label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
+  item of a layout no `view`.
+- Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
+  what is switched on and only the page that shows and the next. Three things stop the message all the
+  same, as web looks through the whole scene for pictures first: an image without `url`, an `image_button`
+  without a picture, an item without `view`. When the user gets to the view after all, web takes the whole
+  message away at once and sends no `in_app_resolution`. Here the place of the view stays empty.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -160,7 +166,10 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 | `async_view_controller` | `request {type: "content", url, auth}`, `placeholder`, `retry {max_retries, initial_backoff_seconds, max_backoff_seconds}` |
 
 The `label` of a `label_button` needs no `type` here. Web SDK 2.25.2 draws the button without words when
-`"type": "label"` is missing, so a scene that is also shown on the web should have it.
+`"type": "label"` is missing, so a scene that is also shown on the web should have it. The label can also be
+any other view, such as a `linear_layout`. The button leaves 12 points around it in each direction in which
+it is as large as its content. A label that is `null` or absent stops the scene, and anything else that is no
+view leaves the button empty, both as on web.
 
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
@@ -179,10 +188,36 @@ list are the items with the role `list_item`, or all cells of the grid.
 
 Media fits: `center_inside` shows all of it as large as its box allows, `center_crop` fills and crops,
 `fit_crop` fills and crops around `position`. `center` is the same as `center_inside` on web, and keeps
-the natural size on Android.
+the natural size on Android. Without a `media_fit` web shows all of a picture, as with `center_inside`.
+It pulls a picture over the whole box, out of its proportions, if the fit is null or a name that it does
+not know. Both was measured with a picture that loads. A video that has no fit looks the same as one with
+`center_inside`.
 
 `custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
 `CustomViewDelegate` as text, a value that is not text as its JSON.
+
+### Views that lack a part
+
+Web SDK 2.25.2 shows a scene in spite of these gaps, and so does this. Null counts as absent. The table was
+measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 241 cases.
+
+| Without | Shows |
+| --- | --- |
+| the `identifier` of a controller, a grid or an input | all of it, with an empty `identifier` |
+| `icon` of an `icon_view`, or an icon with an unknown name | an empty place, with no size of its own |
+| `type` or `icon` of the picture of an `image_button` | the button, empty |
+| the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
+| `url` of a `web_view` or a video | an empty place. The host is not asked for it. |
+| `type` or `url` in the `request` of an `async_view_controller` | the `placeholder`, as after a failed request |
+| `type` in the `source` or `style` of a `story_indicator` | as `current_page`, `linear_progress` |
+| `type` in the `style` of a `score` or a `radio_input` | as `number_range`, `checkbox`. The `style` of a `checkbox` and a `toggle` needs it. |
+| `reporting_value` of a `checkbox_toggle_layout` or an option of a dropdown | an answer of null |
+| `label` of an option of a dropdown, `preset` of its `options` | an option without words, no options |
+| `type` or `count` in the `columns` of a grid | one column. Web draws the cells on top of each other. |
+
+This shows a few scenes of which web shows nothing: it leaves out an item that is null or no
+object, an item of a `container` without a `size` and an option of a dropdown that is null, it shows a label
+whose colour has no `default`, and it takes the options of a dropdown as a bare list, as Android does.
 
 ## State and predicates
 

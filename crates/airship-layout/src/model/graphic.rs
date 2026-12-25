@@ -1,8 +1,9 @@
 //! Icons, shapes, images and backgrounds.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
-use super::color::LayoutColor;
+use super::color::{LayoutColor, or_unpainted, unpainted};
 use super::style::{Border, Position, TextAppearance};
 use crate::environment::{Condition, Environment};
 use crate::lossy;
@@ -82,6 +83,7 @@ icon_names! {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Icon {
     pub icon: IconName,
+    #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
     pub color: LayoutColor,
     /// Relative to the space the icon is given.
     #[serde(default, deserialize_with = "lossy::field")]
@@ -140,7 +142,9 @@ pub enum ToggleStyle {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SwitchColors {
+    #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
     pub on: LayoutColor,
+    #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
     pub off: LayoutColor,
 }
 
@@ -154,6 +158,16 @@ pub enum MediaFit {
     FitCrop,
     /// Natural size, centred.
     Center,
+    /// Pulled over the whole box, without keeping the proportions. The Web SDK does it with a
+    /// picture whose fit it does not know. No layout can ask for it by a name.
+    #[serde(skip)]
+    Stretch,
+}
+
+/// Decodes the fit of a picture that names one, be it a wrong one.
+pub(super) fn stated_fit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<MediaFit, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(MediaFit::deserialize(value).unwrap_or(MediaFit::Stretch))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -215,7 +229,7 @@ pub struct ImageUrl {
     pub url: String,
     #[serde(default, deserialize_with = "lossy::list")]
     pub url_selectors: Vec<UrlSelector>,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "stated_fit")]
     pub media_fit: MediaFit,
     #[serde(default, deserialize_with = "lossy::field")]
     pub position: Option<Position>,
@@ -317,7 +331,7 @@ pub struct BackgroundMedia {
     #[serde(default, deserialize_with = "lossy::list")]
     pub url_selectors: Vec<UrlSelector>,
     pub media_type: MediaType,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "stated_fit")]
     pub media_fit: MediaFit,
     #[serde(default, deserialize_with = "lossy::field")]
     pub position: Option<Position>,
