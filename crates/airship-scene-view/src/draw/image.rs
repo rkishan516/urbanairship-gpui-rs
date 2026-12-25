@@ -7,8 +7,7 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{ImageFit, ImageState, RemoteImage};
 use gpui::{
-    AnyElement, Context, Entity, Role, SharedString, StyleRefinement, Subscription, div,
-    prelude::*, px,
+    AnyElement, Context, Entity, Role, SharedString, StyleRefinement, Subscription, div, prelude::*,
 };
 
 use super::{Frame, Name, filling, graphic, hugs, part_id};
@@ -19,8 +18,7 @@ use crate::style::{self, Extent, Slot};
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Picture {
     url: SharedString,
-    /// `None` shows the image in its natural size.
-    fit: Option<ImageFit>,
+    fit: ImageFit,
     slot: Slot,
     alt: Option<SharedString>,
     /// Whether the page around it waits for the image.
@@ -36,13 +34,13 @@ impl Picture {
         Self {
             url: url.into(),
             fit: match fit {
-                MediaFit::CenterInside => Some(ImageFit::Contain),
-                MediaFit::CenterCrop => Some(ImageFit::Cover),
-                MediaFit::FitCrop => Some(ImageFit::Crop {
+                // The Web SDK makes no difference between the two.
+                MediaFit::CenterInside | MediaFit::Center => ImageFit::Contain,
+                MediaFit::CenterCrop => ImageFit::Cover,
+                MediaFit::FitCrop => ImageFit::Crop {
                     x: style::across(position.horizontal, is_rtl),
                     y: style::down(position.vertical),
-                }),
-                MediaFit::Center => None,
+                },
             },
             slot: Slot::FILL,
             alt: None,
@@ -66,12 +64,7 @@ impl Picture {
     }
 
     fn style(&self, style: StyleRefinement) -> StyleRefinement {
-        let is_natural = self.fit.is_none() && self.slot.height.is_known();
-        let style = style::round(style, self.slot.corners);
-        if is_natural {
-            return style.flex_none().max_w(px(f32::MAX));
-        }
-        self.slot.apply(style)
+        self.slot.apply(style::round(style, self.slot.corners))
     }
 }
 
@@ -93,38 +86,37 @@ impl SceneView {
             self.keep_picture(key, &picture, cx);
         }
         let image = self.images[&key].entity.clone();
-        if picture.holds_page
-            && image.read(cx).state() == ImageState::Loading
-            && self.held_media.insert(key.0)
-        {
-            self.later.push(SceneEvent::MediaLoading(key.0));
-        }
-        let is_natural = picture.fit.is_none() && picture.slot.height.is_known();
-        if is_natural {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .overflow_hidden()
-                .child(image)
-                .into_any_element();
+        if picture.holds_page {
+            if image.read(cx).state() != ImageState::Loading {
+                if self.held_media.remove(&key.0) {
+                    self.later.push(SceneEvent::MediaReady(key.0));
+                }
+            } else if self.held_media.insert(key.0) {
+                self.later.push(SceneEvent::MediaLoading(key.0));
+            }
         }
         image.into_any_element()
     }
 
     fn keep_picture(&mut self, key: (NodeId, usize), picture: &Picture, cx: &mut Context<Self>) {
-        let entity = match self.images.get(&key) {
-            Some(kept) => kept.entity.clone(),
-            None => {
+        let kept = self.images.get(&key);
+        let same_url = kept.is_some_and(|kept| kept.picture.url == picture.url);
+        let loaded = (!same_url).then(|| self.services.loaded_image(&picture.url, cx));
+        let url = picture.url.clone();
+        let entity = match (loaded.flatten(), kept) {
+            (Some(image), _) => {
                 let loader = self.services.image_loader();
-                let url = picture.url.clone();
+                cx.new(|cx| RemoteImage::loaded(url, image, loader, cx))
+            }
+            (None, Some(kept)) => kept.entity.clone(),
+            (None, None) => {
+                let loader = self.services.image_loader();
                 cx.new(|cx| RemoteImage::new(url, loader, cx))
             }
         };
         entity.update(cx, |image, cx| {
             image.set_url(picture.url.clone(), cx);
-            image.set_fit(picture.fit.unwrap_or_default(), cx);
+            image.set_fit(picture.fit, cx);
             image.set_alt(picture.alt.clone().unwrap_or_default(), cx);
             image.set_style(|style| picture.style(style), cx);
         });

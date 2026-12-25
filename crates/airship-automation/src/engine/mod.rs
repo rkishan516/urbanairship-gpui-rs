@@ -23,7 +23,6 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::{AbortHandle, JoinSet},
 };
-use uuid::Uuid;
 
 use crate::{
     delay::{AppState, Surroundings},
@@ -72,6 +71,8 @@ pub(crate) enum Command {
     Refresh,
     /// Whatever made the host refuse a message may be over.
     AskAgain,
+    /// The host ended a pause.
+    Resume,
     Observe(TriggerEvent),
     /// The features in effect or [chosen](airship_core::PrivacyManager::chosen) changed. Holds
     /// the chosen ones.
@@ -111,6 +112,7 @@ struct Engine {
     additional_check: Option<AdditionalAudienceCheckConfig>,
     session: SessionState,
     version: store::AppVersion,
+    sessions: store::Sessions,
     surroundings: Surroundings,
     recent_events: RecentEvents,
     is_enabled: bool,
@@ -188,6 +190,7 @@ pub(crate) async fn run(parts: Parts) {
             new_version: version.new_one(),
         },
         version,
+        sessions: store::Sessions::load(&core),
         surroundings: Surroundings {
             app_state: AppState::Foreground,
             screen: None,
@@ -234,6 +237,9 @@ pub(crate) async fn run(parts: Parts) {
         }
         engine.turn();
         store::save(&engine.core, &engine.entries, &mut engine.dirty);
+        if engine.is_enabled {
+            engine.sessions.save(&engine.core);
+        }
 
         let nap = engine.nap();
         tokio::select! {
@@ -303,7 +309,12 @@ impl Engine {
         match command {
             Command::Refresh => {}
             Command::AskAgain => self.forget_refusals(),
-            Command::Observe(event) => self.observe(event),
+            Command::Resume => {
+                self.controls
+                    .change(|settings| settings.holds_messages = settings.is_paused);
+                self.forget_refusals();
+            }
+            Command::Observe(event) => self.observe(event, self.core.clock.now_ms()),
             Command::Privacy(chosen) => self.on_privacy_change(&chosen),
             Command::Status(reply) => {
                 let statuses = self.entries.values().map(|entry| self.status(entry));
@@ -331,16 +342,20 @@ impl Engine {
         }
     }
 
+    /// Whatever one event triggers gets the same time, since an earlier trigger shows first.
     fn on_app_event(&mut self, event: AppEvent) {
+        let now_ms = self.core.clock.now_ms();
+        let begins_session = matches!(event, AppEvent::AppInit | AppEvent::Foreground);
         match &event {
-            AppEvent::AppInit => self.begin_session(),
+            AppEvent::AppInit => self.begin_session(now_ms),
             AppEvent::Foreground => {
                 self.surroundings.app_state = AppState::Foreground;
-                self.begin_session();
+                self.begin_session(now_ms);
                 self.forget_refusals();
             }
             AppEvent::Background => {
                 self.surroundings.app_state = AppState::Background;
+                self.sessions.leave(now_ms);
                 self.session.session_id = None;
             }
             AppEvent::ScreenView { name } => {
@@ -350,30 +365,32 @@ impl Engine {
             _ => {}
         }
         for event in events_for(event) {
-            self.observe(event);
+            self.observe(event, now_ms);
+        }
+        if begins_session {
+            self.observe(TriggerEvent::State(self.session.clone()), now_ms);
         }
     }
 
-    fn begin_session(&mut self) {
-        let session = &mut self.session.session_id;
-        session.get_or_insert_with(|| Uuid::new_v4().to_string());
+    fn begin_session(&mut self, now_ms: i64) {
+        let session = self.sessions.arrive(now_ms);
+        self.session.session_id = Some(session);
     }
 
-    fn observe(&mut self, event: TriggerEvent) {
+    fn observe(&mut self, event: TriggerEvent, now_ms: i64) {
         if !self.is_enabled {
             return;
         }
-        self.observe_with_all(&event);
+        self.observe_with_all(&event, now_ms);
         let doer = self.present_doer();
-        self.recent_events
-            .push(event, doer, self.core.clock.now_ms());
+        self.recent_events.push(event, doer, now_ms);
     }
 
-    fn observe_with_all(&mut self, event: &TriggerEvent) {
-        let now_ms = self.core.clock.now_ms();
+    fn observe_with_all(&mut self, event: &TriggerEvent, now_ms: i64) {
         for entry in self.entries.values_mut() {
             let before = entry.record.state;
-            self.dirty.progress |= entry.observe(event, &self.session, &self.ledger, now_ms);
+            self.dirty.progress |=
+                entry.observe(event, now_ms, &self.session, &self.ledger, now_ms);
             self.dirty.records |= entry.record.state != before;
         }
     }

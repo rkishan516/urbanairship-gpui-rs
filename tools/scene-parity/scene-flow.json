@@ -1,0 +1,20 @@
+{
+  "name": "scene",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "in_app_automation": {"enabled": true, "start_paused": false}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "event", "name": "show_scene"},
+    {"op": "wait_for", "what": "scene", "timeout_ms": 10000, "required": true},
+    {"op": "wait", "ms": 500},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 20000},
+    {"op": "wait", "ms": 1500},
+    {"op": "shot", "name": "open"}
+  ]
+}

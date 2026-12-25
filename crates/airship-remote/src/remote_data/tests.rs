@@ -30,26 +30,42 @@ fn query(request: &HttpRequest) -> Vec<(&str, &str)> {
     query.split('&').filter_map(|p| p.split_once('=')).collect()
 }
 
+/// The listings that were asked for, in order.
+fn listings(harness: &TestHarness) -> Vec<&'static str> {
+    let requests = harness.transport.requests().into_iter();
+    requests
+        .map(|request| {
+            if request.url.contains(CONTACT_PATH) {
+                return CONTACT_PATH;
+            }
+            assert!(request.url.contains(APP_PATH), "{}", request.url);
+            APP_PATH
+        })
+        .collect()
+}
+
 fn not_modified() -> airship_core::Result<HttpResponse> {
     json_response(304, Value::Null)
 }
 
 /// Serves an app listing that switches the contact source on, and a listing per contact.
 pub(super) fn serve_with_contact(harness: &TestHarness) {
-    harness.transport.set_handler(|request| {
-        if request.url.contains(APP_PATH) {
-            return listing(json!([payload(
-                "app_config",
-                json!({ "fetch_contact_remote_data": true })
-            )]));
-        }
-        let personal = if request.url.contains("contact-1") {
-            "for_contact_1"
-        } else {
-            "for_contact_2"
-        };
-        listing(json!([payload(personal, json!({}))]))
-    });
+    harness.transport.set_handler(answer_with_contact);
+}
+
+pub(super) fn answer_with_contact(request: &HttpRequest) -> airship_core::Result<HttpResponse> {
+    if request.url.contains(APP_PATH) {
+        return listing(json!([payload(
+            "app_config",
+            json!({ "fetch_contact_remote_data": true })
+        )]));
+    }
+    let personal = if request.url.contains("contact-1") {
+        "for_contact_1"
+    } else {
+        "for_contact_2"
+    };
+    listing(json!([payload(personal, json!({}))]))
 }
 
 #[tokio::test]
@@ -94,27 +110,34 @@ async fn fetches_the_app_listing_with_the_inputs_that_shape_it() {
 }
 
 #[tokio::test]
-async fn a_restart_starts_from_the_cached_listing_and_asks_only_for_changes() {
+async fn a_start_asks_for_changes_once_the_stored_listings_are_five_minutes_old() {
     let first = harness();
-    serve(&first, "feature_flags", json!({}));
+    serve_with_contact(&first);
     remote_data(&first).refresh().await.unwrap();
     let random = query(&first.transport.requests()[0])[1].1.to_owned();
 
-    let second = harness_with(test_config(), first.storage);
-    second.transport.set_handler(|_| not_modified());
-    let remote = remote_data(&second);
-    assert!(remote.watch().borrow().is_loaded);
-    assert_eq!(types(&remote), ["feature_flags"]);
+    for (pause, asked) in [
+        (INTERVAL - Duration::from_secs(1), &[][..]),
+        (INTERVAL, &[APP_PATH, CONTACT_PATH][..]),
+    ] {
+        let next = harness_with(test_config(), first.storage.clone());
+        next.clock.advance(pause);
+        next.transport.set_handler(|_| not_modified());
+        let remote = remote_data(&next);
+        assert!(remote.watch().borrow().is_loaded);
+        assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
 
-    remote.latest().await.unwrap();
-    remote.latest().await.unwrap();
+        remote.start();
+        settle().await;
+        remote.latest().await.unwrap();
 
-    let [request] = &second.transport.requests()[..] else {
-        panic!("a cached listing is checked once in each session");
-    };
-    assert_eq!(request.header("If-Modified-Since"), Some(FIRST_MODIFIED));
-    assert_eq!(query(request)[1].1, random);
-    assert_eq!(types(&remote), ["feature_flags"]);
+        assert_eq!(listings(&next), asked, "{pause:?} after the first run");
+        for request in next.transport.requests() {
+            assert_eq!(request.header("If-Modified-Since"), Some(FIRST_MODIFIED));
+            assert_eq!(query(&request)[1].1, random);
+        }
+        assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
+    }
 }
 
 #[tokio::test]
@@ -174,6 +197,33 @@ async fn a_failed_refresh_keeps_the_cached_listing() {
         Err(Error::Network("offline".into()))
     );
     assert_eq!(remote.latest().await.unwrap().payloads.len(), 1);
+}
+
+#[tokio::test]
+async fn a_listing_is_confirmed_once_the_server_answered_for_it_in_this_run() {
+    let first = harness();
+    serve(&first, "feature_flags", json!({}));
+    let remote = remote_data(&first);
+    assert!(!remote.watch().borrow().is_confirmed);
+    remote.refresh().await.unwrap();
+    assert!(remote.watch().borrow().is_confirmed);
+
+    let next = harness_with(test_config(), first.storage.clone());
+    next.clock.advance(INTERVAL);
+    let remote = remote_data(&next);
+    let mut updates = remote.watch();
+    let stored = updates.borrow_and_update().payloads.clone();
+    next.transport
+        .set_handler(|_| Err(Error::Network("offline".into())));
+    assert!(remote.refresh().await.is_err());
+    assert!(!updates.borrow().is_confirmed);
+
+    next.transport.set_handler(|_| not_modified());
+    remote.refresh().await.unwrap();
+    assert!(updates.has_changed().unwrap());
+    let snapshot = updates.borrow_and_update().clone();
+    assert!(snapshot.is_confirmed);
+    assert_eq!(snapshot.payloads, stored);
 }
 
 #[tokio::test]
@@ -362,24 +412,22 @@ async fn content_of_the_previous_contact_disappears_at_once() {
 }
 
 #[tokio::test]
-async fn a_listing_that_arrives_for_the_previous_contact_is_dropped() {
+async fn a_listing_that_arrives_for_the_previous_contact_makes_way_for_the_new_one_at_once() {
     let harness = harness();
-    let remote = remote_data(&harness);
-    let slot: Arc<Mutex<Option<RemoteData>>> = Arc::new(Mutex::new(Some(remote.clone())));
+    let identity = FakeIdentity::new();
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    let to_switch = Mutex::new(Some(remote.clone()));
     harness.transport.set_handler(move |request| {
-        if request.url.contains(APP_PATH) {
-            return listing(json!([payload(
-                "app_config",
-                json!({ "fetch_contact_remote_data": true })
-            )]));
-        }
-        if let Some(remote) = slot.lock().take() {
+        if request.url.contains("contact-1")
+            && let Some(remote) = to_switch.lock().take()
+        {
+            *identity.contact_id.lock() = "contact-2".into();
             remote.contact_changed(&"contact-2".into());
         }
-        listing(json!([payload("personal", json!({}))]))
+        answer_with_contact(request)
     });
     remote.latest().await.unwrap();
-    assert_eq!(types(&remote), ["app_config"]);
+    assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
 }
 
 #[tokio::test]
@@ -395,78 +443,155 @@ async fn readers_notice_a_new_contact_without_being_told() {
 }
 
 #[tokio::test]
-async fn readers_do_not_wait_for_ever_for_a_contact() {
+async fn nobody_waits_for_ever_for_a_contact() {
     let harness = harness();
     serve_with_contact(&harness);
     let identity = FakeIdentity::new();
-    *identity.is_offline.lock() = true;
+    identity.is_offline.send_replace(true);
     let remote = RemoteData::new(harness.context.clone(), identity).unwrap();
     let reader = tokio::spawn({
         let remote = remote.clone();
         async move { remote.latest().await }
     });
     settle().await;
+    assert!(harness.transport.requests().is_empty());
+    harness.clock.advance(Duration::from_secs(5));
+    settle().await;
+    assert_eq!(listings(&harness), [APP_PATH]);
     assert!(!reader.is_finished());
-    harness.clock.advance(Duration::from_secs(15));
+    harness.clock.advance(Duration::from_secs(10));
     assert_eq!(reader.await.unwrap().unwrap().payloads.len(), 1);
 }
 
 #[tokio::test]
-async fn readers_do_not_wait_for_a_contact_without_a_channel() {
+async fn nothing_is_asked_for_before_the_app_wants_a_channel() {
     let harness = harness();
     serve_with_contact(&harness);
     let identity = FakeIdentity::new();
-    *identity.has_no_channel.lock() = true;
+    identity.has_channel.send_replace(false);
     let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
     remote.start();
-    assert_eq!(remote.latest().await.unwrap().payloads.len(), 1);
-
-    *identity.has_no_channel.lock() = false;
-    remote.contact_changed(&"contact-1".into());
-    settle().await;
-    assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
-}
-
-#[tokio::test]
-async fn the_listing_of_the_contact_is_fetched_as_soon_as_a_channel_is_asked_for() {
-    let harness = harness();
-    serve_with_contact(&harness);
-    let identity = FakeIdentity::new();
-    *identity.has_no_channel.lock() = true;
-    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
-    remote.start();
-    remote.latest().await.unwrap();
-    assert_eq!(types(&remote), ["app_config"]);
-
-    *identity.has_no_channel.lock() = false;
-    remote.latest().await.unwrap();
-    assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
-}
-
-#[tokio::test]
-async fn a_long_wait_for_consent_does_not_slow_down_later_retries() {
-    let harness = harness();
-    serve_with_contact(&harness);
-    let identity = FakeIdentity::new();
-    *identity.has_no_channel.lock() = true;
-    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
-    remote.start();
-    for _ in 0..10 {
+    for _ in 0..3 {
         settle().await;
-        harness.clock.advance(Duration::from_secs(300));
+        harness.clock.advance(INTERVAL);
     }
-    settle().await;
+    assert_eq!(remote.refresh().await, Err(Error::MissingChannel));
+    assert_eq!(remote.latest().await, Err(Error::MissingChannel));
+    assert!(harness.transport.requests().is_empty());
 
-    *identity.is_offline.lock() = true;
-    *identity.has_no_channel.lock() = false;
-    remote.contact_changed(&"contact-1".into());
+    identity.has_channel.send_replace(true);
     settle().await;
-    harness.clock.advance(Duration::from_secs(15));
-    settle().await;
-    *identity.is_offline.lock() = false;
-    harness.clock.advance(Duration::from_secs(5));
-    settle().await;
+    assert_eq!(listings(&harness), [APP_PATH, CONTACT_PATH]);
     assert_eq!(types(&remote), ["app_config", "for_contact_1"]);
+}
+
+/// Until the server has answered, a contact has a local id that is announced like any other.
+#[tokio::test]
+async fn each_listing_is_asked_for_once_per_contact() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let identity = FakeIdentity::new();
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    remote.start();
+    for contact in ["contact-1", "contact-2"] {
+        identity.is_offline.send_replace(true);
+        remote.contact_changed(&"stand-in".into());
+        settle().await;
+        assert!(harness.transport.requests().is_empty());
+
+        *identity.contact_id.lock() = contact.into();
+        remote.contact_changed(&contact.into());
+        identity.is_offline.send_replace(false);
+        settle().await;
+        let mut asked = listings(&harness);
+        asked.sort_unstable();
+        assert_eq!(asked, [CONTACT_PATH, APP_PATH], "{contact}");
+        harness.transport.clear();
+    }
+}
+
+/// After a channel was replaced, for example.
+#[tokio::test]
+async fn a_new_token_may_come_with_another_contact() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let identity = FakeIdentity::new();
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    remote.latest().await.unwrap();
+    harness.transport.clear();
+
+    *identity.contact_of_next_token.lock() = Some("contact-2".into());
+    remote.refresh().await.unwrap();
+    let of_the_previous = harness.transport.requests_to("contact-1");
+    assert!(of_the_previous.is_empty());
+    assert_eq!(listings(&harness), [APP_PATH, CONTACT_PATH]);
+    assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
+}
+
+#[tokio::test]
+async fn a_token_of_another_contact_is_not_sent() {
+    let harness = harness();
+    let identity = FakeIdentity::new();
+    let changing = identity.clone();
+    harness.transport.set_handler(move |request| {
+        if request.url.contains("contact-1") {
+            *changing.contact_of_next_token.lock() = Some("contact-2".into());
+            return json_response(401, Value::Null);
+        }
+        answer_with_contact(request)
+    });
+    let remote = RemoteData::new(harness.context.clone(), identity).unwrap();
+    remote.latest().await.unwrap();
+    assert_eq!(harness.transport.requests_to("contact-1").len(), 1);
+
+    remote.refresh().await.unwrap();
+    assert_eq!(harness.transport.requests_to("contact-1").len(), 1);
+    assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
+}
+
+#[tokio::test]
+async fn contacts_that_come_back_are_no_change_of_contact() {
+    let contacts = [Feature::Contacts];
+    let contacts_and_messages = [Feature::Contacts, Feature::InAppAutomation];
+    for (chosen, asked) in [
+        (&contacts[..], &[][..]),
+        (&contacts_and_messages[..], &[CONTACT_PATH][..]),
+    ] {
+        let harness = harness();
+        serve_with_contact(&harness);
+        let identity = FakeIdentity::new();
+        let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+        remote.start();
+        settle().await;
+        let privacy = &harness.context.privacy;
+        privacy.disable(Feature::ALL).unwrap();
+        settle().await;
+        harness.transport.clear();
+
+        *identity.contact_id.lock() = "contact-2".into();
+        privacy.enable(chosen.iter().copied()).unwrap();
+        remote.contact_changed(&"contact-2".into());
+        settle().await;
+        assert_eq!(listings(&harness), asked, "{chosen:?}");
+
+        remote.latest().await.unwrap();
+        assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
+        assert_eq!(listings(&harness), [CONTACT_PATH]);
+    }
+}
+
+#[tokio::test]
+async fn contact_content_is_hidden_while_airship_switches_contacts_off() {
+    let harness = harness();
+    serve_with_contact(&harness);
+    let remote = remote_data(&harness);
+    remote.start();
+    settle().await;
+    let privacy = &harness.context.privacy;
+    privacy.disable([Feature::InAppAutomation]).unwrap();
+    privacy.set_remotely_disabled([Feature::Contacts].into());
+    settle().await;
+    assert_eq!(types(&remote), ["app_config"]);
 }
 
 #[tokio::test]
@@ -514,6 +639,23 @@ async fn contact_content_is_deleted_during_the_opt_out() {
         !is_contact_content_kept(&harness.storage),
         "a quit leaves it"
     );
+}
+
+#[tokio::test]
+async fn a_stored_listing_is_shown_only_to_the_contact_it_is_for() {
+    for (contact, shown, is_kept) in [
+        ("contact-1", &["app_config", "for_contact_1"][..], true),
+        ("contact-2", &["app_config"][..], false),
+    ] {
+        let storage = storage_with_contact_content().await;
+        let next = harness_with(test_config(), storage.clone());
+        serve_with_contact(&next);
+        let identity = FakeIdentity::new();
+        *identity.contact_id.lock() = contact.into();
+        let remote = RemoteData::new(next.context.clone(), identity).unwrap();
+        assert_eq!(types(&remote), shown, "{contact}");
+        assert_eq!(is_contact_content_kept(&storage), is_kept, "{contact}");
+    }
 }
 
 #[tokio::test]
@@ -683,7 +825,7 @@ impl Wake for Unpark {
 }
 
 #[tokio::test]
-async fn nothing_is_stored_before_the_user_allows_a_request() {
+async fn no_remote_data_is_stored_before_the_user_allows_a_request() {
     let harness = harness_with(
         test_config().data_collection_opt_in(true),
         MemoryStorage::default(),
@@ -691,7 +833,7 @@ async fn nothing_is_stored_before_the_user_allows_a_request() {
     serve(&harness, "feature_flags", json!({}));
     let remote = remote_data(&harness);
     assert!(remote.latest().await.is_err());
-    assert!(harness.storage.documents().is_empty());
+    assert!(harness.storage.documents().into_keys().eq(["privacy"]));
 
     let privacy = &harness.context.privacy;
     privacy.set_data_collection_enabled(true).unwrap();

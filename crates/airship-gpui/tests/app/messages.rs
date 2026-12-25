@@ -27,7 +27,7 @@ fn a_click_on_a_message_closes_it_and_reaches_the_server(cx: &mut TestAppContext
     let taps = app.until_events("in_app_button_tap", 1);
     assert_eq!(taps[0]["data"]["button_identifier"], "see_deals");
     let resolutions = app.until_events("in_app_resolution", 1);
-    assert_eq!(resolution_types(&resolutions), ["button_click"]);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
     assert_eq!(app.server.events_of_type("in_app_display").len(), 1);
 
     app.open_screen("home");
@@ -76,8 +76,31 @@ fn closing_the_window_closes_the_message_in_it(cx: &mut TestAppContext) {
     let resolutions = app.until_events("in_app_resolution", 2);
     assert_eq!(
         resolution_types(&resolutions),
-        ["user_dismissed", "button_click"]
+        ["user_dismissed", "user_dismissed"]
     );
+}
+
+/// Nobody sees the end of its exit motion any more.
+#[gpui::test]
+fn a_message_that_leaves_while_its_window_closes_is_reported_once(cx: &mut TestAppContext) {
+    let mut button = way_out(json!({}));
+    button["button_click"] = json!(["cancel"]);
+    let mut app = World::with_scene("deals", button).launch(cx);
+    let (_page, other) = open_page(cx);
+    app.window.update(|window, _| window.activate_window());
+    app.open_screen("deals");
+    app.click("see_deals");
+    assert!(app.sees("see_deals"), "it is on its way out");
+    app.window.update(|window, _| window.remove_window());
+    app.window = other;
+    let resolutions = app.until_events("in_app_resolution", 1);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
+
+    app.open_screen("home");
+    app.open_screen("deals");
+    app.settle();
+    assert!(!app.sees("see_deals"), "the button ended the schedule");
+    assert_eq!(app.server.events_of_type("in_app_resolution").len(), 1);
 }
 
 #[gpui::test]
@@ -92,7 +115,7 @@ fn a_message_waits_for_the_first_window(cx: &mut TestAppContext) {
     (app.page, app.window) = (page, window);
     app.click("see_deals");
     let resolutions = app.until_events("in_app_resolution", 1);
-    assert_eq!(resolution_types(&resolutions), ["button_click"]);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
 }
 
 #[gpui::test]
@@ -107,4 +130,33 @@ fn shared_text_goes_to_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("Ferries at half price"));
     app.until_seen("airship-notice");
     app.until_gone("airship-notice");
+}
+
+#[gpui::test]
+fn a_closed_window_counts_the_time_up_to_its_end(cx: &mut TestAppContext) {
+    let mut app = World::with_scene("deals", way_out(json!({}))).launch(cx);
+    let (_page, other) = open_page(cx);
+    app.window.update(|window, _| window.activate_window());
+    let opened = app.window.executor().now();
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    let seen = app.window.executor().now();
+    app.wait(2);
+    let closed = app.window.executor().now();
+    app.window.update(|window, _| window.remove_window());
+    app.window = other;
+    let resolutions = app.until_events("in_app_resolution", 1);
+    let resolution = &resolutions[0]["data"]["resolution"];
+    let display_time: f64 = resolution["display_time"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let least = closed.duration_since(seen).as_secs_f64();
+    let most = closed.duration_since(opened).as_secs_f64();
+    assert!(least >= 2., "{least}");
+    assert!(
+        (least - 0.001..most + 0.001).contains(&display_time),
+        "{display_time} is not between {least} and {most}"
+    );
 }

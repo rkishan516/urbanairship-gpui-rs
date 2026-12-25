@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     edits::{AudienceEdits, RecentEdits},
     engine::{Engine, Queued, State},
-    lanes::{Lane, Step, is_refusal},
+    lanes::{Lane, Step, gathering, is_refusal},
 };
 
 const CREATE_PATH: &str = "/api/web-channels";
@@ -52,6 +52,8 @@ pub(crate) struct ChannelRecord {
     pub id: Option<ChannelId>,
     /// The app asked for a channel. Nothing is sent before that.
     pub wanted: bool,
+    /// The server lost the last channel, and no other was created yet.
+    pub lost: bool,
     pub installed_at_ms: i64,
     /// Present while the user is opted in to push.
     pub push: Option<PushSubscription>,
@@ -76,6 +78,7 @@ impl ChannelRecord {
     fn abandon_id(&mut self) {
         self.id = None;
         self.wanted = true;
+        self.lost = true;
         self.reported = None;
         self.recent = RecentEdits::default();
         self.replace_tags = !self.device_tags.is_empty();
@@ -150,7 +153,8 @@ impl Engine {
         answer.await.unwrap_or(Err(Error::Shutdown))
     }
 
-    pub(crate) async fn channel_step(&self) -> Step {
+    /// `hurry` sends edits without waiting for others to join them.
+    pub(crate) async fn channel_step(&self, hurry: bool) -> Step {
         let (plan, waiters) = {
             let mut state = self.state();
             let waiters = std::mem::take(&mut state.registration_waiters);
@@ -178,7 +182,7 @@ impl Engine {
             }
             Plan::UpToDate(next) => {
                 answer(Ok(()));
-                self.send_channel_edits(next).await
+                self.send_channel_edits(next, hurry).await
             }
         }
     }
@@ -212,7 +216,7 @@ impl Engine {
         let current = [state.refused.as_ref(), last]
             .into_iter()
             .flatten()
-            .find(|report| report.payload == payload && remaining(report) > 0);
+            .find(|report| says_the_same(&report.payload, &payload) && remaining(report) > 0);
         let tags_due = replace_tags && state.refused.is_none();
         match current {
             Some(report) if channel.id.is_some() && !tags_due => {
@@ -288,6 +292,7 @@ impl Engine {
             if created.is_some() {
                 channel.id = created.clone();
                 channel.wanted = false;
+                channel.lost = false;
             }
         });
         drop(state);
@@ -309,7 +314,7 @@ impl Engine {
         })
     }
 
-    async fn send_channel_edits(&self, next_registration: Option<Duration>) -> Step {
+    async fn send_channel_edits(&self, next_registration: Option<Duration>, hurry: bool) -> Step {
         let idle = Step::Idle(next_registration);
         let (id, Queued { seq, op: edits }) = {
             let mut state = self.state();
@@ -322,6 +327,10 @@ impl Engine {
             ) else {
                 return idle;
             };
+            let queued = state.channel.edits.len();
+            if !hurry && let Some(rest) = gathering(queued, state.last_edit_ms, self.now_ms()) {
+                return Step::Idle(Some(next_registration.map_or(rest, |next| next.min(rest))));
+            }
             state.channel_edits_in_flight = Some(head.seq);
             (id, head)
         };
@@ -360,6 +369,20 @@ impl Engine {
     }
 }
 
+/// Whether two payloads differ in nothing but what only comes with analytics. As on the web, that
+/// is no reason to register again. The next registration carries it.
+fn says_the_same(one: &Map<String, Value>, other: &Map<String, Value>) -> bool {
+    let without_analytics = |payload: &Map<String, Value>| {
+        let mut payload = payload.clone();
+        payload.retain(|key, _| key != "app_version");
+        if let Some(Value::Object(web)) = payload.get_mut("web") {
+            web.retain(|key, _| key != "user_agent_string" && !key.starts_with("browser_"));
+        }
+        payload
+    };
+    without_analytics(one) == without_analytics(other)
+}
+
 fn payload(core: &CoreContext, push: Option<&PushSubscription>) -> Map<String, Value> {
     let locale = core.locale.get();
     let push = push.filter(|_| core.privacy.is_enabled(Feature::Push));
@@ -369,6 +392,10 @@ fn payload(core: &CoreContext, push: Option<&PushSubscription>) -> Map<String, V
     if analytics {
         web.insert("user_agent_string".into(), json!(user_agent()));
         web.insert("browser_name".into(), json!("unknown"));
+        web.insert(
+            "browser_version".into(),
+            json!(concat!("unknown-", env!("CARGO_PKG_VERSION"))),
+        );
         web.insert("browser_type".into(), json!("desktop"));
     }
     web.insert("web_sdk_version".into(), json!(PARITY_VERSION));

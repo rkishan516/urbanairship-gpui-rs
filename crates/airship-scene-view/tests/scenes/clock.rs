@@ -1,8 +1,11 @@
 //! Time passes for a scene without waking the app for nothing.
 
+use std::time::Duration;
+
 use airship_layout::report::Resolution;
 use airship_layout::scene::{AsyncViewError, InputVerdict};
-use gpui::TestAppContext;
+use airship_scene_view::SceneViewEvent;
+use gpui::{TestAppContext, VisualTestContext, WindowOptions, WindowVisibility};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -137,9 +140,10 @@ fn the_display_time_counts_the_rest_too(cx: &mut TestAppContext) {
     view.update_in(scene.cx, |view, window, cx| {
         view.dismiss(Resolution::UserDismissed, window, cx);
     });
+    scene.wait(1.);
     let reports = scene.reports();
     let resolved = reports.iter().find(|it| it[0] == "in_app_resolution");
-    assert_eq!(resolved.unwrap()[1]["resolution"]["display_time"], "12.300");
+    assert_eq!(resolved.unwrap()[1]["resolution"]["display_time"], "12.600");
 }
 
 #[gpui::test]
@@ -162,4 +166,110 @@ fn time_off_the_page_does_not_count(cx: &mut TestAppContext) {
     assert!(scene.has("one text"));
     scene.wait(0.5);
     assert!(scene.has("two text") && !scene.has("one text"));
+}
+
+/// The page ends when its window is closed and no other has drawn the scene yet.
+#[gpui::test]
+async fn a_page_ends_on_time_between_two_windows(cx: &mut TestAppContext) {
+    let pages = vec![page("one", lasts(3.)), page("two", json!({}))];
+    let scene = Scene::open(cx, full(tour(json!({}), pages, vec![])));
+    let view = scene.view.clone();
+    let same_size = scene.cx.update(|window, _| {
+        window.remove_window();
+        window.window_bounds()
+    });
+    scene.cx.executor().advance_clock(Duration::from_secs(3));
+    scene.cx.run_until_parked();
+    let options = WindowOptions {
+        window_bounds: Some(same_size),
+        ..WindowOptions::default()
+    };
+    let other = scene
+        .cx
+        .cx
+        .update(|cx| cx.open_window(options, |_, _| view))
+        .await;
+    let mut other = VisualTestContext::from_window(other.unwrap().into(), scene.cx);
+    other.run_until_parked();
+    assert!(other.debug_bounds("two text").is_some());
+}
+
+/// The app keeps the view, and the time up to the end of its window counts.
+#[gpui::test]
+fn time_without_a_window_does_not_count(cx: &mut TestAppContext) {
+    let size = json!({ "width": "100%", "height": "100%" });
+    let mut scene = Scene::open(cx, layout(&embedded(size, label("Hello"))));
+    let view = scene.view.clone();
+    scene.wait(3.05);
+    view.update(scene.cx, |view, _| view.window_closed());
+    scene.wait(60.);
+    view.update_in(scene.cx, |view, window, cx| {
+        view.set_on_page(true, window, cx);
+    });
+    scene.wait(1.);
+    let events = view.update(scene.cx, |view, cx| view.end(cx));
+    let Some(SceneViewEvent::Report { report, .. }) = events.first() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(report.body()["resolution"]["display_time"], "4.050");
+}
+
+#[gpui::test]
+async fn content_that_comes_between_two_windows_is_shown(cx: &mut TestAppContext) {
+    let view = json!({
+        "type": "async_view_controller",
+        "identifier": "later",
+        "placeholder": label("Loading"),
+        "request": { "type": "content", "url": "https://example.com" },
+    });
+    let mut scene = Scene::open(cx, full(view));
+    assert!(scene.has("Loading"));
+    let come = |scene: &mut Scene<'_>| {
+        let (_, answer) = scene.host.loads.borrow_mut().pop().unwrap();
+        answer.send(Ok(label("Here it is"))).ok();
+    };
+    scene.change_window(come).await;
+    assert!(scene.has("Here it is") && !scene.has("Loading"));
+}
+
+#[gpui::test]
+async fn a_check_that_ends_between_two_windows_counts(cx: &mut TestAppContext) {
+    let wrong = json!({ "state_actions": [{ "type": "set", "key": "wrong", "value": true }] });
+    let input = text_input(
+        "mail",
+        "email",
+        json!({ "required": true, "on_error": wrong }),
+    );
+    let error = visible_when(label("No such address"), "wrong", json!(true));
+    let view = with_state(form(vec![input, error, submit()]));
+    let mut scene = Scene::open(cx, full(view));
+    scene.fill("mail", "a@b.co");
+    scene.wait(2.);
+    let reject = |scene: &mut Scene<'_>| {
+        let (_, answer) = scene.host.inputs.borrow_mut().pop().unwrap();
+        answer.send(InputVerdict::Invalid).ok();
+    };
+    scene.change_window(reject).await;
+    assert!(scene.has("No such address"));
+}
+
+/// The user minimizes the window, or another one covers it.
+#[gpui::test]
+fn time_in_a_window_that_nobody_sees_does_not_count(cx: &mut TestAppContext) {
+    let size = json!({ "width": "100%", "height": "100%" });
+    let mut scene = Scene::open(cx, layout(&embedded(size, label("Hello"))));
+    scene.wait(3.05);
+    for (visibility, seconds) in [
+        (WindowVisibility::Hidden, 60.),
+        (WindowVisibility::Visible, 1.),
+    ] {
+        scene.cx.simulate_visibility_change(visibility);
+        scene.cx.run_until_parked();
+        scene.wait(seconds);
+    }
+    let events = scene.view.clone().update(scene.cx, |view, cx| view.end(cx));
+    let Some(SceneViewEvent::Report { report, .. }) = events.first() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(report.body()["resolution"]["display_time"], "4.050");
 }

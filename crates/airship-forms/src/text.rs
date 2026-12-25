@@ -1,4 +1,10 @@
 //! The words on screen, in English and French unless the app brings its own.
+//!
+//! The Web SDK puts most of these texts into the page as HTML, so they are read as HTML here:
+//! links, bold, italic and underlined text, line breaks, paragraphs, lists, headings, small
+//! text, code, inline colours and sizes, and character references. A tag that is not known
+//! shows its text. Placeholders, the names for assistive technology and the address of the
+//! banner are plain text, as on the web.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +16,9 @@ use crate::i18n::BuiltIn;
 ///
 /// Only the terms are required. [`FormText::set`] replaces any of the built-in texts, which
 /// exist in English and French. Other languages fall back to English word by word.
+///
+/// As in the Web SDK, a form has a heading, a footer, a banner and a message under the success
+/// heading only when the app gives them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormText {
     pub(crate) terms: SharedString,
@@ -17,8 +26,8 @@ pub struct FormText {
 }
 
 impl FormText {
-    /// `terms` is what the user agrees to. It may hold HTML links, line breaks, bold, italic
-    /// and underlined text.
+    /// `terms` is what the user agrees to. It is read as HTML and should link to the terms and
+    /// conditions.
     pub fn new(terms: impl Into<SharedString>) -> Self {
         Self {
             terms: terms.into(),
@@ -35,8 +44,9 @@ impl FormText {
 /// A text of a subscription form that an app can replace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FormString {
+    /// Above the form. Empty by default, and then the form has no heading.
     Heading,
-    /// Below the form, with the same markup as the terms. Empty by default.
+    /// Below the form. Empty by default.
     Footer,
     /// The address of an image above the form. Empty by default.
     BannerUrl,
@@ -63,16 +73,22 @@ pub enum FormString {
     /// When registration fails for another reason.
     Failed,
     SuccessHeading,
+    /// Under the success heading. Empty by default, and then only the heading shows.
     SuccessMessage,
-    /// Instead of the success message when an email address still has to be confirmed.
+    /// Instead of the success message when an email address still has to be confirmed. The
+    /// Web SDK has no such text. Empty by default, and then the success message shows.
     ConfirmMessage,
 }
 
 impl BuiltIn for FormString {
     fn built_in(self, language: &str) -> &'static str {
         let (english, french) = match self {
-            Self::Heading => ("Stay in touch", "Restons en contact"),
-            Self::Footer | Self::BannerUrl => ("", ""),
+            // The Web SDK leaves these out unless the app gives them.
+            Self::Heading
+            | Self::Footer
+            | Self::BannerUrl
+            | Self::SuccessMessage
+            | Self::ConfirmMessage => ("", ""),
             Self::EmailPlaceholder => ("Email address", "Adresse e-mail"),
             Self::PhonePlaceholder => ("Phone number", "Numéro de téléphone"),
             Self::Country => ("Country", "Pays"),
@@ -108,14 +124,6 @@ impl BuiltIn for FormString {
                 "L'inscription a échoué. Réessayez dans quelques minutes.",
             ),
             Self::SuccessHeading => ("You are signed up", "Vous êtes inscrit"),
-            Self::SuccessMessage => (
-                "You will hear from us soon.",
-                "Vous aurez bientôt de nos nouvelles.",
-            ),
-            Self::ConfirmMessage => (
-                "Open the email we sent you to confirm your address.",
-                "Ouvrez l'e-mail que nous vous avons envoyé pour confirmer votre adresse.",
-            ),
         };
         choose(language, english, french)
     }

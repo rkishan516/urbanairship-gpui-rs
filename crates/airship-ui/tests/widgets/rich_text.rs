@@ -1,7 +1,7 @@
-use airship_ui::{FocusScope, RichText, SpanStyle, TextSpan};
+use airship_ui::{DrawnText, FocusRing, FocusScope, RichText, SpanStyle, TextSpan};
 use gpui::{
-    Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
-    TestAppContext, VisualTestContext, div, point, px, relative,
+    Div, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
+    TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
 };
 
 use crate::{Stage, press, stage};
@@ -14,6 +14,7 @@ struct Page {
     spans: Vec<TextSpan>,
     max_lines: usize,
     centered: bool,
+    spacing: f32,
     opened: Vec<SharedString>,
 }
 
@@ -28,11 +29,13 @@ fn page(
             spans,
             max_lines: usize::MAX,
             centered,
+            spacing: 0.,
             opened: Vec::new(),
         },
         |page, _, cx| {
             let text = RichText::new("text", page.spans.clone())
                 .max_lines(page.max_lines)
+                .letter_spacing(px(page.spacing))
                 .on_link(
                     cx.listener(|stage: &mut Stage<Page>, link: &SharedString, _, _| {
                         stage.state.opened.push(link.clone());
@@ -140,7 +143,32 @@ fn rows_limit_and_font_size_decide_the_height(cx: &mut TestAppContext) {
     // "small " leaves no room for 90 px of large text, whose row is three times as high.
     assert_eq!(height(cx), px(LINE + 3. * LINE));
     set(cx, |page| page.spans = Vec::new());
-    assert_eq!(height(cx), px(LINE));
+    assert_eq!(height(cx), px(0.));
+}
+
+#[gpui::test]
+fn a_box_around_a_text_is_as_large_as_the_text(cx: &mut TestAppContext) {
+    for (words, width, height) in [
+        ("", 0., 0.),
+        ("a", 6., 17.),
+        ("a\nb\nc", 6., 50.5),
+        ("some words", 60., 17.),
+    ] {
+        let (_, cx) = stage(
+            cx,
+            move |_, _| words,
+            |words, _, _| {
+                let area = div()
+                    .debug_selector(|| "area".into())
+                    .text_size(px(FONT))
+                    .line_height(px(16.8))
+                    .child(RichText::new("text", [span(words)]));
+                div().flex().items_start().child(area).into_any_element()
+            },
+        );
+        let area = cx.debug_bounds("area").expect("the box is drawn").size;
+        assert_eq!(area, size(px(width), px(height)), "{words:?}");
+    }
 }
 
 #[gpui::test]
@@ -148,4 +176,456 @@ fn a_word_wider_than_the_box_breaks(cx: &mut TestAppContext) {
     let (_, cx) = page(cx, vec![span(&"x".repeat(45))], false);
     let bounds = cx.debug_bounds("text").expect("the text is drawn");
     assert_eq!(bounds.size.height, px(3. * LINE));
+}
+
+#[gpui::test]
+fn a_row_is_as_high_as_the_line_height_says(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let lines = |name: &'static str, size: f32, line: f32| {
+                let text = RichText::new(name, [span(&["a"; 10].join("\n"))]);
+                let text = text.text_size(px(size)).line_height(relative(line));
+                div().debug_selector(|| name.into()).child(text)
+            };
+            let page = div().child(lines("usual", 14., 1.2));
+            page.child(lines("tight", 10., 0.5)).into_any_element()
+        },
+    );
+    let heights = ["usual", "tight"].map(|name| {
+        let text = cx.debug_bounds(name).expect("the text is drawn");
+        text.size.height
+    });
+    assert_eq!(heights, [px(168.), px(50.)]);
+}
+
+#[gpui::test]
+fn text_that_fills_a_box_shows_the_rows_that_fit_in_the_middle(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| Vec::new(),
+        |_, _, cx| {
+            let rows = ["first\n", "second\n", "third"].map(|it| link(it, it.trim(), false));
+            let text = RichText::new("text", rows)
+                .fill_height()
+                .on_link(cx.listener(|stage, link: &SharedString, _, _| {
+                    stage.state.push(link.clone());
+                }));
+            div()
+                .h(px(50.))
+                .text_size(px(FONT))
+                .line_height(px(LINE))
+                .child(text)
+                .into_any_element()
+        },
+    );
+    for y in [3., 7., 23., 27., 43., 47.] {
+        cx.simulate_click(point(px(10.), px(y)), Modifiers::none());
+    }
+    let opened: Vec<SharedString> = stage.read_with(cx, |stage, _| stage.state.clone());
+    assert_eq!(opened, ["first", "first", "second", "second"]);
+}
+
+/// The left, top, right and bottom of each box with a line around it, once the link of a text
+/// with this row height has the focus.
+fn ring_of_link(cx: &mut TestAppContext, text: &'static str, row: f32) -> Vec<[f32; 4]> {
+    let (_, cx) = stage(
+        cx,
+        move |_, _| (text, row),
+        |&mut (text, row), _, _| {
+            let spans = [span("See "), link(text, "terms", false)];
+            div()
+                .focus_scope()
+                .w(px(60.))
+                .text_size(px(FONT))
+                .line_height(px(row))
+                .child(
+                    RichText::new("text", spans)
+                        .focus_ring(FocusRing::Auto)
+                        .on_link(|_, _, _| ()),
+                )
+                .into_any_element()
+        },
+    );
+    cx.update(|window, cx| window.focus_next(cx));
+    press(cx, "tab");
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let mut boxes = Vec::new();
+        for quad in window.painted_quads() {
+            let area = quad.bounds;
+            let sides = [area.left(), area.top(), area.right(), area.bottom()];
+            let sides = sides.map(|side| side.as_f32() / scale);
+            if quad.border_color.a > 0. && !boxes.contains(&sides) {
+                boxes.push(sides);
+            }
+        }
+        boxes
+    })
+}
+
+#[gpui::test]
+fn the_ring_of_a_link_lies_around_its_letters(cx: &mut TestAppContext) {
+    // The letters are from x = 24 to x = 54.
+    let ring = [[21., 10., 57., 30.], [22., 11., 56., 29.]];
+    assert_eq!(ring_of_link(cx, "terms", 40.), ring);
+}
+
+#[gpui::test]
+fn a_link_in_two_distant_rows_has_two_rings(cx: &mut TestAppContext) {
+    let first = [[21., 10., 57., 30.], [22., 11., 56., 29.]];
+    let second = [[-3., 50., 39., 70.], [-2., 51., 38., 69.]];
+    let rings = [first, second].concat();
+    assert_eq!(ring_of_link(cx, "terms of use", 40.), rings);
+}
+
+/// The line around both rows is not a box.
+#[gpui::test]
+fn close_rows_of_a_link_have_no_rings_of_their_own(cx: &mut TestAppContext) {
+    assert!(ring_of_link(cx, "terms of use", 10.).is_empty());
+}
+
+fn marked(text: &str, bold: bool) -> TextSpan {
+    let style = SpanStyle {
+        bold,
+        highlight: Some(rgb(0xffd60a).into()),
+        highlight_radius: px(4.),
+        ..Default::default()
+    };
+    TextSpan::new(text.to_owned(), style)
+}
+
+/// Where the marks behind the words are: left, top, width and height, and
+/// then the radius of the corners at the left and at the right.
+fn marks(cx: &mut VisualTestContext) -> Vec<[f32; 6]> {
+    let (quads, scale) = cx.update(|it, _| (it.painted_quads(), it.scale_factor()));
+    let mut marks: Vec<[f32; 6]> = Vec::new();
+    for quad in quads {
+        let (area, corners) = (quad.bounds, quad.corner_radii);
+        let numbers = [
+            area.left(),
+            area.top(),
+            area.size.width,
+            area.size.height,
+            corners.top_left.max(corners.bottom_left),
+            corners.top_right.max(corners.bottom_right),
+        ];
+        let mark = numbers.map(|it| it.as_f32() / scale);
+        match marks.last_mut() {
+            // GPUI paints the corners of a box one by one.
+            Some(last) if last[..4] == mark[..4] => {
+                *last = std::array::from_fn(|ix| last[ix].max(mark[ix]));
+            }
+            _ => marks.push(mark),
+        }
+    }
+    marks
+}
+
+/// The letters of the test font are 27 device pixels high at this size, in a row of 40.
+#[gpui::test]
+fn a_mark_is_as_high_as_the_letters_and_round_only_at_its_ends(cx: &mut TestAppContext) {
+    let one = vec![span("a "), marked("bc ", false), marked("de", true)];
+    let (_, cx) = page(cx, one, false);
+    assert_eq!(marks(cx), [[12., 3., 30., 13.5, 4., 4.]]);
+}
+
+/// As in a browser, the space at which the row breaks belongs to the mark.
+#[gpui::test]
+fn a_mark_over_two_rows_has_its_corners_at_the_first_and_the_last_letter(cx: &mut TestAppContext) {
+    let spans = vec![span("a "), marked("seventeen letters here", false)];
+    let (_, cx) = page(cx, spans, false);
+    let rows = [
+        [12., 3., 18. * 6., 13.5, 4., 0.],
+        [0., 23., 4. * 6., 13.5, 0., 4.],
+    ];
+    assert_eq!(marks(cx), rows);
+}
+
+/// How far the lines under the words are below the top of the text, how long
+/// they are, and how high the text is.
+fn lines(cx: &mut VisualTestContext) -> (Vec<(f32, f32)>, f32) {
+    let (lines, scale) = cx.update(|it, _| (it.painted_underlines(), it.scale_factor()));
+    let lines = lines.iter().map(|line| {
+        let bounds = line.bounds;
+        (
+            bounds.top().as_f32() / scale,
+            bounds.size.width.as_f32() / scale,
+        )
+    });
+    let height = cx.debug_bounds("text").expect("it is drawn").size.height;
+    (lines.collect(), height.as_f32())
+}
+
+#[gpui::test]
+fn raised_and_lowered_words_leave_the_height_of_the_row_alone(cx: &mut TestAppContext) {
+    let shifted = |raise: f32| {
+        let style = SpanStyle {
+            underline: true,
+            size: Some(px(5.)),
+            raise: px(raise),
+            ..Default::default()
+        };
+        TextSpan::new("22", style)
+    };
+    let mut line_of = |spans: Vec<TextSpan>| {
+        let (_, cx) = page(cx, spans, false);
+        let (lines, height) = lines(cx);
+        assert_eq!(height, LINE, "the row");
+        lines[0]
+    };
+    let (level, width) = line_of(vec![span("x"), shifted(0.)]);
+    assert_eq!(width, 6.);
+    assert_eq!(line_of(vec![span("x"), shifted(8.)]), (level - 8., 6.));
+    assert_eq!(line_of(vec![span("x"), shifted(-9.)]), (level + 9., 6.));
+    assert_eq!(
+        line_of(vec![shifted(8.)]),
+        (level - 8., 6.),
+        "alone in a row"
+    );
+}
+
+fn set_spacing(stage: &Entity<Stage<Page>>, spacing: f32, cx: &mut VisualTestContext) {
+    stage.update(cx, |stage, cx| {
+        stage.state.spacing = spacing;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn underlined(text: &str) -> TextSpan {
+    let style = SpanStyle {
+        underline: true,
+        ..Default::default()
+    };
+    TextSpan::new(text.to_owned(), style)
+}
+
+/// The baselines are at 23, 52, 80.5 and 109.5 px. The letters of the test font reach 1.025 of
+/// the size up and 0.275 down, and a pixel is two device pixels. GPUI draws the line 4 px above
+/// the baseline, as the font gives its depth as a negative number.
+#[gpui::test]
+fn the_rows_of_a_text_have_their_baselines_at_device_pixels(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let text = RichText::new("text", [underlined("a\nb\nc\nd")]);
+            let text = text.text_size(px(24.)).line_height(relative(1.2));
+            div()
+                .debug_selector(|| "text".into())
+                .child(text)
+                .into_any_element()
+        },
+    );
+    let tops: Vec<_> = lines(cx).0.into_iter().map(|line| line.0).collect();
+    assert_eq!(tops, [19., 48., 76.5, 105.5]);
+}
+
+/// A browser counts what it adds after the last character too.
+#[gpui::test]
+fn letter_spacing_makes_a_text_longer_by_as_much_for_each_character(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![underlined("ten "), underlined("letter")], false);
+    for (spacing, width) in [(0., 60.), (1., 70.), (-1., 50.), (0.5, 65.)] {
+        set_spacing(&stage, spacing, cx);
+        assert_eq!(lines(cx), (vec![(12., width)], LINE), "{spacing}");
+    }
+}
+
+/// An accent is part of the letter before it.
+#[gpui::test]
+fn letter_spacing_does_not_part_an_accent_from_its_letter(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![underlined("e\u{301}a")], false);
+    let without = lines(cx).0[0].1;
+    set_spacing(&stage, 5., cx);
+    assert_eq!(lines(cx).0[0].1, without + 10.);
+}
+
+/// 20 characters of 6 px fit in 120 px, and 13 of 9 px.
+#[gpui::test]
+fn rows_break_and_links_are_where_letter_spacing_puts_them(cx: &mut TestAppContext) {
+    let spans = vec![span("seven words "), link("go here", "a", false)];
+    let (stage, cx) = page(cx, spans, true);
+    let height = |cx: &mut VisualTestContext| lines(cx).1;
+    assert_eq!(height(cx), LINE);
+    set_spacing(&stage, 3., cx);
+    assert_eq!(height(cx), 2. * LINE);
+    // The second row is 63 px long and in the middle of 120.
+    for (x, hits) in [(27., 0), (30., 1), (90., 2), (93., 2)] {
+        cx.simulate_click(point(px(x), px(LINE * 1.5)), Modifiers::none());
+        assert_eq!(opened(&stage, cx).len(), hits, "{x}");
+    }
+}
+
+type Place = fn(Div, RichText) -> Div;
+
+/// Draws a text of 30 px by 20 in a box of 201 by 61 device pixels, two for each pixel.
+fn placed(cx: &mut TestAppContext, place: Place) -> DrawnText {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (place, DrawnText::default()),
+        |(place, drawn), _, _| {
+            let text = RichText::new("text", [span("words")]).track_text(drawn);
+            let area = div().relative().w(px(100.5)).h(px(30.5));
+            let area = area.text_size(px(FONT)).line_height(relative(LINE / FONT));
+            div().child(place(area, text)).into_any_element()
+        },
+    );
+    stage.read_with(cx, |stage, _| stage.state.1.clone())
+}
+
+/// GPUI moves the box of an element to a whole device pixel. The words stay where they are.
+#[gpui::test]
+fn words_are_placed_at_parts_of_a_pixel(cx: &mut TestAppContext) {
+    let centred = placed(cx, |area, text| {
+        area.flex().items_center().justify_center().child(text)
+    });
+    let left = placed(cx, |area, text| {
+        area.child(text.absolute().left(relative(0.75 / 201.)).top(px(5.)))
+    });
+    let centre = placed(cx, |area, text| {
+        area.child(text.w_full().text_center().top(px(5.)))
+    });
+    let right = placed(cx, |area, text| {
+        area.child(
+            text.absolute()
+                .right(relative(0.75 / 201.))
+                .top(px(5.))
+                .text_right(),
+        )
+    });
+    for (name, drawn, start, top) in [
+        ("centred box", centred, 35.25, 5.25),
+        ("left", left, 0.375, 5.),
+        ("centred row", centre, 35.25, 5.),
+        ("right", right, 70.125, 5.),
+    ] {
+        let under = |x: f32, y: f32| drawn.place_at(point(px(x), px(y))).expect("a row").under;
+        let (middle, end) = (top + 10., start + 30.);
+        assert_eq!(
+            under(start - 0.05, middle),
+            None,
+            "{name}: before the words"
+        );
+        assert_eq!(
+            under(start + 0.05, middle),
+            Some(0),
+            "{name}: the first letter"
+        );
+        assert_eq!(
+            under(end - 0.05, middle),
+            Some(4),
+            "{name}: the last letter"
+        );
+        assert_eq!(under(end + 0.05, middle), None, "{name}: after the words");
+        assert_eq!(under(start + 1., top - 0.05), None, "{name}: above the row");
+        assert_eq!(under(start + 1., top + 0.05), Some(0), "{name}: in the row");
+    }
+}
+
+/// A browser cuts the height of a row to a sixty-fourth of a device pixel, which adds up: 20 rows
+/// of 15.6 px are 623.75 device pixels high and not 624.
+#[gpui::test]
+fn many_short_texts_are_as_high_together_as_in_a_browser(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| DrawnText::default(),
+        |drawn, _, _| {
+            let text = |ix: usize| RichText::new(("text", ix), [span("words")]);
+            div()
+                .text_size(px(13.))
+                .line_height(relative(1.2))
+                .children((0..20).map(text))
+                .child(text(20).track_text(drawn))
+                .into_any_element()
+        },
+    );
+    let drawn = stage.read_with(cx, |stage, _| stage.state.clone());
+    let under = |y: f32| drawn.place_at(point(px(1.), px(y))).expect("a row").under;
+    assert_eq!(under(311.8), None);
+    assert_eq!(under(311.95), Some(0));
+}
+
+/// GPUI would round the 3.6 device pixels to 4.
+#[gpui::test]
+fn raised_text_is_at_a_part_of_a_pixel(cx: &mut TestAppContext) {
+    let drawn = placed(cx, |area, text| area.pt(px(5.)).child(text.raised(px(1.8))));
+    let under = |y: f32| drawn.place_at(point(px(1.), px(y))).expect("a row").under;
+    assert_eq!(under(3.1), None);
+    assert_eq!(under(3.3), Some(0));
+}
+
+#[gpui::test]
+fn a_text_is_as_high_as_its_rows_at_each_scale_of_the_display(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (0, 0.),
+        |(rows, line), _, _| {
+            let text = RichText::new("text", [span(&vec!["words"; *rows].join("\n"))]);
+            div()
+                .flex()
+                .flex_col()
+                .text_size(px(FONT))
+                .line_height(px(*line))
+                .child(text)
+                .child(div().debug_selector(|| "below".into()).size(px(LINE)))
+                .into_any_element()
+        },
+    );
+    let mut wrong = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for line in [16.8, 18., 19.2, 20., 21., 48.] {
+            for rows in 1..=26 {
+                stage.update(cx, |stage, cx| {
+                    stage.state = (rows, line);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let below = cx.debug_bounds("below").expect("the box is drawn");
+                let height = f32::from(below.origin.y);
+                if (height - rows as f32 * line).abs() > 1.5 / scale {
+                    let high = height / line;
+                    wrong.push(format!("{scale}: {rows} rows of {line} px are {high:.1}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// Both ways to measure a text agree, the exact one and the one for a row of whole pixels.
+#[gpui::test]
+fn a_line_break_at_the_end_adds_no_row(cx: &mut TestAppContext) {
+    for line in [16.8, 20.] {
+        for (words, rows) in [
+            ("", 0.),
+            (" ", 1.),
+            ("\n", 1.),
+            ("\n\n", 2.),
+            ("one\n", 1.),
+            ("one\n\n", 2.),
+            ("\none", 2.),
+            ("one\n\ntwo", 3.),
+        ] {
+            let (_, cx) = stage(
+                cx,
+                move |_, _| (words, line),
+                |(words, line), _, _| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_size(px(FONT))
+                        .line_height(px(*line))
+                        .child(RichText::new("text", [span(words)]))
+                        .child(div().debug_selector(|| "below".into()).size(px(LINE)))
+                        .into_any_element()
+                },
+            );
+            let below = cx.debug_bounds("below").expect("the box is drawn");
+            let height = f32::from(below.origin.y);
+            assert!((height - rows * line).abs() <= 0.5, "{words:?}: {height}");
+        }
+    }
 }

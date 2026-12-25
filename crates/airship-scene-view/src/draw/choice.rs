@@ -3,7 +3,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::SceneEvent;
-use airship_ui::Button;
+use airship_ui::{Button, FocusRing};
 use gpui::{
     AnyElement, Context, Div, ElementId, Hsla, MouseButton, Role, SharedString, Toggled, Window,
     div, prelude::*, px,
@@ -77,6 +77,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let inside = self.inside(view, slot);
+        self.add_line_break(view.id);
         let mut children = self.draw_backdrops(view.id, &toggle.backgrounds, inside, cx);
         children.extend(self.draw(&toggle.view, inside, window, cx));
         let mut frame = Frame::column(children).with_role(match toggle.kind {
@@ -180,7 +181,7 @@ impl SceneView {
             .disabled(!self.state.is_enabled(node))
             // The score is dimmed as a whole.
             .opacity(1.)
-            .focus_ring(self.focus_ring())
+            .focus_ring(FocusRing::Auto)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let event = SceneEvent::ScoreSelected { input: node, score };

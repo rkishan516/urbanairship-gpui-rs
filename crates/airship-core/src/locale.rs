@@ -31,6 +31,8 @@ impl Locale {
         self.country.as_deref()
     }
 
+    /// The language of the user interface. On Windows the country is the one of the regional
+    /// format, where that is for the same language.
     pub fn system() -> Self {
         sys_locale::get_locale()
             .and_then(|tag| tag.parse().ok())
@@ -38,7 +40,30 @@ impl Locale {
                 language: "en".to_owned(),
                 country: None,
             })
+            .in_region_of(regional_format())
     }
+
+    /// Edge and WebView2 choose the locale of `Intl` this way.
+    fn in_region_of(mut self, format: Option<Self>) -> Self {
+        if let Some(Self { language, country }) = format
+            && language == self.language
+            && country.is_some()
+        {
+            self.country = country;
+        }
+        self
+    }
+}
+
+#[cfg(windows)]
+fn regional_format() -> Option<Locale> {
+    let format = windows_registry::CURRENT_USER.open(r"Control Panel\International");
+    format.ok()?.get_string("LocaleName").ok()?.parse().ok()
+}
+
+#[cfg(not(windows))]
+fn regional_format() -> Option<Locale> {
+    None
 }
 
 impl FromStr for Locale {
@@ -93,33 +118,9 @@ impl fmt::Display for Locale {
 
 /// The parts the host chose. A missing one comes from the system.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "StoredChoice")]
 struct Choice {
     language: Option<String>,
     country: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum StoredChoice {
-    /// Written by earlier versions.
-    Whole(Locale),
-    Parts {
-        language: Option<String>,
-        country: Option<String>,
-    },
-}
-
-impl From<StoredChoice> for Choice {
-    fn from(stored: StoredChoice) -> Self {
-        match stored {
-            StoredChoice::Whole(locale) => Self {
-                language: Some(locale.language),
-                country: locale.country,
-            },
-            StoredChoice::Parts { language, country } => Self { language, country },
-        }
-    }
 }
 
 struct Inner {
@@ -136,7 +137,7 @@ impl Inner {
         if *choice == Choice::default() {
             return self.storage.remove(KEY);
         }
-        if !self.privacy.is_data_collection_enabled() && self.storage.get(KEY)?.is_none() {
+        if self.privacy.chosen().is_empty() && self.storage.get(KEY)?.is_none() {
             return Ok(());
         }
         self.storage.write(KEY, choice)
@@ -247,4 +248,27 @@ fn parse_part(
         parse(text).ok_or_else(|| Error::InvalidValue(format!("invalid locale part {text:?}")))
     })
     .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_country_is_the_one_of_a_regional_format_in_the_same_language() {
+        for (interface, format, expected) in [
+            ("en-US", Some("en-IN"), "en-IN"),
+            ("en", Some("en-IN"), "en-IN"),
+            ("en-US", Some("en-US"), "en-US"),
+            ("en-US", Some("de-DE"), "en-US"),
+            ("en-US", Some("en-150"), "en-US"),
+            ("en-US", Some("en"), "en-US"),
+            ("en-US", None, "en-US"),
+        ] {
+            let interface: Locale = interface.parse().unwrap();
+            let format = format.map(|tag| tag.parse().unwrap());
+            let locale = interface.clone().in_region_of(format.clone());
+            assert_eq!(locale.to_string(), expected, "{interface} with {format:?}");
+        }
+    }
 }

@@ -1,7 +1,10 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    super::frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+    super::{
+        copies::pixels_in,
+        frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+    },
     *,
 };
 
@@ -15,8 +18,8 @@ fn svg(content: &str) -> String {
 
 /// The colours of the first frame, blue first.
 fn pixels(file: String) -> gpui::Result<Vec<[u8; 4]>> {
-    let image = decode(file.into_bytes())?.image;
-    let bytes = image.as_bytes(0).unwrap_or_default();
+    let copies = decode(file.into_bytes())?.copies;
+    let bytes = copies.largest().as_bytes(0).unwrap_or_default();
     Ok(bytes.as_chunks::<4>().0.to_vec())
 }
 
@@ -131,7 +134,7 @@ fn a_picture_is_drawn_with_twice_its_pixels() {
         </svg>"##;
     let decoded = decode(file.trim().as_bytes().to_vec()).unwrap();
     assert_eq!(decoded.natural_size, size(px(200.), px(100.)));
-    let pixels = decoded.image.as_bytes(0).unwrap().as_chunks::<4>().0;
+    let pixels = pixels_in(decoded.copies.largest());
     assert_eq!(pixels.len(), 400 * 200);
     let at = |x: usize, y: usize| pixels[y * 400 + x];
     assert_eq!(at(2, 2), [0; 4], "outside the circle");
@@ -148,7 +151,7 @@ fn a_large_picture_is_drawn_smaller() {
         let decoded = decode(file.into_bytes()).unwrap();
         let natural = decoded.natural_size;
         assert_eq!(natural, size(px(width as f32), px(height as f32)));
-        let bytes = decoded.image.as_bytes(0).unwrap();
+        let bytes = decoded.copies.largest().as_bytes(0).unwrap();
         assert!(bytes.len() as u64 <= MAX_DECODED_BYTES);
         assert!(bytes.len() as f64 >= 4. * 8192. * f64::from(natural.height.min(px(1.))));
         assert!(bytes.iter().skip(3).step_by(4).any(|alpha| *alpha > 0));

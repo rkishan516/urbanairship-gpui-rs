@@ -12,16 +12,18 @@ use airship_layout::model::{
 };
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
+use airship_ui::{FocusRing, RoundClip, focus_ring_layer, round_clip, shows_focus_ring};
 use gpui::{
-    Anchored, AnyElement, Bounds, Context, Div, KeyDownEvent, Length, Pixels, Stateful, Window,
-    anchored, canvas, div, point, prelude::*, px, relative,
+    Anchored, AnyElement, Bounds, Context, Corners, Div, Hsla, KeyDownEvent, Length, Modifiers,
+    MouseButton, Pixels, Stateful, Window, anchored, canvas, div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::{ease, exit_duration};
 
-use crate::scene_view::{Phase, SceneView};
-use crate::style::{self, Extent, Slot};
+use crate::draw::can_scroll;
+use crate::scene_view::{Phase, PressOn, SceneView};
+use crate::style::{self, Extent, Shrink, Slot};
 
 /// The box that a placement puts around the layout.
 struct Panel {
@@ -31,9 +33,62 @@ struct Panel {
     shadow: Option<Shadow>,
     /// Whether a percentage of the height means something here.
     has_height: bool,
-    /// What it may take of the window. An embedded scene has the room that the
-    /// app gives it.
-    room: Option<gpui::Size<Pixels>>,
+    /// The window that it measures itself against. An embedded scene has the
+    /// room that the app gives it.
+    room: Option<Room>,
+}
+
+/// The window, and what a placement keeps clear of it.
+#[derive(Clone, Copy)]
+struct Room {
+    window: gpui::Size<Pixels>,
+    margin: Margin,
+}
+
+impl Room {
+    fn across(self) -> Side {
+        let margin = self.margin.start.max(0.) + self.margin.end.max(0.);
+        Side::new(self.window.width, margin)
+    }
+
+    fn down(self) -> Side {
+        let margin = self.margin.top.max(0.) + self.margin.bottom.max(0.);
+        Side::new(self.window.height, margin)
+    }
+}
+
+/// One direction of a [`Room`].
+#[derive(Clone, Copy)]
+struct Side {
+    whole: Pixels,
+    margin: Pixels,
+}
+
+impl Side {
+    fn new(whole: Pixels, margin: f64) -> Self {
+        Self {
+            whole,
+            margin: style::points(margin),
+        }
+    }
+
+    /// What the margin leaves of the window.
+    fn free(self) -> Pixels {
+        (self.whole - self.margin).max(px(0.))
+    }
+
+    /// A part of the window covers the panel with its margin, as a part of a
+    /// container covers an item with its margin.
+    fn part(self, part: f32) -> Pixels {
+        (self.whole * part - self.margin).clamp(px(0.), self.free())
+    }
+
+    fn extent(self, extent: Extent) -> Extent {
+        match extent {
+            Extent::Part(part) => Extent::Points(self.part(part).into()),
+            other => other,
+        }
+    }
 }
 
 impl SceneView {
@@ -56,8 +111,17 @@ impl SceneView {
         }
     }
 
-    pub(crate) fn is_modal(&self) -> bool {
-        matches!(self.state.layout().presentation, Presentation::Modal(_))
+    pub(crate) fn is_banner(&self) -> bool {
+        matches!(self.state.layout().presentation, Presentation::Banner(_))
+    }
+
+    /// Whether the scene keeps the user from the app until it is closed.
+    pub(crate) fn takes_window(&self) -> bool {
+        let Presentation::Modal(modal) = &self.state.layout().presentation else {
+            return false;
+        };
+        let placement = modal.placements.resolve(self.state.environment());
+        !placement.web.ignore_shade
     }
 
     /// The layout in its box, with the keys that work everywhere in it.
@@ -66,7 +130,7 @@ impl SceneView {
         panel: Panel,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> RoundClip<Stateful<Div>> {
         let size = &panel.size;
         let outer = Size {
             width: size.width,
@@ -77,13 +141,25 @@ impl SceneView {
         if !panel.has_height {
             parent.height = Extent::Hug;
         }
-        let slot = Slot::new(outer, parent);
+        let mut slot = Slot::new(outer, parent);
+        if let Some(room) = panel.room {
+            slot.width = room.across().extent(slot.width);
+            slot.height = room.down().extent(slot.height);
+        }
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
-        let inside = slot
+        let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
+        let background = panel.background.as_ref();
+        let background = background.map(|it| style::hsla(self.state.color(it)));
+        inside.behind = background.filter(Hsla::is_opaque);
         let view = self.state.layout().view.clone();
+        let hugs = !inside.height.is_known();
+        let scrolls = hugs && can_scroll(&view);
+        if scrolls {
+            inside.shrink = Shrink::ToRoom;
+        }
         let content = self.draw(&view, inside, window, cx);
 
         let mut element = div()
@@ -92,36 +168,64 @@ impl SceneView {
             .relative()
             .flex()
             .flex_col();
-        element = style::round(slot.apply(element), corners)
-            .max_w_full()
-            .max_h_full();
+        element = style::round(slot.apply(element), corners).max_w_full();
+        // In the Web SDK, content that cannot scroll makes its box higher than the window.
+        let outgrows_window = hugs && !scrolls && panel.room.is_some();
+        if !outgrows_window {
+            element = element.max_h_full();
+        }
         let limits = element.style();
-        let within_width = |it| limit(it, panel.room.map(|room| room.width));
-        let within_height = |it| limit(it, panel.room.map(|room| room.height));
+        let within_width = |it| limit(it, panel.room.map(Room::across));
+        let within_height = |it| limit(it, panel.room.map(Room::down));
         limits.min_size.width = size.min_width.and_then(within_width);
         limits.min_size.height = size.min_height.and_then(within_height);
         limits.max_size.width = (size.max_width.and_then(within_width)).or(limits.max_size.width);
-        limits.max_size.height =
-            (size.max_height.and_then(within_height)).or(limits.max_size.height);
-        if let Some(color) = &panel.background {
-            element = element.bg(style::hsla(self.state.color(color)));
+        limits.max_size.height = match size.max_height {
+            Some(Dimension::Points(value)) if outgrows_window => Some(style::points(value).into()),
+            Some(other) => within_height(other),
+            None => None,
         }
-        if let Some(color) = &panel.border.stroke_color
-            && border_width > 0.
-        {
-            element = element
-                .border(style::points(border_width))
-                .border_color(style::hsla(self.state.color(color)));
+        .or(limits.max_size.height);
+        let border = style::points(border_width);
+        if let Some(color) = background {
+            element = element.bg(color);
         }
+        element = style::outline(element, &panel.border, &self.state);
         let shadow = panel.shadow.as_ref();
         if let Some(shadow) = shadow.and_then(|it| style::shadow(it, &self.state)) {
             element = element.shadow(vec![shadow]);
         }
-        element
+        let ring = self.panel_ring(window, cx);
+        let radii = Corners {
+            top_left: style::points(corners.top_left),
+            top_right: style::points(corners.top_right),
+            bottom_right: style::points(corners.bottom_right),
+            bottom_left: style::points(corners.bottom_left),
+        };
+        // The content covers what is inside the edge, as in a browser.
+        let element = element
             .overflow_hidden()
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.is_press_taken = false))
+            .children(ring.map(|ring| focus_ring_layer(ring, radii, border)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.is_press_taken = false;
+                this.texts.press = PressOn::Nothing;
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
             .child(self.measure_frame(cx))
-            .children(content)
+            .child(self.follow_selection(cx))
+            .children(content);
+        round_clip(element).focus_ring_outside(ring)
+    }
+
+    /// The ring of the scene as a whole, while it has the keyboard itself.
+    fn panel_ring(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusRing> {
+        let is_stop = match self.state.layout().presentation {
+            Presentation::Modal(_) => !self.draws_stop.get(),
+            Presentation::Banner(_) => self.state.is_message_tappable(),
+            Presentation::Embedded(_) => false,
+        };
+        let is_marked = is_stop && shows_focus_ring(&"panel".into(), &self.focus, window, cx);
+        is_marked.then_some(FocusRing::Auto)
     }
 
     /// Tells the scene how large it is, for the selectors that ask.
@@ -157,6 +261,14 @@ impl SceneView {
     }
 
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "a"
+            && event.keystroke.modifiers == Modifiers::secondary_key(cx)
+            && self.host_style.selectable_text
+        {
+            self.select_all(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.modifiers.modified() {
             return;
         }
@@ -193,26 +305,16 @@ impl SceneView {
     }
 }
 
-/// `dimension`, but no longer than `room`.
-fn limit(dimension: Dimension, room: Option<Pixels>) -> Option<Length> {
-    match dimension {
-        Dimension::Points(value) => {
-            let length = style::points(value);
-            Some(room.map_or(length, |room| length.min(room)).into())
+/// `dimension`, but no longer than what `side` has free.
+fn limit(dimension: Dimension, side: Option<Side>) -> Option<Length> {
+    match (dimension, side) {
+        (Dimension::Points(value), Some(side)) => {
+            Some(style::points(value).min(side.free()).into())
         }
-        Dimension::Percent(value) => Some(relative((value as f32 / 100.).min(1.)).into()),
-        Dimension::Auto => None,
-    }
-}
-
-/// What the margin leaves of the window.
-fn room_within(viewport: gpui::Size<Pixels>, margin: Margin) -> gpui::Size<Pixels> {
-    let left = |whole: Pixels, before: f64, after: f64| {
-        (whole - style::points(before.max(0.) + after.max(0.))).max(px(0.))
-    };
-    gpui::Size {
-        width: left(viewport.width, margin.start, margin.end),
-        height: left(viewport.height, margin.top, margin.bottom),
+        (Dimension::Points(value), None) => Some(style::points(value).into()),
+        (Dimension::Percent(value), Some(side)) => Some(side.part(value as f32 / 100.).into()),
+        (Dimension::Percent(value), None) => Some(relative((value as f32 / 100.).min(1.)).into()),
+        (Dimension::Auto, _) => None,
     }
 }
 

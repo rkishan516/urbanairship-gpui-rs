@@ -23,13 +23,28 @@ pub(super) struct Clock {
     timer: Option<Task<()>>,
 }
 
+impl Clock {
+    /// The time since the last call, which the state has yet to hear of.
+    fn pass(&mut self, now: Instant) -> Duration {
+        let Some(told) = &mut self.told else {
+            return Duration::ZERO;
+        };
+        now.duration_since(std::mem::replace(told, now))
+    }
+
+    /// Lets the clock stand still, and returns what it still has to tell.
+    pub fn stop(&mut self, now: Instant) -> Duration {
+        std::mem::take(self).pass(now)
+    }
+}
+
 impl SceneView {
     /// Starts or stops the clock. It stands still while nobody can see the
     /// scene. A banner that the user points at, drags or has the keyboard in goes
-    /// on, as in the web SDK.
+    /// on, and the exit motion counts, both as in the web SDK.
     pub(crate) fn sync_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let runs =
-            matches!(self.phase, Phase::Shown { .. }) && self.is_on_page && window.is_visible();
+        let is_there = matches!(self.phase, Phase::Shown { .. } | Phase::Leaving { .. });
+        let runs = is_there && self.is_on_page && window.is_visible();
         let now = cx.background_executor().now();
         if runs {
             self.clock.told.get_or_insert(now);
@@ -60,20 +75,14 @@ impl SceneView {
     fn limit_wait_for(&mut self, media: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         let timeout = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(MEDIA_TIMEOUT).await;
-            this.update_in(cx, |this, window, cx| {
-                this.apply(SceneEvent::MediaReady(media), window, cx);
-            })
-            .ok();
+            Self::arrive(&this, SceneEvent::MediaReady(media), cx);
         });
         self.media_timeouts.insert(media, timeout);
     }
 
     /// Tells the state about the time since it last heard of it.
-    fn catch_up(&mut self, now: Instant) -> Vec<SceneEffect> {
-        let Some(told) = &mut self.clock.told else {
-            return Vec::new();
-        };
-        let passed = now.duration_since(std::mem::replace(told, now));
+    pub(super) fn catch_up(&mut self, now: Instant) -> Vec<SceneEffect> {
+        let passed = self.clock.pass(now);
         if passed.is_zero() {
             return Vec::new();
         }
@@ -90,8 +99,9 @@ impl SceneView {
             let wait = at.duration_since(cx.background_executor().now());
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
+                this.update(cx, |this, _| this.clock.wakes_at = None).ok();
+                // Fails while no window draws the scene. The next one that does plans again.
                 this.update_in(cx, |this, window, cx| {
-                    this.clock.wakes_at = None;
                     this.apply(SceneEvent::Tick(Duration::ZERO), window, cx);
                 })
                 .ok();

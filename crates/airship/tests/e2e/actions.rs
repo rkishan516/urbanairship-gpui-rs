@@ -3,10 +3,11 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use airship::{
-    Action, ActionContext, ActionOutcome, DisplayOutcome, Error, Permission, PermissionStatus,
-    Result, ScheduleState,
+    Action, ActionContext, ActionOutcome, DisplayOutcome, Error, Permission, PermissionDelegate,
+    PermissionStatus, Result, ScheduleState,
 };
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::support::{App, FakeHost, FakePermission, World, field, packed_layout, scene_on_screen};
@@ -200,6 +201,72 @@ async fn a_scene_asks_for_push_and_reports_the_answer() {
     app.finish().await;
 }
 
+/// Notes for each request whether a user gesture started it.
+#[derive(Default)]
+struct NotesGestures(Mutex<Vec<bool>>);
+
+#[async_trait]
+impl PermissionDelegate for NotesGestures {
+    async fn check(&self) -> PermissionStatus {
+        PermissionStatus::NotDetermined
+    }
+
+    async fn request(&self) -> PermissionStatus {
+        PermissionStatus::NotDetermined
+    }
+
+    async fn request_permission(&self, is_user_interaction: bool) -> PermissionStatus {
+        self.0.lock().push(is_user_interaction);
+        self.request().await
+    }
+}
+
+#[tokio::test]
+async fn a_delegate_learns_whether_a_user_gesture_ran_the_action() {
+    let app = App::registered().await;
+    let delegate = Arc::new(NotesGestures::default());
+    let permissions = app.airship.permissions();
+    permissions.set_delegate(Permission::Location, delegate.clone());
+    let ask = json!({ "prompt_permission_action": { "permission": "location" } });
+    app.run(ask.clone(), ActionContext::user_interaction())
+        .await;
+    app.run(ask, ActionContext::passive()).await;
+    assert_eq!(*delegate.0.lock(), [true, false]);
+    app.finish().await;
+}
+
+/// As on the web, where a scene does not tell its own requests from those of the user.
+#[tokio::test]
+async fn a_request_of_a_scene_counts_as_one_of_the_user() {
+    let world = World::new().await;
+    let page = json!({
+        "identifier": "welcome",
+        "display_actions": { "prompt_permission_action": { "permission": "location" } },
+        "view": { "type": "empty_view" },
+    });
+    let view = json!({
+        "type": "pager_controller",
+        "identifier": "pages",
+        "view": { "type": "pager", "items": [page] },
+    });
+    let messages = json!({ "in_app_messages": [scene_on_screen("harbour", view)] });
+    world
+        .server
+        .set_remote_data_payload("in_app_messages", messages);
+    let app = world.launch();
+    let delegate = Arc::new(NotesGestures::default());
+    let permissions = app.airship.permissions();
+    permissions.set_delegate(Permission::Location, delegate.clone());
+    app.create_channel().await;
+    app.wait_for(app.airship.track_screen("harbour"))
+        .await
+        .unwrap();
+    let _scene = app.next_display().await.open_scene();
+    app.until_events("in_app_permission_result", 1).await;
+    assert_eq!(*delegate.0.lock(), [true]);
+    app.finish().await;
+}
+
 #[tokio::test]
 async fn schedules_can_be_added_and_cancelled() {
     let app = App::registered().await;
@@ -293,4 +360,93 @@ async fn a_landing_page_does_not_need_remote_data() {
     app.click(json!({ "scene_action": { "dsl": packed } }))
         .await;
     app.next_display().await.close(DisplayOutcome::Finished);
+}
+
+/// The router of an app that lives below `https://tidewater.example/app`.
+fn router(went: Arc<parking_lot::Mutex<Vec<String>>>) -> Arc<dyn airship::NavigationHandler> {
+    let base = "https://tidewater.example/app".parse().unwrap();
+    Arc::new(airship::RouterNavigation::new(base, move |path: String| {
+        let went = went.clone();
+        async move {
+            // A router that asks its guards before it answers.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if path.starts_with("/gone") {
+                return Err("no such page");
+            }
+            went.lock().push(path);
+            Ok(())
+        }
+    }))
+}
+
+#[tokio::test]
+async fn a_router_gets_the_paths_below_its_base_and_the_sdk_waits_for_it() {
+    let app = App::registered().await;
+    let went = Arc::default();
+    app.airship
+        .set_navigation_handler(Some(router(Arc::clone(&went))));
+    app.click(
+        json!({ "open_external_url_action": "https://tidewater.example/app/deals?id=1#top" }),
+    )
+    .await;
+    assert_eq!(*went.lock(), ["/deals?id=1#top"]);
+    app.click(json!({ "deep_link_action": "https://tidewater.example/elsewhere" }))
+        .await;
+    assert_eq!(went.lock().len(), 1);
+    assert_eq!(
+        app.host.did(),
+        ["opened https://tidewater.example/elsewhere"]
+    );
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_path_the_router_refuses_is_opened_by_the_sdk() {
+    let app = App::registered().await;
+    let went = Arc::default();
+    app.airship
+        .set_navigation_handler(Some(router(Arc::clone(&went))));
+    app.click(json!({ "open_external_url_action": "https://tidewater.example/app/gone?id=1" }))
+        .await;
+    assert!(went.lock().is_empty());
+    assert_eq!(
+        app.host.did(),
+        ["opened https://tidewater.example/app/gone?id=1"]
+    );
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_relative_url_starts_from_the_address_of_the_app() {
+    let app = App::registered().await;
+    let page = "https://tidewater.example/app/home".parse().unwrap();
+    app.airship.set_url(&page);
+    app.click(json!({ "open_external_url_action": "deals?id=1" }))
+        .await;
+    assert_eq!(
+        app.host.did(),
+        ["opened https://tidewater.example/app/deals?id=1"]
+    );
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_relative_url_that_the_router_leaves_is_opened_from_its_base() {
+    let app = App::registered().await;
+    let went = Arc::default();
+    app.airship
+        .set_navigation_handler(Some(router(Arc::clone(&went))));
+    for refused_or_outside in ["/app/gone?id=1", "/elsewhere"] {
+        app.click(json!({ "open_external_url_action": refused_or_outside }))
+            .await;
+    }
+    assert!(went.lock().is_empty());
+    assert_eq!(
+        app.host.did(),
+        [
+            "opened https://tidewater.example/app/gone?id=1",
+            "opened https://tidewater.example/elsewhere"
+        ]
+    );
+    app.finish().await;
 }

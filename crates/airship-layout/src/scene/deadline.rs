@@ -21,7 +21,7 @@ impl SceneState {
     ///
     /// [`PagerPosition::progress`]: super::PagerPosition::progress
     pub fn next_deadline(&self) -> Option<Duration> {
-        if self.is_over {
+        if !self.is_open() {
             return None;
         }
         let variables = self.variables.iter().filter_map(|it| it.next_expiry());

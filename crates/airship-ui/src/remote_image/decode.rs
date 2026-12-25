@@ -1,36 +1,99 @@
 use std::{
+    fmt,
     io::{self, Cursor},
     iter::Take,
-    sync::Arc,
+    sync::{Arc, atomic::AtomicUsize},
 };
 
-use gpui::{ImageFormat, Pixels, RenderImage, Size, px};
+use gpui::{ImageFormat, Pixels, RenderImage, Size, px, size};
 use image::{
     AnimationDecoder, DynamicImage, Frame, Frames, ImageDecoder, ImageReader, Limits, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     metadata::Orientation,
 };
 
-use super::{frames, svg};
+use super::{copies::Copies, frames, svg};
 
-/// What the pixels of one image may take in memory, over all its frames. Enough
-/// for a photo of 8K. A file of a few kilobytes can ask for gigabytes.
+/// What the pixels of one image may take in memory, over all its frames. The
+/// smaller copies come on top, a third of that at most.
 pub(super) const MAX_DECODED_BYTES: u64 = 128 * 1024 * 1024;
+/// What a still image may take while it is decoded, so that a large photo can be
+/// kept in a smaller size. A file of a few kilobytes can ask for gigabytes.
+const MAX_STILL_BYTES: u64 = 512 * 1024 * 1024;
 /// How far into a file `<svg` is looked for. A licence can come before it.
 const SVG_HEAD_BYTES: usize = 16 * 1024;
 const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// A frame costs memory of its own, also when it has only one pixel.
 const MAX_FRAMES: u64 = 1000;
 
-pub(super) struct Decoded {
-    pub image: Arc<RenderImage>,
+/// An image that is decoded and ready to be drawn. Clones share its pixels.
+#[derive(Clone)]
+pub struct LoadedImage {
+    pub(super) copies: Copies,
     /// The size at which one image pixel is one logical pixel.
-    pub natural_size: Size<Pixels>,
+    pub(super) natural_size: Size<Pixels>,
+    /// How many [`RemoteImage`](super::RemoteImage)s draw it.
+    pub(super) shown: Arc<AtomicUsize>,
 }
 
-/// An image that is too large is an error. An animation that is too long keeps
-/// the frames that fit.
-pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
+impl LoadedImage {
+    /// Reads the file of an image, as [`RemoteImage`](super::RemoteImage) does. It takes long
+    /// for a large image, so do it in the background.
+    pub fn decode(bytes: Vec<u8>) -> Result<Self, ImageError> {
+        let is_foreign = is_foreign(&bytes);
+        let is_known = sniff(&bytes).is_some();
+        decode(bytes).map_err(|error| {
+            if is_foreign || is_known {
+                ImageError::NotDrawable(format!("{error:#}"))
+            } else {
+                ImageError::NotAnImage
+            }
+        })
+    }
+
+    pub(super) fn new(copies: Copies, natural_size: Size<Pixels>) -> Self {
+        Self {
+            copies,
+            natural_size,
+            shown: Arc::default(),
+        }
+    }
+
+    /// The memory that the pixels take, over all frames and sizes.
+    pub fn bytes(&self) -> usize {
+        let pixels = |copy: &Arc<RenderImage>| {
+            let frames = 0..copy.frame_count();
+            let frames = frames.filter_map(|frame| copy.as_bytes(frame));
+            frames.map(<[u8]>::len).sum::<usize>()
+        };
+        self.copies.iter().map(pixels).sum()
+    }
+}
+
+/// Why a file does not become a [`LoadedImage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageError {
+    /// No browser would show it either.
+    NotAnImage,
+    /// It starts like an image, but it is damaged, too large or of a kind that is not drawn
+    /// here, such as AVIF. A browser may show it.
+    NotDrawable(String),
+}
+
+impl fmt::Display for ImageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAnImage => f.write_str("the file is not an image"),
+            Self::NotDrawable(reason) => write!(f, "the image cannot be drawn: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for ImageError {}
+
+/// A photo that is too large is kept smaller, and an animation that is too long keeps
+/// the frames that fit. An image that is far too large is an error.
+pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<LoadedImage> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(failure("the image file is too large").into());
     }
@@ -68,12 +131,12 @@ pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
             still(reader.into_decoder()?)?
         }
     };
-    let image = Arc::new(RenderImage::new(frames));
-    let natural_size = image.size(0).map(|pixels| px(i32::from(pixels) as f32));
-    Ok(Decoded {
-        image,
-        natural_size,
-    })
+    let (width, height) = frames[0].buffer().dimensions();
+    if width == 0 || height == 0 {
+        return Err(failure("the image has no pixels").into());
+    }
+    let natural_size = size(px(width as f32), px(height as f32));
+    Ok(LoadedImage::new(Copies::new(frames), natural_size))
 }
 
 pub(super) fn failure(message: &'static str) -> io::Error {
@@ -90,7 +153,11 @@ fn frames_that_fit((width, height): (u32, u32)) -> gpui::Result<usize> {
 }
 
 fn still(mut decoder: impl ImageDecoder) -> gpui::Result<Vec<Frame>> {
-    frames_that_fit(decoder.dimensions())?;
+    let (width, height) = decoder.dimensions();
+    let as_kept = u64::from(width) * u64::from(height) * 4;
+    if decoder.total_bytes().max(as_kept) > MAX_STILL_BYTES {
+        return Err(failure("the image has too many pixels").into());
+    }
     // Cameras save a photo as the sensor saw it, and note which side is up.
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder)?;
@@ -136,10 +203,20 @@ pub(super) fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
+/// Whether browsers know the format and this crate does not: AVIF, BMP or ICO.
+fn is_foreign(bytes: &[u8]) -> bool {
+    let is_avif =
+        bytes.get(4..8) == Some(b"ftyp") && matches!(bytes.get(8..12), Some(b"avif" | b"avis"));
+    is_avif || bytes.starts_with(b"BM") || bytes.starts_with(b"\0\0\x01\0")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        super::frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+        super::{
+            copies::size_in,
+            frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+        },
         *,
     };
 
@@ -157,8 +234,30 @@ mod tests {
         assert_eq!(sniff(b""), None);
     }
 
+    #[test]
+    fn a_file_that_browsers_may_show_is_told_from_one_that_is_no_image() {
+        let error = |bytes: &[u8]| LoadedImage::decode(bytes.to_vec()).err();
+        let drawable = include_bytes!("../../tests/fixtures/red.png");
+        assert_eq!(error(drawable), None);
+        for bytes in [&b""[..], b"\0\0\0", b"<!DOCTYPE html><html></html>"] {
+            assert_eq!(error(bytes), Some(ImageError::NotAnImage));
+        }
+        for bytes in [
+            &drawable[..40],
+            b"\0\0\0\x20ftypavif\0\0\0\0",
+            b"BM\x46\0\0\0",
+            b"\0\0\x01\0\x01\0",
+        ] {
+            let error = error(bytes);
+            assert!(
+                matches!(error, Some(ImageError::NotDrawable(_))),
+                "{error:?}"
+            );
+        }
+    }
+
     fn decoded(bytes: Vec<u8>) -> gpui::Result<Arc<RenderImage>> {
-        decode(bytes).map(|decoded| decoded.image)
+        decode(bytes).map(|decoded| decoded.copies.largest().clone())
     }
 
     /// Frames of one pixel on a canvas of `side` by `side`.
@@ -187,7 +286,7 @@ mod tests {
     fn frames_that_are_larger_than_the_picture_count_with_their_own_size() {
         let animation = decoded(gif_with_large_frames(100)).unwrap();
         assert_eq!(animation.frame_count(), 4, "each has 8 million pixels");
-        assert_eq!(animation.size(0).map(i32::from), gpui::size(1, 1));
+        assert_eq!(size_in(&animation, 0), gpui::size(1., 1.));
     }
 
     #[test]
@@ -206,6 +305,11 @@ mod tests {
         bytes.truncate(bytes.len() - 10);
         assert_eq!(decoded(bytes).unwrap().frame_count(), 2);
         assert!(decoded(gif(10, 0)).is_err());
+    }
+
+    #[test]
+    fn an_image_without_pixels_is_an_error() {
+        assert!(decoded(gif(0, 1)).is_err());
     }
 
     #[test]
@@ -233,7 +337,8 @@ mod tests {
         photo.write_to(&mut Cursor::new(&mut jpeg), format).unwrap();
         let red_and_size = |jpeg: Vec<u8>| {
             let decoded = decode(jpeg).unwrap();
-            let last_row = decoded.image.as_bytes(0).unwrap().rchunks(4).next();
+            let last_row = decoded.copies.largest().as_bytes(0).unwrap();
+            let last_row = last_row.rchunks(4).next();
             let is_red = last_row.is_some_and(|pixel| pixel[2] > 128);
             let size = decoded.natural_size.map(f32::from);
             (is_red, (size.width, size.height))

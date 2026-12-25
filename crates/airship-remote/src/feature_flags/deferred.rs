@@ -37,8 +37,6 @@ pub(super) struct Found {
     pub is_eligible: bool,
     #[serde(default)]
     pub variables: Option<Variables>,
-    #[serde(default)]
-    pub reporting_metadata: Option<Value>,
 }
 
 /// What an answer depends on. An answer to another question is worthless.

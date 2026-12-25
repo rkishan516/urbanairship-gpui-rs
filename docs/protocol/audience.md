@@ -132,12 +132,12 @@ credential and no extra headers. Timeout 61 s.
 {
   "platform": "web",
   "channel_id": "c-1", "contact_id": "u-1",
+  "tag_overrides": {}, "attribute_overrides": [],
   "state_overrides": {
     "notification_opt_in": false, "app_version": "1.2.3", "sdk_version": "2.25.2",
-    "locale_language": "en", "locale_country": "US"
+    "locale_country": "US", "locale_language": "en"
   },
-  "trigger": { "type": "custom_event_count", "goal": 1, "event": {} },
-  "tag_overrides": {}, "attribute_overrides": {}
+  "trigger": { "event": {}, "goal": 1, "type": "custom_event_count" }
 }
 ```
 
@@ -145,7 +145,7 @@ credential and no extra headers. Timeout 61 s.
 - `app_version` is left out when the app never configured one.
 - `tag_overrides` and `attribute_overrides` are recent local changes the server may not have yet.
   Web keeps an edit for 10 minutes after the server accepted it. They come from
-  `Identity::audience_overrides` and are left out when empty.
+  `Identity::audience_overrides`. Without an edit they are `{}` and `[]`, also for a flag.
 
 | Response | Outcome |
 | --- | --- |
@@ -163,8 +163,15 @@ credential and no extra headers. Timeout 61 s.
 The 307, 409 and 429 rules come from mobile. `Retry-After` is seconds, an ISO 8601 date or an HTTP date.
 Stored locations live in memory.
 
-A URL or `Location` outside the configured site's origin gets no request, because it would carry the
-app credential and the user's ids. Whether Airship ever serves deferred content from another origin
+The request goes to the host that the URL or `Location` names, whatever address the app configured, as
+on web (confirmed there for flags and the audience check). It carries the app credential and the
+user's ids, so only two kinds of host get one (ours): the configured site, and over https the domains
+`aswpapius.com` and `aswpapieu.com` with their subdomains. Any other gets no request. A flag then
+fails, and an automation is skipped. A site configured without https is a server for tests, and what
+it hands out does not lead to Airship's hosts.
+
+Airship's guide to custom domains says that its support has to commit the domain to the project, and
+that the URLs which Airship makes up are right from then on. Which host they name without that step
 is unconfirmed.
 
 ## Additional audience check
@@ -192,5 +199,5 @@ Automations that ask the same at the same time share one request. Different ques
 each other.
 
 In web, a refusal cancels the automation and a temporary failure holds it back. An enabled check
-without a URL lets the automation proceed; this crate reports it as `Error::InvalidValue` so the
-caller can decide.
+without a URL lets the automation proceed. A URL on a host that is not trusted (see above) gets
+no request. This crate reports it as `Error::InvalidValue`, and the automation is held back.

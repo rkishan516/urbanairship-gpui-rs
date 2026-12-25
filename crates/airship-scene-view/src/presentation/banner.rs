@@ -10,7 +10,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Role, Window, canvas, deferred, div, prelude::*, px,
 };
 
-use super::{Panel, ease, over_window, room_within};
+use super::{Panel, Room, ease, over_window};
 use crate::scene_view::{Phase, SceneView};
 use crate::style;
 
@@ -54,13 +54,13 @@ impl SceneView {
                 VerticalPosition::Center | VerticalPosition::Bottom => VerticalPosition::Bottom,
             },
         };
-        let mut reach = self.banner.area.get().size;
-        if reach.height == px(0.) {
-            reach = viewport;
+        let mut size = self.banner.area.get().size;
+        if size.height == px(0.) {
+            // Nothing is known before the first frame, so that one is out of sight.
+            size = viewport;
         }
         let margin = placement.margin;
-        reach.height += style::points(margin.top.max(0.) + margin.bottom.max(0.));
-        let appearance = self.appearance(home, reach, window, cx);
+        let appearance = self.banner_appearance(home, size, window, cx);
         let drag = self.drag_offset(window, cx);
 
         let panel = Panel {
@@ -69,7 +69,10 @@ impl SceneView {
             background: placement.background_color.clone(),
             shadow: placement.shadow.clone(),
             has_height: true,
-            room: Some(room_within(viewport, margin)),
+            room: Some(Room {
+                window: viewport,
+                margin,
+            }),
         };
         let is_tappable = self.state.is_message_tappable();
         let is_open = matches!(self.phase, Phase::Shown { .. });
@@ -79,15 +82,11 @@ impl SceneView {
             .role(if is_tappable {
                 Role::Button
             } else {
-                Role::Group
+                Role::Region
             })
             .aria_label(self.title())
             .track_focus(&self.focus.clone().tab_stop(is_tappable))
             .on_key_down(cx.listener(Self::press_key))
-            .focus_visible({
-                let ring = self.focus_ring();
-                move |style| style.border_2().border_color(ring)
-            })
             .left(appearance.shift.x)
             .top(appearance.shift.y + drag)
             // A click must not take focus from what the user works on.
@@ -135,7 +134,8 @@ impl SceneView {
             .overflow_hidden()
             .opacity(appearance.opacity);
         let layer = style::place(layer, placement.position, is_rtl);
-        let layer = style::pad(layer, margin, is_rtl).child(panel);
+        let layer = style::pad(layer, margin, is_rtl);
+        let layer = layer.child(style::round_half_up(panel, window));
         deferred(over_window(layer))
             .with_priority(PRIORITY)
             .into_any_element()
@@ -208,6 +208,7 @@ impl SceneView {
         home: Position,
         cx: &mut Context<Self>,
     ) {
+        let can_drag = can_drag && !self.is_selecting();
         let Some(press) = &mut self.banner.press else {
             return;
         };

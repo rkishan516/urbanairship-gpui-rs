@@ -5,9 +5,12 @@
 
 mod accessibility;
 mod controls;
+#[cfg(windows)]
+mod kerning;
 mod modal;
 mod remote_image;
 mod rich_text;
+mod round_clip;
 mod select;
 mod text_input;
 mod toast;

@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use super::SceneState;
 use super::async_view::AsyncViewPhase;
 use super::field::{Field, FieldStatus, Input};
 use super::form::FormStatus;
 use super::input::option_of;
+use super::{Life, SceneState};
 use crate::environment::Environment;
 use crate::model::{ActionsPayload, AirshipLayout, EventKind, NodeId, View, ViewKind};
 
@@ -32,8 +32,8 @@ pub struct PagerPosition {
     pub is_paused: bool,
 }
 
-/// What a video controller wants from a video. `None` leaves it to the
-/// video's own options.
+/// What a video controller wants from a video. `None` for a video without a
+/// controller, which follows its own options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VideoPlayback {
     pub is_playing: Option<bool>,
@@ -52,7 +52,7 @@ impl SceneState {
 
     /// False once the scene is dismissed.
     pub fn is_open(&self) -> bool {
-        !self.is_over
+        matches!(self.life, Life::Open)
     }
 
     /// Views that arrived in an async view are included.

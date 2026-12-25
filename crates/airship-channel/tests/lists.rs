@@ -16,7 +16,7 @@ use airship_core::{
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use support::{Session, settle};
+use support::Session;
 
 const CHANNEL: &str = "/api/subscription_lists/channels/channel-1";
 const CONTACT: &str = "/api/subscription_lists/contacts/anon";
@@ -105,6 +105,7 @@ async fn local_edits_show_at_once_and_for_ten_minutes_after_delivery() {
     let editor = subscriptions.edit().subscribe("local").unsubscribe("news");
     editor.apply().unwrap();
     assert_eq!(channel_lists(&session).await, ["local", "offers"]);
+    session.pass(1).await;
     session.pass(599).await;
     assert_eq!(channel_lists(&session).await, ["local", "offers"]);
     session.pass(1).await;
@@ -117,7 +118,7 @@ async fn refused_edits_stop_showing() {
     session.answer("/api/channels/sdk/batch/", 400, json!({}));
     let editor = session.identity.channel.subscriptions().edit();
     editor.subscribe("local").apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(channel_lists(&session).await, ["news", "offers"]);
 }
 
@@ -175,7 +176,7 @@ async fn lists_need_the_tags_feature() {
     let session = session().await;
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::TagsAndAttributes]).unwrap();
-    let off = Error::FeatureDisabled(Feature::TagsAndAttributes);
+    let off = Error::DataCollectionDisabled;
     let identity = &session.identity;
     assert_eq!(
         identity.channel.subscriptions().list().await,

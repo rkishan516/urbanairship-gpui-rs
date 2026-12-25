@@ -1,17 +1,27 @@
+mod copies;
 mod decode;
+mod exact;
 mod frames;
 mod svg;
 
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
 use futures::future::BoxFuture;
 use gpui::{
-    AnyElement, App, Bounds, Context, EventEmitter, IntoElement, Pixels, Render, RenderImage, Role,
-    SharedString, Size, StyleRefinement, Subscription, Task, Window, canvas, div, point,
-    prelude::*, px, size,
+    AnyElement, App, Bounds, Context, EventEmitter, IntoElement, Pixels, Render, Role,
+    SharedString, Size, StyleRefinement, Subscription, Task, Window, div, point, prelude::*, px,
+    size,
 };
 
-use decode::{Decoded, decode};
+use decode::decode;
+pub use decode::{ImageError, LoadedImage};
+use exact::exact_canvas;
+
+use crate::round_clip::{self, RoundedRect};
 
 /// Fetches the bytes of an image. The entity polls the future on GPUI's
 /// executor, so a loader that needs tokio has to spawn there itself.
@@ -77,12 +87,22 @@ enum Load {
 }
 
 struct Picture {
-    image: Arc<RenderImage>,
-    natural_size: Size<Pixels>,
+    loaded: LoadedImage,
     frame: usize,
     /// Shows the next frame of an animation. Only drawing sets it, so an image
     /// that is not on screen stands still.
     next_frame: Option<Task<()>>,
+}
+
+impl Picture {
+    fn new(loaded: LoadedImage) -> Self {
+        loaded.shown.fetch_add(1, Ordering::Relaxed);
+        Self {
+            loaded,
+            frame: 0,
+            next_frame: None,
+        }
+    }
 }
 
 type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -90,9 +110,12 @@ type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// An image that loads its bytes through the caller.
 ///
 /// PNG, JPEG, WebP, GIF and SVG are recognised by their content, and animations
-/// play. The decoded image lives as long as the entity, and is never larger than
-/// 128 MB: a larger image fails, and a longer animation loses its last frames.
-/// A photo is turned the way its EXIF data says.
+/// play. A photo is turned the way its EXIF data says.
+///
+/// The decoded image lives as long as the entity, in several sizes, so that it is
+/// smooth where it is drawn small. The largest takes at most 128 MB, the others a
+/// third of that together. A larger photo is kept in half its size or less, and a
+/// longer animation loses its last frames.
 ///
 /// An SVG is drawn with twice its size in pixels, or fewer if that is too much.
 /// It cannot refer to anything outside its own file, and one that would take very
@@ -118,8 +141,29 @@ impl RemoteImage {
     /// Starts to load `url` right away.
     pub fn new(url: impl Into<SharedString>, loader: ImageLoader, cx: &mut Context<Self>) -> Self {
         let url = url.into();
+        let load = Self::start(&url, &loader, cx);
+        Self::with_load(url, load, loader, cx)
+    }
+
+    /// Shows `image`, which was loaded from `url`, from the first frame on. `loader` is for
+    /// another address, and for [`reload`](Self::reload).
+    pub fn loaded(
+        url: impl Into<SharedString>,
+        image: LoadedImage,
+        loader: ImageLoader,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_load(url.into(), Load::Ready(Picture::new(image)), loader, cx)
+    }
+
+    fn with_load(
+        url: SharedString,
+        load: Load,
+        loader: ImageLoader,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
-            load: Self::start(&url, &loader, cx),
+            load,
             url,
             loader,
             fit: ImageFit::default(),
@@ -142,7 +186,7 @@ impl RemoteImage {
     /// The size at which one image pixel is one logical pixel, once loaded.
     pub fn natural_size(&self) -> Option<Size<Pixels>> {
         match &self.load {
-            Load::Ready(picture) => Some(picture.natural_size),
+            Load::Ready(picture) => Some(picture.loaded.natural_size),
             Load::Loading { .. } | Load::Failed => None,
         }
     }
@@ -217,32 +261,31 @@ impl RemoteImage {
         Load::Loading { _task: task }
     }
 
-    fn finish(&mut self, result: gpui::Result<Decoded>, cx: &mut Context<Self>) {
+    fn finish(&mut self, result: gpui::Result<LoadedImage>, cx: &mut Context<Self>) {
         match result {
-            Ok(Decoded {
-                image,
-                natural_size,
-            }) => {
-                self.load = Load::Ready(Picture {
-                    image,
-                    natural_size,
-                    frame: 0,
-                    next_frame: None,
-                });
+            Ok(image) => {
+                self.load = Load::Ready(Picture::new(image));
                 cx.emit(RemoteImageEvent::Loaded);
             }
             Err(error) => {
+                let error = format!("{error:#}");
+                tracing::warn!(error, "an image cannot be shown");
                 self.load = Load::Failed;
-                cx.emit(RemoteImageEvent::Failed(format!("{error:#}").into()));
+                cx.emit(RemoteImageEvent::Failed(error.into()));
             }
         }
         cx.notify();
     }
 
-    /// Takes the image out of the texture atlas of every window.
+    /// Takes the image out of the texture atlas of every window, unless another entity draws
+    /// it too.
     fn free(&mut self, cx: &mut App) {
-        if let Load::Ready(picture) = std::mem::replace(&mut self.load, Load::Failed) {
-            cx.drop_image(picture.image, None);
+        if let Load::Ready(picture) = std::mem::replace(&mut self.load, Load::Failed)
+            && picture.loaded.shown.fetch_sub(1, Ordering::Relaxed) == 1
+        {
+            for copy in picture.loaded.copies.iter() {
+                cx.drop_image(copy.clone(), None);
+            }
         }
     }
 
@@ -251,11 +294,12 @@ impl RemoteImage {
         let Load::Ready(picture) = &mut self.load else {
             return;
         };
-        if still || picture.image.frame_count() < 2 || picture.next_frame.is_some() {
+        let animation = picture.loaded.copies.largest();
+        if still || animation.frame_count() < 2 || picture.next_frame.is_some() {
             return;
         }
         // Browsers slow frames without a delay down the same way.
-        let delay = match Duration::from(picture.image.delay(picture.frame)) {
+        let delay = match Duration::from(animation.delay(picture.frame)) {
             delay if delay <= Duration::from_millis(10) => Duration::from_millis(100),
             delay => delay,
         };
@@ -263,7 +307,8 @@ impl RemoteImage {
             cx.background_executor().timer(delay).await;
             this.update(cx, |this, cx| {
                 if let Load::Ready(picture) = &mut this.load {
-                    picture.frame = (picture.frame + 1) % picture.image.frame_count();
+                    let count = picture.loaded.copies.largest().frame_count();
+                    picture.frame = (picture.frame + 1) % count;
                     picture.next_frame = None;
                     cx.notify();
                 }
@@ -278,6 +323,7 @@ impl Render for RemoteImage {
         self.animate(cx);
         let mut root = div()
             .id("image")
+            .debug_selector(|| "image".into())
             .role(Role::Image)
             .when_some(self.alt.clone(), |root, alt| root.aria_label(alt))
             .relative()
@@ -295,7 +341,7 @@ impl Render for RemoteImage {
             }
         };
 
-        let natural = picture.natural_size;
+        let natural = picture.loaded.natural_size;
         let style = root.style();
         if style.size.height.is_none() && style.aspect_ratio.is_none() {
             if style.size.width.is_none() {
@@ -308,34 +354,166 @@ impl Render for RemoteImage {
             style.aspect_ratio = Some(natural.width / natural.height);
         }
         let corners = style.corner_radii.clone();
-        let (image, frame, fit) = (picture.image.clone(), picture.frame, self.fit);
-        root.child(
-            canvas(
-                |_, _, _| {},
-                move |area: Bounds<Pixels>, _, window, _| {
-                    let mut rounded = gpui::Style::default();
-                    rounded.corner_radii.refine(&corners);
-                    let radii = rounded
-                        .corner_radii
-                        .to_pixels(window.rem_size())
-                        .clamp_radii_for_quad_size(area.size);
-                    // An image that does not fit in the atlas is left out.
-                    window
-                        .paint_image(area, fit.place(area, natural), radii, image, frame, false)
-                        .ok();
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        let (copies, frame, fit) = (picture.loaded.copies.clone(), picture.frame, self.fit);
+        root.child(exact_canvas(move |area, window| {
+            let mut rounded = gpui::Style::default();
+            rounded.corner_radii.refine(&corners);
+            let radii = rounded.corner_radii.to_pixels(window.rem_size());
+            let placed = area.pixels(fit.place(area.exact, natural), window.scale_factor());
+            let outline = RoundedRect::new(area.painted, radii);
+            if let Some(shown) = round_clip::picture(outline, placed) {
+                copies.paint(frame, placed, shown, window);
+            }
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{io, sync::Mutex};
+
+    use futures::FutureExt;
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+
     use super::*;
+
+    /// 7360 by 4912 pixels, all black.
+    const PHOTO: &[u8] = include_bytes!("../tests/fixtures/photo.png");
+
+    struct Page(Entity<RemoteImage>);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().child(self.0.clone())
+        }
+    }
+
+    fn show<'a>(
+        bytes: &'static [u8],
+        width: f32,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<RemoteImage>, &'a mut VisualTestContext) {
+        let loader: ImageLoader = Arc::new(|_| async { Ok(bytes.to_vec()) }.boxed());
+        let image = cx.new(|cx| {
+            let mut image = RemoteImage::new("https://example.com/photo", loader, cx);
+            image.set_style(|style| style.w(px(width)), cx);
+            image
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Page(image.clone()));
+        cx.run_until_parked();
+        (image, cx)
+    }
+
+    /// The widths in pixels of the copies that the graphics card has.
+    fn on_the_card(image: &Entity<RemoteImage>, cx: &mut VisualTestContext) -> Vec<f32> {
+        image.update_in(cx, |image, window, _| {
+            let Load::Ready(picture) = &image.load else {
+                return Vec::new();
+            };
+            let copies = picture.loaded.copies.iter();
+            let on_it = copies.filter(|copy| window.has_image_frame_atlas_entry(copy.id, 0));
+            on_it.map(|copy| copies::size_in(copy, 0).width).collect()
+        })
+    }
+
+    #[gpui::test]
+    fn a_large_photo_is_shown_in_the_size_that_its_box_needs(cx: &mut TestAppContext) {
+        let (image, cx) = show(PHOTO, 480., cx);
+        let photo = cx.read_entity(&image, |image, _| (image.state(), image.natural_size()));
+        let natural = size(px(7360.), px(4912.));
+        assert_eq!(photo, (ImageState::Ready, Some(natural)));
+        // The test window has two pixels for each logical one, so it takes 960.
+        assert_eq!(on_the_card(&image, cx), [1840.]);
+    }
+
+    #[gpui::test]
+    fn an_image_is_as_wide_as_its_box_when_its_height_is_rounded(cx: &mut TestAppContext) {
+        // 1152 by 184 pixels. It is 92.48 high on 579 pixels, and GPUI makes the box 92 high.
+        let logo = br#"<svg xmlns="http://www.w3.org/2000/svg" width="576" height="92"/>"#;
+        let (image, cx) = show(logo, 289.5, cx);
+        // An image that keeps its proportions in 92 pixels takes the copy of 576 pixels.
+        assert_eq!(on_the_card(&image, cx), [1152.]);
+    }
+
+    /// GPUI itself keeps what a frame draws, so the view that is left is not on the page.
+    #[gpui::test]
+    fn a_picture_stays_on_the_card_until_its_last_view_goes(cx: &mut TestAppContext) {
+        struct Page {
+            views: Vec<Entity<RemoteImage>>,
+            is_shown: bool,
+        }
+
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().children(
+                    self.is_shown
+                        .then(|| self.views.clone())
+                        .into_iter()
+                        .flatten(),
+                )
+            }
+        }
+
+        let picture = decode(PHOTO.to_vec()).expect("the photo is fine");
+        let copies: Vec<_> = picture.copies.iter().cloned().collect();
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            let loader: ImageLoader = Arc::new(|_| async { Ok(PHOTO.to_vec()) }.boxed());
+            let views = [picture.clone(), picture].map(|picture| {
+                cx.new(|cx| {
+                    let url = "https://example.com/photo";
+                    let mut image = RemoteImage::loaded(url, picture, loader.clone(), cx);
+                    image.set_style(|style| style.w(px(480.)), cx);
+                    image
+                })
+            });
+            Page {
+                views: views.into(),
+                is_shown: true,
+            }
+        });
+        let mut after = |change: fn(&mut Page)| {
+            page.update(cx, |page, cx| {
+                change(page);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            page.update_in(cx, |_, window, _| {
+                let is_there =
+                    |copy: &&Arc<gpui::RenderImage>| window.has_image_frame_atlas_entry(copy.id, 0);
+                copies.iter().filter(is_there).count()
+            })
+        };
+        assert_eq!(after(|page| page.is_shown = false), 1);
+        assert_eq!(after(|page| page.views.truncate(1)), 1);
+        assert_eq!(after(|page| page.views.clear()), 0);
+    }
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("no test panicked").write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[gpui::test]
+    fn an_image_that_fails_leaves_a_line_in_the_log(cx: &mut TestAppContext) {
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone());
+        let subscriber = subscriber.finish();
+        let _logging = tracing::subscriber::set_default(subscriber);
+        let (image, cx) = show(b"no image", 480., cx);
+        let state = cx.read_entity(&image, |image, _| image.state());
+        assert_eq!(state, ImageState::Failed);
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("unknown image format"), "{log:?}");
+    }
 
     fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))

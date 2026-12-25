@@ -3,13 +3,23 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use airship::{DisplayOutcome, Error, InAppMessage, PreparedMessage, Renderer, Result, Scenes};
+use airship::{
+    DisplayOutcome, Error, InAppMessage, PreparedMessage, Renderer, Result, Scenes,
+    layout::{
+        environment::Environment,
+        model::{AirshipLayout, MediaType, ViewKind},
+    },
+};
+use airship_scene_view::HostNeed;
 use async_trait::async_trait;
 use futures::{channel::oneshot, future};
+use gpui::App;
 
 use crate::{
     foreground::Foreground,
+    pictures,
     scene::layout_of,
+    sdk::Sdk,
     stage::{self, Display},
 };
 
@@ -33,14 +43,27 @@ impl Presenter {
 #[async_trait]
 impl Renderer for Presenter {
     async fn prepare(&self, message: &InAppMessage) -> Result<()> {
-        if message.embedded_id().is_some() {
+        let layout = layout_of(message);
+        if let Ok(layout) = layout.clone() {
+            self.foreground.send(move |cx| announce(&layout, cx));
+        }
+        if message.embedded_id().is_none() {
+            let (ready, is_ready) = oneshot::channel();
+            self.foreground.send(|cx| stage::when_ready(ready, cx));
+            is_ready
+                .await
+                .map_err(|_| Error::UnsupportedContext("no window has an AirshipLayer".into()))?;
+        }
+        // The display says what is wrong with a message that has no scene.
+        let Ok(layout) = layout else {
+            return Ok(());
+        };
+        // Which pictures there are depends on the window, but not whether there are any.
+        if layout.pictures(&Environment::default()).is_empty() {
             return Ok(());
         }
-        let (ready, is_ready) = oneshot::channel();
-        self.foreground.send(|cx| stage::when_ready(ready, cx));
-        is_ready
-            .await
-            .map_err(|_| Error::UnsupportedContext("no window has an AirshipLayer".into()))
+        let pictures = self.foreground.run(move |cx| pictures::load(&layout, cx));
+        pictures.await?.await
     }
 
     async fn display(&self, message: PreparedMessage) -> DisplayOutcome {
@@ -71,6 +94,21 @@ impl Renderer for Presenter {
             Err(_) => future::pending().await,
         }
     }
+}
+
+/// Tells the app which pages and videos it is going to be asked for.
+fn announce(layout: &AirshipLayout, cx: &mut App) {
+    let extensions = cx.global::<Sdk>().hooks.scenes.clone();
+    layout.view.walk(&mut |view| {
+        let need = match &view.kind {
+            ViewKind::WebView(page) => HostNeed::WebView { url: &page.url },
+            ViewKind::Media(media) if media.media_type != MediaType::Image => {
+                HostNeed::Video(media.media_type)
+            }
+            _ => return,
+        };
+        extensions.prepare(need, cx);
+    });
 }
 
 /// Closes a message whose display nobody waits for any more.

@@ -4,6 +4,7 @@
 
 mod support;
 
+use airship_layout::scene::SceneEvent;
 use serde_json::{Value, json};
 use support::form;
 use support::stage::{Stage, button, column, key_equals, label, setter, with_state};
@@ -107,21 +108,59 @@ fn a_branching_pager_follows_the_state() {
     assert_eq!(
         reports[1..],
         [
+            json!(["in_app_pager_completed", {
+                "pager_identifier": "tour", "page_identifier": "end", "page_index": 2,
+                "page_count": -1,
+            }]),
             json!(["in_app_page_view", {
                 "pager_identifier": "tour", "page_identifier": "end", "page_index": 2,
-                "page_count": -1, "viewed_count": 1, "completed": false,
+                "page_count": -1, "viewed_count": 1, "completed": true,
                 "page_history": [
                     { "page_identifier": "question", "page_index": 0, "display_time": "0.000" },
                     { "page_identifier": "dogs", "page_index": 1, "display_time": "0.000" },
                 ],
             }]),
-            json!(["in_app_pager_completed", {
-                "pager_identifier": "tour", "page_identifier": "end", "page_index": 2,
-                "page_count": -1,
-            }]),
         ]
     );
     assert_eq!(stage.state("next")["thanked"], json!(true));
+}
+
+/// The page sets `done`, which completes the pager, or something else.
+fn first_page_sets(key: &str) -> Vec<String> {
+    let mut first = plain("one", json!([{ "page_id": "two" }]));
+    first["state_actions"] = json!([{ "type": "set", "key": key, "value": true }]);
+    first["automated_actions"] = json!([{ "identifier": "greet", "delay": 0 }]);
+    let mut view = controller(vec![first, plain("two", json!([]))], vec![]);
+    view["branching"] = json!({ "pager_completions": [{
+        "when_state_matches": key_equals("done", json!(true)),
+    }] });
+    let views = vec![with_state(view), form::toggle("news", false)];
+    let mut stage = Stage::waiting(form::form("on_demand", views));
+    stage.send(SceneEvent::Displayed);
+    stage.take_report_types()
+}
+
+#[test]
+fn the_view_of_a_page_that_completes_the_pager_comes_last() {
+    assert_eq!(
+        first_page_sets("done"),
+        [
+            "in_app_pager_completed",
+            "in_app_page_action",
+            "in_app_form_display",
+            "in_app_display",
+            "in_app_page_view",
+        ]
+    );
+    assert_eq!(
+        first_page_sets("greeted"),
+        [
+            "in_app_page_view",
+            "in_app_page_action",
+            "in_app_form_display",
+            "in_app_display",
+        ]
+    );
 }
 
 /// Two pages that lead to each other.
@@ -223,8 +262,7 @@ fn answers_count_on_every_page_the_user_came_past() {
     stage.tap("next");
     stage.type_text("pet", "cat");
     stage.take();
-    stage.tap("send");
-    stage.wait(2.0);
+    stage.tap_and_validate("send");
     let result = form::form_result(&mut stage);
     let answers = &result["forms"]["survey"]["children"];
     assert_eq!(answers["name"]["value"], "Ada");
@@ -251,8 +289,7 @@ fn answers_on_a_page_that_a_jump_left_out_do_not_count() {
     stage.tap("end");
     assert_eq!(path(&stage), [0, 2]);
     stage.take();
-    stage.tap("send");
-    stage.wait(2.0);
+    stage.tap_and_validate("send");
     let result = form::form_result(&mut stage);
     let answers = result["forms"]["survey"]["children"].as_object().unwrap();
     assert_eq!(answers.keys().collect::<Vec<_>>(), ["one", "three"]);

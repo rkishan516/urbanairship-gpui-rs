@@ -139,6 +139,20 @@ fn the_mouse_chooses(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_option_without_a_label_has_a_row_as_tall_as_the_others(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    let options = [("none", ""), ("some", "Some"), ("all", "All")];
+    let options = options.map(|(value, label)| SelectOption::new(value, label));
+    select.update(cx, |select, cx| {
+        select.set_options(options.into(), cx);
+    });
+
+    click(cx, "select");
+    click_row(cx, 1);
+    assert_eq!(selected(&select, cx).as_deref(), Some("some"));
+}
+
+#[gpui::test]
 fn escape_closes_the_options_before_the_modal(cx: &mut TestAppContext) {
     let (select, stage, cx) = host(cx);
     let dismissed = |cx: &VisualTestContext| stage.read_with(cx, |stage, _| stage.state.dismissed);
@@ -288,4 +302,31 @@ fn a_screen_reader_finds_the_row_that_takes_the_choice_back(cx: &mut TestAppCont
         .update(|window, _| window.debug_a11y_tree_json())
         .expect("accessibility is on");
     assert_eq!(tree.matches(r#""selected": true"#).count(), 1, "{tree}");
+}
+
+/// As in a browser, whose control is as high without words as with them.
+#[gpui::test]
+fn a_select_keeps_its_height_without_words(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |window, cx| {
+            let options = [
+                SelectOption::new("none", ""),
+                SelectOption::new("one", "One"),
+            ];
+            cx.new(|cx| Select::new(options.into(), window, cx))
+        },
+        |select, _, _| {
+            let trigger = div().debug_selector(|| "select".into());
+            trigger.w(px(200.)).child(select.clone()).into_any_element()
+        },
+    );
+    let select = stage.read_with(cx, |stage, _| stage.state.clone());
+    let heights = ["none", "one"].map(|value| {
+        select.update_in(cx, |select, _, cx| select.set_selected(Some(value), cx));
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("select").expect("the select is drawn");
+        bounds.size.height
+    });
+    assert_eq!(heights[0], heights[1]);
 }

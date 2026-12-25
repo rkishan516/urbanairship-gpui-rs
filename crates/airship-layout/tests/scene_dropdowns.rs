@@ -110,8 +110,7 @@ fn a_dropdown_takes_one_answer_whatever_its_selection_mode() {
     select(&mut stage, "size", 2);
     assert_eq!(stage.scene.selected_option(stage.id("size")), Some(2));
 
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"]["size"],
         json!({ "type": "single_choice", "value": "l" }),
@@ -169,8 +168,7 @@ fn going_back_to_the_first_entry_takes_the_answer_back() {
         "the web keeps an empty text as the value"
     );
 
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     assert!(!sets_attributes(&stage), "no answer, no attribute");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"]["size"],
@@ -192,8 +190,7 @@ fn a_required_dropdown_keeps_its_answer() {
     clear(&mut stage, "size");
 
     assert_eq!(stage.scene.selected_option(stage.id("size")), Some(1));
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"]["size"],
         json!({ "type": "single_choice", "value": "m" }),
@@ -224,8 +221,7 @@ fn a_dropdown_without_an_answer_has_nothing_to_take_back() {
 
     assert_eq!(stage.state("size")["chosen"], Value::Null);
     assert_eq!(size_in_state(&stage).get("value"), None);
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"],
         json!({}),

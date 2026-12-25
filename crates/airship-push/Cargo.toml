@@ -35,4 +35,7 @@ workspace = true
 
 [dev-dependencies]
 airship-core = { workspace = true, features = ["testing"] }
+airship-mock-server.workspace = true
+p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+reqwest = { version = "0.12", default-features = false }
 tokio = { workspace = true, features = ["test-util"] }

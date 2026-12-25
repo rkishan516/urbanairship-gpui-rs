@@ -101,7 +101,7 @@ fn answer_in_shape(schema: &Value, output: &Value) -> (Value, Value) {
     let view = form("on_demand", vec![asking_for(schema.clone()), submit()]);
     let mut stage = with_model(view, true);
     stage.type_text("feedback", "the parcel came a week late");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     infer(&mut stage, Some(output.clone()));
     let state = status(&stage)["ai"].clone();
     stage.wait(2.0);
@@ -117,8 +117,7 @@ fn a_scene_says_nothing_about_a_model_that_the_app_does_not_have() {
     stage.type_text("feedback", "the parcel came late");
     stage.wait(5.0);
     assert_eq!(stage.take(), [], "nothing is asked of the app");
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     assert_eq!(status(&stage), &json!({ "type": "valid" }));
     assert_eq!(
         reported(&mut stage),
@@ -216,7 +215,7 @@ fn the_model_is_asked_once_the_user_has_stopped_typing() {
 fn a_button_does_not_wait_for_the_pause_in_typing() {
     let mut stage = with_model(survey(), true);
     stage.type_text("feedback", "the parcel came late");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(asked(&stage).len(), 1);
     stage.wait(10.0);
     assert_eq!(form_status(&stage), "validating");
@@ -251,8 +250,7 @@ fn what_the_model_made_of_a_text_shows_before_the_form_is_checked() {
     );
     assert_eq!(form_status(&stage), "pending_validation");
 
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     assert!(asked(&stage).is_empty(), "the answer is there already");
     assert_eq!(
         reported(&mut stage)["ai_inference"],
@@ -400,7 +398,7 @@ fn a_text_that_is_kept_back_still_reports_what_the_model_made_of_it() {
     input["redact_input"] = json!(true);
     let mut stage = with_model(form("on_demand", vec![input, submit()]), true);
     stage.type_text("feedback", "my door code is 1234");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     infer(&mut stage, Some(json!("delivery")));
     stage.wait(2.0);
     assert_eq!(
@@ -574,8 +572,7 @@ fn an_input_that_asks_for_something_malformed_stays_a_plain_input() {
         stage.type_text("feedback", "the parcel came late");
         stage.wait(5.0);
         assert!(asked(&stage).is_empty(), "{ai_inference}");
-        stage.tap("send");
-        stage.wait(1.0);
+        stage.tap_and_validate("send");
         assert_eq!(
             reported(&mut stage),
             json!({ "type": "text_input", "value": "the parcel came late" }),
@@ -597,6 +594,7 @@ fn sample(model: Option<bool>) -> Stage {
     let mut stage = Stage {
         scene: SceneState::new(Arc::new(layout), Environment::default(), "seed"),
         effects: Vec::new(),
+        lingers: false,
     };
     stage.send(SceneEvent::Displayed);
     if let Some(is_available) = model {
@@ -639,6 +637,7 @@ fn the_sample_scene_goes_to_the_page_of_the_topic_that_the_model_names() {
         assert!(shows(&stage, "How was your experience?"));
         assert!(!shows(&stage, NOT_SORTED));
 
+        stage.wait(2.0);
         infer(&mut stage, answer.clone());
         stage.wait(2.0);
         assert!(shows(&stage, heading), "{answer:?}");
@@ -654,8 +653,7 @@ fn the_sample_scene_takes_its_fallback_page_when_the_model_cannot_be_used() {
     stage.type_text("feedback_text", "the parcel came a week late");
     assert!(shows(&stage, NOT_SORTED));
 
-    stage.tap("next_button");
-    stage.wait(2.0);
+    stage.tap_and_validate("next_button");
     assert!(asked(&stage).is_empty());
     assert!(shows(&stage, "Feedback received"));
 }
@@ -670,8 +668,7 @@ fn the_sample_scene_stays_on_its_first_page_in_an_app_without_a_model() {
     assert!(!shows(&stage, NO_MODEL));
     assert!(!shows(&stage, NOT_SORTED));
 
-    stage.tap("next_button");
-    stage.wait(1.0);
+    stage.tap_and_validate("next_button");
     assert!(asked(&stage).is_empty());
     assert_eq!(next_button(&stage), "Next");
     assert!(shows(&stage, "How was your experience?"));
@@ -693,15 +690,14 @@ fn a_parent_form_shows_a_child_form_in_its_state_without_what_the_model_made() {
     });
     let mut stage = with_model(form("immediate", vec![child, submit()]), true);
     stage.type_text("feedback", "the parcel came a week late");
-    stage.tap("save");
+    stage.tap_and_validate("save");
     infer(&mut stage, Some(json!("late parcel")));
     stage.wait(1.0);
     let answer = json!({ "type": "text_input", "value": "the parcel came a week late" });
     let shown = &stage.state("send")["$forms"]["current"]["data"]["children"]["child"];
     assert_eq!(shown["value"]["children"], json!({ "feedback": answer }));
 
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     let reported = form_result(&mut stage)["forms"]["survey"]["children"]["child"].clone();
     assert_eq!(
         reported["children"]["feedback"]["ai_inference"],

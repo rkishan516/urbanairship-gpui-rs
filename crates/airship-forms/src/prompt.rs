@@ -1,20 +1,23 @@
-use std::{sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use airship_core::Error;
 use airship_ui::{
     Button, FocusScope, RemoteImage, Toast, ToastAlign, ToastEdge, ToastEvent, ToastOptions,
 };
 use gpui::{
-    AnyElement, AnyWindowHandle, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, WeakFocusHandle, Window, canvas, div,
-    point, prelude::FluentBuilder, px, text,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, Div, Entity, EventEmitter,
+    FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels,
+    Render, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, WeakFocusHandle,
+    Window, canvas, div, point, prelude::FluentBuilder, px,
 };
 
 use crate::{
-    Environment, OptInServices, OptInStatus, PromptString, PromptText, Theme, Timing,
+    CustomView, Environment, OptInServices, OptInStatus, Part, PromptString, PromptText, Theme,
+    Timing,
     i18n::{Strings, Translations},
-    timing::{Schedule, Step},
+    markup::{Base, Html},
+    theme::Skin,
+    timing::{Grain, Schedule, Stay, Step},
 };
 
 const TWO_WEEKS: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -33,6 +36,35 @@ pub struct PromptOptions {
     pub theme: Theme,
     /// Asks as soon as the prompt is created, not first when [`OptInPrompt::prompt`] is called.
     pub automatic: bool,
+    /// Draws the prompt in place of this crate. It still slides in at `edge` and `align` when
+    /// `timing` says so, and `kind` still tells which memory of the last time counts.
+    ///
+    /// ```
+    /// use airship_forms::{CustomView, OptInPrompt, PromptOptions, PromptString};
+    /// use airship_ui::Button;
+    /// use gpui::{ParentElement, Styled, div, white};
+    ///
+    /// let mut options = PromptOptions::alert();
+    /// options.view = Some(CustomView::new(|prompt: &OptInPrompt, _, cx| {
+    ///     let later = cx.listener(|prompt: &mut OptInPrompt, _, _, cx| prompt.deny(cx));
+    ///     let yes = cx.listener(|prompt: &mut OptInPrompt, _, _, cx| prompt.accept(cx));
+    ///     div()
+    ///         .p_4()
+    ///         .bg(white())
+    ///         .child(prompt.text(PromptString::Title))
+    ///         .child(
+    ///             Button::new("later")
+    ///                 .on_click(later)
+    ///                 .child(prompt.text(PromptString::Deny)),
+    ///         )
+    ///         .child(
+    ///             Button::new("yes")
+    ///                 .on_click(yes)
+    ///                 .child(prompt.text(PromptString::Accept)),
+    ///         )
+    /// }));
+    /// ```
+    pub view: Option<CustomView<OptInPrompt>>,
 }
 
 /// The user is asked once per kind until the ask-again delay has passed.
@@ -68,6 +100,7 @@ impl PromptOptions {
             logo: None,
             theme: Theme::default(),
             automatic: false,
+            view: None,
         }
     }
 
@@ -86,6 +119,7 @@ impl PromptOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suppression {
     OptedIn,
+    OptedOut,
     /// Notifications are denied, unsupported or switched off.
     Unavailable,
     AskedRecently,
@@ -112,8 +146,8 @@ pub struct OptInPrompt {
     options: PromptOptions,
     services: Arc<dyn OptInServices>,
     environment: Environment,
-    strings: Strings<PromptString>,
-    logo: Option<Entity<RemoteImage>>,
+    /// What the last call asked with.
+    call: Call,
     schedule: Schedule,
     /// Waiting for the status of the user.
     check: Option<Task<()>>,
@@ -122,6 +156,62 @@ pub struct OptInPrompt {
     toast: Option<Entity<Toast>>,
     /// What waits for an answer. The toast keeps showing it while it slides out.
     face: Option<Entity<Face>>,
+}
+
+/// The options of one call, and what is made of them.
+struct Call {
+    options: PromptOptions,
+    strings: Strings<PromptString>,
+    logo: Option<Entity<RemoteImage>>,
+    skin: Skin,
+}
+
+impl Call {
+    fn new(
+        options: PromptOptions,
+        environment: &Environment,
+        cx: &mut Context<OptInPrompt>,
+    ) -> Self {
+        let (language, text) = options.text.pick(&environment.locale);
+        let strings = Strings::new(language, text.own.clone());
+        let logo = options
+            .logo
+            .clone()
+            .map(|url| cx.new(|cx| RemoteImage::new(url, environment.images.clone(), cx)));
+        let skin = Skin {
+            theme: Rc::new(options.theme.clone()),
+            // Until a window shows it.
+            scheme: options.theme.scheme.unwrap_or_default(),
+        };
+        let call = Self {
+            options,
+            strings,
+            logo,
+            skin,
+        };
+        call.dress_logo(cx);
+        call
+    }
+
+    fn follow_scheme(&mut self, window: &Window, cx: &mut App) {
+        let skin = Skin::new(self.skin.theme.clone(), window);
+        if self.skin.scheme != skin.scheme {
+            self.skin = skin;
+            self.dress_logo(cx);
+        }
+    }
+
+    fn dress_logo(&self, cx: &mut App) {
+        let Some(logo) = &self.logo else {
+            return;
+        };
+        logo.update(cx, |logo, cx| {
+            logo.set_style(
+                |style| self.skin.dress(Part::Logo, style.size(px(48.)).flex_none()),
+                cx,
+            );
+        });
+    }
 }
 
 impl EventEmitter<PromptEvent> for OptInPrompt {}
@@ -133,19 +223,10 @@ impl OptInPrompt {
         environment: Environment,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (language, text) = options.text.pick(&environment.locale);
-        let strings = Strings::new(language, text.own.clone());
-        let logo = options.logo.clone().map(|url| {
-            cx.new(|cx| {
-                let mut logo = RemoteImage::new(url, environment.images.clone(), cx);
-                logo.set_style(|style| style.size(px(48.)).flex_none(), cx);
-                logo
-            })
-        });
         let mut prompt = Self {
-            strings,
-            logo,
-            schedule: Schedule::new(options.timing),
+            // The logo of a prompt is fetched before the first call needs it.
+            call: Call::new(options.clone(), &environment, cx),
+            schedule: Schedule::new(options.timing, Stay::SinceStart),
             options,
             services,
             environment,
@@ -164,11 +245,34 @@ impl OptInPrompt {
     /// Asks the user after the appear delay, unless there is no point or it is too soon. The
     /// outcome comes as [`PromptEvent`]s. Does nothing while this prompt is on its way or
     /// shown.
+    ///
+    /// The user counts as asked as soon as the status of the user is known, not first when the
+    /// prompt appears. That is the rule of the Web SDK.
     pub fn prompt(&mut self, cx: &mut Context<Self>) {
+        self.prompt_with(self.options.clone(), cx);
+    }
+
+    /// Asks like [`OptInPrompt::prompt`], this once with other options than the prompt was
+    /// made with. This is `prompt(options)` of the Web SDK. To change what the call needs and
+    /// keep the rest, pass `PromptOptions { edge, ..prompt.options().clone() }`.
+    ///
+    /// Kind, place, delays, texts, logo and theme are those of the call. The kind also says
+    /// which memory of the last time counts, the one of alerts or the one of bells. A theme
+    /// that names no scheme keeps the one of the prompt. `automatic` means nothing here. The
+    /// next call without options asks as the prompt was made.
+    pub fn prompt_with(&mut self, mut options: PromptOptions, cx: &mut Context<Self>) {
         let is_waiting = self.schedule.is_waiting();
         if self.check.is_some() || self.opt_in.is_some() || is_waiting || self.is_shown() {
             return;
         }
+        options.theme.scheme = options.theme.scheme.or(self.options.theme.scheme);
+        if self.call.options != options {
+            self.call = Call::new(options, &self.environment, cx);
+            // What still slides out would show the texts of this call.
+            self.toast = None;
+            cx.notify();
+        }
+        self.schedule = Schedule::new(self.call.options.timing, Stay::SinceStart);
         let services = self.services.clone();
         self.check = Some(cx.spawn(async move |prompt, cx| {
             let status = services.status().await;
@@ -181,8 +285,30 @@ impl OptInPrompt {
         }));
     }
 
+    /// The options that the prompt was made with.
+    pub fn options(&self) -> &PromptOptions {
+        &self.options
+    }
+
     pub fn is_shown(&self) -> bool {
         self.face.is_some()
+    }
+
+    /// A text of the prompt, for a [`CustomView`].
+    pub fn text(&self, string: PromptString) -> Html {
+        let base = Base::prompt(self.call.skin.palette().accent);
+        let markup = self.call.strings.get(string);
+        let open_url = &self.environment.open_url;
+        let text = Html::new(format!("{string:?}"), markup, base, open_url);
+        match string {
+            PromptString::Accept | PromptString::Deny => text.without_links(),
+            PromptString::Title | PromptString::Message => text,
+        }
+    }
+
+    /// The logo in the style of [`Part::Logo`], for a [`CustomView`].
+    pub fn logo(&self) -> Option<Entity<RemoteImage>> {
+        self.call.logo.clone()
     }
 
     /// Hides the prompt and opts the user in, as if they had clicked the button. Does nothing
@@ -206,14 +332,15 @@ impl OptInPrompt {
         self.hide(cx);
     }
 
-    /// Takes the prompt off the screen, or cancels it on its way there.
+    /// Takes the prompt off the screen, or cancels it on its way there. The user still counts
+    /// as asked, unless this comes before the status of the user is known.
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.check = None;
         self.schedule.stop();
         let Some(face) = self.face.take() else {
             return;
         };
-        face.update(cx, Face::retire);
+        face.update(cx, Face::give_focus_back);
         if let Some(toast) = &self.toast {
             toast.update(cx, |toast, cx| toast.dismiss(cx));
         }
@@ -223,12 +350,19 @@ impl OptInPrompt {
     fn proceed(&mut self, status: OptInStatus, cx: &mut Context<Self>) {
         let suppressed = match status {
             OptInStatus::OptedIn => Suppression::OptedIn,
+            OptInStatus::OptedOut => Suppression::OptedOut,
             OptInStatus::Unavailable => Suppression::Unavailable,
             OptInStatus::Permitted => return self.start_opt_in(cx),
             OptInStatus::Undecided => {
                 let now_ms = self.environment.clock.now_ms();
                 let history = self.environment.history(&self.history_id());
-                if history.may_ask(&self.options.timing, now_ms) {
+                let wait = self.call.options.timing.ask_again_after;
+                if history.may_ask(wait, now_ms, Grain::Second) {
+                    // The Web SDK counts the user as asked from the call, seen or not.
+                    self.environment
+                        .change_history(&self.history_id(), |history| {
+                            history.asked_at_ms = Some(now_ms);
+                        });
                     self.schedule.start(now_ms);
                     let follow = self.environment.follow(
                         |prompt: &mut Self| &mut prompt.schedule,
@@ -245,7 +379,7 @@ impl OptInPrompt {
     }
 
     fn history_id(&self) -> String {
-        format!("prompt.{}", self.options.kind.id())
+        format!("prompt.{}", self.call.options.kind.id())
     }
 
     fn on_step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -256,32 +390,18 @@ impl OptInPrompt {
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
-        let now_ms = self.environment.clock.now_ms();
-        self.environment
-            .change_history(&self.history_id(), |history| {
-                history.asked_at_ms = Some(now_ms);
-            });
-        let face = Face {
-            kind: self.options.kind,
-            theme: self.options.theme.clone(),
-            strings: self.strings.clone(),
-            logo: self.logo.clone(),
-            focus: cx.focus_handle(),
-            came_from: None,
-            is_retired: false,
-        };
         let options = ToastOptions {
-            edge: self.options.edge,
-            align: self.options.align,
+            edge: self.call.options.edge,
+            align: self.call.options.align,
             margin: px(20.),
             ..ToastOptions::default()
         };
-        let face = cx.new(|_| face);
-        cx.subscribe(&face, |prompt, _, answer, cx| match answer {
-            Answer::Accept => prompt.accept(cx),
-            Answer::Deny => prompt.deny(cx),
-        })
-        .detach();
+        let prompt = cx.weak_entity();
+        let face = cx.new(|cx| Face {
+            prompt,
+            focus: cx.focus_handle(),
+            came_from: None,
+        });
         let toast = cx.new(|cx| Toast::new(face.clone(), options, cx));
         cx.subscribe(&toast, |prompt, gone, ToastEvent::Dismissed(_), cx| {
             if prompt.toast.as_ref() == Some(&gone) {
@@ -322,26 +442,13 @@ impl Render for OptInPrompt {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Answer {
-    Accept,
-    Deny,
-}
-
-/// What slides in.
+/// What slides in: the drawn prompt, and where focus goes when it leaves.
 struct Face {
-    kind: PromptKind,
-    theme: Theme,
-    strings: Strings<PromptString>,
-    logo: Option<Entity<RemoteImage>>,
+    prompt: WeakEntity<OptInPrompt>,
     focus: FocusHandle,
     /// What had focus before the user tabbed in here.
     came_from: Option<(AnyWindowHandle, WeakFocusHandle)>,
-    /// The prompt is over, and this is only sliding out.
-    is_retired: bool,
 }
-
-impl EventEmitter<Answer> for Face {}
 
 impl Render for Face {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -350,28 +457,17 @@ impl Render for Face {
                 .focused(cx)
                 .map(|focused| (window.window_handle(), focused.downgrade()));
         }
-        let face = match self.kind {
-            PromptKind::Alert => self.alert(window, cx),
-            PromptKind::Bell => self.bell(window, cx),
-        };
+        let drawn = self.prompt.update(cx, |prompt, cx| prompt.draw(window, cx));
         div()
             .id("opt-in-prompt")
             .track_focus(&self.focus)
             .focus_scope()
-            .child(face)
+            .children(drawn.ok())
     }
 }
 
 impl Face {
-    fn answer(&self, answer: Answer, cx: &mut Context<Self>) {
-        if !self.is_retired {
-            cx.emit(answer);
-        }
-    }
-
-    /// Takes no more answers and gives focus back.
-    fn retire(&mut self, cx: &mut Context<Self>) {
-        self.is_retired = true;
+    fn give_focus_back(&mut self, cx: &mut Context<Self>) {
         let Some((window, came_from)) = self.came_from.take() else {
             return;
         };
@@ -389,21 +485,25 @@ impl Face {
                 .ok();
         });
     }
+}
 
-    fn alert(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let palette = self.theme.palette(window);
-        let button = |id: &'static str, label| {
-            Button::new(id)
-                .debug_selector(move || id.into())
-                .px_4()
-                .py_2()
-                .rounded(self.theme.corner_radius)
-                .focus_ring(palette.text)
-                .hover(|style| style.opacity(0.85))
-                .active(|style| style.opacity(0.7))
-                .child(text!(self.strings.get(label)))
-        };
-        div()
+impl OptInPrompt {
+    fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.call.follow_scheme(window, cx);
+        let options = &self.call.options;
+        if let Some(view) = &options.view {
+            return view.draw(self, window, cx);
+        }
+        match options.kind {
+            PromptKind::Alert => self.alert(cx).into_any_element(),
+            PromptKind::Bell => self.bell(cx).into_any_element(),
+        }
+    }
+
+    fn alert(&self, cx: &mut Context<Self>) -> Div {
+        let skin = &self.call.skin;
+        let palette = skin.palette();
+        let alert = div()
             .debug_selector(|| "alert".into())
             .w(px(460.))
             .max_w_full()
@@ -415,76 +515,100 @@ impl Face {
             .text_sm()
             .border_1()
             .border_color(palette.border)
-            .rounded(self.theme.corner_radius)
+            .rounded(skin.theme.corner_radius)
             .shadow_lg()
-            .when_some(self.theme.font_family.clone(), |alert, font| {
+            .when_some(skin.theme.font_family.clone(), |alert, font| {
                 alert.font_family(font)
-            })
-            .children(self.logo.clone())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(text!(self.strings.get(PromptString::Title))),
-                    )
-                    .child(
-                        div()
-                            .text_color(palette.muted)
-                            .child(text!(self.strings.get(PromptString::Message))),
-                    )
-                    .child(
-                        div()
-                            .pt_1()
-                            .flex()
-                            .flex_wrap()
-                            .justify_end()
-                            .gap_2()
-                            .child(button("deny", PromptString::Deny).on_click(
-                                cx.listener(|face, _, _, cx| face.answer(Answer::Deny, cx)),
-                            ))
-                            .child(
-                                button("accept", PromptString::Accept)
-                                    .bg(palette.accent)
-                                    .text_color(palette.on_accent)
-                                    .on_click(cx.listener(|face, _, _, cx| {
-                                        face.answer(Answer::Accept, cx);
-                                    })),
-                            ),
-                    ),
+            });
+        let title = div().text_base().font_weight(FontWeight::SEMIBOLD);
+        let message = div().text_color(palette.muted);
+        let buttons = div().pt_1().flex().flex_wrap().justify_end().gap_2();
+        let texts = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(
+                skin.part(Part::Title, title)
+                    .map(|title| title.child(self.text(PromptString::Title))),
             )
-            .into_any_element()
+            .children(
+                skin.part(Part::Message, message)
+                    .map(|message| message.child(self.text(PromptString::Message))),
+            )
+            .children(skin.part(Part::Buttons, buttons).map(|buttons| {
+                buttons
+                    .children(self.deny_button(cx))
+                    .children(self.accept_button(cx))
+            }));
+        skin.dress(Part::Alert, alert)
+            .children(self.logo())
+            .child(texts)
     }
 
-    fn bell(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let palette = self.theme.palette(window);
-        Button::new("bell")
+    fn deny_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let skin = &self.call.skin;
+        let button = self
+            .button("deny", PromptString::Deny)
+            .hover(skin.hovered(Part::HoveredDeny, 0.85))
+            .on_click(cx.listener(|prompt, _, _, cx| prompt.deny(cx)));
+        skin.part(Part::Deny, button)
+    }
+
+    fn accept_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let skin = &self.call.skin;
+        let palette = skin.palette();
+        let button = self
+            .button("accept", PromptString::Accept)
+            .bg(palette.accent)
+            .text_color(palette.on_accent)
+            .hover(skin.hovered(Part::HoveredAccept, 0.85))
+            .on_click(cx.listener(|prompt, _, _, cx| prompt.accept(cx)));
+        skin.part(Part::Accept, button)
+    }
+
+    fn button(&self, id: &'static str, label: PromptString) -> Button {
+        let skin = &self.call.skin;
+        let label = self.text(label);
+        Button::new(id)
+            .debug_selector(move || id.into())
+            .aria_label(label.plain())
+            .px_4()
+            .py_2()
+            .rounded(skin.theme.corner_radius)
+            .focus_ring(skin.palette().text)
+            .active(|style| style.opacity(0.7))
+            .child(label)
+    }
+
+    fn bell(&self, cx: &mut Context<Self>) -> Button {
+        let skin = &self.call.skin;
+        let palette = skin.palette();
+        let button = Button::new("bell")
             .debug_selector(|| "bell".into())
-            .aria_label(self.strings.get(PromptString::Title))
+            .aria_label(self.text(PromptString::Title).plain())
             .size(px(60.))
             .p_4()
             .rounded_full()
             .shadow_lg()
             .bg(palette.accent)
+            .text_color(palette.on_accent)
             .focus_ring(palette.text)
-            .hover(|style| style.opacity(0.85))
+            .hover(skin.hovered(Part::HoveredBell, 0.85))
             .active(|style| style.opacity(0.7))
-            .child(bell_shape(palette.on_accent).size_full())
-            .on_click(cx.listener(|face, _, _, cx| face.answer(Answer::Accept, cx)))
-            .into_any_element()
+            .child(bell_shape().size_full())
+            .on_click(cx.listener(|prompt, _, _, cx| prompt.accept(cx)));
+        skin.dress(Part::Bell, button)
     }
 }
 
-fn bell_shape(color: Hsla) -> impl IntoElement + Styled {
+/// Draws a bell in the colour of the text around it.
+fn bell_shape() -> impl IntoElement + Styled {
     canvas(
         |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, _| {
+        |bounds: Bounds<Pixels>, _, window, _| {
+            let color = window.text_style().color;
             let at = |x: f32, y: f32| {
                 bounds.origin + point(bounds.size.width * x, bounds.size.height * y)
             };

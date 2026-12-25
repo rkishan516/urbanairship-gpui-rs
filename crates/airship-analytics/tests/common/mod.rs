@@ -8,7 +8,7 @@ use std::{
 
 use airship_analytics::Analytics;
 use airship_core::{
-    ChannelId, ContactId, Error, HttpRequest, HttpResponse, MemoryStorage, Result,
+    ChannelId, ConfigBuilder, ContactId, Error, HttpRequest, HttpResponse, MemoryStorage, Result,
     seams::{ContactInfo, Identity},
     testing::{TestHarness, harness_with, json_body, json_response, test_config},
 };
@@ -73,7 +73,7 @@ impl Identity for FakeIdentity {
         Err(Error::MissingChannel)
     }
 
-    async fn contact_token(&self) -> Result<String> {
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
         Err(Error::MissingChannel)
     }
 
@@ -113,7 +113,16 @@ impl Fixture {
 
     /// A new run of the application over the storage of an earlier one.
     pub fn restart(storage: MemoryStorage) -> Self {
-        let harness = harness_with(test_config().app_version("1.2.3"), storage);
+        Self::with(test_config(), storage)
+    }
+
+    /// An application that lets custom events wait for a channel.
+    pub fn patient(storage: MemoryStorage) -> Self {
+        Self::with(test_config().custom_events_wait_for_channel(true), storage)
+    }
+
+    fn with(config: ConfigBuilder, storage: MemoryStorage) -> Self {
+        let harness = harness_with(config.app_version("1.2.3"), storage);
         harness.transport.set_handler(accept_all);
         let identity = Arc::new(FakeIdentity {
             channel: watch::Sender::new(Some("channel-1".into())),

@@ -57,6 +57,9 @@ struct Shared {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Stored {
     opted_in: bool,
+    /// Set by an opt-out after an opt-in, until the next opt-in.
+    #[serde(default)]
+    opted_out: bool,
     /// Ids of the latest pushes, oldest first.
     #[serde(default)]
     seen: VecDeque<String>,
@@ -100,11 +103,11 @@ impl PushManager {
     ///
     /// Without a permission delegate the platform is taken to need no permission.
     ///
-    /// Fails with `DataCollectionDisabled` or `FeatureDisabled` when privacy forbids push,
-    /// `InvalidConfiguration` without a usable VAPID key, `UserDeniedPermission` unless the user
-    /// agrees, and with a retryable error when the push service cannot be reached. After a
-    /// failure the user is as opted in as before. An [`opt_out`](Self::opt_out) in the meantime
-    /// wins, and this fails with `UserDeniedPermission`.
+    /// Fails with `FeatureDisabled` when privacy forbids push, `InvalidConfiguration` without a
+    /// usable VAPID key, `UserDeniedPermission` unless the user agrees, and with a retryable error
+    /// when the push service cannot be reached. After a failure the user is as opted in as
+    /// before. An [`opt_out`](Self::opt_out) in the meantime wins, and this fails with
+    /// `UserDeniedPermission`.
     pub fn opt_in(&self) -> impl Future<Output = Result<PushSubscription>> + Send + use<> {
         let shared = self.0.shared.clone();
         let runtime = shared.core.runtime.clone();
@@ -134,6 +137,11 @@ impl PushManager {
     /// The user's choice. It stands while the `push` feature is off.
     pub fn is_opted_in(&self) -> bool {
         *self.0.shared.opted_in.borrow()
+    }
+
+    /// Whether the user opted in once and has opted out since. False for one who never chose.
+    pub fn has_opted_out(&self) -> bool {
+        self.0.shared.stored.lock().opted_out
     }
 
     /// The subscription in effect. Register each new value with the channel, because the push
@@ -220,9 +228,10 @@ impl Shared {
         if stored.opted_in == opted_in {
             return Ok(());
         }
-        let before = std::mem::replace(&mut stored.opted_in, opted_in);
+        let before = (stored.opted_in, stored.opted_out);
+        (stored.opted_in, stored.opted_out) = (opted_in, !opted_in);
         if let Err(error) = self.core.storage.write(KEY, stored) {
-            stored.opted_in = before;
+            (stored.opted_in, stored.opted_out) = before;
             return Err(error);
         }
         self.opted_in.send_replace(opted_in);

@@ -1,0 +1,18 @@
+{
+  "name": "scene-drag-on-button",
+  "config": {"app_key": "${AIRSHIP_APP_KEY}", "token": "${AIRSHIP_TOKEN}", "site": "${AIRSHIP_SITE}", "app_version": "1.0.0", "in_app_automation": {"enabled": true, "start_paused": false}},
+  "steps": [
+    {"op": "create"},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000, "required": true},
+    {"op": "event", "name": "show_scene"},
+    {"op": "wait_for", "what": "scene", "timeout_ms": 15000, "required": true},
+    {"op": "wait", "ms": 1500},
+    {"op": "drag", "from": [400, 300], "to": [220, 300]},
+    {"op": "wait", "ms": 1000},
+    {"op": "drag", "from": [220, 300], "to": [400, 300]},
+    {"op": "wait", "ms": 1000},
+    {"op": "key", "key": "Escape"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000, "required": true}
+  ]
+}

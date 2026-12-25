@@ -34,18 +34,23 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 | The host does | Then sends |
 | --- | --- |
-| shows the scene, or an embedded scene again | `Displayed` |
+| shows the scene | `Displayed`. Each view of an embedded scene has a `SceneState` of its own and sends it once. |
 | reaches `SceneState::next_deadline()`, or is about to send another event | `Tick(elapsed)`, the time on screen since the last one. To pause a scene, stop. |
 | draws the progress of a story | `Tick(elapsed)` about ten times a second |
 | sees the window, theme or frame change | `EnvironmentChanged` |
 | closes on escape, outside click or swipe | `DismissRequested(Resolution::UserDismissed)` |
 | loads an image or video of a page | `MediaLoading`, later `MediaReady`. Optional; the page clock waits. |
+| has taken the scene off the screen, asked by `SceneEffect::Dismiss` or not | `Gone` |
 | lays out a grid | `GridResized` |
 | finishes `ValidateInput` | `InputValidated`, with `Unavailable` when the check itself failed |
 | finishes `LoadAsyncView` | `AsyncViewLoaded` or `AsyncViewFailed` |
 
-A banner's own timeout is counted by `Tick` and needs nothing from the host. After
-`SceneEffect::Dismiss` the scene ignores events. Effects after it, such as actions, still count.
+A banner's own timeout is counted by `Tick` and needs nothing from the host.
+
+`SceneEffect::Dismiss` starts the exit animation. Effects after it, such as actions, still count. Until
+`Gone` the scene listens to `Tick` alone. `Gone` returns the resolution and the pager summaries, as the
+web SDK sends them: when the scene has left the screen, and with the time that the animation took in
+`display_time`. Send it at once if the window closes or the app quits before that.
 
 ## Document
 
@@ -78,12 +83,22 @@ first match wins.
 
 | Type | Members | Placement |
 | --- | --- | --- |
-| `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area` |
+| `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area`, `web.ignore_shade` (no shade, and the app around the modal stays usable) |
 | `banner` | `duration_seconds`, or `duration_milliseconds` in older layouts | as above without shade, with `swipe_to_dismiss` (default true) |
-| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, `transition` |
+| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, and `transition`, which is ignored as on the web |
 
 A page that hosts embedded scenes names a place and an embedded id; the scene with that
-`embedded_id` goes there.
+`embedded_id` goes there. Several places with one id show a copy each.
+
+The Web SDK places an embedded scene by these rules, measured in 2.25.2:
+
+- The place keeps the height that the page gives it. Without one it is as high as the scene with its
+  top and bottom margins, where a percentage counts as `auto`. A `min-height` is not a height.
+- A percentage is a part of the whole place, margins included. A percentage width ends at the
+  margins.
+- The scene with its margins is in the middle, across and down. One that is too large in points or
+  by its content begins at its start or top margin.
+- The place cuts off what is outside of it, and does not scroll.
 
 ### Values
 
@@ -96,15 +111,17 @@ A page that hosts embedded scenes names a place and an embedded id; the scene wi
 - Border: `radius` or `corner_radius: {top_left, ..}`, `stroke_width`, `stroke_color`.
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
-- Text appearance: `color`, `font_size` (default 14), `alignment`, `styles` (`bold`, `italic`,
-  `underlined`), `font_families`, `font_weight`, `line_height_multiplier`, `kerning`.
+- Text appearance: `color`, `font_size` (default 16, as on the web), `alignment` (default `start` on the web, and `center` in a button; Android and iOS centre labels too), `styles` (`bold`, `italic`,
+  `underlined`), `font_families` (without any, the font of the app; if none is installed, the one of `serif`), `font_weight` (100 to 900, wins over `bold`, and 0 is none), `kerning`,
+  `line_height_multiplier` (a row is that many font sizes high, and 1.2 without it).
 
 ### Conditions
 
 A selector may test `platform`, `dark_mode`, `window_size` (`small`, `medium`, `large`),
 `orientation` and `environment_conditions` (name to value). All stated tests must pass.
 
-On web a window is medium from 1024 and large from 1920 points of width. The application can set
+On web a window is medium from 1024 and large from 1920 points of its longer side, whichever that is. A
+square window is portrait. The application can set
 other limits, here `Environment::breakpoints`. Web can also switch off dark mode matching, which is
 `dark_mode: false`, and skips the orientation test while the orientation is locked, which does not
 occur on a desktop. The scene platform defaults to `web`.
@@ -118,8 +135,8 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 | Type | Own members |
 | --- | --- |
 | `container` | `items[] {position, size, margin, view}`, drawn on top of each other |
-| `linear_layout` | `direction`, `spacing`, `randomize_children`, `items[] {size, margin, position, config.order, view}` |
-| `grid_layout` | `config {columns, column_spacing, row_spacing, ..}`, `items`, `header`, `footer`, `grid_state` |
+| `linear_layout` | `direction`, `spacing`, `randomize_children`, `items[] {size, margin, position, config.order, accessibility_role, view}`, `accessibility_role` |
+| `grid_layout` | `config {columns, column_spacing, row_spacing, ..}`, `items`, `header`, `footer`, `grid_state`, `accessibility_role` |
 | `scroll_layout` | `direction`, `view` |
 | `label` | `text`, `ref`, `refs`, `text_appearance`, `markdown`, `icon_start`, `icon_end`, `accessibility_role`, `labels` |
 | `media` | `url`, `url_selectors`, `media_type` (`image`, `video`, `youtube`, `vimeo`), `media_fit`, `position`, `video` |
@@ -149,10 +166,15 @@ places all of it, at the start and at the top when it is absent. A percentage as
 a part of its row, or with `percent_height_basis: "tallest_row"` of the tallest row that holds such an
 item. With `cell_aspect_ratio` the height of a row follows from the width of a column.
 
-Media fits: `center_inside` shows all of it, `center_crop` fills and crops, `fit_crop` fills and crops
-around `position`, `center` keeps the natural size.
+The `accessibility_role` `{type: "list_view"}` makes a linear layout or a grid a list. The items of the
+list are the items with the role `list_item`, or all cells of the grid.
 
-`custom_view` properties reach a web app as strings; here they keep their JSON types.
+Media fits: `center_inside` shows all of it as large as its box allows, `center_crop` fills and crops,
+`fit_crop` fills and crops around `position`. `center` is the same as `center_inside` on web, and keeps
+the natural size on Android.
+
+`custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
+`CustomViewDelegate` as text, a value that is not text as its JSON.
 
 ## State and predicates
 
@@ -180,7 +202,7 @@ Beside its own keys, a predicate sees:
 | `$forms.current.data.type` | `form` or `nps`, then with `score_id`, as on Android. Web has neither. |
 | `$forms.current.data.children.<id>` | `{type, value, status: {type}}`, without `value` while nothing is chosen. An untouched text is `""` (null on Android). A submitted child form is a `form` or `nps_form` with `{children}` as its value. |
 | `$pagers.current.paused` | boolean |
-| `$video.current` | `playing`, `muted`. Both true without a controller, as on web. |
+| `$video.current` | `playing`, `muted`. Both true without a controller, and in one until something switches them, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
 | `$grids.current.conditions` | the values that `grid_state` picked for the grid's width |
 | `$ai.current.text_input_inference` | absent until the host sends `TextInferenceChanged`, as on web. Then whether the app's model can be used. |
@@ -215,8 +237,9 @@ null removes one.
 
 A button tap clears the focus, validates the form if any outcome needs it and stops when that fails,
 submits, reports the tap, and runs the rest. So the result of a form comes before the tap that handed
-it in, and before every other tap that waited with it, as on web. A dismissal by a button resolves as
-`button_click`, any other as `user_dismissed`. Form outcomes outside a button do nothing.
+it in, and before every other tap that waited with it, as on web. Web also reports the tap of a button
+with a form outcome without its `reporting_metadata`, and so does this. Form outcomes outside a button
+do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
@@ -270,7 +293,8 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
 Email and SMS need a check by the host (`ValidateInput`), which is asked for 1 s after the last
 keystroke. On `Unavailable` the field has an `error`. The next press of a button asks again, and an
 `immediate` form asks by itself after 3 s, doubling up to 15 s. A verdict on older text is dropped.
-The host gets the number as it was typed.
+The host gets the text as it was typed, without the spaces around it. Web 2.25.2 keeps them, takes such
+an email address as valid and leaves it out of the result.
 
 In a pager without `branching`, the fields of every page up to the current one count, also of pages that
 a jump left out. With `branching` only the pages on the way taken count.
@@ -312,7 +336,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | Event | Body |
 | --- | --- |
 | `in_app_display` | `{}` |
-| `in_app_resolution` | `{"resolution": {"type": "button_click", "button_id": "b", "display_time": "1.200"}}`, or type `message_click`, `user_dismissed`, `timed_out` |
+| `in_app_resolution` | `{"resolution": {"type": "user_dismissed", "display_time": "1.200"}}`. Older messages also have `button_click` with a `button_id`, `message_click` and `timed_out` |
 | `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata`. The tap of a button with a form outcome has none, as on web |
 | `in_app_page_view` | `pager_identifier`, `page_identifier`, `page_index`, `page_count`, `viewed_count`, `completed`, `page_history[]` with the pages before this one, as in `viewed_pages` |
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
@@ -335,8 +359,18 @@ or the `registration` of the chosen country. Web 2.25.2 and Android add it too. 
 the inputs of a nested form, whose addresses it does not register. This registers them, as Android
 does, and reports them with it. View state never has `registration` or `ai_inference`.
 
-The page view goes out before the completion it causes. A dismissal reports the resolution, then a
-summary for each pager. A timeout has no summaries.
+The first reports of a scene come in a fixed order, and all of them know the pager. With several
+pages: the page view, which does not know the form yet, page actions without a delay, the display of
+the form, the display of the scene. Web 2.25.2 now and then swaps the last two. With one page: the completion
+of the pager, the display of the form, the display of the scene, the page view. Whenever a page view
+completes a pager, the completion goes out first and the view after everything else of that moment.
+This also holds when the page's own state actions satisfy `pager_completions[]`. Web 2.25.2 does the
+same.
+
+However a scene ends, by a button that
+dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it
+resolves as `user_dismissed` without a `button_id`, followed by a summary for each pager. Web 2.25.2
+does the same.
 
 A form reports its display when it has its first field, on whatever page. One inside another form
 goes first. A form that was switched off itself reports it again when it comes back. A form without any
@@ -362,9 +396,10 @@ error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10
 `_italic_`, `~~struck~~`, `==highlight==`, `^^super^^`, `,{sub},`, `[text]{color:name}`, `[text](address)`
 and bare `http(s)://` and `www.` addresses. Headings, lists, code, HTML and entities are plain text,
 as in the web SDK. Links go to http, https, mailto, tel, sms and relative addresses; one with another
-scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). iOS
-draws a highlight without a colour in rgb(255, 214, 10) at 30 percent. A style colour names an entry
-of `references.colors`; an unknown name keeps the label's colour.
+scheme shows as text, and one without words shows nothing. `markdown.appearance` styles links (`anchor`)
+and highlights (`highlight`). A link without a colour is #0000EE, and #FF0000 while it is pressed, and
+only `styles` gives it a line. iOS draws a highlight without a colour in rgb(255, 214, 10) at 30
+percent. A style colour names an entry of `references.colors`; an unknown name keeps the label's colour.
 
 An address is read up to 4096 bytes, with its title. A longer one is no link. At most 32 marks can
 be open at once, not counting emphasis; the oldest then becomes text.

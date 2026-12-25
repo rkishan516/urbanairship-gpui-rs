@@ -120,10 +120,10 @@ impl<E: Element> Element for Probe<E> {
 }
 
 mod states {
-    use gpui::{AppContext, RenderOnce};
+    use gpui::{AppContext, RenderOnce, accesskit::Live};
 
     use super::*;
-    use crate::{Button, Select, SelectOption, TextInput, Toggle};
+    use crate::{Button, RichText, Select, SelectOption, SpanStyle, TextInput, TextSpan, Toggle};
 
     #[gpui::test]
     fn a_disabled_button_says_so(cx: &mut TestAppContext) {
@@ -187,6 +187,25 @@ mod states {
                 (node.is_disabled(), node.is_required()),
                 (disabled, required)
             );
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_text_that_is_an_alert_is_said_at_once(cx: &mut TestAppContext) {
+        for is_alert in [false, true] {
+            let node = node_of(cx, move |seen, window, cx| {
+                let spans = [TextSpan::new("Enter a name", SpanStyle::default())];
+                let text = RichText::new("complaint", spans);
+                let text = if is_alert {
+                    text.alert("No name")
+                } else {
+                    text
+                };
+                probe(text.render(window, cx), seen)
+            });
+            let said = is_alert.then_some((Role::Alert, Live::Assertive, "No name"));
+            let is_said = node.live().zip(node.label());
+            assert_eq!(is_said.map(|(live, name)| (node.role(), live, name)), said);
         }
     }
 }

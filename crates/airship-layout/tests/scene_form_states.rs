@@ -378,8 +378,8 @@ fn a_form_on_its_own_is_reported_also_when_its_submit_is_left_out() {
     assert_eq!(
         types,
         [
-            "in_app_display",
             "in_app_form_display",
+            "in_app_display",
             "in_app_form_result",
             "save"
         ]

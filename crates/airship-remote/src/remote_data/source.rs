@@ -37,10 +37,12 @@ pub(super) struct Source {
 #[derive(Default)]
 pub(super) struct State {
     pub record: Option<Record>,
+    /// Whether the server answered for the record since this run began.
+    pub is_confirmed: bool,
     /// Counts the events that made the listing stale.
     demand: u64,
-    /// The demand the last refresh met. `None` until a refresh succeeds in this process.
-    met: Option<u64>,
+    /// The demand the listing meets. A stored one meets that of a new process.
+    met: u64,
     /// The server rejected content from the current record, so a 304 is not good enough.
     pub refetch_whole: bool,
     failures: u32,
@@ -64,7 +66,7 @@ impl State {
             {
                 Freshness::Outdated
             }
-            Some(_) if self.met != Some(self.demand) => Freshness::Stale,
+            Some(_) if self.met != self.demand => Freshness::Stale,
             Some(_) => Freshness::Current,
         }
     }
@@ -103,16 +105,10 @@ impl State {
         self.last_error = None;
     }
 
-    /// A refresh that only lacked a channel says nothing about how the next one will go.
-    pub fn channel_expected(&mut self) {
-        if self.last_error == Some(Error::MissingChannel) {
-            self.recovered();
-        }
-    }
-
     pub fn succeeded(&mut self, record: Record, demand: u64) {
         self.record = Some(record);
-        self.met = Some(demand);
+        self.is_confirmed = true;
+        self.met = demand;
         if self.demand == demand {
             self.refetch_whole = false;
         }
@@ -122,6 +118,11 @@ impl State {
     /// The server refused, and named the time to come back.
     pub fn asked_to_wait(&mut self, wait: Duration) {
         self.asked_wait = wait.min(LONGEST_WAIT);
+    }
+
+    /// Whether the last attempt ended without a request of the server to be left alone.
+    pub fn may_ask_again(&self) -> bool {
+        self.asked_wait == Duration::ZERO
     }
 
     pub fn failed(&mut self, error: Error, now_ms: i64) {

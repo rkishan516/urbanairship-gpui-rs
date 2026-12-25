@@ -7,7 +7,7 @@ use super::deadline::seconds;
 use super::protocol::SceneEffect;
 use super::tree::Scope;
 use crate::model::{Button, FormCommand, NodeId, Outcome, StateAction};
-use crate::report::{Interaction, Report, Resolution};
+use crate::report::{Interaction, PageView, Report, Resolution};
 
 /// What caused an outcome.
 #[derive(Debug, Clone, Default)]
@@ -41,6 +41,12 @@ pub(super) struct Work {
 pub(super) enum Step {
     Run(Outcome),
     Report(Report),
+    /// The view of a page, once it is known whether the page completes its
+    /// pager.
+    ViewPage {
+        pager: usize,
+        view: PageView,
+    },
 }
 
 /// A tap on a button, which may have to wait for the validation of its form.
@@ -81,15 +87,17 @@ impl SceneState {
         let outcome = match step {
             Step::Run(outcome) => outcome,
             Step::Report(report) => {
-                if !self.is_over {
-                    self.report(report, &origin);
-                }
+                self.report(report, &origin);
+                return;
+            }
+            Step::ViewPage { pager, view } => {
+                self.report_page_view(pager, view, origin);
                 return;
             }
         };
         // Actions listed after a dismissal still run. Nothing else has a
         // scene left to act on.
-        if self.is_over && !matches!(outcome, Outcome::RunActions { .. }) {
+        if !self.is_open() && !matches!(outcome, Outcome::RunActions { .. }) {
             return;
         }
         match outcome {

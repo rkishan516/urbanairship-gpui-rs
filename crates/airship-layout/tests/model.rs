@@ -5,10 +5,10 @@
 mod support;
 
 use airship_layout::VersionMatcher;
-use airship_layout::environment::{Environment, Extent, WindowSize};
+use airship_layout::environment::{Environment, Extent, Orientation, WindowSize};
 use airship_layout::model::{
-    AirshipLayout, Dimension, LayoutColor, LayoutError, Presentation, Rgba, Unsupported, View,
-    ViewKind,
+    AirshipLayout, Dimension, ItemRole, LayoutColor, LayoutError, LayoutRole, Presentation, Rgba,
+    Unsupported, View, ViewKind,
 };
 use airship_layout::predicate::Predicate;
 use serde_json::{Value, json};
@@ -189,6 +189,29 @@ fn a_placement_follows_the_window() {
     wide.breakpoints.large = 1000.0;
     assert_eq!(wide.window_size(), WindowSize::Large);
     assert_eq!(width(&wide), expected(json!(900)));
+}
+
+/// Read in Chromium from a scene with a selector for each class of the Web SDK 2.25.2.
+#[test]
+fn the_longer_side_of_a_window_is_its_size() {
+    use Orientation::{Landscape, Portrait};
+    use WindowSize::{Large, Medium, Small};
+    let rows = [
+        (600., 1023., Small, Portrait),
+        (600., 1024., Medium, Portrait),
+        (1023., 600., Small, Landscape),
+        (1024., 600., Medium, Landscape),
+        (1919., 900., Medium, Landscape),
+        (1920., 900., Large, Landscape),
+        (900., 1920., Large, Portrait),
+        (700., 700., Small, Portrait),
+        (701., 700., Small, Landscape),
+    ];
+    for (width, height, size, orientation) in rows {
+        let environment = window(width, height);
+        assert_eq!(environment.window_size(), size, "{width} x {height}");
+        assert_eq!(environment.orientation(), orientation, "{width} x {height}");
+    }
 }
 
 #[test]
@@ -504,5 +527,122 @@ fn a_size_is_a_number_that_can_be_drawn() {
             serde_json::from_value::<Dimension>(json!(text)).unwrap(),
             size
         );
+    }
+}
+
+#[test]
+fn a_role_that_nobody_knows_leaves_the_view_as_it_is() {
+    let roles = |layout: &str, item: &str| {
+        let view = json!({
+            "type": "linear_layout",
+            "direction": "vertical",
+            "accessibility_role": { "type": layout, "hierarchical": true },
+            "items": [{
+                "size": { "width": "auto", "height": "auto" },
+                "accessibility_role": { "type": item },
+                "view": label("a", json!({})),
+            }],
+        });
+        let layout = AirshipLayout::from_value(document(view)).unwrap();
+        let ViewKind::LinearLayout(linear) = &layout.view.kind else {
+            panic!()
+        };
+        (
+            linear.accessibility_role,
+            linear.items[0].accessibility_role,
+        )
+    };
+    let list = (Some(LayoutRole::ListView), Some(ItemRole::ListItem));
+    assert_eq!(roles("list_view", "list_item"), list);
+    assert_eq!(roles("table", "row"), (None, None));
+}
+
+#[test]
+fn a_scene_opens_with_the_pictures_of_its_views() {
+    let media = |kind: &str, url: &str| json!({ "type": "media", "media_type": kind, "url": url });
+    let image_url = |url: &str| json!({ "type": "image_url", "url": url });
+    let url = |url: &str| json!({ "type": "url", "url": url });
+    let behind = |view: Value, url: &str| {
+        let mut view = view;
+        view["backgrounds"] = json!([
+            { "type": "color", "color": { "default": { "type": "hex", "hex": "#FFFFFF" } } },
+            media("image", url),
+        ]);
+        view
+    };
+    let mut dark = media("image", "light");
+    dark["url_selectors"] = json!([
+        { "platform": "web", "dark_mode": true, "url": "dark" },
+    ]);
+    let mut later = media("image", "now");
+    later["view_overrides"] = json!({ "url": [{ "value": "later" }] });
+    let empty = json!({ "type": "empty_view" });
+    let toggle = json!({
+        "type": "basic_toggle_layout",
+        "identifier": "toggle",
+        "view": empty,
+    });
+    let cases = [
+        (media("image", "a"), vec!["a"]),
+        (media("video", "a"), vec![]),
+        (media("youtube", "a"), vec![]),
+        (dark, vec!["dark"]),
+        (later, vec!["now"]),
+        (
+            column(vec![
+                media("image", "a"),
+                media("image", "b"),
+                media("image", "a"),
+            ]),
+            vec!["a", "b"],
+        ),
+        (
+            json!({ "type": "stack_image_view", "items": [image_url("a"), image_url("b")] }),
+            vec!["a", "b"],
+        ),
+        (
+            json!({ "type": "image_button", "identifier": "it", "image": url("a") }),
+            vec!["a"],
+        ),
+        (
+            json!({ "type": "stack_image_button", "identifier": "it", "items": [image_url("a")] }),
+            vec!["a"],
+        ),
+        (
+            behind(
+                json!({ "type": "button_layout", "identifier": "it", "view": media("image", "b") }),
+                "a",
+            ),
+            vec!["a", "b"],
+        ),
+        (behind(column(vec![]), "a"), vec!["a"]),
+        (
+            behind(json!({ "type": "container", "items": [] }), "a"),
+            vec!["a"],
+        ),
+        (
+            behind(json!({ "type": "scroll_layout", "view": empty }), "a"),
+            vec!["a"],
+        ),
+        (behind(toggle, "a"), vec!["a"]),
+        (
+            behind(
+                json!({ "type": "pager", "items": [
+                    { "identifier": "one", "view": label("One", json!({})) },
+                    { "identifier": "two", "view": media("image", "b") },
+                ] }),
+                "a",
+            ),
+            vec!["a", "b"],
+        ),
+    ];
+    for (view, pictures) in cases {
+        let layout = AirshipLayout::from_value(document(view.clone())).unwrap();
+        assert!(layout.unsupported_views().is_empty(), "{view}");
+        let environment = layout.environment(Environment {
+            dark_mode: true,
+            ..Environment::default()
+        });
+        assert_eq!(layout.pictures(&environment), pictures, "{view}");
     }
 }

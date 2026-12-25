@@ -15,7 +15,7 @@ use std::{
     thread,
 };
 
-use gpui::{ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, px, size};
+use gpui::{ImageFormat, SMOOTH_SVG_SCALE_FACTOR, px, size};
 use image::{Frame, ImageReader, RgbaImage};
 use resvg::{
     tiny_skia::{Pixmap, Transform},
@@ -27,7 +27,8 @@ use resvg::{
 };
 
 use super::{
-    decode::{Decoded, MAX_DECODED_BYTES, failure, sniff},
+    copies::Copies,
+    decode::{LoadedImage, MAX_DECODED_BYTES, failure, sniff},
     frames::{gif_frames, sound_webp_frames},
 };
 
@@ -35,8 +36,8 @@ const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_NODES: u32 = 200_000;
 /// The sizes in pixels that a side can have.
 const SIDES: std::ops::RangeInclusive<f32> = 0.01..=1_000_000.;
-/// No larger texture works on every graphics card.
-const MAX_SIDE: f64 = 8192.;
+/// No texture above 8192 pixels works on every graphics card, and [`Copies`] adds two.
+const MAX_SIDE: f64 = 8190.;
 /// How often an SVG that takes too much is tried at half the size.
 const ATTEMPTS: u32 = 5;
 /// How many characters may look through all fonts for one that has them.
@@ -48,7 +49,7 @@ const STACK_BYTES: usize = 64 * 1024 * 1024;
 ///
 /// It refuses files that are far too expensive. Images inside it have to be part
 /// of the file, and an SVG inside an SVG is left out.
-pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
+pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<LoadedImage> {
     // A thread of its own for the stack, and as a panic ends only that.
     let thread = thread::Builder::new()
         .name("airship-svg".into())
@@ -58,7 +59,7 @@ pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<Decoded> {
     result.unwrap_or_else(|_| Err(failure("the SVG cannot be drawn").into()))
 }
 
-fn draw(bytes: &[u8]) -> gpui::Result<Decoded> {
+fn draw(bytes: &[u8]) -> gpui::Result<LoadedImage> {
     let too_much = || failure("the SVG is too complex");
     if bytes.len() > MAX_FILE_BYTES {
         return Err(too_much().into());
@@ -100,13 +101,14 @@ fn draw(bytes: &[u8]) -> gpui::Result<Decoded> {
     let mut pixmap = pixmap.ok_or_else(too_much)?;
     let transform = Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    Ok(Decoded {
-        image: Arc::new(to_image(pixmap)?),
-        natural_size: size(px(natural.width()), px(natural.height())),
-    })
+    let natural_size = size(px(natural.width()), px(natural.height()));
+    Ok(LoadedImage::new(
+        Copies::new(vec![frame(pixmap)?]),
+        natural_size,
+    ))
 }
 
-fn to_image(pixmap: Pixmap) -> gpui::Result<RenderImage> {
+fn frame(pixmap: Pixmap) -> gpui::Result<Frame> {
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut pixels = pixmap.take();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -120,7 +122,7 @@ fn to_image(pixmap: Pixmap) -> gpui::Result<RenderImage> {
     }
     let pixels = RgbaImage::from_raw(width, height, pixels);
     let pixels = pixels.ok_or_else(|| failure("the SVG has no pixels"))?;
-    Ok(RenderImage::new(vec![Frame::new(pixels)]))
+    Ok(Frame::new(pixels))
 }
 
 /// Refuses everything outside the file. The defaults read any path that the file

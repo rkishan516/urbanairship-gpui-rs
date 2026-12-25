@@ -121,6 +121,53 @@ deferred(
 
 If the host renders nothing of the SDK, open a window of your own instead.
 
+## Whole pixels
+
+- GPUI rounds the lengths of a style to whole device pixels before the layout, and the edges of each
+  box after it. Percentages, flex shares and what is centred keep their fractions in between. (S)
+- A half goes to the left and up. In a browser it goes to the right and down. A box of 33 px in the
+  middle of one of 60 px starts at 13 px in GPUI and at 14 px in a browser. (S, W)
+- `airship-scene-view` therefore moves a modal or a banner by 1/256 of a device pixel. An embedded
+  scene stays, because the app's boxes around it round as GPUI does. A line of one pixel could show
+  between them and a moved scene.
+- A browser starts an inline `svg` on a whole pixel and draws it in its exact size. A path that is
+  painted on a canvas starts where the canvas starts, so an icon gets an element that begins where
+  the icon does. (W)
+- A browser rounds each edge of a fitted image, a half to the right and down, and stretches the
+  image to these pixels. `RemoteImage` does the same from the exact place of its box. In GPUI's
+  rounded box, a logo of 289.8 by 46.4 px would be 3 px narrower. (W)
+- The `bounds` that an element gets are rounded. A measured leaf as large as its parent is asked with
+  the exact size, and boxes of less than a pixel tell the exact place. `remote_image/exact.rs` has
+  a canvas that knows both, with a test.
+- Boxes in a row end elsewhere than in a browser where a length is no whole number of device pixels.
+  With the display at 125 %, 20 boxes of 5 px take 120 device pixels here and 125 there. (S)
+
+## Round corners
+
+- A content mask is a rectangle. `overflow_hidden` on a div with round corners cuts its children
+  at the square box, so they show in its corners. (T)
+- A div computes its style again when it paints. An element that wraps it can change
+  `style().corner_radii` or `style().background` in `paint`, when it knows where it lies. (T)
+- `window.paint_quad(fill(outline, color).corner_radii(radii))` inside
+  `window.with_content_mask(Some(ContentMask { bounds }), ..)` paints the part of a round box that
+  is in `bounds`. That is the exact shape of a fill that lies across a round corner. (T)
+- `window.paint_image(bounds, image_bounds, corner_radii, ..)` rounds the visible `bounds`, not
+  `image_bounds`. (S)
+- `window.with_element_opacity` is private. `paint_quad` applies the opacity of the elements around
+  it, so a fill painted by hand needs only the element's own opacity. (S)
+- `airship_ui::round_clip(div)` does this. Its own round outline cuts the wrapped boxes, buttons
+  and `RemoteImage`s inside it, and the outlines around it cut it. Text is not cut. A gradient, a
+  border and a shadow follow the corners only while the box lies wholly inside the outline's bounds.
+- `airship_ui::paint_picture(..)` paints an image from a canvas and cuts it like a `RemoteImage`.
+
+## Gradients
+
+- `linear_gradient(..)` takes two stops, and there is no radial one. (S)
+- At an angle that is no multiple of 90 degrees it draws other colours than CSS. (S, W)
+- It mixes colours without regard to their alpha. Half way from red to clear black is a dark red,
+  where CSS has a clear red. (S, W)
+- `airship-scene-view` therefore paints each gradient into an image as large as its layer.
+
 ## Extra windows
 
 ```rust
@@ -169,7 +216,7 @@ img("https://example.com/red.png")     // through the app's http client
   It draws svg at twice its size. `window.paint_image(..)` paints a frame and panics on a frame
   index that does not exist.
 - `Image::to_image_data` has no limit, and a small gif can hold gigabytes of frames. `RemoteImage`
-  keeps at most 128 MB.
+  keeps at most 128 MB, and a third more for smaller copies.
 - A gif frame can be larger than the gif, and is decoded at its own size. A webp frame can hold a
   picture of another size than it says, on which `image` panics. `RemoteImage` counts the first with
   their own size, and ends an animation before the second. (T)
@@ -179,9 +226,21 @@ img("https://example.com/red.png")     // through the app's http client
   too long. What `usvg` makes of a file can be far larger than the file: copies through `href`,
   `url(#..)` and CSS, a marker on every point, and arcs, which get more curves the larger they are. (T)
 - GPUI ignores the rotation that a camera writes into a JPEG. `RemoteImage` applies it. (T)
-- Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
-- A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
-  the texture atlas. GPUI's `img` has the same fringe. (W)
+- GPUI keeps one size of an image on the graphics card, and looks at four of its pixels for each one
+  on the screen. An image that is drawn much smaller loses the rest and gets hard steps. (W)
+  `RemoteImage` makes copies, each with half the pixels of the one before in both directions, and
+  paints the smallest that is large enough. (T)
+- `window.paint_image(..)` is an error for an image with a side that is too long for the graphics
+  card, 16384 pixels with Direct3D 11. (S)
+- GPUI frees an image on the graphics card when its last `Arc` is gone and no frame shows it. (S)
+  `cx.drop_image(image, Some(window))` does that at once. `RemoteImage` uses it.
+- GPUI packs images side by side into one texture and smooths each pixel with those next to it. An
+  image that is drawn larger than it is takes colours of other images at its edges, also with `img`.
+  (W) `RemoteImage` repeats the outermost pixels of each copy once around it. (T)
+- `window.paint_image(bounds, image_bounds, ..)` cuts an image between two of its own pixels, so the
+  rest is up to half a pixel of the image aside. `RemoteImage` paints the whole image under a content
+  mask, unless a corner is round. The edges of a mask go outwards to whole device pixels, and the
+  last digits of a whole one are enough for the next. (S, W)
 
 ## Animation
 
@@ -249,9 +308,19 @@ div()
 - `StyledText::with_highlights` styles runs, but one element has one font size.
 - `InteractiveText` cannot be reached by keyboard, and its hit testing ignores text alignment. (S)
   `RichText` handles mixed sizes, alignment and keyboard links. (T)
+- No text of GPUI can be selected. `RichText::track_text` says which character is at a point and
+  `RichText::selection` shows a part as selected. The view keeps what is selected. (T)
+- On Windows GPUI replaces the font features that DirectWrite uses by itself, and `kern` is not
+  among its own. Pairs such as "Ta" are then further apart than in a browser. Name `kern`, as
+  `font_features` does. (S, T)
 - Left and right in a `TextInput` go to the previous and next character, also in right-to-left text,
   where they move the other way on screen.
 - Use `on_scroll` and `ScrollEvent`. `on_scroll_wheel` is deprecated.
+- The size that a measured element returns is rounded up to whole device pixels, and a length in a
+  style to the nearest. So ten labels with rows of 16.8 px are 2 px too high together. Percentages,
+  flex shares and a height that follows from `aspect_ratio` keep their fractions, and edges are
+  rounded only when they are painted. `RichText` therefore takes its height from a box with an
+  `aspect_ratio`. A text with rows of different heights is still rounded up. (T)
 
 ## Accessibility
 
@@ -277,11 +346,18 @@ div().id("save").role(Role::Button).on_click(..).child(gpui::text!("Save changes
   | Call | Effect on Windows and macOS (S) |
   | --- | --- |
   | `set_disabled()`, `set_required()`, `set_modal()` | reported |
-  | `set_live(Live::Polite)` | reads the element and what is in it when it appears or its name changes. Children inherit it. |
+  | `set_live(Live::Polite)` | reads the element when it appears or its name changes. Children inherit it, and on Windows each child with a name raises an event of its own, in no order (W). Name the element and keep named elements out of it. |
   | `set_hidden()` | leaves out the element and everything in it, so it cannot hide the app around a dialog |
   | `set_invalid(..)`, `set_error_message(..)` | none. Show a `Role::Alert` with `set_live(Live::Assertive)`. |
 
 - `Role::Status` and `Role::Alert` alone announce nothing. Add `set_live`. (S)
+- A live region without a name raises no event by itself on Windows. Only what has a name in it
+  does. (S)
+- The Invoke pattern of Windows UI Automation brings a window that is not in front to the front
+  and gives it the keyboard (W). A script that only listens must press keys inside the app, as
+  `crates/airship-scene-view/examples/show` does with `Window::dispatch_keystroke`.
+- A focused element is clicked when enter or space is released after it was pressed, so a script
+  sends a `KeyUpEvent` after `Window::dispatch_keystroke`. (W)
 - `debug_a11y_tree_json` leaves these states out. `src/probe.rs` reads them in a test. (T)
 - A disabled control also needs its click handler and tab stop removed. Keep `.track_focus(..)` on a
   control that has focus when it is turned off, or the keyboard loses its place. (T)

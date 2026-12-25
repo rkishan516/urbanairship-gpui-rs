@@ -1,11 +1,14 @@
 //! Layout values as GPUI styles.
 
 use airship_layout::model::{
-    CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
+    Border, CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
     VerticalPosition,
 };
 use airship_layout::scene::SceneState;
-use gpui::{AlignSelf, BoxShadow, Hsla, Pixels, Styled, point, px, relative};
+use gpui::{
+    AlignSelf, BoxShadow, Hsla, Overflow, Pixels, StyleRefinement, Styled, Window, point, px,
+    relative,
+};
 
 pub(crate) fn hsla(color: Rgba) -> Hsla {
     gpui::Rgba {
@@ -73,6 +76,8 @@ pub(crate) enum Shrink {
     #[default]
     ToContent,
     ToNothing,
+    /// To the room of the parent, for what hugs its content and scrolls it.
+    ToRoom,
     Never,
 }
 
@@ -88,6 +93,8 @@ pub(crate) struct Slot {
     pub shrink: Shrink,
     /// Where the view sits across the direction of its parent.
     pub align: Option<AlignSelf>,
+    /// The plain colour that the view lies on, where that is known.
+    pub behind: Option<Hsla>,
 }
 
 impl Slot {
@@ -98,6 +105,7 @@ impl Slot {
         corners: SQUARE,
         shrink: Shrink::ToContent,
         align: None,
+        behind: None,
     };
 
     pub fn new(size: Size, parent: Slot) -> Self {
@@ -106,6 +114,7 @@ impl Slot {
             width: Extent::new(size.width, true),
             height: Extent::new(size.height, parent.height.is_known()),
             aspect_ratio: size.aspect_ratio.map(|ratio| ratio as f32),
+            behind: parent.behind,
             ..Self::FILL
         }
     }
@@ -125,8 +134,8 @@ impl Slot {
 
     /// The slot of the wrapper that adds `margin` around a view.
     pub fn around(mut self, margin: Margin) -> Self {
-        self.width = self.width.plus(margin.start + margin.end);
-        self.height = self.height.plus(margin.top + margin.bottom);
+        self.width = self.width.plus(margin.start.max(0.) + margin.end.max(0.));
+        self.height = self.height.plus(margin.top.max(0.) + margin.bottom.max(0.));
         self.aspect_ratio = None;
         self
     }
@@ -164,6 +173,7 @@ impl Slot {
         let mut element = match self.shrink {
             Shrink::ToContent => element,
             Shrink::ToNothing => element.min_w_0().min_h_0(),
+            Shrink::ToRoom => element.min_h_0().max_h_full(),
             Shrink::Never => element.flex_none(),
         };
         element.style().align_self = self.align;
@@ -213,7 +223,7 @@ impl Sides {
     }
 }
 
-fn left_and_right(margin: Margin, is_rtl: bool) -> (f64, f64) {
+pub(crate) fn left_and_right(margin: Margin, is_rtl: bool) -> (f64, f64) {
     if is_rtl {
         (margin.end, margin.start)
     } else {
@@ -256,6 +266,21 @@ pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
         .pr(points(right.max(0.)))
 }
 
+/// Pulls the wrapper of a view over its surroundings where `margin` is negative.
+/// A side that is a part of the parent stays as it is, as on the web.
+pub(crate) fn pull<E: Styled>(element: E, slot: Slot, margin: Margin, is_rtl: bool) -> E {
+    let (left, right) = left_and_right(margin, is_rtl);
+    let pulled = |extent, margin: f64| match extent {
+        Extent::Part(_) => px(0.),
+        Extent::Points(_) | Extent::Hug => points(margin.min(0.)),
+    };
+    element
+        .mt(pulled(slot.height, margin.top))
+        .mb(pulled(slot.height, margin.bottom))
+        .ml(pulled(slot.width, left))
+        .mr(pulled(slot.width, right))
+}
+
 /// Where along the window's horizontal axis, from 0 at the left to 1.
 pub(crate) fn across(position: HorizontalPosition, is_rtl: bool) -> f32 {
     match (position, is_rtl) {
@@ -287,13 +312,90 @@ pub(crate) fn place<E: Styled>(row: E, position: Position, is_rtl: bool) -> E {
     }
 }
 
+/// Makes the edges of a box over the window, and of all that is in it, round as in a browser.
+///
+/// An edge halfway between two pixels of the screen goes right or down in a browser, and left
+/// or up in GPUI. This moves the box by 1/256 of a pixel, which takes no other edge along: the
+/// smallest length in a browser is 1/64. It is a percentage, because GPUI rounds a length to
+/// whole pixels before the layout.
+pub(crate) fn round_half_up<E: Styled>(panel: E, window: &Window) -> E {
+    let width = f32::from(window.viewport_size().width).max(1.) * window.scale_factor();
+    let part = 1. / 256. / width;
+    panel
+        .ml(relative(part))
+        .mr(relative(-part))
+        .mt(relative(part))
+        .mb(relative(-part))
+}
+
+/// Cuts what does not fit. The view still takes the room that its content needs.
+pub(crate) fn clip(mut layout: StyleRefinement) -> StyleRefinement {
+    layout.overflow.x = Some(Overflow::Clip);
+    layout.overflow.y = Some(Overflow::Clip);
+    layout
+}
+
+/// Draws the line of `border`. One that names no colour is black, as in the Web SDK.
+pub(crate) fn outline<E: Styled>(element: E, border: &Border, state: &SceneState) -> E {
+    let width = border.stroke_width.unwrap_or(0.);
+    if width <= 0. {
+        return element;
+    }
+    let color = border.stroke_color.as_ref();
+    element
+        .border(points(width))
+        .border_color(color.map_or(gpui::black(), |it| hsla(state.color(it))))
+}
+
 pub(crate) fn shadow(shadow: &Shadow, state: &SceneState) -> Option<BoxShadow> {
     let shadow = shadow.resolve(state.environment())?;
     Some(BoxShadow {
         color: hsla(state.color(&shadow.color)),
         offset: point(points(shadow.offset_x), points(shadow.offset_y)),
-        blur_radius: points(shadow.blur_radius.max(0.)),
+        // GPUI blurs with this as the standard deviation, which is half of what
+        // a layout states, as CSS does.
+        blur_radius: points(shadow.blur_radius.max(0.) / 2.),
         spread_radius: points(shadow.radius),
         inset: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use airship_layout::environment::Environment;
+    use airship_layout::model::AirshipLayout;
+    use serde_json::json;
+
+    use super::*;
+
+    /// A layout states a blur as CSS does, as twice the standard deviation.
+    /// GPUI blurs with its blur radius as the standard deviation: a blur of 40
+    /// came out at 39.6 points in a window, where a browser draws 20.7.
+    #[test]
+    fn a_shadow_is_as_soft_as_css_makes_it() {
+        let black = json!({ "default": { "type": "hex", "hex": "#000000", "alpha": 1 } });
+        let layout: AirshipLayout = serde_json::from_value(json!({
+            "version": 1,
+            "presentation": { "type": "embedded", "embedded_id": "home", "default_placement": {
+                "size": { "width": "100%", "height": "100%" },
+            } },
+            "view": { "type": "empty_view" },
+        }))
+        .expect("a layout");
+        let state = SceneState::new(Arc::new(layout), Environment::default(), "seed");
+        let stated: Shadow = serde_json::from_value(json!({ "selectors": [{ "shadow": {
+            "box_shadow": {
+                "color": black, "radius": 3, "blur_radius": 40, "offset_x": 1, "offset_y": 2,
+            },
+        } }] }))
+        .expect("a shadow");
+
+        let drawn = shadow(&stated, &state).expect("a shadow for the web");
+
+        assert_eq!(drawn.blur_radius, px(20.));
+        assert_eq!(drawn.spread_radius, px(3.));
+        assert_eq!(drawn.offset, point(px(1.), px(2.)));
+    }
 }

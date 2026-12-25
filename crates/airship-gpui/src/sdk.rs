@@ -11,6 +11,7 @@ use crate::{
     lifecycle::{self, Lifecycle},
     notifications::Notifier,
     options::{Hooks, Options},
+    pictures::Pictures,
     renderer::Presenter,
     slot::Slots,
     stage::{self, Stage},
@@ -25,6 +26,7 @@ pub(crate) struct Sdk {
     pub airship: Airship,
     pub hooks: Hooks,
     pub images: ImageLoader,
+    pub pictures: Pictures,
     pub stage: Stage,
     pub slots: Slots,
     pub notifier: Notifier,
@@ -66,11 +68,14 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
     airship
         .permissions()
         .set_delegate(Permission::DisplayNotifications, Arc::new(permission));
+    #[cfg(windows)]
+    crate::notifications::location::install(&airship, &foreground, cx);
 
     let position = options.notification_position;
     let notifier = Notifier::start(options.notifications, position, &airship, cx);
     cx.set_global(Sdk {
         images: image_loader(airship.core()),
+        pictures: Pictures::default(),
         airship: airship.clone(),
         hooks: options.hooks,
         stage: Stage::default(),
@@ -93,6 +98,9 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
     }
     airship.start();
     lifecycle::check(cx);
+    for (selector, embedded_id) in options.embedded_selectors {
+        crate::embedded::EmbeddedSelectors::set(selector, embedded_id, cx);
+    }
     // For layers that are there already.
     cx.refresh_windows();
     Ok(airship)

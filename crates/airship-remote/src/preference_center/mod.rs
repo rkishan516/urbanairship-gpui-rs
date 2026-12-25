@@ -8,7 +8,7 @@ mod tests;
 use std::sync::Arc;
 
 use airship_core::{
-    Result,
+    Error, Feature, Result,
     seams::{RemoteDataFeed, RemoteDataSnapshot},
 };
 use futures::{Stream, stream};
@@ -38,7 +38,14 @@ impl PreferenceCenters {
         Self { remote }
     }
 
+    /// Any feature that is on will do. While all are off this fails with `FeatureDisabled`, as in
+    /// the Web SDK. It names the contacts, which preference centers are mostly about. It fails with
+    /// [`Error::MissingChannel`](airship_core::Error::MissingChannel) while there is no channel and
+    /// none is being created.
     pub async fn list(&self) -> Result<Vec<PreferenceCenter>> {
+        if !self.remote.is_data_collection_enabled() {
+            return Err(Error::FeatureDisabled(Feature::Contacts));
+        }
         Ok(model::preference_centers(&*self.remote.latest().await?))
     }
 
@@ -65,7 +72,7 @@ impl PreferenceCenters {
         Box::pin(stream::unfold((self.remote.watch(), None), next))
     }
 
-    /// `None` when no preference center has this id.
+    /// `None` when no preference center has this id. Fails like [`Self::list`].
     pub async fn get(&self, id: &str) -> Result<Option<PreferenceCenter>> {
         let centers = self.list().await?;
         Ok(centers.into_iter().find(|center| center.id == id))

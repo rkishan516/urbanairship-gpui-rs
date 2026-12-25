@@ -60,8 +60,20 @@ pub enum PermissionStatus {
 /// How the host checks and asks for one permission.
 #[async_trait]
 pub trait PermissionDelegate: Send + Sync + 'static {
+    /// The status now. Must not ask the user.
     async fn check(&self) -> PermissionStatus;
+
+    /// Asks the user and returns the status afterwards. The permission may be granted already.
     async fn request(&self) -> PermissionStatus;
+
+    /// Like [`request`](Self::request), for a delegate that wants to know whether a user gesture
+    /// started the request. A system may refuse to ask without one.
+    ///
+    /// Answers with `request` unless the delegate implements it.
+    async fn request_permission(&self, is_user_interaction: bool) -> PermissionStatus {
+        let _ = is_user_interaction;
+        self.request().await
+    }
 }
 
 /// What came of one request.
@@ -112,6 +124,9 @@ impl PermissionsManager {
     }
 
     /// Returns the status afterwards. `NotSupported` when no delegate is set.
+    ///
+    /// For a caller that cannot tell what started the request. The delegate hears that no user
+    /// gesture did.
     pub async fn request(
         &self,
         permission: Permission,
@@ -128,8 +143,27 @@ impl PermissionsManager {
         permission: Permission,
         enable_usage_on_grant: bool,
     ) -> PermissionChange {
+        self.request_permission(permission, false, enable_usage_on_grant)
+            .await
+    }
+
+    /// Asks the delegate and tells the status before and afterwards. `NotSupported` for both when
+    /// no delegate is set.
+    ///
+    /// `is_user_interaction` goes to the delegate. Pass true when a click or a key press of the
+    /// user started the request.
+    pub async fn request_permission(
+        &self,
+        permission: Permission,
+        is_user_interaction: bool,
+        enable_usage_on_grant: bool,
+    ) -> PermissionChange {
         let (before, status) = match self.delegate(&permission) {
-            Some(delegate) => (delegate.check().await, delegate.request().await),
+            Some(delegate) => {
+                let before = delegate.check().await;
+                let status = delegate.request_permission(is_user_interaction).await;
+                (before, status)
+            }
             None => (
                 PermissionStatus::NotSupported,
                 PermissionStatus::NotSupported,
@@ -152,5 +186,96 @@ impl PermissionsManager {
 
     fn delegate(&self, permission: &Permission) -> Option<Arc<dyn PermissionDelegate>> {
         self.0.delegates.read().get(permission).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use parking_lot::Mutex;
+
+    use super::*;
+
+    /// Grants only what a user gesture asked for, as a browser does.
+    #[derive(Default)]
+    struct NeedsGesture(Mutex<Vec<bool>>);
+
+    #[async_trait]
+    impl PermissionDelegate for NeedsGesture {
+        async fn check(&self) -> PermissionStatus {
+            PermissionStatus::NotDetermined
+        }
+
+        async fn request(&self) -> PermissionStatus {
+            self.request_permission(false).await
+        }
+
+        async fn request_permission(&self, is_user_interaction: bool) -> PermissionStatus {
+            self.0.lock().push(is_user_interaction);
+            match is_user_interaction {
+                true => PermissionStatus::Granted,
+                false => PermissionStatus::NotDetermined,
+            }
+        }
+    }
+
+    /// Knows nothing of gestures.
+    struct Agrees;
+
+    #[async_trait]
+    impl PermissionDelegate for Agrees {
+        async fn check(&self) -> PermissionStatus {
+            PermissionStatus::NotDetermined
+        }
+
+        async fn request(&self) -> PermissionStatus {
+            PermissionStatus::Granted
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_tells_the_delegate_whether_a_user_gesture_started_it() {
+        use PermissionStatus::{Granted, NotDetermined};
+        let permissions = PermissionsManager::default();
+        let delegate = Arc::new(NeedsGesture::default());
+        let location = Permission::Location;
+        permissions.set_delegate(location.clone(), delegate.clone());
+
+        let by_program = permissions
+            .request_permission(location.clone(), false, false)
+            .await;
+        assert_eq!(
+            (by_program.before, by_program.status),
+            (NotDetermined, NotDetermined)
+        );
+        let by_user = permissions
+            .request_permission(location.clone(), true, true)
+            .await;
+        assert_eq!((by_user.before, by_user.status), (NotDetermined, Granted));
+        assert!(by_user.enable_usage_on_grant);
+        assert_eq!(*delegate.0.lock(), [false, true]);
+
+        let unknown = permissions.request(location, false).await;
+        assert_eq!(unknown, NotDetermined, "a caller that cannot tell");
+        assert_eq!(*delegate.0.lock(), [false, true, false]);
+    }
+
+    #[tokio::test]
+    async fn a_delegate_that_ignores_gestures_is_asked_all_the_same() {
+        use PermissionStatus::{Granted, NotDetermined, NotSupported};
+        let permissions = PermissionsManager::default();
+        let mut requests = permissions.requests();
+        let location = Permission::Location;
+        permissions.set_delegate(location.clone(), Arc::new(Agrees));
+        let change = permissions
+            .request_permission(location.clone(), true, false)
+            .await;
+        assert_eq!((change.before, change.status), (NotDetermined, Granted));
+        assert_eq!(requests.recv().await, Some(change));
+
+        permissions.remove_delegate(&location);
+        let change = permissions.request_permission(location, true, false).await;
+        assert_eq!((change.before, change.status), (NotSupported, NotSupported));
     }
 }

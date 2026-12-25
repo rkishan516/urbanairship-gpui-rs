@@ -42,7 +42,7 @@ fn an_address_is_reported_with_the_options_that_it_is_registered_with() {
     enter(&mut stage, "email", "a@b.co", "a@b.co");
     enter(&mut stage, "other", "c@d.co", "c@d.co");
     enter(&mut stage, "phone", "5551234567", "15551234567");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(
         reported(&mut stage),
         json!({
@@ -66,7 +66,7 @@ fn a_number_of_a_country_without_a_sender_is_reported_without_options() {
         index: 1,
     });
     enter(&mut stage, "phone", "612345678", "33612345678");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(
         reported(&mut stage),
         json!({ "phone": { "type": "sms_input", "value": "33612345678" } })
@@ -93,8 +93,7 @@ fn the_reported_options_are_those_after_the_overrides_of_the_form() {
     let mut stage = Stage::new(controller);
     stage.type_text("email", "a@b.co");
     stage.tap("ads");
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     stage.answer_check(InputVerdict::Valid("a@b.co".into()));
     stage.wait(1.0);
     assert_eq!(
@@ -117,8 +116,7 @@ fn an_address_in_a_child_form_is_reported_with_its_options_too() {
     let mut stage = Stage::new(form("immediate", vec![child, submit()]));
     enter(&mut stage, "email", "a@b.co", "a@b.co");
     stage.tap("save");
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     assert_eq!(
         reported(&mut stage)["child"]["children"],
         json!({

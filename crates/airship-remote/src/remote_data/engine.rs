@@ -24,13 +24,14 @@ use super::{
 };
 use crate::{
     app_config::AppConfig,
-    prompt_identity::PromptIdentity,
-    wait::{time_left, within_limit},
+    wait::{MAX_WAIT, time_left, within, within_limit},
 };
 
 const RANDOM_VALUE_KEY: &str = "remote_data.random_value";
 const RANDOM_VALUES: u16 = 10_000;
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
+/// The listing of the app does without the contact after this long.
+const APP_PATIENCE: Duration = Duration::from_secs(5);
 
 pub(super) struct Engine {
     pub core: CoreContext,
@@ -52,7 +53,7 @@ impl Engine {
             is_random_value_stored: AtomicBool::new(random_value.is_some()),
             random_value: random_value.unwrap_or_else(|| rand::random_range(0..RANDOM_VALUES)),
             core,
-            identity: Arc::new(PromptIdentity(identity)),
+            identity,
             app: Source::default(),
             contact: Arc::default(),
             is_foreground: AtomicBool::new(true),
@@ -65,12 +66,17 @@ impl Engine {
             engine.app.state.lock().record = Some(record);
         }
         if engine.contact_source_enabled() {
+            let current = engine.identity.current_contact_id();
             let mut state = engine.contact.state.lock();
             state.record = stored(&engine.core, RemoteDataSource::Contact);
             state.contact_id = state
                 .record
                 .as_ref()
                 .and_then(|record| record.info.contact_id.clone());
+            // The last run may have ended between a change of contact and the end of its listing.
+            if current.is_some() && state.contact_id != current {
+                engine.drop_contact_record(state);
+            }
         }
         engine.publish();
         Ok(engine)
@@ -85,7 +91,9 @@ impl Engine {
                 return;
             }
             // Held so that a refresh does not store the listing again.
-            let _state = contact.state.lock();
+            let mut state = contact.state.lock();
+            // Contacts that come back are no change of contact.
+            state.contact_id = None;
             if let Err(error) = storage.remove(storage_key(RemoteDataSource::Contact)) {
                 tracing::warn!(%error, "could not delete contact remote data");
             }
@@ -125,7 +133,7 @@ impl Engine {
     /// Remote switches alone never stop refreshes, or Airship could not lift them again.
     fn may_fetch(&self) -> bool {
         let privacy = &self.core.privacy;
-        privacy.is_data_collection_enabled()
+        !privacy.chosen().is_empty()
             && (!privacy.enabled().is_empty()
                 || !self.app_config.borrow().disabled_features.is_empty())
     }
@@ -144,7 +152,7 @@ impl Engine {
         Some(time_left(fetched_at_ms, self.interval(), now_ms))
     }
 
-    fn is_due(&self, source: RemoteDataSource) -> bool {
+    pub fn is_due(&self, source: RemoteDataSource) -> bool {
         self.freshness(source) != Freshness::Current
             || self
                 .interval_left(source)
@@ -153,29 +161,47 @@ impl Engine {
 
     /// Fetches `source` if it is due. The app record, once there is one, outlives any failure.
     pub async fn refresh(&self, source: RemoteDataSource) -> Result<()> {
+        let _turn = self.source(source).in_flight.lock().await;
+        loop {
+            if let Some(result) = self.attempt(source).await {
+                return result;
+            }
+        }
+    }
+
+    /// `None` if the contact changed meanwhile, and the listing of the new one is to be fetched.
+    async fn attempt(&self, source: RemoteDataSource) -> Option<Result<()>> {
         let slot = self.source(source);
-        let _turn = slot.in_flight.lock().await;
         if source == RemoteDataSource::Contact && !self.contact_source_enabled() {
             self.drop_contact_record(slot.state.lock());
-            return Ok(());
+            return Some(Ok(()));
         }
         if !self.may_fetch() {
-            return Err(Error::DataCollectionDisabled);
+            return Some(Err(Error::DataCollectionDisabled));
         }
-        if self.identity.is_channel_expected() {
-            slot.state.lock().channel_expected();
+        if !self.identity.is_channel_expected() {
+            return Some(Err(Error::MissingChannel));
         }
         if let Some(error) = slot.state.lock().backing_off(self.core.clock.now_ms()) {
-            return Err(error);
+            return Some(Err(error));
         }
-        let demand = slot.state.lock().begin();
         let settled = match source {
-            RemoteDataSource::App => Ok(()),
-            RemoteDataSource::Contact => self.settle_contact().await,
+            RemoteDataSource::App => {
+                // Another contact would make the listing stale as soon as it is there.
+                if self.is_due(source) {
+                    let _ = self.settle_contact(APP_PATIENCE).await;
+                }
+                Ok(())
+            }
+            RemoteDataSource::Contact => self.settle_contact(MAX_WAIT).await,
+        };
+        let (demand, contact_id) = {
+            let mut state = slot.state.lock();
+            (state.begin(), state.contact_id.clone())
         };
         if settled.is_ok() && !self.is_due(source) {
             slot.state.lock().recovered();
-            return Ok(());
+            return Some(Ok(()));
         }
         let result = match settled {
             Ok(()) => self.fetch(source).await,
@@ -184,15 +210,17 @@ impl Engine {
         .and_then(|record| self.keep(record, demand));
         if let Err(error) = &result {
             tracing::debug!(%error, ?source, "remote data refresh failed");
-            slot.state
-                .lock()
-                .failed(error.clone(), self.core.clock.now_ms());
+            let mut state = slot.state.lock();
+            if contact_id.is_some() && state.contact_id != contact_id && state.may_ask_again() {
+                return None;
+            }
+            state.failed(error.clone(), self.core.clock.now_ms());
         }
         if source == RemoteDataSource::App {
             self.first_refresh_ended.store(true, Ordering::Release);
         }
         self.publish();
-        result
+        Some(result)
     }
 
     /// Holds the state for the whole step, so a contact change or an opt-out comes either before
@@ -237,8 +265,16 @@ impl Engine {
     }
 
     /// Finds out whose listing is needed, and discards the one of a previous contact.
-    async fn settle_contact(&self) -> Result<()> {
-        let contact = within_limit(&*self.core.clock, self.identity.contact()).await?;
+    async fn settle_contact(&self, limit: Duration) -> Result<()> {
+        let contact = async {
+            self.identity.channel_id().await?;
+            if self.contact_source_enabled() && self.is_due(RemoteDataSource::Contact) {
+                // First, because Airship may name another contact with a new token.
+                self.identity.contact_token().await?;
+            }
+            self.identity.contact().await
+        };
+        let contact = within(&*self.core.clock, limit, contact).await?;
         self.expect_contact(&contact.contact_id);
         Ok(())
     }
@@ -260,15 +296,23 @@ impl Engine {
     }
 
     async fn fetch_contact_listing(&self, contact_id: &ContactId) -> Result<Record> {
-        let token = within_limit(&*self.core.clock, self.identity.contact_token()).await?;
+        let token = self.token_of(contact_id).await?;
         match self.fetch_as_contact(contact_id, token.clone()).await {
             Err(error) if error.status() == Some(401) => {
                 self.identity.expire_contact_token(&token).await;
-                let token = within_limit(&*self.core.clock, self.identity.contact_token()).await?;
+                let token = self.token_of(contact_id).await?;
                 self.fetch_as_contact(contact_id, token).await
             }
             result => result,
         }
+    }
+
+    async fn token_of(&self, contact_id: &ContactId) -> Result<String> {
+        let (owner, token) = within_limit(&*self.core.clock, self.identity.contact_token()).await?;
+        if owner != *contact_id {
+            return Err(Error::Validation("the contact changed meanwhile".into()));
+        }
+        Ok(token)
     }
 
     async fn fetch_as_contact(&self, contact_id: &ContactId, token: String) -> Result<Record> {
@@ -380,17 +424,17 @@ impl Engine {
 
     /// Notes who the contact is now and discards a listing that belongs to someone else. The app
     /// listing is looked at again too, because the next user must not act on an old one.
-    pub fn expect_contact(&self, contact_id: &ContactId) -> bool {
+    pub fn expect_contact(&self, contact_id: &ContactId) {
         let mut state = self.contact.state.lock();
         if state.contact_id.as_ref() == Some(contact_id) {
-            return false;
+            return;
         }
         let previous = state.contact_id.replace(contact_id.clone());
         self.drop_contact_record(state);
         if previous.is_some() {
             self.mark_stale(RemoteDataSource::App);
+            self.mark_stale(RemoteDataSource::Contact);
         }
-        true
     }
 
     fn drop_contact_record(&self, mut state: MutexGuard<'_, State>) {
@@ -426,10 +470,14 @@ impl Engine {
 
     fn publish(&self) {
         self.snapshot.send_if_modified(|current| {
-            let app = self.app.state.lock().record.clone();
+            let (app, is_confirmed) = {
+                let state = self.app.state.lock();
+                (state.record.clone(), state.is_confirmed)
+            };
             let contact = self.contact.state.lock().record.clone();
             let next = RemoteDataSnapshot {
                 is_loaded: app.is_some() || self.first_refresh_ended.load(Ordering::Acquire),
+                is_confirmed,
                 payloads: [app, contact]
                     .into_iter()
                     .flatten()
@@ -455,6 +503,16 @@ impl Engine {
         self.contact.wake.notify_one();
     }
 
+    /// Without in-app automation nothing needs the listing of a contact that comes back, until
+    /// somebody asks for it.
+    fn privacy_changed(&self) {
+        self.app.wake.notify_one();
+        let privacy = &self.core.privacy;
+        if !self.contact_source_enabled() || privacy.is_enabled(Feature::InAppAutomation) {
+            self.contact.wake.notify_one();
+        }
+    }
+
     /// Keeps `source` fresh until the task is dropped.
     pub async fn keep_fresh(self: Arc<Self>, source: RemoteDataSource) {
         loop {
@@ -467,9 +525,15 @@ impl Engine {
                     None => std::future::pending().await,
                 }
             };
+            let first_channel = async {
+                if self.identity.has_channel() || self.identity.channel_id().await.is_err() {
+                    std::future::pending().await
+                }
+            };
             tokio::select! {
                 () = self.source(source).wake.notified() => {}
                 () = timer => {}
+                () = first_channel => {}
             }
         }
     }
@@ -480,7 +544,11 @@ impl Engine {
             RemoteDataSource::App => true,
             RemoteDataSource::Contact => self.contact_source_enabled(),
         };
-        if !enabled || !self.may_fetch() || !self.is_foreground.load(Ordering::Acquire) {
+        if !enabled
+            || !self.may_fetch()
+            || !self.identity.is_channel_expected()
+            || !self.is_foreground.load(Ordering::Acquire)
+        {
             return None;
         }
         let retry_in = self
@@ -509,7 +577,7 @@ impl Engine {
                         self.mark_stale(RemoteDataSource::App);
                         self.mark_stale(RemoteDataSource::Contact);
                     }
-                    Some(_) = privacy.recv() => self.wake_all(),
+                    Some(_) = privacy.recv() => self.privacy_changed(),
                     Some(event) = app_events.recv() => match event {
                         AppEvent::Foreground => {
                             self.is_foreground.store(true, Ordering::Release);

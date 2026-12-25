@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
-    KeyContext, Modifiers, ParentElement, StatefulInteractiveElement, Styled, Window, actions, div,
-    px,
+    AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, InteractiveElement,
+    IntoElement, KeyContext, Modifiers, StatefulInteractiveElement, Styled, Window, actions,
+    canvas,
 };
 
 use crate::keys;
+use crate::presses::is_untouched;
 
 actions!(
     airship_ui,
@@ -263,24 +264,37 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
         })
 }
 
-/// Outlines `element` while `focus` is focused and the keyboard was used last.
-pub(crate) fn with_focus_ring<E: ParentElement + Styled>(
-    mut element: E,
+/// Something to lay over a control that asks the scroll areas around it to show it.
+/// Nothing while `focus` is not focused or the mouse was used last.
+pub(crate) fn shown_on_focus(focus: &FocusHandle, window: &Window) -> Option<impl IntoElement> {
+    let is_wanted = focus.is_focused(window) && window.last_input_was_keyboard();
+    let marker = || {
+        canvas(
+            |bounds, window, _| window.request_autoscroll(bounds),
+            |_, _, _, _| (),
+        )
+    };
+    is_wanted.then(|| marker().absolute().inset_0())
+}
+
+/// Whether the control `id` with this focus shows its focus ring.
+///
+/// As in a browser, a control gets one when the focus comes by the keyboard, and keeps it when the
+/// mouse moves, until the focus goes. It also gets one before anybody has used a window with
+/// [`track_presses`](crate::track_presses).
+#[doc(hidden)]
+pub fn shows_focus_ring(
+    id: &ElementId,
     focus: &FocusHandle,
-    color: Hsla,
-    window: &Window,
-) -> E {
-    if !focus.is_focused(window) || !window.last_input_was_keyboard() {
-        return element;
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let shown = window.use_keyed_state((id.clone(), "ring"), cx, |_, _| false);
+    let was_shown = *shown.read(cx);
+    let is_shown = focus.is_focused(window)
+        && (was_shown || window.last_input_was_keyboard() || is_untouched(window, cx));
+    if is_shown != was_shown {
+        shown.update(cx, |shown, _| *shown = is_shown);
     }
-    let mut ring = div()
-        .absolute()
-        .top(px(-3.))
-        .left(px(-3.))
-        .right(px(-3.))
-        .bottom(px(-3.))
-        .border_2()
-        .border_color(color);
-    ring.style().corner_radii = element.style().corner_radii.clone();
-    element.child(ring)
+    is_shown
 }

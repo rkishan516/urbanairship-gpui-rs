@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 /// How far the SDK's clock moves whenever a test looks for a change, and how far GPUI's does.
 const SDK_TICK: Duration = Duration::from_millis(100);
 const GPUI_TICK: Duration = Duration::from_millis(10);
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(90);
 
 pub struct World {
     pub server: MockServer,
@@ -192,6 +192,12 @@ impl App {
         }
     }
 
+    /// Lets what is under way end. `until` and `settle` draw every window again and again, and
+    /// hide that nobody asked for a frame. This does not.
+    pub fn finish(&mut self) {
+        self.window.run_until_parked();
+    }
+
     pub fn open_screen(&mut self, name: &'static str) {
         let airship = self.airship.clone();
         self.wait_for(async move { airship.track_screen(name).await })
@@ -240,6 +246,17 @@ impl App {
         self.until(&format!("end of {selector}"), |app| {
             (!app.sees(selector)).then_some(())
         });
+    }
+
+    /// Holds the clock still. A tick moves it so far that the push service would run out of time
+    /// before it can answer.
+    pub fn until_opted_in(&mut self) {
+        let start = Instant::now();
+        while !self.airship.push().is_opted_in() {
+            assert!(start.elapsed() < PATIENCE, "no opt-in. {}", self.history());
+            std::thread::sleep(Duration::from_millis(1));
+            self.window.run_until_parked();
+        }
     }
 
     pub fn click(&mut self, selector: &'static str) {

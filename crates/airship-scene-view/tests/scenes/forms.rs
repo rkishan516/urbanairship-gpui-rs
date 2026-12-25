@@ -47,10 +47,10 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
     assert_eq!(
         scene.reports(),
         [
-            json!(["in_app_display", {}]),
             json!(["in_app_form_display", {
                 "form_identifier": "survey", "form_type": "form",
             }]),
+            json!(["in_app_display", {}]),
         ]
     );
     scene.press("tab");
@@ -63,8 +63,7 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
         scene.reports(),
         [
             json!(["in_app_form_result", { "forms": { "survey": {
-                "type": "form",
-                "response_type": "user_feedback",
+                "type": "form", "response_type": "user_feedback",
                 "children": {
                     "name": { "type": "text_input", "value": "Ada" },
                     "city": { "type": "text_input", "value": "London" },
@@ -75,8 +74,7 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
     );
     assert!(scene.has("Thank you"));
     scene.fill("name", "Bob");
-    scene.click("send");
-    scene.wait(2.);
+    scene.hand_in();
     assert_eq!(scene.reports(), [] as [Value; 0], "it is handed in once");
 }
 
@@ -167,13 +165,12 @@ fn a_button_that_validates_leaves_the_field(cx: &mut TestAppContext) {
     form["validation_mode"] = json!({ "type": "on_demand" });
     let mut scene = Scene::open(cx, full(with_state(form)));
     scene.click("name");
-    scene.click("send");
-    scene.wait(1.);
+    scene.hand_in();
     assert!(scene.has("Tell us your name"));
     scene.reports();
     scene.press("tab");
     scene.cx.simulate_input("Ada");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "name": "Ada" }));
 }
 
@@ -214,7 +211,8 @@ fn an_nps_survey_is_handed_in_with_the_name_of_its_score(cx: &mut TestAppContext
     });
     let view = json!({
         "type": "nps_form_controller", "identifier": "survey", "nps_identifier": "rating",
-        "response_type": "nps", "submit": "submit_event",
+        "response_type": "nps",
+        "submit": "submit_event",
         "view": list("vertical", vec![
             sized(json!("100%"), json!(40), score), sized(json!(100), json!(40), submit()),
         ]),
@@ -222,8 +220,7 @@ fn an_nps_survey_is_handed_in_with_the_name_of_its_score(cx: &mut TestAppContext
     let mut scene = Scene::open(cx, full(view));
     scene.click("score-9");
     scene.reports();
-    scene.click("send");
-    scene.wait(1.);
+    scene.hand_in();
     assert_eq!(
         scene.reports()[0][1]["forms"]["survey"],
         json!({
@@ -266,7 +263,7 @@ fn a_field_for_many_lines_is_filled_from_the_top(cx: &mut TestAppContext) {
         assert_eq!(carets.len(), 1, "{carets:?}");
         carets[0] - top
     };
-    assert_eq!(caret(&mut scene, "story"), px(10.));
+    assert_eq!(caret(&mut scene, "story"), px(5.));
     assert!(
         caret(&mut scene, "name") > px(80.),
         "one line sits in the middle"
@@ -297,8 +294,7 @@ fn a_field_that_is_wrong_says_so_until_it_is_right(cx: &mut TestAppContext) {
     form["validation_mode"] = json!({ "type": "on_demand" });
     let mut scene = Scene::open(cx, full(form));
     assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);
-    scene.click("send");
-    scene.wait(1.);
+    scene.hand_in();
     assert_eq!(scene.names_of("Alert"), ["Invalid input"]);
     scene.fill("name", "Ada");
     assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);
@@ -314,4 +310,11 @@ fn an_empty_form_that_is_checked_at_once_opens_without_a_complaint(cx: &mut Test
     let mut scene = Scene::open(cx, full(form));
     scene.wait(2.);
     assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);
+}
+
+#[gpui::test]
+fn an_empty_description_does_not_take_the_name_from_a_field(cx: &mut TestAppContext) {
+    let field = json!({ "content_description": "", "place_holder": "Your words" });
+    let mut scene = Scene::open(cx, full(form(vec![text_input("name", "text", field)])));
+    assert_eq!(scene.names_of("TextInput"), ["Your words"]);
 }

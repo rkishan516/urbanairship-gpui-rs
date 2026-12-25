@@ -6,7 +6,7 @@ use gpui::{Hsla, Pixels, TestAppContext, point, px, rgb, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Host, Scene, full};
+use crate::support::{BROWSER_RING, Host, Scene, full};
 
 /// `view` in a form, above a button that hands the form in.
 fn asked(view: Value) -> airship_layout::model::AirshipLayout {
@@ -18,6 +18,19 @@ fn option(kind: &str, value: &str) -> Value {
         "type": kind, "identifier": value, "reporting_value": value, "style": box_style(),
         "content_description": value,
     })
+}
+
+/// A button that only works where there is a next page.
+fn off(button: Value) -> Value {
+    merged(button, json!({ "enabled": ["pager_next"] }))
+}
+
+fn on_the_last_page(view: Value) -> airship_layout::model::AirshipLayout {
+    full(tour(
+        json!({}),
+        vec![page("last", json!({ "view": view }))],
+        vec![],
+    ))
 }
 
 #[gpui::test]
@@ -112,6 +125,87 @@ fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_keyboard_reaches_a_disabled_button(cx: &mut TestAppContext) {
+    let name = text_input("name", "text", json!({ "required": true }));
+    let mut scene = Scene::settled(cx, asked(name));
+    scene.reports();
+    scene.press("tab tab");
+    assert_eq!(scene.focused(), "send label");
+    assert_eq!(scene.lines_around("send"), BROWSER_RING);
+    scene.press("enter space");
+    assert_eq!(scene.reports(), [] as [Value; 0]);
+}
+
+#[gpui::test]
+fn a_button_keeps_its_look_under_the_pointer(cx: &mut TestAppContext) {
+    let red = json!({ "background_color": hex("#FF0000") });
+    let mut scene = Scene::settled(cx, full(column(vec![button("go", red)])));
+    let at_rest = scene.background_of("go");
+    assert_eq!(at_rest, Some(gpui::rgb(0xFF0000).into()));
+    let middle = scene.at("go").center();
+    scene.hover(middle);
+    assert_eq!(scene.background_of("go"), at_rest);
+    scene.start_drag(middle, Default::default());
+    assert_eq!(scene.background_of("go"), at_rest, "while it is held");
+}
+
+/// The colours are the ones that the Web SDK shows on the same yellow page.
+#[gpui::test]
+fn a_button_that_is_off_is_pale_as_a_whole(cx: &mut TestAppContext) {
+    let grey = json!({ "background_color": hex("#CCCCCC") });
+    let icon = json!({ "type": "icon", "icon": "close", "color": hex("#000000") });
+    let blue = json!({ "type": "rectangle", "color": hex("#0000FF"), "aspect_ratio": 1 });
+    let red = sized(json!(50), json!(20), empty("#FF0000"));
+    let frame = json!({ "border": { "stroke_width": 4, "stroke_color": hex("#0000FF") } });
+    let buttons = [
+        button("label", grey.clone()),
+        button("bare", json!({})),
+        merged(
+            json!({ "type": "image_button", "identifier": "icon", "image": icon }),
+            grey,
+        ),
+        json!({ "type": "stack_image_button", "identifier": "stack", "items": [
+            { "type": "shape", "shape": blue },
+        ] }),
+        json!({
+            "type": "button_layout", "identifier": "nested", "background_color": hex("#00AA00"),
+            "view": { "type": "container", "items": [red] },
+        }),
+        button("framed", frame),
+    ];
+    let items = buttons.map(|button| sized(json!(100), json!(40), off(button)));
+    let yellow = json!({ "background_color": hex("#FFFF00") });
+    let view = merged(list("vertical", items.into()), yellow);
+    let mut scene = Scene::settled(cx, on_the_last_page(view));
+    let mut color = |button: &'static str, x: f32, y: f32| {
+        let corner = scene.at(button).origin;
+        scene.color_at(corner + point(px(x), px(y)))
+    };
+    assert_eq!(color("label", 2., 2.), 0xECEC4E);
+    assert_eq!(color("bare", 2., 2.), 0xFFFF61, "on white");
+    assert_eq!(color("icon", 2., 2.), 0xFFFF61, "white, not its colour");
+    assert_eq!(color("stack", 50., 20.), 0x9E9E61);
+    assert_eq!(
+        color("stack", 2., 2.),
+        0xFFFF00,
+        "nothing around the picture"
+    );
+    assert_eq!(color("nested", 2., 2.), 0x9EDF00);
+    assert_eq!(color("nested", 50., 20.), 0xFF9E00, "a box in a box");
+    assert_eq!(color("framed", 2., 2.), 0x9E9E61, "the border");
+}
+
+#[gpui::test]
+fn a_button_that_is_off_shows_what_lies_below_it(cx: &mut TestAppContext) {
+    let blue = sized(json!(100), json!(40), empty("#0000FF"));
+    let above = sized(json!(100), json!(40), off(button("go", json!({}))));
+    let view = json!({ "type": "container", "items": [blue, above] });
+    let mut scene = Scene::settled(cx, on_the_last_page(view));
+    let corner = scene.at("go").origin;
+    assert_eq!(scene.color_at(corner + point(px(2.), px(2.))), 0x6161FF);
+}
+
+#[gpui::test]
 fn a_link_in_a_label_opens_its_address(cx: &mut TestAppContext) {
     let view = column(vec![label("[Read more](https://example.com/more)")]);
     let mut scene = Scene::open(cx, full(view));
@@ -163,7 +257,7 @@ fn checkboxes_choose_several_up_to_a_limit(cx: &mut TestAppContext) {
     scene.click("beans");
     scene.click("fish");
     scene.click("beans");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "foods": ["rice", "beans"] }));
 }
 
@@ -178,7 +272,7 @@ fn radio_buttons_choose_one(cx: &mut TestAppContext) {
     );
     scene.click("red");
     scene.press("tab space");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "color": "blue" }));
 }
 
@@ -200,7 +294,7 @@ fn a_switch_turns_on_and_off(cx: &mut TestAppContext) {
     scene.click("news");
     assert_eq!(is_on(&mut scene), off);
     scene.click("news");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "news": true }));
 }
 
@@ -351,7 +445,7 @@ fn toggle_layouts_choose_with_a_view_of_their_own(cx: &mut TestAppContext) {
     scene.click("News, please");
     scene.click("basic");
     scene.click("pro");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "news": true, "plan": "pro" }));
 }
 
@@ -395,7 +489,7 @@ fn a_score_takes_the_last_number_that_was_chosen(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, asked(rating(json!({ "end": 10 }))));
     scene.click("score-3");
     scene.click("score-9");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "rating": 9 }));
 }
 
@@ -534,7 +628,7 @@ fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
         "the list is open"
     );
     scene.press("down down enter");
-    scene.click("send");
+    scene.hand_in();
     let answer = scene.answers();
     assert!(
         ["m", "l"].contains(&answer["size"].as_str().unwrap()),
@@ -555,7 +649,7 @@ fn the_first_entry_of_a_dropdown_takes_the_answer_back(cx: &mut TestAppContext) 
     scene.click("size");
     scene.press("home enter");
     assert_eq!(scene.named("Size")["value"], Value::Null);
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "size": "" }));
 }
 
@@ -579,15 +673,16 @@ fn text_inputs_take_text_of_every_kind(cx: &mut TestAppContext) {
             text_input("story", "text_multiline", json!({})),
         ])),
     );
-    let story = scene.at("story");
-    assert!(story.size.height > scene.at("name").size.height * 1.5);
     scene.fill("name", "Ada");
     scene.press("tab");
     scene.cx.simulate_input("36");
     scene.fill("story", "Once");
+    let one_row = scene.at("story").size.height;
     scene.press("enter");
     scene.cx.simulate_input("upon");
-    scene.click("send");
+    let grown = (scene.at("story").size.height - one_row).as_f32();
+    assert!((grown - 18.4).abs() <= 1., "a second row of {grown}");
+    scene.hand_in();
     let answers = scene.answers();
     assert_eq!(answers["name"], "Ada");
     assert_eq!(answers["story"], "Once\nupon");
@@ -645,7 +740,7 @@ fn a_score_draws_a_limited_number_of_numbers(cx: &mut TestAppContext) {
     let endless = rating(json!({ "end": i64::MAX, "wrapping": wrapping }));
     let mut scene = Scene::open(cx, asked(endless));
     scene.click("score-7");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers()["rating"], 7);
 }
 

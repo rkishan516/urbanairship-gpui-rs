@@ -3,6 +3,7 @@
 use crate::autopush::ClientMessage;
 use crate::backend::Backend;
 use crate::log::LoggedRequest;
+use crate::recording::Direction;
 use crate::reply::Reply;
 use crate::request::Request;
 use crate::schema::{autopush::client_message, validate};
@@ -47,6 +48,10 @@ async fn handle(State(backend): State<Arc<Backend>>, request: axum::extract::Req
     let query = parts.uri.query().unwrap_or_default();
     let request = Request {
         method: parts.method.to_string(),
+        target: match parts.uri.path_and_query() {
+            Some(target) => target.as_str().into(),
+            None => parts.uri.path().into(),
+        },
         path: parts.uri.path().into(),
         query: url::form_urlencoded::parse(query.as_bytes())
             .into_owned()
@@ -97,9 +102,19 @@ async fn accept_socket(State(backend): State<Arc<Backend>>, upgrade: WebSocketUp
 async fn serve_socket(backend: Arc<Backend>, mut socket: WebSocket) {
     let (outbox, mut outgoing) = mpsc::unbounded_channel::<Value>();
     let mut connection = backend.state.lock().autopush.connect(outbox);
+    let url = format!(
+        "{}{AUTOPUSH_PATH}",
+        backend.base_url.replacen("http", "ws", 1)
+    );
+    let record = |direction: Direction, message: &Value| {
+        if let Some(recording) = &backend.recording {
+            recording.socket_message(&url, AUTOPUSH_PATH, direction, message);
+        }
+    };
     loop {
         tokio::select! {
             Some(message) = outgoing.recv() => {
+                record(Direction::Out, &message);
                 if socket.send(Message::text(message.to_string())).await.is_err() {
                     break;
                 }
@@ -111,6 +126,7 @@ async fn serve_socket(backend: Arc<Backend>, mut socket: WebSocket) {
                     _ => break,
                 };
                 let body = serde_json::from_str(&text).unwrap_or_else(|_| text.as_str().into());
+                record(Direction::In, &body);
                 let problems = receive(&backend, &mut connection, &body);
                 let refusal = problems.first().cloned();
                 let request = LoggedRequest {

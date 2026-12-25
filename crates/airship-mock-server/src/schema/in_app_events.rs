@@ -6,7 +6,6 @@ use super::{
 };
 use serde_json::Value;
 
-const RESPONSE_TYPES: &[&str] = &["user_feedback", "nps"];
 const PERMISSIONS: &[&str] = &[
     "display_notifications",
     "location",
@@ -30,7 +29,8 @@ pub fn in_app_event(kind: &str, f: &mut Fields) -> bool {
         }
         "in_app_form_display" => {
             f.required("form_identifier", text);
-            f.required("form_response_type", one_of(RESPONSE_TYPES));
+            // The layout's own word, passed on as it stands. A layout may leave it out.
+            f.optional("form_response_type", text);
             f.required("form_type", one_of(&["form", "nps"]));
         }
         "in_app_form_result" => f.required("forms", |value, report| {
@@ -41,7 +41,7 @@ pub fn in_app_event(kind: &str, f: &mut Fields) -> bool {
         }),
         "in_app_page_view" => {
             page(f);
-            f.required("page_count", count);
+            f.required("page_count", page_count);
             f.required("viewed_count", count);
             f.required("completed", boolean);
             f.required("page_history", array(viewed_page));
@@ -53,7 +53,7 @@ pub fn in_app_event(kind: &str, f: &mut Fields) -> bool {
         }
         "in_app_pager_completed" => {
             page(f);
-            f.required("page_count", count);
+            f.required("page_count", page_count);
         }
         "in_app_pager_summary" => {
             f.required("pager_identifier", text);
@@ -100,7 +100,7 @@ fn context(value: &Value, report: &mut Report) {
             object(value, report, |f| {
                 f.required("identifier", text);
                 f.required("type", one_of(&["form", "nps"]));
-                f.required("response_type", one_of(RESPONSE_TYPES));
+                f.optional("response_type", text);
                 f.required("submitted", boolean);
             });
         });
@@ -138,6 +138,14 @@ fn resolution(value: &Value, report: &mut Report) {
     });
 }
 
+/// How many pages a pager has. A pager whose pages branch cannot know, and the Web SDK reports
+/// -1 for it.
+fn page_count(value: &Value, report: &mut Report) {
+    if !value.as_i64().is_some_and(|pages| pages >= -1) {
+        report.expected("a count of pages, or -1 for a pager that branches", value);
+    }
+}
+
 fn page(f: &mut Fields) {
     f.required("pager_identifier", text);
     page_members(f, "page_identifier", "page_index");
@@ -163,6 +171,7 @@ fn submitted_form(value: &Value, report: &mut Report) {
 }
 
 /// A form is an ordinary survey or a net promoter score, which also names its score input.
+/// The result of an ordinary form says `user_feedback` whatever its layout says.
 fn form_members(f: &mut Fields) {
     if f.str("type") == Some("nps") {
         f.required("response_type", one_of(&["nps"]));

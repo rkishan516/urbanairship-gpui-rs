@@ -80,6 +80,12 @@ impl Fake {
         }
     }
 
+    /// Lets the call that has waited longest go on, and no other.
+    pub fn answer_first(&self) {
+        let first = self.server().waiting.remove(0);
+        let _ = first.send(());
+    }
+
     /// Lets everything through from now on.
     pub fn flow(&self) {
         self.server().hold = false;

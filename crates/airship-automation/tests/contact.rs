@@ -148,24 +148,26 @@ async fn a_message_on_screen_stays_when_the_user_changes() {
 
 #[tokio::test]
 async fn a_message_on_screen_does_not_keep_the_contact_after_an_opt_out() {
-    let storage_names_ada = |device: &Device| {
+    // The random ids in the storage can contain a name like "ada".
+    let user = "user-1";
+    let storage_names_user = |device: &Device| {
         let documents = device.harness.storage.documents();
         let mut documents = documents.values();
-        documents.any(|document| document.to_string().contains("ada"))
+        documents.any(|document| document.to_string().contains(user))
     };
     for feature in [Feature::InAppAutomation, Feature::Contacts] {
         let device = Device::new(MemoryStorage::default());
-        device.identity.enter("ada");
+        device.identity.enter(user);
         device.server.list(json!([modal("m", json!({}))]));
         device.start().await;
         device.custom_event("go").await;
-        assert!(storage_names_ada(&device));
+        assert!(storage_names_user(&device));
 
         let privacy = &device.harness.context.privacy;
         privacy.disable([feature]).unwrap();
         settle().await;
         assert_eq!(device.state("m").await, Some(Executing));
-        assert!(!storage_names_ada(&device), "{feature:?}");
+        assert!(!storage_names_user(&device), "{feature:?}");
         device.screen.close(DisplayOutcome::Finished).await;
         assert_eq!(device.executions("m").await, 1);
     }

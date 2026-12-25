@@ -8,6 +8,7 @@ use airship_layout::environment::{Environment, LayoutDirection};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, Swipe};
 use serde_json::{Value, json};
+use support::form;
 use support::stage::{Stage, button, column, key_equals, label, setter, with_state};
 
 fn page(identifier: &str, extra: Value) -> Value {
@@ -79,11 +80,11 @@ fn buttons_move_through_the_pages_and_report_them() {
     assert_eq!(
         stage.take_reports(),
         [
-            json!(["in_app_display", {}]),
             json!(["in_app_page_view", {
                 "pager_identifier": "tour", "page_identifier": "one", "page_index": 0,
                 "page_count": 2, "viewed_count": 1, "completed": false, "page_history": [],
             }]),
+            json!(["in_app_display", {}]),
         ]
     );
     assert!(!stage.is_enabled("back"));
@@ -96,15 +97,15 @@ fn buttons_move_through_the_pages_and_report_them() {
         stage.take_reports(),
         [
             json!(["in_app_button_tap", { "button_identifier": "next" }]),
+            json!(["in_app_pager_completed", {
+                "pager_identifier": "tour", "page_identifier": "two", "page_index": 1,
+                "page_count": 2,
+            }]),
             json!(["in_app_page_view", {
                 "pager_identifier": "tour", "page_identifier": "two", "page_index": 1,
                 "page_count": 2, "viewed_count": 1, "completed": true, "page_history": [
                     { "page_identifier": "one", "page_index": 0, "display_time": "1.000" },
                 ],
-            }]),
-            json!(["in_app_pager_completed", {
-                "pager_identifier": "tour", "page_identifier": "two", "page_index": 1,
-                "page_count": 2,
             }]),
         ]
     );
@@ -118,6 +119,52 @@ fn buttons_move_through_the_pages_and_report_them() {
         !types.contains(&"in_app_pager_completed".into()),
         "only once: {types:?}"
     );
+}
+
+/// The types of the reports that `event` causes, with the pager that each names.
+fn reports_with_pagers(stage: &mut Stage, event: SceneEvent) -> Vec<(String, Value)> {
+    let effects = stage.scene.apply(event);
+    let reports = effects.iter().filter_map(|it| match it {
+        SceneEffect::Report { report, context } => {
+            let pager = context.to_json().get("pager").cloned();
+            Some((report.event_type().to_owned(), pager.unwrap_or_default()))
+        }
+        _ => None,
+    });
+    reports.collect()
+}
+
+#[test]
+fn the_first_reports_name_the_pager_and_come_in_a_fixed_order() {
+    let survey = |pages: Vec<Value>| {
+        json!({
+            "type": "form_controller", "identifier": "survey", "submit": "submit_event",
+            "view": controller(pager(pages), vec![form::toggle("news", false)]),
+        })
+    };
+    let one_page = [
+        "in_app_pager_completed",
+        "in_app_form_display",
+        "in_app_display",
+        "in_app_page_view",
+    ];
+    let two_pages = ["in_app_page_view", "in_app_form_display", "in_app_display"];
+    let cases = [
+        (survey(vec![plain("one")]), &one_page[..], true),
+        (survey(vec![plain("one"), plain("two")]), &two_pages, false),
+    ];
+    for (view, order, completed) in cases {
+        let reports = reports_with_pagers(&mut Stage::waiting(view), SceneEvent::Displayed);
+        let types: Vec<_> = reports.iter().map(|(event_type, _)| event_type).collect();
+        assert_eq!(types, order);
+        for (event_type, pager) in &reports {
+            let expected = json!({
+                "identifier": "tour", "page_identifier": "one", "page_index": 0,
+                "completed": completed, "count": 1, "page_history": [],
+            });
+            assert_eq!(*pager, expected, "{event_type}");
+        }
+    }
 }
 
 #[test]
@@ -137,7 +184,7 @@ fn a_summary_lists_the_pages_with_their_times() {
         [
             json!(["in_app_button_tap", { "button_identifier": "close" }]),
             json!(["in_app_resolution", { "resolution": {
-                "type": "button_click", "button_id": "close", "display_time": "3.750",
+                "type": "user_dismissed", "display_time": "3.750",
             } }]),
             json!(["in_app_pager_summary", {
                 "pager_identifier": "tour",
@@ -495,11 +542,84 @@ fn a_page_offers_commands_to_assistive_technology() {
     assert_eq!(page_of(&stage), 1);
 }
 
+/// Measured in the Web SDK 2.25.2, for a banner whose time ran out too.
 #[test]
-fn a_scene_that_timed_out_has_no_summary() {
-    let mut stage = Stage::new(controller(pager(vec![plain("one")]), vec![]));
-    stage.send(SceneEvent::DismissRequested(Resolution::TimedOut));
-    assert_eq!(stage.take_report_types(), ["in_app_resolution"]);
+fn however_a_scene_ends_it_reports_a_dismissal_and_a_summary() {
+    let close = |behavior| button("close", json!({ "button_click": [behavior] }));
+    let tapped = |stage: &mut Stage| stage.tap("close");
+    let asked =
+        |resolution| move |stage: &mut Stage| stage.send(SceneEvent::DismissRequested(resolution));
+    type End = Box<dyn FnOnce(&mut Stage)>;
+    let ends: Vec<(&str, Value, End)> = vec![
+        ("dismiss", close("dismiss"), Box::new(tapped)),
+        ("cancel", close("cancel"), Box::new(tapped)),
+        (
+            "past the last page",
+            close("pager_next_or_dismiss"),
+            Box::new(tapped),
+        ),
+        (
+            "Escape",
+            close("dismiss"),
+            Box::new(asked(Resolution::UserDismissed)),
+        ),
+        (
+            "time",
+            close("dismiss"),
+            Box::new(asked(Resolution::TimedOut)),
+        ),
+    ];
+    for (name, button, end) in ends {
+        let mut stage = Stage::new(controller(pager(vec![plain("one")]), vec![button]));
+        stage.wait(1.5);
+        end(&mut stage);
+        let mut reports = stage.take_reports();
+        reports.retain(|it| it[0] != "in_app_button_tap");
+        assert_eq!(
+            reports,
+            [
+                json!(["in_app_resolution", { "resolution": {
+                    "type": "user_dismissed", "display_time": "1.500",
+                } }]),
+                json!(["in_app_pager_summary", {
+                    "pager_identifier": "tour",
+                    "viewed_pages": [
+                        { "page_identifier": "one", "page_index": 0, "display_time": "1.500" },
+                    ],
+                }]),
+            ],
+            "{name}"
+        );
+    }
+}
+
+/// The Web SDK 2.25.2 sends the page view 18 to 35 ms after such a click, and
+/// the end after 304 ms.
+#[test]
+fn a_page_turned_by_the_button_that_dismisses_is_still_viewed() {
+    let both = button("both", json!({ "button_click": ["pager_next", "dismiss"] }));
+    let mut stage = Stage::new(controller(
+        pager(vec![plain("one"), plain("two")]),
+        vec![both],
+    ));
+    stage.lingers = true;
+    stage.wait(0.7);
+    stage.tap("both");
+    assert_eq!(
+        stage.take_report_types(),
+        [
+            "in_app_button_tap",
+            "in_app_pager_completed",
+            "in_app_page_view"
+        ]
+    );
+    stage.wait(0.3);
+    let reports = reports_with_pagers(&mut stage, SceneEvent::Gone);
+    let types: Vec<_> = reports.iter().map(|(event_type, _)| event_type).collect();
+    assert_eq!(types, ["in_app_resolution", "in_app_pager_summary"]);
+    for (event_type, pager) in &reports {
+        assert_eq!(pager["page_identifier"], "two", "{event_type}");
+    }
 }
 
 #[test]

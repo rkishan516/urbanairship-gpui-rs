@@ -28,7 +28,7 @@ async fn an_app_that_starts_with_everything_off_stays_silent_until_it_is_allowed
 #[tokio::test]
 async fn an_event_made_while_contacts_were_off_is_not_tied_to_a_later_user() {
     let world = World::new().await;
-    let app = world.launch();
+    let app = world.launch_with(|config| config.custom_events_wait_for_channel(true));
     let privacy = app.airship.privacy();
     privacy.disable([Feature::Contacts]).unwrap();
     app.wait_for(app.airship.analytics().track(CustomEvent::new("private")))
@@ -76,8 +76,8 @@ async fn switching_off_drops_what_was_not_sent() {
         "{error:?}"
     );
     let flag = app.airship.feature_flags().get("quick_rebook");
-    let error = app.wait_for(flag).await;
-    assert!(matches!(error, Err(Error::FeatureDisabled(_))), "{error:?}");
+    let error = app.wait_for(flag).await.unwrap_err();
+    assert_eq!(error, Error::FeatureDisabled(Feature::FeatureFlags));
     app.settle().await;
     let before = app.server.requests().len();
     app.clock.advance(Duration::from_secs(3600));
@@ -137,21 +137,35 @@ async fn without_data_collection_there_is_no_channel() {
 }
 
 #[tokio::test]
-async fn nothing_is_stored_before_the_user_consents() {
+async fn before_the_user_consents_only_the_off_state_is_stored() {
     let world = World::new().await;
     let app = world.launch_with(|config| config.data_collection_opt_in(true).app_version("1.2.3"));
     app.airship.locale().set("fr-FR".parse().unwrap()).unwrap();
     app.airship.in_app().pause();
     app.settle().await;
     assert_eq!(world.server.requests(), []);
-    let documents = world.storage.documents();
-    assert!(documents.is_empty(), "{documents:#?}");
+    let off = ("privacy".to_owned(), json!({ "features": [] }));
+    assert_eq!(world.storage.documents(), [off].into());
 
     app.airship.set_data_collection_enabled(true).unwrap();
     let id = app.create_channel().await;
     app.finish().await;
     let next = world.launch_with(|config| config.data_collection_opt_in(true));
     assert_eq!(next.create_channel().await, id);
+    next.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_who_never_consented_stays_off_when_the_app_leaves_opt_in_mode() {
+    let world = World::new().await;
+    let asking = world.launch_with(|config| config.data_collection_opt_in(true));
+    asking.settle().await;
+    asking.finish().await;
+
+    let next = world.launch();
+    next.settle().await;
+    assert!(!next.airship.is_data_collection_enabled());
+    assert_eq!(world.server.requests(), []);
     next.finish().await;
 }
 
@@ -295,6 +309,45 @@ async fn a_restart_during_a_remote_switch_off_sends_nothing_about_the_contact() 
     assert_eq!(identified(), before);
 }
 
+/// The Web SDK sends the same numbers of requests at these steps.
+#[tokio::test]
+async fn a_sign_out_in_steps_asks_for_each_new_contact_once() {
+    let app = App::registered().await;
+    app.wait_for(app.airship.contact().identify("ada"))
+        .await
+        .unwrap();
+    app.settle().await;
+    let asked = || {
+        let paths = [
+            "/api/contacts/identify/v2_web",
+            "/api/remote-data/app/*/web/",
+            "/api/remote-data-contact/web/*",
+        ];
+        paths.map(|path| app.server.requests_to(path).len())
+    };
+    let mut before = asked();
+    let mut news = async || {
+        app.settle().await;
+        let now = asked();
+        let news = [0, 1, 2].map(|kind| now[kind] - before[kind]);
+        before = now;
+        news
+    };
+
+    let privacy = app.airship.privacy();
+    app.airship.set_data_collection_enabled(false).unwrap();
+    assert_eq!(news().await, [1, 0, 0]);
+    privacy.disable(Feature::ALL).unwrap();
+    assert_eq!(news().await, [0, 0, 0]);
+    privacy.enable([Feature::Contacts]).unwrap();
+    assert_eq!(news().await, [0, 0, 0]);
+    app.wait_for(app.airship.contact().reset()).await.unwrap();
+    assert_eq!(news().await, [1, 1, 1]);
+    privacy.disable(Feature::ALL).unwrap();
+    assert_eq!(news().await, [1, 0, 0]);
+    app.finish().await;
+}
+
 #[tokio::test]
 async fn nothing_names_the_user_after_a_withdrawal() {
     let world = World::new().await;
@@ -351,5 +404,34 @@ async fn schedules_do_not_outlive_the_consent_to_them() {
     }
     assert!(!app.has_display().await);
     assert!(!app.channel().tags.contains_key("seen"));
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn one_feature_is_enough_to_leave_opt_in_mode() {
+    let world = World::new().await;
+    let app = world.launch_with(|config| config.data_collection_opt_in(true));
+    assert!(!app.airship.is_data_collection_enabled());
+    let refused = app.wait_for(app.airship.create()).await;
+    assert!(
+        matches!(refused, Err(Error::DataCollectionDisabled)),
+        "{refused:?}"
+    );
+
+    let privacy = app.airship.privacy();
+    privacy.enable([Feature::TagsAndAttributes]).unwrap();
+    assert!(app.airship.is_data_collection_enabled());
+    app.create_channel().await;
+    let tracked = app.airship.analytics().track(CustomEvent::new("early"));
+    assert_eq!(
+        app.wait_for(tracked).await.unwrap_err(),
+        Error::AnalyticsDisabled
+    );
+
+    app.airship.set_data_collection_enabled(true).unwrap();
+    assert_eq!(privacy.enabled(), Feature::ALL.into());
+    let tracked = app.airship.analytics().track(CustomEvent::new("agreed"));
+    app.wait_for(tracked).await.unwrap();
+    app.until_events("enhanced_custom_event", 1).await;
     app.finish().await;
 }

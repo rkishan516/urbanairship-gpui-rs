@@ -29,7 +29,7 @@ use std::time::Duration;
 use crate::environment::Environment;
 use crate::model::{AirshipLayout, EventKind, NodeId, Outcome, Palette, ViewKind};
 use crate::predicate::Predicate;
-use crate::report::{Cause, LayoutContext, Report, Resolution};
+use crate::report::{Cause, LayoutContext, PageView, Report, Resolution};
 
 pub use appearance::{Description, LabelContent};
 pub use async_view::AsyncViewPhase;
@@ -83,7 +83,7 @@ pub struct SceneState {
     clock: Duration,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
-    is_over: bool,
+    life: Life,
     next_request: u64,
     latest_pager: Option<usize>,
     latest_form: Option<usize>,
@@ -92,7 +92,18 @@ pub struct SceneState {
     text_inference: Option<bool>,
 
     queue: VecDeque<Work>,
+    /// Views of pages that completed their pager. The web SDK reports them
+    /// after everything else that happens right now.
+    completing_views: Vec<(PageView, Origin)>,
     effects: Vec<SceneEffect>,
+}
+
+#[derive(Debug, Clone)]
+enum Life {
+    Open,
+    /// Dismissed, and the host has not said yet that it is off the screen.
+    Leaving(Resolution),
+    Over,
 }
 
 #[derive(Debug, Clone)]
@@ -134,12 +145,13 @@ impl SceneState {
             clock: Duration::ZERO,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
-            is_over: false,
+            life: Life::Open,
             next_request: 0,
             latest_pager: None,
             latest_form: None,
             text_inference: None,
             queue: VecDeque::new(),
+            completing_views: Vec::new(),
             effects: Vec::new(),
             layout,
         };
@@ -149,22 +161,43 @@ impl SceneState {
         scene
     }
 
-    /// Moves the scene on. After a dismissal it returns nothing.
+    /// Moves the scene on. Between `SceneEffect::Dismiss` and
+    /// `SceneEvent::Gone` only time goes by, and after that nothing happens.
     pub fn apply(&mut self, event: SceneEvent) -> Vec<SceneEffect> {
-        if self.is_over {
-            return Vec::new();
+        match (&self.life, event) {
+            (Life::Open, event) => {
+                self.cause = event.cause();
+                self.handle(event);
+                self.run_to_rest();
+                for (view, origin) in std::mem::take(&mut self.completing_views) {
+                    self.report(Report::PageViewed(view), &origin);
+                }
+            }
+            (Life::Leaving(_), SceneEvent::Tick(elapsed)) => {
+                self.clock = self.clock.saturating_add(elapsed);
+            }
+            (Life::Leaving(resolution), SceneEvent::Gone) => {
+                let resolution = resolution.clone();
+                self.end(resolution);
+            }
+            (Life::Leaving(_) | Life::Over, _) => {}
         }
-        self.cause = event.cause();
-        self.handle(event);
-        self.run_to_rest();
         std::mem::take(&mut self.effects)
     }
 
     fn handle(&mut self, event: SceneEvent) {
         match event {
+            SceneEvent::Gone => self.end(Resolution::UserDismissed),
             SceneEvent::Displayed => {
+                let is_first = self.first_displayed_at.is_none();
                 self.first_displayed_at.get_or_insert(self.clock);
                 self.displayed_at = self.clock;
+                // The web SDK reports what comes on screen with the scene
+                // before the scene itself.
+                if is_first {
+                    self.refresh_shown();
+                    self.run_to_rest();
+                }
                 self.report(Report::Displayed, &Origin::default());
             }
             SceneEvent::Tick(elapsed) => self.tick(elapsed),
@@ -260,7 +293,7 @@ impl SceneState {
     /// Brings everything that follows from something else up to date.
     fn settle(&mut self) {
         for _ in 0..MAX_PASSES {
-            if self.is_over {
+            if !self.is_open() {
                 return;
             }
             let mut has_changed = self.refresh_contexts();
@@ -318,7 +351,10 @@ impl SceneState {
                 has_changed = true;
             }
         }
-        has_changed |= self.refresh_displayed_forms(None);
+        // The pages around a form are reported before it.
+        if self.queue.is_empty() {
+            has_changed |= self.refresh_displayed_forms(None);
+        }
         for view in 0..self.async_views.len() {
             let it = &self.async_views[view];
             if it.phase == AsyncViewPhase::Idle && self.is_shown(it.node) {
@@ -330,6 +366,13 @@ impl SceneState {
     }
 
     fn dismiss(&mut self, resolution: Resolution, cancel: bool) {
+        self.life = Life::Leaving(resolution);
+        self.effects.push(SceneEffect::Dismiss { cancel });
+    }
+
+    /// Reports the end of the scene. Nothing comes after it.
+    fn end(&mut self, resolution: Resolution) {
+        self.life = Life::Over;
         let origin = Origin {
             button: match &resolution {
                 Resolution::ButtonClick { button_identifier } => Some(button_identifier.clone()),
@@ -337,22 +380,23 @@ impl SceneState {
             },
             ..Origin::default()
         };
-        let has_timed_out = resolution == Resolution::TimedOut;
+        // The web SDK reports every end of a scene like this, a button or a
+        // timeout too. Only the classic messages tell them apart.
+        let resolution = if self.layout.legacy.is_some() {
+            resolution
+        } else {
+            Resolution::UserDismissed
+        };
         let report = Report::Resolved {
             resolution,
             display_time: self.clock.saturating_sub(self.displayed_at),
         };
         self.report(report, &origin);
-        // The web SDK sends no summary for a message that timed out.
-        if !has_timed_out {
-            for pager in 0..self.pagers.len() {
-                if let Some(summary) = self.pagers[pager].summary(self.clock) {
-                    self.report(summary, &origin);
-                }
+        for pager in 0..self.pagers.len() {
+            if let Some(summary) = self.pagers[pager].summary(self.clock) {
+                self.report(summary, &origin);
             }
         }
-        self.effects.push(SceneEffect::Dismiss { cancel });
-        self.is_over = true;
     }
 
     fn report(&mut self, report: Report, origin: &Origin) {

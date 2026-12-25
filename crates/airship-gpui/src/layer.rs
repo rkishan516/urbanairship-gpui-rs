@@ -1,8 +1,9 @@
 use airship::DisplayOutcome;
 use airship_preference_view::PreferenceCenterView;
 use airship_scene_view::{SceneView, SceneViewEvent};
-use airship_ui::{Button, Modal, Scheme, Toast, ToastEdge, ToastEvent, ToastOptions};
-use futures::channel::oneshot;
+use airship_ui::{
+    Button, Modal, Scheme, Toast, ToastEdge, ToastEvent, ToastOptions, track_presses,
+};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString,
     Styled, Subscription, Window, div, prelude::*, px, relative, rgb,
@@ -12,7 +13,7 @@ use crate::{
     lifecycle,
     preferences::preference_center,
     presence::{Presence, Present, presence_marker},
-    scene,
+    scene::{self, ShownMessage},
     sdk::Sdk,
     stage::{self, Display},
 };
@@ -56,30 +57,6 @@ struct OpenPreferenceCenter {
     covers: Vec<u64>,
 }
 
-impl Scene {
-    /// Only the end of the exit animation tells whether the message may come again. Its timer
-    /// does not need the window.
-    fn answer_when_gone(self, cx: &mut App) {
-        let Self { display, view, .. } = self;
-        let (gone, is_gone) = oneshot::channel();
-        let mut gone = Some(gone);
-        let events = cx.subscribe(&view, move |_, event, _| {
-            if let Some(outcome) = scene::outcome(event)
-                && let Some(gone) = gone.take()
-            {
-                let _ = gone.send(outcome);
-            }
-        });
-        cx.spawn(async move |_| {
-            if let Ok(outcome) = is_gone.await {
-                let _ = display.done.send(outcome);
-            }
-            drop((view, events));
-        })
-        .detach();
-    }
-}
-
 impl AirshipLayer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let layer = cx.entity_id();
@@ -118,8 +95,11 @@ impl AirshipLayer {
     }
 
     pub(crate) fn show(&mut self, display: Display, window: &mut Window, cx: &mut Context<Self>) {
-        let details = &display.message.details;
-        let view = scene::open(display.layout.clone(), details, window, cx);
+        let message = ShownMessage {
+            details: display.message.details.clone(),
+            session: display.session.clone(),
+        };
+        let view = scene::open(display.layout.clone(), message, window, cx);
         let id = display.id;
         let events = cx.subscribe(&view, move |this, _, event, cx| this.follow(id, event, cx));
         self.scenes.push(Scene {
@@ -154,7 +134,7 @@ impl AirshipLayer {
     /// The SDK wants the message off the screen.
     pub(crate) fn withdraw(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(scene) = self.take(id, cx).filter(|scene| scene.is_displayed) {
-            scene::report_closed(&scene.view, &scene.display.session, cx);
+            scene::end(&scene.view, &scene.display.session, cx);
         }
     }
 
@@ -169,12 +149,9 @@ impl AirshipLayer {
     fn close_scenes(&mut self, cx: &mut App) {
         self.hand_back_unseen(cx);
         for scene in self.scenes.drain(..) {
-            if scene::is_leaving(&scene.view, cx) && !stage::is_closed(cx) {
-                scene.answer_when_gone(cx);
-                continue;
-            }
-            scene::report_closed(&scene.view, &scene.display.session, cx);
-            let _ = scene.display.done.send(DisplayOutcome::Finished);
+            let outcome = scene::end(&scene.view, &scene.display.session, cx);
+            let outcome = outcome.unwrap_or(DisplayOutcome::Finished);
+            let _ = scene.display.done.send(outcome);
         }
     }
 
@@ -323,6 +300,7 @@ impl Render for AirshipLayer {
         div()
             .absolute()
             .child(presence_marker(cx))
+            .child(track_presses())
             .children(below.into_iter().map(|scene| scene.view.clone()))
             .children(preference_center)
             .children(above.into_iter().map(|scene| scene.view.clone()))

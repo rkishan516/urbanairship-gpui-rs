@@ -147,6 +147,16 @@ pub struct ModalPlacement {
     /// Absent fades.
     #[serde(default, deserialize_with = "lossy::field")]
     pub transition: Option<Transition>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub web: WebPlacement,
+}
+
+/// What a placement says to the web platform alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub struct WebPlacement {
+    /// Shows the modal without a shade, and leaves the app around it usable.
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub ignore_shade: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -158,7 +168,7 @@ pub struct EmbeddedPlacement {
     pub border: Border,
     #[serde(default, deserialize_with = "lossy::field")]
     pub background_color: Option<LayoutColor>,
-    /// Absent shows and hides at once.
+    /// The Web SDK ignores it, and shows and hides an embedded scene at once.
     #[serde(default, deserialize_with = "lossy::field")]
     pub transition: Option<Transition>,
 }
@@ -172,10 +182,11 @@ pub struct Device {
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct Transition {
-    #[serde(rename = "in")]
-    pub enter: TransitionEffect,
-    #[serde(rename = "out")]
-    pub exit: TransitionEffect,
+    /// Absent comes as if there were no transition at all.
+    #[serde(default, rename = "in", deserialize_with = "lossy::field")]
+    pub enter: Option<TransitionEffect>,
+    #[serde(default, rename = "out", deserialize_with = "lossy::field")]
+    pub exit: Option<TransitionEffect>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]

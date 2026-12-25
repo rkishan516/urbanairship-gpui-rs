@@ -64,12 +64,16 @@ impl Session {
 
     /// Ends this session and starts another one with the same storage and time.
     pub async fn restart(self) -> Self {
+        self.restart_with(test_config()).await
+    }
+
+    pub async fn restart_with(self, config: ConfigBuilder) -> Self {
         let Self {
             harness, identity, ..
         } = self;
         drop(identity);
         settle().await;
-        let next = harness_with(test_config(), harness.storage.clone());
+        let next = harness_with(config, harness.storage.clone());
         next.clock.advance(std::time::Duration::from_millis(
             (harness.context.clock.now_ms() - next.context.clock.now_ms()) as u64,
         ));
@@ -118,10 +122,14 @@ impl Session {
     }
 
     pub async fn pass(&self, seconds: u64) {
+        self.pass_ms(seconds * 1000).await;
+    }
+
+    pub async fn pass_ms(&self, milliseconds: u64) {
         settle().await;
         self.harness
             .clock
-            .advance(std::time::Duration::from_secs(seconds));
+            .advance(std::time::Duration::from_millis(milliseconds));
         settle().await;
     }
 }

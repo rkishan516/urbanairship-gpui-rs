@@ -6,13 +6,31 @@ use std::time::Duration;
 use airship_layout::scene::{AsyncViewError, InputVerdict, SceneEffect, SceneEvent};
 use futures::future::{Either, select};
 use futures::pin_mut;
-use gpui::{Context, Window};
+use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 
 use super::SceneView;
 use crate::event::SceneViewEvent;
 
 /// How long the host may take for an answer.
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What the host hears of the effect, unless the effect is up to the view.
+pub(super) fn told(effect: SceneEffect) -> Option<SceneViewEvent> {
+    Some(match effect {
+        SceneEffect::Report { report, context } => SceneViewEvent::Report { report, context },
+        SceneEffect::RunActions { actions, context } => {
+            SceneViewEvent::RunActions { actions, context }
+        }
+        SceneEffect::SetAttributes(changes) => SceneViewEvent::SetAttributes(changes),
+        SceneEffect::RegisterChannels(channels) => SceneViewEvent::RegisterChannels(channels),
+        SceneEffect::OpenUrl(url) => SceneViewEvent::OpenUrl(url),
+        SceneEffect::Dismiss { .. }
+        | SceneEffect::ClearFocus
+        | SceneEffect::ValidateInput { .. }
+        | SceneEffect::InferFromText { .. }
+        | SceneEffect::LoadAsyncView { .. } => return None,
+    })
+}
 
 impl SceneView {
     pub(super) fn perform(
@@ -24,19 +42,6 @@ impl SceneView {
         let mut dismissal = None;
         for effect in effects {
             match effect {
-                SceneEffect::Report { report, context } => {
-                    cx.emit(SceneViewEvent::Report { report, context });
-                }
-                SceneEffect::RunActions { actions, context } => {
-                    cx.emit(SceneViewEvent::RunActions { actions, context });
-                }
-                SceneEffect::SetAttributes(changes) => {
-                    cx.emit(SceneViewEvent::SetAttributes(changes));
-                }
-                SceneEffect::RegisterChannels(channels) => {
-                    cx.emit(SceneViewEvent::RegisterChannels(channels));
-                }
-                SceneEffect::OpenUrl(url) => cx.emit(SceneViewEvent::OpenUrl(url)),
                 SceneEffect::ClearFocus => {
                     // It is meant for the caret and the keyboard of a phone. A
                     // button that is pressed by key has to keep its focus.
@@ -89,6 +94,11 @@ impl SceneView {
                     let answer = self.infer_from_text(request, text, inference, cx);
                     self.wait_for(answer, window, cx);
                 }
+                effect => {
+                    if let Some(event) = told(effect) {
+                        cx.emit(event);
+                    }
+                }
             }
         }
         if let Some(cancel) = dismissal {
@@ -107,12 +117,24 @@ impl SceneView {
         self.next_job += 1;
         let job = cx.spawn_in(window, async move |this, cx| {
             let event = event.await;
-            this.update_in(cx, |this, window, cx| {
-                this.jobs.remove(&id);
-                this.apply(event, window, cx);
-            })
-            .ok();
+            this.update(cx, |this, _| this.jobs.remove(&id)).ok();
+            Self::arrive(&this, event, cx);
         });
         self.jobs.insert(id, job);
+    }
+
+    /// Applies what the scene waited for. A scene that the app keeps between two windows hears
+    /// of it in the next one.
+    pub(super) fn arrive(this: &WeakEntity<Self>, event: SceneEvent, cx: &mut AsyncWindowContext) {
+        let mut event = Some(event);
+        this.update_in(cx, |this, window, cx| {
+            if let Some(event) = event.take() {
+                this.apply(event, window, cx);
+            }
+        })
+        .ok();
+        if let Some(event) = event {
+            this.update(cx, |this, cx| this.apply_soon(event, cx)).ok();
+        }
     }
 }

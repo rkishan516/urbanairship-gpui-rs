@@ -24,14 +24,10 @@ fn resolution(scene: &mut Scene<'_>) -> Option<Value> {
 }
 
 #[gpui::test]
-fn a_banner_slides_in_at_its_edge(cx: &mut TestAppContext) {
+fn a_banner_sits_at_its_edge(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({})));
     let window = scene.cx.update(|window, _| window.viewport_size());
-    assert!(scene.at("panel").bottom() <= px(0.), "it starts outside");
-    scene.wait(0.1);
-    let part = scene.at("panel").top();
-    assert!(part > px(-100.) && part < px(10.), "{part:?}");
-    scene.wait(0.4);
+    scene.wait(0.5);
     let panel = scene.at("panel");
     assert_eq!(panel.top(), px(10.));
     assert_eq!(panel.size, gpui::size(px(400.), px(100.)));
@@ -39,16 +35,44 @@ fn a_banner_slides_in_at_its_edge(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_margin_comes_out_of_a_banners_part_of_the_window(cx: &mut TestAppContext) {
+    let placement = json!({ "default_placement": {
+        "size": { "width": "50%", "height": 100 },
+        "position": { "horizontal": "center", "vertical": "top" },
+        "margin": { "top": 10, "start": 20, "end": 40 },
+    } });
+    let view = banner("top", placement, list("vertical", vec![label("Hello")]));
+    let mut scene = Scene::open(cx, layout(&view));
+    scene.resize_window(1000., 800.);
+    scene.wait(0.5);
+    let panel = scene.at("panel");
+    assert_eq!(panel.size, gpui::size(px(440.), px(100.)));
+    assert_eq!(panel.origin, point(px(270.), px(10.)));
+}
+
+/// As in a browser. Two pixels of the screen are one point here.
+#[gpui::test]
+fn a_banner_halfway_between_two_pixels_goes_right(cx: &mut TestAppContext) {
+    let mut view = banner("top", json!({}), empty("#FF0000"));
+    view["presentation"]["default_placement"]["size"]["width"] = json!(399.5);
+    let mut scene = Scene::open(cx, layout(&view));
+    scene.resize_window(1000., 800.);
+    scene.wait(0.5);
+    assert_eq!(scene.at("panel").origin, point(px(300.5), px(10.)));
+}
+
+#[gpui::test]
 fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
     scene.wait(2.9);
     assert_eq!(resolution(&mut scene), None);
-    scene.wait(0.2);
-    let expected = json!({ "type": "timed_out", "display_time": "3.000" });
-    assert_eq!(resolution(&mut scene), Some(expected));
-    assert!(!scene.is_dismissed(), "it slides out first");
+    scene.wait(0.3);
+    assert_eq!(resolution(&mut scene), None, "it slides out first");
+    assert!(!scene.is_dismissed());
     scene.wait(0.5);
     assert!(scene.is_dismissed());
+    let expected = json!({ "type": "user_dismissed", "display_time": "3.300" });
+    assert_eq!(resolution(&mut scene), Some(expected));
     assert!(!scene.has("panel"));
 }
 
@@ -62,7 +86,7 @@ fn a_banner_leaves_on_time_under_the_pointer(cx: &mut TestAppContext) {
     scene.start_drag(middle, point(px(0.), px(-3.)));
     scene.wait(1.5);
     assert!(scene.is_dismissed());
-    let expected = json!({ "type": "timed_out", "display_time": "3.000" });
+    let expected = json!({ "type": "user_dismissed", "display_time": "3.300" });
     assert_eq!(resolution(&mut scene), Some(expected));
 }
 
@@ -99,10 +123,10 @@ fn a_banner_is_dragged_out(cx: &mut TestAppContext) {
     );
 
     scene.drag(middle, point(px(0.), px(-60.)));
-    let resolution = resolution(&mut scene).unwrap();
-    assert_eq!(resolution["type"], "user_dismissed");
     scene.wait(0.5);
     assert!(scene.is_dismissed());
+    let resolution = resolution(&mut scene).unwrap();
+    assert_eq!(resolution["type"], "user_dismissed");
 }
 
 #[gpui::test]
@@ -129,7 +153,7 @@ fn the_app_stays_usable_beside_a_banner(cx: &mut TestAppContext) {
     assert!(!scene.is_dismissed(), "the key was for the app");
 }
 
-fn message(extra: Value) -> AirshipLayout {
+pub fn message(extra: Value) -> AirshipLayout {
     let display = json!({
         "heading": { "text": "Sale" }, "body": { "text": "Today only" }, "placement": "top",
         "buttons": [{
@@ -224,7 +248,7 @@ fn a_quick_click_on_a_banner_counts(cx: &mut TestAppContext) {
         window.dispatch_event(PlatformInput::MouseDown(down), cx);
         window.dispatch_event(PlatformInput::MouseUp(up), cx);
     });
-    scene.cx.run_until_parked();
+    scene.wait(0.5);
     assert!(resolution(&mut scene).is_some());
 }
 

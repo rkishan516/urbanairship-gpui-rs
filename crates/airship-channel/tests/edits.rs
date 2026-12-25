@@ -5,7 +5,11 @@
 mod support;
 
 use airship_channel::Scope;
-use airship_core::{Error, Feature, seams::Identity, testing::TEST_EPOCH_MS};
+use airship_core::{
+    Error, Feature, MemoryStorage, Storage,
+    seams::Identity,
+    testing::{TEST_EPOCH_MS, test_config},
+};
 use serde_json::{Map, Value, json};
 use support::{CHANNEL_EDITS, Session, settle};
 
@@ -53,14 +57,14 @@ async fn edits_made_before_the_channel_exists_go_out_as_one_request() {
         .unwrap();
 
     channel.create().await.unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS),
         [json!({
             "tags": {
-                "add": { "loyalty": ["gold"] },
-                "remove": { "loyalty": ["silver"] },
-                "set": { "interests": ["gpui"] },
+                "add": { "loyalty": ["gold"], "interests": ["gpui"] },
+                "remove": { "loyalty": ["silver"], "interests": ["rust"] },
+                "set": { "interests": ["rust"] },
             },
             "attributes": [
                 { "action": "set", "key": "age", "value": "41", "timestamp": NOW },
@@ -76,6 +80,145 @@ async fn edits_made_before_the_channel_exists_go_out_as_one_request() {
                 { "action": "unsubscribe", "list_id": "news", "timestamp": NOW },
             ],
         })]
+    );
+}
+
+/// The Web SDK 2.25.2 does the same with edits that follow each other within 500 ms.
+#[tokio::test]
+async fn edits_in_a_row_go_out_together_half_a_second_after_the_last() {
+    let session = Session::with_channel().await;
+    let (channel, contact) = (&session.identity.channel, &session.identity.contact);
+    for tag in ["a", "b", "c"] {
+        session.pass_ms(300).await;
+        channel.edit_tags().add("device", [tag]).apply().unwrap();
+        contact.edit_tags().add("crm", [tag]).apply().unwrap();
+    }
+    session.pass_ms(499).await;
+    assert_eq!(session.trace(), Vec::<String>::new());
+
+    session.pass_ms(1).await;
+    let all = |group: &str| json!({ "tags": { "add": { group: ["a", "b", "c"] } } });
+    assert_eq!(session.bodies(CHANNEL_EDITS), [all("device")]);
+    assert_eq!(session.bodies("/api/contacts/anon"), [all("crm")]);
+}
+
+#[tokio::test]
+async fn edits_that_nothing_can_join_do_not_wait() {
+    let session = Session::with_channel().await;
+    let (channel, contact) = (&session.identity.channel, &session.identity.contact);
+    channel.edit_tags().add("device", ["a"]).apply().unwrap();
+    contact.edit_tags().add("crm", ["a"]).apply().unwrap();
+    contact.identify("ann").await.unwrap();
+    assert_eq!(session.trace(), ["POST /api/contacts/anon", "identify"]);
+
+    contact.edit_tags().add("crm", ["b"]).apply().unwrap();
+    session.identity.flush().await.unwrap();
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
+    assert_eq!(session.sent("/api/contacts/contact-ann").len(), 1);
+}
+
+/// The requests are the ones of the Web SDK 2.25.2 for the same calls.
+#[tokio::test]
+async fn edits_of_one_group_keep_the_order_of_the_app_and_collapse_as_on_the_web() {
+    type Edit = (&'static str, &'static [&'static str]);
+    let cases: [(&[Edit], Value, &[&str]); 9] = [
+        (
+            &[("add", &["b", "a", "b"])],
+            json!({ "add": { "device": ["b", "a"] } }),
+            &["a", "b"],
+        ),
+        (
+            &[("add", &["b", "a"]), ("add", &["c", "b"])],
+            json!({ "add": { "device": ["b", "a", "c"] } }),
+            &["a", "b", "c"],
+        ),
+        (
+            &[("add", &["b", "a"]), ("remove", &["a", "z"])],
+            json!({ "add": { "device": ["b"] }, "remove": { "device": ["a", "z"] } }),
+            &["b"],
+        ),
+        (
+            &[("add", &["b", "a"]), ("set", &["d", "c"])],
+            json!({ "set": { "device": ["d", "c"] } }),
+            &["c", "d"],
+        ),
+        (
+            &[("add", &["a"]), ("set", &[])],
+            json!({ "set": { "device": [] } }),
+            &[],
+        ),
+        (
+            &[("remove", &["a", "b"]), ("add", &["a"])],
+            json!({ "add": { "device": ["a"] }, "remove": { "device": ["b"] } }),
+            &["a"],
+        ),
+        (
+            &[("set", &["a", "b"]), ("set", &["b", "a"])],
+            json!({ "set": { "device": ["b", "a"] } }),
+            &["a", "b"],
+        ),
+        (
+            &[("set", &["b", "a"]), ("remove", &["b", "x"])],
+            json!({ "remove": { "device": ["b", "x"] }, "set": { "device": ["b", "a"] } }),
+            &["a"],
+        ),
+        (
+            &[
+                ("set", &["d", "c"]),
+                ("add", &["b", "d"]),
+                ("remove", &["c"]),
+            ],
+            json!({
+                "add": { "device": ["b", "d"] },
+                "remove": { "device": ["c"] },
+                "set": { "device": ["d", "c"] },
+            }),
+            &["b", "d"],
+        ),
+    ];
+    for (edits, expected, device_tags) in cases {
+        let session = Session::new();
+        let channel = &session.identity.channel;
+        for (action, tags) in edits {
+            let editor = channel.edit_tags();
+            let tags = tags.iter().copied();
+            let editor = match *action {
+                "add" => editor.add("device", tags),
+                "remove" => editor.remove("device", tags),
+                _ => editor.set("device", tags),
+            };
+            editor.apply().unwrap();
+        }
+        channel.create().await.unwrap();
+        session.pass(1).await;
+        let sent = session.bodies(CHANNEL_EDITS);
+        assert_eq!(sent, [json!({ "tags": expected })], "{edits:?}");
+        let known = session.identity.device_tags();
+        assert_eq!(Vec::from_iter(known), device_tags, "{edits:?}");
+    }
+}
+
+#[tokio::test]
+async fn tag_edits_stored_by_an_earlier_version_are_still_sent() {
+    let storage = MemoryStorage::default();
+    let queued = |seq: u64, tags: Value| json!({ "seq": seq, "op": { "tags": tags } });
+    let record = json!({
+        "id": "channel-1",
+        "edits": [
+            queued(1, json!({ "device": { "change": { "add": ["a"], "remove": ["b"] } } })),
+            queued(2, json!({ "device": { "set": ["c"] } })),
+        ],
+    });
+    storage.set("channel.registration", record).unwrap();
+
+    let session = Session::with(test_config(), storage);
+    settle().await;
+    assert_eq!(
+        session.bodies(CHANNEL_EDITS),
+        [
+            json!({ "tags": { "add": { "device": ["a"] }, "remove": { "device": ["b"] } } }),
+            json!({ "tags": { "set": { "device": ["c"] } } }),
+        ]
     );
 }
 
@@ -95,7 +238,7 @@ async fn json_attributes_are_kept_per_instance() {
         .remove_json("booking", "44")
         .apply()
         .unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS)[0]["attributes"],
         json!([
@@ -146,7 +289,7 @@ async fn one_invalid_edit_rejects_the_whole_batch() {
             "case {index}: {outcome:?}"
         );
     }
-    settle().await;
+    session.pass(1).await;
     assert_eq!(session.bodies(CHANNEL_EDITS), Vec::<Value>::new());
 }
 
@@ -172,9 +315,9 @@ async fn undelivered_edits_are_retried_and_absorb_later_ones() {
     let channel = &session.identity.channel;
     session.answer(CHANNEL_EDITS, 429, json!({}));
     channel.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     channel.edit_tags().add("g", ["b"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
 
     session.recover();
@@ -200,7 +343,8 @@ async fn an_edit_made_while_another_is_in_flight_is_not_lost() {
     });
     let channel = &session.identity.channel;
     channel.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS),
         [
@@ -224,7 +368,8 @@ async fn a_contact_edit_made_while_another_is_in_flight_is_not_lost() {
     });
     let contact = &session.identity.contact;
     contact.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies("/api/contacts/anon"),
         [
@@ -241,10 +386,10 @@ async fn refused_edits_are_dropped() {
     let channel = &session.identity.channel;
     session.answer(CHANNEL_EDITS, 400, json!({}));
     channel.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     session.recover();
     channel.edit_tags().add("g", ["b"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS)[1],
         json!({ "tags": { "add": { "g": ["b"] } } })
@@ -266,7 +411,7 @@ async fn edits_survive_a_restart() {
         .unwrap();
     let lists = identity.contact.subscriptions().edit();
     lists.subscribe("news", Scope::App).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
 
     let session = session.restart().await;
     settle().await;
@@ -296,12 +441,12 @@ async fn edits_need_the_tags_feature_and_turning_it_off_forgets_them() {
         .set("k", "v")
         .apply()
         .unwrap();
-    settle().await;
+    session.pass(1).await;
 
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::TagsAndAttributes]).unwrap();
     settle().await;
-    let refused = Err(Error::FeatureDisabled(Feature::TagsAndAttributes));
+    let refused = Err(Error::DataCollectionDisabled);
     assert_eq!(
         identity.channel.edit_tags().add("g", ["a"]).apply(),
         refused
@@ -318,4 +463,15 @@ async fn edits_need_the_tags_feature_and_turning_it_off_forgets_them() {
     session.pass(3600).await;
     assert_eq!(session.sent(CHANNEL_EDITS).len(), 0);
     assert_eq!(session.sent("/api/contacts/anon").len(), 0);
+}
+
+#[tokio::test]
+async fn an_edit_of_the_contact_is_refused_for_the_contacts_first() {
+    let session = Session::new();
+    let privacy = &session.harness.context.privacy;
+    privacy
+        .disable([Feature::Contacts, Feature::TagsAndAttributes])
+        .unwrap();
+    let edit = session.identity.contact.edit_tags().add("crm", ["a"]);
+    assert_eq!(edit.apply(), Err(Error::FeatureDisabled(Feature::Contacts)));
 }

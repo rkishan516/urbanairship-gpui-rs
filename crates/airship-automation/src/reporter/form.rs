@@ -1,5 +1,6 @@
 use serde_json::{Map, Value, json};
 
+const FORM: &str = "form";
 const NPS: &str = "nps";
 
 /// A form controller of a scene.
@@ -15,7 +16,7 @@ impl Form {
         if self.response_type.as_deref() == Some(NPS) {
             NPS
         } else {
-            "form"
+            FORM
         }
     }
 }
@@ -23,7 +24,7 @@ impl Form {
 /// The answers that were valid when the form was submitted.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FormAnswers {
-    /// The input that holds the score of an NPS form.
+    /// The input that holds the score. Left out of the report of any other than an NPS form.
     pub score_id: Option<String>,
     /// By input identifier.
     pub answers: Vec<(String, FormAnswer)>,
@@ -49,21 +50,35 @@ pub enum FormAnswer {
 }
 
 impl FormAnswers {
-    pub(super) fn report(&self, report_type: &str, response_type: Option<&str>) -> Value {
+    pub(super) fn is_reported(&self, report_type: &str) -> bool {
+        report_type == FORM || self.score_id.is_some()
+    }
+
+    /// A form with another `response_type` than `nps` is reported as `user_feedback`, as Web SDK
+    /// 2.25.2 does.
+    pub(super) fn report(&self, report_type: &str) -> Value {
+        if report_type == FORM {
+            self.body(FORM, Some("user_feedback"), None)
+        } else {
+            self.body(NPS, Some(NPS), self.score_id.as_deref())
+        }
+    }
+
+    fn body(&self, kind: &str, response_type: Option<&str>, score_id: Option<&str>) -> Value {
+        let mut body = json!({ "type": kind });
+        if let Some(response_type) = response_type {
+            body["response_type"] = response_type.into();
+        }
+        if let Some(score_id) = score_id {
+            body["score_id"] = score_id.into();
+        }
         let children: Map<_, _> = self
             .answers
             .iter()
             .map(|(id, answer)| (id.clone(), answer.report()))
             .collect();
-        let mut report = json!({ "type": report_type });
-        if let Some(response_type) = response_type {
-            report["response_type"] = response_type.into();
-        }
-        if let Some(score_id) = &self.score_id {
-            report["score_id"] = score_id.as_str().into();
-        }
-        report["children"] = children.into();
-        report
+        body["children"] = children.into();
+        body
     }
 }
 
@@ -84,7 +99,10 @@ impl FormAnswer {
                 is_nps,
                 response_type,
                 form,
-            } => form.report(if *is_nps { NPS } else { "form" }, response_type.as_deref()),
+            } => {
+                let kind = if *is_nps { NPS } else { FORM };
+                form.body(kind, response_type.as_deref(), form.score_id.as_deref())
+            }
         }
     }
 }

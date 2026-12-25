@@ -94,9 +94,11 @@ impl BuiltIns {
     }
 
     async fn request(&self, permission: Permission, enable_usage: bool, context: &ActionContext) {
+        // As on the web, a scene does not tell its own requests from those of the user.
+        let is_user_interaction = context.is_user_interaction() || context.scene.is_some();
         let change = self
             .permissions
-            .request_change(permission, enable_usage)
+            .request_permission(permission, is_user_interaction, enable_usage)
             .await;
         if let Some(scene) = &context.scene {
             let body = json!({

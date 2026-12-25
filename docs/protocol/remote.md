@@ -13,7 +13,7 @@ for a `web` channel.
 | Source | Request | Auth |
 | --- | --- | --- |
 | app | `GET /api/remote-data/app/{app_key}/web/` | app |
-| contact | `GET /api/remote-data-contact/web/{contact_id}` | contact bearer token, renewed once on 401 |
+| contact | `GET /api/remote-data-contact/web/{contact_id}` | contact bearer token, renewed once on 401. Not sent with the token of another contact |
 
 | Query | Value |
 | --- | --- |
@@ -44,20 +44,29 @@ stored listing is an error.
 
 | Trigger | Origin |
 | --- | --- |
+| the first channel | web |
+| start, return to the foreground: unless the stored listing is younger than 5 minutes | web |
 | locale change, contact change, app config change | web |
-| return to the foreground, at most every 5 minutes | web |
-| start, every 5 minutes while in the foreground, a privacy change | ours |
+| data collection comes back: a listing that is missing or older than 5 minutes | ours |
+| every 5 minutes while in the foreground | ours |
 | failure: again after 5 s, doubling to 5 minutes | ours |
 | failure with `Retry-After`: not before that, whatever else happens, up to a day | ours |
 
-A contact change refreshes the app listing as well as the contact listing. The first contact of a
-run is not a change.
+Nothing is fetched before the app asks for a channel. Until then a flag and a preference center fail
+at once with a missing channel. The web SDK rejects both calls too, and sends nothing to an API host
+before `create`.
+
+The first fetch waits for the channel and then for the contact, as on the web. The app listing waits
+5 s for them at most, the contact listing 15 s (ours).
+
+A contact change refreshes the app listing as well as the contact listing, each once. The first
+contact of a run is not a change, and neither is the contact that is there when the feature
+`contacts` comes back. That one's listing is fetched at once if `in_app_automation` is on, and else
+when somebody asks for it.
 
 Nothing is fetched in the background or while data collection is off. A listing older than 72 hours
 counts as outdated (web). A failed fetch leaves the previous listing in use. Readers wait at most
-15 s for a fetch (ours). As long as the app has not asked for a channel, nobody waits for a contact:
-the app listing is used alone, and a flag that needs the channel fails with a missing channel.
-The contact listing is asked for as soon as the app asks for a channel, whatever the pause.
+15 s for a fetch (ours).
 
 The contact listing is fetched only when the `contacts` feature is on and app config sets
 `fetch_contact_remote_data`. It is dropped as soon as the contact changes. Turning `contacts` off
@@ -164,6 +173,7 @@ superseded, latest first.
 
 | Rule | Origin |
 | --- | --- |
+| `reporting_metadata` of an answer is not used. Interactions report that of the listing | web |
 | Answers are kept for 10 minutes by default | web |
 | `ttl` replaces the default, with a minimum of 60 s | mobile |
 | An answer belongs to one URL, `last_updated`, channel and contact | ours |

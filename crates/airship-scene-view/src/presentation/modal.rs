@@ -1,22 +1,15 @@
-use airship_layout::model::{
-    HorizontalPosition, Modal, ModalPlacement, Position, VerticalPosition,
-};
+use airship_layout::model::{Modal, ModalPlacement};
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::FocusScope;
 use gpui::{AnyElement, ClickEvent, Context, Role, Window, deferred, div, prelude::*};
 
-use super::{Panel, over_window, room_within};
+use super::{Panel, Room, over_window};
 use crate::scene_view::SceneView;
 use crate::style;
 
 /// The same as the modals of `airship-ui`, below their open lists.
 const PRIORITY: usize = 1000;
-
-const BOTTOM: Position = Position {
-    horizontal: HorizontalPosition::Center,
-    vertical: VerticalPosition::Bottom,
-};
 
 impl SceneView {
     pub(super) fn present_modal(
@@ -28,14 +21,18 @@ impl SceneView {
     ) -> AnyElement {
         let viewport = window.viewport_size();
         let is_rtl = self.state.environment().is_rtl();
-        let appearance = self.appearance(BOTTOM, viewport, window, cx);
+        let has_shade = !placement.web.ignore_shade;
+        let appearance = self.modal_appearance(has_shade, window, cx);
         let panel = Panel {
             size: placement.size,
             border: placement.border.clone(),
             background: placement.background_color.clone(),
             shadow: placement.shadow.clone(),
             has_height: true,
-            room: Some(room_within(viewport, placement.margin)),
+            room: Some(Room {
+                window: viewport,
+                margin: placement.margin,
+            }),
         };
         let panel = self
             .draw_panel(panel, window, cx)
@@ -44,9 +41,16 @@ impl SceneView {
             .a11y_synthetic_children(|dialog| dialog.parent_node().set_modal())
             .aria_label(self.title())
             .left(appearance.shift.x)
-            .top(appearance.shift.y);
+            .top(appearance.shift.y)
+            .opacity(appearance.opacity)
+            .when(!has_shade, |panel| {
+                panel
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(Self::press_key))
+            });
         let shade = placement.shade_color.as_ref();
         let shade = shade.map(|color| style::hsla(self.state.color(color)));
+        let shade = shade.map(|color| color.opacity(appearance.shade));
         let layer = div()
             .id("shade")
             .debug_selector(|| "shade".into())
@@ -54,13 +58,15 @@ impl SceneView {
             .h(viewport.height)
             .flex()
             .overflow_hidden()
-            .when_some(shade, |layer, shade| layer.bg(shade))
-            .opacity(appearance.opacity)
-            .occlude()
-            .track_focus(&self.focus)
-            .focus_trap(&self.focus)
-            .on_key_down(cx.listener(Self::press_key))
-            .when(modal.dismiss_on_touch_outside, |layer| {
+            .when(has_shade, |layer| {
+                layer
+                    .when_some(shade, |layer, shade| layer.bg(shade))
+                    .occlude()
+                    .track_focus(&self.focus)
+                    .focus_trap(&self.focus)
+                    .on_key_down(cx.listener(Self::press_key))
+            })
+            .when(has_shade && modal.dismiss_on_touch_outside, |layer| {
                 layer.on_click(cx.listener(|this, click: &ClickEvent, window, cx| {
                     if matches!(click, ClickEvent::Mouse(_)) {
                         let event = SceneEvent::DismissRequested(Resolution::UserDismissed);
@@ -69,7 +75,8 @@ impl SceneView {
                 }))
             });
         let layer = style::place(layer, placement.position, is_rtl);
-        let layer = style::pad(layer, placement.margin, is_rtl).child(panel);
+        let layer = style::pad(layer, placement.margin, is_rtl);
+        let layer = layer.child(style::round_half_up(panel, window));
         deferred(over_window(layer))
             .with_priority(PRIORITY)
             .into_any_element()

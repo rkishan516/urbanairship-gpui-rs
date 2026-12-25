@@ -1,12 +1,15 @@
 //! Pages, and all the ways to turn them.
 
+use std::time::Duration;
+
 use airship_layout::environment::LayoutDirection;
+use airship_layout::model::AirshipLayout;
 use airship_scene_view::SceneViewEvent;
-use gpui::{TestAppContext, point, px};
+use gpui::{TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Host, Scene, full};
+use crate::support::{Host, Scene, full, layout};
 
 fn three() -> Vec<Value> {
     ["one", "two", "three"]
@@ -356,7 +359,7 @@ fn a_control_on_a_page_keeps_its_press(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn dots_and_names_say_which_page_it_is(cx: &mut TestAppContext) {
+fn a_pager_says_which_page_it_is(cx: &mut TestAppContext) {
     let dots = json!({
         "type": "pager_indicator", "spacing": 4, "bindings": bindings(),
     });
@@ -366,6 +369,108 @@ fn dots_and_names_say_which_page_it_is(cx: &mut TestAppContext) {
     scene.wait(0.4);
     let names = scene.names_of("Group");
     assert!(names.contains(&"2 / 3".to_owned()), "{names:?}");
+}
+
+/// A modal of 300 by 200 points with three pages over an indicator.
+fn over(pages: Vec<Value>, size: [Value; 2], indicator: Value) -> AirshipLayout {
+    let [width, height] = size;
+    let items = vec![
+        sized(
+            json!("100%"),
+            json!("100%"),
+            json!({ "type": "pager", "items": pages }),
+        ),
+        sized(width, height, indicator),
+    ];
+    let view = json!({
+        "type": "pager_controller", "identifier": "tour", "view": list("vertical", items),
+    });
+    let placement = json!({ "size": { "width": 300, "height": 200 } });
+    layout(&modal(placement, json!({}), view))
+}
+
+/// Dots that are red for the page that shows and blue for the others.
+fn dots(extra: Value) -> Value {
+    let look = |color: &str| json!({ "shapes": [{ "type": "ellipse", "aspect_ratio": 1, "color": hex(color) }] });
+    let dots = json!({
+        "type": "pager_indicator",
+        "bindings": { "selected": look("#FF0000"), "unselected": look("#0000FF") },
+    });
+    merged(dots, extra)
+}
+
+#[gpui::test]
+fn dots_are_as_high_as_their_view_up_to_32_points(cx: &mut TestAppContext) {
+    for (height, side, top) in [
+        (json!(20), 20., 180.),
+        (json!(60), 32., 140.),
+        (json!("auto"), 32., 168.),
+    ] {
+        let size = [json!("100%"), height];
+        let mut scene = Scene::settled(cx, over(three(), size, dots(json!({}))));
+        let left = 150. - side * 1.5;
+        assert_eq!(scene.boxes("panel", 0xFF0000), [[left, top, side, side]]);
+        assert_eq!(
+            scene.boxes("panel", 0x0000FF),
+            [1., 2.].map(|dot| [left + side * dot, top, side, side])
+        );
+    }
+}
+
+#[gpui::test]
+fn spacing_is_between_the_dots_and_at_both_ends(cx: &mut TestAppContext) {
+    let size = [json!("auto"), json!(20)];
+    let dots = dots(json!({ "spacing": 6, "background_color": hex("#00FF00") }));
+    let mut scene = Scene::settled(cx, over(three(), size, dots));
+    assert_eq!(scene.boxes("panel", 0x00FF00), [[108., 180., 84., 20.]]);
+    assert_eq!(scene.boxes("panel", 0xFF0000), [[114., 180., 20., 20.]]);
+    assert_eq!(
+        scene.boxes("panel", 0x0000FF),
+        [[140., 180., 20., 20.], [166., 180., 20., 20.]]
+    );
+}
+
+/// Bars that are red as far as the page has come and blue where it has not.
+fn bars(style: Value) -> Value {
+    let base = json!({
+        "type": "linear_progress", "direction": "horizontal", "sizing": "equal",
+        "progress_color": hex("#FF0000"), "track_color": hex("#0000FF"),
+    });
+    json!({
+        "type": "story_indicator", "source": { "type": "pager" }, "style": merged(base, style),
+    })
+}
+
+#[gpui::test]
+fn a_story_has_an_equal_bar_for_each_page(cx: &mut TestAppContext) {
+    for style in [
+        json!({}),
+        json!({ "direction": "vertical" }),
+        json!({ "sizing": "page_duration" }),
+        json!({ "inactive_segment_scaler": 0 }),
+    ] {
+        let pages = [2., 4., 8.].map(|seconds| page("page", lasts(seconds)));
+        let size = [json!("100%"), json!(20)];
+        let mut scene = Scene::settled(cx, over(pages.into(), size, bars(style.clone())));
+        assert_eq!(
+            scene.boxes("panel", 0x0000FF),
+            [
+                [0., 180., 100., 20.],
+                [100., 185., 100., 10.],
+                [200., 185., 100., 10.],
+            ],
+            "{style}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_page_without_a_clock_fills_its_bar_to_the_corners(cx: &mut TestAppContext) {
+    let size = [json!("100%"), json!("auto")];
+    let mut scene = Scene::settled(cx, over(three(), size, bars(json!({ "spacing": 6 }))));
+    assert_eq!(scene.boxes("panel", 0xFF0000), [[0., 194., 96., 6.]]);
+    let corner = scene.at("panel").origin + point(px(0.5), px(194.5));
+    assert_eq!(scene.fill_at(corner), Some(rgb(0xFF0000).into()));
 }
 
 #[gpui::test]
@@ -442,5 +547,22 @@ fn a_page_that_scrolls_still_swipes(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(tour(json!({}), pages, vec![])));
     let start = scene.at("pages").center();
     scene.drag(start, point(px(-200.), px(0.)));
+    assert_eq!(shown(&mut scene), ["two text"]);
+}
+
+#[gpui::test]
+async fn a_page_gives_its_picture_up_between_two_windows(cx: &mut TestAppContext) {
+    let host = Host {
+        has_no_images: true,
+        ..Host::default()
+    };
+    let layout = full(tour(json!({}), waits_for_a_picture(), vec![]));
+    let mut scene = Scene::with(cx, layout, host, |_| {});
+    scene.wait(29.);
+    scene
+        .change_window(|scene| scene.cx.executor().advance_clock(Duration::from_secs(2)))
+        .await;
+    assert_eq!(shown(&mut scene), ["one text"]);
+    scene.wait(3.);
     assert_eq!(shown(&mut scene), ["two text"]);
 }

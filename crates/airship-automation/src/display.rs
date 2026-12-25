@@ -35,7 +35,7 @@ pub enum DisplayOutcome {
 #[async_trait]
 pub trait Renderer: Send + Sync + 'static {
     /// Loads what the message needs, such as images. The schedule waits and tries again after
-    /// an error.
+    /// an error, and other schedules go on meanwhile.
     async fn prepare(&self, _message: &InAppMessage) -> Result<()> {
         Ok(())
     }
@@ -57,7 +57,8 @@ pub struct MessageDetails {
     pub name: String,
     pub campaigns: Option<Value>,
     pub extras: Option<Value>,
-    pub message_type: String,
+    /// `None` when the schedule names none.
+    pub message_type: Option<String>,
 }
 
 impl MessageDetails {
@@ -76,8 +77,10 @@ impl MessageDetails {
 /// seconds is given up.
 #[async_trait]
 pub trait DisplayDelegate: Send + Sync + 'static {
-    /// Return false to hold the message back. It is asked again after a while, when another
-    /// message closes, and when the screen changes. No answer in time counts as false.
+    /// Return false to hold the message back. It is asked again fifteen seconds later, when
+    /// another message closes, when the screen changes and when the app comes to the front. It is
+    /// asked at once after `InAppAutomation::resume` and
+    /// `InAppAutomation::notify_display_conditions_changed`. No answer in time counts as false.
     async fn is_ready_to_display(&self, _message: &MessageDetails) -> bool {
         true
     }
@@ -102,6 +105,9 @@ pub(crate) struct Controls(Mutex<Settings>);
 #[derive(Clone, Default)]
 pub(crate) struct Settings {
     pub is_paused: bool,
+    /// Set together with `is_paused`, and cleared by the engine as it forgets the refusals. It
+    /// would otherwise ask the delegate before that and again after it.
+    pub holds_messages: bool,
     /// Least time between two messages.
     pub interval: Duration,
     pub delegate: Option<Arc<dyn DisplayDelegate>>,
@@ -112,6 +118,7 @@ impl Controls {
     pub fn new(is_paused: bool, interval: Duration) -> Self {
         Self(Mutex::new(Settings {
             is_paused,
+            holds_messages: is_paused,
             interval,
             ..Settings::default()
         }))
@@ -121,7 +128,7 @@ impl Controls {
         self.0.lock().clone()
     }
 
-    pub fn change(&self, change: impl FnOnce(&mut Settings)) {
-        change(&mut self.0.lock());
+    pub fn change<T>(&self, change: impl FnOnce(&mut Settings) -> T) -> T {
+        change(&mut self.0.lock())
     }
 }

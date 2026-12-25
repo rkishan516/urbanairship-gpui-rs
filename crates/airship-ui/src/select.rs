@@ -9,8 +9,9 @@ use gpui::{
 };
 
 use crate::{
-    focus::{clickable, disable},
+    focus::{clickable, disable, shown_on_focus},
     keys,
+    rich_text::plain_text,
 };
 
 actions!(
@@ -129,6 +130,7 @@ pub struct Select {
     required: bool,
     clearable: bool,
     colors: SelectColors,
+    letter_spacing: Pixels,
     style: StyleRefinement,
     focused_style: StyleRefinement,
     bounds: Bounds<Pixels>,
@@ -156,6 +158,7 @@ impl Select {
             required: false,
             clearable: false,
             colors: SelectColors::default(),
+            letter_spacing: px(0.),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
             bounds: Bounds::default(),
@@ -221,6 +224,12 @@ impl Select {
 
     pub fn set_colors(&mut self, colors: SelectColors, cx: &mut Context<Self>) {
         self.colors = colors;
+        cx.notify();
+    }
+
+    /// Adds this much room after every character, or takes it away if negative.
+    pub fn set_letter_spacing(&mut self, spacing: Pixels, cx: &mut Context<Self>) {
+        self.letter_spacing = spacing;
         cx.notify();
     }
 
@@ -401,12 +410,7 @@ impl Select {
                         cx.notify();
                     }
                 }))
-                // A row without a text is as tall as the others.
-                .child(if label.is_empty() {
-                    SharedString::new_static("\u{a0}")
-                } else {
-                    label
-                });
+                .child(plain_text(label, self.letter_spacing, None));
             clickable(
                 row,
                 cx.listener(move |select, _, _, cx| select.choose(Some(ix), cx)),
@@ -462,11 +466,14 @@ impl Render for Select {
         let shown = div()
             .flex_1()
             .min_w_0()
-            .truncate()
             .when(selected.is_none(), |shown| {
                 shown.text_color(self.colors.placeholder)
             })
-            .child(selected.clone().unwrap_or_else(|| self.placeholder.clone()));
+            .child(plain_text(
+                selected.clone().unwrap_or_else(|| self.placeholder.clone()),
+                self.letter_spacing,
+                Some(1),
+            ));
         let entity = cx.entity().downgrade();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -548,6 +555,7 @@ impl Render for Select {
         }))
         .on_action(cx.listener(|select, _: &FirstOption, _, cx| select.highlight(0, cx)))
         .on_action(cx.listener(|select, _: &LastOption, _, cx| select.highlight(usize::MAX, cx)))
+        .children(shown_on_focus(&self.focus, window))
         .when_some(self.open.as_ref(), |root, open| {
             root.child(self.render_options(open, cx))
         })

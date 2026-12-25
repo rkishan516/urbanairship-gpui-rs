@@ -2,11 +2,11 @@ use std::{rc::Rc, sync::Arc};
 
 use airship::{
     Airship, AirshipBuilder, Config, CoreContext, PushTransport, Result,
-    layout::environment::Breakpoints,
+    layout::environment::{Breakpoints, LayoutDirection},
 };
 use airship_forms::Registration;
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
-use airship_scene_view::{HostNeed, HostView};
+use airship_scene_view::{HostNeed, HostStyle, HostView};
 use airship_ui::{Scheme, ToastAlign, ToastEdge};
 use gpui::{AnyView, App, SharedString, Window};
 use url::Url;
@@ -16,6 +16,7 @@ type OpenPreferenceCenter = Rc<dyn Fn(&str, &mut App)>;
 type OpenWindow = Rc<dyn Fn(&mut App)>;
 type OpenUrl = Rc<dyn Fn(&str, bool, &mut App) -> bool>;
 type OnRegistration = Rc<dyn Fn(&Registration, &mut App)>;
+type AskHostStyle = Rc<dyn Fn(&Window, &App) -> HostStyle>;
 type Share = Rc<dyn Fn(&str, &mut App)>;
 
 /// What [`init`](crate::init) needs from the app. Only the configuration is required.
@@ -26,6 +27,7 @@ pub struct Options {
     pub(crate) notification_position: (ToastEdge, ToastAlign),
     pub(crate) hooks: Hooks,
     pub(crate) before_start: Option<BeforeStart>,
+    pub(crate) embedded_selectors: Vec<(SharedString, SharedString)>,
 }
 
 /// What the app does itself.
@@ -41,7 +43,12 @@ pub(crate) struct Hooks {
     pub words: Words,
     /// The app's own, or `None` to follow the window.
     pub scheme: Option<Scheme>,
+    /// The app's own, or `None` to follow the language.
+    pub layout_direction: Option<LayoutDirection>,
+    pub host_style: AskHostStyle,
     pub breakpoints: Breakpoints,
+    /// Whether a message waits for all of its custom views.
+    pub requires_custom_views: bool,
 }
 
 /// Who shows the pushes that are not silent.
@@ -53,7 +60,6 @@ pub enum Notifications {
     /// which the user can see it counts: a push that comes while the window is hidden or another
     /// app is in front waits. The time starts again when the pointer or the keyboard was on the
     /// cards. There are at most 20, and the oldest gives way.
-    #[default]
     InApp,
     /// The system. The id and the name tell it which app they come from. On macOS the app has
     /// to run from a bundle.
@@ -67,6 +73,19 @@ pub enum Notifications {
     SystemSharedWithApp,
     /// The app, which follows [`Push::events`](crate::Push::events).
     App,
+    /// The system where the SDK reaches it without help from the app, and the cards of
+    /// [`InApp`](Self::InApp) everywhere else. A browser shows a push as a notification of the
+    /// system, so this is the default.
+    ///
+    /// Today the system is Windows, for an app outside a package. The notifications come under
+    /// the name of the program. Windows shows only those of an app it knows, so before the first
+    /// one the SDK writes that name to `Software\Classes\AppUserModelId` in the registry of the
+    /// user. [`System`](Self::System) gives the id and the name instead. Both draw the icon, the
+    /// image and the buttons of the push, and the notification makes the sound of the system.
+    ///
+    /// On GPUI's test platform nothing reaches the system, and the cards stand in.
+    #[default]
+    Automatic,
 }
 
 /// The few words that this crate says itself.
@@ -100,12 +119,18 @@ pub trait SceneExtensions: 'static {
 
     /// Whether [`Self::view`] has an answer to this need. The answer for a need must not change.
     ///
-    /// Asked before a message shows. A message with a custom view that the app does not provide
-    /// is not shown at all, and neither is an HTML message without a web view. For a web page or
-    /// a video inside a scene, false puts a button there which opens it in the browser.
+    /// Asked before a message shows. An HTML message without a web view is not shown at all. For
+    /// a web page or a video inside a scene, false puts a button there which opens it in the
+    /// browser. A custom view that the app does not provide is an empty place in its message,
+    /// or keeps the message from showing with [`Options::require_custom_views`].
     fn provides(&self, _need: HostNeed<'_>) -> bool {
         false
     }
+
+    /// A message with a web page or a video is about to show, so what the view takes long to
+    /// start can start now. Called for each page and video, also when the message then does not
+    /// show after all.
+    fn prepare(&self, _need: HostNeed<'_>, _cx: &mut App) {}
 
     /// Builds the view, once for each place in a message.
     fn view(&self, _view: HostView, _window: &mut Window, _cx: &mut App) -> Option<AnyView> {
@@ -163,9 +188,13 @@ impl Options {
                 preference_center_text: PreferenceCenterText::default(),
                 words: Words::default(),
                 scheme: None,
+                layout_direction: None,
+                host_style: Rc::new(|_, _| HostStyle::default()),
                 breakpoints: Breakpoints::default(),
+                requires_custom_views: false,
             },
             before_start: None,
+            embedded_selectors: Vec::new(),
         }
     }
 
@@ -227,7 +256,9 @@ impl Options {
 
     /// Sees every URL that an action opens, and every link in a scene, a form or a preference
     /// center. Returning false leaves it to the system. The flag is false when nobody clicked,
-    /// as with an automation's actions.
+    /// as with an automation's actions. A relative URL arrives whole once the app has told
+    /// [`airship::Airship::set_url`] where the user is, and as it is before that.
+    /// [`airship::is_plain_web_link`] tells web pages from everything else.
     pub fn on_open_url(mut self, open: impl Fn(&str, bool, &mut App) -> bool + 'static) -> Self {
         self.hooks.open_url = Some(Rc::new(open));
         self
@@ -268,8 +299,26 @@ impl Options {
         self
     }
 
-    /// The window widths at which messages change to their medium and large designs. They are
-    /// 1024 and 1920 by default, as in the web SDK.
+    /// Lays scenes out from left to right or from right to left, whatever the language is, as the
+    /// `dir` of a web page does. Without this the language of Airship decides.
+    pub fn layout_direction(mut self, direction: LayoutDirection) -> Self {
+        self.hooks.layout_direction = Some(direction);
+        self
+    }
+
+    /// How scenes look where a web page would decide it with its stylesheet: scroll bars, focus
+    /// rings and the colour scheme. Without this they look as on a page that has none.
+    ///
+    /// Asked each time a scene is drawn, so it can read the theme of the app. After a change,
+    /// draw the windows again with `cx.refresh_windows()`. A scene keeps the colour scheme that
+    /// it opened with. A scheme in it counts more than [`scheme`](Self::scheme).
+    pub fn host_style(mut self, style: impl Fn(&Window, &App) -> HostStyle + 'static) -> Self {
+        self.hooks.host_style = Rc::new(style);
+        self
+    }
+
+    /// The lengths of the longer side of the window at which messages change to their medium and
+    /// large designs. They are 1024 and 1920 by default, as in the web SDK.
     pub fn display_breakpoints(mut self, breakpoints: Breakpoints) -> Self {
         self.hooks.breakpoints = breakpoints;
         self
@@ -288,6 +337,27 @@ impl Options {
         prepare: impl FnOnce(&Airship, &mut App) -> Result<()> + 'static,
     ) -> Self {
         self.before_start = Some(Box::new(prepare));
+        self
+    }
+
+    /// Does not show a message with a custom view unless [`SceneExtensions::provides`] says
+    /// that the app has it. By default such a message shows, and a custom view that nobody
+    /// draws is an empty place in it, as in the web SDK.
+    pub fn require_custom_views(mut self) -> Self {
+        self.hooks.requires_custom_views = true;
+        self
+    }
+
+    /// The embedded id for each name of an [`EmbeddedPlace`](crate::EmbeddedPlace), as
+    /// `embeddedViews.selectors` in the options of the web SDK.
+    /// [`EmbeddedSelectors`](crate::EmbeddedSelectors) changes them while the app runs.
+    pub fn embedded_selectors<S: Into<SharedString>, I: Into<SharedString>>(
+        mut self,
+        selectors: impl IntoIterator<Item = (S, I)>,
+    ) -> Self {
+        let selectors = selectors.into_iter();
+        let selectors = selectors.map(|(name, id)| (name.into(), id.into()));
+        self.embedded_selectors = selectors.collect();
         self
     }
 }

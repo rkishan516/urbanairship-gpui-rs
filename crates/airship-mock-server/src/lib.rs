@@ -22,9 +22,11 @@ mod endpoint;
 mod fixtures;
 mod images;
 mod log;
+mod recording;
 mod remote_data;
 mod reply;
 mod request;
+mod scene;
 mod schema;
 mod script;
 mod server;
@@ -34,11 +36,13 @@ mod webpush;
 
 pub use audience::{AssociatedChannel, Attributes, Tags};
 pub use log::{LoggedRequest, Violation};
+pub use scene::{DEFAULT_SCENE_EVENT, NotAScene};
 pub use server::PushError;
 pub use state::{Channel, Contact, RestrictedChannel, RestrictedKind};
 
 use backend::{Backend, Observer};
 use parking_lot::Mutex;
+use recording::{Recording, RecordingFile};
 use request::Credentials;
 use script::Action;
 use serde_json::Value;
@@ -46,6 +50,7 @@ use state::State;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener};
+use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -84,6 +89,7 @@ pub struct MockServerBuilder {
     credentials: Credentials,
     adopt_unknown_ids: bool,
     observer: Option<Observer>,
+    recording: Option<RecordingFile>,
 }
 
 impl MockServerBuilder {
@@ -123,6 +129,14 @@ impl MockServerBuilder {
         self
     }
 
+    /// Writes every request and its answer to `path`, one JSON line each, in the recording
+    /// format of the parity tools. The file is created now, and a file that is there is emptied.
+    /// The app token and the value of every `Authorization` header are left out of it.
+    pub fn record_to(mut self, path: impl AsRef<Path>) -> io::Result<Self> {
+        self.recording = Some(RecordingFile::create(path.as_ref())?);
+        Ok(self)
+    }
+
     pub async fn start(self) -> io::Result<MockServer> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, self.port))?;
         listener.set_nonblocking(true)?;
@@ -131,9 +145,11 @@ impl MockServerBuilder {
             .no_proxy()
             .build()
             .map_err(io::Error::other)?;
+        let recording = self.recording;
         let backend = Arc::new(Backend {
             state: Mutex::new(State::new(&base_url, self.adopt_unknown_ids)),
             base_url,
+            recording: recording.map(|file| Recording::new(file, &self.credentials.token)),
             credentials: self.credentials,
             vapid: webpush::Vapid::fixed(),
             logged: watch::Sender::new(0),
@@ -186,6 +202,7 @@ impl MockServer {
             },
             adopt_unknown_ids: false,
             observer: None,
+            recording: None,
         }
     }
 
@@ -349,6 +366,16 @@ impl MockServer {
     /// Replaces the `data` of one app payload type, such as `feature_flags`.
     pub fn set_remote_data_payload(&self, kind: &str, data: Value) {
         self.write(|state| state.app_remote_data.replace_payload(kind, data));
+    }
+
+    /// Makes `scene` the only in-app automation of the app. It is shown each time the custom
+    /// event `event` is tracked: no audience condition, no delay and no limit hold it back.
+    /// `scene` is a message (`display_type` and `display`) or a layout (`presentation` and
+    /// `view`), or an object that holds one of them as `in_app_message.message` or as `layout`.
+    pub fn set_only_scene(&self, scene: Value, event: &str) -> Result<(), NotAScene> {
+        let data = scene::only(scene, event)?;
+        self.set_remote_data_payload("in_app_messages", data);
+        Ok(())
     }
 
     /// Replaces the payloads served to one contact.

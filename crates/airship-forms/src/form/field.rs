@@ -1,14 +1,73 @@
 use airship_ui::{InputColors, Select, SelectColors, SelectOption, TextInput};
-use gpui::{App, AppContext, Context, Entity, Focusable, Pixels, SharedString, Styled, Window, px};
+use gpui::{
+    App, AppContext, Context, Entity, Focusable, SharedString, StyleRefinement, Styled, Window, px,
+};
 
 use super::SubscriptionForm;
 use crate::{
-    address,
+    Html, address,
     i18n::Strings,
+    markup,
     options::{EmailChannel, SmsChannel},
     text::FormString,
-    theme::Palette,
+    theme::{Part, Skin},
 };
+
+/// A field of a [`SubscriptionForm`], for a view of the app's own.
+pub struct FormField<'a> {
+    form: &'a SubscriptionForm,
+    field: &'a Field,
+}
+
+impl<'a> FormField<'a> {
+    pub(super) fn new(form: &'a SubscriptionForm, field: &'a Field) -> Self {
+        Self { form, field }
+    }
+
+    /// What the user has to type here, which the empty field says as well.
+    pub fn label(&self) -> SharedString {
+        self.form.strings.get(self.field.name())
+    }
+
+    pub fn input(&self) -> Entity<TextInput> {
+        self.field.input.clone()
+    }
+
+    /// The list of countries, if there is a choice.
+    pub fn country(&self) -> Option<Entity<Select>> {
+        match &self.field.kind {
+            FieldKind::Phone { country, .. } => country.clone(),
+            FieldKind::Email(_) => None,
+        }
+    }
+
+    /// The code that goes in front of the field when there is only one country. The United
+    /// States and Canada have none, as in the Web SDK.
+    pub fn calling_code(&self) -> Option<SharedString> {
+        match &self.field.kind {
+            FieldKind::Phone { channel, .. } => match channel.countries.as_slice() {
+                [country] if !country.is_north_american() => {
+                    Some(format!("+{}", country.calling_code).into())
+                }
+                _ => None,
+            },
+            FieldKind::Email(_) => None,
+        }
+    }
+
+    /// What is wrong with the address, once the user tried to submit it.
+    pub fn error(&self) -> Option<Html> {
+        let error = self.form.strings.get(self.field.error?);
+        Some(self.form.html(format!("{}-error", self.id()), error))
+    }
+
+    pub(super) fn id(&self) -> &'static str {
+        match self.field.kind {
+            FieldKind::Email(_) => "email",
+            FieldKind::Phone { .. } => "phone",
+        }
+    }
+}
 
 /// One address that a form asks for.
 pub(super) struct Field {
@@ -71,40 +130,11 @@ impl Field {
         }
     }
 
-    pub fn id(&self) -> &'static str {
-        match self.kind {
-            FieldKind::Email(_) => "email",
-            FieldKind::Phone { .. } => "phone",
-        }
-    }
-
     fn name(&self) -> FormString {
         match self.kind {
             FieldKind::Email(_) => FormString::EmailPlaceholder,
             FieldKind::Phone { .. } => FormString::PhonePlaceholder,
         }
-    }
-
-    /// The code in front of the field when there is only one country.
-    pub fn calling_code(&self) -> Option<SharedString> {
-        match &self.kind {
-            FieldKind::Phone { channel, .. } => match channel.countries.as_slice() {
-                [country] => Some(format!("+{}", country.calling_code).into()),
-                _ => None,
-            },
-            FieldKind::Email(_) => None,
-        }
-    }
-
-    /// Whether there is a list of countries, which leaves no room for a button.
-    pub fn has_country_choice(&self) -> bool {
-        matches!(
-            self.kind,
-            FieldKind::Phone {
-                country: Some(_),
-                ..
-            }
-        )
     }
 
     pub fn is_empty(&self, cx: &App) -> bool {
@@ -143,7 +173,7 @@ impl Field {
         self.error = error;
         let name = strings.get(self.name());
         let label = match error {
-            Some(error) => format!("{name}. {}", strings.get(error)).into(),
+            Some(error) => format!("{name}. {}", markup::plain(&strings.get(error))).into(),
             None => name,
         };
         self.input
@@ -173,25 +203,33 @@ impl Field {
         window.focus(&self.input.focus_handle(cx), cx);
     }
 
-    pub fn paint(
-        &self,
-        palette: Palette,
-        radius: Pixels,
-        strings: &Strings<FormString>,
-        cx: &mut App,
-    ) {
-        let border = if self.error.is_some() {
-            palette.error
-        } else {
-            palette.border
+    pub fn paint(&self, skin: &Skin, strings: &Strings<FormString>, cx: &mut App) {
+        let palette = skin.palette();
+        let at_rest = |style: StyleRefinement| {
+            let style = style
+                .w_full()
+                .px_3()
+                .py(px(7.))
+                .border_1()
+                .border_color(palette.border)
+                .rounded(skin.theme.corner_radius)
+                .bg(palette.field)
+                .text_color(palette.text);
+            skin.dress(Part::Field, style)
+        };
+        let focused = |style: StyleRefinement| {
+            skin.dress(Part::FocusedField, style.border_color(palette.accent))
         };
         self.input.update(cx, |input, cx| {
             input.set_placeholder(strings.get(self.name()), cx);
             input.set_style(
-                |style| boxed(style, palette).border_color(border).rounded(radius),
+                |style| match self.error {
+                    Some(_) => at_rest(style).border_color(palette.error),
+                    None => at_rest(style),
+                },
                 cx,
             );
-            input.set_focused_style(|style| style.border_color(palette.accent), cx);
+            input.set_focused_style(focused, cx);
             let colors = InputColors {
                 placeholder: palette.muted,
                 selection: palette.accent.opacity(0.3),
@@ -207,8 +245,8 @@ impl Field {
             return;
         };
         country.update(cx, |country, cx| {
-            country.set_style(|style| boxed(style, palette).rounded(radius), cx);
-            country.set_focused_style(|style| style.border_color(palette.accent), cx);
+            country.set_style(at_rest, cx);
+            country.set_focused_style(focused, cx);
             let colors = SelectColors {
                 placeholder: palette.muted,
                 options: palette.field,
@@ -218,15 +256,4 @@ impl Field {
             country.set_colors(colors, cx);
         });
     }
-}
-
-fn boxed(style: gpui::StyleRefinement, palette: Palette) -> gpui::StyleRefinement {
-    style
-        .w_full()
-        .px_3()
-        .py(px(7.))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.field)
-        .text_color(palette.text)
 }

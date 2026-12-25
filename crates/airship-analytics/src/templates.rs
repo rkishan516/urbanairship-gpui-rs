@@ -186,7 +186,7 @@ mod tests {
 
     fn sent(event: CustomEvent) -> (String, Value) {
         event.validate().expect("event is valid");
-        let mut data = event.data();
+        let mut data = event.data(None);
         (
             data["event_name"].as_str().unwrap().to_owned(),
             data.remove("properties").unwrap(),

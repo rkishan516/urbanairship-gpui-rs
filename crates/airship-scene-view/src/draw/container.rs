@@ -3,17 +3,15 @@ use std::sync::Arc;
 use airship_layout::model::{
     Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
 };
+use airship_ui::{FocusRing, ScrollArea, ScrollState};
 use gpui::{
-    AlignSelf, AnyElement, BoxShadow, Context, KeyDownEvent, ScrollHandle, StyleRefinement, Window,
-    div, point, prelude::*, px,
+    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px, rgb,
 };
 
+use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Shrink, Sides, Slot};
-
-/// How far an arrow key scrolls.
-const LINE: f32 = 40.;
 
 impl SceneView {
     /// Views over each other, each at its own place.
@@ -49,11 +47,17 @@ impl SceneView {
             if follows {
                 parent.height = Extent::Part(1.);
             }
+            if !children.is_empty() {
+                parent.behind = None;
+            }
             let across = style::across(item.position.horizontal, is_rtl);
             let down = style::down(item.position.vertical);
             let mut slot = Slot::new(item.size, parent).in_corners_of(parent, across, down);
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
+            }
+            if !slot.height.is_known() && can_scroll(&item.view) {
+                slot.shrink = Shrink::ToRoom;
             }
             let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
                 continue;
@@ -64,10 +68,17 @@ impl SceneView {
             } else {
                 cell.col_start(1).row_start(1).min_w_0().min_h_0()
             };
+            let cell = match slot.width {
+                // A child that is too wide shows its start, wherever it is placed.
+                Extent::Points(width) if !is_rtl => {
+                    cell.min_w(px(width) + style::points(item.margin.start + item.margin.end))
+                }
+                _ => cell,
+            };
             children.push(cell.into_any_element());
         }
         let mut frame = Frame::column(children);
-        frame.layout = StyleRefinement::default().grid().grid_cols(1).grid_rows(1);
+        frame.layout = style::clip(StyleRefinement::default().grid().grid_cols(1).grid_rows(1));
         self.frame(view, slot, frame, cx)
     }
 
@@ -86,11 +97,12 @@ impl SceneView {
         }
         let mut inside = slot.within_wrapper();
         inside.corners = Sides::without_margin(margin, self.is_rtl()).corners(slot.corners);
-        if slot.shrink == Shrink::ToNothing {
-            inside.shrink = Shrink::ToNothing;
+        if matches!(slot.shrink, Shrink::ToNothing | Shrink::ToRoom) {
+            inside.shrink = slot.shrink;
         }
         let child = self.draw(view, inside, window, cx)?;
         let wrapper = slot.around(margin).apply(div().flex());
+        let wrapper = style::pull(wrapper, slot, margin, self.is_rtl());
         Some(
             style::pad(wrapper, margin, self.is_rtl())
                 .child(child)
@@ -154,7 +166,7 @@ impl SceneView {
             children.extend(self.draw_item(&item.view, slot, item.margin, window, cx));
         }
 
-        let layout = StyleRefinement::default().flex().items_center();
+        let layout = style::clip(StyleRefinement::default().flex().items_center());
         let spacing = style::points(linear.spacing.max(0.));
         let mut frame = Frame::column(children);
         frame.layout = match (is_vertical, is_rtl) {
@@ -174,7 +186,9 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_vertical = scroll.direction == Direction::Vertical;
-        let handle = self.scrolls.entry(view.id).or_default().clone();
+        let state = self.scrolls.entry(view.id);
+        let state = state.or_insert_with(|| ScrollState::new(cx)).clone();
+        let inside = self.inside(view, slot);
         let mut content = self.inside(view, slot);
         content.shrink = Shrink::Never;
         if is_vertical {
@@ -182,47 +196,53 @@ impl SceneView {
         } else {
             content.width = Extent::Hug;
         }
-        let inside = self.inside(view, slot);
+        if state.has_bar() {
+            content.corners = Sides {
+                top: true,
+                bottom: is_vertical,
+                left: !(is_vertical && self.is_rtl()),
+                right: !is_vertical || self.is_rtl(),
+            }
+            .corners(content.corners);
+        }
         let child = self.draw(&scroll.view, content, window, cx);
-        let overflows = handle.max_offset().x > px(0.) || handle.max_offset().y > px(0.);
-        let ring = BoxShadow {
-            color: self.focus_ring(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            inset: true,
+        let (axis, way) = if is_vertical {
+            (Axis::Vertical, Way::Down)
+        } else {
+            (Axis::Horizontal, Way::Right)
         };
-        let region = div()
-            .id(part_id(view.id, "scroll"))
-            .flex()
-            .min_h_0()
-            .w_full()
-            .map(|region| {
-                if is_vertical {
-                    region.flex_col().overflow_y_scroll()
-                } else {
-                    region.flex_row().overflow_x_scroll()
-                }
-            })
-            .when(inside.height.is_known(), |region| region.h_full())
-            .track_scroll(&handle)
-            .when(overflows, |region| {
-                region
-                    .tab_index(0)
-                    .focus_visible(move |region| region.shadow(vec![ring]))
-            })
-            .on_key_down(move |event, window, cx| {
-                if scroll_by_key(event, &handle, is_vertical) {
-                    cx.stop_propagation();
-                    window.refresh();
-                }
-            })
-            .children(child);
-        let mut children = self.draw_backdrops(view.id, &scroll.backgrounds, inside, cx);
+        let region = ScrollArea::new(part_id(view.id, "scroll"), axis, &state, window, cx)
+            .fill_height(inside.height.is_known())
+            .rtl(self.is_rtl())
+            .bar_width(self.host_style.scrollbar_width)
+            .bar_colors(self.host_style.scrollbar_colors)
+            .focus_ring(scroll_ring())
+            .when_some(child, ScrollArea::child);
+        let handle = state.handle().clone();
+        let travel = Travel {
+            way,
+            gone: -handle.offset().along(axis),
+            range: handle.max_offset().along(axis),
+        };
+        let mut children =
+            self.draw_backdrops_along(view.id, &scroll.backgrounds, inside, Some(travel), cx);
         children.push(region.into_any_element());
+        if backdrop::moves(&scroll.backgrounds) {
+            let range = move || handle.max_offset().along(axis);
+            children.push(backdrop::draw_again_if(move || range() != travel.range));
+        }
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+}
+
+/// The ring that the Web SDK gives a scroll area. It covers the content.
+fn scroll_ring() -> FocusRing {
+    FocusRing::Solid {
+        width: px(2.),
+        color: rgb(0x0078d7).into(),
+        offset: px(-2.),
     }
 }
 
@@ -268,37 +288,4 @@ pub(crate) fn can_scroll(view: &View) -> bool {
             matches!(&view.kind, ViewKind::ScrollLayout(it) if it.direction == Direction::Vertical);
     });
     found
-}
-
-/// Whether the key moved the content.
-fn scroll_by_key(event: &KeyDownEvent, handle: &ScrollHandle, is_vertical: bool) -> bool {
-    if event.keystroke.modifiers.modified() {
-        return false;
-    }
-    let (page, end) = if is_vertical {
-        (handle.bounds().size.height, handle.max_offset().y)
-    } else {
-        (handle.bounds().size.width, handle.max_offset().x)
-    };
-    let offset = handle.offset();
-    let at = -if is_vertical { offset.y } else { offset.x };
-    let target = match (event.keystroke.key.as_str(), is_vertical) {
-        ("down", true) | ("right", false) => at + px(LINE),
-        ("up", true) | ("left", false) => at - px(LINE),
-        ("pagedown", true) => at + page * 0.9,
-        ("pageup", true) => at - page * 0.9,
-        ("home", true) => px(0.),
-        ("end", true) => end,
-        _ => return false,
-    };
-    let target = target.clamp(px(0.), end.max(px(0.)));
-    if target == at {
-        return false;
-    }
-    handle.set_offset(if is_vertical {
-        point(offset.x, -target)
-    } else {
-        point(-target, offset.y)
-    });
-    true
 }

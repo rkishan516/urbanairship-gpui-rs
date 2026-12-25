@@ -38,7 +38,7 @@ pub use editors::{
 };
 pub use edits::{
     AttributeMutation, AudienceEdits, DEVICE_GROUP, Scope, SubscriptionAction,
-    SubscriptionMutation, TagGroupMutation, TagMutations,
+    SubscriptionMutation, TagGroupChange, TagGroupMutation, TagMutations,
 };
 pub use registration::PushSubscription;
 
@@ -75,6 +75,10 @@ impl Identity for AirshipIdentity {
         self.channel.id()
     }
 
+    fn has_channel(&self) -> bool {
+        self.channel.exists()
+    }
+
     fn is_channel_expected(&self) -> bool {
         self.channel.is_expected()
     }
@@ -95,8 +99,8 @@ impl Identity for AirshipIdentity {
         self.contact.settled().await
     }
 
-    async fn contact_token(&self) -> Result<String> {
-        self.contact.token().await
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
+        self.contact.engine().contact_token().await
     }
 
     async fn expire_contact_token(&self, token: &str) {

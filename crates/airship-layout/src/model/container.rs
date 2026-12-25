@@ -49,6 +49,17 @@ pub struct LinearLayout {
     pub items: Vec<LinearItem>,
     #[serde(default, deserialize_with = "lossy::list")]
     pub backgrounds: Vec<Background>,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub accessibility_role: Option<LayoutRole>,
+}
+
+/// How assistive technology sees a linear layout or grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LayoutRole {
+    /// A list. In a linear layout the items with [`ItemRole::ListItem`] are its
+    /// items, in a grid all but the header and the footer.
+    ListView,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -63,7 +74,16 @@ pub struct LinearItem {
     pub config: ItemConfig,
     #[serde(default, deserialize_with = "lossy::field")]
     pub overrides: ItemOverrides,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub accessibility_role: Option<ItemRole>,
     pub view: Arc<View>,
+}
+
+/// How assistive technology sees an item of a linear layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ItemRole {
+    ListItem,
 }
 
 /// Placement of an item in a linear layout or grid.
@@ -107,6 +127,8 @@ pub struct Grid {
     pub backgrounds: Vec<Background>,
     #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
     pub overrides: GridOverrides,
+    #[serde(default, deserialize_with = "lossy::field")]
+    pub accessibility_role: Option<LayoutRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

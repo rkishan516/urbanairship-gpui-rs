@@ -89,6 +89,11 @@ pub struct AudienceOverrides {
 #[async_trait]
 pub trait Identity: Send + Sync + 'static {
     fn current_channel_id(&self) -> Option<ChannelId>;
+    /// Whether this installation has a channel. It still does while the SDK replaces one that the
+    /// server lost, although [`Self::current_channel_id`] is `None` then.
+    fn has_channel(&self) -> bool {
+        self.current_channel_id().is_some()
+    }
     /// Whether there is a channel, or one is being created. Without that, whoever waits for the
     /// channel or a contact may wait for as long as the app runs.
     fn is_channel_expected(&self) -> bool {
@@ -114,8 +119,9 @@ pub trait Identity: Send + Sync + 'static {
     }
     /// The contact after every queued identify or reset has settled.
     async fn contact(&self) -> Result<ContactInfo>;
-    /// Bearer token for contact-scoped endpoints, refreshed when it is about to expire.
-    async fn contact_token(&self) -> Result<String>;
+    /// Bearer token for contact-scoped endpoints, refreshed when it is about to expire, and the
+    /// contact it is for. The contact may have changed since the caller learned of one.
+    async fn contact_token(&self) -> Result<(ContactId, String)>;
     /// Drops a token the server rejected.
     async fn expire_contact_token(&self, token: &str);
     /// Tags in the `device` group, pending edits included.
@@ -160,6 +166,9 @@ pub struct RemoteDataSnapshot {
     pub payloads: Vec<RemoteDataPayload>,
     /// False until the first refresh of this session ends or a cached listing is loaded.
     pub is_loaded: bool,
+    /// Whether the server answered for the listing of the app since this run began, also if it only
+    /// said that the cached one is still right.
+    pub is_confirmed: bool,
 }
 
 impl RemoteDataSnapshot {

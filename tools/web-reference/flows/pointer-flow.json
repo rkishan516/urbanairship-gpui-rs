@@ -1,0 +1,37 @@
+{
+  "name": "pointer-flow",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "in_app_automation": {"enabled": true, "start_paused": false}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "event", "name": "show_scene"},
+    {"op": "wait_for", "what": "scene", "timeout_ms": 10000},
+    {"op": "wait", "ms": 1500},
+    {"op": "drag", "from": [400, 300], "to": [340, 300]},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "short-drag"},
+    {"op": "key", "key": "ArrowRight"},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "arrow-key"},
+    {"op": "click", "at": [248, 499]},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "page-dot"},
+    {"op": "wheel", "at": [240, 300], "dx": 120, "dy": 0},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "wheel-sideways"},
+    {"op": "wheel", "at": [240, 300], "dx": 0, "dy": 120},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "wheel-down"},
+    {"op": "drag", "from": [400, 300], "to": [220, 300]},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "long-drag"},
+    {"op": "click", "at": [100, 240]},
+    {"op": "click", "text": "Buy a ticket"}
+  ]
+}

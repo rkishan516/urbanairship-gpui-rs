@@ -39,7 +39,7 @@ fn an_email_is_checked_by_the_host_after_a_typing_pause() {
         Some(FormStatus::Valid)
     );
 
-    stage.tap("send");
+    stage.tap_and_validate("send");
     let effects = stage.take();
     assert!(
         effects.contains(&SceneEffect::RegisterChannels(vec![
@@ -142,7 +142,7 @@ fn a_button_waits_for_the_host_and_then_goes_on() {
     ));
     stage.type_text("email", "a@b.co");
     assert_eq!(stage.take(), []);
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert!(!stage.is_enabled("send"), "one tap is enough");
     stage.wait(1.0);
     assert_eq!(stage.effects.len(), 2, "{:?}", stage.effects);
@@ -196,8 +196,7 @@ fn an_sms_number_is_checked_for_its_country() {
     });
     stage.wait(1.0);
     stage.answer_check(InputVerdict::Valid("15551234567".into()));
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     let effects = stage.take();
     assert!(effects.contains(&SceneEffect::RegisterChannels(vec![
         ChannelRegistration::Sms {
@@ -229,8 +228,7 @@ fn email_options_can_depend_on_the_state() {
     let mut stage = Stage::new(controller);
     stage.type_text("email", "a@b.co");
     stage.tap("ads");
-    stage.tap("send");
-    stage.wait(1.0);
+    stage.tap_and_validate("send");
     stage.answer_check(InputVerdict::Valid("a@b.co".into()));
     stage.wait(1.0);
     let registered = stage.take().into_iter().find_map(|it| match it {

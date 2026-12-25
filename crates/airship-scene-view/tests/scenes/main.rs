@@ -2,16 +2,30 @@
 // GPUI knows no element by name in a release build. See "Headless tests" in docs/gpui-notes.md.
 #![cfg(debug_assertions)]
 
+mod announcements;
+mod backdrops;
 mod banner;
+mod boxes;
 mod clock;
 mod controls;
+mod corners;
 mod embedded;
 mod fixtures;
 mod forms;
 mod grids;
 mod host;
+mod host_style;
+mod images;
 mod inference;
+mod lists;
 mod modal;
 mod pagers;
+mod presentations;
+mod rings;
+mod rows;
 mod sample;
+mod scrolling;
+mod selection;
 mod support;
+mod text_fields;
+mod texts;

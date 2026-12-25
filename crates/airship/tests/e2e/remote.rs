@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use airship::{
-    Clock, PreferenceCenterState,
+    Clock, Error, PreferenceCenterState,
     preference_center::{Item, Section, Toggle},
 };
 use serde_json::{Value, json};
@@ -153,19 +153,59 @@ async fn a_flag_for_the_contact_is_there_right_after_the_channel() {
     app.finish().await;
 }
 
-/// An app that asks for consent first shows its preference center before there is a channel.
 #[tokio::test]
-async fn whoever_has_no_channel_gets_an_answer_at_once() {
+async fn flags_and_preference_centers_need_a_channel() {
     let app = World::new().await.launch();
     app.settle().await;
     let start = app.clock.now_ms();
     let centers = app.airship.preference_centers();
     let center = app.wait_for(centers.open("tidewater_preferences")).await;
-    assert!(center.unwrap().is_some());
-    let unknown = app.airship.feature_flags().get("nope");
-    assert!(!app.wait_for(unknown).await.unwrap().exists);
+    assert_eq!(center.err(), Some(Error::MissingChannel));
+    let flags = app.airship.feature_flags();
+    let flag = app.wait_for(flags.get("quick_rebook")).await;
+    assert_eq!(flag, Err(Error::MissingChannel));
     let waited = app.clock.now_ms() - start;
-    assert!(waited < 5_000, "{waited} ms");
+    assert!(waited < 1_000, "{waited} ms");
+    assert!(app.server.requests().is_empty());
+
+    app.create_channel().await;
+    let center = app.wait_for(centers.open("tidewater_preferences")).await;
+    assert!(center.unwrap().is_some());
+    let flag = app.wait_for(flags.get("quick_rebook")).await;
+    assert!(flag.unwrap().exists);
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn each_listing_is_asked_for_once_per_contact_and_not_at_an_early_restart() {
+    let world = World::new().await;
+    let asked = || {
+        let paths = [
+            "/api/remote-data/app/*/web/",
+            "/api/remote-data-contact/web/*",
+        ];
+        paths.map(|path| world.server.requests_to(path).len())
+    };
+    let app = world.launch();
+    app.create_channel().await;
+    app.settle().await;
+    // The anonymous contact becomes Ada's and keeps its id.
+    for (user, listings) in [("ada", [1, 1]), ("ben", [2, 2])] {
+        let contact = app.airship.contact();
+        app.wait_for(contact.identify(user)).await.unwrap();
+        app.settle().await;
+        assert_eq!(asked(), listings, "{user}");
+    }
+    app.finish().await;
+
+    let app = world.launch();
+    app.create_channel().await;
+    app.settle().await;
+    assert_eq!(asked(), [2, 2]);
+    world.clock.advance(STALE);
+    app.airship.foreground();
+    app.settle().await;
+    assert_eq!(asked(), [3, 3]);
     app.finish().await;
 }
 

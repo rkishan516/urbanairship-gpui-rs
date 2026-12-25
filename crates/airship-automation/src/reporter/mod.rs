@@ -86,6 +86,13 @@ struct State {
     submitted_forms: HashSet<String>,
 }
 
+impl State {
+    /// How long the message has been on screen since its last display.
+    fn shown_ms(&self, now_ms: i64) -> i64 {
+        self.displayed_ms.map_or(0, |since| now_ms - since)
+    }
+}
+
 impl InAppReporter {
     pub(crate) fn new(
         core: CoreContext,
@@ -112,15 +119,44 @@ impl InAppReporter {
     ///
     /// Displays and resolutions count as they do with [`Self::displayed`] and
     /// [`Self::resolved`]. For one display use either this or the other methods, not both.
-    pub fn scene_reported(&self, event_type: &str, body: Value, layout: Map<String, Value>) {
+    ///
+    /// Several views may show an embedded message, together or one after the other. Their pages
+    /// become one history here, whatever each view counted: `layout` and `body` are corrected,
+    /// and what a view repeats of another is left out.
+    pub fn scene_reported(&self, event_type: &str, mut body: Value, layout: Map<String, Value>) {
         if event_type == "in_app_display" {
             return self.begin_display(Some(layout));
         }
         let mut state = self.0.state.lock();
-        if event_type == "in_app_resolution" && std::mem::replace(&mut state.is_resolved, true) {
+        let is_resolution = event_type == "in_app_resolution";
+        if is_resolution && std::mem::replace(&mut state.is_resolved, true) {
             return;
         }
+        if self.0.info.is_embedded {
+            let now_ms = self.now_ms();
+            if is_resolution {
+                body["resolution"]["display_time"] = display_time(state.shown_ms(now_ms)).into();
+            }
+            match state.pagers.merge(event_type, body, now_ms) {
+                Some(merged) => body = merged,
+                None => return,
+            }
+        }
+        let layout = self.with_shared_pager(&state, layout);
         self.send(&state, event_type, body, layout);
+    }
+
+    fn with_shared_pager(
+        &self,
+        state: &State,
+        mut layout: Map<String, Value>,
+    ) -> Map<String, Value> {
+        if self.0.info.is_embedded
+            && let Some(pager) = state.pagers.context(self.now_ms())
+        {
+            layout.insert("pager".into(), pager);
+        }
+        layout
     }
 
     fn begin_display(&self, layout: Option<Map<String, Value>>) {
@@ -134,7 +170,10 @@ impl InAppReporter {
         let mut state = self.0.state.lock();
         state.displayed_ms = Some(now_ms);
         state.display = Some(display);
-        let layout = layout.unwrap_or_else(|| self.layout_context(&state));
+        let layout = match layout {
+            Some(layout) => self.with_shared_pager(&state, layout),
+            None => self.layout_context(&state),
+        };
         self.send(&state, "in_app_display", json!({}), layout);
         if let Some(product) = info.product_id.clone().filter(|_| is_impression) {
             self.0.outbox.send_usage(MeteredUsage {
@@ -156,14 +195,13 @@ impl InAppReporter {
         if std::mem::replace(&mut state.is_resolved, true) {
             return;
         }
-        let shown_ms = state.displayed_ms.map_or(0, |since| now_ms - since);
         let mut body = match &resolution {
             Resolution::ButtonClick { id } => json!({ "type": "button_click", "button_id": id }),
             Resolution::MessageClick => json!({ "type": "message_click" }),
             Resolution::UserDismissed => json!({ "type": "user_dismissed" }),
             Resolution::TimedOut => json!({ "type": "timed_out" }),
         };
-        body["display_time"] = display_time(shown_ms).into();
+        body["display_time"] = display_time(state.shown_ms(now_ms)).into();
         self.record(&state, "in_app_resolution", json!({ "resolution": body }));
         if resolution == Resolution::TimedOut {
             return;
@@ -215,20 +253,25 @@ impl InAppReporter {
         self.record(&state, "in_app_form_display", body);
     }
 
+    /// An NPS form without a `score_id` counts as submitted but has no event, as on web.
     pub fn form_submitted(&self, form: Form, answers: &FormAnswers) {
-        let report = answers.report(form.report_type(), form.response_type.as_deref());
+        let report = answers.report(form.report_type());
+        let is_reported = answers.is_reported(form.report_type());
         let forms = Map::from_iter([(form.identifier.clone(), report)]);
         let mut state = self.0.state.lock();
         state.submitted_forms.insert(form.identifier.clone());
         state.form = Some(form);
+        if !is_reported {
+            return;
+        }
         self.record(&state, "in_app_form_result", json!({ "forms": forms }));
     }
 
-    /// Also reports that the pager was completed, the first time a view says so.
+    /// Reports before it that the pager was completed, the first time a view says so.
     pub fn page_viewed(&self, view: &PageView) {
         let mut state = self.0.state.lock();
         let has_completed = state.pagers.view(view, self.now_ms());
-        let body = json!({
+        let viewed = json!({
             "pager_identifier": view.pager_identifier,
             "page_index": view.page_index,
             "page_count": view.page_count,
@@ -236,7 +279,6 @@ impl InAppReporter {
             "page_identifier": view.page_identifier,
             "completed": state.pagers.is_completed(&view.pager_identifier),
         });
-        self.record(&state, "in_app_page_view", body);
         if has_completed {
             let body = json!({
                 "pager_identifier": view.pager_identifier,
@@ -246,6 +288,7 @@ impl InAppReporter {
             });
             self.record(&state, "in_app_pager_completed", body);
         }
+        self.record(&state, "in_app_page_view", viewed);
     }
 
     pub fn page_swiped(&self, swipe: &PageSwipe) {
