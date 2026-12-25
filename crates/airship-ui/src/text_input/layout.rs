@@ -1,8 +1,9 @@
 use std::{ops::Range, sync::Arc};
 
 use gpui::{
-    App, Bounds, Hsla, LineLayout, Pixels, Point, SharedString, Size, TextAlign, TextRun,
-    UnderlineStyle, Window, WrapBoundary, WrappedLine, WrappedLineLayout, point, px, size,
+    App, Bounds, DecorationRun, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun,
+    SharedString, Size, TextAlign, TextRun, Window, WrapBoundary, WrappedLine, WrappedLineLayout,
+    point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -27,6 +28,8 @@ const NEWLINE_WIDTH: Pixels = px(6.);
 struct Row {
     line: usize,
     range: Range<usize>,
+    /// The glyphs of the row, each as the place of its run in the line and its own in the run.
+    glyphs: Range<(usize, usize)>,
     /// Where the row starts in its line before wrapping.
     unwrapped_x: Pixels,
     width: Pixels,
@@ -45,34 +48,17 @@ pub(super) struct TextShape {
     pub(super) letter_spacing: Pixels,
 }
 
-impl TextShape {
-    /// The same text in another colour.
-    pub(super) fn in_color(&self, color: Hsla) -> Self {
-        let runs = self.runs.iter().map(|run| TextRun {
-            color,
-            underline: run.underline.map(|line| UnderlineStyle {
-                color: Some(color),
-                ..line
-            }),
-            ..run.clone()
-        });
-        Self {
-            text: self.text.clone(),
-            runs: runs.collect(),
-            ..*self
-        }
-    }
-}
-
 /// Shaped text split into visual rows. Positions are relative to the top left of the text.
 pub(super) struct TextLayout {
     pub(super) text: SharedString,
     lines: Vec<(usize, WrappedLine)>,
     rows: Vec<Row>,
+    /// The colours and lines of the whole text.
+    decorations: Vec<DecorationRun>,
+    font_size: Pixels,
     line_height: Pixels,
     baseline: Pixels,
-    align: TextAlign,
-    align_width: Option<Pixels>,
+    is_wrapped: bool,
 }
 
 impl TextLayout {
@@ -102,23 +88,33 @@ impl TextLayout {
             lines.push((start, line));
             start = next;
         }
+        let decorations = shape.runs.iter().map(|run| DecorationRun {
+            len: run.len as u32,
+            color: run.color,
+            background_color: None,
+            underline: run.underline,
+            strikethrough: run.strikethrough,
+        });
         Self {
             text: shape.text.clone(),
             lines,
             rows,
+            decorations: decorations.collect(),
+            font_size: shape.font_size,
             line_height: shape.line_height,
             baseline: shape.baseline,
-            align: TextAlign::Left,
-            align_width: wrap_width,
+            is_wrapped: wrap_width.is_some(),
         }
     }
 
     pub(super) fn align(&mut self, align: TextAlign, width: Pixels) {
-        let wrapped = self.align_width.is_some();
-        self.align = align;
         for row in &mut self.rows {
             let spare = width - row.width;
-            let spare = if wrapped { spare } else { spare.max(px(0.)) };
+            let spare = if self.is_wrapped {
+                spare
+            } else {
+                spare.max(px(0.))
+            };
             row.indent = match align {
                 TextAlign::Left => px(0.),
                 TextAlign::Center => spare / 2.,
@@ -212,11 +208,20 @@ impl TextLayout {
         })
     }
 
-    /// One rectangle for each row that `range` touches.
-    pub(super) fn bounds_for_range(&self, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
-        self.rows
-            .iter()
-            .enumerate()
+    /// The rows whose letters can reach into `area`.
+    pub(super) fn rows_in(&self, area: Bounds<Pixels>) -> Range<usize> {
+        let reach = self.line_height + self.font_size * 2.;
+        let row = |y: Pixels| ((y / self.line_height).max(0.) as usize).min(self.rows.len());
+        row(area.top() - reach)..row(area.bottom() + reach)
+    }
+
+    /// One rectangle for each of `rows` that `range` touches.
+    pub(super) fn bounds_for_range(
+        &self,
+        range: &Range<usize>,
+        rows: Range<usize>,
+    ) -> Vec<Bounds<Pixels>> {
+        rows.map(|ix| (ix, &self.rows[ix]))
             .filter(|(_, row)| row.range.start < range.end && range.start <= row.range.end)
             .filter(|(_, row)| !row.wraps || range.start < row.range.end)
             .map(|(ix, row)| {
@@ -233,43 +238,79 @@ impl TextLayout {
             .collect()
     }
 
+    pub(super) fn all_rows(&self) -> Range<usize> {
+        0..self.rows.len()
+    }
+
+    /// Paints the rows that show, all in `color` if there is one. GPUI walks a whole text for
+    /// every call, however little of it shows, so it only gets those rows.
     pub(super) fn paint(
         &self,
         origin: Point<Pixels>,
-        width: Pixels,
+        color: Option<Hsla>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let mut origin = origin;
-        let mut row = 0;
-        for (_, line) in &self.lines {
-            // A line that is not wrapped can be wider than the viewport, where GPUI
-            // would align it to a negative offset. The row indent never is.
-            let (at, align) = if self.align_width.is_some() {
-                (origin, self.align)
-            } else {
-                let indent = self.rows.get(row).map_or(px(0.), |row| row.indent);
-                (origin + point(indent, px(0.)), TextAlign::Left)
-            };
-            let at = at + point(px(0.), self.below_gpui(line, window));
-            let bounds = Bounds::new(at, size(width, self.line_height));
+        let mut decorations = self.decorations.clone();
+        if let Some(color) = color {
+            for run in &mut decorations {
+                run.color = color;
+                if let Some(underline) = &mut run.underline {
+                    underline.color = Some(color);
+                }
+            }
+        }
+        for ix in self.rows_in(window.content_mask().bounds - origin) {
+            let row = &self.rows[ix];
+            let line = self.line_of(row);
+            let y = self.line_height * ix as f32 + self.below_gpui(&line, window);
+            let at = origin + point(row.indent, y);
+            let align = TextAlign::Left;
             // Only fails for a glyph that cannot be rasterised, which leaves a gap.
-            line.paint(at, self.line_height, align, Some(bounds), window, cx)
+            line.paint(at, self.line_height, align, None, &decorations, window, cx)
                 .ok();
-            let count = line.wrap_boundaries().len() + 1;
-            origin.y += self.line_height * count as f32;
-            row += count;
         }
     }
-}
 
-impl TextLayout {
+    /// The row as a line of its own, with the places of its glyphs in the whole text.
+    fn line_of(&self, row: &Row) -> LineLayout {
+        let (start, line) = &self.lines[row.line];
+        let line = &line.unwrapped_layout;
+        let (first, last) = (row.glyphs.start, row.glyphs.end);
+        let runs = line.runs.iter().enumerate();
+        let runs = runs.take(last.0 + 1).skip(first.0).map(|(ix, run)| {
+            let from = if ix == first.0 { first.1 } else { 0 };
+            let to = if ix == last.0 {
+                last.1
+            } else {
+                run.glyphs.len()
+            };
+            let glyphs = run.glyphs[from..to].iter().map(|glyph| ShapedGlyph {
+                position: glyph.position - point(row.unwrapped_x, px(0.)),
+                index: start + glyph.index,
+                ..glyph.clone()
+            });
+            ShapedRun {
+                font_id: run.font_id,
+                glyphs: glyphs.collect(),
+            }
+        });
+        LineLayout {
+            font_size: line.font_size,
+            width: row.width,
+            ascent: line.ascent,
+            descent: line.descent,
+            runs: runs.collect(),
+            len: self.text.len(),
+        }
+    }
+
     /// How much lower a line belongs than GPUI paints it. GPUI centres the letters of all fonts
     /// in the line and rounds nothing.
-    fn below_gpui(&self, line: &WrappedLine, window: &Window) -> Pixels {
+    fn below_gpui(&self, line: &LineLayout, window: &Window) -> Pixels {
         let LineLayout {
             ascent, descent, ..
-        } = *line.unwrapped_layout;
+        } = *line;
         let baseline = (self.line_height - ascent - descent) / 2. + ascent;
         // GPUI rounds a glyph at half a pixel up on the screen, and a browser down.
         let nudge = px(1. / 128. / window.scale_factor());
@@ -334,12 +375,15 @@ fn row_starts(text: &str, x: impl Fn(usize) -> Pixels, width: Pixels) -> Vec<usi
 fn push_rows(rows: &mut Vec<Row>, line_ix: usize, line_start: usize, line: &WrappedLine) {
     let mut start = line_start;
     let mut x = px(0.);
+    let mut first = (0, 0);
     for boundary in line.wrap_boundaries() {
         let glyph = &line.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix];
         let end = line_start + glyph.index;
+        let next = (boundary.run_ix, boundary.glyph_ix);
         rows.push(Row {
             line: line_ix,
             range: start..end,
+            glyphs: first..next,
             unwrapped_x: x,
             width: glyph.position.x - x,
             indent: px(0.),
@@ -347,10 +391,12 @@ fn push_rows(rows: &mut Vec<Row>, line_ix: usize, line_start: usize, line: &Wrap
         });
         start = end;
         x = glyph.position.x;
+        first = next;
     }
     rows.push(Row {
         line: line_ix,
         range: start..line_start + line.len(),
+        glyphs: first..(line.unwrapped_layout.runs.len(), 0),
         unwrapped_x: x,
         width: line.unwrapped_layout.width - x,
         indent: px(0.),

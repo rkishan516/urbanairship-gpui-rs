@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use airship_ui::{FocusScope, InputColors, ScrollArea, ScrollState, TextInput, TextInputEvent};
 use gpui::{
@@ -632,6 +632,54 @@ fn a_full_field_has_a_bar_and_its_text_wraps_beside_it(cx: &mut TestAppContext) 
     assert_eq!(bar.size, size(px(15.), px(60.)));
     let widest = widest(&long, cx);
     assert!(widest > px(160.) && widest <= px(176.), "{widest:?}");
+}
+
+/// The quickest of a few frames, and how many highlights each paints.
+fn frame(cx: &mut VisualTestContext) -> (Duration, usize) {
+    let draw = |_| {
+        cx.update(|window, cx| {
+            window.refresh();
+            let start = Instant::now();
+            window.draw(cx).clear(cx);
+            start.elapsed()
+        })
+    };
+    let quickest = (0..5).map(draw).min().expect("five frames");
+    let quads = cx.update(|window, _| window.painted_quads());
+    let color = InputColors::default().selection.into();
+    let highlights = quads.iter().filter(|it| it.background == color).count();
+    (quickest, highlights)
+}
+
+/// Every frame used to paint the whole text three times for each selected row. At 100 kB
+/// that took 20 GB.
+#[gpui::test]
+fn a_frame_costs_the_same_with_all_of_a_long_text_selected(cx: &mut TestAppContext) {
+    for (name, words) in [
+        ("lines", "quiet boats\n"),
+        ("wrapped rows", "quiet boats and lanterns "),
+        ("right to left", "שלום עולם ספר ים בית "),
+    ] {
+        let mut cx = cx.clone();
+        let (_, input, cx) = form(&mut cx, true);
+        input.update(cx, |input, cx| {
+            input.set_style(|style| style.h(px(60.)).p(px(5.)), cx);
+            input.set_selected_text(Some(gpui::white()), cx);
+            input.set_text(&words.repeat(6000 / words.len()), cx);
+        });
+        for scroll_to in ["ctrl-home", "ctrl-end"] {
+            cx.simulate_keystrokes(scroll_to);
+            cx.run_until_parked();
+            let (plain, highlights) = frame(cx);
+            assert_eq!(highlights, 0, "{name}");
+            cx.simulate_keystrokes("ctrl-a");
+            cx.run_until_parked();
+            let (selected, highlights) = frame(cx);
+            assert!((2..=5).contains(&highlights), "{name}: {highlights}");
+            let limit = plain * 4;
+            assert!(selected < limit, "{name}: {plain:?}, then {selected:?}");
+        }
+    }
 }
 
 #[gpui::test]

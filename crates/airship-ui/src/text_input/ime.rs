@@ -128,7 +128,7 @@ impl EntityInputHandler for TextInput {
         let origin = element_bounds.origin - self.scroll();
         self.current_layout().map_or(Vec::new(), |layout| {
             layout
-                .bounds_for_range(&range)
+                .bounds_for_range(&range, layout.all_rows())
                 .into_iter()
                 .map(|row| row + origin)
                 .collect()

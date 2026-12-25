@@ -27,8 +27,6 @@ pub(super) struct TextElement(pub(super) Entity<TextInput>);
 pub(super) struct Prepaint {
     layout: Rc<TextLayout>,
     placeholder: Option<TextLayout>,
-    /// The text in the colour of what is selected.
-    selected: Option<TextLayout>,
     /// The place of the text beside the bar.
     view: Bounds<Pixels>,
     scroll: Point<Pixels>,
@@ -180,16 +178,6 @@ impl Element for TextElement {
             (layout, hint) = lay_out(view.size.width);
         }
         let range = height(&layout, &hint) - view.size.height;
-        let focused = !input.disabled && input.focus.is_focused(window);
-        let selected = input.selected_text.filter(|_| focused);
-        let selected = selected.filter(|_| !input.buffer.selection().is_empty());
-        let selected = selected.map(|color| {
-            let shape = text.in_color(color);
-            let mut layout =
-                TextLayout::new(&shape, is_multi_line.then_some(view.size.width), window);
-            layout.align(align, view.size.width);
-            layout
-        });
         let layout = Rc::new(layout);
         let line_height = row_height(window);
         let (scroll, rows) = self.0.update(cx, |input, _| {
@@ -222,7 +210,6 @@ impl Element for TextElement {
         Prepaint {
             layout,
             placeholder: hint,
-            selected,
             view,
             scroll,
             frame: hitbox,
@@ -248,6 +235,7 @@ impl Element for TextElement {
         let selection = input.buffer.selection();
         let cursor = input.buffer.cursor();
         let colors = input.colors;
+        let selected_text = input.selected_text;
         let blink_on = input.caret_visible && window.is_window_active();
 
         if !input.disabled {
@@ -268,28 +256,28 @@ impl Element for TextElement {
             }
         };
         window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
-            let width = bounds.size.width;
             let text = prepaint.placeholder.as_ref().unwrap_or(&prepaint.layout);
             let mut areas = Vec::new();
             if focused && !selection.is_empty() {
-                areas = prepaint.layout.bounds_for_range(&selection);
+                let rows = prepaint.layout.rows_in(shown - origin);
+                areas = prepaint.layout.bounds_for_range(&selection, rows);
             }
             for area in &mut areas {
                 *area = *area + origin;
                 window.paint_quad(fill(*area, colors.selection));
             }
-            match &prepaint.selected {
-                Some(selected) => {
+            match selected_text {
+                Some(color) if !areas.is_empty() => {
                     paint_around(&areas, window, |window| {
-                        text.paint(origin, width, window, cx);
+                        text.paint(origin, None, window, cx);
                     });
                     for area in areas {
                         window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-                            selected.paint(origin, width, window, cx);
+                            text.paint(origin, Some(color), window, cx);
                         });
                     }
                 }
-                None => text.paint(origin, width, window, cx),
+                _ => text.paint(origin, None, window, cx),
             }
             if focused && blink_on && selection.is_empty() {
                 let color = colors.caret.unwrap_or(window.text_style().color);
