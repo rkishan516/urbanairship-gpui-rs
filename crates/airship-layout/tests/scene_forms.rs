@@ -784,6 +784,28 @@ fn a_change_during_the_validation_takes_the_press_back() {
 }
 
 #[test]
+fn a_press_that_was_taken_back_does_not_go_with_the_next_validation() {
+    for mode in ["on_demand", "immediate"] {
+        let mut stage = Stage::new(form(
+            mode,
+            vec![
+                toggle("news", false),
+                plain("send", json!(["form_submit"])),
+                plain("check", json!(["form_validate"])),
+            ],
+        ));
+        stage.tap("send");
+        stage.wait(0.4);
+        stage.tap("news");
+        stage.take();
+        stage.tap_and_validate("check");
+        assert_eq!(status(&stage), FormStatus::Valid, "{mode}");
+        let types = stage.take_report_types();
+        assert!(!types.iter().any(|it| it == "in_app_form_result"), "{mode}");
+    }
+}
+
+#[test]
 fn a_scene_that_closes_during_the_validation_hands_in_nothing() {
     let mut stage = Stage::new(form(
         "on_demand",
