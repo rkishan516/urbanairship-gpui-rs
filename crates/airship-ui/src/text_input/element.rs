@@ -137,7 +137,9 @@ impl Element for TextElement {
                 AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
             });
             let content = TextLayout::new(&shape, width, window).size();
-            size(width.unwrap_or(content.width), content.height)
+            // Text wraps anywhere, so a field never asks for room because of it.
+            let least = (available.width == AvailableSpace::MinContent).then_some(px(0.));
+            size(width.or(least).unwrap_or(content.width), content.height)
         });
         (layout, ())
     }
