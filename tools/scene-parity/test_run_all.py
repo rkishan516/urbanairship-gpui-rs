@@ -197,10 +197,10 @@ class RunAll(unittest.TestCase):
 
     def test_the_font_and_the_ring_of_the_page_reach_every_run(self):
         flow = self.folder / "flow.json"
-        # The third stop of the pager is its close button, which is an image button.
+        # The pager has the focus when it opens. The second stop after it is its close button, an image button.
         flow.write_text(json.dumps({"name": "tab", "steps": [
             {"op": "wait_for", "what": "scene"}, {"op": "wait", "ms": 500},
-            *[{"op": "key", "key": "Tab"}] * 3, {"op": "wait", "ms": 300},
+            *[{"op": "key", "key": "Tab"}] * 2, {"op": "wait", "ms": 300},
             {"op": "shot", "name": "open"}]}), encoding="utf-8")
         half = FIXTURES / "scenes" / "50pct-by-auto.json"
         pictures = []
