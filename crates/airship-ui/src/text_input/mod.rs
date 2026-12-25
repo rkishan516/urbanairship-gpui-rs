@@ -19,7 +19,7 @@ use gpui::{
 };
 
 use crate::focus::{came_by_tab, disable, forget_tab, shown_on_focus};
-use crate::scroll_area::{FieldBar, ScrollState};
+use crate::scroll_area::{BarHandler, BarPress, FieldBar, ScrollState};
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
@@ -104,6 +104,7 @@ pub struct TextInput {
     /// Where the text of many lines is.
     rows: ScrollState,
     bar: FieldBar,
+    on_bar: Option<BarHandler>,
     /// Scrolls to the caret when the text is drawn next.
     reveal: Option<Reveal>,
     /// The column that moving up and down keeps to.
@@ -149,6 +150,7 @@ impl TextInput {
             frame: Bounds::default(),
             scroll_x: px(0.),
             bar: FieldBar::default(),
+            on_bar: None,
             reveal: None,
             goal_x: None,
             selecting: None,
@@ -250,6 +252,12 @@ impl TextInput {
         self.bar.width = width;
         self.bar.colors = colors;
         cx.notify();
+    }
+
+    /// Hears the presses on the scroll bar of a multi-line input, which keeps them from what is
+    /// around the input.
+    pub fn on_bar(&mut self, handler: impl Fn(&BarPress, &mut Window, &mut App) + 'static) {
+        self.on_bar = Some(Rc::new(handler));
     }
 
     /// Whether text runs from right to left, which puts the scroll bar on the left.

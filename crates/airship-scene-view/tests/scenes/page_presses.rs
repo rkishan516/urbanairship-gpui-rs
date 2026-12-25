@@ -246,6 +246,45 @@ fn a_press_on_a_scroll_bar_is_one_on_the_page(cx: &mut TestAppContext) {
     }
 }
 
+/// Measured with the Web SDK, where it is the same as a press on the text.
+#[gpui::test]
+fn a_press_on_the_scroll_bar_of_a_field_is_one_on_the_field(cx: &mut TestAppContext) {
+    let rows = vec![
+        sized(json!("100%"), json!(48), label("one text")),
+        sized(
+            json!("100%"),
+            json!(400),
+            text_input("notes", "text_multiline", json!({})),
+        ),
+    ];
+    let mut pages = three();
+    pages[0] = json!({ "identifier": "one", "view": list("vertical", rows) });
+    let far: Way = &[(-20., 0., 60), (-150., 0., 60), (-200., 0., 60)];
+    let ways = [
+        (LONG, "hold"),
+        (UP, "up"),
+        (SHORT, ""),
+        (&[(0., 20., 100)], ""),
+        (far, ""),
+    ];
+    // The thumb, the track and the text.
+    for (key, across) in [("ctrl-end", 7.), ("ctrl-home", 7.), ("ctrl-home", -100.)] {
+        for (way, expected) in ways {
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, form_of(pages.clone()));
+            scene.fill("notes", &["line"; 60].join("\n"));
+            scene.press(key);
+            scene.wait(0.3);
+            let start = scene.at("scrollbar").origin + point(px(across), px(360.));
+            assert_eq!(
+                press_at(&mut scene, start, way),
+                (0., expected.into()),
+                "{key} {across} {way:?}"
+            );
+        }
+    }
+}
+
 /// A banner over the lower part of the window that the user can drag out.
 fn low_banner(pager: Value, pages: Vec<Value>) -> Value {
     banner("bottom", json!({}), tour(pager, pages, vec![]))

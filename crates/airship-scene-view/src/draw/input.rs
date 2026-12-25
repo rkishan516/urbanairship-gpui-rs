@@ -422,9 +422,14 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let control = self.controls.texts.entry(node).or_insert_with(|| {
+            let press_bar = cx.listener(move |this, press, window, cx| {
+                this.press_bar(node, *press, window, cx);
+            });
             let entity = cx.new(|cx| {
                 if is_multiline {
-                    TextInput::multi_line(window, cx)
+                    let mut input = TextInput::multi_line(window, cx);
+                    input.on_bar(press_bar);
+                    input
                 } else {
                     TextInput::single_line(window, cx)
                 }

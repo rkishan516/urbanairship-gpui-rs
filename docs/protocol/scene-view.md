@@ -144,8 +144,8 @@ The view in front, under the pointer, decides what a press can be:
 | --- | --- | --- | --- |
 | the page and what it shows. Also words and boxes that have a tap of their own, videos, custom views and the gaps between the numbers of a `score` | yes | yes | yes |
 | a button, a checkbox, a radio button, a toggle, a number of a `score`, also a disabled one, and a link | yes | yes | no |
-| a `text_input` or `dropdown_input` | no | yes | no |
-| a scroll bar, which scrolls all the same | no | yes | yes |
+| a `text_input`, also its scroll bar, or a `dropdown_input` | no | yes | no |
+| the scroll bar of a `scroll_layout`, which scrolls all the same | no | yes | yes |
 | a view over the pager, a `web_view`, a YouTube or Vimeo video | no | no | no |
 
 - The end of a drag of the pages presses nothing. Any other press on a button still presses it, whatever else it was,

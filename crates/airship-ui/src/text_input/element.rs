@@ -290,7 +290,8 @@ impl Element for TextElement {
             rows.listen_to_wheel(frame, window, cx);
         }
         if let Some(bar) = &mut prepaint.bar {
-            rows.paint_bar(bar, window, cx);
+            let on_bar = self.0.read(cx).on_bar.clone();
+            rows.paint_bar(bar, on_bar, window, cx);
         }
     }
 }

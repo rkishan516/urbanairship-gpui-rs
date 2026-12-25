@@ -234,8 +234,8 @@ impl SceneView {
         });
     }
 
-    /// A press on the bar of a scroll layout is also one on the pages that the layout is on. The
-    /// bar keeps the moves in between, so it drags no page.
+    /// A press on the bar of a scroll layout or a text area is also one on the pages that `node`
+    /// is on. The bar keeps the moves in between, so it drags no page.
     pub(crate) fn press_bar(
         &mut self,
         node: NodeId,
