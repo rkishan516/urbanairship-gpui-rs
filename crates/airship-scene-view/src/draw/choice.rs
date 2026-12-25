@@ -6,8 +6,8 @@ use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing, text_baseline};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, Canvas, Context, Corners, Edges, ElementId, Hsla,
-    MouseButton, Pixels, Point, Role, SharedString, Toggled, Window, canvas, div, fill, point,
-    prelude::*, px, quad, size, transparent_black,
+    MouseButton, Pixels, Point, Role, SharedString, TextAlign, Toggled, Window, canvas, div, fill,
+    point, prelude::*, px, quad, size, transparent_black,
 };
 
 use super::squares::{Arrangement, Squares};
@@ -162,12 +162,9 @@ impl SceneView {
             item.style().refine(&self.text_style(&appearance, cx));
             items.push(
                 item.relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
                     .size_full()
                     .child(graphic::stack((id, "mark"), layers))
-                    .child(div().relative().child(number.to_string()))
+                    .child(digits(number).absolute().inset_0())
                     .into_any_element(),
             );
         }
@@ -240,6 +237,27 @@ impl SceneView {
 }
 
 const MOST_SCORES: usize = 100;
+
+/// A number of a score where the Web SDK has it. Its baseline is half the height of an "x" and a
+/// twentieth of the square below the middle. The Web SDK ignores the `kerning` of the number.
+fn digits(number: i64) -> Canvas<()> {
+    let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let text = SharedString::from(number.to_string());
+        let runs = [style.to_run(text.len())];
+        let fonts = window.text_system();
+        let x_height = fonts.x_height(fonts.resolve_font(&style.font()), size);
+        let line = fonts.shape_line(text, size, &runs, None);
+        let center = area.center();
+        let baseline = center.y + area.size.height * 0.05 + x_height / 2.;
+        let origin = point(center.x - line.width / 2., baseline - line.ascent);
+        let height = line.ascent + line.descent;
+        // A number that cannot be painted is still there for assistive technology.
+        let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
+    };
+    canvas(|_, _, _| {}, paint)
+}
 
 /// The figure of the Web SDK, which is 32 units wide and high. It fills the thumb while it is on,
 /// and the track while it is off, and draws the other part as a line. `place` says where in its

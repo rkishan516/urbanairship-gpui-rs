@@ -854,6 +854,30 @@ fn a_scroll_layout_scrolls(cx: &mut TestAppContext) {
     assert_eq!(scene.at("last").origin.y, before - px(300.));
 }
 
+/// The Web SDK 2.25.2 puts half the height of an "x" and a twentieth of the square between the
+/// middle and the baseline. In the font of the tests an "x" is 0.516 of the size high, and a line
+/// is 0.618 of the 0.275 for descenders above the baseline.
+#[gpui::test]
+fn a_number_of_a_score_stands_where_a_browser_puts_it(cx: &mut TestAppContext) {
+    let look =
+        json!({ "shapes": [], "text_appearance": { "font_size": 20, "styles": ["underlined"] } });
+    let style = json!({ "end": 0, "bindings": { "selected": look, "unselected": look } });
+    let score = sized(json!(300), json!(100), rating(style));
+    let mut scene = Scene::settled(cx, full(list("vertical", vec![score])));
+    let square = scene.at("score-0");
+    assert_eq!(square.size, size(px(48.), px(48.)));
+    let lines = scene.cx.update(|window, _| window.painted_underlines());
+    let [line] = &lines[..] else {
+        panic!("{} lines", lines.len());
+    };
+    let scale = scene.cx.update(|window, _| window.scale_factor());
+    let left = line.bounds.left().as_f32() / scale - square.left().as_f32();
+    let top = line.bounds.top().as_f32() / scale - square.top().as_f32();
+    let baseline = top + 0.618 * 0.275 * 20.;
+    assert!((baseline - 31.56).abs() < 0.3, "{baseline}");
+    assert!((left - 18.).abs() < 0.3, "{left}");
+}
+
 #[gpui::test]
 fn a_screen_reader_counts_the_numbers_of_a_score(cx: &mut TestAppContext) {
     let score = merged(
