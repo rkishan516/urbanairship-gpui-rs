@@ -177,6 +177,36 @@ pub(crate) fn picture(frame: RoundedRect, placed: Bounds<Pixels>) -> Option<Roun
     OUTLINES.with_borrow(|outlines| frame.picture_in(placed, outlines))
 }
 
+/// Calls `paint`, which paints in `bounds`, once for each part that the round corners of
+/// `outlines` leave of it, behind a mask.
+pub(crate) fn paint_inside(
+    outlines: &[RoundedRect],
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    paint: &mut dyn FnMut(&mut Window),
+) {
+    let Some((outline, others)) = outlines.split_first() else {
+        return paint(window);
+    };
+    let visible = bounds.intersect(&outline.bounds);
+    if visible.is_empty() || outline.rounding_of(visible) == Corners::default() {
+        return paint_inside(others, bounds, window, paint);
+    }
+    let rows = rows(outline.bounds, outline.radii, window.scale_factor());
+    for row in rows.into_iter().filter(|row| row.intersects(&visible)) {
+        // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
+        let bounds = row.inset(px(0.01));
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            paint_inside(others, row, window, paint);
+        });
+    }
+}
+
+/// The outlines around what is painted now, the outermost first.
+pub(crate) fn outlines() -> Vec<RoundedRect> {
+    OUTLINES.with_borrow(Clone::clone)
+}
+
 /// Paints `image` as large as `bounds`, cut by the [`round_clip`] elements around
 /// it. It is for a canvas in one of them, because GPUI cuts to rectangles only.
 pub fn paint_picture(image: Arc<RenderImage>, bounds: Bounds<Pixels>, window: &mut Window) {
@@ -233,7 +263,7 @@ impl Reach {
     }
 
     fn note(&self, own: RoundedRect) {
-        let mut shapes = OUTLINES.with_borrow(Clone::clone);
+        let mut shapes = outlines();
         shapes.push(own);
         self.0.replace(shapes);
     }

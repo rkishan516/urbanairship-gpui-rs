@@ -6,7 +6,7 @@ use gpui::{Background, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Host, Scene, layout};
+use crate::support::{BROWSER_RING, Host, Scene, layout};
 
 const RED: &str = "#FF0000";
 const BLUE: &str = "#0000FF";
@@ -308,5 +308,24 @@ fn the_shadow_and_the_picture_of_a_very_round_box_have_its_corners(cx: &mut Test
     assert_eq!(
         [10., 14.].map(|inset| scene.shows_picture_at(at(inset))),
         [false, true]
+    );
+}
+
+/// The arc of 20 points starts 16 points from the corner in the first row of pixels.
+#[gpui::test]
+fn the_mark_of_a_square_view_is_cut_by_the_round_corners_around_it(cx: &mut TestAppContext) {
+    let tour = json!({ "type": "pager_controller", "identifier": "tour", "view": empty(RED) });
+    let mut scene = Scene::settled(cx, rounded(tour));
+    scene.press("tab");
+    assert_eq!(scene.lines_around("controller"), BROWSER_RING);
+    let panel = scene.at("panel").origin;
+    let mut marks = |x: f32, y: f32| scene.shows_line_at(panel + point(px(x), px(y)));
+    assert_eq!(
+        [10.5, 20.5, 279.5, 289.5].map(|x| marks(x, 0.5)),
+        [false, true, true, false]
+    );
+    assert_eq!(
+        [10.5, 20.5, 179.5, 189.5].map(|y| marks(0.5, y)),
+        [false, true, true, false]
     );
 }
