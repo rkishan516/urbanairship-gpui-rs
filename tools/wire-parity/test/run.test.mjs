@@ -185,6 +185,17 @@ test('a flow with a window whose requests were refused or not all sent has no re
   removed(unsent.out);
 });
 
+test('a request of the Web SDK that was refused or got no answer is an open difference', async () => {
+  for (const status of [400, null]) {
+    const { code, printed, out, read } = await compared({ flow: { window: true }, webClient: PLAIN.replace('status: 200', `status: ${status}`) });
+    assert.equal(code, 1, printed);
+    assert.match(printed, /^small +differs +2 open/m);
+    const [{ part, left, right }] = read('small/wirediff.json').differences;
+    assert.deepEqual({ part, left, right }, { part: 'status', left: status, right: 200 });
+    removed(out);
+  }
+});
+
 test('a server that does not start ends the tool with its words', async () => {
   await assert.rejects(compared({ server: "console.error('no such scene'); process.exit(1)" }), /no such scene/);
 });
