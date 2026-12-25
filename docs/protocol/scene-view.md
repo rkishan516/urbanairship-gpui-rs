@@ -47,7 +47,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | --- | --- |
 | `container` | a grid of one cell, so that every item lies in it and an `auto` height is that of the tallest |
 | `linear_layout` | a flex row or column. Rows turn round in RTL. Like a container, it cuts off what does not fit, as on the web. |
-| `scroll_layout` | an `overflow_scroll` element with a focus stop and arrow keys once it overflows |
+| `scroll_layout` | airship-ui `ScrollArea`, always a focus stop, as on the web. Keys scroll it as a browser on Windows does: arrows 40 px, a page 7/8 of the area, Space only while the area or a link has the focus. A notch of the wheel scrolls 100 px. The arrows, the track and the thumb of its bar work as there. A control that gets the focus from the keyboard comes into view. |
 | `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
 | `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
 | `media` | airship-ui `RemoteImage`. Videos: see below. |

@@ -1,0 +1,618 @@
+//! An area that shows a part of its content, with the scroll bar of a browser.
+//!
+//! The bar takes its room from the content only once the content is too long, so
+//! the content then gets narrower and its text wraps again.
+
+mod bar;
+mod keys;
+mod motion;
+mod state;
+
+use std::cell::Cell;
+use std::panic::Location;
+use std::rc::Rc;
+
+use gpui::{
+    Along, AnyElement, App, AvailableSpace, Axis, BorderStyle, Bounds, CursorStyle, Element,
+    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, Refineable, ScrollDelta, ScrollEvent,
+    StatefulInteractiveElement, Style, StyleRefinement, Styled, Window, div, fill, outline, point,
+    prelude::FluentBuilder, px, size,
+};
+
+use crate::round_clip::round_clip;
+use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
+use crate::text_input::CONTEXT;
+use bar::{Palette, Part, Rail, Sizes};
+use keys::{Focused, Step, way_to_show};
+
+pub(crate) use keys::IDLE;
+pub use state::ScrollState;
+use state::{Inner, Press};
+
+/// A line of the wheel. Chromium on Windows scrolls 100 pixels for a notch of three.
+pub(crate) const WHEEL_LINE: Pixels = px(100. / 3.);
+
+/// An area that scrolls along one axis.
+pub struct ScrollArea {
+    id: ElementId,
+    state: ScrollState,
+    axis: Axis,
+    width: ScrollbarWidth,
+    colors: Option<ScrollbarColors>,
+    fills_height: bool,
+    is_rtl: bool,
+    ring: Option<Hsla>,
+    child: Option<AnyElement>,
+}
+
+impl ScrollArea {
+    /// Moves the content on, so ask `state` where it is after this.
+    pub fn new(
+        id: impl Into<ElementId>,
+        axis: Axis,
+        state: &ScrollState,
+        window: &Window,
+        cx: &App,
+    ) -> Self {
+        state.0.advance(axis, window, cx);
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            axis,
+            width: ScrollbarWidth::default(),
+            colors: None,
+            fills_height: false,
+            is_rtl: false,
+            ring: None,
+            child: None,
+        }
+    }
+
+    pub fn bar_width(mut self, width: ScrollbarWidth) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// The colours of the bar. `None` for the greys of a browser.
+    pub fn bar_colors(mut self, colors: Option<ScrollbarColors>) -> Self {
+        self.colors = colors;
+        self
+    }
+
+    /// Takes the whole height of the parent, also if the content is shorter.
+    pub fn fill_height(mut self, fills_height: bool) -> Self {
+        self.fills_height = fills_height;
+        self
+    }
+
+    /// Whether text runs from right to left, which puts the bar on the left.
+    pub fn rtl(mut self, is_rtl: bool) -> Self {
+        self.is_rtl = is_rtl;
+        self
+    }
+
+    /// The colour of the line inside the edge while the area has the focus from
+    /// the keyboard.
+    pub fn focus_ring(mut self, color: Hsla) -> Self {
+        self.ring = Some(color);
+        self
+    }
+
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.child = Some(child.into_any_element());
+        self
+    }
+
+    fn is_vertical(&self) -> bool {
+        self.axis == Axis::Vertical
+    }
+
+    /// What the area does not use goes to what is around it.
+    fn listen_to_wheel(&self, hitbox: &Hitbox, window: &mut Window) {
+        let axis = self.axis;
+        let hitbox = hitbox.clone();
+        let state = self.state.0.clone();
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            if !phase.bubble() || !hitbox.should_handle_scroll(window) {
+                return;
+            }
+            let delta = event.delta.pixel_delta(WHEEL_LINE);
+            if delta.along(axis).abs() < delta.along(axis.invert()).abs() {
+                return;
+            }
+            let way = f32::from(-delta.along(axis));
+            let is_used = match event.delta {
+                ScrollDelta::Lines(_) => state.glide(axis, way, window, cx),
+                ScrollDelta::Pixels(_) => state.jump(axis, way, window),
+            };
+            if is_used {
+                cx.stop_propagation();
+            }
+        });
+    }
+
+    /// Lays out the content for painting, and brings a control in it into view that
+    /// has just got the focus. The content moves with the next frame.
+    fn place(
+        &self,
+        region: &mut AnyElement,
+        shown: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let state = &self.state.0;
+        // One of an element before this area.
+        let earlier = window.take_autoscroll();
+        region.prepaint(window, cx);
+        let is_new = state.has_new_focus(window, cx);
+        if let Some(mut control) = window.take_autoscroll() {
+            let along = |at: Point<Pixels>| f32::from((at - shown.origin).along(self.axis));
+            let (start, end) = (along(control.origin), along(control.bottom_right()));
+            let way = way_to_show(start, end, shown.size.along(self.axis).into());
+            let before = state.gone(self.axis);
+            if is_new && way != 0. && state.jump(self.axis, way, window) {
+                window.request_animation_frame();
+                let moved = px(state.gone(self.axis) - before);
+                control.origin = control.origin.apply_along(self.axis, |at| at - moved);
+            }
+            window.request_autoscroll(control);
+        } else if state.focus.is_focused(window) && window.last_input_was_keyboard() {
+            window.request_autoscroll(shown);
+        } else if let Some(earlier) = earlier {
+            window.request_autoscroll(earlier);
+        }
+    }
+
+    /// The part of the area that shows content, and the bar beside or below it.
+    fn split(&self, bounds: Bounds<Pixels>, bar: f32) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        let bar = px(bar);
+        let Bounds {
+            origin,
+            size: whole,
+        } = bounds;
+        if !self.is_vertical() {
+            let height = (whole.height - bar).max(px(0.));
+            let below = Bounds::new(origin + point(px(0.), height), size(whole.width, bar));
+            return (Bounds::new(origin, size(whole.width, height)), below);
+        }
+        let shown = size((whole.width - bar).max(px(0.)), whole.height);
+        let (at, beside) = if self.is_rtl {
+            (bar, px(0.))
+        } else {
+            (px(0.), shown.width)
+        };
+        (
+            Bounds::new(origin + point(at, px(0.)), shown),
+            Bounds::new(origin + point(beside, px(0.)), size(bar, whole.height)),
+        )
+    }
+}
+
+pub struct Laid {
+    region: AnyElement,
+    content: Rc<Cell<Option<LayoutId>>>,
+}
+
+pub struct Placed {
+    /// Around content and bar.
+    whole: Hitbox,
+    /// With the plate below it.
+    bar: Option<(AnyElement, Bar)>,
+}
+
+#[derive(Clone)]
+struct Bar {
+    bounds: Bounds<Pixels>,
+    sizes: Sizes,
+    rail: Rail,
+    hitbox: Hitbox,
+}
+
+impl Element for ScrollArea {
+    type RequestLayoutState = Laid;
+    type PrepaintState = Placed;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Laid) {
+        let is_vertical = self.is_vertical();
+        let content = Rc::new(Cell::new(None));
+        let child = self.child.take().map(|child| Content {
+            child,
+            id: content.clone(),
+        });
+        let mut region = div()
+            .id(self.id.clone())
+            .flex()
+            .map(|it| {
+                if is_vertical {
+                    it.flex_col()
+                } else {
+                    it.flex_row()
+                }
+            })
+            .min_h_0()
+            .w_full()
+            .map(|it| {
+                if self.fills_height {
+                    it.h_full()
+                } else {
+                    it.max_h_full()
+                }
+            })
+            .overflow_hidden()
+            .track_scroll(&self.state.0.handle)
+            .track_focus(&self.state.0.focus.clone().tab_stop(true))
+            .when(self.state.0.focus.is_focused(window), |region| {
+                region.key_context(IDLE)
+            })
+            .on_key_down({
+                let (state, axis) = (self.state.0.clone(), self.axis);
+                move |event, window, cx| {
+                    let key = &event.keystroke;
+                    let step = Step::of_key(&key.key, key.modifiers, axis, focused(window));
+                    if step.is_some_and(|step| state.step(axis, step, window, cx)) {
+                        cx.stop_propagation();
+                    }
+                }
+            })
+            .children(child)
+            .into_any_element();
+        let region_id = region.request_layout(window, cx);
+        // A bar below makes an area higher that is as high as its content.
+        let below = Sizes::of(self.width)
+            .filter(|_| !is_vertical && self.state.has_bar())
+            .map_or(0., |sizes| sizes.bar);
+        let around = StyleRefinement::default()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .w_full()
+            .pb(px(below));
+        let around = if self.fills_height {
+            around.h_full()
+        } else {
+            around
+        };
+        let mut style = Style::default();
+        style.refine(&around);
+        let id = window.request_layout(style, [region_id], cx);
+        (id, Laid { region, content })
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        laid: &mut Laid,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Placed {
+        let whole = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        // GPUI keeps layouts from frame to frame, so the last one can be for the room beside a bar.
+        let room = bounds.size.map(AvailableSpace::Definite);
+        laid.region.layout_as_root(room, window, cx);
+        let content = laid.content.get();
+        let content = content
+            .map(|id| window.layout_bounds(id).size)
+            .unwrap_or_default();
+        let is_too_long = content.along(self.axis) > bounds.size.along(self.axis);
+        let sizes = Sizes::of(self.width).filter(|_| is_too_long);
+        if self.state.has_bar() != sizes.is_some() && !self.is_vertical() {
+            window.request_animation_frame();
+        }
+        let Some(sizes) = sizes else {
+            self.state.0.rail.take();
+            self.state.0.press.take();
+            self.place(&mut laid.region, bounds, window, cx);
+            return Placed { whole, bar: None };
+        };
+        let (shown, bar) = self.split(bounds, sizes.bar);
+        let room = shown.size.map(AvailableSpace::Definite);
+        laid.region.layout_as_root(room, window, cx);
+        window.with_element_offset(shown.origin - bounds.origin, |window| {
+            self.place(&mut laid.region, shown, window, cx);
+        });
+        let handle = &self.state.0.handle;
+        let rail = Rail::new(
+            sizes,
+            bar.size.along(self.axis).into(),
+            f32::from(-handle.offset().along(self.axis)),
+            handle.max_offset().along(self.axis).into(),
+        );
+        self.state.0.rail.set(Some(rail));
+        let hitbox = window.insert_hitbox(bar, HitboxBehavior::BlockMouseExceptScroll);
+        let mut track = round_clip(div().size_full().bg(Palette::of(self.colors).track))
+            .debug_selector(|| "scrollbar".into())
+            .into_any_element();
+        let room = bar.size.map(AvailableSpace::Definite);
+        track.prepaint_as_root(bar.origin, room, window, cx);
+        Placed {
+            whole,
+            bar: Some((
+                track,
+                Bar {
+                    bounds: bar,
+                    sizes,
+                    rail,
+                    hitbox,
+                },
+            )),
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        laid: &mut Laid,
+        placed: &mut Placed,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // Before the content, so that an area inside this one hears of an event first.
+        self.listen_to_wheel(&placed.whole, window);
+        laid.region.paint(window, cx);
+        if let Some((track, bar)) = &mut placed.bar {
+            track.paint(window, cx);
+            let active = bar.active(self.axis, &self.state.0, window);
+            bar.paint(self.axis, Palette::of(self.colors), active, window);
+            bar.listen_to_pointer(self.axis, &self.state.0, active, window);
+        }
+        let shows_ring = self.state.0.focus.is_focused(window) && window.last_input_was_keyboard();
+        if let Some(color) = self.ring.filter(|_| shows_ring) {
+            let ring = outline(bounds, color, BorderStyle::Solid).border_widths(px(2.));
+            window.paint_quad(ring);
+        }
+    }
+}
+
+impl Bar {
+    /// What is under the pointer or pressed, and whether it is pressed.
+    fn active(&self, axis: Axis, state: &Inner, window: &Window) -> Option<(Part, bool)> {
+        let pointer = f32::from((window.mouse_position() - self.bounds.origin).along(axis));
+        let hovered = self.rail.part_at(pointer);
+        let hovered = hovered.filter(|_| self.hitbox.is_hovered(window));
+        match state.press.get() {
+            Some(Press::Drag { .. }) => Some((Part::Thumb, true)),
+            Some(Press::Held { part, .. }) => hovered.map(|it| (it, it == part)),
+            None => hovered.map(|it| (it, false)),
+        }
+    }
+
+    fn paint(
+        &self,
+        axis: Axis,
+        palette: Palette,
+        active: Option<(Part, bool)>,
+        window: &mut Window,
+    ) {
+        let Rail {
+            length,
+            button,
+            thumb,
+            ..
+        } = self.rail;
+        let color = |part| match active {
+            Some((it, _)) if it == part => palette.active,
+            _ => palette.thumb,
+        };
+        if let Some((start, thumb)) = thumb {
+            let across = self.sizes.thumb;
+            let start = place(axis, (self.sizes.bar - across) / 2., start);
+            let along = place(axis, across, thumb);
+            let bounds = Bounds::new(self.bounds.origin + start, size(along.x, along.y));
+            window.paint_quad(fill(bounds, color(Part::Thumb)).corner_radii(px(across / 2.)));
+        }
+        let middle = self.sizes.bar / 2.;
+        for part in [Part::Back, Part::Forward] {
+            let at = |across: f32, along: f32| {
+                // A button that has less room keeps the outer part of its arrow.
+                let along = if part == Part::Back {
+                    button - along
+                } else {
+                    length - button + along
+                };
+                self.bounds.origin + place(axis, middle + across, along)
+            };
+            let arrow = Arrow::of(self.sizes, active == Some((part, true)));
+            arrow.paint(at, color(part), window);
+        }
+    }
+
+    fn listen_to_pointer(
+        &self,
+        axis: Axis,
+        state: &Rc<Inner>,
+        active: Option<(Part, bool)>,
+        window: &mut Window,
+    ) {
+        window.set_cursor_style(CursorStyle::Arrow, &self.hitbox);
+        let bounds = self.bounds;
+        let along = move |at: Point<Pixels>| f32::from((at - bounds.origin).along(axis));
+        window.on_mouse_event({
+            let (state, hitbox) = (state.clone(), self.hitbox.clone());
+            move |event: &MouseDownEvent, phase, window, cx| {
+                if !phase.bubble() || !hitbox.is_hovered(window) {
+                    return;
+                }
+                cx.stop_propagation();
+                window.focus(&state.focus, cx);
+                if event.button == MouseButton::Left {
+                    state.press(axis, along(event.position), window, cx);
+                }
+            }
+        });
+        // Before all others, as the pointer belongs to the bar until the button is up.
+        window.on_mouse_event({
+            let (state, bar) = (state.clone(), self.clone());
+            move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.capture() {
+                    return;
+                }
+                if state.press.get().is_some() {
+                    cx.stop_propagation();
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        let across = axis.invert();
+                        let at = event.position.along(across);
+                        let start = bounds.origin.along(across);
+                        let width = bounds.size.along(across);
+                        let beside = (start - at).max(at - start - width);
+                        state.follow(
+                            axis,
+                            along(event.position),
+                            beside.into(),
+                            width.into(),
+                            window,
+                        );
+                        return;
+                    }
+                    state.press.take();
+                }
+                if bar.active(axis, &state, window) != active {
+                    window.refresh();
+                }
+            }
+        });
+        window.on_mouse_event({
+            let state = state.clone();
+            move |event: &MouseUpEvent, phase, window, cx| {
+                let is_left = event.button == MouseButton::Left;
+                if phase.capture() && is_left && state.press.take().is_some() {
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            }
+        });
+    }
+}
+
+/// What has the focus, for a key that the area hears.
+fn focused(window: &Window) -> Focused {
+    match window.context_stack().last() {
+        Some(context) if context.contains(IDLE) => Focused::Idle,
+        Some(context) if context.contains(CONTEXT) => Focused::TextInput,
+        _ => Focused::Control,
+    }
+}
+
+/// `across` the bar and `along` it, as a point.
+fn place(axis: Axis, across: f32, along: f32) -> Point<Pixels> {
+    match axis {
+        Axis::Vertical => point(px(across), px(along)),
+        Axis::Horizontal => point(px(along), px(across)),
+    }
+}
+
+/// The triangle on a button. It points away from the track.
+struct Arrow {
+    /// Half of the wide side.
+    half: f32,
+    /// Where the wide side and the tip are, from the end at the track.
+    from: f32,
+    to: f32,
+}
+
+impl Arrow {
+    fn of(sizes: Sizes, is_pressed: bool) -> Self {
+        let is_auto = sizes.button > 12.;
+        let (half, from, to) = match (is_auto, is_pressed) {
+            (true, false) => (4., 6., 12.),
+            (true, true) => (3.5, 6.2, 11.7),
+            (false, false) => (2.6, 4.1, 8.),
+            (false, true) => (2.6, 3.9, 8.),
+        };
+        Self { half, from, to }
+    }
+
+    fn paint(&self, at: impl Fn(f32, f32) -> Point<Pixels>, color: Hsla, window: &mut Window) {
+        let Self { half, from, to } = *self;
+        let height = to - from;
+        let mut path = PathBuilder::fill();
+        path.move_to(at(-half * 0.85, from));
+        path.line_to(at(half * 0.85, from));
+        path.curve_to(at(half * 0.95, from + height * 0.2), at(half * 1.12, from));
+        path.line_to(at(half * 0.25, to - height * 0.08));
+        path.curve_to(
+            at(-half * 0.25, to - height * 0.08),
+            at(0., to + height * 0.08),
+        );
+        path.line_to(at(-half * 0.95, from + height * 0.2));
+        path.curve_to(at(-half * 0.85, from), at(-half * 1.12, from));
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    }
+}
+
+/// The content of an area, whose size the area reads after the layout.
+struct Content {
+    child: AnyElement,
+    id: Rc<Cell<Option<LayoutId>>>,
+}
+
+impl Element for Content {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let id = self.child.request_layout(window, cx);
+        self.id.set(Some(id));
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}

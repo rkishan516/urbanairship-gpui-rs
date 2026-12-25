@@ -14,6 +14,7 @@ use gpui::{
 };
 use serde_json::{Map, Value};
 
+use crate::host_style::HostStyle;
 use crate::scene_view::SceneView;
 
 /// What a scene needs from the app around it.
@@ -21,6 +22,13 @@ use crate::scene_view::SceneView;
 /// Futures are dropped when the scene closes.
 pub trait SceneServices: 'static {
     fn image_loader(&self) -> ImageLoader;
+
+    /// How the scene looks where a web page would decide it with its stylesheet. Asked once each
+    /// time the scene is drawn.
+    fn host_style(&self, window: &Window, cx: &App) -> HostStyle {
+        let _ = (window, cx);
+        HostStyle::default()
+    }
 
     /// Asks Airship whether an address can be reached. The scene gives up after
     /// a minute, and asks again.

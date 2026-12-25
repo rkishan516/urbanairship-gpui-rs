@@ -228,6 +228,16 @@ impl Element for RichTextElement {
         } else {
             Vec::new()
         };
+        if let Some((focused, _)) = self.focused_link {
+            let areas = flow.link_bounds(source).into_iter();
+            let areas = areas.filter(|(link, _)| *link == focused);
+            if let Some(link) = areas
+                .map(|(_, area)| area)
+                .reduce(|all, area| all.union(&area))
+            {
+                window.request_autoscroll(link + bounds.origin);
+            }
+        }
         *self.drawn.0.borrow_mut() = Some(Painted {
             flow,
             source: source.clone(),
