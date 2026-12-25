@@ -6,7 +6,7 @@ Three tools that show what the real Airship Web SDK does, so that this SDK can b
 - `airship-mock-server --record FILE --scene FILE` answers the SDK and serves one scene of your choice.
 - `wirediff.mjs` compares two recordings of requests and lists what differs.
 
-The Web SDK script is Airship's property. The tools load it from Airship's CDN each run. They never store it, and a recording holds only its size and its SHA-256.
+The Web SDK script is Airship's property. The tools load it from Airship's CDN each run and never store it. A recording holds only its size and its SHA-256. Edge runs without its caches for files and for compiled code, because they would leave copies of the script in the browser profile.
 
 ## What you need
 
@@ -324,6 +324,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - `setDataCollectionEnabled(false)` sends a registration update that clears the channel's tags and resets the contact. `setDataCollectionEnabled(true)` afterwards enables six features, not the ones that were on before.
 - After a reload the SDK starts from its stored channel by itself and keeps its session id.
 - With `--profile`, a later run into the same directory starts with what the SDK stored. The SDK keeps its channel. A second and a third run within the same minute sent no request to an API host.
+- After three runs of the desktop flow into the same `--profile` directory, no file in it held one of the SDK's five scripts or named its address. With Edge's usual caches four of them were there as whole files after the first run, and the cache for compiled code held files of up to 664 kB after the second.
 - The SDK created no cookie and no `localStorage` key. It created one `sessionStorage` key and three IndexedDB databases.
 
 ### Privacy, events, push
