@@ -362,7 +362,7 @@ The page is left out where the layer is, so a layer that lets the app shine thro
 
 A plain colour that lets a page through, such as the shade behind a message or a half-transparent background in a scene, is drawn by the page itself. This has limits:
 
-- The colour takes the mouse, not the page: a tap on it runs what the scene has there, and the wheel does not scroll the page. A colour with an alpha of 0 does the same. A part of a scene without any background leaves the mouse to the page, where the Web SDK takes it.
+- The colour takes the mouse, not the page: a tap on it runs what the scene has there, and the wheel does not scroll the page. A colour with an alpha of 0 does the same. So does a view without any background, as in the Web SDK. Only the margin around a view leaves the mouse to the page.
 - Over a colour that covers a part of a page, the mouse pointer keeps the shape that it had.
 - Text or a button on top of the colour stands in a rectangle without the page.
 - Where the page itself is transparent, and in the bars beside a video, the colour shows twice.
@@ -640,8 +640,7 @@ The notes in [docs/protocol](docs/protocol) describe what the SDK sends and expe
 
 Unconfirmed against Airship's service:
 
-- Every request and response. The formats come from the documentation and from the behavior of the public SDKs.
-- The hosts of the EU data center.
+- Requests that the live check does not make. The [live check](crates/airship/examples/live_check) ran against a test project in the EU data center: channel, named user, tags, attributes, remote data, events, a scene handed to the app, and sign-out. The other formats come from the documentation and from the behavior of the public SDKs.
 - Push delivery to an autopush endpoint, as described [above](#push-notifications).
 - Audience rules, frequency limits, message variants, and the preference center model. The Web SDK documentation covers them only in part, so they follow Airship's mobile SDKs.
 
@@ -713,12 +712,13 @@ What users see:
 - A tap on a page ends within 0.4 seconds, a hold begins then, and a swipe up or down takes 250 pixels.
 - A scene with a pager on a page of another pager gives a tap, a hold and a swipe up or down to both.
 - A link on a page that can be dragged opens if the mouse moved less than 8 pixels, elsewhere up to 3.
-- A banner with several pages can be dragged away by its pages, and a press on a scroll bar counts for the page too. A drag of 8 pixels up or down moves the banner alone: its pages report no tap, hold or swipe, and its links do not open.
+- A banner with several pages can be dragged away by its pages, and a press on a scroll bar counts for the page too. A drag of 8 pixels up or down moves the banner alone, also from a button, a switch or a score: nothing on it is tapped, its pages report no tap, hold or swipe, and its links do not open. Text fields and dropdowns keep a drag that starts on them.
 - A scene with several pages takes the keyboard focus when it opens and with each new page, also as a banner or an embedded view. Any other dialog opens with the focus on its first control, and shows the ring if nobody has clicked in the window yet. Your app gets the focus back when the scene closes.
 - The longer side of the window decides which design of a scene shows.
 - An open scene keeps its colors when the window turns light or dark.
 - Banners and modals come and go with the transitions of the Web SDK.
-- A message shows only once all its pictures are loaded. Pictures in `data:` URLs load too.
+- A message shows only once all its pictures are loaded. A picture of a kind or size that is not drawn here, such as AVIF, does not hold the message back: it shows without that picture. Of a damaged PNG, JPEG or GIF the part that arrived shows.
+- A picture can be inside the layout, in a `data:` address. An SVG needs the type `image/svg+xml` there.
 - A banner leaves on time, also under the pointer or with the keyboard in it.
 - Checking or handing in a form takes one second, or up to two right after typing. An edit meanwhile takes the press back. The buttons of an invalid form do nothing until an answer changes.
 - Forms have no heading and no success message of their own.

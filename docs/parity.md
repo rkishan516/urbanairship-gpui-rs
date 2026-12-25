@@ -32,7 +32,7 @@ Airship's class reference also lists names from the inside of its SDK. They are 
 | --- | --- | --- | --- |
 | Snippet and script, `UA.then` | `airship_gpui::init`, or `Airship::builder` without GPUI | different | A Rust crate. No script is loaded |
 | `appKey`, `token` | `Config::builder`, `Credential::Token` | yes | `Credential::Secret` as well |
-| US or EU script | `ConfigBuilder::site` | yes | `Site::Custom` takes any address, with a path if your proxy needs one. The EU hosts are unconfirmed |
+| US or EU script | `ConfigBuilder::site` | yes | `Site::Custom` takes any address, with a path if your proxy needs one |
 | Custom domain proxy | `ConfigBuilder::site` with `Site::Custom` | different | One address stands for all hosts of Airship. The SDK asks a URL from remote data only if it is on your own host or, over https, on one of Airship's API hosts. Any other host gets no request, because the request would carry the credential of the app. The Web SDK asks such a host. Tried with a mock server behind a proxy, not with a real custom domain |
 | `vapidPublicKey` | `ConfigBuilder::vapid_public_key` | yes | Push also needs a push server, see [Push](#push) |
 | Default title, action URL, and icon for pushes | `ConfigBuilder::notification_defaults` | yes | A push without a title, an action URL, or an icon gets the default. GPUI's own system notifications show no icon, see [Push](#push) |
