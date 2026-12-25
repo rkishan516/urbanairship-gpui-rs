@@ -13,7 +13,10 @@ pub enum Site {
     #[default]
     Us,
     Eu,
-    /// Any other host, such as a mock server.
+    /// One origin that stands for every host of Airship, with the paths as they are. It is what
+    /// `apiUrl` is to the Web SDK: the custom domain whose reverse proxy passes all of its
+    /// traffic on to Airship. A mock server is one too. [`ConfigBuilder::build`] refuses a URL
+    /// with a path, because Airship does not support a proxy that only has part of a domain.
     Custom(Url),
 }
 
@@ -29,6 +32,22 @@ impl Site {
     /// Whether `url` is a host that may receive the app credential.
     pub fn trusts(&self, url: &Url) -> bool {
         self.api_url().origin() == url.origin()
+    }
+
+    /// A request path replaces the path of this URL, so a prefix would be dropped without a
+    /// word and the requests would go to the root of the host.
+    fn check(&self) -> Result<()> {
+        let Self::Custom(url) = self else {
+            return Ok(());
+        };
+        let origin = url.origin().ascii_serialization();
+        let is_origin = url.as_str().strip_suffix('/') == Some(origin.as_str());
+        if is_origin && matches!(url.scheme(), "http" | "https") {
+            return Ok(());
+        }
+        Err(Error::InvalidConfiguration(
+            "a custom site is a protocol and a host, like https://airship.example.com".into(),
+        ))
     }
 }
 
@@ -185,6 +204,7 @@ impl ConfigBuilder {
             ));
         }
         let config = self.config;
+        config.site.check()?;
         if config.app_key.trim().is_empty() {
             return Err(Error::InvalidConfiguration("app key is empty".into()));
         }

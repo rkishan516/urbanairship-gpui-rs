@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use airship_core::{
     ApiRequest, Auth, Clock, Error, Feature, FileStorage, HttpRequest, HttpResponse, Locale,
     Method, Permission, PermissionDelegate, PermissionStatus, PermissionsManager, PrivacyManager,
-    Storage, StorageExt,
+    Site, Storage, StorageExt,
     clock::{iso8601, parse_iso8601},
     testing::{TEST_EPOCH_MS, harness, harness_with, json_response, test_config},
 };
@@ -552,4 +552,33 @@ fn enabled_features_and_opt_in_mode_exclude_each_other() {
         .enabled_features(push_only())
         .data_collection_opt_in(false);
     assert!(opt_in_off.build().is_ok());
+}
+
+#[test]
+fn a_custom_site_is_one_origin_and_nothing_below_it() {
+    let built = |url: &str| {
+        let site = Site::Custom(url.parse().unwrap());
+        test_config().site(site).build()
+    };
+    for origin in [
+        "https://airship.example.test",
+        "https://airship.example.test/",
+        "http://127.0.0.1:8080",
+    ] {
+        assert!(built(origin).is_ok(), "{origin}");
+    }
+    for more_than_an_origin in [
+        "https://example.test/airship",
+        "https://example.test/airship/",
+        "https://example.test/?via=proxy",
+        "https://example.test/#airship",
+        "https://user:word@example.test",
+        "ftp://example.test",
+    ] {
+        let refused = matches!(
+            built(more_than_an_origin),
+            Err(Error::InvalidConfiguration(_))
+        );
+        assert!(refused, "{more_than_an_origin}");
+    }
 }
