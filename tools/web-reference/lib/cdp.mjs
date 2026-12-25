@@ -122,6 +122,9 @@ export async function launchEdge({ profileDir, width, height, resolverRules, ext
     `--user-data-dir=${profileDir}`,
     `--window-size=${width},${height}`,
     '--force-device-scale-factor=1',
+    // With its usual caches Edge leaves the SDK's scripts in the profile, as they came and compiled.
+    '--disk-cache-size=1',
+    '--v8-cache-options=none',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
