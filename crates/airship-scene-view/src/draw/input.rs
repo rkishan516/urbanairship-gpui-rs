@@ -7,12 +7,14 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{
     InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
+    font_features,
 };
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
-    SharedString, StyleRefinement, Subscription, TextStyle, Window, accesskit::Live, div, hsla,
-    prelude::*, px, relative,
+    SharedString, StyleRefinement, Subscription, TextRun, TextStyle, Window, accesskit::Live, div,
+    hsla, prelude::*, px, relative,
 };
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
 use crate::fonts;
@@ -66,8 +68,39 @@ struct Look {
     is_disabled: bool,
     is_required: bool,
     options: Vec<SelectOption>,
+    /// The side of the square that holds the arrow of a select.
+    arrow: Pixels,
     /// Whether a select starts with a row that takes the choice back.
     is_clearable: bool,
+}
+
+impl Look {
+    /// How wide the widest of these texts is, in whole pixels as in a browser.
+    fn width_of<'a>(
+        &self,
+        texts: impl Iterator<Item = &'a SharedString>,
+        window: &Window,
+    ) -> Pixels {
+        let style = text_style(&self.style, window);
+        let size = style.font_size.to_pixels(window.rem_size());
+        let mut font = style.font();
+        font.features = font_features(&font.features, self.letter_spacing);
+        let widths = texts.map(|text| {
+            // A label may have more than one line, which a dropdown writes as one.
+            let text = SharedString::from(text.replace(['\r', '\n'], " "));
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                ..Default::default()
+            };
+            let letters = text.graphemes(true).count() as f32;
+            let line = window.text_system().layout_line(text, size, &[run], None);
+            line.width + self.letter_spacing * letters
+        });
+        let widest = widths.fold(px(0.), Pixels::max);
+        // The sum of the letters may be a hair over the whole pixel that it stands for.
+        px((widest.as_f32() * 64.).floor() / 64.).ceil()
+    }
 }
 
 /// The text of a control in this style.
@@ -105,6 +138,18 @@ fn only_row(style: &StyleRefinement, window: &Window) -> Pixels {
     height / scale
 }
 
+/// The emoji of a country. Windows has no flags and shows the two letters.
+fn flag(country_code: &str) -> String {
+    let letters = country_code.chars().map(|letter| {
+        let place = letter.to_ascii_uppercase() as u32;
+        match letter.is_ascii_alphabetic() {
+            true => char::from_u32(place - 'A' as u32 + '🇦' as u32).unwrap_or(letter),
+            false => letter,
+        }
+    });
+    letters.collect()
+}
+
 impl SceneView {
     pub(super) fn draw_text_input(
         &mut self,
@@ -120,6 +165,11 @@ impl SceneView {
         let mut children = Vec::new();
         let has_countries = input.input_type == TextInputType::Sms && !input.locales.is_empty();
         if has_countries {
+            // Unlike other fields, this one takes the font and the size of the layout.
+            look.style = self
+                .text_style(&input.text_appearance, cx)
+                .line_height(relative(LINE_HEIGHT))
+                .p(px(PADDING));
             children.push(self.draw_locales(view, input, &look, window, cx));
         } else if !is_multiline {
             let height = only_row(&look.style, window);
@@ -163,18 +213,23 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let options = input.locales.iter().enumerate().map(|(index, locale)| {
-            let label = format!("{} {}", locale.country_code, locale.prefix);
-            SelectOption::new(index.to_string(), label)
+            let name = format!("{} {}", locale.country_code, locale.prefix);
+            SelectOption::new(index.to_string(), flag(&locale.country_code)).with_name(name)
         });
+        let options: Vec<_> = options.collect();
+        let size = style::points(self.font_size(&input.text_appearance));
+        let width = look.width_of(options.iter().map(|it| &it.label), window);
+        let style = look.style.clone();
         let look = Look {
-            style: look
-                .style
-                .clone()
+            style: style
                 .flex_none()
                 .self_stretch()
-                .max_w(px(140.)),
+                .pr_0()
+                .gap(size * 0.15)
+                .w(width + px(PADDING) + size * 0.9),
             name: self.words(&["ua_country_code"], "Country code"),
-            options: options.collect(),
+            options,
+            arrow: size * 0.75,
             ..look.clone()
         };
         let node = view.id;
@@ -195,10 +250,6 @@ impl SceneView {
     ) -> AnyElement {
         let placeholder = dropdown.placeholder.clone().unwrap_or_default();
         let mut look = self.look(view, &dropdown.text_appearance, placeholder.into(), window);
-        look.style = look.style.flex_1().min_w_0();
-        if !hugs(slot.height) {
-            look.style = look.style.h_full();
-        }
         let order = self.state.item_order(view.id);
         look.options = order
             .into_iter()
@@ -209,6 +260,21 @@ impl SceneView {
                 Some(SelectOption::new(index.to_string(), label))
             })
             .collect();
+        // The arrow follows the size of the layout, though the words do not.
+        let size = style::points(self.font_size(&dropdown.text_appearance));
+        look.arrow = size * 0.75;
+        look.style = look.style.gap(size * 0.45);
+        look.style = if hugs(slot.width) {
+            let texts = look.options.iter().map(|it| &it.label);
+            let width = look.width_of(texts.chain([&look.placeholder]), window);
+            let width = width + px(2. * PADDING) + size * 1.2;
+            look.style.w(width).min_w_0()
+        } else {
+            look.style.flex_1().min_w_0()
+        };
+        if !hugs(slot.height) {
+            look.style = look.style.h_full();
+        }
         // As on the web, where the first entry of a dropdown that may stay
         // without an answer shows the placeholder and stands for no answer.
         look.is_clearable = !dropdown.validation.required;
@@ -317,6 +383,7 @@ impl SceneView {
             is_disabled: !self.state.is_enabled(view.id),
             is_required: is_required(view),
             options: Vec::new(),
+            arrow: px(0.),
             is_clearable: false,
         }
     }
@@ -439,6 +506,7 @@ impl SceneView {
                     cx,
                 );
                 select.set_letter_spacing(look.letter_spacing, cx);
+                select.set_arrow_size(look.arrow, cx);
                 select.set_style(|_| look.style.clone(), cx);
             });
             control.look = Some(look);

@@ -2,10 +2,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AccessibleAction, Action, Anchor, App, Bounds, Context, EventEmitter, FocusHandle, Focusable,
-    Hsla, IntoElement, KeyContext, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels,
-    Render, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, Window,
-    accesskit::ActionData, actions, anchored, canvas, deferred, div, hsla, point, prelude::*, px,
-    white,
+    Hsla, IntoElement, KeyContext, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
+    PathBuilder, PathStyle, Pixels, Render, Role, ScrollHandle, SharedString, StrokeOptions,
+    StyleRefinement, Subscription, Window, accesskit::ActionData, actions, anchored, canvas,
+    deferred, div, hsla, point, prelude::*, px, white,
 };
 
 use crate::{
@@ -62,6 +62,7 @@ const TYPING_PAUSE: Duration = Duration::from_secs(1);
 pub struct SelectOption {
     pub value: SharedString,
     pub label: SharedString,
+    name: Option<SharedString>,
 }
 
 impl SelectOption {
@@ -69,7 +70,20 @@ impl SelectOption {
         Self {
             value: value.into(),
             label: label.into(),
+            name: None,
         }
+    }
+
+    /// Says what assistive technology reads and what typing finds, if that is not the label.
+    pub fn with_name(self, name: impl Into<SharedString>) -> Self {
+        Self {
+            name: Some(name.into()),
+            ..self
+        }
+    }
+
+    fn name(&self) -> &SharedString {
+        self.name.as_ref().unwrap_or(&self.label)
     }
 }
 
@@ -132,6 +146,7 @@ pub struct Select {
     clearable: bool,
     colors: SelectColors,
     letter_spacing: Pixels,
+    arrow_size: Pixels,
     style: StyleRefinement,
     focused_style: StyleRefinement,
     bounds: Bounds<Pixels>,
@@ -160,6 +175,7 @@ impl Select {
             clearable: false,
             colors: SelectColors::default(),
             letter_spacing: px(0.),
+            arrow_size: px(12.),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
             bounds: Bounds::default(),
@@ -231,6 +247,12 @@ impl Select {
     /// Adds this much room after every character, or takes it away if negative.
     pub fn set_letter_spacing(&mut self, spacing: Pixels, cx: &mut Context<Self>) {
         self.letter_spacing = spacing;
+        cx.notify();
+    }
+
+    /// The side of the square that holds the arrow. It is 12 px unless this says otherwise.
+    pub fn set_arrow_size(&mut self, side: Pixels, cx: &mut Context<Self>) {
+        self.arrow_size = side;
         cx.notify();
     }
 
@@ -316,7 +338,7 @@ impl Select {
         let option = self
             .options
             .iter()
-            .position(|option| option.label.as_ref() == wanted.as_ref());
+            .position(|option| option.name().as_ref() == wanted.as_ref());
         if let Some(option) = option {
             self.choose(Some(self.row_of(option)), cx);
         } else if self.clearable && (wanted.is_empty() || **wanted == *self.placeholder) {
@@ -364,7 +386,7 @@ impl Select {
         let found = self
             .options
             .iter()
-            .position(|option| option.label.to_lowercase().starts_with(&self.typed.text));
+            .position(|option| option.name().to_lowercase().starts_with(&self.typed.text));
         if let Some(found) = found {
             self.highlight(self.row_of(found), cx);
         }
@@ -379,20 +401,20 @@ impl Select {
             ..
         } = self.colors;
         let count = self.row_of(self.options.len());
-        let clear = self.clearable.then(|| self.placeholder.clone());
-        let of_options = self.options.iter().map(|option| option.label.clone());
-        let labels = clear.into_iter().chain(of_options);
+        let clear = self.clearable.then(|| [&self.placeholder; 2]);
+        let of_options = self.options.iter().map(|it| [it.name(), &it.label]);
+        let texts = clear.into_iter().chain(of_options);
         // While no option is chosen, the row that says so is.
         let chosen = match self.selected {
             Some(option) => Some(self.row_of(option)),
             None => self.clearable.then_some(0),
         };
-        let rows = labels.enumerate().map(|(ix, label)| {
+        let rows = texts.enumerate().map(|(ix, [name, label])| {
             let highlighted = open.highlighted == Some(ix);
             let row = div()
                 .id(ix)
                 .role(Role::ListBoxOption)
-                .aria_label(label.clone())
+                .aria_label(name.clone())
                 .aria_selected(chosen == Some(ix))
                 .aria_position_in_set(ix + 1)
                 .aria_size_of_set(count)
@@ -411,7 +433,7 @@ impl Select {
                         cx.notify();
                     }
                 }))
-                .child(plain_text(label, self.letter_spacing, None));
+                .child(plain_text(label.clone(), self.letter_spacing, None));
             clickable(
                 row,
                 cx.listener(move |select, _, _, cx| select.choose(Some(ix), cx)),
@@ -463,6 +485,7 @@ impl Focusable for Select {
 
 impl Render for Select {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let spoken = self.selected().map(|option| option.name().clone());
         let selected = self.selected().map(|option| option.label.clone());
         let shown = div()
             .flex_1()
@@ -471,7 +494,7 @@ impl Render for Select {
                 shown.text_color(self.colors.placeholder)
             })
             .child(plain_text(
-                selected.clone().unwrap_or_else(|| self.placeholder.clone()),
+                selected.unwrap_or_else(|| self.placeholder.clone()),
                 self.letter_spacing,
                 Some(1),
             ));
@@ -503,13 +526,14 @@ impl Render for Select {
             })
             .aria_placeholder(self.placeholder.clone())
             .when_some(self.label.clone(), |root, label| root.aria_label(label))
-            .when_some(selected, |root, value| root.aria_value(value))
+            .when_some(spoken, |root, value| root.aria_value(value))
             .relative()
             .flex()
             .items_center()
             .gap_2();
         root.style().refine(&self.style);
-        let root = root.child(shown).child(chevron()).child(measure);
+        let arrow = chevron(self.arrow_size);
+        let root = root.child(shown).child(arrow).child(measure);
         if self.disabled {
             return disable(root, &self.focus.clone().tab_stop(false), window);
         }
@@ -563,23 +587,30 @@ impl Render for Select {
     }
 }
 
-/// An arrow pointing down, in the text colour.
-fn chevron() -> impl IntoElement {
+/// An arrow pointing down in a square with this side, in the text colour. It has the shape of the
+/// arrow in the dropdowns of the Web SDK.
+fn chevron(side: Pixels) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        |bounds: Bounds<Pixels>, _, window, _| {
-            let mut path = PathBuilder::stroke(px(1.5));
-            path.move_to(bounds.origin);
-            path.line_to(bounds.origin + point(bounds.size.width / 2., bounds.size.height));
-            path.line_to(bounds.top_right());
+        move |bounds: Bounds<Pixels>, _, window, _| {
+            let mut path = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+                line_width: (side * 0.075).as_f32(),
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Default::default()
+            }));
+            let [start, tip, end] = [(-0.329, -0.163), (0., 0.167), (0.329, -0.163)]
+                .map(|(x, y)| bounds.center() + point(side * x, side * y));
+            path.move_to(start);
+            path.line_to(tip);
+            path.line_to(end);
             if let Ok(path) = path.build() {
                 window.paint_path(path, window.text_style().color);
             }
         },
     )
     .flex_none()
-    .w(px(9.))
-    .h(px(5.))
+    .size(side)
 }
 
 #[cfg(test)]

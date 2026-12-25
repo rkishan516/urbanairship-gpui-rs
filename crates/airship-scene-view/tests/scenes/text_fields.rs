@@ -129,6 +129,70 @@ fn a_field_is_as_high_as_its_view(cx: &mut TestAppContext) {
     }
 }
 
+/// The room after the text is 1.2 of the font size of the layout, for the arrow.
+#[gpui::test]
+fn a_dropdown_without_a_width_has_room_for_its_longest_option(cx: &mut TestAppContext) {
+    let options = |labels: &[&str]| {
+        let options = labels.iter();
+        let options = options.map(|it| json!({ "reporting_value": it, "label": it }));
+        json!({ "type": "default", "options": options.collect::<Vec<_>>() })
+    };
+    let small = json!({ "font_size": 14, "color": hex("#000000") });
+    for (extra, wanted) in [
+        (
+            json!({ "place_holder": "S", "options": options(&["Longer words", "M"]) }),
+            116. + 29.2,
+        ),
+        (
+            json!({ "options": options(&["Red", "Blue"]), "text_appearance": small }),
+            39. + 26.8,
+        ),
+        (
+            json!({ "place_holder": "Longer words", "options": options(&["M"]) }),
+            116. + 29.2,
+        ),
+    ] {
+        let views = vec![auto(dropdown(extra.clone()))];
+        let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
+        let width = width(&mut scene, "size");
+        assert!((width - wanted).abs() < 0.26, "{extra}: {width}");
+    }
+}
+
+/// How wide the lines under the words in the box `selector` are.
+fn lines_in(scene: &mut Scene<'_>, selector: &'static str) -> Vec<f32> {
+    let area = scene.at(selector);
+    scene.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let area = area.scale(scale);
+        let lines = window.painted_underlines().into_iter();
+        let lines = lines.filter(|line| area.contains(&line.bounds.center()));
+        let width = |line: gpui::Underline| line.bounds.size.width.as_f32() / scale;
+        lines.map(width).collect()
+    })
+}
+
+/// The web draws the flag of the country alone, and an SMS field in the size of the layout. In the
+/// font of the tests a flag is two characters of 16.8 px and a letter has 8.4 px.
+#[gpui::test]
+fn a_phone_number_shows_the_country_without_its_prefix(cx: &mut TestAppContext) {
+    let look = json!({ "color": hex("#000000"), "font_size": 14, "styles": ["underlined"] });
+    let phone = json!({
+        "place_holder": "Phone", "text_appearance": look,
+        "locales": [{ "country_code": "us", "prefix": "+1" }],
+    });
+    let phone = auto(text_input("phone", "sms", phone));
+    let mut scene = Scene::open(cx, full(form(vec![list("vertical", vec![phone])])));
+    let lines = lines_in(&mut scene, "phone");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for (line, wanted) in lines.into_iter().zip([33.6, 42.]) {
+        assert!((line - wanted).abs() < 0.51, "{line} instead of {wanted}");
+    }
+    let height = scene.at("phone").size.height.as_f32();
+    assert!((height - 26.1).abs() < 0.26, "{height}");
+    assert_eq!(scene.named("Country code")["value"], "us +1");
+}
+
 /// How far the caret is from the top left corner of the text in a field.
 fn caret(scene: &mut Scene<'_>, field: &'static str) -> [f32; 2] {
     let corner = scene.at(field).origin + point(px(5.), px(5.));
@@ -235,7 +299,7 @@ fn rows_of_a_field_break_by_the_width_with_the_kerning(cx: &mut TestAppContext) 
     }
 }
 
-/// Beside the letters and their kerning are 10 px of padding, a gap of 8 px and the arrow of 9 px.
+/// Beside the letters and their kerning are 10 px of padding and 19.2 px for the arrow.
 #[gpui::test]
 fn a_dropdown_without_a_width_has_room_for_its_kerning(cx: &mut TestAppContext) {
     for (kerning, wanted) in [(0., 48.), (3., 63.), (-1., 43.)] {
@@ -245,7 +309,7 @@ fn a_dropdown_without_a_width_has_room_for_its_kerning(cx: &mut TestAppContext) 
         });
         let views = vec![auto(merged(size, kerned(kerning)))];
         let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
-        let text = width(&mut scene, "size") - 27.;
+        let text = width(&mut scene, "size") - 29.2;
         assert!((text - wanted).abs() < 0.51, "{kerning}: {text}");
     }
 }
@@ -294,7 +358,7 @@ fn pairs_of_letters_in_a_dropdown_are_as_close_as_in_a_browser() {
         "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
     });
     in_real_fonts(auto(dropdown), |scene| {
-        let text = width(scene, "size") - 27.;
+        let text = width(scene, "size") - 29.2;
         assert!((text - 157.17).abs() < 1.1, "{text}");
     });
 }
