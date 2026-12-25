@@ -279,7 +279,7 @@ pub(crate) fn with_focus_ring<E: ParentElement + Styled>(
     let ring = canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let ring = ring_around(bounds, window.content_mask().bounds);
+            let ring = ring_around(bounds, px(3.), window.content_mask().bounds);
             let radii = style.corner_radii.to_pixels(window.rem_size());
             window.paint_quad(quad(
                 ring,
@@ -294,11 +294,15 @@ pub(crate) fn with_focus_ring<E: ParentElement + Styled>(
     element.child(ring.absolute().inset_0())
 }
 
-/// The outer edge of the ring of a control at `bounds`. It is 3 points from the
-/// control, or as far as `visible` leaves room, so that a box around the control
+/// The outer edge of the ring of a control at `bounds`. It is at this distance from
+/// the control, or as far as `visible` leaves room, so that a box around the control
 /// does not cut the ring off.
-fn ring_around(bounds: Bounds<Pixels>, visible: Bounds<Pixels>) -> Bounds<Pixels> {
-    let far = bounds.dilate(px(3.));
+pub(crate) fn ring_around(
+    bounds: Bounds<Pixels>,
+    distance: Pixels,
+    visible: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let far = bounds.dilate(distance);
     Bounds::from_corners(
         point(
             visible.left().clamp(far.left(), bounds.left()),

@@ -5,7 +5,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-use crate::{Stage, click, focus, press, stage};
+use crate::{Stage, click, focus, outline_in_sight, press, stage};
 
 #[derive(Default)]
 struct Controls {
@@ -287,13 +287,7 @@ fn the_focus_ring_shows_where_the_control_fills_a_box_that_cuts(cx: &mut TestApp
         },
     );
     press(cx, "tab");
-    let button = cx.debug_bounds("save").expect("the button is drawn");
-    cx.update(|window, _| {
-        let quads = window.painted_quads().into_iter();
-        let sides = quads.filter(|quad| quad.border_color == gpui::red());
-        let ring = sides
-            .map(|side| side.bounds.intersect(&side.content_mask.bounds))
-            .reduce(|ring, side| ring.union(&side));
-        assert_eq!(ring, Some(button.scale(window.scale_factor())));
-    });
+    let button = cx.debug_bounds("save");
+    assert!(button.is_some());
+    assert_eq!(outline_in_sight(cx, gpui::red()), button);
 }

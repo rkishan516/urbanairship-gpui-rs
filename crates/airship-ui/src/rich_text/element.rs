@@ -11,6 +11,7 @@ use super::{
     SpanStyle, TextSpan,
     layout::{Flow, Run, Source},
 };
+use crate::focus::ring_around;
 
 /// The text as last drawn, which clicks are looked up in.
 #[derive(Clone, Default)]
@@ -220,7 +221,8 @@ impl Element for RichTextElement {
         if let Some((focused, color)) = self.focused_link {
             for (link, area) in flow.link_bounds(source) {
                 if link == focused {
-                    let ring = (area + bounds.origin).dilate(px(1.));
+                    let visible = window.content_mask().bounds;
+                    let ring = ring_around(area + bounds.origin, px(1.), visible);
                     window.paint_quad(outline(ring, color, Default::default()));
                 }
             }

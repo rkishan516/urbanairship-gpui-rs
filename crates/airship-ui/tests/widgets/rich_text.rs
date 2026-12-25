@@ -4,7 +4,7 @@ use gpui::{
     TestAppContext, VisualTestContext, div, point, px, relative,
 };
 
-use crate::{Stage, press, stage};
+use crate::{Stage, outline_in_sight, press, stage};
 
 /// Every character is 6 px wide at this size in GPUI's test text system.
 const FONT: f32 = 10.;
@@ -170,4 +170,26 @@ fn a_row_is_as_high_as_the_line_height_says(cx: &mut TestAppContext) {
         text.size.height
     });
     assert_eq!(heights, [px(168.), px(50.)]);
+}
+
+#[gpui::test]
+fn the_outline_of_a_link_shows_where_a_box_around_the_text_cuts(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let text = RichText::new("text", [link("terms", "terms", false)]);
+            let text = text.focus_ring(gpui::red()).on_link(|_, _, _| {});
+            let tight = div().w(px(30.)).h(px(LINE)).overflow_hidden();
+            let page = div().size_full().p(px(20.)).focus_scope();
+            page.text_size(px(FONT))
+                .line_height(px(LINE))
+                .child(tight.debug_selector(|| "box".into()).child(text))
+                .into_any_element()
+        },
+    );
+    press(cx, "tab");
+    let tight = cx.debug_bounds("box");
+    assert!(tight.is_some());
+    assert_eq!(outline_in_sight(cx, gpui::red()), tight);
 }
