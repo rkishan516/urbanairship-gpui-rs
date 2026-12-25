@@ -316,6 +316,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - A modal has a fixed container of the viewport's size with a very high stacking order, an element with `role="dialog"` and `aria-modal="true"`, a shade and the dialog box. A banner scene has `role="region"`.
 - Sizes are percentages of the viewport. 90% by 70% in 480x640 is a box of 432x448 at 24, 96.
 - The shade is the placement's `shade_color`. A placement without one has no shade.
+- The `window_size` and the `orientation` of a placement selector follow the viewport and not the screen, which was 800x600 and landscape in every run. The size class comes from the longer side of the viewport, small below 1024 and large from 1920 on. At 600x1023 a `small` selector applied and at 600x1024 it did not. At 1919x900 a `large` selector did not apply and at 1920x900 it did. `displayBreakpoints` moves both limits.
 - A scene inherits the font of the page. A label without font families is drawn in the page's font, which is the browser's default serif on the harness page. `sans-serif` is Arial on Windows.
 - A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.
 - The current page of a pager takes the focus when a modal opens. Tab stays inside the modal. Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so. The arrow keys do not change the page.
