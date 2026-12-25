@@ -11,9 +11,11 @@ import copy
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import events
 
@@ -240,6 +242,25 @@ class Events(unittest.TestCase):
         code, said = self.run_events(broken)
         self.assertEqual(code, 2)
         self.assertIn("broken.json is no case", said)
+
+    def test_what_an_earlier_run_left_does_not_pass_for_this_run(self):
+        for name in ["web", "here"]:
+            out = self.folder / name
+            out.mkdir()
+            (out / "mock.jsonl").write_text(recording(*display_and_end(200, 1315, "1.115")),
+                                            encoding="utf-8")
+            (out / "result.json").write_text(json.dumps({"steps": flow(1000, 10)}),
+                                             encoding="utf-8")
+            running = events.Running()
+            self.addCleanup(running.stop_all)
+            start = running.start
+            # A runner that ends well and writes nothing.
+            running.start = lambda _command, **options: start([sys.executable, "-c", ""], **options)
+            with self.subTest(name), mock.patch.object(events, "Mock") as server:
+                server.return_value.environment.return_value = {"AIRSHIP_SITE": "http://127.0.0.1"}
+                with self.assertRaisesRegex(events.Refusal, "it wrote no result"):
+                    events.side(name, {}, [], out, {"mock": "", "scene_shot": ""}, running, 30)
+                self.assertFalse((out / "mock.jsonl").exists())
 
     @needs_both_runners
     def test_the_exit_code_says_whether_anything_differs(self):
