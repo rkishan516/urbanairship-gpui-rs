@@ -190,16 +190,23 @@ fn deferred_flag(url: &Url) -> Value {
 }
 
 /// Checks that the service got all it has from the proxy, addressed to the custom domain.
-fn assert_all_came_through(app: &App, proxy: &Proxy) {
+///
+/// Waits for the two to agree, because a request can be on its way from one to the other. One
+/// that went around the proxy is never among the relayed ones, so the wait ends in a failure.
+async fn all_came_through(app: &App, proxy: &Proxy) {
+    app.until_true("match of what arrived with what was relayed", || {
+        let requests = app.server.requests();
+        let mut arrived: Vec<_> = requests
+            .iter()
+            .map(|it| format!("{} {}", it.method, it.path))
+            .collect();
+        arrived.sort();
+        arrived == proxy.relayed()
+    })
+    .await;
     let requests = app.server.requests();
     let hosts: Vec<_> = requests.iter().map(|it| it.header("host")).collect();
     assert_eq!(hosts, vec![Some(proxy.url.authority()); hosts.len()]);
-    let mut arrived: Vec<_> = requests
-        .iter()
-        .map(|it| format!("{} {}", it.method, it.path))
-        .collect();
-    arrived.sort();
-    assert_eq!(arrived, proxy.relayed());
 }
 
 #[tokio::test]
@@ -261,7 +268,7 @@ async fn all_traffic_goes_through_the_reverse_proxy_of_a_custom_domain() {
             "{request}"
         );
     }
-    assert_all_came_through(&app, &proxy);
+    all_came_through(&app, &proxy).await;
     app.finish().await;
 }
 
@@ -275,7 +282,7 @@ async fn a_url_on_another_host_than_the_custom_domain_gets_no_request() {
     // The flag of the fixtures is at the address of the service itself.
     let offer = app.airship.feature_flags().get("loyalty_offer");
     assert!(app.wait_for(offer).await.is_err());
-    assert_all_came_through(&app, &proxy);
+    all_came_through(&app, &proxy).await;
     let asked = app.server.requests_to("/deferred/flags/loyalty_offer");
     assert!(asked.is_empty());
     app.finish().await;
