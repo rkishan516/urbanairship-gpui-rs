@@ -22,7 +22,7 @@ from unittest import mock
 from PIL import Image
 
 import run_all
-from test_scene_shot import modal_with_image, serve_slowly
+from test_scene_shot import layout, modal_with_image, serve_slowly
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -33,6 +33,8 @@ BANNER = FIXTURES / "scenes" / "banner.json"
 LINKS = HERE / "testdata" / "links.json"
 # The middle of its link, which has no rectangle in the tree.
 READ_MORE = [240, 112]
+# A form on the second page of a modal, which can be sent once it holds an address.
+SIGN_UP = REPO / "tools" / "web-reference" / "flows" / "desktop-scene.json"
 # A message that is a web page, which a window without a web view cannot draw.
 WEB_PAGE = FIXTURES / "messages" / "html-sized-airship.json"
 # Where the first and the second picture of a sheet are.
@@ -115,6 +117,22 @@ class RunAll(unittest.TestCase):
         self.assertGreater(len(place.crop((12, 12, 468, 40)).getcolors(1 << 16)), 1,
                            "the reason is written into the place")
         self.assertEqual(self.pixels("sheet-1.png", SECOND), self.pixels("modal/gpui/open.png"))
+
+    def test_a_picture_of_one_flat_colour_fails_the_run(self):
+        banner = {
+            "position": {"horizontal": "center", "vertical": "top"},
+            "size": {"width": "100%", "height": 100},
+            "background_color": {"default": {"hex": "#1f2329", "alpha": 1}},
+        }
+        scene = self.folder / "camouflaged.json"
+        scene.write_text(json.dumps(layout("banner", banner)), encoding="utf-8")
+
+        code, said = self.run_all(scene, "--background", "#1f2329")
+
+        report = self.report()
+        self.assertEqual((report["flat"], report["failed"]), (["camouflaged"], []))
+        self.assertEqual(code, 1, said)
+        self.assertIn("nothing to see in: camouflaged", said)
 
     def test_what_an_earlier_run_left_does_not_pass_for_this_run(self):
         earlier = self.out / "nothing" / "gpui"
@@ -263,6 +281,30 @@ class RunAll(unittest.TestCase):
         resolution = next(event for request in requests if request["path"] == "/warp9/"
                           for event in request["body"] if event["type"] == "in_app_resolution")
         self.assertEqual(resolution["data"]["resolution"]["type"], "button_click")
+
+    @needs_mock_server
+    def test_a_typed_text_is_sent_whole_with_the_form(self):
+        flow = json.loads((HERE / "scene-flow.json").read_text(encoding="utf-8"))
+        flow["steps"] += [
+            {"op": "click", "text": "Continue"},
+            {"op": "wait", "ms": 500},
+            {"op": "type", "label": "Email", "text": "user@example.com"},
+            {"op": "wait", "ms": 2000},
+            {"op": "click", "text": "Send"},
+            {"op": "wait_for", "what": "no_scene", "timeout_ms": 5000},
+        ]
+        file = self.folder / "flow.json"
+        file.write_text(json.dumps(flow), encoding="utf-8")
+
+        code, said = self.run_all("--mock", "--mock-bin", MOCK_SERVER, "--flow", file, SIGN_UP)
+
+        self.assertEqual(code, 0, said)
+        requests = [json.loads(line) for line in
+                    (self.out / "desktop-scene" / "gpui" / "requests.jsonl")
+                    .read_text(encoding="utf-8").splitlines()]
+        [form] = [event["data"]["forms"] for request in requests if request["path"] == "/warp9/"
+                  for event in request["body"] if event["type"] == "in_app_form_result"]
+        self.assertEqual(form["signup"]["children"]["email"]["value"], "user@example.com")
 
     @needs_mock_server
     def test_every_address_that_the_sdk_opens_is_listed_once(self):

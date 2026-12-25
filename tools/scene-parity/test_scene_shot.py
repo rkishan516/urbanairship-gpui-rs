@@ -121,6 +121,14 @@ def modal_with_image(url):
     }
 
 
+def layout(presentation, placement):
+    """A layout with nothing in it."""
+    return {
+        "version": 1, "presentation": {"type": presentation, "default_placement": placement},
+        "view": {"type": "container", "items": []},
+    }
+
+
 class SceneShot(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="scene-shot-test-")
@@ -155,6 +163,30 @@ class SceneShot(unittest.TestCase):
         self.assertEqual([step["op"] for step in result["steps"]][-1], "shot")
         self.assertTrue(all(step["ok"] for step in result["steps"]), result["steps"])
         self.assertEqual(result["scale"]["picture"], 1)
+
+    def test_a_picture_of_a_scene_that_shows_nothing_fails(self):
+        scene = self.out / "empty.json"
+        whole_window = {"size": {"width": "100%", "height": "100%"}}
+        scene.write_text(json.dumps(layout("modal", whole_window)), encoding="utf-8")
+
+        code, _out, err = run("--scene", scene, "--out", self.out / "run")
+
+        self.assertEqual(code, 1, err)
+        shot = self.result(self.out / "run")["shots"][0]
+        self.assertIn("nothing of it is on show", shot["error"])
+        self.assertEqual((shot["png"], shot["tree"]), ("open.png", "tree-open.json"))
+
+    def test_a_picture_after_the_scene_has_gone_is_no_failure(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene", "required": True},
+            {"op": "click", "text": "Dial Modem"},
+            {"op": "wait_for", "what": "no_scene"},
+            {"op": "shot", "name": "gone"},
+        )
+
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err + json.dumps(self.result(self.out / "run")["steps"]))
 
     def test_the_picture_waits_for_the_images_of_the_scene(self):
         red = io.BytesIO()
@@ -191,7 +223,9 @@ class SceneShot(unittest.TestCase):
         title = next(node for node in tree["nodes"]
                      if node["kind"] == "label" and node["text"] == "World Wide Web")
         self.assertLess(title["y"], button["y"])
-        self.assertIsNotNone(title["font_size"])
+        self.assertEqual(title["color"], "#00ff00ff", "the colour its letters were painted in")
+        self.assertIsNone(title["font_size"], "nothing measures the size of a letter")
+        self.assertIsNotNone(title["declared"]["font_size"])
 
     def test_what_the_tree_cannot_name_is_not_reported_as_missing(self):
         code, _out, err = run("--scene", PAGER, "--out", self.out / "run")
@@ -239,8 +273,8 @@ class SceneShot(unittest.TestCase):
         paragraph = next((node for node in tree["nodes"]
                           if "1993\u20134" in (node["text"] or "")), None)
         self.assertIsNotNone(paragraph, texts)
-        self.assertEqual(paragraph["color"], "#00ff00ff", "the style the scene declares for it")
-        self.assertEqual(paragraph["font_size"], 16)
+        self.assertEqual(paragraph["declared"]["color"], "#00ff00ff")
+        self.assertEqual(paragraph["declared"]["font_size"], 16)
 
     def test_the_viewport_can_have_another_size(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run", "--viewport", "360x500",

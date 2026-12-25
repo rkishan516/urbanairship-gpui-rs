@@ -103,6 +103,25 @@ class Pictures(unittest.TestCase):
         )
         self.assertEqual(report["clusters_total"], 1)
 
+    def test_a_picture_of_one_flat_colour_cannot_be_compared(self):
+        blank = Image.new("RGB", SIZE, STAGE)
+
+        for name, reference, candidate, side in (
+            ("both", blank, blank, "reference and candidate"),
+            ("reference", blank, picture(), "reference"),
+            ("candidate", picture(), blank, "candidate"),
+        ):
+            for limits in ((), ("--max-share", "1")):
+                with self.subTest(name=name, limits=limits):
+                    code, report, err = self.compare(reference, candidate, *limits)
+
+                    self.assertEqual(code, 2)
+                    self.assertEqual(report["verdict"], "not compared")
+                    self.assertIn(
+                        f"not compared: nothing is drawn in the {side}, which has one flat colour",
+                        err,
+                    )
+
     def test_without_a_limit_nothing_is_judged(self):
         code, report, _err = self.compare(picture(), picture((30, 20, 20, 10, (0, 0, 0))))
 
@@ -245,7 +264,7 @@ class Pictures(unittest.TestCase):
 
     def test_text_areas_are_the_shown_text_nodes_of_both_trees(self):
         reference = tree(("label", 30, 20, 40, 12, True), ("container", 20, 10, 80, 60, True))
-        candidate = tree(("button", 30, 50, 40, 12, True), ("label", 0, 0, 20, 8, False),
+        candidate = tree(("label", 30, 50, 40, 12, True), ("label", 0, 0, 20, 8, False),
                          ("image", 60, 12, 20, 6, True))
 
         _code, report, _err = self.compare(
@@ -257,22 +276,110 @@ class Pictures(unittest.TestCase):
         self.assertEqual(report["areas"]["from"], ["reference tree", "candidate tree"])
         self.assertEqual(report["areas"]["text"]["pixels"], 2 * 44 * 16)
 
-    def test_a_node_of_a_kind_that_holds_letters_is_a_text_area(self):
+    def letters(self, ink, fill=WHITE, frame=None):
+        """The picture of a node of 40x12 at (30, 20), with strokes of one colour as its text."""
+        strokes = [(36 + 6 * step, 24, 2, 5, ink) for step in range(4)] if ink else []
+        return picture((30, 20, 40, 12, frame or fill), (31, 21, 38, 10, fill), *strokes)
+
+    def test_the_letters_of_a_box_are_its_text_area_and_its_fill_is_not(self):
+        whole = 44 * 16
+        # Four strokes of 2x5, 6 pixels apart, with 2 pixels around them.
+        strokes = 24 * 9
         kinds = {
-            "label": True, "button": True, "input": True, "dropdown": True,
-            "container": False, "image": False, "icon": False, "pager": False,
-            "indicator": False, "toggle": False, "checkbox": False, "radio": False,
-            "video": False, "web": False, "shade": False, "other": False,
+            "label": whole, "button": strokes, "input": strokes, "dropdown": strokes,
+            "container": 0, "image": 0, "icon": 0, "pager": 0, "indicator": 0, "toggle": 0,
+            "checkbox": 0, "radio": 0, "video": 0, "web": 0, "shade": 0, "other": 0,
         }
-        for kind, holds_letters in kinds.items():
+        shown = self.letters((0, 0, 0), fill=(0, 85, 204))
+        empty = self.letters(None, fill=(0, 85, 204))
+        for kind, pixels in kinds.items():
+            one = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+            for name, pair in (("both", (shown, shown)), ("one", (empty, shown))):
+                with self.subTest(kind=kind, letters=name):
+                    _code, report, _err = self.compare(*pair, "--reference-tree", one)
+
+                    self.assertEqual(report["areas"]["text"]["pixels"], pixels)
+
+    def test_another_fill_of_a_button_is_above_the_limit_of_the_rest(self):
+        for kind in ("button", "input", "dropdown"):
+            for ink in (WHITE, None):
+                with self.subTest(kind=kind, ink=ink):
+                    shown = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+
+                    code, report, err = self.compare(
+                        self.letters(ink, fill=(0, 85, 204)), self.letters(ink, fill=(255, 0, 0)),
+                        "--reference-tree", shown, "--max-other-share", "0.01",
+                    )
+
+                    self.assertEqual((code, report["verdict"]), (1, "above"))
+                    self.assertIn("share of the rest", err)
+
+    def test_a_box_without_a_flat_fill_has_no_text_area(self):
+        shown = self.save("tree.json", tree(("button", 30, 40, 40, 12, True)))
+        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
+
+        _code, report, _err = self.compare(photo, photo, "--reference-tree", shown)
+
+        self.assertEqual(report["areas"]["text"]["pixels"], 0)
+
+    def test_a_text_in_another_colour_is_above_the_limit_of_the_ink(self):
+        shown = self.save("tree.json", tree(("label", 30, 20, 40, 12, True)))
+        limits = ("--reference-tree", shown, "--max-other-share", "0", "--max-ink-distance", "32")
+        dark, red, near = (26, 26, 26), (255, 0, 0), (26, 40, 26)
+
+        code, report, _err = self.compare(self.letters(dark), self.letters(near), *limits)
+        self.assertEqual((code, report["verdict"]), (0, "within"))
+
+        code, report, err = self.compare(self.letters(dark), self.letters(red), *limits)
+        self.assertEqual((code, report["verdict"]), (1, "above"))
+        self.assertEqual(
+            report["ink"]["texts"],
+            [{"kind": "label", "text": "text", "x": 30, "y": 20, "w": 40, "h": 12,
+              "reference": "#1a1a1a", "candidate": "#ff0000", "distance": 229}],
+        )
+        self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
+
+    def test_a_text_that_only_one_picture_has_is_above_the_limit_of_the_ink(self):
+        for kind in ("label", "button", "input", "dropdown"):
             with self.subTest(kind=kind):
-                one = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+                shown = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+                border = None if kind == "label" else (200, 200, 200)
 
-                _code, report, _err = self.compare(picture(), picture(), "--reference-tree", one)
-
-                self.assertEqual(
-                    report["areas"]["text"]["pixels"], 44 * 16 if holds_letters else 0
+                code, report, err = self.compare(
+                    self.letters((0, 0, 0), frame=border), self.letters(None, frame=border),
+                    "--reference-tree", shown, "--max-ink-distance", "32",
                 )
+
+                self.assertEqual((code, report["verdict"]), (1, "above"))
+                self.assertEqual(report["ink"]["texts"][0]["candidate"], None)
+                self.assertEqual(report["ink"]["texts"][0]["distance"], 255)
+                self.assertIn("(#000000, no ink)", err)
+
+    def test_a_text_over_a_picture_is_named_as_not_judged(self):
+        shown = self.save("tree.json", tree(("label", 30, 20, 40, 12, True),
+                                            ("label", 30, 40, 40, 12, True)))
+        stripes = [(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)]
+        photo = picture(*stripes, (36, 24, 6, 5, (0, 0, 0)))
+
+        code, report, _err = self.compare(
+            photo, photo, "--reference-tree", shown, "--max-ink-distance", "0"
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(report["ink"]["texts"]), 1)
+        self.assertEqual([(node["y"], node["w"]) for node in report["ink"]["not_judged"]],
+                         [(40, 40)])
+
+    def test_a_limit_of_the_ink_that_judged_no_text_is_no_pass(self):
+        over_a_picture = self.save("tree.json", tree(("label", 30, 40, 40, 12, True)))
+        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
+
+        code, report, err = self.compare(
+            photo, photo, "--reference-tree", over_a_picture, "--max-ink-distance", "32"
+        )
+
+        self.assertEqual((code, report["verdict"]), (2, "not compared"))
+        self.assertIn("not compared: none of the 1 texts stands on a flat colour", err)
 
     def test_a_tolerance_that_is_no_distance_is_refused(self):
         for tolerance in ("-1", "256"):
@@ -286,9 +393,9 @@ class Pictures(unittest.TestCase):
                 self.assertIn("--tolerance", err)
 
     def test_a_limit_for_text_without_a_tree_is_refused(self):
-        for option in ("--max-text-share", "--max-other-share"):
+        for option in ("--max-text-share", "--max-other-share", "--max-ink-distance"):
             with self.subTest(option=option):
-                code, report, err = self.compare(picture(), picture(), option, "0.1")
+                code, report, err = self.compare(picture(), picture(), option, "0")
 
                 self.assertEqual(code, 2)
                 self.assertIsNone(report)
@@ -368,7 +475,8 @@ class Pictures(unittest.TestCase):
         self.assertEqual(report["reference"], str(reference))
         self.assertEqual(report["candidate"], str(candidate))
         self.assertEqual(report["limits"], {"max_share": 0.01, "max_text_share": None,
-                                            "max_other_share": None})
+                                            "max_other_share": None,
+                                            "max_ink_distance": None})
         self.assertIn("above", done.stderr)
 
     def test_an_option_that_does_not_exist_is_refused(self):

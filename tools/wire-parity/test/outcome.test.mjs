@@ -17,7 +17,6 @@ const step = (index, op, members) => ({ index, op, ok: true, skipped: false, err
 test('a run counts when the client ended by itself and every step worked', () => {
   const result = { steps: [step(0, 'create'), step(1, 'click', { skipped: true })] };
   assert.equal(runProblem({ code: 0, cut: null }, result), null);
-  assert.equal(runProblem({ code: 1, cut: null }, result), null, 'a refused request shows in the comparison');
 });
 
 test('a run that does not count says why', () => {
@@ -31,6 +30,19 @@ test('a run that does not count says why', () => {
   ]) {
     assert.match(runProblem(ended, result), problem);
   }
+});
+
+test('a request without a good answer spoils the run, whatever the comparison says of it', () => {
+  const steps = [step(0, 'create'), step(1, 'event')];
+  const refused = { step: 1, op: 'event', seq: 7, method: 'POST', path: '/warp9/', status: 400, error: 'bad body' };
+  const lost = { ...refused, status: null, error: 'connection refused' };
+  const of = (result, code = 1, mayFail) => runProblem({ code, cut: null }, { steps, ...result }, mayFail);
+  assert.match(of({ problems: [refused] }), /^POST \/warp9\/ in event got 400: bad body$/);
+  assert.match(of({ problems: [lost, refused] }), /^POST \/warp9\/ in event got no answer: connection refused, and 1 more$/);
+  assert.match(of({ problems: [{ step: null, op: '(end)', error: 'could not close' }] }), /^\(end\): could not close$/);
+  assert.match(of({ harness_errors: [{ t_ms: 5, where: 'sending GET /x to the mock', error: 'connect ECONNREFUSED' }] }), /sending GET \/x to the mock: connect ECONNREFUSED/);
+  assert.match(of({}), /ended with code 1 and names no reason/);
+  assert.equal(of({ problems: [refused] }, 1, ['event']), null, 'the op may fail');
 });
 
 test('a refused step is no problem when the flow says that the op may fail', () => {

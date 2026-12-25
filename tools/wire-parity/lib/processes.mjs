@@ -41,7 +41,11 @@ export class Processes {
     for (let waited = 0; waited < SERVER_START_MS; waited += 50) {
       const printed = readFileSync(program.log, 'utf8');
       const url = /^url\s+(\S+)$/m.exec(printed)?.[1];
-      if (url) return { url, pid: child.pid, stop: () => this.#end(child) };
+      if (url) {
+        // The code of a server that ended without being asked to.
+        const endedBy = () => (code instanceof Error ? code.message : code);
+        return { url, pid: child.pid, endedBy, stop: () => this.#end(child) };
+      }
       if (code instanceof Error) throw code;
       if (code !== undefined) throw new Error(`${program.file} ended with code ${code}: ${printed.trim()}`);
       await sleep(50);

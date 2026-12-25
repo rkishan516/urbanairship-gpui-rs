@@ -19,7 +19,7 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
                       the focus ring of buttons, as outline and outline-offset of a page (2,#5b5bd6,2)
   --font FAMILY,SIZE  the font around the scene, as the body of a page sets it
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
-  --styles-from FILE  with --mock: the scene file the mock serves, for the text styles in trees
+  --styles-from FILE  with --mock: the scene file the mock serves, for `declared` in trees
   --hide-urls         write only the scheme of an address into result.json
   --uia-helper FILE   the script that reads the geometry (tools/scene-parity/uia_tree.ps1)";
 

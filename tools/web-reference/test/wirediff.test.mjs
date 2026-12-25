@@ -225,7 +225,7 @@ const event = (type, data = {}, n = 1) => ({ type, event_id: uuid(900 + n), time
 test('events are paired however each side split them into batches', () => {
   const display = { id: { message_id: 'm-1' }, context: { display: { is_first_display: true } } };
   const left = recording('web', [
-    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173236.302' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }), event('in_app_display', display), event('in_app_resolution', { resolution: { type: 'user_dismissed' } })] }],
+    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173236.302' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }), event('in_app_display', display, 2), event('in_app_resolution', { resolution: { type: 'user_dismissed' } }, 3)] }],
   ]);
   const right = recording('gpui', [
     ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173240.001' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }, 2)] }],
@@ -239,6 +239,50 @@ test('events are paired however each side split them into batches', () => {
     ['POST /warp9/ > in_app_display', 1, 1],
     ['POST /warp9/ > in_app_resolution', 1, 1],
   ]);
+});
+
+/** Two events in one upload on the left and in two on the right, the second one with `second`. */
+function splitUpload(second) {
+  const headers = { 'x-ua-appkey': APP_KEY, 'x-ua-channel-id': uuid(1) };
+  const [opened, viewed] = [event('enhanced_custom_event', { event_name: 'app_opened' }), event('screen_tracking', { screen: 'home' }, 2)];
+  return [
+    recording('web', [['POST', '/warp9/', { headers, body: [opened, viewed] }]]),
+    recording('gpui', [['POST', '/warp9/', { headers, body: [opened] }], ['POST', '/warp9/', { headers, body: [viewed], ...second }]]),
+  ];
+}
+
+test('every upload of a side that split its events further is compared with the one that carried the same events', () => {
+  assert.deepEqual(compare(...splitUpload({})).differences, []);
+
+  const bare = compare(...splitUpload({ headers: {} }));
+  assert.deepEqual(found(bare, { endpoint: 'POST /warp9/', part: 'headers', kind: 'missing' }).map(({ path, right_seq }) => [path, right_seq]), [
+    ['x-ua-appkey', ['2']],
+    ['x-ua-channel-id', ['2']],
+  ]);
+  assert.equal(bare.open, 2);
+
+  const refused = one(compare(...splitUpload({ status: 400 })), {});
+  assert.deepEqual([refused.part, refused.left, refused.right, refused.left_seq, refused.right_seq], ['status', 200, 400, ['1'], ['2']]);
+
+  const [left, right] = splitUpload({ status: 400 });
+  const turned = one(compare(right, left), {});
+  assert.deepEqual([turned.left, turned.right, turned.left_seq, turned.right_seq], [400, 200, ['2'], ['1']]);
+});
+
+test('uploads are compared by the events they carried and not by their number', () => {
+  const upload = (contact, ...events) => ['POST', '/warp9/', { headers: { 'x-ua-audience': contact }, body: events }];
+  const view = (n) => event('screen_tracking', { screen: `page ${n}` }, n);
+  const left = recording('web', [upload('before', view(1), view(2)), upload('after', view(3))]);
+  const right = recording('gpui', [upload('before', view(1)), upload('before', view(2)), upload('after', view(3))]);
+  assert.deepEqual(compare(left, right).differences, []);
+});
+
+test('an upload without an event is reported', () => {
+  const [left] = splitUpload({});
+  const empty = ['POST', '/warp9/', { body: [] }];
+  const more = one(compare(left, [...left, ...recording('gpui', [empty, empty])]), {});
+  assert.deepEqual([more.endpoint, more.kind, more.right_seq.length], ['POST /warp9/ [empty]', 'only_right', 2]);
+  assert.equal(one(compare([...left, ...recording('web', [empty])], left), {}).kind, 'only_left');
 });
 
 test('a difference inside an event names the kind of event and the path in it', () => {
@@ -309,6 +353,87 @@ test('the stand-in that live_check writes for the id of a contact counts as an i
   ];
   const report = compare(recording('web', ofContact(uuid(1))), recording('gpui', ofContact('<contact-2>')));
   assert.deepEqual(report.differences, []);
+});
+
+/**
+ * One client's visit: a channel, a contact, two events and an attribute. Every member of `change`
+ * replaces what the client does with an id or a time.
+ */
+function visit(run, change = {}) {
+  const at = 1798173230 + run * 5000;
+  const text = (seconds, form) => (form === 'date' ? new Date(seconds * 1000).toISOString().slice(0, 19) : seconds.toFixed(3));
+  const ids = { channel: uuid(run * 10 + 1), contact: uuid(run * 10 + 2), session: uuid(run * 10 + 3), first: uuid(run * 10 + 4), second: uuid(run * 10 + 5) };
+  const used = {
+    updated: ids.channel, sender: ids.contact, secondSession: ids.session, second: ids.second, edited: ids.contact,
+    time: text(at), timestamp: text(at, 'date'), duration: '12.200', ...(typeof change === 'function' ? change(ids, at) : change),
+  };
+  const headers = { 'x-ua-channel-id': ids.channel, 'x-ua-contact-id': used.sender };
+  return recording(`run ${run}`, [
+    ['POST', '/api/web-channels', { response_body: { ok: true, channel_id: ids.channel } }],
+    ['POST', '/api/contacts/identify/v2_web', { body: { device_info: { channel_id: ids.channel }, action: { type: 'resolve' } }, response_body: { contact: { contact_id: ids.contact } } }],
+    ['PUT', `/api/web-channels/${used.updated}`, { body: { channel: { contact_id: ids.contact } } }],
+    ['POST', '/warp9/', { headers, body: [
+      { type: 'screen_tracking', event_id: ids.first, time: text(at), data: { screen: 'home', session_id: ids.session, duration: used.duration } },
+      { type: 'app_foreground', event_id: used.second, time: used.time, data: { session_id: used.secondSession } },
+    ] }],
+    ['POST', `/api/contacts/${used.edited}`, { body: { attributes: [{ action: 'set', key: 'city', value: 'Porto', timestamp: used.timestamp }] } }],
+  ].map(([method, path, extra]) => [method, path, { response_headers: { date: new Date(at * 1000).toUTCString() }, ...extra }]));
+}
+
+test('an id has to be the same one wherever the reference uses one id', () => {
+  assert.deepEqual(compare(visit(1), visit(2)).differences, []);
+  const cases = [
+    [{ updated: uuid(99) }, 'PUT /api/web-channels/{uuid}', 'request', 'path[3]'],
+    [{ sender: uuid(99) }, 'POST /warp9/', 'headers', 'x-ua-contact-id'],
+    [{ secondSession: uuid(99) }, 'POST /warp9/ > app_foreground', 'body', '$.data.session_id'],
+    [(ids) => ({ second: ids.first }), 'POST /warp9/ > app_foreground', 'body', '$.event_id'],
+    [{ edited: uuid(99) }, 'POST /api/contacts/{uuid}', 'request', 'path[3]'],
+  ];
+  for (const [change, endpoint, part, path] of cases) {
+    for (const report of [compare(visit(1), visit(2, change)), compare(visit(2, change), visit(1))]) {
+      const difference = one(report, {});
+      assert.deepEqual([difference.endpoint, difference.part, difference.kind, difference.path], [endpoint, part, 'value', path]);
+      assert.match(difference.left, /^<uuid \d+>$/);
+      assert.match(difference.right, /^<uuid \d+>$/);
+      assert.notEqual(difference.left, difference.right);
+    }
+  }
+});
+
+test('the id of a contact in the place of the id of a channel is a difference, however often it stands there', () => {
+  const swapped = visit(2);
+  const [channel, contact] = [uuid(21), uuid(22)];
+  for (const line of swapped.slice(2)) {
+    line.path = line.path.replace(channel, contact);
+    if (line.headers['x-ua-channel-id']) line.headers['x-ua-channel-id'] = contact;
+  }
+  const report = compare(visit(1), swapped);
+  assert.equal(found(report, { path: 'x-ua-channel-id', kind: 'value' }).length, 1);
+  assert.equal(found(report, { path: 'path[3]', endpoint: 'PUT /api/web-channels/{uuid}' }).length, 1);
+});
+
+test('a time that is far from its request on one side only is a difference', () => {
+  const cases = [
+    [{ timestamp: '1970-01-01T00:00:00' }, '$.attributes[0].timestamp'],
+    [(ids, at) => ({ timestamp: new Date((at + 19800) * 1000).toISOString().slice(0, 19) }), '$.attributes[0].timestamp'],
+    [(ids, at) => ({ time: (at - 3600).toFixed(3) }), '$.time'],
+  ];
+  for (const [change, path] of cases) {
+    const difference = one(compare(visit(1), visit(2, change)), {});
+    assert.deepEqual([difference.kind, difference.path], ['value', path]);
+    assert.match(difference.left, /at its request>$/);
+    assert.match(difference.right, /(before|after) its request>$/);
+  }
+  const nearby = compare(visit(1), visit(2, (ids, at) => ({ time: (at - 20).toFixed(3) })));
+  assert.deepEqual(nearby.differences, []);
+});
+
+test('a span that one side did not measure is a difference', () => {
+  assert.deepEqual(compare(visit(1), visit(2, { duration: '9.100' })).differences, []);
+  for (const duration of ['0.000', '12200.000']) {
+    const difference = one(compare(visit(1), visit(2, { duration })), {});
+    assert.deepEqual([difference.kind, difference.path, difference.left, difference.right], ['value', '$.data.duration', '12.200', duration]);
+  }
 });
 
 test('what the app put into an event is compared as it stands', () => {
@@ -437,6 +562,21 @@ test('the tool exits 1 while a difference is open and 0 once the allow list cove
   const unused = runTool(left, right, { allow: { allow: [{ part: 'query', reason: 'Nothing like it happens' }] } });
   assert.equal(unused.code, 1);
   assert.match(unused.text, /Nothing like it happens/);
+});
+
+test('the tool exits 2 when one of the recordings holds no request of the SDK', () => {
+  const sent = recording('web', [['POST', '/api/web-channels']]);
+  const page = recording('web', [['GET', '/', { kind: 'page' }]]);
+  for (const [left, right, said] of [
+    [[], [], /left.*no request/],
+    [page, sent, /left.*no request/],
+    [sent, [], /right.*no request/],
+  ]) {
+    const result = runTool(left, right, { allow: { allow: [{ kind: 'only_*', reason: 'Whatever one side did not send' }] } });
+    assert.equal(result.code, 2, result.stdout);
+    assert.match(result.stderr, said);
+    assert.equal(result.json, null);
+  }
 });
 
 test('the tool refuses an allow list it cannot trust', () => {

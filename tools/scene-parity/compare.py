@@ -5,8 +5,9 @@
 REFERENCE is the picture that the Web SDK tool took and CANDIDATE the one that scene_shot took.
 DIR gets compare.json, difference.png and sheet.png, which shows reference, candidate and
 difference side by side. The exit code is 0 when no limit was passed, 1 when one was or the
-pictures are not of one size, and 2 when an input could not be read, in which case nothing is
-written. Without a limit on the command line nothing is judged and the exit code is 0.
+pictures are not of one size, and 2 when they could not be compared: a picture has one flat colour,
+or an input could not be read, in which case nothing is written. Without a limit on the command
+line nothing is judged and the exit code is 0.
 
 The distance of two pixels is the largest difference of their red, green and blue values, from
 0 to 255. A pixel differs when its distance is more than --tolerance.
@@ -16,15 +17,24 @@ import argparse
 import json
 import math
 import sys
+import textwrap
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
-# The kinds of node whose rectangle holds letters. A button counts as a whole, because the
-# trees do not say where in it the label is.
+# The kinds of node whose rectangle holds letters.
 TEXT_KINDS = ("label", "button", "input", "dropdown")
 # Letters reach over the rectangle of their node by a pixel or two.
 TEXT_MARGIN = 2
+# The kinds of TEXT_KINDS that paint a box around their letters. The border and the round corners
+# of the box lie within this share of its smaller side.
+BOX_KINDS = ("button", "input", "dropdown")
+BOX_EDGE = 0.15
+# Under a text that can be judged, one colour covers at least this share of the rectangle.
+FLAT_SHARE = 0.5
+# The ink is the mean of this share of the pixels of a text, those furthest from what is under
+# it. The other pixels are the soft edges of the letters.
+INK_SHARE = 0.1
 # Differences are gathered in cells of this many pixels each way. Cells that touch are one
 # cluster, so specks closer than this always are.
 CELL = 8
@@ -80,30 +90,130 @@ def distances(reference, candidate, size):
     return distance
 
 
-def text_areas(trees, size):
-    """A picture that is white where a tree has text on show."""
+def text_nodes(tree):
+    """The nodes on show that hold letters, each with its place."""
+    for node in tree["nodes"]:
+        if node.get("kind") not in TEXT_KINDS or node.get("visible") is False:
+            continue
+        place = [node.get(member) for member in ("x", "y", "w", "h")]
+        if not all(isinstance(value, (int, float)) for value in place):
+            continue
+        if place[2] > 0 and place[3] > 0:
+            yield node, place
+
+
+def inside(kind, place, picture):
+    """The pixels of a node that can hold letters, without the border of a box. None when the
+    picture has none of them."""
+    x, y, w, h = place
+    edge = BOX_EDGE * min(w, h) if kind in BOX_KINDS else 0
+    box = (
+        max(math.floor(x + edge), 0), max(math.floor(y + edge), 0),
+        min(math.ceil(x + w - edge), picture.width), min(math.ceil(y + h - edge), picture.height),
+    )
+    return box if box[0] < box[2] and box[1] < box[3] else None
+
+
+def flat_ground(area):
+    """The colour under the letters of an area, or None when no colour covers enough of it."""
+    pixels = area.width * area.height
+    count, ground = max(area.getcolors(pixels))
+    return ground if count >= FLAT_SHARE * pixels else None
+
+
+def text_areas(trees, reference, candidate, tolerance):
+    """A picture that is white where a tree has text on show. The rectangle of a label counts as a
+    whole. In a box only the letters count, so that a wrong fill is not taken for text."""
+    size = (max(reference.width, candidate.width), max(reference.height, candidate.height))
     areas = Image.new("L", size, 0)
     draw = ImageDraw.Draw(areas)
-    for tree in trees:
-        for node in tree["nodes"]:
-            if node.get("kind") not in TEXT_KINDS or node.get("visible") is False:
-                continue
-            place = [node.get(member) for member in ("x", "y", "w", "h")]
-            if not all(isinstance(value, (int, float)) for value in place):
-                continue
-            x, y, w, h = place
-            if w <= 0 or h <= 0:
-                continue
-            draw.rectangle(
-                (
-                    math.floor(x - TEXT_MARGIN),
-                    math.floor(y - TEXT_MARGIN),
-                    math.ceil(x + w + TEXT_MARGIN) - 1,
-                    math.ceil(y + h + TEXT_MARGIN) - 1,
-                ),
-                fill=255,
-            )
+    for node, place in (found for tree in trees for found in text_nodes(tree)):
+        if node["kind"] in BOX_KINDS:
+            for picture in (reference, candidate):
+                box = inside(node["kind"], place, picture)
+                letters = letters_in(picture.crop(box), tolerance) if box else None
+                if letters:
+                    areas.paste(255, box[:2], letters)
+            continue
+        x, y, w, h = place
+        draw.rectangle(
+            (
+                math.floor(x - TEXT_MARGIN),
+                math.floor(y - TEXT_MARGIN),
+                math.ceil(x + w + TEXT_MARGIN) - 1,
+                math.ceil(y + h + TEXT_MARGIN) - 1,
+            ),
+            fill=255,
+        )
     return areas
+
+
+def letters_in(area, tolerance):
+    """White where an area is not its ground, and the margin around that. None without a flat
+    ground, because nothing then tells the letters from what is under them."""
+    ground = flat_ground(area)
+    if ground is None:
+        return None
+    off = distances(Image.new("RGB", area.size, ground), area, area.size)
+    inked = off.point([0 if value <= tolerance else 255 for value in range(256)])
+    return inked.filter(ImageFilter.MaxFilter(2 * TEXT_MARGIN + 1))
+
+
+def apart(one, other):
+    return max(abs(a - b) for a, b in zip(one, other))
+
+
+def ink_of(area, tolerance):
+    """The colour of the letters in an area, or None when all of it has one colour. The first
+    value says whether the area can be judged: under the letters there has to be a flat colour."""
+    ground = flat_ground(area)
+    if ground is None:
+        return False, None
+    inked = sorted(
+        ((apart(colour, ground), count, colour)
+         for count, colour in area.getcolors(area.width * area.height)
+         if apart(colour, ground) > tolerance),
+        reverse=True,
+    )
+    if not inked:
+        return True, None
+    wanted = math.ceil(INK_SHARE * sum(count for _distance, count, _colour in inked))
+    left, total = wanted, [0, 0, 0]
+    for _distance, count, colour in inked:
+        taken = min(count, left)
+        total = [value + taken * channel for value, channel in zip(total, colour)]
+        left -= taken
+        if not left:
+            break
+    return True, tuple(round(value / wanted) for value in total)
+
+
+def compare_ink(tree, reference, candidate, tolerance):
+    """The colour of each text of a tree, in the same place of both pictures."""
+    texts, not_judged = [], []
+    for node, place in text_nodes(tree):
+        boxes = [inside(node["kind"], place, picture) for picture in (reference, candidate)]
+        if not all(boxes):
+            continue
+        x, y, w, h = place
+        named = {"kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h}
+        inks = [ink_of(picture.crop(box), tolerance)
+                for picture, box in zip((reference, candidate), boxes)]
+        if not all(can_be_judged for can_be_judged, _ink in inks):
+            not_judged.append(named)
+            continue
+        one, other = (ink for _can_be_judged, ink in inks)
+        texts.append({
+            **named,
+            "reference": one and hexadecimal(one),
+            "candidate": other and hexadecimal(other),
+            "distance": apart(one, other) if one and other else 0 if one == other else 255,
+        })
+    return {"texts": texts, "not_judged": not_judged}
+
+
+def hexadecimal(colour):
+    return "#" + "".join(f"{channel:02x}" for channel in colour)
 
 
 def measure(histogram, tolerance):
@@ -231,6 +341,9 @@ def arguments(argv):
                         help="exit 1 when more than this share of the pixels of text differs")
     parser.add_argument("--max-other-share", type=float, metavar="SHARE",
                         help="exit 1 when more than this share of the other pixels differs")
+    parser.add_argument("--max-ink-distance", type=int, metavar="N",
+                        help="exit 1 when the colour of a text is further off than this, of 255, "
+                             "or only one picture has the text")
     parser.add_argument("--reference-tree", metavar="FILE",
                         help="the tree of the reference, which says where its text is")
     parser.add_argument("--candidate-tree", metavar="FILE",
@@ -260,7 +373,8 @@ def main(argv=None):
         ]
         if not trees:
             for option, limit in (("--max-text-share", options.max_text_share),
-                                  ("--max-other-share", options.max_other_share)):
+                                  ("--max-other-share", options.max_other_share),
+                                  ("--max-ink-distance", options.max_ink_distance)):
                 if limit is not None:
                     raise Refusal(
                         f"{option} needs --reference-tree or --candidate-tree, because only a "
@@ -275,7 +389,9 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = text_areas([tree for _name, tree in trees], size) if trees else None
+    text = None
+    if trees:
+        text = text_areas([tree for _name, tree in trees], reference, candidate, tolerance)
 
     pixels = size[0] * size[1]
     whole = told(pixels, measure(distance.histogram(), tolerance))
@@ -290,6 +406,7 @@ def main(argv=None):
                 measure(distance.histogram(ImageChops.invert(text)), tolerance),
             ),
         }
+    ink = compare_ink(trees[0][1], reference, candidate, tolerance) if trees else None
     clusters = find_clusters(distance, differs, text, tolerance)
     listed = clusters[:max(options.clusters, 0)]
 
@@ -308,8 +425,30 @@ def main(argv=None):
         if limit is not None and measured["differing"] > limit * measured["pixels"]:
             share = measured["differing"] / measured["pixels"]
             above.append(f"{name} {share:.6f} is above {limit}")
-    is_judged = not same_size or any(limit is not None for _name, limit, _measured in limits)
-    verdict = "above" if above else "within" if is_judged else "not judged"
+    if options.max_ink_distance is not None:
+        for node in ink["texts"]:
+            if node["distance"] > options.max_ink_distance:
+                colours = ", ".join(node[side] or "no ink" for side in ("reference", "candidate"))
+                text = textwrap.shorten(node["text"] or "", 40, placeholder="...")
+                above.append(
+                    f'the ink of {node["kind"]} "{text}" is {node["distance"]} off '
+                    f"({colours})"
+                )
+    is_judged = (
+        not same_size or options.max_ink_distance is not None
+        or any(limit is not None for _name, limit, _measured in limits)
+    )
+    blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
+             if picture.getcolors(maxcolors=1)]
+    not_compared = None
+    if blank:
+        not_compared = f"nothing is drawn in the {' and '.join(blank)}, which has one flat colour"
+    elif options.max_ink_distance is not None and ink["not_judged"] and not ink["texts"]:
+        not_compared = f"none of the {len(ink['not_judged'])} texts stands on a flat colour"
+    verdict = (
+        "not compared" if not_compared else "above" if above
+        else "within" if is_judged else "not judged"
+    )
 
     out = Path(options.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -334,14 +473,17 @@ def main(argv=None):
         "distance": "the largest difference of the red, green and blue values of a pixel, 0 to 255",
         **whole,
         "areas": areas,
+        "ink": ink,
         "clusters": listed,
         "clusters_total": len(clusters),
         "limits": {
             "max_share": options.max_share,
             "max_text_share": options.max_text_share,
             "max_other_share": options.max_other_share,
+            "max_ink_distance": options.max_ink_distance,
         },
         "above": above,
+        "not_compared": not_compared,
         "verdict": verdict,
         "files": {"difference": "difference.png", "sheet": "sheet.png", "panels": panels},
     }
@@ -349,11 +491,11 @@ def main(argv=None):
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
     )
 
-    said = "; ".join(above) if above else f"{whole['share']:.2%} of {pixels} pixels differ"
+    said = not_compared or "; ".join(above) or f"{whole['share']:.2%} of {pixels} pixels differ"
     if verdict == "not judged":
         said += ", and no limit was given"
     print(f"compare: {verdict}: {said}", file=sys.stderr)
-    return 1 if above else 0
+    return 2 if not_compared else 1 if above else 0
 
 
 if __name__ == "__main__":
