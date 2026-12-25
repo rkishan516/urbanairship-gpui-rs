@@ -289,6 +289,8 @@ do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
+Outside every pager, also right beside one, `pager_next` and `pager_previous` never hold. Outside every
+form the other two always do. A name that is not listed here is passed over. All of this is as on web.
 
 ## Pagers
 

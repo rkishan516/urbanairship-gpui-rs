@@ -186,9 +186,9 @@ impl SceneState {
                 scope.form.is_none_or(|it| self.allows_validated_views(it))
             }
             EnableBehavior::FormSubmission => scope.form.is_none_or(|it| !self.is_submitted(it)),
-            EnableBehavior::PagerNext => scope.pager.is_none_or(|it| self.pagers[it].has_next()),
+            EnableBehavior::PagerNext => scope.pager.is_some_and(|it| self.pagers[it].has_next()),
             EnableBehavior::PagerPrevious => {
-                scope.pager.is_none_or(|it| self.pagers[it].has_previous())
+                scope.pager.is_some_and(|it| self.pagers[it].has_previous())
             }
         })
     }

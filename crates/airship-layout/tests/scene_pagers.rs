@@ -1117,3 +1117,19 @@ fn an_indicator_reads_the_position_of_its_pager() {
     let position = stage.scene.pager(indicator.unwrap()).unwrap();
     assert_eq!((position.index, position.page), (1, 1));
 }
+
+/// The Web SDK switches it off, also when the pager is right beside it.
+#[test]
+fn a_button_outside_every_pager_has_no_page_to_go_to() {
+    let tour = controller(pager(vec![plain("one"), plain("two")]), vec![]);
+    let of_a_form = button(
+        "sender",
+        json!({ "enabled": ["form_validation", "form_submission"] }),
+    );
+    let mut stage = Stage::new(column(vec![next(), back(), of_a_form, tour]));
+    assert!(!stage.is_enabled("next"));
+    assert!(!stage.is_enabled("back"));
+    assert!(stage.is_enabled("sender"), "no form holds it back");
+    stage.tap("next");
+    assert_eq!(stage.take_report_types(), Vec::<String>::new());
+}
