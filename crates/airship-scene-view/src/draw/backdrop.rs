@@ -136,7 +136,7 @@ impl SceneView {
         let mark = if drawn.iter().any(|(_, it)| self.is_opaque(it)) {
             Some(Mark::Cover)
         } else {
-            self.mix_colors(&drawn).and_then(mark_of)
+            self.mix_colors(&drawn).map(mark_of)
         };
         layers.extend(mark.and_then(|mark| self.cover_marker(mark, slot.corners, 0.)));
         if !mixed.is_empty() {

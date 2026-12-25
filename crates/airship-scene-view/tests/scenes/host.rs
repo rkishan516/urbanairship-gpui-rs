@@ -938,14 +938,63 @@ fn a_host_view_hears_which_colours_let_it_through(cx: &mut TestAppContext) {
     let sizes: Vec<_> = shades.iter().map(|it| it.patch.visible.size).collect();
     assert_eq!(
         sizes,
-        [(50., 40.), (40., 30.), (30., 20.)].map(|(width, height)| size(px(width), px(height)))
+        [(50., 40.), (40., 30.), (30., 20.), (30., 20.)]
+            .map(|(width, height)| size(px(width), px(height)))
     );
     assert_eq!(shades[0].color, gpui::black().opacity(0.5));
     // It takes the mouse, though nobody sees it.
     assert_eq!(shades[1].color.a, 0.);
-    let upper = shades[2].color;
+    assert_eq!(shades[2].color.a, 0., "the container under its layer");
+    let upper = shades[3].color;
     assert!((upper.a - 0.25).abs() < 0.01 && upper.s > 0.99, "{upper:?}");
     drop(scene);
+}
+
+/// As in the Web SDK, where every view lies on the page like a sheet of glass.
+#[gpui::test]
+fn a_view_without_a_background_takes_the_mouse_from_a_host_view(cx: &mut TestAppContext) {
+    let page =
+        |view: Value| json!({ "type": "pager", "items": [{ "identifier": "a", "view": view }] });
+    let blank = || json!({ "type": "empty_view" });
+    let column = json!({ "type": "linear_layout", "direction": "vertical", "items": [] });
+    let views = [
+        blank(),
+        json!({ "type": "container", "items": [] }),
+        column.clone(),
+        json!({ "type": "scroll_layout", "direction": "vertical", "view": column }),
+        json!({ "type": "pager_controller", "identifier": "tour", "view": page(blank()) }),
+        json!({ "type": "form_controller", "identifier": "form", "submit": "submit_event",
+            "view": blank() }),
+        json!({ "type": "state_controller", "view": blank() }),
+    ];
+    for view in views {
+        let place = Rc::default();
+        let kind = view["type"].to_string();
+        let inset = json!({ "margin": { "top": 10, "start": 20 } });
+        let mut layout = json!({ "type": "container", "items": [
+            sized(json!("100%"), json!("100%"), web_page()),
+            merged(sized(json!(50), json!(40), view), inset),
+        ] });
+        for item in layout["items"].as_array_mut().unwrap() {
+            item["position"] = json!({ "horizontal": "start", "vertical": "top" });
+        }
+        let scene = Scene::with(cx, full(layout), pages(&place), |_| {});
+        let place = place.borrow();
+        let place = place.as_ref().unwrap();
+        assert_eq!(place.covers(), [], "{kind}");
+        let corner = place.shape().unwrap().bounds.origin + point(px(20.), px(10.));
+        let shades = place.shades();
+        let own = Bounds::new(corner, size(px(50.), px(40.)));
+        assert!(shades.iter().any(|it| it.patch.visible == own), "{kind}");
+        assert!(
+            shades
+                .iter()
+                .all(|it| own.contains(&it.patch.visible.center())),
+            "{kind}"
+        );
+        assert!(shades.iter().all(|it| it.color.a == 0.), "{kind}");
+        drop(scene);
+    }
 }
 
 #[gpui::test]

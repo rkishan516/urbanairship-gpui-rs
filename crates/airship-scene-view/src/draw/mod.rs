@@ -385,13 +385,13 @@ impl SceneView {
         let background = self.state.background_color(view.id);
         let background = background.filter(|_| !is_toggle_layout(view));
         let mark = if shows_itself(view) {
-            Some(Mark::Cover)
+            Mark::Cover
         } else {
-            background.and_then(mark_of)
+            background.map_or(Mark::CLEAR, mark_of)
         };
         let border = self.line(view);
         let border = border.and_then(|it| it.stroke_width).unwrap_or(0.);
-        self.cover_marker(mark?, self.corners(view, slot), border)
+        self.cover_marker(mark, self.corners(view, slot), border)
     }
 
     /// Nothing while the scene has no view of the host that it could cover.
