@@ -1,4 +1,8 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui::{
     AlignSelf, App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase, Display,
@@ -120,6 +124,7 @@ impl RichTextElement {
             marks: self.marks(base.background_color),
             line_height,
             baseline,
+            longest_word: OnceCell::new(),
         }
     }
 
@@ -197,10 +202,15 @@ fn run(
 }
 
 /// The width that a text may take, if there is a limit.
-fn room(known: Size<Option<Pixels>>, available: Size<AvailableSpace>) -> Option<Pixels> {
+fn room(
+    source: &Source,
+    known: Size<Option<Pixels>>,
+    available: Size<AvailableSpace>,
+    window: &Window,
+) -> Option<Pixels> {
     known.width.or(match available.width {
         AvailableSpace::Definite(width) => Some(width),
-        AvailableSpace::MinContent => Some(px(0.)),
+        AvailableSpace::MinContent => Some(source.longest_word(window)),
         AvailableSpace::MaxContent => None,
     })
 }
@@ -255,7 +265,8 @@ fn request_even_rows(extents: Rc<Extents>, window: &mut Window, cx: &mut App) ->
     };
     let rows = window.request_measured_layout(style, move |known, available, window, _| {
         // The margin of the parent gives this box a device pixel more than the text has.
-        let width = room(known, available).map(|it| (it - pixel).max(px(0.)));
+        let width =
+            room(&extents.source, known, available, window).map(|it| (it - pixel).max(px(0.)));
         let rows = extents.at(width, window).even_rows;
         // GPUI rounds up, and three times a pixel at a scale of 1.75 is a little more than three.
         let pixels = (rows.unwrap_or(0) as f32 - 0.5).max(0.);
@@ -369,7 +380,7 @@ impl Element for RichTextElement {
             let measure =
                 move |known: Size<Option<Pixels>>, available, window: &mut Window, _: &mut App| {
                     let height = known.height.filter(|_| fills_height);
-                    let area = size(room(known, available), height);
+                    let area = size(room(&measured, known, available, window), height);
                     let content = Flow::new(&measured, area, max_lines, window).size();
                     size(
                         known.width.unwrap_or(content.width),
@@ -385,7 +396,7 @@ impl Element for RichTextElement {
             });
             let measured = extents.clone();
             let measure = move |known, available, window: &mut Window, _: &mut App| {
-                let extent = measured.at(room(known, available), window);
+                let extent = measured.at(room(&measured.source, known, available, window), window);
                 let height = match extent.even_rows {
                     Some(_) => px(0.),
                     None => extent.size.height,

@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
+    Container, Dimension, Direction, LinearItem, LinearLayout, Margin, ScrollLayout, View, ViewKind,
 };
 use airship_ui::{FocusRing, ScrollArea, ScrollState};
 use gpui::{
-    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px, rgb,
+    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px,
+    relative, rgb,
 };
 
 use super::backdrop::{self, Travel, Way};
@@ -97,7 +98,7 @@ impl SceneView {
         }
         let mut inside = slot.within_wrapper();
         inside.corners = Sides::without_margin(margin, self.is_rtl()).corners(slot.corners);
-        if matches!(slot.shrink, Shrink::ToNothing | Shrink::ToRoom) {
+        if slot.shrink != Shrink::Never {
             inside.shrink = slot.shrink;
         }
         let child = self.draw(view, inside, window, cx)?;
@@ -135,11 +136,18 @@ impl SceneView {
                 .iter()
                 .any(|index| matches!(linear.items[*index].size.height, Dimension::Percent(_)));
 
-        let mut children = self.draw_backdrops(view.id, &linear.backgrounds, inside, cx);
+        let shares_width = !is_vertical
+            && !linear.items.is_empty()
+            && linear
+                .items
+                .iter()
+                .all(|it| it.size.width == Dimension::Auto);
+
+        let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
             let mut slot = Slot::new(item.size, inside);
-            slot.shrink = shrink(&item.view, slot, is_vertical);
+            slot.shrink = shrink(slot, is_vertical);
             slot.align = item.position.map(|position| {
                 if is_vertical {
                     align(style::across(position.horizontal, is_rtl))
@@ -163,18 +171,65 @@ impl SceneView {
                     slot.corners.bottom_right = inside.corners.bottom_right;
                 }
             }
-            children.extend(self.draw_item(&item.view, slot, item.margin, window, cx));
+            let keeps_words = !is_vertical && !shares_width && !slot.width.is_known();
+            let drawn = if keeps_words {
+                self.draw_down_to_words(item, slot, window, cx)
+            } else {
+                self.draw_item(&item.view, slot, item.margin, window, cx)
+            };
+            items.extend(drawn);
         }
 
-        let layout = style::clip(StyleRefinement::default().flex().items_center());
+        let layout = style::clip(StyleRefinement::default().items_center());
         let spacing = style::points(linear.spacing.max(0.));
-        let mut frame = Frame::column(children);
-        frame.layout = match (is_vertical, is_rtl) {
-            (true, _) => layout.flex_col().gap_y(spacing),
-            (false, false) => layout.flex_row().gap_x(spacing),
-            (false, true) => layout.flex_row_reverse().gap_x(spacing),
+        let layout = if is_vertical {
+            layout.flex().flex_col().gap_y(spacing)
+        } else if shares_width {
+            // Equal shares, of which a column takes no more than its content needs.
+            let count = items.len() as u16;
+            let layout = layout.grid().grid_cols_max_content(count).grid_rows(1);
+            if is_rtl {
+                items.reverse();
+                layout.gap_x(spacing).justify_end()
+            } else {
+                layout.gap_x(spacing)
+            }
+        } else if is_rtl {
+            layout.flex().flex_row_reverse().gap_x(spacing)
+        } else {
+            layout.flex().flex_row().gap_x(spacing)
         };
+        let mut children = self.draw_backdrops(view.id, &linear.backgrounds, inside, cx);
+        children.extend(items);
+        let mut frame = Frame::column(children);
+        frame.layout = layout;
         self.frame(view, slot, frame, cx)
+    }
+
+    /// Draws an item of a row that gets no narrower than its longest word. GPUI has such a
+    /// least width only for a box that does not cut its content.
+    fn draw_down_to_words(
+        &mut self,
+        item: &LinearItem,
+        slot: Slot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut inside = slot;
+        inside.height = slot.height.within_wrapper();
+        inside.shrink = Shrink::ToContent;
+        inside.align = None;
+        let child = self.draw_item(&item.view, inside, item.margin, window, cx)?;
+        let mut words = div().flex();
+        words.style().align_self = slot.align;
+        let words = match slot.height {
+            Extent::Points(height) => words
+                .h(px(height)
+                    + style::points(item.margin.top.max(0.) + item.margin.bottom.max(0.))),
+            Extent::Part(part) => words.h(relative(part)),
+            Extent::Hug => words,
+        };
+        Some(words.child(child).into_any_element())
     }
 
     pub(super) fn draw_scroll(
@@ -254,30 +309,13 @@ fn align(at: f32) -> AlignSelf {
     }
 }
 
-/// How an item of a linear layout gives way. A fixed size stays. Text in a row
-/// wraps, text in a column does not get cut, and what scrolls can always shrink.
-fn shrink(view: &View, slot: Slot, is_vertical: bool) -> Shrink {
+/// How an item of a linear layout gives way.
+fn shrink(slot: Slot, is_vertical: bool) -> Shrink {
     let extent = if is_vertical { slot.height } else { slot.width };
     match extent {
         Extent::Points(_) => Shrink::Never,
-        Extent::Part(_) => Shrink::ToNothing,
-        Extent::Hug if is_vertical => {
-            if can_scroll(view) {
-                Shrink::ToNothing
-            } else {
-                Shrink::Never
-            }
-        }
-        Extent::Hug => match view.kind {
-            ViewKind::Button(_)
-            | ViewKind::IconView(_)
-            | ViewKind::StackImageView(_)
-            | ViewKind::Checkbox(_)
-            | ViewKind::RadioInput(_)
-            | ViewKind::Toggle(_)
-            | ViewKind::PagerIndicator(_) => Shrink::Never,
-            _ => Shrink::ToContent,
-        },
+        Extent::Part(_) => Shrink::First,
+        Extent::Hug => Shrink::ToNothing,
     }
 }
 

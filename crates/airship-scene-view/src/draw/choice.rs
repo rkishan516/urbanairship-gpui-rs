@@ -12,7 +12,7 @@ use gpui::{
 use super::squares::{Arrangement, Squares};
 use super::{Frame, Name, filling, graphic, hugs, identifier, part_id};
 use crate::scene_view::SceneView;
-use crate::style::{self, Extent, Slot};
+use crate::style::{self, Slot};
 
 impl SceneView {
     pub(super) fn draw_toggle(
@@ -155,10 +155,6 @@ impl SceneView {
             },
             has_height: !hugs(slot.height),
         };
-        let mut slot = slot;
-        if hugs(slot.width) && wrapping.is_none() {
-            slot.width = Extent::Part(1.);
-        }
         let mut frame = Frame::column(vec![squares.into_any_element()]).with_role(Role::RadioGroup);
         frame.layout = self.dim_when_off(frame.layout, view.id);
         if let Some(name) = self.name_from_label(view, LabelRelation::Labels) {

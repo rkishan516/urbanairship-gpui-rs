@@ -1,4 +1,4 @@
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{cell::OnceCell, collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
     Bounds, Corners, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
@@ -80,6 +80,7 @@ pub(super) struct Source {
     /// How high a row without any style of its own is, and where its baseline is.
     pub(super) line_height: Pixels,
     pub(super) baseline: Pixels,
+    pub(super) longest_word: OnceCell<Pixels>,
 }
 
 /// Part of a row in one font size and at one height.
@@ -573,6 +574,24 @@ impl Source {
 
     fn width(&self, range: Range<usize>, window: &Window) -> Pixels {
         width_of(&self.shape(range, window))
+    }
+
+    /// How wide the widest part is that only a narrower room breaks.
+    pub(super) fn longest_word(&self, window: &Window) -> Pixels {
+        *self.longest_word.get_or_init(|| {
+            let mut longest = px(0.);
+            let mut start = 0;
+            for line in self.text.split('\n') {
+                let mut word = start;
+                let ends = break_points(line).chain([line.len()]);
+                for end in ends.map(|end| start + end) {
+                    longest = longest.max(self.width(self.trim_end(word..end), window));
+                    word = end;
+                }
+                start += line.len() + 1;
+            }
+            longest
+        })
     }
 
     fn break_line(
