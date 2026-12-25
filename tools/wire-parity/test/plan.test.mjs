@@ -83,6 +83,16 @@ test('what is accepted because a client has no window does not count in a flow t
   assert.deepEqual(allowFor('scene-form').map((entry) => entry.reason), ['everywhere']);
 });
 
+test('an accepted difference does not count in a flow that its entry excepts', () => {
+  const list = (except) => () => allowListFrom({ allow: [{ path: 'a', reason: 'known', except }] }, [{ name: 'desktop' }, { name: 'events' }]);
+  const allowFor = list(['events'])();
+  assert.deepEqual(allowFor('desktop'), [{ path: 'a', reason: 'known' }]);
+  assert.equal(allowFor('desktop')[0], allowFor('desktop')[0], 'the tool tells the entries apart by what they are');
+  assert.deepEqual(allowFor('events'), []);
+  assert.throws(list(['evnets']), /entry 1 of the allow list excepts the flow "evnets", which does not exist/);
+  assert.throws(list('events'), /entry 1 of the allow list: "except" is not a list of flows/);
+});
+
 test('an allow list is refused when an entry gives no reason or stands under a flow that does not exist', () => {
   const list = (allow, flows) => () => allowListFrom({ allow, flows }, [{ name: 'desktop' }]);
   assert.throws(list([{ path: 'a' }], {}), /entry 1 of the allow list gives no reason/);

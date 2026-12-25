@@ -89,9 +89,25 @@ export function chosenFlows(flows, wanted) {
   });
 }
 
+function withoutExcept(entry) {
+  const { except, ...rest } = entry;
+  return rest;
+}
+
 /** Checks an allow list and returns which entries count for a flow. */
 export function allowListFrom(parsed, flows) {
-  const everywhere = allowEntries(parsed);
+  const excepted = new Map();
+  const isEntry = (entry) => entry && typeof entry === 'object' && !Array.isArray(entry);
+  const listed = Array.isArray(parsed?.allow) ? parsed.allow : undefined;
+  const everywhere = allowEntries({ allow: listed?.map((entry) => (isEntry(entry) ? withoutExcept(entry) : entry)) });
+  everywhere.forEach((entry, index) => {
+    const { except = [] } = listed[index];
+    const where = `entry ${index + 1} of the allow list`;
+    if (!Array.isArray(except) || !except.every(text)) throw new UsageError(`${where}: "except" is not a list of flows`);
+    const unknown = except.find((name) => !flows.some((flow) => flow.name === name));
+    if (unknown) throw new UsageError(`${where} excepts the flow "${unknown}", which does not exist`);
+    excepted.set(entry, except);
+  });
   const withoutWindow = allowEntries({ allow: parsed.without_window ?? [] });
   const inFlow = new Map();
   for (const [name, entries] of Object.entries(parsed.flows ?? {})) {
@@ -103,7 +119,7 @@ export function allowListFrom(parsed, flows) {
     }
   }
   const hasWindow = (name) => flows.some((flow) => flow.name === name && flow.window);
-  return (name) => [...everywhere, ...(hasWindow(name) ? [] : withoutWindow), ...(inFlow.get(name) ?? [])];
+  return (name) => [...everywhere.filter((entry) => !excepted.get(entry).includes(name)), ...(hasWindow(name) ? [] : withoutWindow), ...(inFlow.get(name) ?? [])];
 }
 
 export const CARGO_BUILD = [
