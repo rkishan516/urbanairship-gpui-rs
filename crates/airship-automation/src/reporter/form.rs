@@ -44,7 +44,6 @@ pub enum FormAnswer {
     Sms(String),
     Nested {
         is_nps: bool,
-        /// Not part of the report, which goes by `is_nps`.
         response_type: Option<String>,
         form: FormAnswers,
     },
@@ -58,19 +57,28 @@ impl FormAnswers {
     /// A form with another `response_type` than `nps` is reported as `user_feedback`, as Web SDK
     /// 2.25.2 does.
     pub(super) fn report(&self, report_type: &str) -> Value {
+        if report_type == FORM {
+            self.body(FORM, Some("user_feedback"), None)
+        } else {
+            self.body(NPS, Some(NPS), self.score_id.as_deref())
+        }
+    }
+
+    fn body(&self, kind: &str, response_type: Option<&str>, score_id: Option<&str>) -> Value {
+        let mut body = json!({ "type": kind });
+        if let Some(response_type) = response_type {
+            body["response_type"] = response_type.into();
+        }
+        if let Some(score_id) = score_id {
+            body["score_id"] = score_id.into();
+        }
         let children: Map<_, _> = self
             .answers
             .iter()
             .map(|(id, answer)| (id.clone(), answer.report()))
             .collect();
-        if report_type == FORM {
-            return json!({ "type": FORM, "response_type": "user_feedback", "children": children });
-        }
-        let mut report = json!({ "type": NPS, "response_type": NPS, "children": children });
-        if let Some(score_id) = &self.score_id {
-            report["score_id"] = score_id.as_str().into();
-        }
-        report
+        body["children"] = children.into();
+        body
     }
 }
 
@@ -87,7 +95,14 @@ impl FormAnswer {
             }
             Self::Email(value) => json!({ "type": "email_input", "value": value }),
             Self::Sms(value) => json!({ "type": "sms_input", "value": value }),
-            Self::Nested { is_nps, form, .. } => form.report(if *is_nps { NPS } else { FORM }),
+            Self::Nested {
+                is_nps,
+                response_type,
+                form,
+            } => {
+                let kind = if *is_nps { NPS } else { FORM };
+                form.body(kind, response_type.as_deref(), form.score_id.as_deref())
+            }
         }
     }
 }

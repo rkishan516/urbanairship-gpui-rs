@@ -127,10 +127,14 @@ impl SceneState {
         }
     }
 
+    /// The view and everything around it, from the inside out.
+    pub(super) fn up_from(&self, node: NodeId) -> impl Iterator<Item = NodeId> {
+        std::iter::successors(Some(node), |node| self.nodes.get(node)?.parent)
+    }
+
     /// How many views there are from the top down to `node`.
     pub(super) fn depth(&self, node: NodeId) -> usize {
-        let parent = |node: &NodeId| self.nodes.get(node)?.parent;
-        std::iter::successors(Some(node), parent).count()
+        self.up_from(node).count()
     }
 
     fn add_field(&mut self, view: &View, scope: Scope) -> Option<usize> {

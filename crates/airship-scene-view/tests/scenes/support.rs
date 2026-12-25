@@ -365,8 +365,10 @@ impl<'a> Scene<'a> {
         reports.collect()
     }
 
-    /// What the form with the identifier `survey` was handed in with.
+    /// What the form with the identifier `survey` was handed in with, once it
+    /// has checked the last text and then all of its fields.
     pub fn answers(&mut self) -> Value {
+        self.wait(2.);
         let reports = self.reports();
         let result = reports.iter().find(|it| it[0] == "in_app_form_result");
         let children = &result.expect("a form result")[1]["forms"]["survey"]["children"];

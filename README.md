@@ -646,7 +646,7 @@ Unconfirmed against Airship's service:
 
 Not there:
 
-- Region triggers, AI inference in scenes, and dropdowns with several choices.
+- Region triggers.
 - Pushes at the moment they are sent, while the app is not running. They show at the next start unless their time to live is over.
 - A web view and video playback on macOS and Linux. There a video or web view in a scene is a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`. On Windows the crate `airship-webview` shows them inside the window, except for a video behind the content of a scene. What does not show over a page is [above](#web-pages-and-videos).
 - The action `rate_app_action`. The SDK skips it like an unknown action.
@@ -727,7 +727,7 @@ Web pages and videos, with the crate `airship-webview`:
 - A page opens the user's browser only after a click or a key of the user in it. `window.close()` does nothing.
 - An HTML message whose address your allow list denies does not count as displayed.
 - An HTML message closes when its browser ends or cannot start.
-- If your app quits while a web view is being made, it waits for the browser. That takes about two seconds, and never more than ten.
+- If your app quits while a web view is being made, it waits for the browser. That took 1.7 to 2.6 seconds in 15 runs, no longer with five web views than with one, and it never takes more than ten.
 - An action that a page runs with a callback gives its error to the callback, and sends no event of the scene.
 - Your own web view and video player in `WebContent::extensions` are asked where the crate cannot show any.
 - Logs leave out the query of an address.

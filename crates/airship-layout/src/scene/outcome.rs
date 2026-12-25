@@ -6,8 +6,8 @@ use super::SceneState;
 use super::deadline::seconds;
 use super::protocol::SceneEffect;
 use super::tree::Scope;
-use crate::model::{FormCommand, NodeId, Outcome, StateAction, ViewKind};
-use crate::report::{Cause, Interaction, PageView, Report, Resolution};
+use crate::model::{Button, FormCommand, NodeId, Outcome, StateAction};
+use crate::report::{Interaction, PageView, Report, Resolution};
 
 /// What caused an outcome.
 #[derive(Debug, Clone, Default)]
@@ -49,24 +49,13 @@ pub(super) enum Step {
     },
 }
 
-/// A tap that waits for the validation of its form.
+/// A tap on a button, which may have to wait for the validation of its form.
 #[derive(Debug, Clone)]
 pub(super) struct PendingTap {
     pub node: NodeId,
+    origin: Origin,
+    button: Interaction,
     outcomes: Vec<Outcome>,
-}
-
-impl PendingTap {
-    fn needs_form(&self) -> bool {
-        let is_form_step = |it: &Outcome| matches!(it, Outcome::Form { .. });
-        self.outcomes.iter().any(is_form_step)
-    }
-
-    pub fn submits(&self) -> bool {
-        self.outcomes.contains(&Outcome::Form {
-            command: FormCommand::Submit,
-        })
-    }
 }
 
 impl SceneState {
@@ -186,44 +175,48 @@ impl SceneState {
 
     /// Validates first when the outcomes ask for it, and stops there when the
     /// form is not valid.
-    pub(super) fn tap_button(&mut self, node: NodeId, outcomes: Vec<Outcome>) {
+    pub(super) fn tap_button(&mut self, node: NodeId, button: &Button, outcomes: Vec<Outcome>) {
         self.effects.push(SceneEffect::ClearFocus);
-        let tap = PendingTap { node, outcomes };
-        match self.origin(node).scope.form {
-            Some(form) if tap.needs_form() => self.validate_for(form, tap),
+        let is_form_step = |it: &Outcome| matches!(it, Outcome::Form { .. });
+        let needs_form = outcomes.iter().any(is_form_step);
+        let identifier = button.identifier.clone();
+        let tap = PendingTap {
+            node,
+            origin: Origin {
+                button: Some(identifier.clone()),
+                ..self.origin(node)
+            },
+            button: Interaction {
+                identifier,
+                // Web SDK 2.25.2 leaves it out for a button that needs the form.
+                reporting_metadata: button.reporting_metadata.clone().filter(|_| !needs_form),
+            },
+            outcomes,
+        };
+        match tap.origin.scope.form {
+            Some(form) if needs_form => self.validate_for(form, tap),
             _ => self.finish_tap(tap),
         }
     }
 
-    pub(super) fn finish_tap(&mut self, tap: PendingTap) {
-        let (needs_form, submits) = (tap.needs_form(), tap.submits());
-        let PendingTap { node, outcomes } = tap;
-        let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
-            return;
+    /// Goes on with the taps that a form held back. Its answers go out before
+    /// any of them is reported, as the Web SDK does it.
+    pub(super) fn finish_taps(&mut self, form: usize, taps: Vec<PendingTap>) {
+        let submit = Outcome::Form {
+            command: FormCommand::Submit,
         };
-        let ViewKind::Button(button) = &view.kind else {
-            return;
-        };
-        // A tap that waited for the check of its form is still a tap.
-        self.cause = Cause::User;
-        let origin = Origin {
-            button: Some(button.identifier.clone()),
-            ..self.origin(node)
-        };
-        if let Some(form) = origin.scope.form
-            && submits
-            && !self.is_submitted(form)
-        {
-            self.submit_form(form, &origin);
+        if let Some(tap) = taps.iter().find(|it| it.outcomes.contains(&submit)) {
+            self.submit_form(form, &tap.origin);
         }
+        for tap in taps {
+            self.finish_tap(tap);
+        }
+    }
+
+    fn finish_tap(&mut self, tap: PendingTap) {
         if self.layout.legacy.is_none() {
-            let tapped = Report::ButtonTapped(Interaction {
-                identifier: button.identifier.clone(),
-                // Web SDK 2.25.2 leaves it out for a button that needs the form.
-                reporting_metadata: button.reporting_metadata.clone().filter(|_| !needs_form),
-            });
-            self.report(tapped, &origin);
+            self.report(Report::ButtonTapped(tap.button), &tap.origin);
         }
-        self.enqueue(&outcomes, &origin);
+        self.enqueue(&tap.outcomes, &tap.origin);
     }
 }

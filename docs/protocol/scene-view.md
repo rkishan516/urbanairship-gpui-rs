@@ -227,7 +227,7 @@ asked with the address of the page, so a host can refuse one page and show anoth
 crate `airship-webview` supplies both, in child windows over the window of the app. Without a host view:
 
 - `can_display` refuses an HTML in-app message, because only a web view can offer the bridge that closes
-  it. The same goes for a custom view and for a view type that `airship-layout` does not know.
+  it. The same goes for a custom view.
 - A `web_view` in a scene becomes a button that opens the page in the browser.
 - A video becomes a button that opens it.
 
@@ -258,4 +258,5 @@ Gradients and images that let the page through are not named.
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
 | Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a line at most 100 scores |
+| Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |

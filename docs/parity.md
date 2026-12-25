@@ -13,9 +13,9 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 129 |
+| yes | 131 |
 | different | 46 |
-| no | 3 |
+| no | 1 |
 | no, browser only | 7 |
 | All | 185 |
 <!-- /counts -->
@@ -215,8 +215,8 @@ What messages can contain, from the web guide and the mobile SDKs:
 | HTML messages | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the window. A plain colour that lets a page through is drawn in the page; gradients, pictures and layers of the app that let it through are not (README, "Web pages and videos"). While a web view is made, foreground tasks of the app wait, about a second each time. On other systems they show only if the app supplies a web view |
 | Web views in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the scene, with the same limits as an HTML message. On other systems, without a web view from the app, a button opens the page in the browser |
 | Videos in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Video` | different | On Windows the crate `airship-webview` plays files, YouTube and Vimeo inside the scene, with the same limits as an HTML message. On other systems, without a player from the app, a button opens the video in the browser. After a video has ended the first press on play starts it again; in the Web SDK the second one does. A video in the background is left out everywhere |
-| Multi-select dropdowns | | no | The web guide does not mention them |
-| AI inference | | no | Such settings are ignored. The web guide does not mention it |
+| Multi-select dropdowns | `dropdown_input` | yes | Neither SDK has several choices in a dropdown. A dropdown takes one choice, as on the web |
+| AI inference | `SceneExtensions::text_model`, `infer_from_text` | yes | The Web SDK ignores such settings, and so does this SDK as long as the app gives it no model. With a model, the result is reported in the form that Android sends |
 | Region triggers | | no | They never fire. The web guide does not list them as triggers either |
 | URL triggers | `Airship::set_url` | different | An app has no page URL, so it has to report where the user is. It can do so at any time, and each call counts as one visit, also with the same URL. The Web SDK looks at the URL when the page loads |
 | Scene chaining, frequency limits, display windows | Evaluated inside the SDK | yes | |

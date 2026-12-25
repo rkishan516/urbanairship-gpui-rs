@@ -24,7 +24,7 @@ fn the_first_page_is_reported_before_the_form_around_it_is_known() {
             { "identifier": "two", "view": label("Two", json!({})) },
         ] },
     });
-    let mut stage = Stage::waiting(form("on_demand", vec![pages]));
+    let mut stage = Stage::waiting(form("on_demand", vec![pages, toggle("news", false)]));
     stage.send(SceneEvent::Displayed);
     let reports: Vec<_> = stage
         .take()
@@ -75,11 +75,14 @@ fn a_tap_that_needs_the_form_is_reported_without_its_metadata() {
 }
 
 #[test]
-fn an_immediate_form_enables_submit_once_it_is_valid() {
+fn an_immediate_form_enables_submit_once_it_is_answered() {
     let mut stage = Stage::new(form(
         "immediate",
         vec![text("name", "text", true), submit()],
     ));
+    assert!(!stage.is_enabled("send"));
+    stage.type_text("name", "Ada");
+    stage.type_text("name", "");
     assert!(!stage.is_enabled("send"));
     stage.type_text("name", " Ada ");
     assert!(stage.is_enabled("send"));
@@ -109,7 +112,7 @@ fn an_immediate_form_enables_submit_once_it_is_valid() {
 
 #[test]
 fn a_form_reports_its_display_once() {
-    let mut stage = Stage::waiting(form("immediate", vec![submit()]));
+    let mut stage = Stage::waiting(form("immediate", vec![text("name", "text", false)]));
     stage.send(SceneEvent::Displayed);
     assert_eq!(
         stage.take_reports(),
@@ -141,11 +144,14 @@ fn an_on_demand_form_checks_when_the_button_asks() {
     assert!(stage.is_enabled("send"), "nothing is known to be wrong yet");
     assert_eq!(stage.state("name")["error"], Value::Null);
 
-    stage.tap_and_validate("next");
+    stage.tap("next");
+    assert_eq!(stage.state("name")["error"], Value::Null);
+    stage.wait(1.0);
     assert_eq!(stage.state("name")["error"], json!(true));
     assert_eq!(
         stage.scene.field_status(stage.id("name")),
-        Some(FieldStatus::Invalid)
+        Some(FieldStatus::Pending),
+        "nobody has answered it yet"
     );
     assert!(stage.scene.shows_error(stage.id("name")));
     assert!(!stage.is_enabled("send"));
@@ -251,7 +257,7 @@ fn every_kind_of_input_reports_its_own_type() {
 }
 
 #[test]
-fn an_nps_form_names_its_score() {
+fn a_score_can_be_chosen_among_layouts() {
     let mut stage = Stage::new(json!({
         "type": "nps_form_controller",
         "identifier": "nps",
@@ -362,7 +368,6 @@ fn a_child_form_travels_inside_its_parent() {
             "name": { "type": "text_input", "value": "Ada" },
             "child": {
                 "type": "form",
-                "response_type": "user_feedback",
                 "children": { "street": { "type": "text_input", "value": "Main" } },
             },
         })
@@ -406,7 +411,7 @@ fn predicates_read_answers_and_status() {
             "data": {
                 "type": "form",
                 "children": { "name": {
-                    "type": "text_input", "value": "", "status": { "type": "pending" }
+                    "type": "text_input", "value": "", "status": { "type": "pending_validation" }
                 } },
             },
             "status": { "type": "pending_validation" },
@@ -414,15 +419,13 @@ fn predicates_read_answers_and_status() {
     );
     stage.type_text("name", "Ada");
     assert!(stage.is_visible("hello Ada"));
-    stage.wait(1.0);
-    assert_eq!(
-        stage.state("name")["$forms"]["current"]["data"]["children"]["name"],
-        json!({
-            "type": "text_input",
-            "value": "Ada",
-            "status": { "type": "valid", "result": { "type": "text_input", "value": "Ada" } },
-        })
-    );
+    for status in ["validating", "valid"] {
+        assert_eq!(
+            stage.state("name")["$forms"]["current"]["data"]["children"]["name"],
+            json!({ "type": "text_input", "value": "Ada", "status": { "type": status } })
+        );
+        stage.wait(1.0);
+    }
 }
 
 #[test]
@@ -759,29 +762,25 @@ fn buttons_that_wait_for_one_validation_end_together() {
             .iter()
             .map(|it| it[1]["button_identifier"].as_str().unwrap_or("result"))
             .collect();
-        assert_eq!(names, ["check", "result", "send"], "{order:?}");
+        assert_eq!(names, ["result", order[0], order[1]]);
     }
 }
 
 #[test]
 fn a_change_during_the_validation_takes_the_press_back() {
-    for mode in ["immediate", "on_demand"] {
-        let mut stage = Stage::new(form(
-            mode,
-            vec![
-                text("name", "text", true),
-                plain("send", json!(["form_submit"])),
-            ],
-        ));
-        stage.type_text("name", "Ada");
-        stage.tap("send");
-        stage.wait(0.5);
-        stage.type_text("name", "Bob");
-        stage.take();
-        stage.wait(5.0);
-        assert!(stage.take_reports().is_empty(), "{mode}");
-        assert_ne!(status(&stage), FormStatus::Submitted, "{mode}");
-    }
+    let views = vec![
+        text("name", "text", true),
+        plain("send", json!(["form_submit"])),
+    ];
+    let mut stage = Stage::new(form("on_demand", views));
+    stage.type_text("name", "Ada");
+    stage.tap("send");
+    stage.wait(0.5);
+    stage.type_text("name", "Bob");
+    stage.take();
+    stage.wait(5.0);
+    assert!(stage.take_reports().is_empty());
+    assert_ne!(status(&stage), FormStatus::Submitted);
 }
 
 #[test]

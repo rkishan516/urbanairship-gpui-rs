@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::graphic::{Background, Override};
-use super::style::{Direction, HorizontalPosition, Margin, Position, Size, VerticalPosition};
+use super::style::{Direction, HorizontalPosition, Margin, Position, Size};
 use super::view::View;
 use crate::environment::LengthRange;
 use crate::lossy;
@@ -97,7 +97,7 @@ pub struct ItemConfig {
     /// Grid only.
     #[serde(deserialize_with = "lossy::field")]
     pub column_span: Option<u32>,
-    /// Grid only. The first column is 1.
+    /// Grid only. The first column is 0.
     #[serde(deserialize_with = "lossy::field")]
     pub column_start: Option<u32>,
 }
@@ -167,15 +167,17 @@ fn size_or_full_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Size, D:
 pub struct GridConfig {
     pub columns: GridColumns,
     #[serde(default, deserialize_with = "lossy::field")]
-    pub column_spacing: f64,
+    pub column_spacing: GridSpacing,
     #[serde(default, deserialize_with = "lossy::field")]
-    pub row_spacing: Option<RowSpacing>,
-    /// Placement of a last row that is not full.
+    pub row_spacing: GridSpacing,
+    /// Placement of each row that is not full, unless one of its items names
+    /// its column.
     #[serde(default, deserialize_with = "lossy::field")]
     pub partial_row_position: Option<HorizontalPosition>,
-    /// Placement of the rows when they are shorter than the grid.
+    /// Placement of the cells, the header and the footer when they are smaller
+    /// than the grid. Missing puts them at the start and at the top.
     #[serde(default, deserialize_with = "lossy::field")]
-    pub content_position: Option<VerticalPosition>,
+    pub content_position: Option<Position>,
     #[serde(default, deserialize_with = "lossy::field")]
     pub cell_aspect_ratio: Option<f64>,
     #[serde(default, deserialize_with = "lossy::field")]
@@ -219,18 +221,44 @@ impl ColumnWidth {
     }
 }
 
+/// The space between two columns or two rows.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum RowSpacing {
+pub enum GridSpacing {
     Fixed {
         space: f64,
     },
-    /// Fills the height of the grid.
+    /// Takes up the space that the cells leave.
     Spread {
         min_space: f64,
         #[serde(default)]
         max_space: Option<f64>,
     },
+}
+
+impl Default for GridSpacing {
+    fn default() -> Self {
+        Self::Fixed { space: 0.0 }
+    }
+}
+
+impl GridSpacing {
+    pub fn least(self) -> f64 {
+        match self {
+            Self::Fixed { space } => space.max(0.0),
+            Self::Spread { min_space, .. } => min_space.max(0.0),
+        }
+    }
+
+    /// Infinite where nothing limits it.
+    pub fn most(self) -> f64 {
+        match self {
+            Self::Fixed { .. } => self.least(),
+            Self::Spread { max_space, .. } => {
+                max_space.map_or(f64::INFINITY, |most| most.max(self.least()))
+            }
+        }
+    }
 }
 
 /// What a percent height of a cell is relative to.

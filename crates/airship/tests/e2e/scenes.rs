@@ -38,6 +38,9 @@ async fn a_survey_reports_its_pages_and_answers() {
     });
     scene.wait(20);
     scene.tap("submit");
+    scene.wait(9);
+    assert!(scene.is_open(), "the check of the answers takes a second");
+    scene.wait(1);
     assert!(!scene.is_open());
 
     let views = app.until_events("in_app_page_view", 3).await;
@@ -68,7 +71,7 @@ async fn a_survey_reports_its_pages_and_answers() {
     let resolutions = app.until_events("in_app_resolution", 1).await;
     let resolution = &resolutions[0]["data"]["resolution"];
     assert_eq!(resolution["type"], "user_dismissed");
-    assert_eq!(resolution["display_time"], "5.000");
+    assert_eq!(resolution["display_time"], "6.000");
     let summaries = app.until_events("in_app_pager_summary", 1).await;
     let pages = summaries[0]["data"]["viewed_pages"].as_array().unwrap();
     assert_eq!(pages.len(), 3);

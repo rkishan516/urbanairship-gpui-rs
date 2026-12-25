@@ -122,7 +122,7 @@ fn a_press_is_for_the_page_or_for_what_is_under_the_pointer(cx: &mut TestAppCont
         (news, ("It", 0.), CONTROL),
         (number_score(), ("score-1", 0.), CONTROL),
         // Between two numbers.
-        (number_score(), ("score-1", 82.), PAGE),
+        (number_score(), ("score-1", 52.), PAGE),
         (text_input("name", "text", json!({})), ("name", 0.), FIELD),
         (sizes, ("size", 0.), FIELD),
         // Beside the button that opens the video or the page in the browser.

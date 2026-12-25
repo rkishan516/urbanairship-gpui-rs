@@ -9,8 +9,8 @@ use crate::style::Slot;
 
 /// The room around the text of a button that is as large as its text.
 const PADDING: f32 = 12.;
-/// How strong the Web SDK shows a button that cannot be pressed.
-const OFF: f32 = 0.38;
+/// How strong the Web SDK shows a control that takes no input.
+pub(super) const OFF: f32 = 0.38;
 
 impl SceneView {
     pub(super) fn draw_button(
@@ -60,8 +60,8 @@ impl SceneView {
         self.frame(view, slot, frame, cx)
     }
 
-    /// Makes a button that cannot be pressed as pale as the Web SDK does. It fades
-    /// the whole button as one picture, in which a label or an image lies on white.
+    /// Makes a control that takes no input as pale as the Web SDK does. It fades a
+    /// button as one picture, in which a label or an image lies on white.
     pub(super) fn fade_if_off(
         &self,
         element: airship_ui::Button,
@@ -69,7 +69,7 @@ impl SceneView {
         slot: Slot,
     ) -> airship_ui::Button {
         let ViewKind::Button(button) = &view.kind else {
-            return element;
+            return self.dim_when_off(element, view.id);
         };
         if self.state.is_enabled(view.id) {
             return element;

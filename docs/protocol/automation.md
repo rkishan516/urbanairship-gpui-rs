@@ -350,10 +350,11 @@ follows the resolution. A page in `viewed_pages` and `page_history` is
 
 A form with another `response_type` than `nps`, or without one, has `"type": "form"`,
 `"response_type": "user_feedback"` and no `score_id`. `form_response_type` and the context keep what
-the layout says.
+the layout says, and so does a nested form.
 
 Children are `multiple_choice`, `single_choice`, `score`, `toggle`, `text_input`, `email_input`,
-`sms_input`, and nested `form` or `nps`.
+`sms_input`, and nested `form` or `nps`. The tap that hands a form in follows its result. The tap of a
+button that validates or submits a form has no `reporting_metadata`.
 
 ## Impressions
 

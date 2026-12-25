@@ -56,6 +56,13 @@ impl Field {
         };
     }
 
+    /// Skips the rest of the pause for typing.
+    pub fn hasten_inference(&mut self, now: Duration) {
+        if let Inference::Scheduled { at } = &mut self.inference {
+            *at = now.min(*at);
+        }
+    }
+
     /// Whether an answer of the model is still to come.
     pub fn is_inferring(&self) -> bool {
         matches!(
@@ -97,8 +104,7 @@ impl Field {
 }
 
 impl SceneState {
-    /// Asks the model about the texts whose pause is over, and about those
-    /// that a button waits for.
+    /// Asks the model about the texts whose pause is over.
     pub(super) fn refresh_inferences(&mut self) -> bool {
         let mut has_changed = false;
         for index in 0..self.fields.len() {
@@ -106,17 +112,14 @@ impl SceneState {
             let Some(at) = field.next_inference() else {
                 continue;
             };
-            let is_awaited = field
-                .scope
-                .form
-                .is_some_and(|it| self.forms[it].is_awaited());
-            if at > self.clock && !is_awaited {
+            if at > self.clock {
                 continue;
             }
             has_changed = true;
             let (Some(true), Some(inference)) = (self.text_inference, field.ai_inference.clone())
             else {
                 self.fields[index].inference = Inference::Done(None);
+                self.fields[index].settled_at = at;
                 continue;
             };
             let request = InferenceRequestId(self.next_request);
@@ -133,6 +136,7 @@ impl SceneState {
     }
 
     pub(super) fn text_inferred(&mut self, request: InferenceRequestId, output: Option<Value>) {
+        let now = self.clock;
         let asked = |field: &&mut Field| field.inference == Inference::Waiting { request };
         let Some(field) = self.fields.iter_mut().find(asked) else {
             return;
@@ -146,5 +150,6 @@ impl SceneState {
             field.answered = Some((field.trimmed_text().to_owned(), output.clone()));
         }
         field.inference = Inference::Done(output);
+        field.settled_at = now;
     }
 }

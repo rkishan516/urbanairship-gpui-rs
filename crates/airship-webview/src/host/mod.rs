@@ -3,6 +3,7 @@
 mod input;
 mod nursery;
 mod page_view;
+mod start;
 mod surface;
 mod video_view;
 

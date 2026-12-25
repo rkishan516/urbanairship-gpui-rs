@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
 use airship_layout::model::{
-    Grid, GridColumns, GridConfig, HorizontalPosition, ItemConfig, NodeId, PercentHeightBasis,
-    RowSpacing, VerticalPosition, View,
+    ColumnWidth, Grid, GridColumns, GridConfig, GridItem, GridSpacing, HorizontalPosition,
+    ItemConfig, NodeId, PercentHeightBasis, Position, VerticalPosition, View,
 };
 use airship_layout::scene::SceneEvent;
-use gpui::{AnyElement, Context, Div, Window, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Context, Window, canvas, div, point, prelude::*};
 
+use super::rows::{Cell, Part, Row, RowHeight, Rows};
 use super::{Frame, hugs};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Slot};
@@ -24,27 +25,30 @@ struct Columns {
 
 impl Columns {
     fn new(config: &GridConfig, room: f32, text_scale: f64) -> Self {
-        let gap = config.column_spacing.max(0.) as f32;
+        let least_gap = config.column_spacing.least() as f32;
         let (count, widest) = match &config.columns {
-            GridColumns::Fixed { count } => (*count as usize, None),
+            GridColumns::Fixed { count } => (*count as usize, f32::INFINITY),
             GridColumns::Fit {
                 max,
                 min_width,
                 max_width,
             } => {
-                let least = min_width.points(text_scale).max(1.) as f32;
-                let fitting = ((room + gap) / (least + gap)).floor().max(1.) as usize;
+                let points = |width: ColumnWidth| width.points(text_scale) as f32;
+                let narrowest = points(*min_width).max(1.);
+                let fitting = (room + least_gap + 0.5) / (narrowest + least_gap);
                 let most = max.map_or(usize::MAX, |max| max as usize);
-                let widest = max_width.as_ref().map(|it| it.points(text_scale) as f32);
-                (fitting.min(most), widest)
+                let widest = max_width.map_or(f32::INFINITY, points);
+                ((fitting as usize).min(most), widest.max(narrowest))
             }
         };
         let count = count.clamp(1, 100);
-        let width = ((room - gap * (count - 1) as f32) / count as f32).max(0.);
+        let gaps = (count - 1) as f32;
+        let width = ((room - least_gap * gaps) / count as f32).clamp(0., widest);
+        let gap = (room - width * count as f32) / gaps.max(1.);
         Self {
             count,
-            width: widest.map_or(width, |widest| width.min(widest.max(1.))),
-            gap,
+            width,
+            gap: gap.clamp(least_gap, config.column_spacing.most() as f32),
         }
     }
 
@@ -52,27 +56,34 @@ impl Columns {
     fn span(self, span: usize) -> f32 {
         self.width * span as f32 + self.gap * span.saturating_sub(1) as f32
     }
+
+    /// How far a column is from the first one.
+    fn start(self, column: usize) -> f32 {
+        (self.width + self.gap) * column as f32
+    }
 }
 
+/// Where an item goes in its row.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Cell {
+struct Place {
     item: usize,
-    /// The first column, counted from 0.
     column: usize,
     span: usize,
+    /// Whether the item names its column.
+    is_fixed: bool,
 }
 
 /// Fills rows from the start. An item that does not fit, or whose column is
 /// taken, begins the next row.
-fn pack(items: impl IntoIterator<Item = (usize, ItemConfig)>, columns: usize) -> Vec<Vec<Cell>> {
-    let mut rows: Vec<Vec<Cell>> = Vec::new();
+fn pack(items: impl IntoIterator<Item = (usize, ItemConfig)>, columns: usize) -> Vec<Vec<Place>> {
+    let mut rows: Vec<Vec<Place>> = Vec::new();
     let mut next = columns;
     for (item, config) in items {
         let span = config.column_span.map_or(1, |it| it as usize);
         let span = span.clamp(1, columns);
         let wanted = config
             .column_start
-            .map(|it| (it as usize).saturating_sub(1).min(columns - span));
+            .map(|it| (it as usize).min(columns - span));
         let column = wanted.unwrap_or(next);
         let column = if column < next || column + span > columns || rows.is_empty() {
             rows.push(Vec::new());
@@ -82,7 +93,12 @@ fn pack(items: impl IntoIterator<Item = (usize, ItemConfig)>, columns: usize) ->
         };
         next = column + span;
         if let Some(row) = rows.last_mut() {
-            row.push(Cell { item, column, span });
+            row.push(Place {
+                item,
+                column,
+                span,
+                is_fixed: wanted.is_some(),
+            });
         }
     }
     rows
@@ -121,26 +137,77 @@ impl SceneView {
             item.is_some_and(|item| self.state.is_visible(item.view.id))
         });
         let items = shown.map(|index| (index, self.state.item_config(view.id, index)));
-        let rows = pack(items.collect::<Vec<_>>(), columns.count);
+        let places = pack(items.collect::<Vec<_>>(), columns.count);
 
         let inside = self.inside(view, slot);
+        let has_height = !hugs(slot.height);
+        let position = config.content_position.unwrap_or(Position {
+            horizontal: HorizontalPosition::Start,
+            vertical: VerticalPosition::Top,
+        });
+        let down = style::down(position.vertical);
+        let width = columns.span(columns.count);
+        // A header, at 0, and a footer, at 1, have the round corners of the grid
+        // where they reach its edge.
+        let edge = |item: &GridItem, at: f32| {
+            let is_reached = width + 0.5 >= room && (!has_height || down == at);
+            let as_wide = Slot {
+                height: Extent::Hug,
+                ..inside
+            };
+            Slot::new(item.size, as_wide).in_corners_of(
+                inside,
+                0.5,
+                if is_reached { at } else { 0.5 },
+            )
+        };
+        let least = GridSpacing::Fixed {
+            space: config.row_spacing.least(),
+        };
+
+        let mut rows = Vec::new();
+        if let Some(header) = &grid.header {
+            let cell = self.draw_cell(header, edge(header, 0.), (0., width), window, cx);
+            rows.extend(cell.map(|cell| Row::of_edge(cell, least)));
+        }
+        for (index, places) in places.iter().enumerate() {
+            let cells = self.draw_row(grid, &config, columns, places, window, cx);
+            let has_part = cells.iter().any(|cell| cell.part.is_some());
+            let height = match config.cell_aspect_ratio {
+                Some(ratio) if ratio > 0. => RowHeight::Given(columns.width / ratio as f32),
+                _ if has_part && config.percent_height_basis == PercentHeightBasis::TallestRow => {
+                    RowHeight::OfTallestRow
+                }
+                _ => RowHeight::OfTallestCell,
+            };
+            rows.push(Row {
+                cells,
+                height,
+                space_above: if index == 0 {
+                    least
+                } else {
+                    config.row_spacing
+                },
+            });
+        }
+        if let Some(footer) = &grid.footer {
+            let cell = self.draw_cell(footer, edge(footer, 1.), (0., width), window, cx);
+            rows.extend(cell.map(|cell| Row::of_edge(cell, least)));
+        }
+        if let Some(first) = rows.first_mut() {
+            first.space_above = GridSpacing::default();
+        }
+
         let mut children = self.draw_backdrops(view.id, &grid.backgrounds, inside, cx);
         children.push(self.measure_grid(view.id, cx));
-        if let Some(header) = &grid.header {
-            let slot = Slot::new(header.size, inside).in_corners_of(inside, 0.5, 0.);
-            children.extend(self.draw_item(&header.view, slot, header.margin, window, cx));
-        }
-        let mut drawn = Vec::new();
-        for (index, row) in rows.iter().enumerate() {
-            let is_last = index + 1 == rows.len();
-            let row = self.draw_row(grid, &config, columns, (row, is_last), window, cx);
-            drawn.push(row);
-        }
-        children.push(arrange(&config, drawn, !hugs(slot.height)));
-        if let Some(footer) = &grid.footer {
-            let slot = Slot::new(footer.size, inside).in_corners_of(inside, 0.5, 1.);
-            children.extend(self.draw_item(&footer.view, slot, footer.margin, window, cx));
-        }
+        let position = point(style::across(position.horizontal, self.is_rtl()), down);
+        let rows = Rows {
+            rows,
+            width,
+            position,
+            has_height,
+        };
+        children.push(rows.into_any_element());
         self.frame(view, slot, Frame::column(children), cx)
     }
 
@@ -149,49 +216,62 @@ impl SceneView {
         grid: &Grid,
         config: &GridConfig,
         columns: Columns,
-        (row, is_last): (&[Cell], bool),
+        row: &[Place],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let is_rtl = self.is_rtl();
-        let filled = row.last().map_or(0, |cell| cell.column + cell.span);
-        let is_partial = is_last && filled < columns.count;
+    ) -> Vec<Cell> {
+        let whole = columns.span(columns.count);
+        let filled = row.last().map_or(0, |place| place.column + place.span);
         let position = config
             .partial_row_position
-            .filter(|_| is_partial)
+            .filter(|_| !row.iter().any(|place| place.is_fixed))
             .unwrap_or(HorizontalPosition::Start);
-        let mut line = div()
-            .flex()
-            .w_full()
-            .when(is_rtl, |line| line.flex_row_reverse())
-            .gap_x(px(columns.gap))
-            .map(|line| match position {
-                HorizontalPosition::Start => line.justify_start(),
-                HorizontalPosition::Center => line.justify_center(),
-                HorizontalPosition::End => line.justify_end(),
-            });
-        let mut next = 0;
-        for cell in row {
-            if cell.column > next {
-                let skipped = columns.span(cell.column - next);
-                line = line.child(div().flex_none().w(px(skipped)));
-            }
-            next = cell.column + cell.span;
-            let item = &grid.items[cell.item];
+        let skipped = (whole - columns.span(filled)) * style::across(position, false);
+        let cells = row.iter().filter_map(|place| {
+            let item = &grid.items[place.item];
+            let width = columns.span(place.span);
+            let start = skipped + columns.start(place.column);
+            let left = if self.is_rtl() {
+                whole - start - width
+            } else {
+                start
+            };
             let slot = Slot::new(item.size, Slot::FILL);
-            let content = self.draw_item(&item.view, slot, item.margin, window, cx);
-            let ratio = config.cell_aspect_ratio.filter(|ratio| *ratio > 0.);
-            line = line.child(
-                style::place(div().flex(), item.position, is_rtl)
-                    .flex_none()
-                    .w(px(columns.span(cell.span)))
-                    .when_some(ratio, |cell, ratio| {
-                        cell.h(px(columns.width / ratio as f32))
-                    })
-                    .children(content),
-            );
+            self.draw_cell(item, slot, (left, width), window, cx)
+        });
+        cells.collect()
+    }
+
+    fn draw_cell(
+        &mut self,
+        item: &GridItem,
+        mut slot: Slot,
+        (left, width): (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Cell> {
+        let margins = item.margin.top.max(0.) + item.margin.bottom.max(0.);
+        let part = match slot.height {
+            Extent::Part(share) => Some(Part {
+                share,
+                margins: margins as f32,
+            }),
+            _ => None,
+        };
+        if part.is_some() {
+            slot.height = Extent::Part(1.);
         }
-        line
+        let content = self.draw_item(&item.view, slot, item.margin, window, cx)?;
+        let content = style::place(div().flex().w_full(), item.position, self.is_rtl())
+            .when(part.is_some(), |cell| cell.h_full())
+            .child(content);
+        Some(Cell {
+            content: content.into_any_element(),
+            left,
+            width,
+            down: style::down(item.position.vertical),
+            part,
+        })
     }
 
     /// An element without height that tells the scene how wide the grid is.
@@ -226,53 +306,6 @@ impl SceneView {
     }
 }
 
-/// Puts the rows below each other.
-fn arrange(config: &GridConfig, rows: Vec<Div>, has_height: bool) -> AnyElement {
-    let count = rows.len();
-    let area = div()
-        .w_full()
-        .when(has_height, |area| area.flex_1().min_h_0());
-    let (least, most) = match config.row_spacing {
-        None => (0., None),
-        Some(RowSpacing::Fixed { space }) => (space, None),
-        Some(RowSpacing::Spread {
-            min_space,
-            max_space,
-        }) => (min_space, Some(max_space)),
-    };
-    let least = style::points(least.max(0.));
-    if config.percent_height_basis == PercentHeightBasis::TallestRow && count > 0 {
-        return area
-            .grid()
-            .grid_cols(1)
-            .grid_rows(count as u16)
-            .gap_y(least)
-            .children(rows)
-            .into_any_element();
-    }
-    let area = area.flex().flex_col();
-    let area = match config.content_position {
-        Some(VerticalPosition::Center) => area.justify_center(),
-        Some(VerticalPosition::Bottom) => area.justify_end(),
-        Some(VerticalPosition::Top) | None => area.justify_start(),
-    };
-    let Some(most) = most else {
-        return area.gap_y(least).children(rows).into_any_element();
-    };
-    let mut children = Vec::new();
-    for (index, row) in rows.into_iter().enumerate() {
-        if index > 0 {
-            let space = div()
-                .flex_1()
-                .min_h(least)
-                .when_some(most, |space, most| space.max_h(style::points(most)));
-            children.push(space);
-        }
-        children.push(row);
-    }
-    area.children(children).into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -291,9 +324,9 @@ mod tests {
         }
     }
 
-    fn columns_of(rows: &[Vec<Cell>]) -> Vec<Vec<usize>> {
+    fn columns_of(rows: &[Vec<Place>]) -> Vec<Vec<usize>> {
         rows.iter()
-            .map(|row| row.iter().map(|cell| cell.column).collect())
+            .map(|row| row.iter().map(|place| place.column).collect())
             .collect()
     }
 
@@ -307,15 +340,17 @@ mod tests {
 
     #[test]
     fn a_column_that_is_taken_begins_a_row() {
-        let items = [at(Some(2), None), at(Some(3), None), at(Some(1), None)];
+        let items = [at(Some(1), None), at(Some(2), None), at(Some(0), None)];
         let rows = pack(items.into_iter().enumerate(), 3);
         assert_eq!(columns_of(&rows), [vec![1, 2], vec![0]]);
     }
 
     #[test]
     fn columns_share_the_width() {
-        let fixed =
-            config(json!({ "columns": { "type": "fixed", "count": 3 }, "column_spacing": 10 }));
+        let fixed = config(json!({
+            "columns": { "type": "fixed", "count": 3 },
+            "column_spacing": { "type": "fixed", "space": 10 },
+        }));
         let columns = Columns::new(&fixed, 320., 1.);
         assert_eq!((columns.count, columns.width), (3, 100.));
         assert_eq!(columns.span(2), 210.);

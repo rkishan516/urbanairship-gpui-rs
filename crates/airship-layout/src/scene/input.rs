@@ -3,9 +3,9 @@
 use serde_json::Value;
 
 use super::SceneState;
-use super::field::{Check, Field, FieldStatus, Input, Selection};
-use super::protocol::{InputVerdict, ValidationRequestId};
-use crate::model::{EventKind, NodeId, ScoreStyle, ToggleLayoutKind, View, ViewKind};
+use super::field::{Check, Field, Input, Selection};
+use super::protocol::{InputVerdict, SceneEffect, ValidationRequestId};
+use crate::model::{AttributeValue, EventKind, NodeId, ToggleLayoutKind, View, ViewKind};
 
 /// The option that a checkbox, radio button or toggle layout stands for.
 pub(super) fn option_of(view: &View) -> Option<Selection> {
@@ -40,39 +40,31 @@ pub(super) fn option_of(view: &View) -> Option<Selection> {
 }
 
 impl SceneState {
-    /// Changes the field behind `node`, unless the input is off or `edit`
-    /// leaves it as it was.
-    fn edit_input(&mut self, node: NodeId, edit: impl FnOnce(&mut Input)) {
+    /// Changes the field behind `node`, unless the input is off. `edit` tells
+    /// whether the user answered, if only with the same answer again.
+    fn edit_input(&mut self, node: NodeId, edit: impl FnOnce(&mut Input) -> bool) {
         if !self.is_enabled(node) {
             return;
         }
         let Some(index) = self.nodes.get(&node).and_then(|it| it.field) else {
             return;
         };
-        let mut input = self.fields[index].input.clone();
-        edit(&mut input);
-        if self.fields[index].input != input {
-            self.fields[index].input = input;
+        if edit(&mut self.fields[index].input) {
             self.field_changed(index);
         }
     }
 
     fn field_changed(&mut self, index: usize) {
-        let was_invalid = self.fields[index].status == FieldStatus::Invalid;
+        let now = self.clock;
         let field = &mut self.fields[index];
         field.is_edited = true;
-        field.changed_at = self.clock;
-        field.check = Check::Idle;
-        field.plan_inference(self.text_inference, self.clock);
-        // An error stays up while the input is still wrong.
-        field.status = if was_invalid && field.verdict() == Some(FieldStatus::Invalid) {
-            FieldStatus::Invalid
-        } else {
-            FieldStatus::Pending
-        };
+        field.plan_check(now);
+        field.plan_inference(self.text_inference, now);
         let (node, form) = (field.node, field.scope.form);
+        let is_text = field.input.text().is_some();
+        let on_edit = field.validation.on_edit.clone();
         if let Some(form) = form {
-            self.forms[form].input_changed();
+            self.forms[form].input_changed(is_text, now);
         }
         let Some(node) = node else { return };
         let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
@@ -84,45 +76,68 @@ impl SceneState {
                 self.enqueue(&handler.outcomes, &origin);
             }
         }
+        // A plain toggle has no signals on the web.
+        if form.is_some() && !matches!(view.kind, ViewKind::Toggle(_)) {
+            self.enqueue(&on_edit, &origin);
+        }
     }
 
     /// A tap on a checkbox, radio button, toggle or toggle layout.
     pub(super) fn tap_input(&mut self, node: NodeId) {
         let option = self.nodes.get(&node).and_then(|it| option_of(&it.view));
         self.edit_input(node, |input| match (input, option) {
-            (Input::Toggle { is_on, .. }, None) => *is_on = !*is_on,
+            (Input::Toggle { is_on, .. }, None) => {
+                *is_on = !*is_on;
+                true
+            }
             (Input::Choices { selected, max, .. }, Some(option)) => {
                 let count = selected.len();
                 selected.retain(|it| !it.is_same_option(&option));
                 if selected.len() == count && count < *max {
                     selected.push(option);
                 }
+                selected.len() != count
             }
-            (Input::Choice { selected, .. }, Some(option)) => *selected = Some(option),
-            _ => {}
+            (Input::Choice { selected, .. }, Some(option)) => {
+                *selected = Some(option);
+                true
+            }
+            _ => false,
         });
     }
 
     pub(super) fn change_text(&mut self, node: NodeId, new_text: String) {
-        self.edit_input(node, |input| {
-            if let Input::Text { text, .. } | Input::Email { text, .. } | Input::Sms { text, .. } =
-                input
+        self.edit_input(node, |input| match input {
+            Input::Text { text, .. } | Input::Email { text, .. } | Input::Sms { text, .. }
+                if *text != new_text =>
             {
                 *text = new_text;
+                true
             }
+            _ => false,
         });
     }
 
+    /// Another country has the number checked again. The answer itself is the
+    /// same, so nothing runs that waits for an edit.
     pub(super) fn select_locale(&mut self, node: NodeId, index: usize) {
-        self.edit_input(node, |input| {
-            if let Input::Sms {
+        if !self.is_enabled(node) {
+            return;
+        }
+        let Some(field) = self.nodes.get(&node).and_then(|it| it.field) else {
+            return;
+        };
+        let field = &mut self.fields[field];
+        match &mut field.input {
+            Input::Sms {
                 locales, locale, ..
-            } = input
-                && index < locales.len()
-            {
-                *locale = index;
-            }
-        });
+            } if index < locales.len() && *locale != index => *locale = index,
+            _ => return,
+        }
+        field.plan_check(self.clock);
+        if let Some(form) = field.scope.form {
+            self.forms[form].input_changed(false, self.clock);
+        }
     }
 
     pub(super) fn select_option(&mut self, node: NodeId, index: usize) {
@@ -135,10 +150,12 @@ impl SceneState {
         else {
             return;
         };
-        self.edit_input(node, |input| {
-            if let Input::Choice { selected, .. } = input {
+        self.edit_input(node, |input| match input {
+            Input::Choice { selected, .. } if selected.as_ref() != Some(&option) => {
                 *selected = Some(option);
+                true
             }
+            _ => false,
         });
     }
 
@@ -153,33 +170,57 @@ impl SceneState {
             return;
         }
         let no_answer = Selection::new(None, &Value::String(String::new()), None);
-        self.edit_input(node, |input| {
-            if let Input::Choice { selected, .. } = input
-                && selected.is_some()
-            {
-                *selected = Some(no_answer);
+        self.edit_input(node, |input| match input {
+            Input::Choice {
+                selected: Some(selected),
+                ..
+            } if *selected != no_answer => {
+                *selected = no_answer;
+                true
             }
+            _ => false,
         });
     }
 
     pub(super) fn select_score(&mut self, node: NodeId, score: i64) {
         let is_in_range = self.nodes.get(&node).is_some_and(|it| match &it.view.kind {
             ViewKind::Score(it) => {
-                let ScoreStyle::NumberRange { start, end, .. } = it.style;
-                (start..=end).contains(&score)
+                let numbers = it.style.numbers();
+                numbers.is_some_and(|numbers| numbers.contains(&score))
             }
             _ => false,
         });
         if !is_in_range {
             return;
         }
-        let attribute = crate::model::AttributeValue::Number(score as f64);
+        // As on the web, the attribute gets the number as text.
+        let attribute = AttributeValue::Text(score.to_string());
         let option = Selection::new(None, &score.into(), Some(&attribute));
-        self.edit_input(node, |input| {
-            if let Input::Choice { selected, .. } = input {
+        self.edit_input(node, |input| match input {
+            Input::Choice { selected, .. } => {
                 *selected = Some(option);
+                true
             }
+            _ => false,
         });
+    }
+
+    /// Checks the texts whose pause for typing is over.
+    pub(super) fn refresh_checks(&mut self) -> bool {
+        let mut has_changed = false;
+        for field in &mut self.fields {
+            if field.next_check().is_none_or(|at| at > self.clock) {
+                continue;
+            }
+            has_changed = true;
+            let request = ValidationRequestId(self.next_request);
+            if let Some(input) = field.run_check(request) {
+                self.next_request += 1;
+                self.effects
+                    .push(SceneEffect::ValidateInput { request, input });
+            }
+        }
+        has_changed
     }
 
     pub(super) fn input_validated(&mut self, request: ValidationRequestId, verdict: InputVerdict) {
@@ -199,6 +240,7 @@ impl SceneState {
                 at: now,
             },
         };
+        field.settled_at = now;
     }
 
     /// Runs `on_toggle_on` and `on_toggle_off`, also when a layout goes off

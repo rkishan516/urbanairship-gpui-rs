@@ -504,6 +504,20 @@ const GUEST: &str = r##"function (first, second) {
     }
   }, { capture: true, passive: true });
 
+  // A page can keep what goes through it, so a tab counts once and not for long, as `read_at`
+  // has it for what the app reads.
+  var LASTS = 5000;
+  var tabs = Object.create(null);
+  var isNew = function (id) {
+    var frame = before(id), rest = after(id);
+    var count = +before(rest);
+    if (count <= (tabs[frame] || 0) || today() - after(rest) > LASTS) {
+      return false;
+    }
+    tabs[frame] = count;
+    return true;
+  };
+
   // What the script says in a frame of the page.
   window.addEventListener("message", function (event) {
     var data = event.isTrusted && dataOf(event);
@@ -550,7 +564,9 @@ const GUEST: &str = r##"function (first, second) {
       fence();
     }
     if (isTop && said.kind === "tab") {
-      feltTab();
+      if (isNew(id)) {
+        feltTab();
+      }
     } else {
       send(id, rest);
     }

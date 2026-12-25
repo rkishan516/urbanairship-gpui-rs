@@ -143,7 +143,8 @@ fn first_page_sets(key: &str) -> Vec<String> {
     view["branching"] = json!({ "pager_completions": [{
         "when_state_matches": key_equals("done", json!(true)),
     }] });
-    let mut stage = Stage::waiting(form::form("on_demand", vec![with_state(view)]));
+    let views = vec![with_state(view), form::toggle("news", false)];
+    let mut stage = Stage::waiting(form::form("on_demand", views));
     stage.send(SceneEvent::Displayed);
     stage.take_report_types()
 }

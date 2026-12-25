@@ -203,6 +203,7 @@ impl SceneState {
             SceneEvent::Tick(elapsed) => self.tick(elapsed),
             SceneEvent::EnvironmentChanged(host) => {
                 self.environment = self.layout.environment(host);
+                self.forget_unseen_fields();
             }
             SceneEvent::Tapped(node) => self.tap(node),
             SceneEvent::LinkTapped(url) => self.effects.push(SceneEffect::OpenUrl(url)),
@@ -236,6 +237,7 @@ impl SceneState {
             }
             SceneEvent::TextInferenceChanged { is_available } => {
                 self.text_inference = Some(is_available);
+                self.forget_unseen_fields();
             }
             SceneEvent::TextInferred { request, output } => self.text_inferred(request, output),
             SceneEvent::AsyncViewLoaded {
@@ -296,6 +298,7 @@ impl SceneState {
             }
             let mut has_changed = self.refresh_contexts();
             has_changed |= self.refresh_pagers();
+            has_changed |= self.refresh_checks();
             has_changed |= self.refresh_forms();
             has_changed |= self.refresh_inferences();
             self.refresh_triggers();
@@ -348,16 +351,9 @@ impl SceneState {
                 has_changed = true;
             }
         }
-        for form in 0..self.forms.len() {
-            // The pages around a form are reported before it.
-            if !self.queue.is_empty() {
-                break;
-            }
-            let it = &self.forms[form];
-            if !it.is_child && !it.is_display_reported && self.is_shown(it.node) {
-                self.report_form_display(form);
-                has_changed = true;
-            }
+        // The pages around a form are reported before it.
+        if self.queue.is_empty() {
+            has_changed |= self.refresh_displayed_forms(None);
         }
         for view in 0..self.async_views.len() {
             let it = &self.async_views[view];
@@ -410,15 +406,11 @@ impl SceneState {
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {
         let pager = origin.scope.pager.or(self.latest_pager);
-        // Web SDK 2.25.2 announces the first page before the form around it.
-        let is_announced =
-            |it: &usize| self.forms[*it].is_child || self.forms[*it].is_display_reported;
-        let form = origin.scope.form.filter(is_announced).or(self.latest_form);
         LayoutContext {
             cause: self.cause,
             pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
             button_identifier: origin.button.clone(),
-            form: form.map(|it| self.form_context(it)),
+            form: self.latest_form.map(|it| self.form_context(it)),
         }
     }
 
@@ -438,7 +430,7 @@ impl SceneState {
             .collect();
         if let ViewKind::Button(button) = &view.kind {
             outcomes.extend(button.outcomes.iter().cloned());
-            self.tap_button(node, outcomes);
+            self.tap_button(node, button, outcomes);
         } else {
             self.enqueue(&outcomes, &self.origin(node));
             self.tap_input(node);

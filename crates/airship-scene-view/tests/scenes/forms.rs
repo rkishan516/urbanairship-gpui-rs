@@ -6,7 +6,7 @@ use gpui::{TestAppContext, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{Scene, full, layout};
 
 fn address(extra: Value) -> Value {
     let input = json!({
@@ -82,6 +82,7 @@ fn an_address_is_checked_by_the_host(cx: &mut TestAppContext) {
     let mut form = form(vec![address(json!({})), submit()]);
     form["validation_mode"] = json!({ "type": "immediate" });
     let mut scene = Scene::open(cx, full(form));
+    assert!(!is_enabled(&mut scene, "send label"));
     scene.fill("email", "ada@example.com");
     assert!(
         scene.host.inputs.borrow().is_empty(),
@@ -90,14 +91,16 @@ fn an_address_is_checked_by_the_host(cx: &mut TestAppContext) {
     scene.wait(2.);
     let (input, answer) = scene.host.inputs.borrow_mut().pop().unwrap();
     assert_eq!(input, InputToValidate::Email("ada@example.com".into()));
+    scene.take_events();
+    scene.click("send");
+    scene.wait(2.);
+    let events = scene.take_events();
+    assert!(events.is_empty(), "nobody knows the answer: {events:?}");
 
     answer
         .send(InputVerdict::Valid("ada@example.com".into()))
         .ok();
-    scene.cx.run_until_parked();
-    assert!(is_enabled(&mut scene, "send label"));
-    scene.take_events();
-    scene.click("send");
+    scene.wait(1.);
     let events = scene.take_events();
     let registered = events.iter().find_map(|event| match event {
         SceneViewEvent::RegisterChannels(channels) => Some(channels.as_slice()),
@@ -195,7 +198,7 @@ fn the_label_of_a_field_names_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_score_is_handed_in_as_an_nps_form(cx: &mut TestAppContext) {
+fn an_nps_survey_is_handed_in_with_the_name_of_its_score(cx: &mut TestAppContext) {
     let score = json!({
         "type": "score", "identifier": "rating", "required": true,
         "style": {
@@ -217,11 +220,15 @@ fn a_score_is_handed_in_as_an_nps_form(cx: &mut TestAppContext) {
     scene.click("score-9");
     scene.reports();
     scene.hand_in();
-    let reports = scene.reports();
-    let survey = &reports[0][1]["forms"]["survey"];
-    assert_eq!(survey["type"], "nps");
-    assert_eq!(survey["score_id"], "rating");
-    assert_eq!(survey["children"]["rating"]["value"], 9);
+    assert_eq!(
+        scene.reports()[0][1]["forms"]["survey"],
+        json!({
+            "type": "nps",
+            "response_type": "nps",
+            "score_id": "rating",
+            "children": { "rating": { "type": "score", "value": 9 } },
+        })
+    );
 }
 
 #[gpui::test]
@@ -260,6 +267,20 @@ fn a_field_for_many_lines_is_filled_from_the_top(cx: &mut TestAppContext) {
         caret(&mut scene, "name") > px(80.),
         "one line sits in the middle"
     );
+}
+
+#[gpui::test]
+fn a_banner_checks_and_hands_in_its_form_under_the_pointer(cx: &mut TestAppContext) {
+    let name = text_input("name", "text", json!({ "required": true }));
+    let form = form(vec![name, submit()]);
+    let banner = banner("top", json!({}), form);
+    let mut scene = Scene::open(cx, layout(&banner));
+    scene.wait(0.5);
+    scene.fill("name", "Ada");
+    let send = scene.at("send").center();
+    scene.hover(send);
+    scene.click("send");
+    assert_eq!(scene.answers(), json!({ "name": "Ada" }));
 }
 
 /// A screen reader announces it, as an alert is a live region.
