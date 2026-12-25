@@ -224,7 +224,7 @@ These steps are done in the window.
 - A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
 - A `shot` takes the picture and then reads the tree. That takes one to three seconds, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
 - A `click` on a text and a `type` read the tree first, so they take as long.
-- A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is no element of its own, so click it with `at`.
+- A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is a control with a text of its own. The click goes to the middle of its rectangle, which holds other words when the link goes over several lines, so click such a link with `at`.
 - A `drag` with `points` presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is an extra wait between the press and the first move.
 - The note of a `drag` step says how late its events came at most. When that number is large, the window saw a slower movement than the flow describes.
 - The amounts of a `wheel` are pixels as a browser counts them. A positive `dy` shows what is further down.
@@ -287,7 +287,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `shade` or `other` |
 | `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport |
 | `background`, `radius` | the colour and the corner radius of the rectangle that was painted there |
-| `color` | the colour that most letters inside the rectangle of a label or a button were painted in |
+| `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
 | `opacity` | always `null` |
