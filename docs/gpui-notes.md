@@ -130,6 +130,9 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - `airship-scene-view` therefore moves a modal or a banner by 1/256 of a device pixel. An embedded
   scene stays, because the app's boxes around it round as GPUI does. A line of one pixel could show
   between them and a moved scene.
+- A browser starts an inline `svg` on a whole pixel and draws it in its exact size. A path that is
+  painted on a canvas starts where the canvas starts, so an icon gets an element that begins where
+  the icon does. (W)
 - Boxes in a row end elsewhere than in a browser where a length is no whole number of device pixels.
   With the display at 125 %, 20 boxes of 5 px take 120 device pixels here and 125 there. (S)
 

@@ -187,6 +187,26 @@ fn a_negative_margin_pulls_a_view_over_the_one_before(cx: &mut TestAppContext) {
     assert_eq!(boxes("vertical")[0], [[0., 0., 20., 16.]]);
 }
 
+/// The Web SDK gives an icon a box of its own, which a browser starts on a whole pixel.
+#[gpui::test]
+fn an_icon_starts_on_a_whole_pixel(cx: &mut TestAppContext) {
+    let mut start = |side: f64, scale: f64| {
+        let color = hex("#FF0000");
+        let icon = json!({ "type": "icon", "icon": "close", "color": color, "scale": scale });
+        let item = json!({ "type": "icon", "icon": icon });
+        let picture = json!({ "type": "stack_image_view", "items": [item] });
+        let picture = placed(json!(side), json!(side), picture);
+        let mut scene = Scene::settled(cx, layout(&picture));
+        let start = scene.at("icon").origin - scene.at("panel").origin;
+        [start.x, start.y].map(f32::from)
+    };
+    // Two pixels of the screen are one point here.
+    assert_eq!(start(48., 0.4), [14.5; 2], "not 14.4");
+    assert_eq!(start(49., 0.5), [12.5; 2], "not 12.25");
+    assert_eq!(start(48., 0.5), [12.; 2]);
+    assert_eq!(start(40., 1.5), [-10.; 2]);
+}
+
 /// The places are the ones that the Web SDK gives to the same shapes.
 #[gpui::test]
 fn a_shape_lies_in_the_square_of_the_shorter_side(cx: &mut TestAppContext) {

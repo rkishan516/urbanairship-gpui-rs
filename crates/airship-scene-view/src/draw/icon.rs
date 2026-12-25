@@ -4,7 +4,7 @@
 use airship_layout::model::IconName;
 use gpui::{
     Bounds, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Window,
-    point, px,
+    point, px, size,
 };
 
 /// One step of an outline. Coordinates are absolute.
@@ -599,15 +599,23 @@ impl Glyph {
         marks(self.icon).iter().any(|mark| matches!(mark, Spin(..)))
     }
 
-    /// Draws the icon as large as fits, in the middle of `area`. What spins has done
-    /// `turn` of a round.
+    /// Where the square of the units goes: in the middle of `area` once that has shrunk by the
+    /// scale, without moving its start.
+    fn square(self, area: Bounds<Pixels>) -> Bounds<Pixels> {
+        let room = area.size.map(|side| side * self.scale);
+        let side = room.width.min(room.height);
+        let before = point((room.width - side) / 2., (room.height - side) / 2.);
+        Bounds::new(area.origin + before, size(side, side))
+    }
+
+    /// Draws the icon as large as fits, see [`Glyph::square`]. What spins has done `turn` of a
+    /// round.
     pub fn paint(self, area: Bounds<Pixels>, turn: f32, window: &mut Window) {
-        let side = area.size.width.min(area.size.height) * self.scale;
-        if side <= px(0.) {
+        let Bounds { origin, size } = self.square(area);
+        if size.width <= px(0.) {
             return;
         }
-        let unit = side / UNITS;
-        let origin = area.center() - point(side / 2., side / 2.);
+        let unit = size.width / UNITS;
         let is_mirrored = self.is_rtl && follows_reading_direction(self.icon);
         let arc = |path: &mut PathBuilder, radius: f32, is_clockwise: bool, end| {
             let radii = point(unit * radius, unit * radius);
@@ -800,6 +808,24 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn an_icon_keeps_its_exact_size_in_the_middle_of_its_box() {
+        let icon = Glyph {
+            icon: IconName::Close,
+            color: gpui::black(),
+            scale: 0.4,
+            is_rtl: false,
+        };
+        let square = |width: f32, height: f32| {
+            let area = Bounds::new(point(px(18.), px(7.)), size(px(width), px(height)));
+            let Bounds { origin, size } = icon.square(area);
+            [origin.x, origin.y, size.width, size.height].map(f32::from)
+        };
+        assert_eq!(square(48., 48.), [18., 7., 19.2, 19.2]);
+        assert_eq!(square(60., 40.), [22., 7., 16., 16.]);
+        assert_eq!(square(40., 60.), [18., 11., 16., 16.]);
     }
 
     /// How strong the ink of the spinner is on its ring, clockwise from the top.
