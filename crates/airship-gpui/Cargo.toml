@@ -28,5 +28,25 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_platform.workspace = true
 tracing-subscriber = "0.3"
 
+# The versions that GPUI brings along.
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "png",
+    "webp",
+] }
+windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "Data_Xml_Dom",
+    "Devices_Geolocation",
+    "Foundation",
+    "Security_Authorization_AppCapabilityAccess",
+    "UI_Notifications",
+] }
+windows-registry = "0.6"
+
 [lints]
 workspace = true

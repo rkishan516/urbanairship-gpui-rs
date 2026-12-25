@@ -38,6 +38,7 @@ pub use builder::AirshipBuilder;
 pub use embedded::EmbeddedViews;
 pub use navigation::{AppHost, NavigationHandler, RouterNavigation};
 pub use preferences::PreferenceCenters;
+pub use push::NotificationPermission;
 pub use push::{Push, PushEvent};
 pub use scene::{SceneSession, Scenes};
 

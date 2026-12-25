@@ -11,6 +11,7 @@ use airship_core::{
 };
 use airship_push::{ConnectionState, PushManager, PushMessage, PushSubscription};
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 
 pub(crate) use click::Clicks;
@@ -33,6 +34,16 @@ pub enum PushEvent {
         /// The [`PushMessage::push_id`] of the notification.
         push_id: String,
     },
+}
+
+/// What [`Push::notification_permission`] answers. The values of a browser's permission state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationPermission {
+    Granted,
+    Denied,
+    /// The user has not decided. [`Push::register`] asks.
+    Prompt,
 }
 
 struct Inner {
@@ -77,7 +88,8 @@ impl Push {
         }))
     }
 
-    /// Whether the SDK was given a push service and a VAPID key.
+    /// Whether this installation can receive pushes: the SDK was given a push service, which
+    /// stands in for the one a browser brings, and the project's VAPID key.
     pub fn is_supported(&self) -> bool {
         self.0.manager.is_some() && self.0.core.config.vapid_public_key.is_some()
     }
@@ -99,8 +111,11 @@ impl Push {
         self.0.core.runtime.run(register).await
     }
 
-    /// Ends push. The choice is stored before this returns the future, which waits until the
-    /// server and the push service know.
+    /// Ends push until the next [`register`](Self::register). The choice is stored before this
+    /// returns the future, which waits until the server and the push service know.
+    ///
+    /// An error says why they do not know yet. The opt-out stands all the same and reaches them
+    /// later.
     pub fn opt_out(&self) -> impl Future<Output = Result<()>> + Send + use<> {
         let transport = self.0.manager.as_ref().map(PushManager::opt_out);
         let this = self.clone();
@@ -134,6 +149,20 @@ impl Push {
         let check = async move { Ok(permissions.check(&Permission::DisplayNotifications).await) };
         let status = self.0.core.runtime.run(check).await;
         status.unwrap_or(PermissionStatus::NotSupported)
+    }
+
+    /// The permission to show notifications, told the way a browser tells it.
+    ///
+    /// `None` where the host has no such permission to report: no delegate is set for
+    /// [`Permission::DisplayNotifications`], or the delegate says `NotSupported`. Push needs no
+    /// permission then.
+    pub async fn notification_permission(&self) -> Option<NotificationPermission> {
+        match self.permission().await {
+            PermissionStatus::Granted => Some(NotificationPermission::Granted),
+            PermissionStatus::Denied => Some(NotificationPermission::Denied),
+            PermissionStatus::NotDetermined => Some(NotificationPermission::Prompt),
+            PermissionStatus::NotSupported => None,
+        }
     }
 
     /// Notifications to show and to close. Silent and expired pushes never get here.

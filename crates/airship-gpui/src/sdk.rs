@@ -66,6 +66,8 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
     airship
         .permissions()
         .set_delegate(Permission::DisplayNotifications, Arc::new(permission));
+    #[cfg(windows)]
+    crate::notifications::location::install(&airship, &foreground, cx);
 
     let position = options.notification_position;
     let notifier = Notifier::start(options.notifications, position, &airship, cx);
