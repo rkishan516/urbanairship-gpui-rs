@@ -161,7 +161,7 @@ impl SceneView {
         // What a layout adds to the height of a row goes below the words.
         let raised = (line_height(content.appearance) - 1.) / 2. * size;
         if content.appearance.line_height_multiplier.is_some() && raised > 0. {
-            words = words.top(style::points(-raised));
+            words = words.raised(style::points(raised));
         }
         let words = if hugs(slot.height) {
             words.into_any_element()

@@ -1,6 +1,6 @@
-use airship_ui::{FocusRing, FocusScope, RichText, SpanStyle, TextSpan};
+use airship_ui::{DrawnText, FocusRing, FocusScope, RichText, SpanStyle, TextSpan};
 use gpui::{
-    Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
+    Div, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
     TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
 };
 
@@ -456,4 +456,102 @@ fn rows_break_and_links_are_where_letter_spacing_puts_them(cx: &mut TestAppConte
         cx.simulate_click(point(px(x), px(LINE * 1.5)), Modifiers::none());
         assert_eq!(opened(&stage, cx).len(), hits, "{x}");
     }
+}
+
+type Place = fn(Div, RichText) -> Div;
+
+/// Draws a text of 30 px by 20 in a box of 201 by 61 device pixels, two for each pixel.
+fn placed(cx: &mut TestAppContext, place: Place) -> DrawnText {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (place, DrawnText::default()),
+        |(place, drawn), _, _| {
+            let text = RichText::new("text", [span("words")]).track_text(drawn);
+            let area = div().relative().w(px(100.5)).h(px(30.5));
+            let area = area.text_size(px(FONT)).line_height(relative(LINE / FONT));
+            div().child(place(area, text)).into_any_element()
+        },
+    );
+    stage.read_with(cx, |stage, _| stage.state.1.clone())
+}
+
+/// GPUI moves the box of an element to a whole device pixel. The words stay where they are.
+#[gpui::test]
+fn words_are_placed_at_parts_of_a_pixel(cx: &mut TestAppContext) {
+    let centred = placed(cx, |area, text| {
+        area.flex().items_center().justify_center().child(text)
+    });
+    let left = placed(cx, |area, text| {
+        area.child(text.absolute().left(relative(0.75 / 201.)).top(px(5.)))
+    });
+    let centre = placed(cx, |area, text| {
+        area.child(text.w_full().text_center().top(px(5.)))
+    });
+    let right = placed(cx, |area, text| {
+        area.child(
+            text.absolute()
+                .right(relative(0.75 / 201.))
+                .top(px(5.))
+                .text_right(),
+        )
+    });
+    for (name, drawn, start, top) in [
+        ("centred box", centred, 35.25, 5.25),
+        ("left", left, 0.375, 5.),
+        ("centred row", centre, 35.25, 5.),
+        ("right", right, 70.125, 5.),
+    ] {
+        let under = |x: f32, y: f32| drawn.place_at(point(px(x), px(y))).expect("a row").under;
+        let (middle, end) = (top + 10., start + 30.);
+        assert_eq!(
+            under(start - 0.05, middle),
+            None,
+            "{name}: before the words"
+        );
+        assert_eq!(
+            under(start + 0.05, middle),
+            Some(0),
+            "{name}: the first letter"
+        );
+        assert_eq!(
+            under(end - 0.05, middle),
+            Some(4),
+            "{name}: the last letter"
+        );
+        assert_eq!(under(end + 0.05, middle), None, "{name}: after the words");
+        assert_eq!(under(start + 1., top - 0.05), None, "{name}: above the row");
+        assert_eq!(under(start + 1., top + 0.05), Some(0), "{name}: in the row");
+    }
+}
+
+/// A browser cuts the height of a row to a sixty-fourth of a device pixel, which adds up: 20 rows
+/// of 15.6 px are 623.75 device pixels high and not 624.
+#[gpui::test]
+fn many_short_texts_are_as_high_together_as_in_a_browser(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| DrawnText::default(),
+        |drawn, _, _| {
+            let text = |ix: usize| RichText::new(("text", ix), [span("words")]);
+            div()
+                .text_size(px(13.))
+                .line_height(relative(1.2))
+                .children((0..20).map(text))
+                .child(text(20).track_text(drawn))
+                .into_any_element()
+        },
+    );
+    let drawn = stage.read_with(cx, |stage, _| stage.state.clone());
+    let under = |y: f32| drawn.place_at(point(px(1.), px(y))).expect("a row").under;
+    assert_eq!(under(311.8), None);
+    assert_eq!(under(311.95), Some(0));
+}
+
+/// GPUI would round the 3.6 device pixels to 4.
+#[gpui::test]
+fn raised_text_is_at_a_part_of_a_pixel(cx: &mut TestAppContext) {
+    let drawn = placed(cx, |area, text| area.pt(px(5.)).child(text.raised(px(1.8))));
+    let under = |y: f32| drawn.place_at(point(px(1.), px(y))).expect("a row").under;
+    assert_eq!(under(3.1), None);
+    assert_eq!(under(3.3), Some(0));
 }
