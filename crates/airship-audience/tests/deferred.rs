@@ -67,6 +67,8 @@ async fn a_flag_request() {
             "platform": "web",
             "channel_id": "some channel",
             "contact_id": "contactId",
+            "tag_overrides": {},
+            "attribute_overrides": [],
             "state_overrides": {
                 "notification_opt_in": true,
                 "app_version": "1.2.3",
@@ -77,6 +79,35 @@ async fn a_flag_request() {
     assert_eq!(sent.timeout, Duration::from_secs(61));
     assert_eq!(sent.header("X-UA-Appkey"), Some("test-app-key"));
     assert!(sent.header("Authorization").is_some());
+}
+
+/// As measured on the Web SDK, compared as text because the order of the members counts here.
+#[tokio::test]
+async fn a_message_request_without_edits_reads_as_that_of_the_web_sdk() {
+    let config = test_config().app_version("1.2.3");
+    let harness = harness_with(config, Default::default());
+    let request = DeferredRequest {
+        trigger: Some(json!({
+            "event": { "event_name": "points_redeemed", "properties": { "points": 40 } },
+            "goal": 1,
+            "type": "custom_event_count",
+        })),
+        ..request(URL)
+    };
+    let resolver = resolver(&harness, FakeIdentity::default());
+    resolver.resolve(request).await.unwrap();
+    let body = harness.transport.requests()[0].body.clone().unwrap();
+    assert_eq!(
+        String::from_utf8(body).unwrap(),
+        concat!(
+            r#"{"platform":"web","channel_id":"some channel","contact_id":"contactId","#,
+            r#""tag_overrides":{},"attribute_overrides":[],"#,
+            r#""state_overrides":{"notification_opt_in":false,"app_version":"1.2.3","#,
+            r#""sdk_version":"2.25.2","locale_country":"US","locale_language":"en"},"#,
+            r#""trigger":{"event":{"event_name":"points_redeemed","properties":{"points":40}},"#,
+            r#""goal":1,"type":"custom_event_count"}}"#,
+        )
+    );
 }
 
 #[tokio::test]

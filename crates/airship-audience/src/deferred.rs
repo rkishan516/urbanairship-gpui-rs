@@ -180,23 +180,19 @@ impl DeferredResolver {
         // Flags are resolved without a locale, automations with one.
         if request.trigger.is_some() {
             let locale = self.core.locale.get();
-            state.insert("locale_language".into(), locale.language().into());
             if let Some(country) = locale.country() {
                 state.insert("locale_country".into(), country.into());
             }
+            state.insert("locale_language".into(), locale.language().into());
         }
 
         let overrides = self.identity.audience_overrides();
         let mut body = Map::new();
-        if !overrides.tags.is_empty() {
-            body.insert("tag_overrides".into(), overrides.tags.into());
-        }
-        if !overrides.attributes.is_empty() {
-            body.insert("attribute_overrides".into(), overrides.attributes.into());
-        }
         body.insert("platform".into(), "web".into());
         body.insert("channel_id".into(), json!(channel_id.as_str()));
         body.insert("contact_id".into(), json!(contact.contact_id.as_str()));
+        body.insert("tag_overrides".into(), overrides.tags.into());
+        body.insert("attribute_overrides".into(), overrides.attributes.into());
         body.insert("state_overrides".into(), state.into());
         if let Some(trigger) = request.trigger {
             body.insert("trigger".into(), trigger);

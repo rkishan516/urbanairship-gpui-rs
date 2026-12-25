@@ -44,40 +44,49 @@ impl std::str::FromStr for Scope {
     }
 }
 
-/// What happens to one tag group.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TagGroupMutation {
-    /// The group ends up with exactly these tags.
-    Set(BTreeSet<String>),
-    Change {
-        add: BTreeSet<String>,
-        remove: BTreeSet<String>,
-    },
+/// What happens to one tag group. Tags are in the order in which the app named them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TagGroupMutation {
+    /// The group first ends up with exactly these tags.
+    pub set: Option<Vec<String>>,
+    /// What the app added and removed after that.
+    pub change: TagGroupChange,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagGroupChange {
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
 }
 
 impl TagGroupMutation {
     fn then(&mut self, later: Self) {
-        match (self, later) {
-            (Self::Set(tags), Self::Change { add, remove }) => {
-                tags.extend(add);
-                tags.retain(|tag| !remove.contains(tag));
-            }
-            (
-                Self::Change { add, remove },
-                Self::Change {
-                    add: add_later,
-                    remove: remove_later,
-                },
-            ) => {
-                add.retain(|tag| !remove_later.contains(tag));
-                remove.retain(|tag| !add_later.contains(tag));
-                add.extend(add_later);
-                remove.extend(remove_later);
-            }
-            (this, set @ Self::Set(_)) => *this = set,
+        if later.set.is_some() {
+            *self = later;
+            return;
+        }
+        let TagGroupChange { add, remove } = &mut self.change;
+        add.retain(|tag| !later.change.remove.contains(tag));
+        remove.retain(|tag| !later.change.add.contains(tag));
+        append(add, later.change.add);
+        append(remove, later.change.remove);
+    }
+}
+
+fn append(tags: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+    for tag in more {
+        if !tags.contains(&tag) {
+            tags.push(tag);
         }
     }
+}
+
+/// Without the repetitions. The first place of a tag counts.
+pub(crate) fn distinct(tags: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut distinct = Vec::new();
+    append(&mut distinct, tags);
+    distinct
 }
 
 /// The net effect of a series of tag edits, by group.
@@ -87,44 +96,38 @@ pub struct TagMutations(pub BTreeMap<String, TagGroupMutation>);
 
 impl TagMutations {
     pub(crate) fn push(&mut self, group: String, mutation: TagGroupMutation) {
-        match self.0.get_mut(&group) {
-            Some(earlier) => earlier.then(mutation),
-            None => {
-                self.0.insert(group, mutation);
-            }
-        }
+        self.0.entry(group).or_default().then(mutation);
     }
 
     /// The tags of `group` after these edits.
     pub(crate) fn apply_to(&self, group: &str, tags: &BTreeSet<String>) -> BTreeSet<String> {
-        let mut result = TagGroupMutation::Set(tags.clone());
-        if let Some(mutation) = self.0.get(group) {
-            result.then(mutation.clone());
+        let mut tags = tags.clone();
+        if let Some(TagGroupMutation { set, change }) = self.0.get(group) {
+            if let Some(set) = set {
+                tags = set.iter().cloned().collect();
+            }
+            tags.extend(change.add.iter().cloned());
+            tags.retain(|tag| !change.remove.contains(tag));
         }
-        match result {
-            TagGroupMutation::Set(tags) => tags,
-            TagGroupMutation::Change { .. } => tags.clone(),
-        }
+        tags
     }
 
     /// The `tags` section of a request. Sections without groups are left out.
     pub fn to_json(&self) -> Map<String, Value> {
         let mut sections = Map::new();
-        let mut put = |section: &str, group: &String, tags: &BTreeSet<String>| {
+        let mut put = |section: &str, group: &String, tags: &[String]| {
             let groups = sections.entry(section).or_insert_with(|| json!({}));
             groups[group] = json!(tags);
         };
-        for (group, mutation) in &self.0 {
-            match mutation {
-                TagGroupMutation::Set(tags) => put("set", group, tags),
-                TagGroupMutation::Change { add, remove } => {
-                    if !add.is_empty() {
-                        put("add", group, add);
-                    }
-                    if !remove.is_empty() {
-                        put("remove", group, remove);
-                    }
-                }
+        for (group, TagGroupMutation { set, change }) in &self.0 {
+            if !change.add.is_empty() {
+                put("add", group, &change.add);
+            }
+            if !change.remove.is_empty() {
+                put("remove", group, &change.remove);
+            }
+            if let Some(set) = set {
+                put("set", group, set);
             }
         }
         sections
