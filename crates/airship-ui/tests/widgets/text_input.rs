@@ -1,8 +1,10 @@
+use std::time::Duration;
+
 use airship_ui::{FocusScope, TextInput, TextInputEvent};
 use gpui::{
     AppContext, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point,
-    Styled, TestAppContext, VisualTestContext, div, point, px,
+    Styled, TestAppContext, VisualTestContext, div, point, px, size,
 };
 
 use crate::stage;
@@ -327,4 +329,90 @@ fn a_quick_drag_selects_text(cx: &mut TestAppContext) {
     });
     let selected = input.read_with(cx, |input, _| input.selected_text().to_owned());
     assert_eq!(selected, "abcd");
+}
+
+/// Twelve lines in a field that shows three, with the caret at the start.
+fn full(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).p(px(5.)), cx)
+    });
+    cx.simulate_input("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb");
+    cx.simulate_keystrokes("ctrl-home");
+    cx.run_until_parked();
+    (input, cx)
+}
+
+/// How far the text of the field is scrolled.
+fn scrolled(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> f32 {
+    settle(cx);
+    f32::from(px(LINE / 2.) - boundary(input, 0, cx).y)
+}
+
+/// Lets a motion end.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..30 {
+        cx.executor().advance_clock(Duration::from_millis(20));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_full_field_has_a_bar_and_its_text_wraps_beside_it(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).p(px(5.)), cx)
+    });
+    let widest = |text: &str, cx: &mut VisualTestContext| {
+        let ends = (0..text.len()).map(|at| boundary(&input, at, cx).x);
+        ends.fold(px(0.), Pixels::max)
+    };
+    let short = "x".repeat(50);
+    cx.simulate_input(&short);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("scrollbar"), None);
+    assert!(widest(&short, cx) > px(180.), "{:?}", widest(&short, cx));
+
+    let long = "x".repeat(300);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(&long);
+    cx.run_until_parked();
+    let bar = cx.debug_bounds("scrollbar").expect("the text is too long");
+    assert_eq!(bar.origin, point(px(185.), px(0.)));
+    assert_eq!(bar.size, size(px(15.), px(60.)));
+    let widest = widest(&long, cx);
+    assert!(widest > px(160.) && widest <= px(176.), "{widest:?}");
+}
+
+#[gpui::test]
+fn the_bar_scrolls_the_text_and_leaves_the_caret(cx: &mut TestAppContext) {
+    let (input, cx) = full(cx);
+    assert_eq!(scrolled(&input, cx), 5., "the caret needs no more room");
+    cx.update(|window, cx| window.blur(cx));
+    let press = |x: f32, y: f32, cx: &mut VisualTestContext| {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+    };
+    press(192., 55., cx);
+    assert_eq!(scrolled(&input, cx), 45.);
+    cx.update(|window, cx| {
+        let has_focus = input.focus_handle(cx).is_focused(window);
+        assert!(has_focus, "a press on the bar is a press in the field");
+    });
+    press(192., 5., cx);
+    assert_eq!(scrolled(&input, cx), 5.);
+
+    let at = |y: f32| point(px(192.), px(y));
+    cx.simulate_mouse_down(at(25.), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(at(90.), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at(90.), MouseButton::Left, Modifiers::none());
+    assert_eq!(scrolled(&input, cx), 12. * LINE + 10. - 60.);
+    cx.simulate_input("x");
+    assert!(text(&input, cx).starts_with("x0\n"));
+    assert_eq!(scrolled(&input, cx), 5., "typing brings the caret back");
+
+    input.update(cx, |input, cx| input.set_disabled(true, cx));
+    settle(cx);
+    press(192., 55., cx);
+    assert_eq!(scrolled(&input, cx), 45., "a disabled field scrolls too");
 }

@@ -13,12 +13,13 @@ use std::{ops::Range, rc::Rc, time::Duration};
 use gpui::{
     AccessibleAction, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, Hsla,
     IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render,
-    Role, ScrollEvent, SharedString, StyleRefinement, Subscription, Task, Window,
-    accesskit::ActionData, div, hsla, prelude::*, px,
+    Role, SharedString, StyleRefinement, Subscription, Task, Window, accesskit::ActionData, canvas,
+    div, hsla, point, prelude::*, px,
 };
 
 use crate::focus::{disable, shown_on_focus};
-use crate::scroll_area::WHEEL_LINE;
+use crate::scroll_area::{FieldBar, ScrollState};
+use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
@@ -86,7 +87,13 @@ pub struct TextInput {
     focused_style: StyleRefinement,
     layout: Option<Rc<TextLayout>>,
     text_bounds: Bounds<Pixels>,
-    scroll: Point<Pixels>,
+    /// Inside the border.
+    frame: Bounds<Pixels>,
+    /// How far the text of a single line is scrolled.
+    scroll_x: Pixels,
+    /// Where the text of many lines is.
+    rows: ScrollState,
+    bar: FieldBar,
     reveal_caret: bool,
     /// The column that moving up and down keeps to.
     goal_x: Option<Pixels>,
@@ -114,6 +121,7 @@ impl TextInput {
             cx.on_blur(&focus, window, Self::blurred),
         ];
         Self {
+            rows: ScrollState::of_field(focus.clone()),
             focus,
             buffer: Buffer::new(multi_line),
             placeholder: SharedString::default(),
@@ -126,7 +134,9 @@ impl TextInput {
             focused_style: StyleRefinement::default(),
             layout: None,
             text_bounds: Bounds::default(),
-            scroll: Point::default(),
+            frame: Bounds::default(),
+            scroll_x: px(0.),
+            bar: FieldBar::default(),
             reveal_caret: false,
             goal_x: None,
             selecting: None,
@@ -212,6 +222,24 @@ impl TextInput {
         cx.notify();
     }
 
+    /// How the scroll bar of a multi-line input looks. `None` for the greys of a browser.
+    pub fn set_scroll_bar(
+        &mut self,
+        width: ScrollbarWidth,
+        colors: Option<ScrollbarColors>,
+        cx: &mut Context<Self>,
+    ) {
+        self.bar.width = width;
+        self.bar.colors = colors;
+        cx.notify();
+    }
+
+    /// Whether text runs from right to left, which puts the scroll bar on the left.
+    pub fn set_rtl(&mut self, is_rtl: bool, cx: &mut Context<Self>) {
+        self.bar.is_rtl = is_rtl;
+        cx.notify();
+    }
+
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.buffer.select(0, self.text().len());
         cx.notify();
@@ -290,6 +318,10 @@ impl TextInput {
         }
     }
 
+    fn scroll(&self) -> Point<Pixels> {
+        point(self.scroll_x, self.rows.gone())
+    }
+
     /// The layout, unless the text has changed since it was drawn.
     fn current_layout(&self) -> Option<&TextLayout> {
         self.layout
@@ -364,18 +396,6 @@ impl TextInput {
         }
         self.selection_changed(window, cx);
     }
-
-    fn scroll_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(layout) = &self.layout else { return };
-        let overflow = (layout.size().height - self.text_bounds.size.height).max(px(0.));
-        let delta = event.delta.pixel_delta(WHEEL_LINE).y;
-        let y = (self.scroll.y - delta).clamp(px(0.), overflow);
-        if y != self.scroll.y {
-            self.scroll.y = y;
-            cx.stop_propagation();
-            cx.notify();
-        }
-    }
 }
 
 impl Focusable for TextInput {
@@ -387,6 +407,13 @@ impl Focusable for TextInput {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let multi_line = self.buffer.is_multi_line();
+        self.rows.advance(window, cx);
+        let input = cx.entity();
+        // Before the text, which needs to know the frame.
+        let frame = canvas(
+            move |bounds, _, cx| input.update(cx, |input, _| input.frame = bounds),
+            |_, _, _, _| {},
+        );
         let mut root = div()
             .id("input")
             .role(if multi_line {
@@ -399,7 +426,8 @@ impl Render for TextInput {
             .when_some(self.label.clone(), |root, label| root.aria_label(label))
             .flex()
             .flex_col()
-            .when(!multi_line, |root| root.justify_center());
+            .when(!multi_line, |root| root.justify_center())
+            .child(frame.absolute().inset_0());
         root.style().refine(&self.style);
         if self.disabled {
             let focus = self.focus.clone().tab_stop(false);
@@ -425,9 +453,6 @@ impl Render for TextInput {
             .track_focus(&self.focus)
             .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-            .when(multi_line, |root| {
-                root.on_scroll(cx.listener(Self::scroll_wheel))
-            })
             .child(TextElement(cx.entity()))
             .children(shown_on_focus(&self.focus, window))
     }

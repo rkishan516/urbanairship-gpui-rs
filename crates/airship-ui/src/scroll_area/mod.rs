@@ -4,6 +4,7 @@
 //! the content then gets narrower and its text wraps again.
 
 mod bar;
+mod in_field;
 mod keys;
 mod motion;
 mod state;
@@ -29,12 +30,13 @@ use crate::text_input::CONTEXT;
 use bar::{Palette, Part, Rail, Sizes};
 use keys::{Focused, Step, way_to_show};
 
+pub(crate) use in_field::{FieldBar, LaidBar};
 pub(crate) use keys::IDLE;
 pub use state::ScrollState;
 use state::{Inner, Press};
 
 /// A line of the wheel. Chromium on Windows scrolls 100 pixels for a notch of three.
-pub(crate) const WHEEL_LINE: Pixels = px(100. / 3.);
+const WHEEL_LINE: Pixels = px(100. / 3.);
 
 /// An area that scrolls along one axis.
 pub struct ScrollArea {
@@ -108,30 +110,6 @@ impl ScrollArea {
 
     fn is_vertical(&self) -> bool {
         self.axis == Axis::Vertical
-    }
-
-    /// What the area does not use goes to what is around it.
-    fn listen_to_wheel(&self, hitbox: &Hitbox, window: &mut Window) {
-        let axis = self.axis;
-        let hitbox = hitbox.clone();
-        let state = self.state.0.clone();
-        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if !phase.bubble() || !hitbox.should_handle_scroll(window) {
-                return;
-            }
-            let delta = event.delta.pixel_delta(WHEEL_LINE);
-            if delta.along(axis).abs() < delta.along(axis.invert()).abs() {
-                return;
-            }
-            let way = f32::from(-delta.along(axis));
-            let is_used = match event.delta {
-                ScrollDelta::Lines(_) => state.glide(axis, way, window, cx),
-                ScrollDelta::Pixels(_) => state.jump(axis, way, window),
-            };
-            if is_used {
-                cx.stop_propagation();
-            }
-        });
     }
 
     /// Lays out the content for painting, and brings a control in it into view that
@@ -318,8 +296,7 @@ impl Element for ScrollArea {
             window.request_animation_frame();
         }
         let Some(sizes) = sizes else {
-            self.state.0.rail.take();
-            self.state.0.press.take();
+            self.state.0.forget_bar();
             self.place(&mut laid.region, bounds, window, cx);
             return Placed { whole, bar: None };
         };
@@ -329,31 +306,11 @@ impl Element for ScrollArea {
         window.with_element_offset(shown.origin - bounds.origin, |window| {
             self.place(&mut laid.region, shown, window, cx);
         });
-        let handle = &self.state.0.handle;
-        let rail = Rail::new(
-            sizes,
-            bar.size.along(self.axis).into(),
-            f32::from(-handle.offset().along(self.axis)),
-            handle.max_offset().along(self.axis).into(),
-        );
-        self.state.0.rail.set(Some(rail));
-        let hitbox = window.insert_hitbox(bar, HitboxBehavior::BlockMouseExceptScroll);
-        let mut track = round_clip(div().size_full().bg(Palette::of(self.colors).track))
-            .debug_selector(|| "scrollbar".into())
-            .into_any_element();
-        let room = bar.size.map(AvailableSpace::Definite);
-        track.prepaint_as_root(bar.origin, room, window, cx);
+        let palette = Palette::of(self.colors);
+        let bar = Bar::lay(self.axis, &self.state.0, bar, sizes, palette, window, cx);
         Placed {
             whole,
-            bar: Some((
-                track,
-                Bar {
-                    bounds: bar,
-                    sizes,
-                    rail,
-                    hitbox,
-                },
-            )),
+            bar: Some(bar),
         }
     }
 
@@ -368,7 +325,7 @@ impl Element for ScrollArea {
         cx: &mut App,
     ) {
         // Before the content, so that an area inside this one hears of an event first.
-        self.listen_to_wheel(&placed.whole, window);
+        listen_to_wheel(self.axis, &self.state.0, &placed.whole, window);
         let bar = placed.bar.as_mut().map(|(track, bar)| {
             track.paint(window, cx);
             let active = bar.active(self.axis, &self.state.0, window);
@@ -386,7 +343,58 @@ impl Element for ScrollArea {
     }
 }
 
+/// What the area does not use goes to what is around it.
+fn listen_to_wheel(axis: Axis, state: &Rc<Inner>, hitbox: &Hitbox, window: &mut Window) {
+    let hitbox = hitbox.clone();
+    let state = state.clone();
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if !phase.bubble() || !hitbox.should_handle_scroll(window) {
+            return;
+        }
+        let delta = event.delta.pixel_delta(WHEEL_LINE);
+        if delta.along(axis).abs() < delta.along(axis.invert()).abs() {
+            return;
+        }
+        let way = f32::from(-delta.along(axis));
+        let is_used = match event.delta {
+            ScrollDelta::Lines(_) => state.glide(axis, way, window, cx),
+            ScrollDelta::Pixels(_) => state.jump(axis, way, window),
+        };
+        if is_used {
+            cx.stop_propagation();
+        }
+    });
+}
+
 impl Bar {
+    /// The bar in `bounds`, and the plate to paint below it.
+    fn lay(
+        axis: Axis,
+        state: &Inner,
+        bounds: Bounds<Pixels>,
+        sizes: Sizes,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, Self) {
+        let length = bounds.size.along(axis).into();
+        let rail = Rail::new(sizes, length, state.gone(axis), state.range(axis));
+        state.rail.set(Some(rail));
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+        let mut plate = round_clip(div().size_full().bg(palette.track))
+            .debug_selector(|| "scrollbar".into())
+            .into_any_element();
+        let room = bounds.size.map(AvailableSpace::Definite);
+        plate.prepaint_as_root(bounds.origin, room, window, cx);
+        let bar = Self {
+            bounds,
+            sizes,
+            rail,
+            hitbox,
+        };
+        (plate, bar)
+    }
+
     /// What is under the pointer or pressed, and whether it is pressed.
     fn active(&self, axis: Axis, state: &Inner, window: &Window) -> Option<(Part, bool)> {
         let pointer = f32::from((window.mouse_position() - self.bounds.origin).along(axis));

@@ -26,6 +26,9 @@ pub(super) struct Inner {
     pub rail: Cell<Option<Rail>>,
     pub press: Cell<Option<Press>>,
     motion: Cell<Option<Motion>>,
+    /// The length of the area and how far its content can be scrolled, where
+    /// that is not for GPUI's handle to know.
+    pub extent: Cell<Option<(f32, f32)>>,
     /// What had the focus when the area was drawn the last time.
     last_focus: RefCell<Option<FocusHandle>>,
 }
@@ -46,14 +49,7 @@ pub(super) enum Press {
 
 impl ScrollState {
     pub fn new(cx: &mut App) -> Self {
-        Self(Rc::new(Inner {
-            handle: ScrollHandle::new(),
-            focus: cx.focus_handle(),
-            rail: Cell::default(),
-            press: Cell::default(),
-            motion: Cell::default(),
-            last_focus: RefCell::default(),
-        }))
+        Self(Rc::new(Inner::new(cx.focus_handle())))
     }
 
     /// GPUI's handle, for the offset and how far it can go.
@@ -68,6 +64,29 @@ impl ScrollState {
 }
 
 impl Inner {
+    pub fn new(focus: FocusHandle) -> Self {
+        Self {
+            handle: ScrollHandle::new(),
+            focus,
+            rail: Cell::default(),
+            press: Cell::default(),
+            motion: Cell::default(),
+            extent: Cell::default(),
+            last_focus: RefCell::default(),
+        }
+    }
+
+    /// Ends a motion where the content is now.
+    pub fn stop(&self) {
+        self.motion.take();
+    }
+
+    /// For when all of the content shows.
+    pub fn forget_bar(&self) {
+        self.rail.take();
+        self.press.take();
+    }
+
     /// How far the content is scrolled.
     pub fn gone(&self, axis: Axis) -> f32 {
         f32::from(-self.handle.offset().along(axis))
@@ -75,10 +94,12 @@ impl Inner {
 
     /// How far the content can be scrolled.
     pub fn range(&self, axis: Axis) -> f32 {
-        f32::from(self.handle.max_offset().along(axis)).max(0.)
+        let by_handle = || self.handle.max_offset().along(axis).into();
+        let range = self.extent.get().map_or_else(by_handle, |(_, range)| range);
+        range.max(0.)
     }
 
-    fn go_to(&self, axis: Axis, gone: f32) {
+    pub fn go_to(&self, axis: Axis, gone: f32) {
         let gone = gone.clamp(0., self.range(axis));
         let offset = self.handle.offset();
         self.handle
@@ -170,8 +191,11 @@ impl Inner {
         window.refresh();
     }
 
-    fn length(&self, axis: Axis) -> f32 {
-        self.handle.bounds().size.along(axis).into()
+    pub fn length(&self, axis: Axis) -> f32 {
+        let by_handle = || self.handle.bounds().size.along(axis).into();
+        self.extent
+            .get()
+            .map_or_else(by_handle, |(length, _)| length)
     }
 
     pub fn step(&self, axis: Axis, step: Step, window: &mut Window, cx: &App) -> bool {

@@ -6,8 +6,8 @@ use airship_layout::model::{
 };
 use airship_layout::scene::SceneEvent;
 use airship_ui::{
-    InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
-    font_features,
+    InputColors, ScrollbarColors, ScrollbarWidth, Select, SelectColors, SelectEvent, SelectOption,
+    TextInput, TextInputEvent, font_features,
 };
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
@@ -72,6 +72,9 @@ struct Look {
     arrow: Pixels,
     /// Whether a select starts with a row that takes the choice back.
     is_clearable: bool,
+    /// The scroll bar of a field for many lines.
+    bar: (ScrollbarWidth, Option<ScrollbarColors>),
+    is_rtl: bool,
 }
 
 impl Look {
@@ -386,6 +389,11 @@ impl SceneView {
             options: Vec::new(),
             arrow: px(0.),
             is_clearable: false,
+            bar: (
+                self.host_style.scrollbar_width,
+                self.host_style.scrollbar_colors,
+            ),
+            is_rtl: self.is_rtl(),
         }
     }
 
@@ -440,6 +448,8 @@ impl SceneView {
                 if input.is_disabled() != look.is_disabled {
                     input.set_disabled(look.is_disabled, cx);
                 }
+                input.set_scroll_bar(look.bar.0, look.bar.1, cx);
+                input.set_rtl(look.is_rtl, cx);
                 input.set_letter_spacing(look.letter_spacing, cx);
                 input.set_style(|_| look.style.clone(), cx);
             });

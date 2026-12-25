@@ -1,6 +1,8 @@
 //! How large text fields and dropdowns are, and where they draw their text.
 
-use gpui::{TestAppContext, point, px};
+use airship_layout::environment::LayoutDirection;
+use airship_scene_view::{HostStyle, ScrollbarColors, ScrollbarWidth};
+use gpui::{TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -16,6 +18,43 @@ fn auto(view: Value) -> Value {
 
 fn width(scene: &mut Scene<'_>, field: &'static str) -> f32 {
     scene.at(field).size.width.as_f32()
+}
+
+/// Measured with the Web SDK, where such a field has 15 px less for its text.
+#[gpui::test]
+fn a_full_text_area_has_the_scroll_bar_of_the_app(cx: &mut TestAppContext) {
+    let area = || {
+        let field = text_input("notes", "text_multiline", json!({}));
+        let field = sized(json!(200), json!(60), field);
+        full(form(vec![list("vertical", vec![field])]))
+    };
+    let lines = ["line"; 12].join("\n");
+    let mut scene = Scene::settled(cx, area());
+    assert!(!scene.has("scrollbar"));
+    scene.fill("notes", &lines);
+    let field = scene.at("notes");
+    let bar = scene.at("scrollbar");
+    assert_eq!([bar.right(), bar.top()], [field.right(), field.top()]);
+    assert_eq!([bar.size.width, bar.size.height], [px(15.), px(60.)]);
+
+    let look = HostStyle {
+        scrollbar_width: ScrollbarWidth::Thin,
+        scrollbar_colors: Some(ScrollbarColors {
+            thumb: rgb(0x336699).into(),
+            track: rgb(0xEEDDCC).into(),
+        }),
+        ..HostStyle::default()
+    };
+    scene.host.host_style.set(look);
+    scene.view.update(scene.cx, |_, cx| cx.notify());
+    scene.wait(0.5);
+    assert_eq!(scene.boxes("scrollbar", 0xeeddcc), [[0., 0., 10., 60.]]);
+
+    let mut scene = Scene::with(cx, area(), Host::default(), |options| {
+        options.environment.direction = LayoutDirection::RightToLeft;
+    });
+    scene.fill("notes", &lines);
+    assert_eq!(scene.at("scrollbar").left(), scene.at("notes").left());
 }
 
 /// Measured with the Web SDK, whose fields have the size of an `<input size="20">`.

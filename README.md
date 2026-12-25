@@ -323,7 +323,7 @@ Scenes and preference centers are light or dark as the window is. A scene keeps 
 
 The language decides whether a scene runs from left to right or from right to left. If your app knows better, say it with `Options::layout_direction`.
 
-Scenes have the focus rings and scroll bars of a browser. `Options::host_style` changes them, where a web page would use its style sheet.
+Scenes have the focus rings and scroll bars of a browser, also in text fields for many lines. `Options::host_style` changes them, where a web page would use its style sheet.
 
 ### Web pages and videos
 
