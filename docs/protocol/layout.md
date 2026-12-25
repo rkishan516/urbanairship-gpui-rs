@@ -303,7 +303,10 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
-- Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Start and
+- Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Without
+  `outcomes` (`press_outcomes`, `release_outcomes`) a gesture does what its `behavior` (`press_behavior`,
+  `release_behavior`) has under `behaviors` and `actions`. `button_click`, `state_actions` and `outcomes`
+  in there do nothing, as on web. A press holds nested pagers from the inside out. Start and
   end regions are the outer 30 percent; a corner belongs to the nearer edge. A swipe to the left goes
   to the next page. Right to left text mirrors both.
 - With `branching` on the controller, "next" is the first of the page's
