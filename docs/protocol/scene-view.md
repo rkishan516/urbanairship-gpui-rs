@@ -93,10 +93,10 @@ A background video is left out with and without a host view, because a child win
 content in front of it.
 
 A child window also covers what the scene draws later at the same place, for example the button that
-closes it. So a host view gets a `HostPlace`. It names the shape that the last frame gave the view and the
-patches that later items painted over it, where that frame painted them. The host cuts
-those patches out of its window. Such a hole shows the background of the scene around the item, and not
-the page or the video.
+closes it. So a host view gets a `HostPlace`. It names the shape that the last frame gave the view, and
+the patches that later items painted over it, where that frame painted them. The host cuts those patches
+out of its window. Such a hole shows the background of the scene around the item, and not the page or
+the video.
 
 ## Known differences
 
