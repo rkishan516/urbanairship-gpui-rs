@@ -12,6 +12,8 @@ const EMAILS: &str = "62ae36a6-af75-5e04-a335-603c76beb187/bb3d4fb4-aff4-552a-86
 const PHONES: &str = "62ae36a6-af75-5e04-a335-603c76beb187/2f7214e5-1978-529e-ae82-cefdfaec828c";
 const TURN_ON: &str =
     "0f01bdf6-bc89-5f17-bac8-bc299b1b13c4/d7328bb9-9e03-5663-9a92-715a46c0ba68/button";
+/// The seconds between two confirmation messages in the definition of the mock server.
+const RESEND_INTERVAL: u64 = 15;
 
 impl App {
     fn open_preferences_by_action(&mut self) {
@@ -162,6 +164,9 @@ fn addresses_are_managed_in_the_preference_center(cx: &mut TestAppContext) {
         let resend = selector(format!("{item}/{id}/resend"));
         let remove = selector(format!("{item}/{id}/remove"));
 
+        app.until_seen(remove);
+        assert!(!app.sees(resend));
+        app.wait(RESEND_INTERVAL);
         app.click(resend);
         app.until_seen("dialog/panel");
         app.close_message();

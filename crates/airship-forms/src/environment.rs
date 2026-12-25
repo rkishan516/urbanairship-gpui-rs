@@ -19,7 +19,7 @@ pub struct Environment {
     pub locale: Locale,
     /// Fetches banners and logos.
     pub images: ImageLoader,
-    /// Opens a link in the terms or the footer of a form.
+    /// Opens a link in a text of a form or a prompt.
     pub open_url: OpenUrl,
 }
 

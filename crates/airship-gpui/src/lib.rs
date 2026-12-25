@@ -81,8 +81,10 @@
 //! }
 //! ```
 //!
-//! Pushes arrive only while the app runs. Without `system_notifications` they are cards in the
-//! window, see [`Notifications`]. F6 moves the keyboard to the cards and back, wherever
+//! Pushes arrive only while the app runs. One that is sent while it does not run waits at the
+//! push server and shows at the next start, unless it has expired by then. By default they are
+//! notifications of the system on Windows and cards in the window elsewhere, see
+//! [`Notifications`]. F6 moves the keyboard to the cards and back, wherever
 //! [`FocusScope`](ui::FocusScope) moves it with tab. [`FocusNotifications`] is the action, for
 //! another key.
 //!
@@ -145,12 +147,14 @@ pub use airship_preference_view as preference_view;
 pub use airship_scene_view as scene_view;
 pub use airship_ui as ui;
 
+pub use embedded::{EmbeddedPlace, EmbeddedSelectors};
 pub use embedded::{EmbeddedView, EmbeddedViewEvent};
 pub use forms_wiring::{opt_in_prompt, subscription_form, subscription_modal};
 pub use layer::AirshipLayer;
 pub use notifications::{FocusNotifications, handle_notification_response};
 pub use options::{Notifications, Options, SceneExtensions, Words};
 pub use preferences::{open_preference_center, preference_center};
+pub use scene::{CustomViewDelegate, ShownMessage, message_of, set_custom_view_delegate};
 pub use sdk::{AirshipExt, init};
 
 // The examples in the README are doc tests, so that they always compile.

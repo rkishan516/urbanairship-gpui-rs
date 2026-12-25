@@ -1,0 +1,25 @@
+{
+  "name": "data-collection",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "data_collection", "enabled": false},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "data_collection", "enabled": true},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "event", "name": "app_opened"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

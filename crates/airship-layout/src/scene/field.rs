@@ -5,11 +5,12 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
+use super::inference::Inference;
 use super::protocol::{InputToValidate, ValidationRequestId};
 use super::tree::Scope;
 use crate::model::{
-    AttributeName, AttributeValue, EmailRegistration, FormController, NodeId, SmsLocale,
-    SmsRegistration, TextInputType, ToggleLayoutKind, Validation, View, ViewKind,
+    AiInference, AttributeName, AttributeValue, EmailRegistration, FormController, NodeId,
+    SmsLocale, SmsRegistration, TextInputType, ToggleLayoutKind, Validation, View, ViewKind,
 };
 use crate::predicate::json_equal;
 use crate::report::FormAnswer;
@@ -29,6 +30,12 @@ pub(super) struct Field {
     pub signal: Option<Signal>,
     /// The view that carries the handlers. Absent for a child form.
     pub node: Option<NodeId>,
+    /// What the input asks of the app's model. Only number, text and
+    /// multiline inputs of a form ask.
+    pub ai_inference: Option<AiInference>,
+    pub inference: Inference,
+    /// The last text that the model answered, with the answer.
+    pub answered: Option<(String, Value)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +160,9 @@ impl Field {
             check: Check::Idle,
             signal: None,
             node: None,
+            ai_inference: None,
+            inference: Inference::Idle,
+            answered: None,
         }
     }
 
@@ -266,9 +276,16 @@ impl Field {
             }
             _ => return None,
         };
+        let ai_inference = match (&view.kind, &input) {
+            (ViewKind::TextInput(it), Input::Text { .. }) if scope.form.is_some() => {
+                it.ai_inference.clone()
+            }
+            _ => None,
+        };
         Some(Self {
             attribute_name: attribute_name.clone(),
             node: Some(view.id),
+            ai_inference,
             ..Self::new(identifier, scope, input, validation)
         })
     }
@@ -306,8 +323,12 @@ impl Field {
         })
     }
 
-    /// The status after a check, or `None` while the host's answer is out.
+    /// The status after a check, or `None` while an answer of the host is
+    /// out.
     pub fn verdict(&self) -> Option<FieldStatus> {
+        if self.is_inferring() {
+            return None;
+        }
         let is_valid = match self.judge() {
             Judgement::Settled(is_valid) => is_valid,
             Judgement::AskHost(_) => match self.check {
@@ -326,6 +347,11 @@ impl Field {
 
     /// Plans the host's check. `is_urgent` skips the pause for typing.
     pub fn schedule_check(&mut self, now: Duration, is_urgent: bool) {
+        // A field may also lack a verdict because the app's model still
+        // reads it. That is not planned here.
+        if matches!(self.judge(), Judgement::Settled(_)) {
+            return;
+        }
         self.check = match std::mem::take(&mut self.check) {
             Check::Idle | Check::Scheduled { attempts: 0, .. } if is_urgent => Check::Scheduled {
                 at: now,

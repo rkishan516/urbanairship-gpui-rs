@@ -38,6 +38,7 @@ pub use builder::AirshipBuilder;
 pub use embedded::EmbeddedViews;
 pub use navigation::{AppHost, NavigationHandler, RouterNavigation};
 pub use preferences::PreferenceCenters;
+pub use push::NotificationPermission;
 pub use push::{Push, PushEvent};
 pub use scene::{SceneSession, Scenes};
 
@@ -54,7 +55,7 @@ pub use airship_channel::{
     ChannelPlatform, ChannelSubscriptions, CommercialConsent, Contact, ContactChannel,
     ContactConflict, ContactSubscriptions, EmailOptions, Scope, ScopedSubscriptionListEditor,
     SmsSender, SmsValidation, SubscriptionAction, SubscriptionListEditor, SubscriptionMutation,
-    TagEditor, TagGroupMutation, TagMutations, TrackingConsent,
+    TagEditor, TagGroupChange, TagGroupMutation, TagMutations, TrackingConsent,
 };
 pub use airship_core::{
     ChannelId, Clock, Config, ConfigBuilder, ContactId, CoreContext, Error, EventStream, Feature,

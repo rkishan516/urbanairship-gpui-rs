@@ -87,6 +87,7 @@ fn act(scene: &SceneState, dice: &mut Dice) -> SceneEvent {
                 .pick(&["", " ", "ada@example.com", "5035550123"])
                 .into(),
         },
+        ViewKind::Dropdown(_) if is_on => SceneEvent::OptionCleared { dropdown: node },
         ViewKind::Dropdown(it) => SceneEvent::OptionSelected {
             dropdown: node,
             index: dice.throw(it.options.len().max(1)),
@@ -151,6 +152,13 @@ fn answer(effect: &SceneEffect, dice: &mut Dice) -> Option<SceneEvent> {
                 error: AsyncViewError::Server { status: 503 },
             },
         }),
+        SceneEffect::InferFromText { request, text, .. } => {
+            assert!(!text.is_empty() && text == text.trim(), "not put as typed");
+            Some(SceneEvent::TextInferred {
+                request: *request,
+                output: dice.pick(&[Some(json!("praise")), Some(json!(7)), None]),
+            })
+        }
         _ => None,
     }
 }
@@ -358,5 +366,76 @@ fn a_scene_holds_together_whatever_happens() {
                 }
             }
         }
+    }
+}
+
+/// Gives every page in `view` a text input and puts every text input to a
+/// model of the app.
+fn read_by_a_model(view: &mut Value) {
+    match view {
+        Value::Object(members) => {
+            let is = |kind: &str| members.get("type") == Some(&json!(kind));
+            let (is_pager, is_text_input) = (is("pager"), is("text_input"));
+            let pages = members.get_mut("items").and_then(Value::as_array_mut);
+            for page in pages.into_iter().flatten().filter(|_| is_pager) {
+                page["view"] = column(vec![page["view"].take(), text("note", "text", false)]);
+            }
+            if is_text_input {
+                let asks = json!({ "prompt": "Sum it up.", "output_schema": { "type": "string" } });
+                members.insert("ai_inference".into(), asks);
+            }
+            members.values_mut().for_each(read_by_a_model);
+        }
+        Value::Array(items) => items.iter_mut().for_each(read_by_a_model),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_scene_holds_together_while_a_model_of_the_app_comes_and_goes() {
+    let sample = support::fixture("scenes/ai-inference-feedback-branching.json");
+    let mut layouts = vec![AirshipLayout::from_value(sample).unwrap()];
+    for (mode, branches) in [("immediate", false), ("on_demand", true)] {
+        let mut view = busy(mode, branches);
+        read_by_a_model(&mut view);
+        layouts.push(layout(view));
+    }
+    for (index, layout) in layouts.into_iter().enumerate() {
+        let layout = Arc::new(layout);
+        let mut answers = 0;
+        for seed in 0..20 {
+            let mut dice = Dice(seed);
+            let mut run = Run {
+                scene: SceneState::new(layout.clone(), Environment::default(), "seed"),
+                open: Vec::new(),
+                submitted: HashSet::new(),
+                history: vec![format!("layout {index}, seed {seed}")],
+            };
+            run.send(SceneEvent::Displayed, &mut dice);
+            for _ in 0..80 {
+                if !run.scene.is_open() {
+                    break;
+                }
+                match dice.throw(6) {
+                    0 => run.wait(&mut dice),
+                    1 if !run.open.is_empty() => {
+                        let index = dice.throw(run.open.len());
+                        let event = run.open.swap_remove(index);
+                        run.send(event, &mut dice);
+                    }
+                    2 => {
+                        let is_available = dice.throw(4) != 0;
+                        run.send(SceneEvent::TextInferenceChanged { is_available }, &mut dice);
+                    }
+                    _ => {
+                        let event = act(&run.scene, &mut dice);
+                        run.send(event, &mut dice);
+                    }
+                }
+            }
+            let is_answer = |event: &&String| event.starts_with("TextInferred");
+            answers += run.history.iter().filter(is_answer).count();
+        }
+        assert!(answers > 10, "layout {index} hardly asked the model");
     }
 }

@@ -23,6 +23,7 @@ fn object(value: Value) -> Map<String, Value> {
 #[tokio::test]
 async fn a_custom_event_is_sent_with_its_envelope_and_headers() {
     let f = Fixture::new();
+    f.analytics.app_init();
     let event = CustomEvent::new("ate_food")
         .value(34.5)
         .property("breakfast", "pancakes")
@@ -82,6 +83,7 @@ async fn an_invalid_event_is_neither_queued_nor_announced() {
 #[tokio::test]
 async fn a_screen_is_reported_when_the_user_leaves_it() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.track_screen("home").await.unwrap();
     f.advance(Duration::from_millis(2_250)).await;
     assert!(f.sent(WARP9).is_empty());
@@ -149,6 +151,7 @@ async fn time_in_the_background_does_not_count_toward_a_screen() {
 #[tokio::test]
 async fn sibling_reports_keep_the_fields_they_bring() {
     let f = Fixture::new();
+    f.analytics.app_init();
     let body = json!({
         "id": {"message_id": "m-1"},
         "source": "app-defined",
@@ -269,30 +272,41 @@ async fn a_session_is_reported_when_it_starts() {
     );
 }
 
+/// As measured on the Web SDK.
 #[tokio::test]
-async fn a_session_ends_after_a_thirty_minute_break() {
+async fn only_a_start_after_a_thirty_minute_break_begins_another_session() {
+    const MINUTE: Duration = Duration::from_secs(60);
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.foreground();
     let first = f.analytics.session_id();
-    f.advance(Duration::from_secs(3600)).await;
     f.analytics.background();
-    f.advance(Duration::from_secs(30 * 60)).await;
+    f.advance(62 * MINUTE).await;
     f.analytics.foreground();
+    f.deliver().await;
     assert_eq!(f.analytics.session_id(), first);
+    assert_eq!(f.sent(WEB_EVENTS).len(), 1);
     f.analytics.background();
-    f.advance(Duration::from_secs(30 * 60 + 1)).await;
 
-    // A restart alone does not begin a session.
-    let restarted = Fixture::restart(f.harness.storage.clone());
-    assert_eq!(restarted.analytics.session_id(), first);
-    restarted.advance(Duration::from_secs(3600 * 2 + 1)).await;
-    restarted.analytics.app_init();
-    assert_ne!(restarted.analytics.session_id(), first);
+    let soon = Fixture::restart(f.harness.storage.clone());
+    soon.advance((62 + 30) * MINUTE).await;
+    soon.analytics.app_init();
+    soon.deliver().await;
+    assert_eq!(soon.analytics.session_id(), first);
+    assert!(soon.sent(WEB_EVENTS).is_empty());
+
+    let late = Fixture::restart(soon.harness.storage.clone());
+    late.advance((62 + 30 + 31) * MINUTE).await;
+    late.analytics.app_init();
+    late.deliver().await;
+    assert_ne!(late.analytics.session_id(), first);
+    assert_eq!(late.sent(WEB_EVENTS).len(), 1);
 }
 
 #[tokio::test]
 async fn a_notification_click_is_reported_and_credited_with_what_follows() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.foreground();
     f.analytics.background();
     f.advance(Duration::from_secs(1)).await;
@@ -322,6 +336,7 @@ async fn a_notification_click_is_reported_and_credited_with_what_follows() {
 #[tokio::test]
 async fn an_old_notification_click_earns_no_credit() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics.foreground();
     let before = f.analytics.session_id();
     f.analytics.background();
@@ -334,6 +349,7 @@ async fn an_old_notification_click_earns_no_credit() {
 #[tokio::test]
 async fn a_notification_button_is_reported_as_a_custom_event() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.analytics
         .notification_button_clicked("send-1", "Yes")
         .unwrap();
@@ -422,13 +438,14 @@ async fn a_refused_identifier_edit_changes_nothing() {
 async fn a_clock_that_was_set_back_neither_prolongs_a_session_nor_credits_a_push() {
     let f = Fixture::new();
     f.advance(Duration::from_secs(24 * 3600)).await;
+    f.analytics.app_init();
     f.analytics.foreground();
     f.analytics.notification_clicked("push-1").unwrap();
     f.analytics.background();
     let earlier = f.analytics.session_id();
 
     let restarted = Fixture::restart(f.harness.storage.clone());
-    restarted.analytics.foreground();
+    restarted.analytics.app_init();
     assert_ne!(restarted.analytics.session_id(), earlier);
     let tracked = restarted.analytics.track(CustomEvent::new("one"));
     tracked.await.unwrap();
@@ -436,4 +453,90 @@ async fn a_clock_that_was_set_back_neither_prolongs_a_session_nor_credits_a_push
     let events = restarted.sent(WARP9);
     let last = events.last().unwrap();
     assert_eq!(last["data"].get("conversion_send_id"), None);
+}
+
+/// The `interaction_type` and `interaction_id` of every custom event sent so far, by event name.
+fn interactions(f: &Fixture) -> Vec<(String, Option<String>, Option<String>)> {
+    let text = |data: &Value, key: &str| data.get(key).map(|value| value.to_string());
+    let sent = f.sent(WARP9);
+    let events = sent.iter().map(|event| &event["data"]);
+    let events = events.filter_map(|data| {
+        let name = data["event_name"].as_str()?.to_owned();
+        Some((
+            name,
+            text(data, "interaction_type"),
+            text(data, "interaction_id"),
+        ))
+    });
+    events.collect()
+}
+
+#[tokio::test]
+async fn a_custom_event_names_the_last_reported_url_as_its_interaction() {
+    let f = Fixture::new();
+    let track = async |event: CustomEvent| f.analytics.track(event).await.unwrap();
+    track(CustomEvent::new("nowhere")).await;
+    f.analytics.set_url("app://shop/home");
+    f.analytics.set_url("app://shop/cart?step=2#pay");
+    track(CustomEvent::new("in_cart")).await;
+    track(CustomEvent::new("own").interaction("promo", "spring")).await;
+    track(CustomEvent::new("own_id").interaction_id("spring")).await;
+    track(CustomEvent::new("own_type").interaction_type("promo")).await;
+    f.deliver().await;
+
+    let quoted = |text: &str| Some(format!("\"{text}\""));
+    let cart = "app://shop/cart?step=2#pay";
+    assert_eq!(
+        interactions(&f),
+        [
+            ("nowhere".to_owned(), None, None),
+            ("in_cart".to_owned(), quoted("url"), quoted(cart)),
+            ("own".to_owned(), quoted("promo"), quoted("spring")),
+            ("own_id".to_owned(), quoted("url"), quoted("spring")),
+            ("own_type".to_owned(), quoted("promo"), quoted(cart)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_custom_event_names_the_url_from_which_it_was_tracked() {
+    let f = Fixture::new();
+    f.analytics.set_url("app://shop/orders");
+    let tracked = f.analytics.track(CustomEvent::new("ordered"));
+    let leave = async { f.analytics.set_url("app://shop/help") };
+    let (tracked, ()) = tokio::join!(tracked, leave);
+    tracked.unwrap();
+    f.deliver().await;
+    let orders = Some("\"app://shop/orders\"");
+    assert_eq!(interactions(&f)[0].2.as_deref(), orders);
+}
+
+#[tokio::test]
+async fn an_interaction_type_alone_is_sent_alone_while_no_url_was_reported() {
+    let f = Fixture::new();
+    let event = CustomEvent::new("typed").interaction_type("promo");
+    f.analytics.track(event).await.unwrap();
+    f.deliver().await;
+    assert_eq!(
+        interactions(&f),
+        [("typed".to_owned(), Some("\"promo\"".to_owned()), None)]
+    );
+}
+
+#[tokio::test]
+async fn a_reported_url_over_the_limit_is_shortened_like_an_interaction_id() {
+    let f = Fixture::new();
+    let url = format!("app://shop/{}", "a".repeat(300));
+    f.analytics.set_url(url.clone());
+    f.analytics.track(CustomEvent::new("deep")).await.unwrap();
+    let own = CustomEvent::new("own").interaction("url", url.clone());
+    f.analytics.track(own).await.unwrap();
+    f.deliver().await;
+
+    let sent = interactions(&f);
+    let id = sent[0].2.clone().unwrap();
+    // 230 characters of the address, three dots, 20 hex digits and the two quotes of JSON.
+    assert_eq!(id.len(), 230 + 3 + 20 + 2);
+    assert!(id.starts_with(&format!("\"{}...", &url[..230])), "{id}");
+    assert_eq!(sent[1].2, sent[0].2);
 }

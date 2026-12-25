@@ -44,9 +44,9 @@ impl Firing {
             at_ms,
             session_id: uuid::Uuid::new_v4().to_string(),
             context: json!({
-                "type": trigger.trigger_type,
-                "goal": trigger.goal,
                 "event": event.body(),
+                "goal": number(trigger.goal),
+                "type": trigger.trigger_type,
             }),
             charged: Vec::new(),
         }
@@ -57,6 +57,15 @@ impl Firing {
         ids.filter(|id| !self.charged.contains(id))
             .cloned()
             .collect()
+    }
+}
+
+/// Writes `1.0` as `1`, as the Web SDK does.
+fn number(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() < i64::MAX as f64 {
+        json!(value as i64)
+    } else {
+        json!(value)
     }
 }
 

@@ -4,7 +4,7 @@ use gpui::{TestAppContext, point, px, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{BROWSER_RING, Scene, full};
 
 /// `view` in a form, above a button that hands the form in.
 fn asked(view: Value) -> airship_layout::model::AirshipLayout {
@@ -116,6 +116,18 @@ fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
     scene.fill("name", "Ada");
     scene.click("send");
     assert_eq!(scene.answers(), json!({ "name": "Ada" }));
+}
+
+#[gpui::test]
+fn the_keyboard_reaches_a_disabled_button(cx: &mut TestAppContext) {
+    let name = text_input("name", "text", json!({ "required": true }));
+    let mut scene = Scene::settled(cx, asked(name));
+    scene.reports();
+    scene.press("tab tab");
+    assert_eq!(scene.focused(), "send label");
+    assert_eq!(scene.lines_around("send"), BROWSER_RING);
+    scene.press("enter space");
+    assert_eq!(scene.reports(), [] as [Value; 0]);
 }
 
 #[gpui::test]
@@ -312,8 +324,8 @@ fn a_score_is_a_row_of_numbers(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "rating": 9 }));
 }
 
-#[gpui::test]
-fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
+/// A dropdown that asks for a size.
+fn sizes(extra: Value) -> Value {
     let sizes = json!({
         "type": "dropdown_input", "identifier": "size", "place_holder": "Pick one",
         "content_description": "Size",
@@ -324,11 +336,16 @@ fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
             { "reporting_value": "l", "label": "Large" },
         ] },
     });
-    let mut scene = Scene::open(cx, asked(sizes));
+    merged(sizes, extra)
+}
+
+#[gpui::test]
+fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(sizes(json!({ "required": true }))));
     scene.click("size");
     assert_eq!(
-        scene.named("Medium")["position_in_set"],
-        2,
+        scene.names_of("ListBoxOption"),
+        ["Small", "Medium", "Large"],
         "the list is open"
     );
     scene.press("down down enter");
@@ -337,6 +354,33 @@ fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
     assert!(
         ["m", "l"].contains(&answer["size"].as_str().unwrap()),
         "{answer}"
+    );
+}
+
+#[gpui::test]
+fn the_first_entry_of_a_dropdown_takes_the_answer_back(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(sizes(json!({}))));
+    scene.click("size");
+    assert_eq!(
+        scene.names_of("ListBoxOption"),
+        ["Pick one", "Small", "Medium", "Large"]
+    );
+    scene.press("end enter");
+    assert_eq!(scene.named("Size")["value"], "Large");
+    scene.click("size");
+    scene.press("home enter");
+    assert_eq!(scene.named("Size")["value"], Value::Null);
+    scene.click("send");
+    assert_eq!(scene.answers(), json!({ "size": "" }));
+}
+
+#[gpui::test]
+fn a_dropdown_without_a_placeholder_starts_with_an_empty_entry(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(sizes(json!({ "place_holder": null }))));
+    scene.click("size");
+    assert_eq!(
+        scene.names_of("ListBoxOption"),
+        ["", "Small", "Medium", "Large"]
     );
 }
 
@@ -350,14 +394,15 @@ fn text_inputs_take_text_of_every_kind(cx: &mut TestAppContext) {
             text_input("story", "text_multiline", json!({})),
         ])),
     );
-    let story = scene.at("story");
-    assert!(story.size.height > scene.at("name").size.height * 1.5);
     scene.fill("name", "Ada");
     scene.press("tab");
     scene.cx.simulate_input("36");
     scene.fill("story", "Once");
+    let one_row = scene.at("story").size.height;
     scene.press("enter");
     scene.cx.simulate_input("upon");
+    let grown = (scene.at("story").size.height - one_row).as_f32();
+    assert!((grown - 18.4).abs() <= 1., "a second row of {grown}");
     scene.click("send");
     let answers = scene.answers();
     assert_eq!(answers["name"], "Ada");

@@ -90,6 +90,24 @@ async fn listing_fails_when_nothing_was_ever_loaded() {
     assert_eq!(centers.list().await.unwrap_err().status(), Some(500));
 }
 
+#[tokio::test]
+async fn the_centers_need_any_feature_at_all() {
+    let harness = harness();
+    serve(&harness, "preference_forms", json!({}));
+    let centers = PreferenceCenters::new(remote_data(&harness));
+    let privacy = &harness.context.privacy;
+    let refused = Error::FeatureDisabled(Feature::Contacts);
+
+    privacy.set_remotely_disabled(Feature::ALL.into());
+    assert_eq!(centers.list().await, Err(refused.clone()));
+    privacy.set_remotely_disabled(Default::default());
+    privacy.disable([Feature::Contacts]).unwrap();
+    assert_eq!(centers.list().await, Ok(vec![]));
+    privacy.disable(Feature::ALL).unwrap();
+    assert_eq!(centers.list().await, Err(refused.clone()));
+    assert_eq!(centers.get("main").await, Err(refused));
+}
+
 #[test]
 fn every_kind_of_section_and_item_is_read() {
     let center = center(json!([

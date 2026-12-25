@@ -17,7 +17,7 @@ use airship_push::ActionSubject as Subject;
 use serde_json::{Map, Value};
 
 use crate::{
-    actions::{ActionContext, Actions, SceneOrigin},
+    actions::{ActionContext, ActionOutcome, Actions, SceneOrigin},
     audience::{Audience, AudienceChange},
     navigation::Links,
 };
@@ -120,8 +120,9 @@ impl Scenes {
 
 /// One display of one scene. Takes what `airship_layout` returns as effects.
 ///
-/// The scene keeps count of its own pages and forms. The session sends that on unchanged, so do
-/// not call the message's reporter as well.
+/// The scene keeps count of its own pages and forms, so do not call the message's reporter as
+/// well. Views that show the same embedded message have a session each, and their pages are
+/// reported as one history.
 #[derive(Clone)]
 pub struct SceneSession {
     scenes: Scenes,
@@ -133,7 +134,7 @@ impl SceneSession {
     /// Sends what the scene reports about itself. Call it for each report among its effects.
     pub fn report(&self, report: &Report, context: &LayoutContext) {
         if let (Report::Displayed, Some(embedded)) = (report, &self.embedded) {
-            return embedded.displayed();
+            return embedded.scene_displayed(context.to_json());
         }
         self.reporter
             .scene_reported(report.event_type(), report.body(), context.to_json());
@@ -141,14 +142,25 @@ impl SceneSession {
 
     /// Runs actions in the background.
     pub fn run_actions(&self, actions: &Map<String, Value>, context: &LayoutContext) {
+        // They run on without the future, which only carries their outcomes.
+        drop(self.run_actions_for_outcomes(actions, context));
+    }
+
+    /// Like [`Self::run_actions`], and tells how each action ended.
+    ///
+    /// They run to their end even if the returned future is dropped.
+    pub fn run_actions_for_outcomes(
+        &self,
+        actions: &Map<String, Value>,
+        context: &LayoutContext,
+    ) -> impl Future<Output = Vec<(String, ActionOutcome)>> + Send + use<> {
         let origin = SceneOrigin {
             reporter: self.reporter.clone(),
             layout: context.to_json(),
         };
         let is_user_interaction = context.cause == Cause::User;
         let context = ActionContext::of_scene(is_user_interaction, origin);
-        // They run on without the future, which only carries their outcomes.
-        drop(self.scenes.actions.run(actions, context));
+        self.scenes.actions.run(actions, context)
     }
 
     /// Stores the answers of a form as attributes. Returns the first failure.

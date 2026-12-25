@@ -23,7 +23,8 @@ pub enum TriggerEvent {
 /// for each value.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SessionState {
-    /// Set while the app is in the foreground, and different each time it gets there.
+    /// Set while the app is in the foreground. The same again after a break of at most half an
+    /// hour, also across a restart.
     pub session_id: Option<String>,
     /// The app version, when it differs from the one that ran last.
     pub new_version: Option<String>,

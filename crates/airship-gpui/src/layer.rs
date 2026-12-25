@@ -1,7 +1,9 @@
 use airship::DisplayOutcome;
 use airship_preference_view::PreferenceCenterView;
 use airship_scene_view::{SceneView, SceneViewEvent};
-use airship_ui::{Button, Modal, Scheme, Toast, ToastEdge, ToastEvent, ToastOptions};
+use airship_ui::{
+    Button, Modal, Scheme, Toast, ToastEdge, ToastEvent, ToastOptions, track_presses,
+};
 use futures::channel::oneshot;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString,
@@ -12,7 +14,7 @@ use crate::{
     lifecycle,
     preferences::preference_center,
     presence::{Presence, Present, presence_marker},
-    scene,
+    scene::{self, ShownMessage},
     sdk::Sdk,
     stage::{self, Display},
 };
@@ -118,8 +120,11 @@ impl AirshipLayer {
     }
 
     pub(crate) fn show(&mut self, display: Display, window: &mut Window, cx: &mut Context<Self>) {
-        let details = &display.message.details;
-        let view = scene::open(display.layout.clone(), details, window, cx);
+        let message = ShownMessage {
+            details: display.message.details.clone(),
+            session: display.session.clone(),
+        };
+        let view = scene::open(display.layout.clone(), message, window, cx);
         let id = display.id;
         let events = cx.subscribe(&view, move |this, _, event, cx| this.follow(id, event, cx));
         self.scenes.push(Scene {
@@ -323,6 +328,7 @@ impl Render for AirshipLayer {
         div()
             .absolute()
             .child(presence_marker(cx))
+            .child(track_presses())
             .children(below.into_iter().map(|scene| scene.view.clone()))
             .children(preference_center)
             .children(above.into_iter().map(|scene| scene.view.clone()))

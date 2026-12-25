@@ -139,6 +139,20 @@ fn the_mouse_chooses(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_option_without_a_label_has_a_row_as_tall_as_the_others(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    let options = [("none", ""), ("some", "Some"), ("all", "All")];
+    let options = options.map(|(value, label)| SelectOption::new(value, label));
+    select.update(cx, |select, cx| {
+        select.set_options(options.into(), cx);
+    });
+
+    click(cx, "select");
+    click_row(cx, 1);
+    assert_eq!(selected(&select, cx).as_deref(), Some("some"));
+}
+
+#[gpui::test]
 fn escape_closes_the_options_before_the_modal(cx: &mut TestAppContext) {
     let (select, stage, cx) = host(cx);
     let dismissed = |cx: &VisualTestContext| stage.read_with(cx, |stage, _| stage.state.dismissed);
@@ -205,4 +219,87 @@ fn a_disabled_select_does_not_open(cx: &mut TestAppContext) {
     click(cx, "select");
     press(cx, "tab enter");
     assert!(!is_open(&select, cx));
+}
+
+/// A select with a choice that the user can take back.
+fn clearable(cx: &mut TestAppContext) -> (Entity<Select>, &mut VisualTestContext) {
+    let (select, _, cx) = host(cx);
+    select.update(cx, |select, cx| {
+        select.set_placeholder("Any country", cx);
+        select.set_clearable(true, cx);
+        select.set_selected(Some("germany"), cx);
+    });
+    cx.run_until_parked();
+    (select, cx)
+}
+
+#[gpui::test]
+fn the_row_above_the_options_takes_the_choice_back(cx: &mut TestAppContext) {
+    let (select, cx) = clearable(cx);
+    let mut events = cx.events(&select);
+    press(cx, "tab enter home enter");
+    assert_eq!(selected(&select, cx), None);
+    assert_eq!(events.try_recv().ok(), Some(SelectEvent::Changed));
+
+    // With nothing chosen the list opens at that row, and it changes nothing.
+    press(cx, "enter enter");
+    assert!(!is_open(&select, cx));
+    assert!(events.try_recv().is_err());
+
+    press(cx, "enter down enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("åland"));
+    press(cx, "enter up enter");
+    assert_eq!(selected(&select, cx), None);
+    press(cx, "enter end enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("nepal"));
+}
+
+#[gpui::test]
+fn the_mouse_takes_the_choice_back(cx: &mut TestAppContext) {
+    let (select, cx) = clearable(cx);
+    click(cx, "select");
+    click_row(cx, 0);
+    assert_eq!(selected(&select, cx), None);
+    assert!(!is_open(&select, cx));
+
+    click(cx, "select");
+    click_row(cx, 1);
+    assert_eq!(selected(&select, cx).as_deref(), Some("åland"));
+}
+
+#[gpui::test]
+fn typing_looks_among_the_options_only(cx: &mut TestAppContext) {
+    let (select, cx) = clearable(cx);
+    press(cx, "tab");
+    cx.simulate_input("indo");
+    press(cx, "enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("indonesia"));
+    // The row above the options is no option to find.
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.simulate_input("any");
+    press(cx, "enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("indonesia"));
+}
+
+/// The row counts as one of the entries, and it is the chosen one while no
+/// option is.
+#[gpui::test]
+fn a_screen_reader_finds_the_row_that_takes_the_choice_back(cx: &mut TestAppContext) {
+    let (select, cx) = clearable(cx);
+    cx.simulate_accessibility_activation();
+    press(cx, "tab enter");
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility is on");
+    for fact in [r#""label": "Any country""#, r#""size_of_set": 7"#] {
+        assert!(tree.contains(fact), "{fact} is missing from {tree}");
+    }
+    assert_eq!(tree.matches(r#""selected": true"#).count(), 1, "{tree}");
+
+    press(cx, "home enter enter");
+    assert_eq!(selected(&select, cx), None);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility is on");
+    assert_eq!(tree.matches(r#""selected": true"#).count(), 1, "{tree}");
 }

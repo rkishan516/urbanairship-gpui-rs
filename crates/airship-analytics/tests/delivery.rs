@@ -279,6 +279,7 @@ async fn a_batch_that_is_too_large_is_sent_in_parts() {
 #[tokio::test]
 async fn a_failing_endpoint_does_not_hold_up_the_other() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.harness.transport.set_handler(|request| {
         let status = if request.url.contains(WARP9) {
             503
@@ -318,13 +319,13 @@ async fn unsent_events_survive_a_restart() {
 
 #[tokio::test]
 async fn events_wait_for_a_channel_even_across_a_restart() {
-    let f = Fixture::new();
+    let f = Fixture::patient(Default::default());
     f.identity.channel.send_replace(None);
     f.track("one").await;
     f.advance(Duration::from_secs(3600)).await;
     assert!(f.requests("").is_empty());
 
-    let restarted = Fixture::restart(f.harness.storage.clone());
+    let restarted = Fixture::patient(f.harness.storage.clone());
     restarted.identity.channel.send_replace(None);
     settle().await;
     restarted
@@ -469,7 +470,7 @@ async fn flush_sends_without_waiting_for_the_schedule() {
 
 #[tokio::test]
 async fn flush_leaves_events_that_have_no_channel_yet() {
-    let f = Fixture::new();
+    let f = Fixture::patient(Default::default());
     f.track("one").await;
     settle().await;
     f.identity.channel.send_replace(None);
@@ -540,7 +541,7 @@ fn calls_can_be_awaited_outside_tokio() {
 
 #[tokio::test]
 async fn what_happened_before_there_was_a_channel_keeps_its_contact() {
-    let f = Fixture::new();
+    let f = Fixture::patient(Default::default());
     f.identity.channel.send_replace(None);
     f.track("one").await;
     f.analytics.set_metered_usage_enabled(true);
@@ -562,4 +563,17 @@ async fn what_happened_before_there_was_a_channel_keeps_its_contact() {
     let usage = f.requests(USAGE);
     let usage = airship_core::testing::json_body(&usage[0]);
     assert_eq!(usage["usage"][0]["contact_id"], "contact-1");
+}
+
+#[tokio::test]
+async fn a_custom_event_is_refused_while_there_is_no_channel() {
+    let f = Fixture::new();
+    f.identity.channel.send_replace(None);
+    let refused = f.analytics.track(CustomEvent::new("one")).await;
+    assert_eq!(refused, Err(Error::MissingChannel));
+
+    f.identity.channel.send_replace(Some("channel-1".into()));
+    f.track("two").await;
+    f.deliver().await;
+    assert_eq!(f.sent_names(), ["two"]);
 }

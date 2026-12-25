@@ -35,6 +35,7 @@ Payloads of the app and contact sources are concatenated. A malformed item is dr
 | --- | --- |
 | `type` | `in_app_message`, `actions` or `deferred`; the member of that content is `message`, `actions`, `deferred` |
 | `priority` | lower first, default 0 |
+| `last_updated` | ISO 8601, breaks ties between schedules of one priority; without it `created` counts, while web never shows the message |
 | `limit` | executions, default 1, 0 is unlimited |
 | `interval` | seconds to rest after an execution |
 | `edit_grace_period` | days an ended schedule is remembered |
@@ -50,6 +51,10 @@ Payloads of the app and contact sources are concatenated. A malformed item is dr
 | `queue` | schedules in one queue prepare a few at a time. Unconfirmed |
 | `ledger_config`, `limit_config`, `variant_audience` | see below. Unconfirmed |
 | `min_sdk_version` | ignored: it names mobile SDK versions, and web does not read it |
+
+A date without a time is its midnight in UTC. A `created` or `last_updated` that is no date counts as
+missing. A schedule whose `start` or `end` is no date is dropped, since it could show at the wrong
+time (ours).
 
 A schedule that leaves the listing ends at that moment. When it returns or its `end` moves, it
 resumes with its counts.
@@ -102,6 +107,10 @@ An unknown type never counts. `region_enter` and `region_exit` are among them, a
 first run of an app does not fire `version` is unconfirmed. An update is news until a listing that is
 not the cached one has arrived, in a later run if need be (ours).
 
+A session ends when the user stays away for more than half an hour. A restart alone does not end it.
+While the app is in front the time is stored every five minutes, so after a crash the break seems up
+to that much longer than it was (ours).
+
 ```json
 { "type": "chain", "id": "c", "goal": 1, "children": [
     { "trigger": { "id": "a", "type": "foreground", "goal": 3 }, "is_sticky": true },
@@ -115,10 +124,14 @@ counts only after those before it. When the parent counts, children start over u
 are unconfirmed for web. Progress is stored by trigger id.
 
 A schedule that is new in a listing also counts events of the last 30 seconds, at most 100. This rule
-comes from Android. The first listing after a start counts everything since the start. Neither
-counts what another contact did (ours). An event from between two logins that the server has not
-confirmed yet has no known owner. It counts for 30 seconds, and then only for the same contact. That
-the app started or came to the foreground counts for whoever it is.
+comes from Android. The first listing after a start, which is the stored one if there is one, counts
+everything since the start. Neither counts what another contact did (ours). An event from between two
+logins that the server has not confirmed yet has no known owner. It counts for 30 seconds, and then
+only for the same contact. That the app started or came to the foreground counts for whoever it is.
+
+Such an event keeps the time when it happened. The order of the messages and the end of a `delay`
+are then as if the listing had been there before it (ours). Web was measured to count these events
+too, but as if they had all happened at once.
 
 ## Delay
 
@@ -162,11 +175,27 @@ doubling up to 5 minutes (this SDK's numbers).
 
 Right before a display the listing is checked again, the application is asked, and the frequency
 limits are charged. The application has 10 seconds to answer, then it counts as a refusal (this SDK's
-number). A refused message is asked about again after 15 seconds.
+number).
 
-One message is on screen at a time, lowest `priority` first, ties by trigger time. The display
-interval runs from the end of a display. Embedded messages and actions take no turn. Actions ignore
-a pause.
+A refused message is asked about again after 15 seconds. That happens earlier when a pause ends,
+another message closes, the screen changes, the app comes to the front, or the application says that
+its answer may have changed. Web asks once, as soon as the message is prepared, and not again before
+the page is loaded anew. This SDK asks again on purpose, so that a message the application had no
+time for is not lost.
+
+One message is on screen at a time, lowest `priority` first, then the one that was triggered first,
+then the one that was edited last. The display interval runs from the end of a display. Embedded
+messages and actions take no turn. Actions ignore a pause.
+
+The last of the three rules is the one of Airship's guide, "the more recently updated message
+appears first". Web was measured to follow the first two only. Messages that one event triggered show
+there in the order of the listing at the first visit, and in the order of their ids at the next. This
+SDK keeps the rule of the guide, because it gives the same order at every start.
+
+After a pause all messages that waited show one after the other, also when the engine started paused.
+Web shows one of them, and the others wait until something else moves its queue, such as another
+message that is triggered. This differs on purpose. The guide describes a pause as a delay and no
+more.
 
 After a restart, a schedule that was waiting is prepared again. One that was on screen counts as
 executed and reports `interrupted`; an embedded one is offered again instead. An execution that was
@@ -189,6 +218,20 @@ a single event. The other order would lose the message instead.
 An embedded message that no view has shown yet is taken back when its schedule was edited, left the
 listing, or ended. After an edit it is prepared again. Taken back or offered again, it is charged to
 each frequency constraint once per trigger.
+
+### Views of an embedded message
+
+Every view with the id shows a copy of the message, on a page of its own. Each copy sends an
+`in_app_display`, and only the first says `is_first_display: true`. A dismissal in one view closes
+all of them, with one resolution, whose `display_time` runs from the last display.
+
+A view that goes away reports nothing, and the message stays on offer. The next view starts on the
+first page and is another display in the same trigger session.
+
+All views, at the same time or one after the other, add to one history of pages. `viewed_count` goes
+on, a pager that was completed stays completed and is not reported again, and one summary holds the
+pages of all views. The history runs on the wall clock, also while no view is there. It ends with the
+process, and an app that starts again begins a new one.
 
 ## Frequency constraints
 
@@ -295,5 +338,5 @@ Children are `multiple_choice`, `single_choice`, `score`, `toggle`, `text_input`
 ## Impressions
 
 Usage of type `in_app_experience_impression`, for schedules with a `product_id`, sent on display.
-An embedded message that comes back within one trigger session counts again only after more than
-30 minutes.
+An embedded message that is displayed again within one trigger session counts again only after more
+than 30 minutes, whether in a second view or in a new one.

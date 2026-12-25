@@ -54,6 +54,57 @@ async fn nothing_is_recorded_while_analytics_are_off() {
 }
 
 #[tokio::test]
+async fn analytics_are_enabled_only_with_a_channel() {
+    let f = Fixture::new();
+    assert!(f.analytics.is_enabled());
+    f.identity.channel.send_replace(None);
+    assert!(!f.analytics.is_enabled());
+}
+
+#[tokio::test]
+async fn an_event_is_checked_before_the_channel_and_the_channel_before_privacy() {
+    // What is in effect, and the answers without a channel and with one.
+    let missing = Err(Error::MissingChannel);
+    let table = [
+        ([].into(), missing.clone(), Ok(())),
+        (
+            [Feature::Analytics].into(),
+            missing.clone(),
+            Err(Error::AnalyticsDisabled),
+        ),
+        (
+            Feature::ALL.into(),
+            missing,
+            Err(Error::DataCollectionDisabled),
+        ),
+    ];
+    for (off, without_channel, with_channel) in table {
+        let f = Fixture::new();
+        let off: airship_core::FeatureSet = off;
+        f.harness.context.privacy.disable(off.clone()).unwrap();
+        for (channel, answer) in [(None, without_channel), (Some("channel-1"), with_channel)] {
+            f.identity.channel.send_replace(channel.map(Into::into));
+            let row = format!("off: {off:?}, channel: {channel:?}");
+            let tracked = f.analytics.track(CustomEvent::new("app_opened")).await;
+            assert_eq!(tracked.map(drop), answer, "{row}");
+            let invalid = f.analytics.track(CustomEvent::new("")).await;
+            assert!(matches!(invalid, Err(Error::Validation(_))), "{row}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_screen_is_refused_for_the_analytics_whatever_else_is_off() {
+    for off in [vec![Feature::Analytics], Feature::ALL.to_vec()] {
+        let f = Fixture::new();
+        f.harness.context.privacy.disable(off).unwrap();
+        let refused = Err(Error::AnalyticsDisabled);
+        assert_eq!(f.analytics.track_screen("home").await, refused);
+        assert_eq!(f.analytics.clear_screen().await, refused);
+    }
+}
+
+#[tokio::test]
 async fn turning_analytics_off_discards_queued_reports() {
     for by_handle in [true, false] {
         let f = Fixture::new();
@@ -88,15 +139,72 @@ async fn what_happens_right_after_analytics_came_back_is_reported() {
     f.analytics.notification_clicked("push-1").unwrap();
     let button = f.analytics.notification_button_clicked("push-1", "yes");
     button.unwrap();
-    let session = f.analytics.session_id();
-    assert!(session.is_some());
-
     f.deliver().await;
-    assert_eq!(f.analytics.session_id(), session);
     assert_eq!(f.sent_names(), ["button--yes"]);
     let web_events = f.sent(WEB_EVENTS);
     let types: Vec<_> = web_events.iter().map(|e| &e["event_type"]).collect();
-    assert_eq!(types, ["session", "click"]);
+    assert_eq!(types, ["click"]);
+}
+
+/// As measured on the Web SDK, apart from the storage.
+#[tokio::test]
+async fn a_session_that_began_while_analytics_were_off_is_only_named_in_events() {
+    let f = Fixture::new();
+    f.analytics.set_enabled(false).unwrap();
+    f.analytics.app_init();
+    f.analytics.foreground();
+    let privacy = &f.harness.context.privacy;
+    privacy.disable([Feature::Push]).unwrap();
+    let stored = f.harness.storage.get("analytics_session").unwrap();
+    assert_eq!(stored, None);
+
+    f.analytics.set_enabled(true).unwrap();
+    f.analytics.track(CustomEvent::new("one")).await.unwrap();
+    f.deliver().await;
+    let session = f.analytics.session_id();
+    assert!(session.is_some());
+    assert_eq!(f.sent(WARP9)[0]["data"]["session_id"], json!(session));
+    assert!(f.sent(WEB_EVENTS).is_empty());
+
+    let restarted = Fixture::restart(f.harness.storage.clone());
+    restarted.analytics.app_init();
+    restarted.deliver().await;
+    assert_eq!(restarted.analytics.session_id(), session);
+    assert!(restarted.sent(WEB_EVENTS).is_empty());
+}
+
+/// As measured on the Web SDK.
+#[tokio::test]
+async fn switching_analytics_off_ends_the_session_until_a_start_after_a_break() {
+    let f = Fixture::new();
+    f.analytics.app_init();
+    f.deliver().await;
+    assert_eq!(f.sent(WEB_EVENTS).len(), 1);
+    f.analytics.set_enabled(false).unwrap();
+    f.analytics.set_enabled(true).unwrap();
+    f.analytics.background();
+    f.analytics.foreground();
+    f.analytics.track(CustomEvent::new("one")).await.unwrap();
+    f.deliver().await;
+    assert_eq!(f.sent(WARP9)[0]["data"].get("session_id"), None);
+    assert_eq!(f.sent(WEB_EVENTS).len(), 1);
+
+    let mut storage = f.harness.storage.clone();
+    for (minutes, begins) in [(5, false), (36, true)] {
+        let later = Fixture::restart(storage);
+        later.advance(Duration::from_secs(minutes * 60)).await;
+        later.analytics.app_init();
+        later
+            .analytics
+            .track(CustomEvent::new("two"))
+            .await
+            .unwrap();
+        later.deliver().await;
+        let event = &later.sent(WARP9)[0];
+        assert_eq!(event["data"].get("session_id").is_some(), begins);
+        assert_eq!(later.sent(WEB_EVENTS).len(), usize::from(begins));
+        storage = later.harness.storage.clone();
+    }
 }
 
 /// The reporter keeps going until it is refused, so the change always arrives in the middle.
@@ -155,8 +263,10 @@ async fn a_remote_switch_off_holds_reports_back_and_keeps_them() {
     f.analytics.set_metered_usage_enabled(true);
     let identifiers = f.analytics.associated_identifiers();
     identifiers.edit().add("a", "1").apply().await.unwrap();
+    f.analytics.app_init();
     f.analytics.track(CustomEvent::new("one")).await.unwrap();
     let session = f.analytics.session_id();
+    assert!(session.is_some());
     let privacy = f.harness.context.privacy.clone();
     privacy.set_remotely_disabled(Feature::ALL.into());
     assert!(f.analytics.track(CustomEvent::new("two")).await.is_err());
@@ -192,18 +302,14 @@ async fn a_remote_switch_off_is_not_time_on_a_screen() {
 }
 
 #[tokio::test]
-async fn a_remote_switch_off_is_told_from_a_data_collection_opt_out() {
+async fn a_remote_switch_off_of_everything_answers_as_an_opt_out() {
     let f = Fixture::new();
     let privacy = f.harness.context.privacy.clone();
     privacy.set_remotely_disabled(Feature::ALL.into());
     let tracked = f.analytics.track(CustomEvent::new("one")).await;
-    assert_eq!(tracked, Err(Error::AnalyticsDisabled));
-    let recorded = f.analytics.record_usage(usage("u-1")).await;
-    assert_eq!(recorded, Err(Error::AnalyticsDisabled));
-
-    privacy.set_data_collection_enabled(false).unwrap();
-    let tracked = f.analytics.track(CustomEvent::new("one")).await;
     assert_eq!(tracked, Err(Error::DataCollectionDisabled));
+    let recorded = f.analytics.record_usage(usage("u-1")).await;
+    assert_eq!(recorded, Err(Error::DataCollectionDisabled));
 }
 
 #[tokio::test]

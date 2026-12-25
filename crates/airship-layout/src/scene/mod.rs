@@ -12,6 +12,7 @@ mod deadline;
 mod field;
 mod form;
 mod gesture;
+mod inference;
 mod input;
 mod outcome;
 mod pager;
@@ -35,8 +36,8 @@ pub use async_view::AsyncViewPhase;
 pub use field::FieldStatus;
 pub use form::FormStatus;
 pub use protocol::{
-    AsyncViewError, AttributeChange, ChannelRegistration, InputToValidate, InputVerdict,
-    SceneEffect, SceneEvent, Swipe, ValidationRequestId,
+    AsyncViewError, AttributeChange, ChannelRegistration, InferenceRequestId, InputToValidate,
+    InputVerdict, SceneEffect, SceneEvent, Swipe, ValidationRequestId,
 };
 pub use query::{PagerPosition, VideoPlayback};
 
@@ -86,6 +87,9 @@ pub struct SceneState {
     next_request: u64,
     latest_pager: Option<usize>,
     latest_form: Option<usize>,
+    /// Whether the app's model that reads text can be used. `None` until the
+    /// host says that it has one.
+    text_inference: Option<bool>,
 
     queue: VecDeque<Work>,
     effects: Vec<SceneEffect>,
@@ -134,6 +138,7 @@ impl SceneState {
             next_request: 0,
             latest_pager: None,
             latest_form: None,
+            text_inference: None,
             queue: VecDeque::new(),
             effects: Vec::new(),
             layout,
@@ -171,6 +176,7 @@ impl SceneState {
             SceneEvent::TextChanged { input, text } => self.change_text(input, text),
             SceneEvent::SmsLocaleSelected { input, index } => self.select_locale(input, index),
             SceneEvent::OptionSelected { dropdown, index } => self.select_option(dropdown, index),
+            SceneEvent::OptionCleared { dropdown } => self.clear_option(dropdown),
             SceneEvent::ScoreSelected { input, score } => self.select_score(input, score),
             SceneEvent::PagerSwiped { pager, swipe } => self.swipe_pager(pager, swipe),
             SceneEvent::PagerTapped { pager, x, y } => self.tap_pager(pager, x, y),
@@ -195,6 +201,10 @@ impl SceneState {
             SceneEvent::InputValidated { request, verdict } => {
                 self.input_validated(request, verdict);
             }
+            SceneEvent::TextInferenceChanged { is_available } => {
+                self.text_inference = Some(is_available);
+            }
+            SceneEvent::TextInferred { request, output } => self.text_inferred(request, output),
             SceneEvent::AsyncViewLoaded {
                 controller,
                 content,
@@ -254,6 +264,7 @@ impl SceneState {
             let mut has_changed = self.refresh_contexts();
             has_changed |= self.refresh_pagers();
             has_changed |= self.refresh_forms();
+            has_changed |= self.refresh_inferences();
             self.refresh_triggers();
             has_changed |= self.refresh_toggle_layouts();
             has_changed |= self.refresh_shown();

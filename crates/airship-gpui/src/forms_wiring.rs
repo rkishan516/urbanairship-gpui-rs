@@ -128,15 +128,17 @@ struct OptIn(Airship);
 
 #[async_trait]
 impl OptInServices for OptIn {
-    /// Never [`OptInStatus::Permitted`]: a user who opted out is asked, not opted in silently.
+    /// Never [`OptInStatus::Permitted`], so that nobody is opted in without a question.
     async fn status(&self) -> OptInStatus {
         let push = self.0.push();
         if push.is_opted_in() {
             OptInStatus::OptedIn
-        } else if self.0.can_register().await {
-            OptInStatus::Undecided
-        } else {
+        } else if !self.0.can_register().await {
             OptInStatus::Unavailable
+        } else if push.has_opted_out() {
+            OptInStatus::OptedOut
+        } else {
+            OptInStatus::Undecided
         }
     }
 

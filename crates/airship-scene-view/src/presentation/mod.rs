@@ -12,17 +12,18 @@ use airship_layout::model::{
 };
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
-use airship_ui::{RoundClip, round_clip};
+use airship_ui::{FocusRing, RoundClip, focus_ring_layer, round_clip, shows_focus_ring};
 use gpui::{
-    Anchored, AnyElement, Bounds, Context, Div, Hsla, KeyDownEvent, Length, Pixels, Stateful,
-    Window, anchored, canvas, div, point, prelude::*, px, relative,
+    Anchored, AnyElement, Bounds, Context, Corners, Div, Hsla, KeyDownEvent, Length, Modifiers,
+    MouseButton, Pixels, Stateful, Window, anchored, canvas, div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::{ease, exit_duration};
 
-use crate::scene_view::{Phase, SceneView};
-use crate::style::{self, Extent, Slot};
+use crate::draw::can_scroll;
+use crate::scene_view::{Phase, PressOn, SceneView};
+use crate::style::{self, Extent, Shrink, Slot};
 
 /// The box that a placement puts around the layout.
 struct Panel {
@@ -114,8 +115,13 @@ impl SceneView {
         matches!(self.state.layout().presentation, Presentation::Banner(_))
     }
 
-    pub(crate) fn is_modal(&self) -> bool {
-        matches!(self.state.layout().presentation, Presentation::Modal(_))
+    /// Whether the scene keeps the user from the app until it is closed.
+    pub(crate) fn takes_window(&self) -> bool {
+        let Presentation::Modal(modal) = &self.state.layout().presentation else {
+            return false;
+        };
+        let placement = modal.placements.resolve(self.state.environment());
+        !placement.web.ignore_shade
     }
 
     /// The layout in its box, with the keys that work everywhere in it.
@@ -149,6 +155,11 @@ impl SceneView {
         let background = background.map(|it| style::hsla(self.state.color(it)));
         inside.behind = background.filter(Hsla::is_opaque);
         let view = self.state.layout().view.clone();
+        let hugs = !inside.height.is_known();
+        let scrolls = hugs && can_scroll(&view);
+        if scrolls {
+            inside.shrink = Shrink::ToRoom;
+        }
         let content = self.draw(&view, inside, window, cx);
 
         let mut element = div()
@@ -157,17 +168,25 @@ impl SceneView {
             .relative()
             .flex()
             .flex_col();
-        element = style::round(slot.apply(element), corners)
-            .max_w_full()
-            .max_h_full();
+        element = style::round(slot.apply(element), corners).max_w_full();
+        // In the Web SDK, content that cannot scroll makes its box higher than the window.
+        let outgrows_window = hugs && !scrolls && panel.room.is_some();
+        if !outgrows_window {
+            element = element.max_h_full();
+        }
         let limits = element.style();
         let within_width = |it| limit(it, panel.room.map(Room::across));
         let within_height = |it| limit(it, panel.room.map(Room::down));
         limits.min_size.width = size.min_width.and_then(within_width);
         limits.min_size.height = size.min_height.and_then(within_height);
         limits.max_size.width = (size.max_width.and_then(within_width)).or(limits.max_size.width);
-        limits.max_size.height =
-            (size.max_height.and_then(within_height)).or(limits.max_size.height);
+        limits.max_size.height = match size.max_height {
+            Some(Dimension::Points(value)) if outgrows_window => Some(style::points(value).into()),
+            Some(other) => within_height(other),
+            None => None,
+        }
+        .or(limits.max_size.height);
+        let border = style::points(border_width);
         if let Some(color) = background {
             element = element.bg(color);
         }
@@ -176,12 +195,37 @@ impl SceneView {
         if let Some(shadow) = shadow.and_then(|it| style::shadow(it, &self.state)) {
             element = element.shadow(vec![shadow]);
         }
+        let ring = self.panel_ring(window, cx);
+        let radii = Corners {
+            top_left: style::points(corners.top_left),
+            top_right: style::points(corners.top_right),
+            bottom_right: style::points(corners.bottom_right),
+            bottom_left: style::points(corners.bottom_left),
+        };
+        // The content covers what is inside the edge, as in a browser.
         let element = element
             .overflow_hidden()
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.is_press_taken = false))
+            .children(ring.map(|ring| focus_ring_layer(ring, radii, border)))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.is_press_taken = false;
+                this.texts.press = PressOn::Nothing;
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
             .child(self.measure_frame(cx))
+            .child(self.follow_selection(cx))
             .children(content);
-        round_clip(element)
+        round_clip(element).focus_ring_outside(ring)
+    }
+
+    /// The ring of the scene as a whole, while it has the keyboard itself.
+    fn panel_ring(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusRing> {
+        let is_stop = match self.state.layout().presentation {
+            Presentation::Modal(_) => !self.draws_stop.get(),
+            Presentation::Banner(_) => self.state.is_message_tappable(),
+            Presentation::Embedded(_) => false,
+        };
+        let is_marked = is_stop && shows_focus_ring(&"panel".into(), &self.focus, window, cx);
+        is_marked.then_some(FocusRing::Auto)
     }
 
     /// Tells the scene how large it is, for the selectors that ask.
@@ -217,6 +261,14 @@ impl SceneView {
     }
 
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "a"
+            && event.keystroke.modifiers == Modifiers::secondary_key(cx)
+            && self.host_style.selectable_text
+        {
+            self.select_all(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.modifiers.modified() {
             return;
         }

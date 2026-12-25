@@ -22,7 +22,7 @@ use crate::{
     identifiers::{self, AssociatedIdentifiers, Identifiers},
     outbox::Record,
     screen::{Screen, Visit},
-    session::{Activity, Session, Sessions},
+    session::Sessions,
 };
 
 /// Proof that an event is queued.
@@ -32,10 +32,11 @@ pub struct Tracked {
     pub operation_id: String,
 }
 
-/// When something happened, and to whom.
+/// When and where something happened, and to whom.
 #[derive(Debug, Clone)]
 pub(crate) struct Moment {
     pub now_ms: i64,
+    pub url: Option<String>,
     pub contact: Option<ContactId>,
 }
 
@@ -85,8 +86,12 @@ impl Analytics {
         }
     }
 
+    /// Whether a report could be sent now: the feature is on and there is a channel. Ask
+    /// [`PrivacyManager::is_enabled`](airship_core::PrivacyManager::is_enabled) for the feature
+    /// alone.
     pub fn is_enabled(&self) -> bool {
         self.recorder.core.privacy.is_enabled(Feature::Analytics)
+            && self.recorder.identity.has_channel()
     }
 
     /// Turning analytics off discards every report that has not been sent, and the associated
@@ -113,6 +118,15 @@ impl Analytics {
     }
 
     /// Validates the event and queues it.
+    ///
+    /// Fails with the first of these that applies, as the Web SDK does: [`Error::Validation`] for
+    /// an event it cannot report, [`Error::MissingChannel`] while there is no channel, and an
+    /// error that [`is_reporting_disabled`](Error::is_reporting_disabled) while analytics are off.
+    ///
+    /// With
+    /// [`custom_events_wait_for_channel`](airship_core::ConfigBuilder::custom_events_wait_for_channel)
+    /// the event is kept instead, and sent once there is a channel. It is also kept while the SDK
+    /// replaces a channel that the server lost.
     pub async fn track(&self, event: CustomEvent) -> Result<Tracked> {
         let now = self.moment();
         self.run(move |recorder| recorder.track(&event, &now)).await
@@ -136,8 +150,18 @@ impl Analytics {
         self.recorder.presence.lock().screen.name().map(Into::into)
     }
 
+    /// Where the user is, as an address. A custom event that names no interaction id reports
+    /// the last address given here before [`track`](Self::track) was called. The Web SDK takes
+    /// the address of the page a little earlier, when the event is made. Kept for this run only,
+    /// whatever the privacy choices are.
+    pub fn set_url(&self, url: impl Into<String>) {
+        self.recorder.presence.lock().url = Some(url.into());
+    }
+
+    /// Names the session in every report. A session begins with a run of the application, and
+    /// there is none for the rest of a run in which analytics were switched off.
     pub fn session_id(&self) -> Option<String> {
-        self.recorder.sessions.current_id()
+        self.recorder.sessions.current().map(|session| session.id)
     }
 
     /// The application's own ids for this channel, such as those of another analytics product.
@@ -149,7 +173,7 @@ impl Analytics {
     pub fn app_init(&self) {
         let recorder = &self.recorder;
         recorder.core.app_events.emit(AppEvent::AppInit);
-        recorder.arrive(&self.moment());
+        recorder.arrive(&self.moment(), true);
     }
 
     /// The application became active. Repeated calls without [`background`](Self::background)
@@ -165,7 +189,7 @@ impl Analytics {
             presence.screen.resume(now.now_ms);
         }
         recorder.core.app_events.emit(AppEvent::Foreground);
-        recorder.arrive(&now);
+        recorder.arrive(&now, false);
     }
 
     /// The application is no longer active. Ends the current screen visit, which resumes on
@@ -203,11 +227,13 @@ impl Analytics {
         self.recorder.core.runtime.run(flush).await
     }
 
-    /// Taken when the app calls, because recording may happen after the contact has changed.
+    /// Taken when the app calls, because recording may happen after the contact or the address
+    /// has changed.
     pub(crate) fn moment(&self) -> Moment {
         let recorder = &self.recorder;
         Moment {
             now_ms: recorder.core.clock.now_ms(),
+            url: recorder.presence.lock().url.clone(),
             contact: recorder.identity.current_contact_id(),
         }
     }
@@ -248,6 +274,8 @@ struct Presence {
     /// Whether analytics are not in effect.
     is_paused: bool,
     screen: Screen,
+    /// The address the application reported last.
+    url: Option<String>,
 }
 
 /// Turns what happened into queued reports and app events.
@@ -266,14 +294,8 @@ impl Recorder {
     /// Refuses when analytics are off. They cannot be turned off while the guard lives.
     pub fn require_enabled(&self) -> Result<ReentrantMutexGuard<'_, ()>> {
         let recording = self.recording.lock();
-        let privacy = &self.core.privacy;
-        if privacy.is_enabled(Feature::Analytics) {
-            Ok(recording)
-        } else if privacy.chosen().is_empty() {
-            Err(Error::DataCollectionDisabled)
-        } else {
-            Err(Error::AnalyticsDisabled)
-        }
+        self.core.privacy.require(Feature::Analytics)?;
+        Ok(recording)
     }
 
     /// Discards what was collected under a choice that is no longer among `chosen`. A remote
@@ -284,7 +306,9 @@ impl Recorder {
         let is_paused = !self.core.privacy.is_enabled(Feature::Analytics);
         let mut presence = self.presence.lock();
         let was_paused = std::mem::replace(&mut presence.is_paused, is_paused);
-        if chosen.contains(&Feature::Analytics) {
+        let is_chosen = chosen.contains(&Feature::Analytics);
+        self.sessions.allow(is_chosen);
+        if is_chosen {
             if was_paused && !is_paused {
                 presence.screen.restart(self.core.clock.now_ms());
             }
@@ -292,7 +316,6 @@ impl Recorder {
         }
         presence.screen = Screen::None;
         drop(presence);
-        self.sessions.clear();
         if let Err(error) = self.core.storage.remove(identifiers::KEY) {
             tracing::warn!(%error, "could not remove associated identifiers");
         }
@@ -309,8 +332,7 @@ impl Recorder {
         if let Some(event) = app_event(event_type, &data) {
             self.core.app_events.emit(event);
         }
-        let session = self.session(now);
-        add_common_fields(&mut data, &self.core.locale.get(), &session);
+        add_common_fields(&mut data, &self.core.locale.get(), self.sessions.current());
         Ok(self.enqueue_event(event_type, data, now))
     }
 
@@ -329,10 +351,15 @@ impl Recorder {
     }
 
     fn track(&self, event: &CustomEvent, now: &Moment) -> Result<Tracked> {
-        let _recording = self.require_enabled()?;
+        let _recording = self.recording.lock();
         event.validate()?;
-        let mut data = event.data();
-        if let Some(send_id) = self.session(now).send_id {
+        let waits = self.core.config.custom_events_wait_for_channel;
+        if !waits && !self.identity.has_channel() {
+            return Err(Error::MissingChannel);
+        }
+        self.core.privacy.require(Feature::Analytics)?;
+        let mut data = event.data(now.url.as_deref());
+        if let Some(send_id) = self.sessions.current().and_then(|it| it.send_id) {
             data.insert("conversion_send_id".into(), send_id.into());
         }
         self.report(custom_event::EVENT_TYPE, data, now)
@@ -342,11 +369,11 @@ impl Recorder {
     /// it counts for the right screen.
     fn show_screen(&self, name: Option<String>, now: &Moment) -> Result<()> {
         let _recording = self.recording.lock();
-        if let Err(error) = self.require_enabled() {
+        if !self.core.privacy.is_enabled(Feature::Analytics) {
             if self.core.privacy.chosen().contains(&Feature::Analytics) {
                 self.presence.lock().screen.show(name, now.now_ms);
             }
-            return Err(error);
+            return Err(Error::AnalyticsDisabled);
         }
         self.core
             .app_events
@@ -411,29 +438,20 @@ impl Recorder {
         Ok(())
     }
 
-    fn arrive(&self, now: &Moment) {
-        if let Ok(_recording) = self.require_enabled() {
-            let activity = self.sessions.arrive(now.now_ms);
-            self.report_start(activity, now);
-        }
-    }
-
-    fn session(&self, now: &Moment) -> Session {
-        let activity = self.sessions.for_event(now.now_ms);
-        self.report_start(activity, now)
-    }
-
-    fn report_start(&self, activity: Activity, now: &Moment) -> Session {
-        let Activity { session, started } = activity;
-        if started {
+    /// Reports a session only if analytics are on when it begins, as the Web SDK does.
+    fn arrive(&self, now: &Moment, is_start: bool) {
+        let _recording = self.recording.lock();
+        let Some(session) = self.sessions.arrive(now.now_ms, is_start) else {
+            return;
+        };
+        if self.require_enabled().is_ok() {
             let mut fields = Map::new();
-            fields.insert("session_id".into(), session.id.clone().into());
-            if let Some(send_id) = &session.send_id {
-                fields.insert("send_id".into(), send_id.clone().into());
+            fields.insert("session_id".into(), session.id.into());
+            if let Some(send_id) = session.send_id {
+                fields.insert("send_id".into(), send_id.into());
             }
             self.report_web_event("session", fields, now);
         }
-        session
     }
 
     pub fn report_web_event(&self, event_type: &str, fields: Map<String, Value>, now: &Moment) {

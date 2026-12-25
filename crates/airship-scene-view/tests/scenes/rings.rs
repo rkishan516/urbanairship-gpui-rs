@@ -1,0 +1,183 @@
+//! What shows where the keyboard is. The numbers are those of a browser.
+
+use gpui::{Rgba, TestAppContext, point, px};
+use serde_json::json;
+
+use crate::banner::message;
+use crate::sample::*;
+use crate::support::{BROWSER_RING, Scene, full, layout};
+
+const BLUE: u32 = 0x0078d7;
+
+#[gpui::test]
+fn a_focused_button_has_the_ring_of_a_browser(cx: &mut TestAppContext) {
+    let view = column(vec![button("one", json!({})), button("two", json!({}))]);
+    let mut scene = Scene::settled(cx, full(view));
+    scene.press("tab tab");
+    assert_eq!(scene.lines_around("two"), BROWSER_RING);
+    assert_eq!(scene.lines_around("one"), []);
+}
+
+#[gpui::test]
+fn a_ring_stays_while_the_mouse_moves(cx: &mut TestAppContext) {
+    let view = column(vec![button("one", json!({})), button("two", json!({}))]);
+    let mut scene = Scene::settled(cx, full(view));
+    scene.press("tab");
+    let other = scene.at("two").center();
+    scene.hover(other);
+    assert_eq!(scene.lines_around("one"), BROWSER_RING);
+    scene.click("two");
+    assert_eq!(scene.lines_around("one"), []);
+    assert_eq!(scene.lines_around("two"), []);
+}
+
+#[gpui::test]
+fn a_ring_lies_over_the_border_of_a_control(cx: &mut TestAppContext) {
+    let border = |width: u32| json!({ "border": { "stroke_width": width, "stroke_color": hex("#336699"), "radius": 5 } });
+    let view = column(vec![button("thin", border(1)), button("thick", border(6))]);
+    let mut scene = Scene::settled(cx, full(view));
+    let ring = [(0xffffff, 2., 1.), (0x101010, 2., 0.)];
+    scene.press("tab");
+    assert_eq!(scene.lines_around("thin")[1..], ring);
+    scene.press("tab");
+    assert_eq!(scene.lines_around("thick")[1..], ring);
+}
+
+#[gpui::test]
+fn every_kind_of_choice_has_the_ring(cx: &mut TestAppContext) {
+    let score = json!({
+        "type": "score", "identifier": "rating",
+        "style": { "type": "number_range", "start": 1, "end": 2, "spacing": 2, "bindings": bindings() },
+    });
+    let toggle = json!({ "type": "toggle", "identifier": "news", "style": box_style() });
+    let view = form(vec![toggle, score]);
+    let mut scene = Scene::settled(cx, full(view));
+    scene.press("tab");
+    assert_eq!(scene.lines_around("news"), BROWSER_RING);
+    scene.press("tab");
+    assert_eq!(scene.lines_around("score-1"), BROWSER_RING);
+}
+
+#[gpui::test]
+fn a_scroll_area_has_a_blue_line_inside_its_edge(cx: &mut TestAppContext) {
+    let scroll = json!({
+        "type": "scroll_layout", "direction": "vertical",
+        "view": column(vec![sized_box(3000)]),
+    });
+    let mut scene = Scene::settled(cx, full(scroll));
+    let edge = scene.at("scroll").origin;
+    let fill = |scene: &mut Scene, inside: f32| {
+        let fill = scene.fill_at(edge + point(px(inside), px(100.)));
+        fill.and_then(|fill| fill.as_solid())
+            .map(|color| u32::from(Rgba::from(color)) >> 8)
+    };
+    assert_eq!(fill(&mut scene, 1.), Some(0xeeeeee));
+    scene.press("tab");
+    assert_eq!(fill(&mut scene, 1.), Some(BLUE));
+    assert_eq!(fill(&mut scene, 3.), Some(0xeeeeee));
+}
+
+fn sized_box(height: u32) -> serde_json::Value {
+    let view = sized(json!("100%"), json!(height), empty("#EEEEEE"));
+    list("vertical", vec![view])
+}
+
+#[gpui::test]
+fn the_ring_of_a_pager_lies_below_its_page(cx: &mut TestAppContext) {
+    let filled = |identifier: &str| json!({ "identifier": identifier, "view": empty("#EEEEEE") });
+    let view = tour(json!({}), vec![filled("a"), filled("b")], vec![]);
+    let mut scene = Scene::settled(cx, full(view));
+    scene.press("tab");
+    assert_eq!(scene.lines_around("pages"), BROWSER_RING);
+    let area = scene.at("pages");
+    scene.cx.update(|window, _| {
+        let quads = window.painted_quads();
+        let page = gpui::rgb(0xeeeeee).into();
+        let page = quads.iter().rposition(|quad| quad.background == page);
+        let area = area.scale(window.scale_factor());
+        let ring = quads.iter().rposition(|quad| {
+            quad.bounds.contains(&area.origin)
+                && quad.bounds != area
+                && quad.border_widths.top > px(0.).scale(1.)
+        });
+        assert!(ring.is_some() && ring < page, "{ring:?} {page:?}");
+    });
+}
+
+#[gpui::test]
+fn a_focused_input_has_a_paler_border_and_no_ring(cx: &mut TestAppContext) {
+    let border = json!({ "border": { "stroke_width": 1, "stroke_color": hex("#336699") } });
+    let choice = json!({
+        "type": "dropdown_input", "identifier": "size",
+        "text_appearance": { "font_size": 14, "color": hex("#000000") },
+        "options": [{ "label": "Small", "reporting_value": "s" }],
+    });
+    let view = form(vec![
+        text_input("name", "text", border.clone()),
+        merged(choice, border),
+    ]);
+    let mut scene = Scene::settled(cx, full(view));
+    let strength = |scene: &mut Scene, name| scene.quad_of(name).unwrap().border_color.a;
+    let mut look = |keys: &'static str| {
+        scene.press(keys);
+        let (name, size) = (strength(&mut scene, "name"), strength(&mut scene, "size"));
+        assert!(!scene.lines_around("name").contains(&BROWSER_RING[1]));
+        (name, size)
+    };
+    assert_eq!(look("tab"), (0.7, 1.));
+    assert_eq!(look("tab"), (1., 0.7));
+    scene.click("name");
+    assert_eq!(strength(&mut scene, "name"), 0.7);
+}
+
+#[gpui::test]
+fn the_ring_of_a_banner_shows_outside_of_it(cx: &mut TestAppContext) {
+    let actions = json!({ "open_url": "https://example.com" });
+    let mut scene = Scene::settled(cx, message(json!({ "actions": actions })));
+    scene.press("tab");
+    assert_eq!(scene.lines_around("panel"), BROWSER_RING);
+    let panel = scene.at("panel");
+    // It lies at the top of the window, where there is no room for a ring.
+    let below = panel.bottom_left() + point(px(100.), px(1.5));
+    assert!(scene.shows_line_at(below), "the banner does not cut it");
+}
+
+#[gpui::test]
+fn a_dialog_without_anything_to_focus_has_the_ring_itself(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal_of(column(vec![label("Hello")])));
+    assert_eq!(scene.lines_around("panel"), []);
+    scene.press("a");
+    assert_eq!(scene.lines_around("panel"), BROWSER_RING);
+    let panel = scene.at("panel");
+    let edge = panel.origin + point(px(-1.5), px(100.));
+    assert!(scene.shows_line_at(edge), "the dialog does not cut it");
+}
+
+#[gpui::test]
+fn a_dialog_with_a_stop_has_no_ring(cx: &mut TestAppContext) {
+    let link = label("[Help](https://example.com)");
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": label("Text") });
+    let pages = vec![page("only", json!({}))];
+    let views = [
+        column(vec![button("ok", json!({}))]),
+        column(vec![link]),
+        scroll,
+        tour(json!({}), pages, vec![]),
+        form(vec![text_input("name", "text", json!({}))]),
+    ];
+    for view in views {
+        let kind = view.to_string();
+        let mut scene = Scene::settled(cx, modal_of(view));
+        scene.press("a");
+        assert_eq!(scene.lines_around("panel"), [], "{kind}");
+    }
+}
+
+/// A white dialog in the middle of the window.
+fn modal_of(view: serde_json::Value) -> airship_layout::model::AirshipLayout {
+    let placement = json!({
+        "size": { "width": 300, "height": 200 },
+        "background_color": hex("#FFFFFF"),
+    });
+    layout(&modal(placement, json!({}), view))
+}

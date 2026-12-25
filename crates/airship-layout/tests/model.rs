@@ -5,7 +5,7 @@
 mod support;
 
 use airship_layout::VersionMatcher;
-use airship_layout::environment::{Environment, Extent, WindowSize};
+use airship_layout::environment::{Environment, Extent, Orientation, WindowSize};
 use airship_layout::model::{
     AirshipLayout, Dimension, ItemRole, LayoutColor, LayoutError, LayoutRole, Presentation, Rgba,
     Unsupported, View, ViewKind,
@@ -189,6 +189,29 @@ fn a_placement_follows_the_window() {
     wide.breakpoints.large = 1000.0;
     assert_eq!(wide.window_size(), WindowSize::Large);
     assert_eq!(width(&wide), expected(json!(900)));
+}
+
+/// Read in Chromium from a scene with a selector for each class of the Web SDK 2.25.2.
+#[test]
+fn the_longer_side_of_a_window_is_its_size() {
+    use Orientation::{Landscape, Portrait};
+    use WindowSize::{Large, Medium, Small};
+    let rows = [
+        (600., 1023., Small, Portrait),
+        (600., 1024., Medium, Portrait),
+        (1023., 600., Small, Landscape),
+        (1024., 600., Medium, Landscape),
+        (1919., 900., Medium, Landscape),
+        (1920., 900., Large, Landscape),
+        (900., 1920., Large, Portrait),
+        (700., 700., Small, Portrait),
+        (701., 700., Small, Landscape),
+    ];
+    for (width, height, size, orientation) in rows {
+        let environment = window(width, height);
+        assert_eq!(environment.window_size(), size, "{width} x {height}");
+        assert_eq!(environment.orientation(), orientation, "{width} x {height}");
+    }
 }
 
 #[test]

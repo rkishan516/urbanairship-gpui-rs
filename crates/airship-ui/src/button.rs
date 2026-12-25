@@ -1,10 +1,11 @@
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Interactivity,
-    IntoElement, ParentElement, RenderOnce, Role, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
+    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, Interactivity, IntoElement,
+    ParentElement, RenderOnce, Role, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, hsla, prelude::FluentBuilder,
 };
 
-use crate::focus::{clickable, control_focus, disable, with_focus_ring};
+use crate::focus::{clickable, control_focus, disable, shown_on_focus, shows_focus_ring};
+use crate::focus_ring::FocusRing;
 use crate::round_clip::round_clip;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -23,8 +24,9 @@ pub struct Button {
     id: ElementId,
     base: Stateful<Div>,
     disabled: bool,
+    is_stop_when_disabled: bool,
     focus: Option<FocusHandle>,
-    focus_ring: Hsla,
+    focus_ring: FocusRing,
     hover: Option<Restyle>,
     pressed: Option<Restyle>,
     on_click: Option<ClickHandler>,
@@ -37,8 +39,9 @@ impl Button {
             base: div().id(id.clone()).role(Role::Button),
             id,
             disabled: false,
+            is_stop_when_disabled: false,
             focus: None,
-            focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
+            focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             hover: None,
             pressed: None,
             on_click: None,
@@ -50,15 +53,24 @@ impl Button {
         self
     }
 
+    /// The keyboard reaches the button also while it is disabled. It shows its ring then, and no
+    /// key presses it.
+    #[doc(hidden)]
+    pub fn stop_when_disabled(mut self) -> Self {
+        self.is_stop_when_disabled = true;
+        self
+    }
+
     /// Uses `handle` for focus, so that the caller can focus the button.
     pub fn focus_handle(mut self, handle: &FocusHandle) -> Self {
         self.focus = Some(handle.clone());
         self
     }
 
-    /// The outline colour while the button has keyboard focus.
-    pub fn focus_ring(mut self, color: Hsla) -> Self {
-        self.focus_ring = color;
+    /// What shows that the button has the keyboard focus. A colour stands for a line of two
+    /// pixels.
+    pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
+        self.focus_ring = ring.into();
         self
     }
 
@@ -111,23 +123,25 @@ impl ParentElement for Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = control_focus(&self.id, self.focus, self.disabled, window, cx);
-        let mut base = self.base;
+        let is_stop = !self.disabled || self.is_stop_when_disabled;
+        let focus = control_focus(&self.id, self.focus, !is_stop, window, cx);
+        let is_marked = is_stop && shows_focus_ring(&self.id, &focus, window, cx);
+        let ring = is_marked.then_some(self.focus_ring);
+        let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
+        let mut base = self.base.children(shown);
         if self.disabled {
             if base.style().opacity.is_none() {
                 base = base.opacity(0.5);
             }
-            return round_clip(disable(base, &focus, window));
+            let base = disable(base, &focus, window).when(is_stop, |base| base.track_focus(&focus));
+            return round_clip(base).focus_ring(ring);
         }
-        round_clip(with_focus_ring(
-            base.track_focus(&focus)
-                .cursor_pointer()
-                .when_some(self.hover, |base, style| base.hover(style))
-                .when_some(self.pressed, |base, style| base.active(style))
-                .when_some(self.on_click, |base, handler| clickable(base, handler)),
-            &focus,
-            self.focus_ring,
-            window,
-        ))
+        let base = base
+            .track_focus(&focus)
+            .cursor_pointer()
+            .when_some(self.hover, |base, style| base.hover(style))
+            .when_some(self.pressed, |base, style| base.active(style))
+            .when_some(self.on_click, |base, handler| clickable(base, handler));
+        round_clip(base).focus_ring(ring)
     }
 }

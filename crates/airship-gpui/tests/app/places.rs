@@ -1,11 +1,16 @@
 //! The app around Airship: tabs that come and go, windows, and a look of its own.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use airship_core::seams::AppEvent;
 use airship_gpui::{
-    AirshipExt, AirshipLayer, EmbeddedView, EmbeddedViewEvent, Error, Feature,
-    layout::environment::Breakpoints, open_preference_center, ui::Scheme,
+    AirshipExt, AirshipLayer, EmbeddedView, EmbeddedViewEvent, Error, Feature, Options,
+    layout::environment::{Breakpoints, LayoutDirection},
+    open_preference_center,
+    scene_view::HostStyle,
+    ui::Scheme,
 };
 use futures::{FutureExt, StreamExt};
 use gpui::{
@@ -242,21 +247,22 @@ fn a_message_counts_as_displayed_when_its_tab_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn two_places_with_one_id_share_the_message(cx: &mut TestAppContext) {
+fn two_places_with_one_id_show_the_message(cx: &mut TestAppContext) {
     let mut app = world([for_the_tab("deals", way_out(json!({})))]).launch(cx);
     let first = app.add_folder(Tab::Open, Deals::new);
     let second = app.add_folder(Tab::Open, Deals::new);
     app.open_screen("deals");
     app.until_seen(OFFER);
-    assert!(app.has_message(&first) && !app.has_message(&second));
+    app.until_events("in_app_display", 2);
+    assert!(app.has_message(&first) && app.has_message(&second));
 
     app.turn(&first, Tab::Left);
-    assert!(!app.has_message(&first) && app.has_message(&second));
+    assert!(app.has_message(&first) && app.has_message(&second));
     app.click(OFFER);
     app.settle();
     let resolutions = app.until_events("in_app_resolution", 1);
     assert_eq!(resolution_types(&resolutions), ["button_click"]);
-    assert_eq!(app.count("in_app_display"), 1);
+    assert_eq!(app.count("in_app_display"), 2);
     for folder in [first, second] {
         assert_eq!(app.heard(&folder), ["deals", "nothing"]);
     }
@@ -492,6 +498,87 @@ fn the_app_decides_between_light_and_dark(cx: &mut TestAppContext) {
     assert_eq!(app.until_seen(OFFER).size.width, px(300.));
 }
 
+/// Whether the first of two boxes in a row is on the left, in an app with the language `ar`.
+fn arabic_starts_on_the_left(
+    cx: &mut TestAppContext,
+    adjust: impl FnOnce(Options) -> Options,
+) -> bool {
+    let size = json!({ "width": 100, "height": 50 });
+    let row = json!({ "type": "linear_layout", "direction": "horizontal", "items": [
+        { "size": size, "view": way_out(json!({})) },
+        { "size": size, "view": { "type": "empty_view" } },
+    ] });
+    let world = world([scene_on_screen("deals", row)]);
+    let options = adjust(world.options());
+    let mut app = world.launch_with(options, cx);
+    app.airship.locale().set("ar-EG".parse().unwrap()).unwrap();
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    let middle = app
+        .window
+        .update(|window, _| window.viewport_size().width / 2.);
+    app.until_seen(OFFER).center().x < middle
+}
+
+#[gpui::test]
+fn the_language_decides_where_a_message_starts(cx: &mut TestAppContext) {
+    assert!(!arabic_starts_on_the_left(cx, |options| options));
+}
+
+#[gpui::test]
+fn the_app_can_decide_where_a_message_starts(cx: &mut TestAppContext) {
+    let left_to_right = LayoutDirection::LeftToRight;
+    assert!(arabic_starts_on_the_left(cx, |options| {
+        options.layout_direction(left_to_right)
+    }));
+}
+
+#[gpui::test]
+fn a_message_keeps_the_colours_it_opened_with(cx: &mut TestAppContext) {
+    let world = fitted();
+    let is_dark = Rc::new(Cell::new(false));
+    let theme = is_dark.clone();
+    let options = world.options().host_style(move |_, _| HostStyle {
+        scheme: Some(if theme.get() {
+            Scheme::Dark
+        } else {
+            Scheme::Light
+        }),
+        ..HostStyle::default()
+    });
+    let mut app = world.launch_with(options, cx);
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    is_dark.set(true);
+    app.window.update(|_, cx| cx.refresh_windows());
+    app.settle();
+    assert_eq!(app.until_seen(OFFER).size.width, px(500.));
+
+    app.click(OFFER);
+    app.until_gone(OFFER);
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    assert_eq!(app.until_seen(OFFER).size.width, px(300.));
+}
+
+#[gpui::test]
+fn the_app_is_asked_how_its_messages_look(cx: &mut TestAppContext) {
+    let world = fitted();
+    let questions = Rc::new(Cell::new(0));
+    let count = questions.clone();
+    let options = world.options().host_style(move |_, _| {
+        count.set(count.get() + 1);
+        HostStyle::default()
+    });
+    let mut app = world.launch_with(options, cx);
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    assert!(questions.get() > 0);
+}
+
 #[gpui::test]
 fn the_app_decides_what_a_large_window_is(cx: &mut TestAppContext) {
     let world = fitted();
@@ -522,4 +609,32 @@ fn airship_does_not_start_if_the_app_could_not_prepare(cx: &mut TestAppContext) 
     assert!(cx.update(|cx| open_preference_center("news", cx)).is_err());
     window.update(|window, _| window.remove_window());
     world.launch(cx);
+}
+
+/// Whether a dialog with only a text has the focus ring around it when it opens.
+fn opens_with_ring(before: fn(&mut App), cx: &mut TestAppContext) -> bool {
+    let text = json!({ "type": "label", "text": "Hello", "text_appearance": { "font_size": 16 } });
+    let mut app = World::with_scene("deals", text).launch(cx);
+    before(&mut app);
+    app.open_screen("deals");
+    let panel = app.until_seen("panel");
+    app.settle();
+    app.window.update(|window, _| {
+        let panel = panel.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let is_line = |it: &gpui::Quad| {
+            it.border_widths.top.as_f32() > 0. && it.bounds.origin.x < panel.origin.x
+        };
+        quads.iter().any(is_line)
+    })
+}
+
+#[gpui::test]
+fn a_message_opens_with_a_ring_before_anybody_has_used_the_window(cx: &mut TestAppContext) {
+    assert!(opens_with_ring(|_| (), cx));
+}
+
+#[gpui::test]
+fn a_message_opens_without_a_ring_after_a_click(cx: &mut TestAppContext) {
+    assert!(!opens_with_ring(|app| app.click("own-button"), cx));
 }

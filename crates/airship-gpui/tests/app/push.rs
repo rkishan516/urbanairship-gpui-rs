@@ -1,5 +1,5 @@
 use airship_gpui::{Notifications, handle_notification_response};
-use gpui::{SystemNotificationResponse, TestAppContext};
+use gpui::{Pixels, SystemNotificationResponse, TestAppContext};
 use serde_json::{Value, json};
 
 use crate::support::{App, World};
@@ -33,6 +33,10 @@ impl App {
         self.until(url, |app| {
             (app.window.opened_url().as_deref() == Some(url)).then_some(())
         });
+    }
+
+    fn card_height(&mut self) -> Pixels {
+        self.until_seen(CARD).size.height
     }
 }
 
@@ -91,6 +95,38 @@ fn a_card_leaves_by_itself(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_secs(60));
     app.settle();
     assert!(app.sees(CARD), "the sender wants an answer");
+}
+
+#[gpui::test]
+fn a_card_has_room_for_the_pictures_that_load_and_for_no_others(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.opt_in();
+    // One line of text is not as high as an icon.
+    let line = json!({ "body": "Boarding", "tag": "sailing", "require_interaction": true });
+    app.push(line.clone());
+    let plain = app.card_height();
+
+    for (part, picture) in [
+        ("icon", "/images/icon.png"),
+        ("image", "/images/harbor.png"),
+    ] {
+        let mut push = line.clone();
+        push["send_id"] = part.into();
+        push[part] = format!("{}{picture}", app.server.url()).into();
+        app.push(push.clone());
+        app.until(picture, |app| {
+            (!app.server.requests_to(picture).is_empty()).then_some(())
+        });
+        app.settle();
+        assert!(app.card_height() > plain, "{picture}");
+
+        push["send_id"] = format!("lost {part}").into();
+        push[part] = format!("{}/images/lost.png", app.server.url()).into();
+        app.push(push);
+        app.until("card without a gap", |app| {
+            (app.card_height() == plain).then_some(())
+        });
+    }
 }
 
 #[gpui::test]

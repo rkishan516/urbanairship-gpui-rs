@@ -81,6 +81,14 @@ impl SceneView {
                     self.wait_for(answer, window, cx);
                 }
                 SceneEffect::Dismiss { cancel } => dismissal = Some(cancel),
+                SceneEffect::InferFromText {
+                    request,
+                    text,
+                    inference,
+                } => {
+                    let answer = self.infer_from_text(request, text, inference, cx);
+                    self.wait_for(answer, window, cx);
+                }
             }
         }
         if let Some(cancel) = dismissal {

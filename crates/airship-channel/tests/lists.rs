@@ -175,7 +175,7 @@ async fn lists_need_the_tags_feature() {
     let session = session().await;
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::TagsAndAttributes]).unwrap();
-    let off = Error::FeatureDisabled(Feature::TagsAndAttributes);
+    let off = Error::DataCollectionDisabled;
     let identity = &session.identity;
     assert_eq!(
         identity.channel.subscriptions().list().await,

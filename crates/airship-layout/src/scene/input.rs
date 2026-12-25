@@ -1,5 +1,7 @@
 //! Changes that the user makes to inputs.
 
+use serde_json::Value;
+
 use super::SceneState;
 use super::field::{Check, Field, FieldStatus, Input, Selection};
 use super::protocol::{InputVerdict, ValidationRequestId};
@@ -61,6 +63,7 @@ impl SceneState {
         field.is_edited = true;
         field.changed_at = self.clock;
         field.check = Check::Idle;
+        field.plan_inference(self.text_inference, self.clock);
         // An error stays up while the input is still wrong.
         field.status = if was_invalid && field.verdict() == Some(FieldStatus::Invalid) {
             FieldStatus::Invalid
@@ -135,6 +138,26 @@ impl SceneState {
         self.edit_input(node, |input| {
             if let Input::Choice { selected, .. } = input {
                 *selected = Some(option);
+            }
+        });
+    }
+
+    /// Puts the empty text in the place of the answer, which is the value of
+    /// the first entry on the web. A required dropdown hides that entry there.
+    pub(super) fn clear_option(&mut self, node: NodeId) {
+        let is_optional = self.nodes.get(&node).is_some_and(|it| match &it.view.kind {
+            ViewKind::Dropdown(dropdown) => !dropdown.validation.required,
+            _ => false,
+        });
+        if !is_optional {
+            return;
+        }
+        let no_answer = Selection::new(None, &Value::String(String::new()), None);
+        self.edit_input(node, |input| {
+            if let Input::Choice { selected, .. } = input
+                && selected.is_some()
+            {
+                *selected = Some(no_answer);
             }
         });
     }

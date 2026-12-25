@@ -2,7 +2,7 @@
 //!
 //! An invalid edit is reported by `apply`, and then none of the edits are queued.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 use airship_core::{Error, Result, clock::iso8601};
 use serde_json::{Map, Value, json};
@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     edits::{
         AttributeMutation, AudienceEdits, DEVICE_GROUP, Scope, SubscriptionAction,
-        SubscriptionMutation, TagGroupMutation, TagMutations,
+        SubscriptionMutation, TagGroupChange, TagGroupMutation, TagMutations, distinct,
     },
     engine::Owner,
 };
@@ -71,22 +71,31 @@ impl TagEditor {
     }
 
     pub fn add<T: Into<String>>(self, group: &str, tags: impl IntoIterator<Item = T>) -> Self {
-        self.push(group, tags, |tags| TagGroupMutation::Change {
-            add: tags,
-            remove: BTreeSet::new(),
+        self.push(group, tags, |add| TagGroupMutation {
+            change: TagGroupChange {
+                add,
+                ..TagGroupChange::default()
+            },
+            ..TagGroupMutation::default()
         })
     }
 
     pub fn remove<T: Into<String>>(self, group: &str, tags: impl IntoIterator<Item = T>) -> Self {
-        self.push(group, tags, |tags| TagGroupMutation::Change {
-            add: BTreeSet::new(),
-            remove: tags,
+        self.push(group, tags, |remove| TagGroupMutation {
+            change: TagGroupChange {
+                remove,
+                ..TagGroupChange::default()
+            },
+            ..TagGroupMutation::default()
         })
     }
 
     /// Replaces every tag in `group`.
     pub fn set<T: Into<String>>(self, group: &str, tags: impl IntoIterator<Item = T>) -> Self {
-        self.push(group, tags, TagGroupMutation::Set)
+        self.push(group, tags, |tags| TagGroupMutation {
+            set: Some(tags),
+            ..TagGroupMutation::default()
+        })
     }
 
     /// Stores the edits durably. Delivery happens in the background.
@@ -98,17 +107,12 @@ impl TagEditor {
         mut self,
         group: &str,
         tags: impl IntoIterator<Item = T>,
-        mutation: impl FnOnce(BTreeSet<String>) -> TagGroupMutation,
+        mutation: impl FnOnce(Vec<String>) -> TagGroupMutation,
     ) -> Self {
-        let tags: BTreeSet<String> = tags.into_iter().map(Into::into).collect();
+        let mutation = mutation(distinct(tags.into_iter().map(Into::into)));
         let edit = validate_group(group, self.0.target).map(|()| {
-            let mutation = mutation(tags);
             let mut tags = TagMutations::default();
-            let changes_nothing = matches!(
-                &mutation,
-                TagGroupMutation::Change { add, remove } if add.is_empty() && remove.is_empty()
-            );
-            if !changes_nothing {
+            if mutation != TagGroupMutation::default() {
                 tags.push(group.to_owned(), mutation);
             }
             AudienceEdits {

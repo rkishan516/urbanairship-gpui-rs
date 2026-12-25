@@ -9,16 +9,17 @@ use std::time::Duration;
 use airship_layout::model::{AirshipLayout, AsyncViewAuth};
 use airship_layout::scene::{AsyncViewError, InputToValidate, InputVerdict};
 use airship_scene_view::{
-    HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
+    HostNeed, HostStyle, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
 use airship_ui::{Button, FocusScope, ImageLoader};
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
-    AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Quad, ScaledPixels, ScrollDelta, ScrollEvent, SharedString, Size,
-    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb, size,
+    AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Length,
+    Modifiers, MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta, ScrollEvent,
+    SharedString, Size, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb,
+    size,
 };
 use serde_json::{Value, json};
 
@@ -38,6 +39,7 @@ type LoadAnswer = oneshot::Sender<Result<Value, AsyncViewError>>;
 pub struct Host {
     pub words: HashMap<&'static str, &'static str>,
     pub provides_web_view: bool,
+    pub denied_page: Option<&'static str>,
     pub provides_video: bool,
     pub custom_view: Option<&'static str>,
     pub host_view: Option<HostViewFactory>,
@@ -47,6 +49,19 @@ pub struct Host {
     pub slow_images: Option<BackgroundExecutor>,
     pub inputs: RefCell<Vec<(InputToValidate, oneshot::Sender<InputVerdict>)>>,
     pub loads: RefCell<Vec<(String, LoadAnswer)>>,
+    /// Whether the app has a model for typed text, and whether it can be used.
+    pub text_model: Option<bool>,
+    pub texts: RefCell<Vec<TextToInfer>>,
+    pub host_style: Cell<HostStyle>,
+    /// How often the scene asked for the style since the last time.
+    pub style_questions: Cell<usize>,
+}
+
+/// What the model of the app was asked, and the way to answer by hand.
+pub struct TextToInfer {
+    pub text: String,
+    pub inference: airship_layout::model::AiInference,
+    pub answer: oneshot::Sender<Option<Value>>,
 }
 
 impl SceneServices for Host {
@@ -61,6 +76,11 @@ impl SceneServices for Host {
         } else {
             Arc::new(|_| async { Ok(PIXEL.to_vec()) }.boxed())
         }
+    }
+
+    fn host_style(&self, _: &Window, _: &App) -> HostStyle {
+        self.style_questions.set(self.style_questions.get() + 1);
+        self.host_style.get()
     }
 
     fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {
@@ -86,7 +106,7 @@ impl SceneServices for Host {
     fn provides(&self, need: HostNeed<'_>) -> bool {
         match need {
             HostNeed::CustomView(name) => self.custom_view == Some(name),
-            HostNeed::WebView => self.provides_web_view,
+            HostNeed::WebView { url } => self.provides_web_view && self.denied_page != Some(url),
             HostNeed::Video(_) => self.provides_video,
         }
     }
@@ -94,22 +114,43 @@ impl SceneServices for Host {
     fn host_view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         self.host_view.as_ref()?(view, window, cx)
     }
+
+    fn text_model(&self) -> Option<bool> {
+        self.text_model
+    }
+
+    fn infer_from_text(
+        &self,
+        text: String,
+        inference: airship_layout::model::AiInference,
+    ) -> BoxFuture<'static, Option<Value>> {
+        let (answer, answered) = oneshot::channel();
+        self.texts.borrow_mut().push(TextToInfer {
+            text,
+            inference,
+            answer,
+        });
+        async { answered.await.unwrap_or(None) }.boxed()
+    }
 }
 
 /// The app around the scene: a button, and the slot that holds the scene.
 pub struct Page {
     scene: Option<Entity<SceneView>>,
-    slot: Size<Pixels>,
+    slot: Size<Length>,
     pub clicks: usize,
     pub has_host: bool,
     /// Whether the tab key finds one more place after the button.
     pub has_second_stop: bool,
+    /// The size that the app gives to its own text.
+    pub text_size: Pixels,
 }
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .text_size(self.text_size)
             .focus_scope()
             .children(self.has_host.then(|| {
                 Button::new("host")
@@ -176,10 +217,11 @@ impl<'a> Scene<'a> {
             window.activate_window();
             Page {
                 scene: None,
-                slot: size(px(600.), px(400.)),
+                slot: size(px(600.).into(), px(400.).into()),
                 clicks: 0,
                 has_host: true,
                 has_second_stop: false,
+                text_size: px(16.),
             }
         });
         // The user was busy with the app.
@@ -353,7 +395,7 @@ impl<'a> Scene<'a> {
 
     pub fn resize_slot(&mut self, width: f32, height: f32) {
         self.page.update(self.cx, |page, cx| {
-            page.slot = size(px(width), px(height));
+            page.slot = size(px(width).into(), px(height).into());
             cx.notify();
         });
         self.cx.run_until_parked();
@@ -501,6 +543,78 @@ fn is_inside(quad: &Quad, at: Point<ScaledPixels>) -> bool {
 }
 
 impl Scene<'_> {
+    /// Turns the wheel of a mouse, which counts in lines.
+    pub fn wheel_lines(&mut self, position: Point<Pixels>, by: Point<f32>) {
+        self.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(by),
+            ..Default::default()
+        });
+        self.cx.run_until_parked();
+    }
+}
+
+/// One line around a box: its colour, its width, and how far its outer edge is outside the box.
+pub type Line = (u32, f32, f32);
+
+/// The ring of a browser, the lowest line first.
+pub const BROWSER_RING: [Line; 2] = [(0xffffff, 2., 2.), (0x101010, 2., 1.)];
+
+impl Scene<'_> {
+    /// The lines that run around the box at the same distance on all sides, with round corners
+    /// and nothing in them.
+    pub fn lines_around(&mut self, selector: &'static str) -> Vec<Line> {
+        let bounds = self.at(selector);
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let bounds = bounds.scale(scale);
+            let mut lines = Vec::new();
+            for quad in window.painted_quads() {
+                let reach = bounds.origin.x - quad.bounds.origin.x;
+                let width = quad.border_widths.top.max(quad.border_widths.left);
+                let is_around = reach.as_f32().abs() <= 4. * scale
+                    && quad.bounds == bounds.dilate(reach)
+                    && quad.background.is_transparent();
+                if !is_around || width.as_f32() == 0. || quad.border_color.a == 0. {
+                    continue;
+                }
+                let color = u32::from(Rgba::from(quad.border_color)) >> 8;
+                let line = (color, width.as_f32() / scale, reach.as_f32() / scale);
+                // A line with round corners is painted in pieces.
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+            lines
+        })
+    }
+
+    /// Whether the line around some box shows at `position`.
+    pub fn shows_line_at(&mut self, position: Point<Pixels>) -> bool {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let mut quads = window.painted_quads().into_iter();
+            quads.any(|quad| {
+                quad.border_widths.top.as_f32() > 0.
+                    && quad.content_mask.bounds.contains(&at)
+                    && quad.bounds.contains(&at)
+            })
+        })
+    }
+}
+
+impl Scene<'_> {
+    /// The app gives the slot this width, and no height.
+    pub fn hug_height(&mut self, width: f32) {
+        self.page.update(self.cx, |page, cx| {
+            page.slot = size(px(width).into(), Length::Auto);
+            cx.notify();
+        });
+        self.cx.run_until_parked();
+    }
+}
+
+impl Scene<'_> {
     /// The colour at `position`, with all boxes painted over each other on a white
     /// window. Text and images do not count.
     pub fn color_at(&mut self, position: Point<Pixels>) -> u32 {
@@ -560,5 +674,41 @@ impl Scene<'_> {
             open.extend(children.map(|it| (it.clone(), depth.map(|it| it + 1), count.clone())));
         }
         lines
+    }
+}
+
+/// What a user can do with the text of a scene.
+impl Scene<'_> {
+    /// Clicks this many times without a pause.
+    pub fn click_times(&mut self, position: Point<Pixels>, times: usize, modifiers: Modifiers) {
+        for click_count in 1..=times {
+            self.press_down(position, click_count, modifiers);
+            self.cx.simulate_event(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers,
+                click_count,
+            });
+        }
+        self.cx.run_until_parked();
+    }
+
+    pub fn press_down(&mut self, position: Point<Pixels>, click_count: usize, keys: Modifiers) {
+        self.cx.simulate_event(gpui::MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: keys,
+            click_count,
+            first_mouse: false,
+        });
+    }
+
+    /// What Ctrl+C puts on the clipboard, which is empty before.
+    pub fn copied(&mut self) -> String {
+        self.cx
+            .write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        self.press("ctrl-c");
+        let copied = self.cx.read_from_clipboard();
+        copied.and_then(|it| it.text()).unwrap_or_default()
     }
 }

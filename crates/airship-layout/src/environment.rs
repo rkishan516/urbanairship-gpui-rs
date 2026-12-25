@@ -47,7 +47,7 @@ pub enum LayoutDirection {
     RightToLeft,
 }
 
-/// Window widths, in logical pixels, at which the size class changes.
+/// Lengths of the longer side of the window, in logical pixels, at which the size class changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Breakpoints {
     pub medium: f64,
@@ -113,9 +113,10 @@ impl Default for Environment {
 
 impl Environment {
     pub fn window_size(&self) -> WindowSize {
-        if self.window.width >= self.breakpoints.large {
+        let longer = self.window.width.max(self.window.height);
+        if longer >= self.breakpoints.large {
             WindowSize::Large
-        } else if self.window.width >= self.breakpoints.medium {
+        } else if longer >= self.breakpoints.medium {
             WindowSize::Medium
         } else {
             WindowSize::Small

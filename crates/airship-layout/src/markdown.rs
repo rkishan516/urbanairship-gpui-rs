@@ -13,7 +13,7 @@ pub struct Run {
     pub style: RunStyle,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RunStyle {
     pub bold: bool,
     pub italic: bool,
@@ -24,12 +24,41 @@ pub struct RunStyle {
     /// A name for the layout's palette. An unknown name keeps the label's own
     /// colour. Never set on a link.
     pub color: Option<String>,
-    /// How far to raise the text, as a part of the font size. Negative lowers.
+    /// How far to raise the text, as a part of the label's font size. Negative
+    /// lowers.
     pub baseline_shift: f64,
+    /// How large the text is, as a part of the label's font size.
+    pub size: f64,
 }
 
-const SUPERSCRIPT_SHIFT: f64 = 0.4;
-const SUBSCRIPT_SHIFT: f64 = -0.2;
+impl Default for RunStyle {
+    fn default() -> Self {
+        Self {
+            bold: false,
+            italic: false,
+            strikethrough: false,
+            highlight: false,
+            link: None,
+            color: None,
+            baseline_shift: 0.,
+            size: 1.,
+        }
+    }
+}
+
+impl RunStyle {
+    /// Puts the run into raised or lowered text. Groups close from the inside out.
+    fn shift(&mut self, by: f64) {
+        self.baseline_shift = SHIFTED_SIZE * (by + self.baseline_shift);
+        self.size *= SHIFTED_SIZE;
+    }
+}
+
+/// How large raised and lowered text is in parts of the text around it.
+const SHIFTED_SIZE: f64 = 0.75;
+/// How far it is shifted, in parts of its own size.
+const SUPERSCRIPT_SHIFT: f64 = 0.5;
+const SUBSCRIPT_SHIFT: f64 = -0.25;
 /// A link to anything else is shown as its text.
 const LINK_SCHEMES: [&str; 5] = ["http", "https", "mailto", "tel", "sms"];
 const PLAIN_URL_STARTS: [&str; 3] = ["https://", "http://", "www."];
@@ -195,9 +224,7 @@ impl<'a> Parser<'a> {
             '^' if rest.starts_with("^^") => self.take_symmetric("^^", Group::Superscript),
             ',' if rest.starts_with(",{") => self.open(",{", Group::Subscript),
             '}' if rest.starts_with("},")
-                && self.close(Group::Subscript, |style| {
-                    style.baseline_shift += SUBSCRIPT_SHIFT;
-                }) =>
+                && self.close(Group::Subscript, |style| style.shift(SUBSCRIPT_SHIFT)) =>
             {
                 self.at += 2;
             }
@@ -285,7 +312,7 @@ impl<'a> Parser<'a> {
         let is_open = self.openers.iter().any(|it| it.group == group);
         let is_closed = self.close(group, |style| match group {
             Group::Highlight => style.highlight = true,
-            _ => style.baseline_shift += SUPERSCRIPT_SHIFT,
+            _ => style.shift(SUPERSCRIPT_SHIFT),
         });
         if is_closed {
             self.at += marker.len();

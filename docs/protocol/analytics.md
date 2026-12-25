@@ -25,6 +25,9 @@ Extra headers:
 | `X-UA-Contact-ID` | when known | | |
 
 One request holds events of one channel and contact, because the headers name them.
+Without a channel a custom event is refused, as on the web, unless the app lets its events wait or
+a channel that the server lost is being replaced. Reports of the SDK itself, such as screens, always
+wait for the channel.
 An event names the contact that was current when it happened, also when there was no channel yet.
 An identify or reset takes effect when the app asks for it, before the server answers. An event
 belongs to the contact that the last such request before it leads to. So with "identify Ada, event,
@@ -93,7 +96,7 @@ example when a message was shown to an earlier contact. The headers then name th
 | `event_name` | 1 to 255 characters |
 | `event_value` | value times 1,000,000, whole. Left out when there is no value |
 | `properties` | object, at most 32768 characters of JSON |
-| `interaction_id`, `interaction_type` | web defaults to the page URL and `url`. Absent here |
+| `interaction_id`, `interaction_type` | web defaults to the page URL when the event is made, and `url`. Here the URL is the last one that the app gave before `track()`, and without one there is no default |
 | `transaction_id` | up to 255 characters |
 | `conversion_send_id` | the push that started the session |
 | `conversion_metadata` | see push reports |
@@ -161,14 +164,22 @@ does not list. That the server accepts our `browser_*` and user agent values is 
 
 ## Sessions
 
-A session starts when the user arrives and
+The first run of the application begins a session, also while analytics is off. A run starts with
+`create` on the web and with `Airship::start` here. Afterwards a new session begins
 
-- there is none, or
-- the last activity was more than 30 minutes ago, or lies that far in the future because the clock
-  was set back, or
-- a notification was clicked less than 20 seconds ago. Its send id becomes `conversion_send_id`.
+- with a run that starts more than 30 minutes after the last activity. A clock that was set back by
+  more than that counts too.
+- when the user comes less than 20 seconds after a click on a notification. Its send id becomes
+  `conversion_send_id`.
 
-The id is a UUID kept in storage, so a quick restart continues the session.
+The web event `session` goes out only if analytics is on at that moment. Switching it on later sends
+none, but the events carry the `session_id`. The session does not change while the application stays
+open, also not after an hour in the background. Switching analytics off ends it. From then on events
+carry no `session_id`, until a start more than 30 minutes later. All of this was measured on the Web
+SDK 2.25.2.
+
+The id is a UUID kept in storage, so a quick restart continues the session. Ours: while analytics is
+off the id lives in memory only, so a restart in that state begins another session.
 
 ## Push reports
 

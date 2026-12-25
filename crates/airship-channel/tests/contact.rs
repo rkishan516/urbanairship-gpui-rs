@@ -4,7 +4,7 @@
 
 mod support;
 
-use airship_channel::{AudienceEdits, ChannelPlatform, TagGroupMutation};
+use airship_channel::{AudienceEdits, ChannelPlatform};
 use airship_core::{Error, Feature, NamedUserId, seams::Identity, testing::json_response};
 use futures::FutureExt;
 use serde_json::json;
@@ -23,10 +23,8 @@ fn tagged(tag: &str) -> serde_json::Value {
 }
 
 fn only_tag(edits: &AudienceEdits) -> Vec<&str> {
-    match edits.tags.0.get("g") {
-        Some(TagGroupMutation::Change { add, .. }) => add.iter().map(String::as_str).collect(),
-        other => panic!("unexpected {other:?}"),
-    }
+    let added = &edits.tags.0["g"].change.add;
+    added.iter().map(String::as_str).collect()
 }
 
 #[tokio::test]

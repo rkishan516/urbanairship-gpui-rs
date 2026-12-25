@@ -3,7 +3,10 @@
 mod clock;
 mod effects;
 mod pager_gesture;
+mod selection;
+mod text_model;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,32 +16,33 @@ use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEvent, SceneState};
-use airship_ui::Scheme;
+use airship_ui::{Scheme, ScrollState};
 use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, IntoElement, MouseDownEvent, Render,
-    ScrollHandle, Subscription, Task, Window, div,
+    Subscription, Task, Window, div,
 };
 
 use clock::Clock;
 pub(crate) use pager_gesture::{Press, Wheel};
+pub(crate) use selection::{PressOn, Texts};
 
 use crate::check::can_display;
 use crate::draw::{Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage};
 use crate::event::SceneViewEvent;
+use crate::host_style::HostStyle;
+use crate::paint_order::PaintOrder;
 use crate::presentation::{BannerMotion, exit_duration};
 use crate::services::SceneServices;
 
 /// How a scene starts.
 #[derive(Debug, Clone)]
 pub struct SceneOptions {
-    /// Selectors, colours and text direction depend on it.
+    /// Selectors, colours and text direction depend on it. Light or dark stays as it is here
+    /// while the scene shows, also if the window changes. A [`HostStyle::scheme`] counts more.
     pub environment: Environment,
     /// Decides the order of shuffled items. Something that stays the same when
     /// this message shows again to this user keeps the order too.
     pub seed: String,
-    /// Whether light and dark follow the window. Turn it off if the app has a
-    /// theme of its own, and use [`SceneView::set_environment`].
-    pub follows_appearance: bool,
 }
 
 impl SceneOptions {
@@ -46,19 +50,14 @@ impl SceneOptions {
     pub fn new(seed: impl Into<String>, window: &Window) -> Self {
         let environment = Environment {
             window: extent(window.viewport_size()),
-            dark_mode: is_dark(window),
+            dark_mode: Scheme::from(window.appearance()) == Scheme::Dark,
             ..Environment::default()
         };
         Self {
             environment,
             seed: seed.into(),
-            follows_appearance: true,
         }
     }
-}
-
-fn is_dark(window: &Window) -> bool {
-    Scheme::from(window.appearance()) == Scheme::Dark
 }
 
 pub(crate) fn extent(size: gpui::Size<gpui::Pixels>) -> Extent {
@@ -85,6 +84,8 @@ pub(crate) enum Phase {
 pub struct SceneView {
     pub(crate) state: SceneState,
     pub(crate) services: Rc<dyn SceneServices>,
+    /// The answer of the services for the frame that is being drawn.
+    pub(crate) host_style: HostStyle,
     pub(crate) phase: Phase,
     /// An embedded scene can be on a part of the app that does not show.
     is_on_page: bool,
@@ -95,15 +96,17 @@ pub struct SceneView {
     /// pager or the banner behind it.
     pub(crate) is_press_taken: bool,
 
-    pub(crate) scrolls: HashMap<NodeId, ScrollHandle>,
+    pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) composites: HashMap<(NodeId, usize), Composite>,
     pub(crate) images: HashMap<(NodeId, usize), RetainedImage>,
     /// The media that the page waits for.
     pub(crate) held_media: HashSet<NodeId>,
     media_timeouts: HashMap<NodeId, Task<()>>,
     pub(crate) label_runs: LabelRuns,
+    pub(crate) texts: Texts,
     pub(crate) controls: Controls,
     pub(crate) hosted: HashMap<NodeId, Hosted>,
+    pub(crate) paint_order: Rc<PaintOrder>,
     pub(crate) grid_widths: GridWidths,
     pub(crate) pagers: HashMap<NodeId, PagerMotion>,
     /// The list items that are still to be drawn in this frame, each with its
@@ -115,6 +118,8 @@ pub struct SceneView {
     clock: Clock,
     /// Whether the last frame has a progress bar that moves with the time.
     pub(crate) draws_progress: bool,
+    /// Whether the frame has something that takes the keyboard, so that the dialog need not.
+    pub(crate) draws_stop: Cell<bool>,
     animation_end: Option<Task<()>>,
     departure: Option<Task<()>>,
     jobs: HashMap<u64, Task<()>>,
@@ -128,11 +133,14 @@ impl SceneView {
     /// before a display is counted.
     pub fn new(
         layout: Arc<AirshipLayout>,
-        options: SceneOptions,
+        mut options: SceneOptions,
         services: Rc<dyn SceneServices>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(scheme) = services.host_style(window, cx).scheme {
+            options.environment.dark_mode = scheme == Scheme::Dark;
+        }
         let mut phase = Phase::Waiting;
         if let Err(reason) = can_display(&layout, &*services) {
             phase = Phase::Closed;
@@ -141,7 +149,7 @@ impl SceneView {
             });
         }
         let focus = cx.focus_handle();
-        let mut subscriptions = vec![
+        let subscriptions = vec![
             cx.on_focus_in(&focus, window, Self::sync_clock),
             cx.on_focus_out(&focus, window, |this, _, window, cx| {
                 this.sync_clock(window, cx);
@@ -154,20 +162,15 @@ impl SceneView {
                 this.sync_clock(window, cx);
             }),
             cx.on_focus_lost(window, Self::keep_focus),
+            cx.observe_keystrokes(Self::copy_on_key),
             cx.on_release_in(window, |this, window, cx| {
                 this.restore_focus(window, cx);
             }),
         ];
-        if options.follows_appearance {
-            subscriptions.push(cx.observe_window_appearance(window, |this, window, cx| {
-                let mut environment = this.state.environment().clone();
-                environment.dark_mode = is_dark(window);
-                this.set_environment(environment, window, cx);
-            }));
-        }
         Self {
             state: SceneState::new(layout, options.environment, options.seed),
             services,
+            host_style: HostStyle::default(),
             phase,
             is_on_page: true,
             focus,
@@ -180,14 +183,17 @@ impl SceneView {
             held_media: HashSet::new(),
             media_timeouts: HashMap::new(),
             label_runs: LabelRuns::default(),
+            texts: Texts::default(),
             controls: Controls::default(),
             hosted: HashMap::new(),
+            paint_order: Rc::default(),
             grid_widths: GridWidths::new(),
             pagers: HashMap::new(),
             list_places: HashMap::new(),
             later: Vec::new(),
             clock: Clock::default(),
             draws_progress: false,
+            draws_stop: Cell::default(),
             animation_end: None,
             departure: None,
             jobs: HashMap::new(),
@@ -237,6 +243,12 @@ impl SceneView {
 
     pub(crate) fn take_press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
         self.is_press_taken = true;
+        self.note_press(PressOn::Control);
+    }
+
+    /// A press on a view that does something when it is tapped. Its text can be selected.
+    pub(crate) fn take_tap(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.is_press_taken = true;
     }
 
     /// Applies the event after the next frame.
@@ -250,7 +262,8 @@ impl SceneView {
             since: cx.background_executor().now(),
         };
         self.previous_focus = window.focused(cx);
-        let takes_focus = self.is_modal();
+        self.meet_text_model(window, cx);
+        let takes_focus = self.takes_window();
         cx.defer_in(window, move |this, window, cx| {
             cx.emit(SceneViewEvent::Displayed);
             this.apply(SceneEvent::Displayed, window, cx);
@@ -292,7 +305,7 @@ impl SceneView {
 
     /// Takes focus back when the focused control inside the scene disappears.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.phase, Phase::Shown { .. }) || !self.is_modal() {
+        if !matches!(self.phase, Phase::Shown { .. }) || !self.takes_window() {
             return;
         }
         let target = window.focus_lost_restore_target(cx);
@@ -301,7 +314,7 @@ impl SceneView {
     }
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut App) {
-        if !self.is_modal() && !self.focus.contains_focused(window, cx) {
+        if !self.takes_window() && !self.focus.contains_focused(window, cx) {
             return;
         }
         let is_elsewhere = window.focused(cx).is_some_and(|focused| {
@@ -329,14 +342,19 @@ impl Focusable for SceneView {
 
 impl Render for SceneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.paint_order.clear();
         if self.phase == Phase::Closed {
+            self.texts = Texts::default();
             return div().into_any_element();
         }
         if self.phase == Phase::Waiting {
             self.show(window, cx);
         }
         self.draws_progress = false;
+        self.draws_stop.set(false);
+        self.host_style = self.services.host_style(window, cx);
         let scene: AnyElement = self.present(window, cx);
+        self.keep_texts(cx);
         self.plan_tick(window, cx);
         let later = std::mem::take(&mut self.later);
         if !later.is_empty() {

@@ -92,8 +92,9 @@ impl SceneView {
             let wait = at.duration_since(cx.background_executor().now());
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
+                this.update(cx, |this, _| this.clock.wakes_at = None).ok();
+                // Fails while no window draws the scene. The next one that does plans again.
                 this.update_in(cx, |this, window, cx| {
-                    this.clock.wakes_at = None;
                     this.apply(SceneEvent::Tick(Duration::ZERO), window, cx);
                 })
                 .ok();

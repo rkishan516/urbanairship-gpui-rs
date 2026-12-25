@@ -8,13 +8,19 @@
 mod button;
 mod color;
 mod focus;
+mod focus_ring;
+mod font_features;
 mod keys;
 mod modal;
+mod outline;
+mod presses;
 #[cfg(test)]
 mod probe;
 mod remote_image;
 mod rich_text;
 mod round_clip;
+mod scroll_area;
+mod scroll_style;
 mod select;
 mod text_input;
 mod toast;
@@ -24,11 +30,19 @@ pub use button::Button;
 pub use color::{Scheme, parse_hex, parse_hex_alpha};
 pub use focus::FocusScope;
 #[doc(hidden)]
-pub use focus::is_focus_before_scope;
+pub use focus::{is_focus_before_scope, shows_focus_ring};
+pub use focus_ring::FocusRing;
+#[doc(hidden)]
+pub use focus_ring::focus_ring_layer;
+pub use font_features::font_features;
 pub use modal::{DismissReason, Modal};
+#[doc(hidden)]
+pub use presses::track_presses;
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
-pub use rich_text::{RichText, SpanStyle, TextSpan};
+pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 pub use round_clip::{RoundClip, paint_picture, round_clip};
+pub use scroll_area::{ScrollArea, ScrollState};
+pub use scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub use select::{Select, SelectColors, SelectEvent, SelectOption};
 pub use text_input::{InputColors, TextInput, TextInputEvent};
 pub use toast::{Toast, ToastAlign, ToastDismissal, ToastEdge, ToastEvent, ToastOptions};

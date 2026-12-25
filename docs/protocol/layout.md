@@ -33,7 +33,7 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 | The host does | Then sends |
 | --- | --- |
-| shows the scene, or an embedded scene again | `Displayed` |
+| shows the scene | `Displayed`. Each view of an embedded scene has a `SceneState` of its own and sends it once. |
 | reaches `SceneState::next_deadline()`, or is about to send another event | `Tick(elapsed)`, the time on screen since the last one. To pause a scene, stop. |
 | draws the progress of a story | `Tick(elapsed)` about ten times a second |
 | sees the window, theme or frame change | `EnvironmentChanged` |
@@ -77,12 +77,22 @@ first match wins.
 
 | Type | Members | Placement |
 | --- | --- | --- |
-| `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area` |
+| `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area`, `web.ignore_shade` (no shade, and the app around the modal stays usable) |
 | `banner` | `duration_seconds`, or `duration_milliseconds` in older layouts | as above without shade, with `swipe_to_dismiss` (default true) |
-| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, `transition` |
+| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, and `transition`, which is ignored as on the web |
 
 A page that hosts embedded scenes names a place and an embedded id; the scene with that
-`embedded_id` goes there.
+`embedded_id` goes there. Several places with one id show a copy each.
+
+The Web SDK places an embedded scene by these rules, measured in 2.25.2:
+
+- The place keeps the height that the page gives it. Without one it is as high as the scene with its
+  top and bottom margins, where a percentage counts as `auto`. A `min-height` is not a height.
+- A percentage is a part of the whole place, margins included. A percentage width ends at the
+  margins.
+- The scene with its margins is in the middle, across and down. One that is too large in points or
+  by its content begins at its start or top margin.
+- The place cuts off what is outside of it, and does not scroll.
 
 ### Values
 
@@ -95,7 +105,7 @@ A page that hosts embedded scenes names a place and an embedded id; the scene wi
 - Border: `radius` or `corner_radius: {top_left, ..}`, `stroke_width`, `stroke_color`.
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
-- Text appearance: `color`, `font_size` (default 14), `alignment` (default `center`, and `start` in a text field), `styles` (`bold`, `italic`,
+- Text appearance: `color`, `font_size` (default 16, as on the web), `alignment` (default `center`, and `start` in a text field), `styles` (`bold`, `italic`,
   `underlined`), `font_families`, `font_weight` (100 to 900, wins over `bold`, and 0 is none), `kerning`,
   `line_height_multiplier` (a row is that many font sizes high, and 1.2 without it).
 
@@ -104,7 +114,8 @@ A page that hosts embedded scenes names a place and an embedded id; the scene wi
 A selector may test `platform`, `dark_mode`, `window_size` (`small`, `medium`, `large`),
 `orientation` and `environment_conditions` (name to value). All stated tests must pass.
 
-On web a window is medium from 1024 and large from 1920 points of width. The application can set
+On web a window is medium from 1024 and large from 1920 points of its longer side, whichever that is. A
+square window is portrait. The application can set
 other limits, here `Environment::breakpoints`. Web can also switch off dark mode matching, which is
 `dark_mode: false`, and skips the orientation test while the orientation is locked, which does not
 occur on a desktop. The scene platform defaults to `web`.
@@ -147,7 +158,8 @@ Media fits: `center_inside` shows all of it as large as its box allows, `center_
 `fit_crop` fills and crops around `position`. `center` is the same as `center_inside` on web, and keeps
 the natural size on Android.
 
-`custom_view` properties reach a web app as strings; here they keep their JSON types.
+`custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
+`CustomViewDelegate` as text, a value that is not text as its JSON.
 
 ## State and predicates
 
@@ -175,10 +187,10 @@ Beside its own keys, a predicate sees:
 | `$forms.current.data.type` | `form` or `nps`, then with `score_id` |
 | `$forms.current.data.children.<id>` | `{type, value, status: {type, result?}}`. An untouched text is `""` (null on Android). |
 | `$pagers.current.paused` | boolean |
-| `$video.current` | `playing`, `muted`. Both true without a controller, as on web. |
+| `$video.current` | `playing`, `muted`. Both true without a controller, and in one until something switches them, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
 | `$grids.current.conditions` | the values that `grid_state` picked for the grid's width |
-| `$ai.current.text_input_inference` | always false here |
+| `$ai.current.text_input_inference` | absent until the host sends `TextInferenceChanged`, as on web. Then whether the app's model can be used. |
 | `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
 
 State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
@@ -262,6 +274,22 @@ Submitting emits, in this order where present, the form result report, `SetAttri
 `RegisterChannels`. `email_registration` and `locales[].registration` say how to register;
 `registration_overrides.email[]` can change that by state. A valid form without any answer is submitted too, with empty `children`.
 
+A `dropdown_input` holds one choice. Its `options` are a list, the name of a preset,
+`{"type": "preset", "preset"}`, or `{"options"}` with or without a `type`. `selection_mode` is not
+read. A dropdown that is not required starts with an entry that takes the answer back
+(`OptionCleared`). A cleared dropdown is reported as `single_choice` with the value `""`.
+
+A text input of type `text`, `text_multiline` or `number` inside a form may have `ai_inference`
+`{prompt, output_schema, additional_context?, subject_hints?}`. It does nothing until the host sends
+`TextInferenceChanged`, because Web SDK 2.25.2 does not read the key. After that the scene emits `InferFromText`
+2 s after the last keystroke, or at once when a button waits, and the host answers with
+`TextInferred`. The field then has `status.ai` in state, `{"status": "complete", "result"}` or
+`{"status": "failed"}`, and the form result has `ai_inference` beside the value of the field,
+`{"result": "success", "output"}` with only the parts of the output whose schema says
+`"x-ua-report-property": true` (no `output` when there is none), or `{"result": "failed"}`. An output
+that does not fit the schema counts as failed. Only a real answer is kept for its text. While the
+host says that the model cannot be used, the field is `failed` at once and the form does not wait.
+
 ## Reports
 
 `SceneEffect::Report` carries a `Report` (`event_type()`, `body()`) and a `LayoutContext`
@@ -282,7 +310,11 @@ Submitting emits, in this order where present, the form result report, `SetAttri
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
 form. With `redact_input` it is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
-iOS adds the registration options to email and SMS children; web does not, and neither does this.
+An email or SMS child whose address the form registers also has `registration`. It holds the options
+that go into `RegisterChannels`, which are the `email_registration` after the overrides of the form
+or the `registration` of the chosen country. Web 2.25.2 and Android add it too. Web leaves it out for
+the inputs of a nested form, whose addresses it does not register. This registers them, as Android
+does, and reports them with it. View state never has `registration` or `ai_inference`.
 
 The page view goes out before the completion it causes. A dismissal reports the resolution, then a
 summary for each pager. A timeout has no summaries.
@@ -306,7 +338,8 @@ error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10
 `_italic_`, `~~struck~~`, `==highlight==`, `^^super^^`, `,{sub},`, `[text]{color:name}`, `[text](address)`
 and bare `http(s)://` and `www.` addresses. Headings, lists, code, HTML and entities are plain text,
 as in the web SDK. Links go to http, https, mailto, tel, sms and relative addresses; one with another
-scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). iOS
+scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). A link
+without a colour is #0000EE, and #FF0000 while it is pressed, and only `styles` gives it a line. iOS
 draws a highlight without a colour in rgb(255, 214, 10) at 30 percent. A style colour names an entry
 of `references.colors`; an unknown name keeps the label's colour.
 
@@ -354,10 +387,15 @@ iOS has no default duration and a black modal. Media in a card reaches both side
   has 18 views on top of each other. The views around an async view count for its content too.
 - In immediate mode a field whose check failed keeps its error until the next try, and does not go
   back to pending.
-- Not supported: AI inference on text inputs (`ai_inference` is ignored), subscription list
-  controllers, orientation lock, dropdowns with several choices, markdown links around email
+- Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 
 Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
 whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
-`AsyncViewError` handling of redirects.
+`AsyncViewError` handling of redirects; whether web reports a dropdown that was set back to its
+first entry as `single_choice` with the value `""` or leaves it out; whether web reports every
+submitted form whose `response_type` is not `nps` as `{"type": "form", "response_type":
+"user_feedback"}`, whatever its view type and `response_type` are (here the type follows the view
+type and the `response_type` of the layout goes out, as on Android); whether Airship keeps a form
+result with `ai_inference` that comes from a web channel (the Android SDK sends the key, Web SDK
+2.25.2 never does, and the mock server of this workspace refuses it).

@@ -11,7 +11,12 @@ use super::{
     layout::{TextLayout, TextShape},
 };
 
+use crate::font_features;
+
 const CARET_WIDTH: Pixels = px(2.);
+/// How far letters may reach out of the first and the last row, in parts of
+/// its height. Many fonts are taller than a tight row.
+const OVERHANG: f32 = 0.2;
 
 /// Draws the text of a [`TextInput`], its selection and caret.
 ///
@@ -27,13 +32,14 @@ pub(super) struct Prepaint {
 impl TextElement {
     fn shapes(&self, window: &Window, cx: &App) -> (TextShape, Option<TextShape>) {
         let input = self.0.read(cx);
-        let style = window.text_style();
+        let mut style = window.text_style();
+        style.font_features = font_features(&style.font_features, input.letter_spacing);
         let run = TextRun {
             len: 0,
             font: style.font(),
             color: style.color,
             background_color: None,
-            underline: None,
+            underline: style.underline,
             strikethrough: None,
         };
         let text = input.buffer.text();
@@ -60,6 +66,7 @@ impl TextElement {
             runs,
             font_size,
             line_height,
+            letter_spacing: input.letter_spacing,
         };
         let placeholder = text.is_empty().then(|| TextShape {
             text: input.placeholder.clone(),
@@ -70,6 +77,7 @@ impl TextElement {
             }],
             font_size,
             line_height,
+            letter_spacing: input.letter_spacing,
         });
         (shape, placeholder)
     }
@@ -203,7 +211,10 @@ impl Element for TextElement {
 
         let origin = bounds.origin - prepaint.scroll;
         let line_height = window.line_height();
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        let mut shown = bounds;
+        shown.origin.y -= line_height * OVERHANG;
+        shown.size.height += line_height * (2. * OVERHANG);
+        window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
             if !selection.is_empty() {
                 for row in prepaint.layout.bounds_for_range(&selection) {
                     window.paint_quad(fill(row + origin, colors.selection));

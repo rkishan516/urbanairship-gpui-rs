@@ -31,6 +31,7 @@ airship-mock-server.workspace = true
 base64.workspace = true
 miniz_oxide = { version = "0.8", features = ["with-alloc"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 
 [lints]
 workspace = true

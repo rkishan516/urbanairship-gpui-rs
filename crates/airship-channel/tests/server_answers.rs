@@ -85,6 +85,25 @@ async fn a_channel_in_conflict_is_replaced_by_a_new_one() {
 }
 
 #[tokio::test]
+async fn a_channel_in_conflict_counts_until_the_server_refuses_another() {
+    let session = Session::with_channel().await;
+    session.answer(CREATE, 500, json!({}));
+    session.answer(UPDATE, 409, json!({}));
+    let opted_in = session.identity.channel.opt_in(subscription()).await;
+    assert_eq!(opted_in.unwrap_err().status(), Some(500));
+    assert_eq!(session.identity.current_channel_id(), None);
+    assert!(session.identity.has_channel());
+
+    let session = session.restart().await;
+    session.answer(CREATE, 403, json!({}));
+    assert_eq!(session.identity.current_channel_id(), None);
+    assert!(session.identity.has_channel(), "after a restart");
+    session.pass(1).await;
+    assert_eq!(session.sent(CREATE).len(), 1);
+    assert!(!session.identity.has_channel(), "after the refusal");
+}
+
+#[tokio::test]
 async fn no_channel_replaces_one_in_conflict_while_data_collection_is_off() {
     let session = Session::with_channel().await;
     session

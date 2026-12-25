@@ -58,46 +58,33 @@ impl fmt::Display for Feature {
 
 pub type FeatureSet = BTreeSet<Feature>;
 
-#[derive(Clone, Default, Serialize)]
-struct Stored {
-    enabled: Option<FeatureSet>,
-    data_collection: Option<bool>,
+/// The stored choice: the features that are on.
+#[derive(Serialize)]
+struct Document<'a> {
+    features: &'a FeatureSet,
 }
 
-impl Stored {
-    /// Names from a newer version are skipped. Anything else unreadable counts as switched off,
-    /// because the lost choice may have been an opt-out.
-    fn parse(document: &Value) -> Self {
-        let Some(document) = document.as_object() else {
-            return Self {
-                enabled: Some(FeatureSet::new()),
-                data_collection: Some(false),
-            };
-        };
-        let choice = |name| document.get(name).filter(|value| !value.is_null());
-        Self {
-            enabled: choice("enabled").map(|names| {
-                let names = names.as_array().into_iter().flatten();
-                names
-                    .filter_map(|name| Feature::deserialize(name).ok())
-                    .collect()
-            }),
-            data_collection: choice("data_collection")
-                .map(|choice| choice.as_bool().unwrap_or(false)),
-        }
-    }
+/// Reads the stored choice. Names from a newer version are skipped. Anything else unreadable
+/// counts as switched off, because the lost choice may have been an opt-out.
+fn parse(document: &Value) -> FeatureSet {
+    let names = document["features"].as_array().into_iter().flatten();
+    names
+        .filter_map(|name| Feature::deserialize(name).ok())
+        .collect()
 }
 
 #[derive(Clone)]
 struct State {
-    stored: Stored,
+    /// `None` until the app or the user chooses. The default counts until then. Opt-in mode
+    /// starts with the choice of nothing.
+    stored: Option<FeatureSet>,
     remotely_disabled: FeatureSet,
 }
 
 struct Inner {
     storage: Arc<dyn Storage>,
+    /// What is on while nothing is stored.
     default_enabled: FeatureSet,
-    opt_in_required: bool,
     analytics_allowed: bool,
     state: RwLock<State>,
     changes: Emitter<FeatureSet>,
@@ -132,12 +119,22 @@ pub struct PrivacyManager(Arc<Inner>);
 
 impl PrivacyManager {
     pub fn new(storage: Arc<dyn Storage>, config: &Config) -> Result<Self> {
-        let stored = storage.get(KEY)?;
-        let stored = stored.as_ref().map(Stored::parse).unwrap_or_default();
+        let stored = match storage.get(KEY)? {
+            Some(document) => Some(parse(&document)),
+            // A later version of the app may leave opt-in mode. Who was never asked did not agree.
+            None if config.data_collection_opt_in => {
+                let features = FeatureSet::new();
+                let document = Document {
+                    features: &features,
+                };
+                storage.write(KEY, &document)?;
+                Some(features)
+            }
+            None => None,
+        };
         Ok(Self(Arc::new(Inner {
             storage,
             default_enabled: config.enabled_features.clone(),
-            opt_in_required: config.data_collection_opt_in,
             analytics_allowed: !config.disable_analytics,
             state: RwLock::new(State {
                 stored,
@@ -148,8 +145,8 @@ impl PrivacyManager {
         })))
     }
 
-    /// The features in effect, after data collection and remote switches are applied. They decide
-    /// what may be collected, used and sent.
+    /// The features in effect, after remote switches are applied. They decide what may be
+    /// collected, used and sent.
     pub fn enabled(&self) -> FeatureSet {
         let state = self.0.state.read();
         let mut features = self.chosen_in(&state);
@@ -157,9 +154,9 @@ impl PrivacyManager {
         features
     }
 
-    /// The features the app and the user chose, none without data collection. They decide what may
-    /// stay stored: a feature that Airship switched off remotely is still chosen, because that
-    /// switch may be lifted by the next app config.
+    /// The features the app and the user chose, as far as the configuration allows them. They
+    /// decide what may stay stored: a feature that Airship switched off remotely is still chosen,
+    /// because that switch may be lifted by the next app config.
     pub fn chosen(&self) -> FeatureSet {
         self.chosen_in(&self.0.state.read())
     }
@@ -168,15 +165,24 @@ impl PrivacyManager {
         self.enabled().contains(&feature)
     }
 
+    /// Fails while the feature is not in effect, with the error of its area in the Web SDK:
+    /// `DataCollectionDisabled` for tags and attributes, `AnalyticsDisabled` for analytics unless
+    /// no feature at all is in effect, which is `DataCollectionDisabled`, and `FeatureDisabled`
+    /// for any other feature.
     pub fn require(&self, feature: Feature) -> Result<()> {
-        if !self.is_data_collection_enabled() {
-            return Err(Error::DataCollectionDisabled);
+        let enabled = self.enabled();
+        if enabled.contains(&feature) {
+            return Ok(());
         }
-        if self.is_enabled(feature) {
-            Ok(())
-        } else {
-            Err(Error::FeatureDisabled(feature))
-        }
+        Err(match feature {
+            Feature::TagsAndAttributes => Error::DataCollectionDisabled,
+            Feature::Analytics if enabled.is_empty() => Error::DataCollectionDisabled,
+            Feature::Analytics => Error::AnalyticsDisabled,
+            Feature::Push
+            | Feature::InAppAutomation
+            | Feature::Contacts
+            | Feature::FeatureFlags => Error::FeatureDisabled(feature),
+        })
     }
 
     /// A feature that is switched off remotely takes effect once that switch is lifted.
@@ -196,19 +202,22 @@ impl PrivacyManager {
         self.update(|enabled| enabled.retain(|f| !features.contains(f)))
     }
 
+    /// Whether any feature is in effect. Also false while Airship has switched off remotely
+    /// whatever was [`chosen`](Self::chosen). The Web SDK keeps no switch of its own for this either: its
+    /// `setDataCollectionEnabled` stands for all features at once.
     pub fn is_data_collection_enabled(&self) -> bool {
-        self.data_collection(&self.0.state.read())
+        !self.enabled().is_empty()
     }
 
-    /// Fails with `FeatureCannotEnable` when it is turned on while no feature is enabled.
+    /// Turns all features on, or all of them off: [`enable`](Self::enable) and
+    /// [`disable`](Self::disable) with [`Feature::ALL`]. Where the configuration rules out
+    /// analytics, it therefore cannot turn anything on.
     pub fn set_data_collection_enabled(&self, enabled: bool) -> Result<()> {
-        self.change(|state| {
-            if enabled && self.available(state).is_empty() {
-                return Err(Error::FeatureCannotEnable);
-            }
-            state.stored.data_collection = Some(enabled);
-            self.0.storage.write(KEY, &state.stored)
-        })
+        if enabled {
+            self.enable(Feature::ALL)
+        } else {
+            self.disable(Feature::ALL)
+        }
     }
 
     /// Applies the switches Airship sends in app config. They last until the next app config.
@@ -242,31 +251,13 @@ impl PrivacyManager {
         }
     }
 
-    fn data_collection(&self, state: &State) -> bool {
-        state
-            .stored
-            .data_collection
-            .unwrap_or(!self.0.opt_in_required)
-    }
-
     fn locally_enabled(&self, state: &State) -> FeatureSet {
-        state
-            .stored
-            .enabled
-            .clone()
-            .unwrap_or_else(|| self.0.default_enabled.clone())
+        let stored = state.stored.clone();
+        stored.unwrap_or_else(|| self.0.default_enabled.clone())
     }
 
+    /// What the app and the user chose, as far as the configuration allows it.
     fn chosen_in(&self, state: &State) -> FeatureSet {
-        if self.data_collection(state) {
-            self.available(state)
-        } else {
-            FeatureSet::new()
-        }
-    }
-
-    /// What the user chose, as far as the configuration allows it.
-    fn available(&self, state: &State) -> FeatureSet {
         let mut features = self.locally_enabled(state);
         if !self.0.analytics_allowed {
             features.remove(&Feature::Analytics);
@@ -276,10 +267,14 @@ impl PrivacyManager {
 
     fn update(&self, edit: impl FnOnce(&mut FeatureSet)) -> Result<()> {
         self.change(|state| {
-            let mut enabled = self.locally_enabled(state);
-            edit(&mut enabled);
-            state.stored.enabled = Some(enabled);
-            self.0.storage.write(KEY, &state.stored)
+            let mut features = self.locally_enabled(state);
+            edit(&mut features);
+            let document = Document {
+                features: &features,
+            };
+            self.0.storage.write(KEY, &document)?;
+            state.stored = Some(features);
+            Ok(())
         })
     }
 

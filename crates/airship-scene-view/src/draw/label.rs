@@ -8,21 +8,19 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::{LabelContent, SceneEvent};
-use airship_ui::{RichText, SpanStyle, TextSpan};
+use airship_ui::{FocusRing, RichText, SpanStyle, TextSpan, font_features};
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, Role, SharedString, StyleRefinement, div, font,
-    prelude::*, relative,
+    AnyElement, Context, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
+    StyleRefinement, div, font, prelude::*, px, relative, rgb,
 };
 
 use super::{Frame, Name, graphic, hugs, part_id};
+use crate::fonts::{self, System};
 use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
 /// How high a row is in parts of the font size, unless the layout says it.
 const LINE_HEIGHT: f64 = 1.2;
-
-/// Raised and lowered text. GPUI has no baseline shift, so it is only smaller.
-const SHIFTED_SIZE: f64 = 0.7;
 
 /// The runs of every label, read again only when its text changes.
 #[derive(Default)]
@@ -55,6 +53,15 @@ impl LabelRuns {
     }
 }
 
+/// What the words of a label are drawn for.
+pub(super) enum WordsOf {
+    /// A screen reader says `alert` when the text appears.
+    Label {
+        alert: Option<SharedString>,
+    },
+    Button,
+}
+
 impl SceneView {
     pub(super) fn draw_label(
         &mut self,
@@ -71,7 +78,8 @@ impl SceneView {
             described.unwrap_or_else(|| self.plain(view.id, &content, &text))
         });
         let is_alert = alert.is_some();
-        let children = self.draw_words(view.id, &content, &text, slot, alert, cx);
+        let words = WordsOf::Label { alert };
+        let children = self.draw_words(view.id, &content, &text, slot, words, cx);
         let mut frame = Frame::column(children);
         frame.layout = self.words_layout(&appearance, cx);
         match label.accessibility_role {
@@ -112,14 +120,13 @@ impl SceneView {
     }
 
     /// The text of a label between its icons, for a label or button in `slot`.
-    /// A screen reader says `alert` when the text appears.
     pub(super) fn draw_words(
         &self,
         node: NodeId,
         content: &LabelContent<'_>,
         text: &str,
         slot: Slot,
-        alert: Option<SharedString>,
+        words_of: WordsOf,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let runs = self.label_runs.read(node, content, text);
@@ -130,9 +137,22 @@ impl SceneView {
         let has_link = spans.iter().any(|span| span.style.link.is_some());
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
-            .focus_ring(self.focus_ring())
-            .when_some(alert, RichText::alert);
+            .letter_spacing(self.letter_spacing(content.appearance))
+            .focus_ring(FocusRing::Auto);
+        let mut aside = None;
+        match words_of {
+            WordsOf::Label { alert } => {
+                let (drawn, selection) = self.add_words(node, self.plain(node, content, text));
+                words = words
+                    .track_text(&drawn)
+                    .selection(selection)
+                    .when(self.has_text_cursor(), |words| words.cursor_text())
+                    .when_some(alert, RichText::alert);
+            }
+            WordsOf::Button => aside = self.add_aside(node),
+        }
         if has_link {
+            self.draws_stop.set(true);
             words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
                 this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
             }));
@@ -166,7 +186,8 @@ impl SceneView {
         };
         let start = icon("icon_start", content.icon_start, true);
         let end = icon("icon_end", content.icon_end, false);
-        start.into_iter().chain([words]).chain(end).collect()
+        let words = start.into_iter().chain([words]).chain(end);
+        words.chain(aside).collect()
     }
 
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {
@@ -178,7 +199,10 @@ impl SceneView {
             ..Default::default()
         };
         if run.style.highlight {
-            let color = markdown.highlight.as_ref().and_then(|it| it.color.as_ref());
+            let look = markdown.highlight.as_ref();
+            let radius = look.and_then(|it| it.corner_radius).unwrap_or(0.);
+            span.highlight_radius = style::points(radius.max(0.));
+            let color = look.and_then(|it| it.color.as_ref());
             span.highlight = Some(match color {
                 Some(color) => style::hsla(self.state.color(color)),
                 None => HIGHLIGHT,
@@ -188,22 +212,25 @@ impl SceneView {
             span.color = self.state.named_color(name).map(style::hsla);
         }
         if run.style.baseline_shift != 0. {
-            let size = self.font_size(content.appearance) * SHIFTED_SIZE;
-            span.size = Some(style::points(size));
+            let size = self.font_size(content.appearance);
+            span.size = Some(style::points(size * run.style.size));
+            span.raise = style::points(size * run.style.baseline_shift);
         }
         if let Some(link) = &run.style.link {
             span.link = Some(link.clone().into());
-            match &markdown.anchor {
-                Some(anchor) => {
-                    let color = anchor.color.as_ref();
-                    span.color = color.map(|color| style::hsla(self.state.color(color)));
-                    span.bold |= anchor.styles.contains(&TextStyle::Bold);
-                    span.italic |= anchor.styles.contains(&TextStyle::Italic);
-                    span.underline = anchor.styles.contains(&TextStyle::Underlined);
+            let anchor = markdown.anchor.as_ref();
+            let color = anchor.and_then(|it| it.color.as_ref());
+            match color {
+                Some(color) => span.color = Some(style::hsla(self.state.color(color))),
+                None => {
+                    span.color = Some(rgb(LINK).into());
+                    span.pressed_color = Some(rgb(PRESSED_LINK).into());
                 }
-                // Without a look of its own, a link still has to stand out.
-                None => span.underline = true,
             }
+            let has = |style| anchor.is_some_and(|it| it.styles.contains(&style));
+            span.bold |= has(TextStyle::Bold);
+            span.italic |= has(TextStyle::Italic);
+            span.underline = has(TextStyle::Underlined);
         }
         TextSpan::new(run.text.clone(), span)
     }
@@ -212,18 +239,34 @@ impl SceneView {
         (appearance.size() * self.text_scale()).clamp(1., LARGEST_FONT)
     }
 
+    pub(super) fn letter_spacing(&self, appearance: &TextAppearance) -> Pixels {
+        let spacing = appearance.kerning.unwrap_or(0.) * self.text_scale();
+        style::points(spacing.clamp(-LARGEST_FONT, LARGEST_FONT))
+    }
+
     /// Font, colour and alignment of text.
     pub(super) fn text_style(
         &self,
         appearance: &TextAppearance,
         cx: &mut Context<Self>,
     ) -> StyleRefinement {
+        let style = self
+            .text_look(appearance)
+            .text_size(style::points(self.font_size(appearance)))
+            .line_height(relative(line_height(appearance) as f32));
+        match installed(&appearance.font_families, cx) {
+            Some(family) => style.font_family(family),
+            None => style,
+        }
+    }
+
+    /// The part of the text style that a field has in common with a label.
+    pub(super) fn text_look(&self, appearance: &TextAppearance) -> StyleRefinement {
         let color = appearance.color.as_ref();
         let style = StyleRefinement::default()
-            .text_size(style::points(self.font_size(appearance)))
-            .line_height(relative(line_height(appearance) as f32))
-            .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))));
-        let style = style.font_weight(weight(appearance));
+            .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))))
+            .font_weight(weight(appearance))
+            .font_features(font_features(&FontFeatures::default(), px(0.)));
         let style = match (appearance.alignment, self.is_rtl()) {
             (Some(TextAlignment::Center), _) => style.text_center(),
             (Some(TextAlignment::End), false) | (Some(TextAlignment::Start) | None, true) => {
@@ -238,14 +281,10 @@ impl SceneView {
         } else {
             style
         };
-        let style = if appearance.has(TextStyle::Underlined) {
+        if appearance.has(TextStyle::Underlined) {
             style.underline()
         } else {
             style
-        };
-        match installed(&appearance.font_families, cx) {
-            Some(family) => style.font_family(family),
-            None => style,
         }
     }
 
@@ -321,6 +360,10 @@ impl SceneView {
 /// The system makes a picture of each letter. A layout may not ask for any size.
 const LARGEST_FONT: f64 = 500.;
 
+/// The colours that browsers give to a link that has none.
+const LINK: u32 = 0x0000ee;
+const PRESSED_LINK: u32 = 0xff0000;
+
 /// What a highlight looks like when the layout gives no colour.
 const HIGHLIGHT: Hsla = Hsla {
     h: 0.139,
@@ -329,23 +372,15 @@ const HIGHLIGHT: Hsla = Hsla {
     a: 0.3,
 };
 
-/// The first font of the list that this computer has. Generic names stand for
-/// fonts that come with the common systems.
+/// The first font of the list that this computer has.
 fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedString> {
     let text_system = cx.text_system();
-    families.iter().find_map(|family| {
-        let candidates: &[&str] = match family.as_str() {
-            "serif" => &["Georgia", "Times New Roman", "DejaVu Serif"],
-            "monospace" => &["Consolas", "Menlo", "DejaVu Sans Mono"],
-            "cursive" => &["Segoe Script", "Snell Roundhand"],
-            other => &[other],
-        };
-        candidates.iter().find_map(|name| {
-            let wanted = font(SharedString::from(name.to_string()));
-            let found = text_system.get_font_for_id(text_system.resolve_font(&wanted))?;
-            (found.family == wanted.family).then_some(found.family)
-        })
-    })
+    let is_installed = |name: &str| {
+        let wanted = font(SharedString::from(name.to_owned()));
+        let found = text_system.get_font_for_id(text_system.resolve_font(&wanted));
+        found.is_some_and(|found| found.family == wanted.family)
+    };
+    fonts::first_installed(families, System::HERE, is_installed).map(Into::into)
 }
 
 /// How high a row is in parts of the font size.

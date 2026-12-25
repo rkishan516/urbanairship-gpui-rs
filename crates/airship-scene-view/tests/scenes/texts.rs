@@ -1,6 +1,6 @@
 //! Where the words of a label and of a button are drawn.
 
-use gpui::TestAppContext;
+use gpui::{Hsla, Modifiers, MouseButton, TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -171,4 +171,215 @@ fn a_row_higher_than_its_label_starts_at_the_top(cx: &mut TestAppContext) {
     let (_, words) = height(cx, "first", high.clone());
     let label = small("first\nsecond", high);
     assert_eq!(rows_in(cx, 20, &label), [(words, 36.)]);
+}
+
+#[gpui::test]
+fn a_text_without_a_size_has_16_pixels(cx: &mut TestAppContext) {
+    let look = json!({ "color": hex("#000000"), "styles": ["underlined"], "alignment": "start" });
+    let label = json!({ "type": "label", "text": "Ten chars.", "text_appearance": look });
+    let mut scene = Scene::open(cx, full(column(vec![label])));
+    let (left, right, _) = line(&mut scene);
+    assert_eq!((left, right), (0., 96.), "a character is 0.6 of the size");
+}
+
+/// Asks for 15 points in a field, in an app that writes with 13.
+fn field_in_a_small_app<'a>(cx: &'a mut TestAppContext, kind: Value) -> Scene<'a> {
+    let field = json!({
+        "identifier": "field", "input_type": "text", "place_holder": "Your words",
+        "options": [{ "reporting_value": "a", "label": "First" }],
+        "text_appearance": {
+            "font_size": 15, "color": hex("#ff0000"), "styles": ["underlined"],
+        },
+    });
+    let mut scene = Scene::open(cx, full(form(vec![merged(field, kind)])));
+    scene.page.update(scene.cx, |page, cx| {
+        page.text_size = px(13.);
+        cx.notify();
+    });
+    scene.cx.run_until_parked();
+    scene.wait(0.5);
+    scene
+}
+
+#[gpui::test]
+fn a_field_takes_the_size_of_the_app_and_the_colour_of_the_layout(cx: &mut TestAppContext) {
+    for kind in ["text_input", "dropdown_input"] {
+        let mut scene = field_in_a_small_app(cx, json!({ "type": kind }));
+        let (left, right, _) = line(&mut scene);
+        assert_eq!((left, right), (5., 83.), "ten letters of 13 px in a {kind}");
+        let lines = scene.cx.update(|window, _| window.painted_underlines());
+        assert_eq!(
+            lines[0].color,
+            rgb(0xff0000).into(),
+            "the placeholder of a {kind}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_field_is_as_high_as_one_row_and_the_room_around_it(cx: &mut TestAppContext) {
+    for kind in [
+        json!({ "type": "text_input" }),
+        json!({ "type": "text_input", "input_type": "text_multiline" }),
+        json!({ "type": "dropdown_input" }),
+    ] {
+        let mut scene = field_in_a_small_app(cx, kind.clone());
+        let height = scene.at("field").size.height.as_f32();
+        assert!((height - 24.95).abs() <= 0.5, "{height} of {kind}");
+    }
+}
+
+/// Fonts such as Segoe UI are 1.33 times their size high, more than the row.
+#[gpui::test]
+fn a_field_shows_the_letters_that_reach_out_of_the_row(cx: &mut TestAppContext) {
+    let mut scene = field_in_a_small_app(cx, json!({ "type": "text_input" }));
+    let field = scene.at("field");
+    let clip = scene.cx.update(|window, _| {
+        let clip = window.painted_underlines()[0].content_mask.bounds;
+        let scale = window.scale_factor();
+        [clip.top(), clip.bottom()].map(|edge| edge.as_f32() / scale)
+    });
+    let above = field.center().y.as_f32() - clip[0];
+    let below = clip[1] - field.center().y.as_f32();
+    assert!(
+        above >= 13. * 1.33 / 2. && below >= 13. * 1.33 / 2.,
+        "{above} above and {below} below the middle"
+    );
+}
+
+/// A label with one link, whose look the layout gives as `anchor`.
+fn linked<'a>(cx: &'a mut TestAppContext, anchor: Value, look: Value) -> Scene<'a> {
+    let label = json!({
+        "type": "label", "text": LINK,
+        "text_appearance": merged(json!({ "font_size": 10, "color": hex("#000000") }), look),
+        "markdown": { "appearance": anchor },
+    });
+    Scene::settled(cx, full(column(vec![label])))
+}
+
+const LINK: &str = "[Read more](https://example.com/more)";
+
+fn line_colors(scene: &mut Scene<'_>) -> Vec<Hsla> {
+    let lines = scene.cx.update(|window, _| window.painted_underlines());
+    lines.iter().map(|line| line.color).collect()
+}
+
+#[gpui::test]
+fn a_link_is_blue_and_has_a_line_only_when_its_look_asks_for_one(cx: &mut TestAppContext) {
+    let red = json!({ "color": hex("#ff0000"), "styles": ["underlined"] });
+    for (anchor, look, expected) in [
+        (json!({}), json!({}), vec![]),
+        (json!({ "anchor": {} }), json!({}), vec![]),
+        (
+            json!({ "anchor": { "styles": ["bold"] } }),
+            json!({}),
+            vec![],
+        ),
+        (
+            json!({}),
+            json!({ "styles": ["underlined"] }),
+            vec![0x0000ee],
+        ),
+        (
+            json!({ "anchor": { "styles": ["underlined"] } }),
+            json!({}),
+            vec![0x0000ee],
+        ),
+        (json!({ "anchor": red }), json!({}), vec![0xff0000]),
+    ] {
+        let mut scene = linked(cx, anchor.clone(), look.clone());
+        let expected: Vec<Hsla> = expected.into_iter().map(|it| rgb(it).into()).collect();
+        assert_eq!(line_colors(&mut scene), expected, "{anchor} in {look}");
+    }
+}
+
+#[gpui::test]
+fn a_link_without_a_colour_of_its_own_is_red_while_the_mouse_is_down(cx: &mut TestAppContext) {
+    for (color, pressed) in [(None, 0xff0000), (Some("#008000"), 0x008000)] {
+        let mut anchor = json!({ "styles": ["underlined"] });
+        if let Some(color) = color {
+            anchor["color"] = hex(color);
+        }
+        let mut scene = linked(cx, json!({ "anchor": anchor }), json!({}));
+        let free = line_colors(&mut scene);
+        let middle = scene.at(LINK).center();
+        let button = MouseButton::Left;
+        scene
+            .cx
+            .simulate_mouse_down(middle, button, Modifiers::none());
+        assert_eq!(line_colors(&mut scene), [rgb(pressed).into()], "{color:?}");
+        let away = scene.at("panel").bottom_right() - point(px(5.), px(5.));
+        scene.cx.simulate_mouse_up(away, button, Modifiers::none());
+        assert_eq!(line_colors(&mut scene), free, "{color:?} let go elsewhere");
+        assert_eq!(scene.urls(), [] as [&str; 0]);
+    }
+}
+
+#[gpui::test]
+fn a_highlight_has_the_corners_that_the_layout_gives_it(cx: &mut TestAppContext) {
+    let label = json!({
+        "type": "label", "text": "a ==marked== word",
+        "text_appearance": { "font_size": 20, "color": hex("#000000"), "alignment": "start" },
+        "markdown": { "appearance": { "highlight": {
+            "color": hex("#ffee00"), "corner_radius": 4,
+        } } },
+    });
+    let scene = Scene::settled(cx, full(column(vec![label])));
+    let (quads, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_quads(), window.scale_factor()));
+    let radii = quads
+        .iter()
+        .map(|it| it.corner_radii.top_left.as_f32() / scale);
+    assert_eq!(radii.fold(0., f32::max), 4.);
+}
+
+/// Of 20 px, raised words are 15 px large and 7.5 px higher, and lowered ones
+/// 3.75 px lower.
+#[gpui::test]
+fn raised_and_lowered_words_are_where_a_browser_puts_them(cx: &mut TestAppContext) {
+    let mut line_of = |text: &str| {
+        let label = json!({
+            "type": "label", "text": text,
+            "text_appearance": {
+                "font_size": 20, "color": hex("#000000"), "alignment": "start",
+                "styles": ["underlined"],
+            },
+        });
+        let scene = Scene::settled(cx, full(column(vec![label])));
+        let (lines, scale) = scene
+            .cx
+            .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+        let line = lines.last().expect("the words have a line").bounds;
+        [line.top(), line.size.width].map(|it| it.as_f32() / scale)
+    };
+    let [level, width] = line_of("x");
+    assert_eq!(width, 12.);
+    // The line of smaller words is nearer to the letters.
+    let nearer = 5. * -0.275 * 0.618;
+    for (text, down) in [("a^^x^^", -7.5), ("a,{x},", 3.75)] {
+        let [top, width] = line_of(text);
+        assert_eq!(width, 9., "{text}");
+        let expected = level + down - nearer;
+        assert!(
+            (top - expected).abs() <= 0.5,
+            "{top} and not {expected} of {text}"
+        );
+    }
+}
+
+/// The letters of the label and of the button are 8.4 px wide.
+#[gpui::test]
+fn kerning_is_added_after_each_letter_of_labels_and_buttons(cx: &mut TestAppContext) {
+    let mut look = appearance(Some("start"));
+    look["kerning"] = json!(1);
+    let label = json!({ "type": "label", "text": "ten letter", "text_appearance": look });
+    let button = json!({
+        "type": "label_button", "identifier": "go", "label": label, "button_click": ["dismiss"],
+    });
+    for view in [label, button] {
+        let mut scene = Scene::open(cx, full(column(vec![view])));
+        let (left, right, _) = line(&mut scene);
+        assert!((right - left - 94.).abs() < 0.6, "{left} to {right}");
+    }
 }

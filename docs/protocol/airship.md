@@ -26,7 +26,8 @@ centers carry one. All actions of a map run, whatever the others do, and in no o
 | `modify_attributes_action`, `set_attributes_action` | `^a` | `{"channel": {"set": {name: value}, "remove": [name]}, "named_user": {..}}`, or `[{"type", "action": "set", "name", "value"}]` | web, second name and short name mobile |
 | `edit_subscription_list_action`, `subscription_list_action` | `^sl`, `^sla` | `[{"type": "contact", "action": "subscribe", "list": "fare_deals", "scope": "web"}]` | web, `^sla` mobile |
 | `add_custom_event_action` | `^+e` | `{"event_name", "event_value", "properties", "transaction_id", "interaction_type", "interaction_id"}`, or `name` and `value` | web |
-| `open_external_url_action`, `deep_link_action` | `^u`, `^d` | a URL, or `{"url": ".."}` | web |
+| `open_external_url_action` | `^u` | a URL, or `{"url": ".."}` | web with a URL, object and short name mobile |
+| `deep_link_action` | `^d` | as above | mobile |
 | `landing_page_action`, `wallet_action` | `^p`, `^w` | as above | mobile |
 | `share_action`, `clipboard_action` | `^s`, `^c` | a text, or `{"text": ".."}` | web |
 | `enable_feature` | `^ef` | `"user_notifications"`, `"background_location"` | web, short name mobile |
@@ -36,6 +37,8 @@ centers carry one. All actions of a map run, whatever the others do, and in no o
 | `cancel_scheduled_actions` | `^csa` | `"all"`, or `{"ids": [..], "groups": [..]}` | mobile |
 | `scene_action` | `^sc` | `{"dsl": "..", "reporting_context": {..}}` | web |
 
+- A scene button of Web SDK 2.25.2 opens a full URL in a new tab. It opens nothing for an object, for `^u`,
+  for a relative URL and for `deep_link_action`. This SDK takes the object, the short name and the deep link too (ours).
 - `contact` and `named_user` mean the same.
 - `share_action` and `clipboard_action` need a user interaction.
 - `"all"` cancels schedules of type `actions` only.
@@ -46,7 +49,10 @@ centers carry one. All actions of a map run, whatever the others do, and in no o
   also without consent, until the app schedules the same id again (ours).
 
 This SDK hands only `http`, `https`, `mailto`, `tel` and `sms` URLs to the system. Any other scheme
-needs a navigation handler, because it could start whatever program the user has installed.
+needs a navigation handler, because it could start whatever program the user has installed. A
+relative URL starts from the page on web. Here it starts from the base that the navigation handler
+names, or else from the address of `Airship::set_url`. Without either it cannot be opened outside
+the app.
 
 ## A click on a notification
 
@@ -111,11 +117,12 @@ The scene counts its own pages, forms and time. Bodies are in `layout.md`, the e
 | --- | --- |
 | `dataCollectionOptInEnabled` | `data_collection_opt_in`: every feature is off until the user agrees |
 | `enabledFeatures` | `enabled_features`: what is on for a new user |
-| `disableAnalytics` | `disable_analytics`: analytics stays off, and turning it on fails |
+| `disableAnalytics` | `disable_analytics`: analytics stays off. A call that would turn it on fails and changes nothing, also `set_data_collection_enabled(true)` |
 
-Web refuses the first two together. Here both may be set: consent decides whether anything is on,
-the features decide what (ours). While nothing is on, no request is made and no record about the
-user is stored.
+Web refuses the first two together, and so does the builder. In opt-in mode the first start stores
+that everything is off, as the first visit does on web. A user who never answered then stays off in a
+later version of the app without the option. While nothing is on, no request is made and no record
+about the user is stored.
 
 `shutdown` stops taking pushes first, then sends pending channel and contact edits and pending
 events, those of an open message included, within the limit the app gives. Offline it fails at once.

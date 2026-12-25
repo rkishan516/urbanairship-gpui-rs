@@ -4,13 +4,22 @@ mod layout;
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
+    App, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    KeyboardButton, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    accesskit::{Live, Rect},
+    div, hsla,
+    prelude::FluentBuilder,
+    px,
 };
 
-use crate::focus::{clickable, control_focus};
-use element::{Drawn, RichTextElement};
+use crate::focus::{clickable, control_focus, shows_focus_ring};
+use crate::focus_ring::FocusRing;
+use crate::scroll_area::IDLE;
+use element::RichTextElement;
+pub use element::{DrawnText, TextSelection};
+pub use layout::TextPlace;
+pub(crate) use layout::{break_points, spaced};
 
 /// How a [`TextSpan`] differs from the text style around the element.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,9 +29,16 @@ pub struct SpanStyle {
     pub underline: bool,
     pub strikethrough: bool,
     pub color: Option<Hsla>,
+    /// The colour of a link while the mouse button is down on it.
+    pub pressed_color: Option<Hsla>,
     /// The colour behind the text.
     pub highlight: Option<Hsla>,
+    /// The radius of the corners at both ends of a highlight.
+    pub highlight_radius: Pixels,
     pub size: Option<Pixels>,
+    /// How far the text is above the baseline, or below it if negative. The height
+    /// of the row does not follow raised or lowered text.
+    pub raise: Pixels,
     pub font_family: Option<SharedString>,
     /// Passed to [`RichText::on_link`]. A link looks like any other text unless styled.
     pub link: Option<SharedString>,
@@ -58,9 +74,12 @@ pub struct RichText {
     spans: Vec<TextSpan>,
     max_lines: Option<usize>,
     fills_height: bool,
-    focus_ring: Hsla,
+    letter_spacing: Pixels,
+    focus_ring: FocusRing,
     on_link: Option<LinkHandler>,
     alert: Option<SharedString>,
+    drawn: DrawnText,
+    selection: Option<TextSelection>,
 }
 
 impl RichText {
@@ -72,9 +91,12 @@ impl RichText {
             spans: spans.into_iter().collect(),
             max_lines: None,
             fills_height: false,
-            focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
+            letter_spacing: px(0.),
+            focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             on_link: None,
             alert: None,
+            drawn: DrawnText::default(),
+            selection: None,
         }
     }
 
@@ -93,9 +115,16 @@ impl RichText {
         self
     }
 
-    /// The outline colour of a link with keyboard focus.
-    pub fn focus_ring(mut self, color: Hsla) -> Self {
-        self.focus_ring = color;
+    /// Adds this much room after every character, or takes it away if negative.
+    pub fn letter_spacing(mut self, spacing: Pixels) -> Self {
+        self.letter_spacing = spacing;
+        self
+    }
+
+    /// What shows that a link has the keyboard focus. It follows the letters over all rows of the
+    /// link. A colour stands for a line of two pixels.
+    pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
+        self.focus_ring = ring.into();
         self
     }
 
@@ -106,13 +135,45 @@ impl RichText {
         self
     }
 
-    /// Makes links interactive. The handler gets the `link` of the span.
+    /// Tells `drawn` where the words are, for an app that selects text in them.
+    pub fn track_text(mut self, drawn: &DrawnText) -> Self {
+        self.drawn = drawn.clone();
+        self
+    }
+
+    /// Shows a part of the text as selected.
+    pub fn selection(mut self, selection: impl Into<Option<TextSelection>>) -> Self {
+        self.selection = selection.into();
+        self
+    }
+
+    /// Makes links interactive. The handler gets the `link` of the span. A link that is dragged
+    /// does not open.
     pub fn on_link(
         mut self,
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_link = Some(Rc::new(handler));
         self
+    }
+}
+
+/// Text in the style around it, without a node for assistive technology.
+pub(crate) fn plain_text(
+    text: SharedString,
+    letter_spacing: Pixels,
+    max_lines: Option<usize>,
+) -> impl IntoElement {
+    RichTextElement {
+        drawn: DrawnText::default(),
+        text: text.clone(),
+        spans: vec![(TextSpan::new(text, SpanStyle::default()), None)],
+        max_lines,
+        fills_height: false,
+        letter_spacing,
+        link_press: None,
+        selection: None,
+        focused_link: None,
     }
 }
 
@@ -128,47 +189,95 @@ struct Link {
     text: String,
 }
 
+/// How far a link follows the pointer before it counts as dragged. Browsers on Windows still
+/// open it after 2 px.
+const DRAG_DISTANCE: Pixels = px(3.);
+
+/// The mouse button is down on a link.
+struct LinkPress {
+    link: usize,
+    start: Point<Pixels>,
+    is_dragged: bool,
+}
+
+impl LinkPress {
+    fn follow(&mut self, position: Point<Pixels>) {
+        let moved = position - self.start;
+        self.is_dragged |= moved.x.abs().max(moved.y.abs()) >= DRAG_DISTANCE;
+    }
+}
+
 impl RenderOnce for RichText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (links, spans) = join_links(self.spans);
+        let (links, mut spans) = join_links(self.spans);
+        let pressed = window.use_keyed_state((self.id.clone(), "pressed"), cx, |_, _| None);
+        let press: &Option<LinkPress> = pressed.read(cx);
+        let pressed_link = press.as_ref().map(|press| press.link);
+        for (span, link) in &mut spans {
+            if link.is_some() && *link == pressed_link {
+                span.style.color = span.style.pressed_color.or(span.style.color);
+            }
+        }
         let text: SharedString = spans
             .iter()
             .map(|(span, _)| span.text.as_ref())
             .collect::<String>()
             .into();
 
+        let drawn = self.drawn;
         let mut stops = Vec::new();
         let mut focused_link = None;
         if let Some(on_link) = &self.on_link {
             for (ix, link) in links.iter().enumerate() {
                 let id = ElementId::from((self.id.clone(), format!("link-{ix}")));
                 let focus = control_focus(&id, None, false, window, cx);
-                if focus.is_focused(window) && window.last_input_was_keyboard() {
+                if shows_focus_ring(&id, &focus, window, cx) {
                     focused_link = Some((ix, self.focus_ring));
                 }
                 let on_link = on_link.clone();
                 let target = link.target.clone();
+                let words = drawn.clone();
+                let scale = window.scale_factor();
                 let stop = div()
                     .id(id)
                     .absolute()
                     .size(px(0.))
                     .role(Role::Link)
                     .aria_label(link.text.clone())
-                    .track_focus(&focus);
-                stops.push(clickable(stop, move |_, window, cx| {
-                    on_link(&target, window, cx)
+                    .key_context(IDLE)
+                    .track_focus(&focus)
+                    .a11y_synthetic_children(move |it| {
+                        // The words are placed by now: the text comes before its stops.
+                        if let Some(bounds) = words.link_bounds(ix) {
+                            let bounds = bounds.scale(scale);
+                            let end = bounds.bottom_right();
+                            it.parent_node().set_bounds(Rect {
+                                x0: bounds.origin.x.as_f32().into(),
+                                y0: bounds.origin.y.as_f32().into(),
+                                x1: end.x.as_f32().into(),
+                                y1: end.y.as_f32().into(),
+                            });
+                        }
+                    });
+                stops.push(clickable(stop, move |click, window, cx| {
+                    // Space scrolls, as in a browser.
+                    let is_space = matches!(click, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Space);
+                    if !is_space {
+                        on_link(&target, window, cx)
+                    }
                 }));
             }
         }
 
-        let drawn = Drawn::default();
         let element = RichTextElement {
             drawn: drawn.clone(),
             text: text.clone(),
             spans,
             max_lines: self.max_lines,
             fills_height: self.fills_height,
-            clickable: self.on_link.is_some(),
+            letter_spacing: self.letter_spacing,
+            link_press: self.on_link.is_some().then(|| pressed.clone()),
+            selection: self.selection,
             focused_link,
         };
         self.base
@@ -182,27 +291,50 @@ impl RenderOnce for RichText {
             .when_some(self.on_link, |base, on_link| {
                 // `on_click` would tell assistive technology that the whole text can be
                 // clicked. The links in it can.
-                let pressed =
-                    window.use_keyed_state((self.id.clone(), "pressed"), cx, |_, _| None::<usize>);
                 let down = pressed.clone();
+                let away = pressed.clone();
                 let under = drawn.clone();
                 base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    let link = under.link_at(event.position);
-                    down.update(cx, |pressed, _| *pressed = link);
+                    let press = under.link_at(event.position).map(|link| LinkPress {
+                        link,
+                        start: event.position,
+                        is_dragged: false,
+                    });
+                    down.update(cx, |pressed, cx| set_pressed(pressed, press, cx));
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    away.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                 })
                 .on_mouse_up(MouseButton::Left, move |event, window, cx| {
-                    let pressed = pressed.update(cx, |pressed, _| pressed.take());
-                    if let Some(link) = pressed
-                        && drawn.link_at(event.position) == pressed
+                    let pressed = pressed.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
+                    if let Some(mut press) = pressed
+                        && drawn.link_at(event.position) == Some(press.link)
                     {
+                        press.follow(event.position);
+                        if press.is_dragged {
+                            return;
+                        }
                         cx.stop_propagation();
-                        on_link(&links[link].target, window, cx);
+                        on_link(&links[press.link].target, window, cx);
                     }
                 })
             })
             .child(element)
             .children(stops)
     }
+}
+
+/// Returns the press before this one.
+fn set_pressed(
+    pressed: &mut Option<LinkPress>,
+    press: Option<LinkPress>,
+    cx: &mut Context<Option<LinkPress>>,
+) -> Option<LinkPress> {
+    let link = |it: &Option<LinkPress>| it.as_ref().map(|it| it.link);
+    if link(pressed) != link(&press) {
+        cx.notify();
+    }
+    std::mem::replace(pressed, press)
 }
 
 /// The links in `spans`, and each span with the index of the link it is part of.

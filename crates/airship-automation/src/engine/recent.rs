@@ -8,10 +8,11 @@ use crate::trigger::TriggerEvent;
 const WINDOW: Duration = Duration::from_secs(30);
 const MOST: usize = 100;
 
-struct Recent {
-    at_ms: i64,
+#[derive(Clone)]
+pub(super) struct Recent {
+    pub at_ms: i64,
     doer: Doer,
-    event: TriggerEvent,
+    pub event: TriggerEvent,
 }
 
 /// Who did something.
@@ -51,11 +52,7 @@ impl RecentEvents {
     /// The events that schedules new in a listing should count, without those of another
     /// contact than the one who `is_present`. Everything since the start for the first listing,
     /// whenever that arrives.
-    pub fn for_listing(
-        &mut self,
-        is_present: impl Fn(&Doer) -> bool,
-        now_ms: i64,
-    ) -> Vec<TriggerEvent> {
+    pub fn for_listing(&mut self, is_present: impl Fn(&Doer) -> bool, now_ms: i64) -> Vec<Recent> {
         if std::mem::replace(&mut self.has_listing, true) {
             self.forget_old(now_ms);
         }
@@ -69,7 +66,7 @@ impl RecentEvents {
                 };
                 is_from_sign_in() || is_present(&recent.doer)
             })
-            .map(|recent| recent.event.clone())
+            .cloned()
             .collect()
     }
 

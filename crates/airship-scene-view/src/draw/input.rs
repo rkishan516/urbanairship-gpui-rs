@@ -9,17 +9,20 @@ use airship_ui::{
     InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
-    StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, point, prelude::*, px,
+    AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
+    SharedString, StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, prelude::*,
+    px, relative,
 };
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
-use crate::scene_view::SceneView;
+use crate::fonts;
+use crate::scene_view::{PressOn, SceneView};
 use crate::style::{self, Slot};
 
 /// The room between the border of a field and its text.
-const PADDING: f32 = 10.;
-const MULTILINE_ROWS: f64 = 3.;
+const PADDING: f32 = 5.;
+/// How high a row in a field is in parts of the font size.
+const LINE_HEIGHT: f32 = 1.15;
 
 /// The fields that keep a caret, a selection or an open list between frames.
 #[derive(Default)]
@@ -34,6 +37,14 @@ impl Controls {
         let mut texts = self.texts.values();
         texts.any(|it| it.entity.focus_handle(cx).is_focused(window))
     }
+
+    /// Whether the keyboard is in the text field or in the list of `node`.
+    fn is_focused(&self, node: NodeId, window: &Window, cx: &App) -> bool {
+        let text = self.texts.get(&node).map(|it| it.entity.focus_handle(cx));
+        let select = self.selects.get(&node).map(|it| it.entity.focus_handle(cx));
+        let mut parts = text.into_iter().chain(select);
+        parts.any(|focus| focus.is_focused(window))
+    }
 }
 
 struct Control<T> {
@@ -46,7 +57,7 @@ struct Control<T> {
 #[derive(Debug, Clone, PartialEq)]
 struct Look {
     style: StyleRefinement,
-    focused: StyleRefinement,
+    letter_spacing: Pixels,
     name: SharedString,
     placeholder: SharedString,
     placeholder_color: Hsla,
@@ -55,6 +66,21 @@ struct Look {
     is_disabled: bool,
     is_required: bool,
     options: Vec<SelectOption>,
+    /// Whether a select starts with a row that takes the choice back.
+    is_clearable: bool,
+}
+
+/// How much room for text a field in this style has when nothing says its width.
+fn own_width(style: &StyleRefinement, window: &Window) -> Pixels {
+    let mut text = window.text_style();
+    text.refine(&style.text);
+    let size = text.font_size.to_pixels(window.rem_size());
+    let fonts = window.text_system();
+    let font = fonts.resolve_font(&text.font());
+    fonts::field_width(
+        fonts.layout_width(font, size, 'x'),
+        fonts.bounding_box(font, size).size.width,
+    )
 }
 
 impl SceneView {
@@ -68,18 +94,19 @@ impl SceneView {
     ) -> AnyElement {
         let is_multiline = input.input_type == TextInputType::TextMultiline;
         let placeholder = input.placeholder.clone().unwrap_or_default();
-        let mut look = self.look(view, &input.text_appearance, placeholder.into(), cx);
-        look.style = look.style.flex_1().min_w_0();
-        if is_multiline && hugs(slot.height) {
-            let line = self.font_size(&input.text_appearance) * 1.25;
-            let height = line * MULTILINE_ROWS + 2. * f64::from(PADDING);
-            look.style = look.style.min_h(style::points(height));
-        } else if is_multiline {
-            look.style = look.style.h_full();
-        }
+        let mut look = self.look(view, &input.text_appearance, placeholder.into(), window);
         let mut children = Vec::new();
         if input.input_type == TextInputType::Sms && !input.locales.is_empty() {
             children.push(self.draw_locales(view, input, &look, window, cx));
+        }
+        look.style = if hugs(slot.width) && !is_multiline {
+            let width = own_width(&look.style, window) + px(2. * PADDING);
+            look.style.w(width).min_w_0()
+        } else {
+            look.style.flex_1().min_w_0()
+        };
+        if is_multiline && !hugs(slot.height) {
+            look.style = look.style.h_full();
         }
         children.push(self.sync_text_input(view.id, is_multiline, look, window, cx));
         if let Some(icon) = self.state.icon(view.id) {
@@ -94,7 +121,9 @@ impl SceneView {
                     .into_any_element(),
             );
         }
-        self.frame_field(view, slot, children, cx)
+        children.extend(self.add_blank(view.id));
+        let is_focused = self.controls.is_focused(view.id, window, cx);
+        self.frame_field(view, slot, children, is_focused, cx)
     }
 
     /// The countries of an SMS input, in front of the number.
@@ -119,7 +148,8 @@ impl SceneView {
         let node = view.id;
         let selected = self.state.sms_locale(node);
         self.sync_select(node, Some(selected), look, window, cx, move |index| {
-            SceneEvent::SmsLocaleSelected { input: node, index }
+            let index = index?;
+            Some(SceneEvent::SmsLocaleSelected { input: node, index })
         })
     }
 
@@ -132,7 +162,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let placeholder = dropdown.placeholder.clone().unwrap_or_default();
-        let mut look = self.look(view, &dropdown.text_appearance, placeholder.into(), cx);
+        let mut look = self.look(view, &dropdown.text_appearance, placeholder.into(), window);
         look.style = look.style.flex_1().min_w_0();
         let order = self.state.item_order(view.id);
         look.options = order
@@ -144,15 +174,22 @@ impl SceneView {
                 Some(SelectOption::new(index.to_string(), label))
             })
             .collect();
+        // As on the web, where the first entry of a dropdown that may stay
+        // without an answer shows the placeholder and stands for no answer.
+        look.is_clearable = !dropdown.validation.required;
         let node = view.id;
         let selected = self.state.selected_option(node);
         let select = self.sync_select(node, selected, look, window, cx, move |index| {
-            SceneEvent::OptionSelected {
-                dropdown: node,
-                index,
-            }
+            Some(match index {
+                Some(index) => SceneEvent::OptionSelected {
+                    dropdown: node,
+                    index,
+                },
+                None => SceneEvent::OptionCleared { dropdown: node },
+            })
         });
-        self.frame_field(view, slot, vec![select], cx)
+        let is_focused = self.controls.is_focused(view.id, window, cx);
+        self.frame_field(view, slot, vec![select], is_focused, cx)
     }
 
     fn frame_field(
@@ -160,6 +197,7 @@ impl SceneView {
         view: &View,
         slot: Slot,
         children: Vec<AnyElement>,
+        is_focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_rtl = self.is_rtl();
@@ -170,7 +208,13 @@ impl SceneView {
             .w_full()
             .when(!hugs(slot.height), |row| row.h_full())
             // A press in a field selects text. It is no gesture of the pager.
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.note_press(PressOn::Field);
+                    this.take_press(event, window, cx);
+                }),
+            )
             .children(children);
         let mut children = vec![row.into_any_element()];
         if self.state.shows_error(view.id) {
@@ -178,6 +222,10 @@ impl SceneView {
         }
         let mut frame = Frame::column(children).with_role(Role::Group);
         frame.name = Name::Inside;
+        if is_focused {
+            // The Web SDK takes the ring off fields and shows the focus like this.
+            frame.border_opacity = 0.7;
+        }
         self.frame(view, slot, frame, cx)
     }
 
@@ -193,12 +241,14 @@ impl SceneView {
             .into_any_element()
     }
 
+    /// A field writes with the font and the size of the app around the scene,
+    /// as on the web. Only the rest comes from the layout.
     fn look(
         &self,
         view: &View,
         appearance: &TextAppearance,
         placeholder: SharedString,
-        cx: &mut Context<Self>,
+        window: &Window,
     ) -> Look {
         let name = self
             .description(view.id)
@@ -211,21 +261,18 @@ impl SceneView {
         let text = appearance.color.as_ref();
         let text = text.map_or(gpui::black(), |color| style::hsla(self.state.color(color)));
         let placeholder_color = appearance.place_holder_color.as_ref();
-        let ring = BoxShadow {
-            color: self.focus_ring(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            inset: true,
-        };
+        let size = window.text_style().font_size.to_pixels(window.rem_size());
         Look {
-            style: self.text_style(appearance, cx).p(px(PADDING)),
-            focused: StyleRefinement::default().shadow(vec![ring]),
+            style: self
+                .text_look(appearance)
+                .text_size(size * self.text_scale() as f32)
+                .line_height(relative(LINE_HEIGHT))
+                .p(px(PADDING)),
+            letter_spacing: self.letter_spacing(appearance),
             name,
             placeholder,
-            placeholder_color: placeholder_color.map_or(text.opacity(0.6), |color| {
-                style::hsla(self.state.color(color))
-            }),
+            placeholder_color: placeholder_color
+                .map_or(text, |color| style::hsla(self.state.color(color))),
             list_color: if text.l > 0.6 {
                 hsla(0., 0., 0.13, 1.)
             } else {
@@ -234,6 +281,7 @@ impl SceneView {
             is_disabled: !self.state.is_enabled(view.id),
             is_required: is_required(view),
             options: Vec::new(),
+            is_clearable: false,
         }
     }
 
@@ -288,14 +336,16 @@ impl SceneView {
                 if input.is_disabled() != look.is_disabled {
                     input.set_disabled(look.is_disabled, cx);
                 }
+                input.set_letter_spacing(look.letter_spacing, cx);
                 input.set_style(|_| look.style.clone(), cx);
-                input.set_focused_style(|_| look.focused.clone(), cx);
             });
             control.look = Some(look);
         }
         control.entity.clone().into_any_element()
     }
 
+    /// `chosen` says what the scene hears when the user chooses the option
+    /// with this index, or none.
     fn sync_select(
         &mut self,
         node: NodeId,
@@ -303,9 +353,13 @@ impl SceneView {
         look: Look,
         window: &mut Window,
         cx: &mut Context<Self>,
-        chosen: impl Fn(usize) -> SceneEvent + 'static,
+        chosen: impl Fn(Option<usize>) -> Option<SceneEvent> + 'static,
     ) -> AnyElement {
-        let ring = self.focus_ring();
+        let highlight = if self.state.environment().dark_mode {
+            hsla(0.58, 1., 0.7, 0.25)
+        } else {
+            hsla(0.6, 0.9, 0.45, 0.25)
+        };
         let control = self.controls.selects.entry(node).or_insert_with(|| {
             let entity = cx.new(|cx| Select::new(Vec::new(), window, cx));
             let changes =
@@ -315,8 +369,8 @@ impl SceneView {
                         .read(cx)
                         .selected()
                         .and_then(|it| it.value.parse().ok());
-                    if let Some(index) = index {
-                        this.apply(chosen(index), window, cx);
+                    if let Some(event) = chosen(index) {
+                        this.apply(event, window, cx);
                     }
                 });
             Control {
@@ -333,6 +387,9 @@ impl SceneView {
                 if control.look.as_ref().map(|it| it.is_disabled) != Some(look.is_disabled) {
                     select.set_disabled(look.is_disabled, cx);
                 }
+                if control.look.as_ref().map(|it| it.is_clearable) != Some(look.is_clearable) {
+                    select.set_clearable(look.is_clearable, cx);
+                }
                 select.set_label(look.name.clone(), cx);
                 select.set_placeholder(look.placeholder.clone(), cx);
                 select.set_required(look.is_required, cx);
@@ -341,12 +398,12 @@ impl SceneView {
                         placeholder: look.placeholder_color,
                         options: look.list_color,
                         options_border: look.placeholder_color.opacity(0.4),
-                        highlight: ring.opacity(0.25),
+                        highlight,
                     },
                     cx,
                 );
+                select.set_letter_spacing(look.letter_spacing, cx);
                 select.set_style(|_| look.style.clone(), cx);
-                select.set_focused_style(|_| look.focused.clone(), cx);
             });
             control.look = Some(look);
         }

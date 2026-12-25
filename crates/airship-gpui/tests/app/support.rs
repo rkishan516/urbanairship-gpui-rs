@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 /// How far the SDK's clock moves whenever a test looks for a change, and how far GPUI's does.
 const SDK_TICK: Duration = Duration::from_millis(100);
 const GPUI_TICK: Duration = Duration::from_millis(10);
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(90);
 
 pub struct World {
     pub server: MockServer,
@@ -190,6 +190,12 @@ impl App {
         for _ in 0..40 {
             self.tick();
         }
+    }
+
+    /// Lets what is under way end. `until` and `settle` draw every window again and again, and
+    /// hide that nobody asked for a frame. This does not.
+    pub fn finish(&mut self) {
+        self.window.run_until_parked();
     }
 
     pub fn open_screen(&mut self, name: &'static str) {

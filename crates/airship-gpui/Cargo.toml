@@ -24,9 +24,40 @@ url.workspace = true
 [dev-dependencies]
 airship-core = { workspace = true, features = ["testing"] }
 airship-mock-server.workspace = true
-gpui = { workspace = true, features = ["test-support"] }
-gpui_platform.workspace = true
+# The README shows it.
+airship-webview = { path = "../airship-webview" }
+# `bench-support` lets the example read the letters that a window painted.
+gpui = { workspace = true, features = ["bench-support", "test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
 tracing-subscriber = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde.workspace = true
+tempfile.workspace = true
+
+[[example]]
+name = "scene_shot"
+path = "examples/scene_shot/main.rs"
+test = true
+
+# The versions that GPUI brings along.
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "png",
+    "webp",
+] }
+windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "Data_Xml_Dom",
+    "Devices_Geolocation",
+    "Foundation",
+    "Security_Authorization_AppCapabilityAccess",
+    "UI_Notifications",
+] }
+windows-registry = "0.6"
 
 [lints]
 workspace = true

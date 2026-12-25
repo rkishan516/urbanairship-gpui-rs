@@ -110,7 +110,8 @@ impl Contact {
             .await
     }
 
-    /// Leaves the contact and continues with a new anonymous one.
+    /// Leaves the contact and continues with a new anonymous one. After a failure it goes on as
+    /// [`identify`](Self::identify) does.
     pub async fn reset(&self) -> Result<()> {
         let engine = self.engine();
         let has_channel = engine.state().channel.id.is_some();

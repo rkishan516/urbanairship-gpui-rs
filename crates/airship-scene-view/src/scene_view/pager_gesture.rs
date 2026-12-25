@@ -71,6 +71,12 @@ impl SceneView {
         self.hold_pager(node, window, cx);
     }
 
+    /// Whether a drag on the pager does something, so that it selects no text.
+    pub(crate) fn is_dragged_by_pointer(&self, node: NodeId) -> bool {
+        self.state.can_swipe(node)
+            || self.has_gesture(node, |kind| matches!(kind, GestureKind::Swipe { .. }))
+    }
+
     fn hold_pager(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_gesture(node, |kind| matches!(kind, GestureKind::Hold { .. })) {
             return;

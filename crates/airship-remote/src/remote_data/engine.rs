@@ -125,7 +125,7 @@ impl Engine {
     /// Remote switches alone never stop refreshes, or Airship could not lift them again.
     fn may_fetch(&self) -> bool {
         let privacy = &self.core.privacy;
-        privacy.is_data_collection_enabled()
+        !privacy.chosen().is_empty()
             && (!privacy.enabled().is_empty()
                 || !self.app_config.borrow().disabled_features.is_empty())
     }

@@ -17,8 +17,9 @@ use gpui::{
     accesskit::ActionData, div, hsla, prelude::*, px,
 };
 
-use crate::focus::disable;
-pub(crate) use actions::bind_keys;
+use crate::focus::{disable, shown_on_focus};
+use crate::scroll_area::WHEEL_LINE;
+pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
 use layout::TextLayout;
@@ -80,6 +81,7 @@ pub struct TextInput {
     disabled: bool,
     required: bool,
     colors: InputColors,
+    letter_spacing: Pixels,
     style: StyleRefinement,
     focused_style: StyleRefinement,
     layout: Option<Rc<TextLayout>>,
@@ -119,6 +121,7 @@ impl TextInput {
             disabled: false,
             required: false,
             colors: InputColors::default(),
+            letter_spacing: px(0.),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
             layout: None,
@@ -180,6 +183,12 @@ impl TextInput {
 
     pub fn set_colors(&mut self, colors: InputColors, cx: &mut Context<Self>) {
         self.colors = colors;
+        cx.notify();
+    }
+
+    /// Adds this much room after every character, or takes it away if negative.
+    pub fn set_letter_spacing(&mut self, spacing: Pixels, cx: &mut Context<Self>) {
+        self.letter_spacing = spacing;
         cx.notify();
     }
 
@@ -356,10 +365,10 @@ impl TextInput {
         self.selection_changed(window, cx);
     }
 
-    fn scroll_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn scroll_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(layout) = &self.layout else { return };
         let overflow = (layout.size().height - self.text_bounds.size.height).max(px(0.));
-        let delta = event.delta.pixel_delta(window.line_height()).y;
+        let delta = event.delta.pixel_delta(WHEEL_LINE).y;
         let y = (self.scroll.y - delta).clamp(px(0.), overflow);
         if y != self.scroll.y {
             self.scroll.y = y;
@@ -420,6 +429,7 @@ impl Render for TextInput {
                 root.on_scroll(cx.listener(Self::scroll_wheel))
             })
             .child(TextElement(cx.entity()))
+            .children(shown_on_focus(&self.focus, window))
     }
 }
 

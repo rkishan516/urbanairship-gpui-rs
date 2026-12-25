@@ -5,6 +5,8 @@
 
 mod accessibility;
 mod controls;
+#[cfg(windows)]
+mod kerning;
 mod modal;
 mod remote_image;
 mod rich_text;
@@ -13,10 +15,7 @@ mod select;
 mod text_input;
 mod toast;
 
-use gpui::{
-    AnyElement, Bounds, Context, Hsla, IntoElement, Pixels, Render, TestAppContext,
-    VisualTestContext, Window, px,
-};
+use gpui::{AnyElement, Context, IntoElement, Render, TestAppContext, VisualTestContext, Window};
 
 type Draw<T> = fn(&mut T, &mut Window, &mut Context<Stage<T>>) -> AnyElement;
 
@@ -54,16 +53,6 @@ pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not on screen"));
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-}
-
-/// The outline in this colour, if all four sides of it are in sight.
-pub fn outline_in_sight(cx: &mut VisualTestContext, color: Hsla) -> Option<Bounds<Pixels>> {
-    let (quads, scale) = cx.update(|it, _| (it.painted_quads(), it.scale_factor()));
-    let sides = quads.iter().filter(|quad| quad.border_color == color);
-    let sides = sides.map(|side| side.bounds.intersect(&side.content_mask.bounds));
-    let sides: Vec<_> = sides.filter(|side| !side.is_empty()).collect();
-    let outline = sides.iter().copied().reduce(|all, side| all.union(&side))?;
-    (sides.len() == 4).then(|| outline.map(|it| px(it.as_f32() / scale)))
 }
 
 /// Moves focus without a key or a click, as the app or assistive technology can.

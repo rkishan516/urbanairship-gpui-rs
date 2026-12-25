@@ -1,10 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::PushMessage;
-use airship_ui::{Button, ImageFit, RemoteImage, Scheme};
+use airship_ui::{Button, FocusRing, ImageFit, ImageState, RemoteImage, Scheme};
 use gpui::{
-    Animation, AnimationExt, AppContext, Context, Entity, FocusHandle, FontWeight, Hsla,
-    IntoElement, Pixels, Point, Role, SharedString, accesskit::Live, div, ease_out_quint,
+    Animation, AnimationExt, App, AppContext, Context, Entity, FocusHandle, FontWeight, Hsla,
+    IntoElement, Pixels, Point, Role, SharedString, accesskit::Live, div, ease_out_quint, hsla,
     prelude::*, px, rgb,
 };
 
@@ -150,8 +150,8 @@ impl Card {
                     .text_color(colors.secondary)
                     .child(gpui::text!(SharedString::from(alert))),
             );
-        let icon = self.icon.clone();
-        let image = self.image.clone();
+        let icon = unless_failed(&self.icon, cx);
+        let image = unless_failed(&self.image, cx);
         Button::new("open")
             .debug_selector(|| "airship-notification-open".into())
             .flex_1()
@@ -180,11 +180,18 @@ impl Card {
 
     fn draw_buttons(&self, colors: &Colors, cx: &mut Context<Cards>) -> impl IntoElement {
         let hovered = colors.hovered;
+        // The card would cut a line around the button.
+        let ring = FocusRing::Solid {
+            width: px(2.),
+            color: hsla(0.6, 0.9, 0.55, 1.),
+            offset: px(-2.),
+        };
         let buttons = self.push.buttons.iter().enumerate().map(|(index, button)| {
             let (tag, id) = (self.tag.clone(), button.id.clone());
             let selector = format!("airship-notification-{id}");
             Button::new(("button", index))
                 .debug_selector(move || selector.clone())
+                .focus_ring(ring)
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -204,6 +211,12 @@ impl Card {
             .border_color(colors.border)
             .children(buttons)
     }
+}
+
+/// In a browser, a picture that cannot be loaded leaves no gap in the notification.
+fn unless_failed(picture: &Option<Entity<RemoteImage>>, cx: &App) -> Option<Entity<RemoteImage>> {
+    let picture = picture.clone();
+    picture.filter(|picture| picture.read(cx).state() != ImageState::Failed)
 }
 
 fn picture(url: String, cx: &mut Context<Cards>) -> Entity<RemoteImage> {

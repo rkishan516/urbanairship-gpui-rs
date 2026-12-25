@@ -106,6 +106,10 @@ impl RemoteData {
             .is_some()
     }
 
+    pub(crate) fn is_data_collection_enabled(&self) -> bool {
+        self.0.engine.core.privacy.is_data_collection_enabled()
+    }
+
     /// Whether the app listing answers for the current locale and every trigger so far.
     pub(crate) fn is_app_listing_current(&self) -> bool {
         self.0.engine.freshness(RemoteDataSource::App) == Freshness::Current

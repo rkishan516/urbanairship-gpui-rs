@@ -4,13 +4,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use airship_layout::legacy::DisplayContent;
-use airship_layout::model::{AirshipLayout, View};
+use airship_layout::model::{
+    AirshipLayout, HorizontalPosition, MediaFit, Position, VerticalPosition, View,
+};
 use airship_layout::report::Resolution;
 use airship_layout::scene::AsyncViewError;
 use airship_scene_view::{
-    HostView, NotDisplayable, Obstacle, SceneViewEvent, VideoPlayer, can_display,
+    HostArea, HostAreaFollower, HostPlace, HostView, NotDisplayable, Obstacle, SceneViewEvent,
+    VideoPlayer, can_display,
 };
-use gpui::{AnyView, Context, IntoElement, Render, TestAppContext, Window, div, prelude::*};
+use gpui::{
+    AnyView, Bounds, Context, IntoElement, Pixels, Render, TestAppContext, Window, div, point,
+    prelude::*, px, size,
+};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -143,6 +149,17 @@ fn a_page_and_a_video_open_outside(cx: &mut TestAppContext) {
     }
 }
 
+#[test]
+fn the_reason_against_a_page_leaves_out_what_follows_its_path() {
+    let obstacle = Obstacle::WebPage {
+        url: "https://example.com/message?user=user-1#top".into(),
+    };
+    assert_eq!(
+        obstacle.to_string(),
+        "there is no web view to show https://example.com/message"
+    );
+}
+
 #[gpui::test]
 fn an_html_message_needs_a_web_view(cx: &mut TestAppContext) {
     let message = || {
@@ -154,7 +171,16 @@ fn an_html_message_needs_a_web_view(cx: &mut TestAppContext) {
     let reason = NotDisplayable {
         obstacles: vec![Obstacle::WebPage { url }],
     };
-    assert_eq!(can_display(&message(), &Host::default()), Err(reason));
+    assert_eq!(
+        can_display(&message(), &Host::default()),
+        Err(reason.clone())
+    );
+    let host = Host {
+        provides_web_view: true,
+        denied_page: Some("https://example.com/message"),
+        ..Host::default()
+    };
+    assert_eq!(can_display(&message(), &host), Err(reason));
     let host = Host {
         provides_web_view: true,
         host_view: Some(Box::new(|wanted, _, cx| {
@@ -347,8 +373,6 @@ fn a_video_player_of_the_host_follows_the_scene(cx: &mut TestAppContext) {
     );
     let view = json!({ "type": "video_controller", "identifier": "videos", "view": view });
     let mut scene = Scene::with(cx, full(view), host, |_| {});
-    assert!(scene.has("still"));
-    scene.click("play");
     assert!(scene.has("playing"));
     let player = player.borrow_mut().take().unwrap();
     assert_eq!(player.url, "https://example.com/video.mp4");
@@ -356,5 +380,460 @@ fn a_video_player_of_the_host_follows_the_scene(cx: &mut TestAppContext) {
         .cx
         .update(|window, cx| player.set_playing(false, window, cx));
     scene.cx.run_until_parked();
-    assert!(scene.has("Paused"));
+    assert!(scene.has("still") && scene.has("Paused"));
+    scene.click("play");
+    assert!(scene.has("playing") && !scene.has("Paused"));
+}
+
+#[gpui::test]
+fn a_video_player_of_the_host_knows_its_fit_and_whether_its_story_is_paused(
+    cx: &mut TestAppContext,
+) {
+    let player = Rc::new(RefCell::new(None));
+    let made = player.clone();
+    let host = Host {
+        provides_video: true,
+        host_view: Some(Box::new(move |wanted, _, cx| {
+            let HostView::Video(video) = wanted else {
+                return None;
+            };
+            *made.borrow_mut() = Some(video.clone());
+            Some(AnyView::from(cx.new(|_| Player { video })))
+        })),
+        ..Host::default()
+    };
+    let clip = json!({
+        "type": "media", "media_type": "video", "url": "https://example.com/video.mp4",
+        "media_fit": "fit_crop", "position": { "horizontal": "start", "vertical": "top" },
+    });
+    let page = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(200), clip),
+            sized(
+                json!("100%"),
+                json!(30),
+                button("halt", json!({ "button_click": ["pager_pause"] })),
+            ),
+            sized(
+                json!("100%"),
+                json!(30),
+                button("resume", json!({ "button_click": ["pager_resume"] })),
+            ),
+        ],
+    );
+    let story = json!({
+        "type": "pager_controller", "identifier": "story",
+        "view": { "type": "pager", "items": [{ "identifier": "one", "view": page }] },
+    });
+    let mut scene = Scene::with(cx, full(story), host, |_| {});
+    let player = player.borrow_mut().take().unwrap();
+
+    assert_eq!(player.fit, MediaFit::FitCrop);
+    assert_eq!(
+        player.position,
+        Some(Position {
+            horizontal: HorizontalPosition::Start,
+            vertical: VerticalPosition::Top,
+        })
+    );
+    assert!(!scene.cx.update(|_, cx| player.is_held(cx)));
+    scene.click("halt");
+    assert!(scene.cx.update(|_, cx| player.is_held(cx)));
+    scene.click("resume");
+    assert!(!scene.cx.update(|_, cx| player.is_held(cx)));
+}
+
+/// What the host heard about the place of its view, in order.
+type Told = Rc<RefCell<Vec<Option<HostArea>>>>;
+
+/// A view of the host that lies over the window, as a native web view does.
+struct Overlay {
+    area: HostAreaFollower,
+}
+
+impl Render for Overlay {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .debug_selector(|| "overlay".into())
+            .child(self.area.marker())
+    }
+}
+
+fn overlay() -> Value {
+    json!({ "type": "custom_view", "name": "overlay", "properties": {} })
+}
+
+fn overlays(told: &Told) -> Host {
+    let told = told.clone();
+    Host {
+        custom_view: Some("overlay"),
+        host_view: Some(Box::new(move |_, _, cx| {
+            let told = told.clone();
+            let area = HostAreaFollower::new(move |area, _, _| told.borrow_mut().push(area));
+            Some(AnyView::from(cx.new(|_| Overlay { area })))
+        })),
+        ..Host::default()
+    }
+}
+
+fn last(told: &Told) -> Option<HostArea> {
+    let told = told.borrow();
+    *told.last().expect("the host heard nothing")
+}
+
+/// Pages that the buttons "next" and "back" turn. `view` is on the first one.
+fn on_the_first_of_two_pages(view: Value) -> Value {
+    let pages = vec![
+        json!({ "identifier": "one", "view": view }),
+        page("two", json!({})),
+    ];
+    let buttons = vec![
+        button("next", json!({ "button_click": ["pager_next"] })),
+        button("back", json!({ "button_click": ["pager_previous"] })),
+    ];
+    tour(json!({}), pages, buttons)
+}
+
+#[gpui::test]
+fn a_host_view_hears_where_it_is(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let mut scene = Scene::with(cx, tall(overlay()), overlays(&told), |_| {});
+    let place = scene.at("overlay");
+    let area = HostArea {
+        bounds: place,
+        visible: place,
+    };
+    assert_eq!(*told.borrow(), [Some(area)]);
+    scene.wait(1.);
+    assert_eq!(told.borrow().len(), 1, "it heard the same again");
+
+    scene.resize_window(500., 300.);
+    let place = scene.at("overlay");
+    assert_eq!(place.size.width, px(500.));
+    assert_eq!(last(&told).unwrap().bounds, place);
+}
+
+#[gpui::test]
+fn a_host_view_hears_what_is_cut_off(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let long = list(
+        "vertical",
+        vec![sized(json!("100%"), json!(3000), overlay())],
+    );
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": long });
+    let mut scene = Scene::with(cx, full(scroll), overlays(&told), |_| {});
+    let panel = scene.at("panel");
+    let area = last(&told).unwrap();
+    assert_eq!(area.bounds, scene.at("overlay"));
+    assert_eq!(area.bounds.size.height, px(3000.));
+    assert_eq!(area.visible, area.bounds.intersect(&panel));
+
+    scene.wheel(panel.center(), point(px(0.), px(-300.)));
+    let scrolled = last(&told).unwrap();
+    assert_eq!(scrolled.bounds.top(), area.bounds.top() - px(300.));
+    assert_eq!(scrolled.visible, scrolled.bounds.intersect(&panel));
+}
+
+#[gpui::test]
+fn a_host_view_hears_that_its_page_was_left(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let view = on_the_first_of_two_pages(overlay());
+    let mut scene = Scene::with(cx, full(view), overlays(&told), |_| {});
+    assert!(last(&told).is_some());
+    scene.click("next");
+    scene.wait(1.);
+    assert!(scene.has("two text") && !scene.has("overlay"));
+    assert_eq!(last(&told), None);
+
+    scene.click("back");
+    scene.wait(1.);
+    let place = scene.at("overlay");
+    assert_eq!(last(&told).unwrap().bounds, place);
+}
+
+/// Draws the markers of two followers, one below the other.
+struct Pair {
+    upper: HostAreaFollower,
+    lower: HostAreaFollower,
+}
+
+impl Render for Pair {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let place = |name: &'static str, follower: &HostAreaFollower| {
+            div()
+                .relative()
+                .h(px(50.))
+                .debug_selector(move || name.into())
+                .child(follower.marker())
+        };
+        div()
+            .size_full()
+            .child(place("upper", &self.upper))
+            .child(place("lower", &self.lower))
+    }
+}
+
+#[gpui::test]
+fn two_followers_in_one_view_hear_where_their_own_places_are(cx: &mut TestAppContext) {
+    let (upper, lower) = (Told::default(), Told::default());
+    let follower = |told: &Told| {
+        let told = told.clone();
+        HostAreaFollower::new(move |area, _, _| told.borrow_mut().push(area))
+    };
+    let pair = Pair {
+        upper: follower(&upper),
+        lower: follower(&lower),
+    };
+    let pair = cx.new(|_| pair);
+    let host = Host {
+        custom_view: Some("overlay"),
+        host_view: Some(Box::new(move |_, _, _| Some(AnyView::from(pair.clone())))),
+        ..Host::default()
+    };
+    let mut scene = Scene::with(cx, full(on_the_first_of_two_pages(overlay())), host, |_| {});
+    for _ in 0..2 {
+        assert_eq!(last(&upper).unwrap().bounds, scene.at("upper"));
+        assert_eq!(last(&lower).unwrap().bounds, scene.at("lower"));
+
+        scene.click("next");
+        scene.wait(1.);
+        assert_eq!((last(&upper), last(&lower)), (None, None));
+
+        scene.click("back");
+        scene.wait(1.);
+    }
+}
+
+#[gpui::test]
+fn a_host_view_hears_that_its_scene_closed(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let close = button("close", json!({ "button_click": ["dismiss"] }));
+    let view = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(200), overlay()),
+            sized(json!("100%"), json!(30), close),
+        ],
+    );
+    let mut scene = Scene::with(cx, full(view), overlays(&told), |_| {});
+    assert!(last(&told).is_some());
+    scene.click("close");
+    scene.wait(1.);
+    assert!(scene.is_dismissed());
+    assert_eq!(last(&told), None);
+}
+
+/// Draws one view of the host at the places that a test names, below each other.
+struct Shelf {
+    overlay: AnyView,
+    places: Vec<(&'static str, f32)>,
+}
+
+impl Render for Shelf {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let places = self.places.iter().map(|(name, height)| {
+            div()
+                .id(*name)
+                .w(px(100.))
+                .h(px(*height))
+                .child(self.overlay.clone())
+        });
+        div().size_full().children(places)
+    }
+}
+
+#[gpui::test]
+fn a_host_view_at_two_places_hears_of_one(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let heard = told.clone();
+    let (shelf, cx) = cx.add_window_view(|_, cx| {
+        let area = HostAreaFollower::new(move |area, _, _| heard.borrow_mut().push(area));
+        Shelf {
+            overlay: cx.new(|_| Overlay { area }).into(),
+            places: vec![("upper", 50.), ("lower", 80.)],
+        }
+    });
+    cx.run_until_parked();
+    let area = |top: f32, height: f32| {
+        let bounds: Bounds<Pixels> =
+            Bounds::new(point(px(0.), px(top)), size(px(100.), px(height)));
+        Some(HostArea {
+            bounds,
+            visible: bounds,
+        })
+    };
+    assert_eq!(*told.borrow(), [area(0., 50.)]);
+
+    let mut show = |places: Vec<(&'static str, f32)>| {
+        shelf.update(cx, |shelf, cx| {
+            shelf.places = places;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // A test window is drawn at the end of an update, and what its frame dropped is
+        // released in the next one.
+        cx.update(|_, _| {});
+        last(&told)
+    };
+    assert_eq!(show(vec![("lower", 80.)]), area(0., 80.));
+    assert_eq!(show(vec![]), None);
+    assert_eq!(show(vec![("upper", 50.)]), area(0., 50.));
+}
+
+/// A host with a web view, and the place that the scene gave to it.
+fn pages(place: &Rc<RefCell<Option<HostPlace>>>) -> Host {
+    let given = place.clone();
+    Host {
+        provides_web_view: true,
+        host_view: Some(Box::new(move |wanted, _, cx| {
+            let HostView::Web { place, .. } = wanted else {
+                return None;
+            };
+            *given.borrow_mut() = Some(place);
+            Some(AnyView::from(cx.new(|_| Map)))
+        })),
+        ..Host::default()
+    }
+}
+
+fn web_page() -> Value {
+    json!({ "type": "web_view", "url": "https://example.com/page" })
+}
+
+/// Views over each other, each with its width and height at the upper left.
+fn stack(views: Vec<(Value, Value, Value)>) -> AirshipLayout {
+    let items = views.into_iter().map(|(width, height, view)| {
+        let position = json!({ "horizontal": "start", "vertical": "top" });
+        merged(sized(width, height, view), json!({ "position": position }))
+    });
+    full(json!({ "type": "container", "items": items.collect::<Vec<_>>() }))
+}
+
+fn whole(view: Value) -> (Value, Value, Value) {
+    (json!("100%"), json!("100%"), view)
+}
+
+fn covers(place: &Rc<RefCell<Option<HostPlace>>>) -> Vec<Bounds<Pixels>> {
+    let place = place.borrow();
+    let covers = place.as_ref().expect("no host view was made").covers();
+    covers.iter().map(|cover| cover.visible).collect()
+}
+
+#[gpui::test]
+fn a_host_view_hears_what_the_scene_paints_over_it(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let rounded =
+        json!({ "border": { "radius": 12, "stroke_width": 2, "stroke_color": hex("#FF0000") } });
+    let clear = json!({ "type": "container", "items": [
+        merged(sized(json!(90), json!(60), label("Text")),
+            json!({ "position": { "horizontal": "end", "vertical": "bottom" } })),
+    ] });
+    let layout = stack(vec![
+        whole(label("Under")),
+        whole(web_page()),
+        (json!(48), json!(48), button("close", rounded)),
+        whole(clear),
+    ]);
+    let mut scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let button = scene.at("close");
+    assert_eq!(covers(&place)[0], button);
+    assert!(covers(&place).contains(&scene.at("Text")));
+    let page = scene.at("web_view");
+    assert!(
+        !covers(&place).contains(&page),
+        "a clear container hides it"
+    );
+
+    let cover = place.borrow().as_ref().unwrap().covers()[0];
+    assert_eq!((cover.bounds, cover.corners.top_left), (button, px(12.)));
+}
+
+#[gpui::test]
+fn only_an_opaque_background_covers_a_host_view(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let mut shade = empty("#000000");
+    shade["background_color"]["default"]["alpha"] = json!(0.5);
+    let layout = stack(vec![
+        whole(web_page()),
+        whole(shade),
+        (json!(50), json!(40), empty("#000000")),
+        (
+            json!(30),
+            json!(20),
+            json!({ "type": "container", "items": [], "backgrounds": [
+            { "type": "color", "color": hex("#000000") },
+        ] }),
+        ),
+    ]);
+    let scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let corner = place
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .shape()
+        .unwrap()
+        .bounds
+        .origin;
+    let patch = |width, height| Bounds::new(corner, size(px(width), px(height)));
+    assert_eq!(covers(&place), [patch(50., 40.), patch(30., 20.)]);
+    drop(scene);
+}
+
+#[gpui::test]
+fn what_moves_over_a_host_view_covers_it_where_it_is(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let pages_of = |name: &str| json!({ "identifier": name, "view": label(name) });
+    let pager = json!({ "type": "pager", "items": [pages_of("one"), pages_of("two")] });
+    let next = button("next", json!({ "button_click": ["pager_next"] }));
+    let tour = json!({ "type": "pager_controller", "identifier": "tour", "view": {
+        "type": "container", "items": [
+            merged(sized(json!("100%"), json!("100%"), pager),
+                json!({ "position": { "horizontal": "start", "vertical": "top" } })),
+            merged(sized(json!(60), json!(30), next),
+                json!({ "position": { "horizontal": "center", "vertical": "bottom" } })),
+        ],
+    } });
+    let layout = stack(vec![whole(web_page()), whole(tour)]);
+    let mut scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let page = scene.at("web_view");
+    assert!(covers(&place).contains(&scene.at("one")));
+    let at_rest = covers(&place).len();
+    scene.click("next");
+    scene.wait(0.1);
+    let (one, two) = (scene.at("one"), scene.at("two"));
+    assert!(
+        one.left() < page.left() && two.left() > page.left(),
+        "it does not move"
+    );
+    let seen = covers(&place);
+    assert!(
+        seen.contains(&one.intersect(&page)),
+        "{seen:?} without {one:?}"
+    );
+    assert!(
+        seen.contains(&two.intersect(&page)),
+        "{seen:?} without {two:?}"
+    );
+    scene.wait(1.);
+    assert!(covers(&place).contains(&scene.at("two")));
+    assert_eq!(
+        covers(&place).len(),
+        at_rest,
+        "the page that left still covers"
+    );
+}
+
+#[gpui::test]
+fn a_host_view_hears_how_round_its_place_is(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let border =
+        json!({ "border": { "radius": 20, "stroke_width": 4, "stroke_color": hex("#FF0000") } });
+    let layout = stack(vec![(json!(200), json!(100), merged(web_page(), border))]);
+    let mut scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let shape = place.borrow().as_ref().unwrap().shape().unwrap();
+    assert_eq!(shape.bounds, scene.at("map"));
+    assert_eq!(shape.corners.top_left, px(16.));
+    assert_eq!(shape.corners.bottom_right, px(16.));
 }
