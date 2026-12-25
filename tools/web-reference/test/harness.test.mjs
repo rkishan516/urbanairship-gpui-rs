@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { API_HOSTS, chooseTargets, parseArguments, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
+import { API_HOSTS, chooseTargets, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { harnessPage, readStylesheet } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
@@ -245,6 +245,15 @@ test('a hidden address leaves its scheme, and nothing when it names none', () =>
   assert.equal(schemeOf('mailto:desk@tidewater.example'), 'mailto');
   assert.equal(schemeOf('Tidewater://line/7'), 'tidewater');
   assert.equal(schemeOf('/tickets/user-1'), null);
+});
+
+test('a run whose last step ends in silence still waits for what that step makes the SDK send', () => {
+  const silent = { open: 0, lastStart: 1000, from: 9000 };
+  assert.equal(quietFor(1500, { ...silent, now: 9000 }), false);
+  assert.equal(quietFor(1500, { ...silent, now: 10_499 }), false);
+  assert.equal(quietFor(1500, { ...silent, now: 10_500 }), true);
+  assert.equal(quietFor(1500, { ...silent, lastStart: 9800, now: 10_500 }), false);
+  assert.equal(quietFor(1500, { ...silent, open: 1, now: 60_000 }), false);
 });
 
 test('arguments that cannot be run are refused with the reason', () => {

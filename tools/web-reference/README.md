@@ -146,7 +146,7 @@ Measured with Web SDK 2.25.2 in Edge 159.
 | `dom-<name>.txt` | the elements the SDK added to the page, as an outline |
 | `harness.log` | what the tool did, with times |
 
-A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `click` at a point, a `drag` and a `wheel` wait for the same before they start. A `click` on a text and a `type` wait up to 3 seconds for their target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
+A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `click` at a point, a `drag` and a `wheel` wait for the same before they start. A `click` on a text and a `type` wait up to 3 seconds for their target, since the step before may have started a page change. After the last step the tool waits until the page has sent nothing for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
 
 ## The mock server's flags
 

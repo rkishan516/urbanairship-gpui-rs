@@ -226,6 +226,11 @@ export function chooseTargets(options, config) {
   return { mode: 'mock', mock, site: siteIsUrl ? (options.site ?? 'eu') : config.site };
 }
 
+/** Whether the page has sent nothing for `ms`. Silence from before `from` does not count. */
+export function quietFor(ms, { open, lastStart, from = 0, now = Date.now() }) {
+  return open === 0 && now - Math.max(lastStart, from) >= ms;
+}
+
 /** What `--hide-urls` keeps of an address: `https` or `mailto`, and `null` for one that names no scheme. */
 export function schemeOf(url) {
   return URL.canParse(url) ? new URL(url).protocol.slice(0, -1) : null;
@@ -718,7 +723,7 @@ async function run(options) {
     return answer.nothing ? undefined : answer.value;
   };
 
-  const idle = () => inFlight.size === 0 && Date.now() - lastStart >= 500;
+  const idle = () => quietFor(500, { open: inFlight.size, lastStart });
   const until = async (timeoutMs, check, what) => {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
@@ -943,7 +948,7 @@ async function run(options) {
     }
     // What the last step started belongs to the recording, whatever the flow's last step is.
     const endBegan = Date.now();
-    const quiet = await until(END_QUIET_LIMIT_MS, () => inFlight.size === 0 && Date.now() - lastStart >= END_QUIET_MS, 'not quiet').then(() => true, () => false);
+    const quiet = await until(END_QUIET_LIMIT_MS, () => quietFor(END_QUIET_MS, { open: inFlight.size, lastStart, from: endBegan }), 'not quiet').then(() => true, () => false);
     report.end = { quiet, waited_ms: Date.now() - endBegan };
     report.storage = await inPage('storage').catch((error) => ({ error: firstLine(error.message) }));
     const cookies = await cdp.send('Storage.getCookies').catch(() => ({ cookies: [] }));
