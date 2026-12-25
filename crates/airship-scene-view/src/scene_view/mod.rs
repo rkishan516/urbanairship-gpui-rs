@@ -141,7 +141,7 @@ pub struct SceneView {
     cancels_schedule: bool,
     jobs: HashMap<u64, Task<()>>,
     next_job: u64,
-    _window_events: [Subscription; 3],
+    _window_events: [Subscription; 4],
     _others: [Subscription; 2],
 }
 
@@ -167,7 +167,7 @@ impl SceneView {
             });
         }
         let focus = cx.focus_handle();
-        let window_events = Self::follow(window, cx);
+        let window_events = Self::follow(&focus, window, cx);
         Self {
             state: SceneState::new(layout, options.environment, options.seed),
             services,
@@ -212,7 +212,11 @@ impl SceneView {
         }
     }
 
-    fn follow(window: &mut Window, cx: &mut Context<Self>) -> [Subscription; 3] {
+    fn follow(
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 4] {
         [
             cx.observe_window_bounds(window, |this, window, cx| {
                 let environment = this.state.environment().clone();
@@ -225,17 +229,23 @@ impl SceneView {
                 this.sync_clock(window, cx);
             }),
             cx.on_focus_lost(window, Self::keep_focus),
+            // Tells more than the loss does, but nothing in a window that is not active.
+            cx.on_focus_out(focus, window, |this, _, window, cx| {
+                if this.is_shown() && !this.focus.is_rendered(window) {
+                    app_focus::restore(&this.focus, window, cx);
+                }
+            }),
         ]
     }
 
     /// The app shows an embedded scene in another window than before.
     fn move_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        app_focus::release(&self.focus, self.window.window_id(), cx);
+        self.release_focus(cx);
         self.window = window.window_handle();
         if self.is_shown() {
             app_focus::enter(&self.focus, window, cx);
         }
-        self._window_events = Self::follow(window, cx);
+        self._window_events = Self::follow(&self.focus, window, cx);
     }
 
     pub fn state(&self) -> &SceneState {
@@ -402,7 +412,17 @@ impl SceneView {
 
     /// Takes focus back when the focused control inside the scene disappears.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_shown() || !self.takes_window() {
+        if !self.is_shown() {
+            return;
+        }
+        if !self.focus.is_rendered(window) {
+            // The app keeps the scene, but draws it no more.
+            if app_focus::has_lost(&self.focus, window, cx) {
+                app_focus::restore(&self.focus, window, cx);
+            }
+            return;
+        }
+        if !self.takes_window() {
             return;
         }
         let target = window.focus_lost_restore_target(cx);
@@ -412,7 +432,8 @@ impl SceneView {
 
     /// The scene has closed, so the focus goes back to where it was before.
     fn restore_focus(&self, window: &mut Window, cx: &mut App) {
-        if self.takes_window() || self.focus.contains_focused(window, cx) {
+        let has_focus = self.focus.contains_focused(window, cx);
+        if self.takes_window() || has_focus || app_focus::has_lost(&self.focus, window, cx) {
             app_focus::restore(&self.focus, window, cx);
         }
     }
@@ -420,8 +441,14 @@ impl SceneView {
     fn release_focus(&mut self, cx: &mut App) {
         let window_id = self.window.window_id();
         app_focus::close(&self.focus, window_id, cx);
+        // A scene that has closed did it then, unless the user went back into it.
+        let is_due = self.is_shown() || self.takes_window();
+        let restore = |_, window: &mut Window, cx: &mut App| {
+            if is_due || self.focus.contains_focused(window, cx) {
+                self.restore_focus(window, cx);
+            }
+        };
         // Fails if the window is gone too.
-        let restore = |_, window: &mut Window, cx: &mut App| self.restore_focus(window, cx);
         self.window.update(cx, restore).ok();
         app_focus::release(&self.focus, window_id, cx);
     }

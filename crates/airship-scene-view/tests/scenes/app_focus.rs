@@ -318,6 +318,46 @@ fn a_scene_that_has_closed_moves_the_focus_no_more(cx: &mut TestAppContext) {
     }
 }
 
+/// The user is in the app, which drops the scene and moves on to a new field in one go.
+#[gpui::test]
+fn a_scene_that_goes_leaves_a_new_field_the_focus(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (kind, present) in [KINDS[0], KINDS[2]] {
+        for (when, closes, is_kept) in [
+            ("open", false, false),
+            ("closed", true, false),
+            ("closed and kept for a while", true, true),
+        ] {
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let mut scene = Some(desk.open(&present(story("a"))));
+            desk.click("Home");
+            if closes {
+                desk.dismiss(&[scene.clone().unwrap()]);
+                desk.wait();
+            }
+            if is_kept {
+                desk.remove_all();
+            } else {
+                scene = None;
+            }
+            desk.app.clone().update_in(desk.cx, |app, window, cx| {
+                app.has_extra = true;
+                window.focus(&app.extra, cx);
+                app.scenes.clear();
+                drop(scene);
+                cx.notify();
+            });
+            desk.wait();
+            let stop = desk.stop();
+            if stop != "Extra" {
+                wrong.push(format!("{kind}, {when}: {stop}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The user has left the field while a story was open, and another scene comes and goes.
 #[gpui::test]
 fn a_scene_forgets_the_place_that_the_user_has_left(cx: &mut TestAppContext) {
@@ -391,6 +431,75 @@ fn the_place_from_before_the_last_one_is_no_replacement(cx: &mut TestAppContext)
         desk.close(above);
         let stop = desk.stop();
         assert!(!["Field", "null"].contains(&&*stop), "{kind}: {stop}");
+    }
+}
+
+/// The app keeps the view.
+#[gpui::test]
+fn a_scene_that_is_not_drawn_any_more_gives_the_focus_back(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let mut cx = cx.clone();
+        let mut desk = Desk::new(&mut cx);
+        let kept = desk.open(&present(story("a")));
+        desk.remove_all();
+        assert_eq!(desk.stop(), "Field", "{kind}");
+        desk.blur();
+        drop(kept);
+        desk.wait();
+        assert_eq!(desk.stop(), "null", "{kind}, dropped");
+    }
+}
+
+#[gpui::test]
+fn a_scene_that_moves_leaves_the_focus_to_the_window_it_was_in(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let (mut first, mut second) = (cx.clone(), cx.clone());
+        let mut one = Desk::new(&mut first);
+        let mut two = Desk::new(&mut second);
+        let scene = one.open(&present(story("a")));
+        one.app.update(one.cx, |app, cx| {
+            app.scenes.clear();
+            cx.notify();
+        });
+        two.change(|app| app.scenes.push(scene.clone()));
+        one.wait();
+        assert_eq!(one.stop(), "Field", "{kind}");
+        two.close(scene);
+        assert_eq!(
+            (one.stop(), two.stop()),
+            ("Field".into(), "Field".into()),
+            "{kind}"
+        );
+    }
+}
+
+#[gpui::test]
+fn two_windows_that_drop_their_scenes_at_once_have_the_focus_back(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let (mut first, mut second) = (cx.clone(), cx.clone());
+        let mut one = Desk::new(&mut first);
+        let mut two = Desk::new(&mut second);
+        // The test keeps the scenes, so only that nothing draws them is their end.
+        let _kept = [
+            one.open(&present(story("a"))),
+            two.open(&present(story("b"))),
+        ];
+        let apps = [one.app.clone(), two.app.clone()];
+        cx.update(|cx| {
+            for app in apps {
+                app.update(cx, |app, cx| {
+                    app.scenes.clear();
+                    cx.notify();
+                });
+            }
+        });
+        one.wait();
+        two.wait();
+        assert_eq!(
+            (one.stop(), two.stop()),
+            ("Field".into(), "Field".into()),
+            "{kind}"
+        );
     }
 }
 

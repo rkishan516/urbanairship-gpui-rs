@@ -162,6 +162,19 @@ fn with_record(window: &Window, cx: &mut App, change: impl FnOnce(&mut Record, &
     cx.default_global::<Records>().0.insert(window_id, record);
 }
 
+/// Whether the scene with this `root` took the focus, and it went to nothing else before the last
+/// frame came without it. While that frame still has the scene, a focus that is not drawn is on
+/// something new in the app.
+pub(super) fn has_lost(root: &FocusHandle, window: &Window, cx: &App) -> bool {
+    let window_id = window.window_handle().window_id();
+    let records = cx.try_global::<Records>();
+    let record = records.and_then(|it| it.0.get(&window_id));
+    let focus = window.focused(cx);
+    !root.is_rendered(window)
+        && record.is_some_and(|it| it.last.as_ref() == Some(root))
+        && focus.is_some_and(|it| !it.is_rendered(window))
+}
+
 /// The scene closes. Whoever had the focus before gets it from the next [`restore`].
 pub(super) fn close(root: &FocusHandle, window: WindowId, cx: &mut App) {
     if let Some(record) = cx.default_global::<Records>().0.get_mut(&window)
