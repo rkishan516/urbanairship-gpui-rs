@@ -15,7 +15,7 @@ use self::{
     page_view::{Close, PageView},
     video_view::VideoView,
 };
-use crate::{close_button, content::Settings, player::Player};
+use crate::{close_button, content::Settings, page, player::Player};
 
 pub(crate) struct Host;
 
@@ -64,6 +64,7 @@ impl Host {
         if let Player::Page { url } = &player
             && !settings.rules.opens(url)
         {
+            let url = page::for_log(url);
             tracing::warn!(url, "the allow-list does not let a scene show this page");
             return None;
         }

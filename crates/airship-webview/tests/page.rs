@@ -4,7 +4,7 @@ use airship_gpui::{ActionOutcome, Error, layout::report::Resolution};
 use airship_webview::{
     UrlAllowList,
     bridge::{self, PageEnvironment},
-    page::{PageRequest, PageRules, Visit},
+    page::{self, PageRequest, PageRules, Visit},
 };
 use serde_json::{Map, Value, json};
 
@@ -17,6 +17,24 @@ fn rules() -> PageRules {
 
 fn actions(value: Value) -> Map<String, Value> {
     value.as_object().expect("an object").clone()
+}
+
+#[test]
+fn a_log_leaves_out_what_an_address_can_say_about_the_user() {
+    for (url, logged) in [
+        (
+            "https://user:pass@shop.example/offer?email=a#b",
+            "https://shop.example/offer",
+        ),
+        (
+            "http://127.0.0.1:8080/clip.mp4?token=a",
+            "http://127.0.0.1:8080/clip.mp4",
+        ),
+        ("data:text/html,<p>Dear reader", "data:"),
+        ("no address?token=a", "an address that cannot be read"),
+    ] {
+        assert_eq!(page::for_log(url), logged);
+    }
 }
 
 #[test]

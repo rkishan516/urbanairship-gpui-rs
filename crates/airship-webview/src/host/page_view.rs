@@ -31,7 +31,7 @@ use crate::{
     bridge::PageEnvironment,
     content::Settings,
     guest::{GuestEvent, GuestMark},
-    page::{ActionCall, PageRequest, PageRules, Visit},
+    page::{self, ActionCall, PageRequest, PageRules, Visit},
     script,
 };
 
@@ -124,6 +124,7 @@ impl PageView {
                     })
                 }
                 Err(error) => {
+                    let url = page::for_log(&url);
                     tracing::warn!(%error, url, "a page could not be shown");
                     return;
                 }

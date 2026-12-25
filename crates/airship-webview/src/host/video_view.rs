@@ -26,6 +26,7 @@ use super::{
 use crate::{
     content::Settings,
     guest::{GuestEvent, GuestMark},
+    page,
     player::{Player, PlayerEvent, PlayerSettings, Screening, Step, parse_event},
 };
 
@@ -133,6 +134,7 @@ impl VideoView {
                     true
                 }
                 Err(error) => {
+                    let url = page::for_log(&url);
                     tracing::warn!(%error, url, "a video could not be shown");
                     // Nothing else would end the wait of the scene.
                     this.video.ready(window, cx);
@@ -163,7 +165,11 @@ impl VideoView {
                     return;
                 };
                 if let PlayerEvent::Failed(reason) = &event {
-                    tracing::warn!(reason, url = self.video.url, "a video does not play");
+                    tracing::warn!(
+                        reason,
+                        url = page::for_log(&self.video.url),
+                        "a video does not play"
+                    );
                 }
                 self.screening.heard(&event, wish)
             }

@@ -3,11 +3,26 @@
 
 use airship_gpui::{ActionOutcome, layout::report::Resolution};
 use serde_json::{Map, Value};
+use url::Url;
 
 use crate::{
     Scope, UrlAllowList,
     bridge::{self, BridgeCommand, PageEnvironment},
 };
+
+/// The scheme, the host and the path of `url`. The rest can hold personal data, which does not
+/// belong into a log.
+pub fn for_log(url: &str) -> String {
+    let Ok(url) = Url::parse(url) else {
+        return "an address that cannot be read".into();
+    };
+    match (url.host_str(), url.port()) {
+        (Some(host), Some(port)) => format!("{}://{host}:{port}{}", url.scheme(), url.path()),
+        (Some(host), None) => format!("{}://{host}{}", url.scheme(), url.path()),
+        // Everything after the scheme of a `data:` address is content.
+        (None, _) => format!("{}:", url.scheme()),
+    }
+}
 
 /// What a page asked for and may have.
 #[derive(Debug, Clone, PartialEq)]
