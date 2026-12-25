@@ -95,7 +95,7 @@ impl SceneExtensions for WebContent {
 
     fn provides(&self, need: HostNeed<'_>) -> bool {
         match need {
-            HostNeed::WebView | HostNeed::Video(_) if self.host.is_some() => true,
+            HostNeed::WebView { .. } | HostNeed::Video(_) if self.host.is_some() => true,
             _ => self.app.as_ref().is_some_and(|app| app.provides(need)),
         }
     }

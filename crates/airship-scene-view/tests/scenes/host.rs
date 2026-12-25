@@ -149,6 +149,17 @@ fn a_page_and_a_video_open_outside(cx: &mut TestAppContext) {
     }
 }
 
+#[test]
+fn the_reason_against_a_page_leaves_out_what_follows_its_path() {
+    let obstacle = Obstacle::WebPage {
+        url: "https://example.com/message?user=user-1#top".into(),
+    };
+    assert_eq!(
+        obstacle.to_string(),
+        "no web view shows https://example.com/message"
+    );
+}
+
 #[gpui::test]
 fn an_html_message_needs_a_web_view(cx: &mut TestAppContext) {
     let message = || {
@@ -160,7 +171,16 @@ fn an_html_message_needs_a_web_view(cx: &mut TestAppContext) {
     let reason = NotDisplayable {
         obstacles: vec![Obstacle::WebPage { url }],
     };
-    assert_eq!(can_display(&message(), &Host::default()), Err(reason));
+    assert_eq!(
+        can_display(&message(), &Host::default()),
+        Err(reason.clone())
+    );
+    let host = Host {
+        provides_web_view: true,
+        denied_page: Some("https://example.com/message"),
+        ..Host::default()
+    };
+    assert_eq!(can_display(&message(), &host), Err(reason));
     let host = Host {
         provides_web_view: true,
         host_view: Some(Box::new(|wanted, _, cx| {

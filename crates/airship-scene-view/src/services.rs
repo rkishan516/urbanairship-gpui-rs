@@ -93,7 +93,10 @@ pub trait SceneServices: 'static {
 pub enum HostNeed<'a> {
     /// A `custom_view` with this name.
     CustomView(&'a str),
-    WebView,
+    /// A `web_view` with the page at this address.
+    WebView {
+        url: &'a str,
+    },
     Video(MediaType),
 }
 

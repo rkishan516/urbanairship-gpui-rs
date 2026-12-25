@@ -11,7 +11,7 @@ pub enum Obstacle {
     Unsupported { view_type: String, reason: String },
     /// A custom view that the host does not provide.
     CustomView { name: String },
-    /// An HTML message, and the host has no web view.
+    /// An HTML message, and the host has no web view or does not let it show this page.
     WebPage { url: String },
 }
 
@@ -22,7 +22,11 @@ impl fmt::Display for Obstacle {
                 write!(f, "the view type {view_type} is not supported ({reason})")
             }
             Self::CustomView { name } => write!(f, "the custom view {name} is not provided"),
-            Self::WebPage { url } => write!(f, "there is no web view to show {url}"),
+            Self::WebPage { url } => {
+                // What follows the path can hold personal data, and this text goes to logs.
+                let page = url.split(['?', '#']).next().unwrap_or_default();
+                write!(f, "no web view shows {page}")
+            }
         }
     }
 }
@@ -69,7 +73,8 @@ pub fn can_display(
                 }
             }
             ViewKind::WebView(it)
-                if layout.legacy.is_some() && !services.provides(HostNeed::WebView) =>
+                if layout.legacy.is_some()
+                    && !services.provides(HostNeed::WebView { url: &it.url }) =>
             {
                 Obstacle::WebPage {
                     url: it.url.clone(),

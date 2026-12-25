@@ -38,6 +38,7 @@ type LoadAnswer = oneshot::Sender<Result<Value, AsyncViewError>>;
 pub struct Host {
     pub words: HashMap<&'static str, &'static str>,
     pub provides_web_view: bool,
+    pub denied_page: Option<&'static str>,
     pub provides_video: bool,
     pub custom_view: Option<&'static str>,
     pub host_view: Option<HostViewFactory>,
@@ -96,7 +97,7 @@ impl SceneServices for Host {
     fn provides(&self, need: HostNeed<'_>) -> bool {
         match need {
             HostNeed::CustomView(name) => self.custom_view == Some(name),
-            HostNeed::WebView => self.provides_web_view,
+            HostNeed::WebView { url } => self.provides_web_view && self.denied_page != Some(url),
             HostNeed::Video(_) => self.provides_video,
         }
     }

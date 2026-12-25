@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 
 const VIDEOS: [MediaType; 3] = [MediaType::Video, MediaType::Youtube, MediaType::Vimeo];
 
+const PAGE: HostNeed<'_> = HostNeed::WebView {
+    url: "https://example.com/message",
+};
+
 /// An app with a web view, a video player and a text model of its own.
 struct Own;
 
@@ -34,7 +38,7 @@ impl SceneExtensions for Own {
 #[gpui::test]
 fn videos_play_wherever_pages_show(cx: &mut TestAppContext) {
     let content = cx.update(WebContent::new);
-    let shows_pages = content.provides(HostNeed::WebView);
+    let shows_pages = content.provides(PAGE);
     assert_eq!(shows_pages, content.is_available());
     for media_type in VIDEOS {
         let plays = content.provides(HostNeed::Video(media_type));
@@ -63,10 +67,10 @@ const WITHOUT_RUNTIME: &str = "without_a_runtime";
 fn without_a_runtime(cx: &mut TestAppContext) {
     let content = cx.update(WebContent::new);
     assert!(!content.is_available());
-    assert!(!content.provides(HostNeed::WebView));
+    assert!(!content.provides(PAGE));
 
     let content = content.extensions(Own);
-    assert!(content.provides(HostNeed::WebView));
+    assert!(content.provides(PAGE));
     for media_type in VIDEOS {
         assert!(
             content.provides(HostNeed::Video(media_type)),

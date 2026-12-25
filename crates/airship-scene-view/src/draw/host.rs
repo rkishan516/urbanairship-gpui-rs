@@ -94,7 +94,8 @@ impl SceneView {
             url: url.clone(),
             place: self.place_of(view, cx),
         };
-        let content = self.draw_hosted(view, HostNeed::WebView, page, slot, window, cx);
+        let need = HostNeed::WebView { url: &web.url };
+        let content = self.draw_hosted(view, need, page, slot, window, cx);
         let content = content.unwrap_or_else(|| {
             let words = self.words(&["ua_open_in_browser"], "Open in browser");
             self.draw_way_out(view, url, words, slot, cx)
