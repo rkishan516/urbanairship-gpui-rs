@@ -829,3 +829,27 @@ fn words_of(node: &Value) -> &str {
         .find_map(Value::as_str)
         .unwrap_or_default()
 }
+
+/// The name of what has the focus in a window with more than one scene, or its id if it has none.
+pub fn focused_name(cx: &mut VisualTestContext) -> String {
+    cx.simulate_accessibility_activation();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree: Value = serde_json::from_str(&tree.unwrap()).unwrap();
+    let node = &tree["nodes"][tree["gpui_focus"].as_str().unwrap_or_default()];
+    match words_of(node) {
+        "" => node["element_id"].to_string(),
+        words => words.to_owned(),
+    }
+}
+
+impl Scene<'_> {
+    /// Whether a link was opened. Leaves the events for others to read.
+    pub fn has_opened_url(&self) -> bool {
+        let events = self.events.borrow();
+        events
+            .iter()
+            .any(|event| matches!(event, SceneViewEvent::OpenUrl(_)))
+    }
+}

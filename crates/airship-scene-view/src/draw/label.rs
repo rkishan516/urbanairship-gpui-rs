@@ -8,7 +8,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::{LabelContent, SceneEvent};
-use airship_ui::{FocusRing, RichText, SpanStyle, TextSpan, font_features};
+use airship_ui::{DrawnText, FocusRing, RichText, SpanStyle, TextSpan, font_features};
 use gpui::{
     AnyElement, Context, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
     StyleRefinement, div, font, prelude::*, px, relative, rgb,
@@ -58,6 +58,7 @@ pub(super) enum WordsOf {
     /// A screen reader says `alert` when the text appears.
     Label {
         alert: Option<SharedString>,
+        drawn: DrawnText,
     },
     Button,
 }
@@ -78,13 +79,18 @@ impl SceneView {
             described.unwrap_or_else(|| self.plain(view.id, &content, &text))
         });
         let is_alert = alert.is_some();
-        let words = WordsOf::Label { alert };
+        let drawn = DrawnText::default();
+        let words = WordsOf::Label {
+            alert,
+            drawn: drawn.clone(),
+        };
         let children = self.draw_words(view.id, &content, &text, slot, words, cx);
         let mut frame = Frame::column(children);
         frame.layout = self.words_layout(&appearance, cx);
         if appearance.alignment.is_none() && self.state.is_in_button(view.id) {
             frame.layout = frame.layout.text_center();
         }
+        frame.words = Some(drawn);
         match label.accessibility_role {
             Some(LabelRole::Heading { level }) => {
                 frame.role = Role::Heading;
@@ -148,8 +154,8 @@ impl SceneView {
             .focus_ring(FocusRing::Auto);
         let mut aside = None;
         match words_of {
-            WordsOf::Label { alert } => {
-                let (drawn, selection) = self.add_words(node, self.plain(node, content, text));
+            WordsOf::Label { alert, drawn } => {
+                let selection = self.add_words(node, self.plain(node, content, text), &drawn);
                 words = words
                     .track_text(&drawn)
                     .selection(selection)
@@ -160,6 +166,9 @@ impl SceneView {
         }
         if has_link {
             self.draws_stop.set(true);
+            if self.is_on_pages(node) {
+                words = words.fixed_links();
+            }
             words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
                 this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
             }));

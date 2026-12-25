@@ -31,7 +31,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Button, FocusRing, round_clip};
+use airship_ui::{Button, DrawnText, FocusRing, round_clip};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, IntoElement, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, prelude::*,
@@ -47,7 +47,7 @@ pub(crate) use pager::PagerMotion;
 
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};
-use crate::scene_view::{SceneView, Under, note_front, note_front_button};
+use crate::scene_view::{SceneView, Under, note_front, note_front_button, note_link};
 use crate::style::{self, Extent, Slot};
 
 /// The parts of one view that keep state need ids of their own.
@@ -70,6 +70,8 @@ struct Frame {
     border_opacity: f32,
     /// Whether a part of the content has the look of the view and takes the pointer in its place.
     is_bare: bool,
+    /// The words with the links that a press can end on.
+    words: Option<DrawnText>,
     children: Vec<AnyElement>,
 }
 
@@ -95,6 +97,7 @@ impl Frame {
             toggled: None,
             border_opacity: 1.,
             is_bare: false,
+            words: None,
             children,
         }
     }
@@ -358,6 +361,9 @@ impl SceneView {
         let element = element
             .when(!is_bare, |element| {
                 note_front(element, view.id, Under::of(view), cx)
+            })
+            .when_some(frame.words, |element, words| {
+                note_link(element, view.id, words, cx)
             })
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)

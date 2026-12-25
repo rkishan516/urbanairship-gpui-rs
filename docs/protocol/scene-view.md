@@ -130,7 +130,8 @@ a dot do not. The rules and numbers are those of the Web SDK 2.25.2, measured wi
 A press on a pager can also be a gesture that the scene waits for:
 
 - A tap ends within 0.4 s and at most 30 px from where it began. The area where it ends is the one that was tapped.
-- From 0.4 s on a press holds the page, until the button comes up, wherever that is.
+- From 0.4 s on a press holds the page, until the button comes up, wherever that is, or until the pager does not show
+  any more.
 - A swipe up or down goes 250 px or more and leans to a side by 15 degrees at most. It can take any time. It also
   counts where `disable_swipe` keeps the pages from being dragged.
 - A tap and a swipe have to end on the pager.
@@ -142,17 +143,34 @@ The view in front, under the pointer, decides what a press can be:
 | In front | Drags the pages | Holds the page, swipes up or down | Taps the page |
 | --- | --- | --- | --- |
 | the page and what it shows. Also words and boxes that have a tap of their own, videos, custom views and the gaps between the numbers of a `score` | yes | yes | yes |
-| a button, a checkbox, a radio button, a toggle, a number of a `score`. Also a disabled one | yes | yes | no |
+| a button, a checkbox, a radio button, a toggle, a number of a `score`, also a disabled one, and a link | yes | yes | no |
 | a `text_input` or `dropdown_input` | no | yes | no |
+| a scroll bar, which scrolls all the same | no | yes | yes |
 | a view over the pager, a `web_view`, a YouTube or Vimeo video | no | no | no |
 
 - The end of a drag of the pages presses nothing. Any other press on a button still presses it, whatever else it was,
   if it ends on the button.
 - For a tap it counts where the button of the mouse comes up. A press that begins on a control and ends beside it taps
   the page, and one that begins beside it and ends on it does nothing.
+- A link on the pages opens if the press begins and ends on it and does not drag the pages, so up to 8 px. Pages that
+  cannot be dragged but wait for a gesture open it after any way.
 - A view of the host keeps a press for itself if it stops the event.
+- A banner with pages follows a drag up and down while its pages follow it to the side. One drag can turn a page and
+  close the banner.
+- A press goes on outside the window, and when the window loses the focus.
 - A video file with controls keeps the mouse where `airship-webview` plays it. On the web a press on it counts for
   the page too.
+
+A press on a page that holds another pager is on both. Each judges it for itself, the inner one first:
+
+- Both can report the tap, the hold and the swipe up or down.
+- A drag to the side moves only the inner one, also where it has no page on that side. If it has a single page, the
+  drag moves the outer one 1:1.
+- An inner pager with several pages and `disable_swipe` keeps the drags towards its next page, and moves for none.
+  Those towards the previous page move the outer one, from every page. This was measured from left to right only.
+- A `scroll_layout` that scrolls sideways keeps the drags to a side as long as it can scroll there.
+- After a drag, the pagers around the one that was dragged can still take the press for a tap or a hold. For those on
+  its pages it is no tap. What the press began on does not matter to them.
 
 ## Selecting text
 
@@ -161,7 +179,8 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 
 - Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
   an empty line in between. The text of a label button is left out.
-- A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
+- A drag selects nothing if it starts on a button or a link. Off the pages of a pager, a link
+  that is dragged 3 px does not open.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
   select there.
 - A drag that is held near an edge of the scroll area that it began in scrolls it, sideways too. The belt is 20 px
@@ -189,6 +208,8 @@ Measured with the web SDK 2.25.2 in Chromium.
 - A `scroll_layout` is a tab stop even if it shows all.
 - The first focus passes over a `web_view`, a video and a `custom_view`. Tab comes to them afterwards. On the web it
   comes to a `web_view` only if that lies between two other tab stops of the modal.
+- A scene that closes while it has the focus gives it back to what had it before. If that was another scene that is
+  gone by now, what had it before that one gets it. If nothing of that is there, the stop before the scene gets it.
 
 ## Focus rings
 

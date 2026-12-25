@@ -1,7 +1,7 @@
 use airship_ui::{DrawnText, FocusRing, FocusScope, RichText, SpanStyle, TextSpan};
 use gpui::{
-    Div, Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
-    TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
+    Div, Entity, InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement,
+    SharedString, Styled, TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
 };
 
 use crate::{Stage, press, stage};
@@ -95,6 +95,40 @@ fn clicks_find_links_in_centred_wrapped_text(cx: &mut TestAppContext) {
     click(70., 10., cx);
     click(30., 30., cx);
     assert_eq!(opened(&stage, cx), ["terms", "terms"]);
+}
+
+#[gpui::test]
+fn a_dragged_link_opens_only_if_it_is_fixed(cx: &mut TestAppContext) {
+    for (is_fixed, opens) in [(false, 1), (true, 3)] {
+        let mut cx = cx.clone();
+        let (stage, cx) = stage(
+            &mut cx,
+            |_, _| (false, 0),
+            |(is_fixed, _), _, cx| {
+                let count =
+                    cx.listener(|stage: &mut Stage<(bool, i32)>, _: &SharedString, _, _| {
+                        stage.state.1 += 1;
+                    });
+                let text = RichText::new("text", [link("a long link", "a", false)]);
+                let text = if *is_fixed { text.fixed_links() } else { text };
+                let text = text.on_link(count).text_size(px(FONT));
+                text.into_any_element()
+            },
+        );
+        stage.update(cx, |stage, cx| {
+            stage.state.0 = is_fixed;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        for by in [2., 3., 40.] {
+            let start = point(px(10.), px(8.));
+            let end = start + point(px(by), px(0.));
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        }
+        assert_eq!(stage.read_with(cx, |stage, _| stage.state.1), opens);
+    }
 }
 
 #[gpui::test]

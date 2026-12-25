@@ -710,6 +710,9 @@ What users see:
 - A scene that scrolls has a bar 15 pixels wide, and can be reached with tab.
 - The pages of a scene turn by a drag with the mouse as in the Web SDK. A drag can start on a button, and then presses nothing. The arrow keys, Space, Enter, and the wheel turn no page.
 - A tap on a page ends within 0.4 seconds, a hold begins then, and a swipe up or down takes 250 pixels.
+- A scene with a pager on a page of another pager gives a tap, a hold and a swipe up or down to both.
+- A link on a page that can be dragged opens if the mouse moved less than 8 pixels, elsewhere up to 3.
+- A banner with several pages can be dragged away by its pages, and a press on a scroll bar counts for the page too.
 - A scene with several pages takes the keyboard focus when it opens and with each new page, also as a banner or an embedded view. Any other dialog opens with the focus on its first control, and shows the ring if nobody has clicked in the window yet. Your app gets the focus back when the scene closes.
 - The longer side of the window decides which design of a scene shows.
 - An open scene keeps its colors when the window turns light or dark.

@@ -60,6 +60,31 @@ pub(crate) struct Pointer {
     pub time: Instant,
 }
 
+/// Sides to which pages can go.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Sides {
+    pub left: bool,
+    pub right: bool,
+}
+
+impl Sides {
+    pub const NONE: Self = Self {
+        left: false,
+        right: false,
+    };
+    pub const BOTH: Self = Self {
+        left: true,
+        right: true,
+    };
+
+    pub fn without(self, other: Self) -> Self {
+        Self {
+            left: self.left && !other.left,
+            right: self.right && !other.right,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Stage {
     /// The pointer has not gone far enough to tell.
@@ -77,6 +102,8 @@ enum Stage {
 pub(crate) struct PageDrag {
     width: f32,
     height: f32,
+    /// To which a drag can begin.
+    sides: Sides,
     down: Pointer,
     /// The last two moves that count for the speed.
     base: Pointer,
@@ -85,14 +112,15 @@ pub(crate) struct PageDrag {
 }
 
 impl PageDrag {
-    pub fn new(down: Pointer, width: f32, height: f32, can_turn: bool) -> Self {
+    pub fn new(down: Pointer, width: f32, height: f32, sides: Sides) -> Self {
         Self {
             width,
             height,
+            sides,
             down,
             base: down,
             last: down,
-            stage: if can_turn { Stage::Open } else { Stage::Stays },
+            stage: Stage::Open,
         }
     }
 
@@ -114,10 +142,15 @@ impl PageDrag {
     fn start(&self, at: Pointer, rest: f32) -> Stage {
         let is_inside = self.is_inside(at);
         let (x, y) = self.way_to(at);
+        let is_free = if x < 0. {
+            self.sides.left
+        } else {
+            self.sides.right
+        };
         let (x, y) = (x.abs(), y.abs());
         if is_inside && x.max(y) < START {
             Stage::Open
-        } else if is_inside && x > y {
+        } else if is_inside && x > y && is_free {
             Stage::Follows { rest }
         } else {
             Stage::Stays
@@ -358,7 +391,7 @@ mod tests {
                 panic!("no drag: {row}");
             };
             let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
-            let mut drag = PageDrag::new(*down, width, height, true);
+            let mut drag = PageDrag::new(*down, width, height, Sides::BOTH);
             for at in moves {
                 drag.follow(*at, rest);
             }
@@ -384,13 +417,16 @@ mod tests {
             let mut word = || words.next().unwrap();
             let expected = word();
             let (width, height) = word().split_once('x').unwrap();
-            let can_turn = word() == "free";
+            let sides = match word() {
+                "free" => Sides::BOTH,
+                _ => Sides::NONE,
+            };
             let pointers: Vec<_> = words.map(|it| pointer(it, start)).collect();
             let [down, moves @ .., up] = pointers.as_slice() else {
                 panic!("no press: {row}");
             };
             let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
-            let mut press = PageDrag::new(*down, width, height, can_turn);
+            let mut press = PageDrag::new(*down, width, height, sides);
             for at in moves {
                 press.follow(*at, 0.);
             }
@@ -426,7 +462,7 @@ mod tests {
             y: 200.,
             time,
         };
-        PageDrag::new(down, 432., 448., true)
+        PageDrag::new(down, 432., 448., Sides::BOTH)
     }
 
     #[test]

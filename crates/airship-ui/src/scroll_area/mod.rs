@@ -35,6 +35,16 @@ use state::{Inner, Press};
 /// A line of the wheel. Chromium on Windows scrolls 100 pixels for a notch of three.
 pub(crate) const WHEEL_LINE: Pixels = px(100. / 3.);
 
+/// What the left button did on a scroll bar, and where.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BarPress {
+    Down(Point<Pixels>),
+    /// The end of a press that began on the bar.
+    Up(Point<Pixels>),
+}
+
+type BarHandler = Rc<dyn Fn(&BarPress, &mut Window, &mut App)>;
+
 /// An area that scrolls along one axis.
 pub struct ScrollArea {
     id: ElementId,
@@ -45,6 +55,7 @@ pub struct ScrollArea {
     fills_height: bool,
     is_rtl: bool,
     ring: FocusRing,
+    on_bar: Option<BarHandler>,
     child: Option<AnyElement>,
 }
 
@@ -67,8 +78,15 @@ impl ScrollArea {
             fills_height: false,
             is_rtl: false,
             ring: FocusRing::None,
+            on_bar: None,
             child: None,
         }
+    }
+
+    /// Hears of presses on the bar, which keeps them from everything around the area.
+    pub fn on_bar(mut self, handler: impl Fn(&BarPress, &mut Window, &mut App) + 'static) -> Self {
+        self.on_bar = Some(Rc::new(handler));
+        self
     }
 
     pub fn bar_width(mut self, width: ScrollbarWidth) -> Self {
@@ -414,7 +432,8 @@ impl Element for ScrollArea {
             }
         });
         if let Some((bar, active)) = bar {
-            bar.listen_to_pointer(self.axis, &self.state.0, active, window);
+            let on_bar = self.on_bar.clone();
+            bar.listen_to_pointer(self.axis, &self.state.0, active, on_bar, window);
         }
     }
 }
@@ -477,6 +496,7 @@ impl Bar {
         axis: Axis,
         state: &Rc<Inner>,
         active: Option<(Part, bool)>,
+        on_bar: Option<BarHandler>,
         window: &mut Window,
     ) {
         window.set_cursor_style(CursorStyle::Arrow, &self.hitbox);
@@ -484,6 +504,7 @@ impl Bar {
         let along = move |at: Point<Pixels>| f32::from((at - bounds.origin).along(axis));
         window.on_mouse_event({
             let (state, hitbox) = (state.clone(), self.hitbox.clone());
+            let on_bar = on_bar.clone();
             move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.bubble() || !hitbox.is_hovered(window) {
                     return;
@@ -492,6 +513,9 @@ impl Bar {
                 window.focus(&state.focus, cx);
                 if event.button == MouseButton::Left {
                     state.press(axis, along(event.position), window, cx);
+                    if let Some(on_bar) = &on_bar {
+                        on_bar(&BarPress::Down(event.position), window, cx);
+                    }
                 }
             }
         });
@@ -533,6 +557,9 @@ impl Bar {
                 if phase.capture() && is_left && state.press.take().is_some() {
                     cx.stop_propagation();
                     window.refresh();
+                    if let Some(on_bar) = &on_bar {
+                        on_bar(&BarPress::Up(event.position), window, cx);
+                    }
                 }
             }
         });

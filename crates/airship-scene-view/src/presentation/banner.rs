@@ -36,6 +36,8 @@ pub(crate) struct BannerMotion {
 
 struct Press {
     start: Point<Pixels>,
+    /// The edge where the banner sits.
+    home: Position,
     has_moved: bool,
 }
 
@@ -94,12 +96,13 @@ impl SceneView {
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     if this.is_press_taken {
                         return;
                     }
                     this.banner.press = Some(Press {
                         start: event.position,
+                        home,
                         has_moved: false,
                     });
                     this.banner.released = None;
@@ -181,7 +184,7 @@ impl SceneView {
                             if is_down {
                                 this.drag_banner(event.position, can_drag, home, cx);
                             } else {
-                                this.let_go_of_banner(false, home, window, cx);
+                                this.let_go_of_banner(false, window, cx);
                             }
                         })
                         .ok();
@@ -192,7 +195,7 @@ impl SceneView {
                     }
                     released
                         .update(cx, |this, cx| {
-                            this.let_go_of_banner(true, home, window, cx);
+                            this.let_go_of_banner(true, window, cx);
                         })
                         .ok();
                 });
@@ -227,10 +230,9 @@ impl SceneView {
         cx.notify();
     }
 
-    fn let_go_of_banner(
+    pub(crate) fn let_go_of_banner(
         &mut self,
         may_tap: bool,
-        home: Position,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -239,7 +241,7 @@ impl SceneView {
         };
         let height = self.banner.area.get().size.height;
         let enough = (height * DISMISS_PART).min(DISMISS_DISTANCE);
-        if press.has_moved && toward_edge(self.banner.drag, home) > enough.max(SLOP) {
+        if press.has_moved && toward_edge(self.banner.drag, press.home) > enough.max(SLOP) {
             let event = SceneEvent::DismissRequested(Resolution::UserDismissed);
             self.apply(event, window, cx);
             return;
