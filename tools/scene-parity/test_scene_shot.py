@@ -12,6 +12,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -30,6 +31,8 @@ LINKS = HERE / "testdata" / "links.json"
 READ_MORE = [240, 112]
 # A message that is a web page, which a window without a web view cannot draw.
 WEB_PAGE = SCENES.parent / "messages" / "html-sized-airship.json"
+# Two pages, an indicator with two dots, and a close button with an icon.
+PAGER = SCENES.parent / "messages" / "modal-pager-accessibility-actions.json"
 STAGE = (0x1F, 0x23, 0x29)
 
 _binary = None
@@ -189,6 +192,31 @@ class SceneShot(unittest.TestCase):
                      if node["kind"] == "label" and node["text"] == "World Wide Web")
         self.assertLess(title["y"], button["y"])
         self.assertIsNotNone(title["font_size"])
+
+    def test_what_the_tree_cannot_name_is_not_reported_as_missing(self):
+        code, _out, err = run("--scene", PAGER, "--out", self.out / "run")
+        self.assertEqual(code, 0, err)
+        ours = self.out / "run" / "tree-open.json"
+        tree = json.loads(ours.read_text(encoding="utf-8"))
+        # The same picture in the words of the web reference tool.
+        nodes = [{**node, "kind": "indicator" if node["kind"] == "image" else node["kind"]}
+                 for node in tree["nodes"]]
+        nodes.append({"kind": "pager", "text": None, "x": 24, "y": 128, "w": 432, "h": 384})
+        nodes.append({"kind": "icon", "text": None, "x": 422, "y": 142, "w": 20, "h": 20})
+        theirs = self.out / "reference.json"
+        theirs.write_text(json.dumps({"viewport": tree["viewport"], "nodes": nodes}),
+                          encoding="utf-8")
+
+        done = subprocess.run(
+            [sys.executable, "-I", str(HERE / "treediff.py"), str(theirs), str(ours)],
+            capture_output=True, timeout=60,
+        )
+
+        report = json.loads(done.stdout)
+        self.assertEqual(done.returncode, 0, json.dumps(report, indent=1))
+        self.assertEqual([node["kind"] for node in report["left_out"]], ["pager", "icon"])
+        self.assertEqual([(pair["text"], pair["reference_kind"], pair["candidate_kind"])
+                          for pair in report["kinds_not_told"]], [("1 / 2", "indicator", "image")])
 
     def test_a_border_is_part_of_the_node_it_runs_around(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run")

@@ -8,6 +8,8 @@
 //! can be compared: the label of a button is part of the button, and a node that only holds
 //! others is in the tree when it paints something.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::args::Viewport;
@@ -275,6 +277,11 @@ pub struct Tree {
     pub viewport: Viewport,
     /// Where each member comes from, for the reader of a difference.
     pub sources: Sources,
+    /// Kinds that the accessibility tree does not tell from another one, each with the kind that
+    /// stands here instead. `treediff.py` reads this and `left_out` to pair the nodes.
+    pub written_as: BTreeMap<&'static str, Kind>,
+    /// Kinds that the window can show without a node here.
+    pub left_out: [&'static str; 2],
     pub nodes: Vec<Node>,
 }
 
@@ -657,6 +664,8 @@ impl Tree {
                         after the last node before it that has one",
                 unreadable_nodes: dump.unreadable,
             },
+            written_as: BTreeMap::from([("icon", Kind::Image), ("indicator", Kind::Image)]),
+            left_out: ["pager", "icon"],
             nodes: placed.into_iter().map(|(_, node)| node).collect(),
         })
     }
