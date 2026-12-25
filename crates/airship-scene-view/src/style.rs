@@ -131,8 +131,8 @@ impl Slot {
 
     /// The slot of the wrapper that adds `margin` around a view.
     pub fn around(mut self, margin: Margin) -> Self {
-        self.width = self.width.plus(margin.start + margin.end);
-        self.height = self.height.plus(margin.top + margin.bottom);
+        self.width = self.width.plus(margin.start.max(0.) + margin.end.max(0.));
+        self.height = self.height.plus(margin.top.max(0.) + margin.bottom.max(0.));
         self.aspect_ratio = None;
         self
     }
@@ -260,6 +260,21 @@ pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
         .pb(points(margin.bottom.max(0.)))
         .pl(points(left.max(0.)))
         .pr(points(right.max(0.)))
+}
+
+/// Pulls the wrapper of a view over its surroundings where `margin` is negative.
+/// A side that is a part of the parent stays as it is, as on the web.
+pub(crate) fn pull<E: Styled>(element: E, slot: Slot, margin: Margin, is_rtl: bool) -> E {
+    let (left, right) = left_and_right(margin, is_rtl);
+    let pulled = |extent, margin: f64| match extent {
+        Extent::Part(_) => px(0.),
+        Extent::Points(_) | Extent::Hug => points(margin.min(0.)),
+    };
+    element
+        .mt(pulled(slot.height, margin.top))
+        .mb(pulled(slot.height, margin.bottom))
+        .ml(pulled(slot.width, left))
+        .mr(pulled(slot.width, right))
 }
 
 /// Where along the window's horizontal axis, from 0 at the left to 1.

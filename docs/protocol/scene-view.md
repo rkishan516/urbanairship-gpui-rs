@@ -62,6 +62,9 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
 
+A negative margin pulls a view over the edge of its parent or over the view before it. A side whose
+size is a percentage ignores it, as on the web.
+
 Disabled and required controls say so to assistive technology.
 A wrong input is read out once the user changed it, or once an `on_demand` form was checked.
 
