@@ -3,11 +3,18 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::{
-    ActionContext, Airship, Error, EventStream, Feature, MemoryStorage, NotificationDefaults,
-    Permission, PermissionStatus, PushEvent, PushMessage, Result, Storage,
+    ActionContext, Airship, ConnectionState, Error, EventStream, Feature, MemoryStorage,
+    NotificationDefaults, Permission, PermissionStatus, PushEvent, PushMessage, Result, Storage,
 };
 use airship_core::{Method, testing::TEST_EPOCH_MS};
+use futures::FutureExt;
 use serde_json::{Value, json};
+use tokio::{
+    io::copy_bidirectional,
+    net::{TcpListener, TcpStream},
+    sync::watch,
+};
+use url::Url;
 
 use crate::support::{App, FakePermission, World, field, packed_layout};
 
@@ -47,6 +54,60 @@ async fn shown(app: &App, events: &mut EventStream<PushEvent>) -> Arc<PushMessag
 fn opt_out(app: &App) -> impl Future<Output = Result<()>> + Send + use<> {
     let push = app.airship.push().clone();
     async move { push.opt_out().await }
+}
+
+/// The line between an app and its push service. A test can cut it and mend it.
+struct Line {
+    server: Url,
+    is_up: watch::Sender<bool>,
+}
+
+impl Line {
+    async fn to(world: &World) -> Self {
+        let mut server: Url = world.server.push_url().parse().unwrap();
+        let far_end = format!("{}:{}", server.host_str().unwrap(), server.port().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        server.set_port(Some(port)).unwrap();
+        let is_up = watch::Sender::new(true);
+        tokio::spawn(carry(listener, far_end, is_up.subscribe()));
+        Self { server, is_up }
+    }
+
+    fn cut(&self) {
+        self.is_up.send_replace(false);
+    }
+
+    fn mend(&self) {
+        self.is_up.send_replace(true);
+    }
+
+    /// An app that reaches its push service over this line.
+    fn launch(&self, world: &World) -> App {
+        let server = self.server.clone();
+        let app = world.app(|config| config, |builder| builder.push_server(server));
+        app.airship.start();
+        app.airship.foreground();
+        app
+    }
+}
+
+async fn carry(listener: TcpListener, far_end: String, is_up: watch::Receiver<bool>) {
+    while let Ok((mut near, _)) = listener.accept().await {
+        let (far_end, mut is_up) = (far_end.clone(), is_up.clone());
+        tokio::spawn(async move {
+            if !*is_up.borrow_and_update() {
+                return;
+            }
+            let Ok(mut far) = TcpStream::connect(far_end).await else {
+                return;
+            };
+            tokio::select! {
+                _ = copy_bidirectional(&mut near, &mut far) => {}
+                _ = is_up.wait_for(|is_up| !is_up) => {}
+            }
+        });
+    }
 }
 
 #[tokio::test]
@@ -386,6 +447,73 @@ async fn a_push_sent_after_the_shutdown_waits_for_the_next_run() {
     let mut events = next.airship.push().events();
     assert_eq!(shown(&next, &mut events).await.push_id, "a");
     next.finish().await;
+}
+
+#[tokio::test]
+async fn a_push_that_outwaited_its_time_is_not_shown_at_the_next_start() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let (app, _events) = app.subscribed().await;
+    let quitting = app.airship.clone().shutdown(Duration::from_secs(1));
+    app.wait_for(quitting).await.unwrap();
+    let soon = app.clock_ms() / 1000 + 30;
+    app.push(json!({ "send_id": "late", "body": "Last call", "expiry": soon }))
+        .await;
+    app.push(json!({ "send_id": "a", "body": "The 9:40 is boarding" }))
+        .await;
+    world.clock.advance(Duration::from_secs(60));
+
+    let next = world.launch();
+    let mut events = next.airship.push().events();
+    let first = shown(&next, &mut events).await;
+    assert_eq!(first.push_id, "a", "the other one waited too long");
+    next.finish().await;
+}
+
+#[tokio::test]
+async fn a_push_that_was_shown_is_not_shown_again_at_the_next_start() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let (app, mut events) = app.subscribed().await;
+    app.push(json!({ "send_id": "a", "body": "The 9:40 is boarding" }))
+        .await;
+    assert_eq!(shown(&app, &mut events).await.push_id, "a");
+    app.finish().await;
+
+    let next = world.launch();
+    let mut events = next.airship.push().events();
+    next.push(json!({ "send_id": "b", "body": "The 10:15 is boarding" }))
+        .await;
+    assert_eq!(shown(&next, &mut events).await.push_id, "b");
+    next.finish().await;
+}
+
+#[tokio::test]
+async fn a_push_sent_while_the_line_is_down_arrives_once_when_it_is_back() {
+    let world = World::new().await;
+    let line = Line::to(&world).await;
+    let app = line.launch(&world);
+    app.create_channel().await;
+    let (app, mut events) = app.subscribed().await;
+    let mut connection = app.airship.push().connection().unwrap();
+
+    line.cut();
+    let lost = connection.wait_for(|it| *it != ConnectionState::Connected);
+    app.wait_for(lost).await.unwrap();
+    app.push(json!({ "send_id": "a", "body": "The 9:40 is boarding" }))
+        .await;
+    app.settle().await;
+    let none = events.recv().now_or_never();
+    assert!(none.is_none(), "{none:?} came through a line that is down");
+
+    line.mend();
+    assert_eq!(shown(&app, &mut events).await.push_id, "a");
+    app.settle().await;
+    let none = events.recv().now_or_never();
+    assert!(none.is_none(), "{none:?} came after the push");
+    app.finish().await;
 }
 
 /// The permission was granted long ago, so only `enable_airship_usage` can bring push back.
