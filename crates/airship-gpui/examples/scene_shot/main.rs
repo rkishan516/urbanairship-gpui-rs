@@ -5,6 +5,8 @@
 mod args;
 mod flow;
 mod images;
+#[path = "../../src/inline_image.rs"]
+mod inline_image;
 mod outputs;
 mod pictures;
 mod result;

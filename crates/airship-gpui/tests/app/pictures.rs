@@ -178,6 +178,7 @@ fn what_the_layout_says_about_a_picture_decides(cx: &mut TestAppContext) {
     let harbor = at(&world, HARBOR);
     let lost = at(&world, LOST);
     let png = app_icon();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'></svg>";
     let mut other_scheme = picture(&harbor);
     other_scheme["url_selectors"] =
         json!([{ "platform": "web", "dark_mode": true, "url": lost.clone() }]);
@@ -201,6 +202,11 @@ fn what_the_layout_says_about_a_picture_decides(cx: &mut TestAppContext) {
         (
             "broken_inline",
             picture("data:image/png;base64,AAAA"),
+            false,
+        ),
+        (
+            "text_inline",
+            picture(&format!("data:text/plain,{svg}")),
             false,
         ),
     ];

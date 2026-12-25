@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use url::Url;
 
-use crate::{pictures::Pictures, result::Fetched};
+use crate::{inline_image::inline_image, pictures::Pictures, result::Fetched};
 
 /// How long no request may have started for the run to count as idle.
 const QUIET: Duration = Duration::from_millis(500);
@@ -149,6 +149,9 @@ pub fn loader(
     log: Fetches,
 ) -> ImageLoader {
     Arc::new(move |url: String| {
+        if let Some(file) = inline_image(&url) {
+            return async move { Ok(file?) }.boxed();
+        }
         let (transport, pictures, log) = (transport.clone(), pictures.clone(), log.clone());
         let cache = cache.clone().filter(|_| pictures.get(&url).is_none());
         let image = runtime.run(async move {
