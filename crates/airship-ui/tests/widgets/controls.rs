@@ -272,3 +272,28 @@ fn a_key_chord_of_the_app_can_end_with_tab(cx: &mut TestAppContext) {
     assert!(cx.update(|window, cx| window.focused(cx).is_none()));
     assert_eq!(cx.read_global(|keys: &OwnKeys, _| keys.0), 1);
 }
+
+#[gpui::test]
+fn the_focus_ring_shows_where_the_control_fills_a_box_that_cuts(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let button = Button::new("save").size_full().focus_ring(gpui::red());
+            let tight = div().w(px(100.)).h(px(30.)).overflow_hidden();
+            let page = div().size_full().p(px(20.)).focus_scope();
+            page.child(tight.child(button.debug_selector(|| "save".into())))
+                .into_any_element()
+        },
+    );
+    press(cx, "tab");
+    let button = cx.debug_bounds("save").expect("the button is drawn");
+    cx.update(|window, _| {
+        let quads = window.painted_quads().into_iter();
+        let sides = quads.filter(|quad| quad.border_color == gpui::red());
+        let ring = sides
+            .map(|side| side.bounds.intersect(&side.content_mask.bounds))
+            .reduce(|ring, side| ring.union(&side));
+        assert_eq!(ring, Some(button.scale(window.scale_factor())));
+    });
+}
