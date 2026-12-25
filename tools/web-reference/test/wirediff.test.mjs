@@ -400,6 +400,33 @@ test('an id has to be the same one wherever the reference uses one id', () => {
   }
 });
 
+/** The events that one client sent, each upload with the channel and the contact it names. */
+const uploads = (...sent) =>
+  recording('run', sent.map(([channel, contact, ...names]) => ['POST', '/warp9/', {
+    headers: { 'x-ua-channel-id': uuid(channel), ...(contact ? { 'x-ua-contact-id': uuid(contact) } : {}) },
+    body: names.map((name) => ({ type: 'enhanced_custom_event', data: { event_name: name } })),
+  }]));
+
+test('an event has to go out under the same channel and the same contact, however the uploads were split', () => {
+  const [channel, other, first, second] = [1, 2, 3, 4];
+  const left = uploads([channel, first, 'e1'], [channel, second, 'e2', 'e3']);
+  assert.deepEqual(compare(left, uploads([channel, first, 'e1'], [channel, second, 'e2'], [channel, second, 'e3'])).differences, []);
+  const cases = [
+    [uploads([channel, first, 'e1', 'e2'], [channel, second, 'e3']), 'x-ua-contact-id', 'value'],
+    [uploads([channel, first, 'e1'], [other, second, 'e2'], [channel, second, 'e3']), 'x-ua-channel-id', 'value'],
+  ];
+  for (const [right, path, kind] of cases) {
+    for (const report of [compare(left, right), compare(right, left)]) assert.ok(found(report, { part: 'headers', path, kind }).length > 0, path);
+  }
+  const wrong = one(compare(left, cases[0][0]), {});
+  assert.deepEqual([wrong.endpoint, wrong.left, wrong.right], ['POST /warp9/ > enhanced_custom_event e2', '<uuid 3>', '<uuid 2>']);
+
+  const signedOut = uploads([channel, first, 'e1'], [channel, null, 'e2', 'e3']);
+  const late = uploads([channel, first, 'e1', 'e2'], [channel, null, 'e3']);
+  assert.equal(one(compare(signedOut, late), {}).kind, 'extra');
+  assert.equal(one(compare(late, signedOut), {}).kind, 'missing');
+});
+
 test('the id of a contact in the place of the id of a channel is a difference, however often it stands there', () => {
   const swapped = visit(2);
   const [channel, contact] = [uuid(21), uuid(22)];

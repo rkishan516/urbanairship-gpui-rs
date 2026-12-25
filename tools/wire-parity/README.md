@@ -62,7 +62,7 @@ This SDK checks an email address 1.5 seconds after the last key, and a button th
 ## Notes
 
 - Both clients must speak one language, because it is part of many requests. The tool asks this SDK first and starts the browser with the same.
-- The comparison numbers the ids of each side. It reports an edit that goes to another contact than on the web, but not whether the web chose the right one.
+- The comparison numbers the ids of each side. It reports an edit or an event that goes to another contact than on the web, but not whether the web chose the right one.
 - When the tool ends, also by Ctrl+C, it has ended its browsers and servers. When the tool itself is killed, they stay. The profiles are then in `DIR/kept`. End the browser as [tools/web-reference](../web-reference/README.md#what-the-tool-does) describes, with the name of a folder in `kept`, and `airship-mock-server` by its process id, which `Get-Process airship-mock-server` lists.
 
 ## Tests

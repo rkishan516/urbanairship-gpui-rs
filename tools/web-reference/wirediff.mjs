@@ -182,6 +182,8 @@ const RULE_OF = new Map(VALUE_RULES.flatMap((rule) => rule.keys.map((key) => [ke
 const TIMES_OF_THE_SERVER = ['if-modified-since'];
 /** The header in which a client says when it sent a request. */
 const SENT_AT = 'x-ua-sent-at';
+/** The headers that say whose events an upload carries. */
+const SENT_FOR = ['x-ua-channel-id', 'x-ua-contact-id'];
 // Two runs talk to two mock servers, each on a port of its own.
 const LOCAL_ADDRESS = /\b(https?:\/\/(?:127\.0\.0\.1|localhost))(:\d+)/g;
 
@@ -194,6 +196,7 @@ const RULES = {
   values: VALUE_RULES.map(({ name, keys, becomes }) => ({ name, keys, becomes })),
   relations: [
     'an id of the left has to stand for the same id of the right in every path, header, query and body. The report numbers those that do not, such as <uuid 3>',
+    `an entry of a batch goes with ${SENT_FOR.join(' and ')} of the request that carried it, however the entries were split`,
     `a time is as far from its request on both sides, up to ${TIME_PLAY} seconds and its share of what one run took longer. Not checked for ${TIMES_OF_THE_SERVER.join(', ')}`,
     `an event is as far from the event before it on both sides, up to ${SPAN_PLAY} seconds and what their requests are further apart on one side. Events ${APART} seconds apart are not equal or reversed on the other side`,
     `a span is as long on both sides, up to ${SPAN_PLAY} seconds, or as long as the time between the same two events, and none is 0 where the other is ${APART} or more`,
@@ -203,6 +206,12 @@ const RULES = {
   headers_not_compared: HEADERS_NOT_COMPARED,
   not_compared: ['the host of a request', 'the headers and the body of an answer', 'into how many requests the entries of a batch were split'],
 };
+
+/** The headers with which two units are compared. An entry of a batch has those that say whose it is. */
+function headersOf(unit) {
+  if (unit.line) return unit.line.headers ?? {};
+  return Object.fromEntries(Object.entries(unit.upload.line.headers ?? {}).filter(([name]) => SENT_FOR.includes(name)));
+}
 
 const PARTS = ['request', 'status', 'query', 'headers', 'body'];
 const KINDS = ['only_left', 'only_right', 'order', 'missing', 'extra', 'type', 'value'];
@@ -310,16 +319,17 @@ function brokenRelations(pairs, sides) {
       if (rule === 'time' && timeFormat(a) && !TIMES_OF_THE_SERVER.includes(key)) times.push({ pair, part, path, key, left: a, right: b });
       if (rule === 'span' && spanFormat(a)) spans.push({ pair, part, path, left: a, right: b });
     };
+    const collectNamed = (part, a, b) => {
+      for (const [name, value] of Object.entries(a)) if (Object.hasOwn(b, name)) collect(part)({ key: name, path: name, left: value, right: b[name] });
+    };
+    if (pair.where.apart) collectNamed('headers', headersOf(left), headersOf(right));
     if (left.line) {
       const [from, to] = [left.line.path.split('/'), right.line.path.split('/')];
       from.forEach((segment, index) => {
         if (isId(segment) && isId(to[index])) ids.push({ pair, part: 'request', path: `path[${index}]`, left: segment.toLowerCase(), right: to[index].toLowerCase() });
       });
-      for (const part of ['query', 'headers']) {
-        for (const [name, value] of Object.entries(left.line[part] ?? {})) {
-          if (Object.hasOwn(right.line[part] ?? {}, name)) collect(part)({ key: name, path: name, left: value, right: right.line[part][name] });
-        }
-      }
+      collectNamed('query', left.line.query ?? {}, right.line.query ?? {});
+      collectNamed('headers', headersOf(left), headersOf(right));
       eachPaired(left.line.response_body ?? null, right.line.response_body ?? null, '$', null, collect(null));
     }
     eachPaired(left.body ?? null, right.body ?? null, '$', null, collect('body'));
@@ -541,19 +551,26 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     if (!pairsOf.has(endpoint)) pairsOf.set(endpoint, pairUploads(units, entryPairs));
   }
 
+  /** Whether two entries came in uploads that are not compared with each other. */
+  const areApart = (left, right) =>
+    Boolean(left.upload) && !pairsOf.get(left.stream).some((pair) => pair.left === left.upload && pair.right === right.upload);
+
   const streams = new Map();
   const compared = [];
   for (const [endpoint, units] of byEndpoint) {
     for (const [index, { left, right }] of pairsOf.get(endpoint).entries()) {
-      const where = { pair: index + 1, left, right };
+      const where = { pair: index + 1, left, right, apart: areApart(left, right) };
       compared.push({ endpoint, where });
       if (left.line) {
         if (left.line.status !== right.line.status) add(endpoint, 'status', { kind: 'value', path: '', left: left.line.status ?? null, right: right.line.status ?? null }, where);
-        for (const [part, skip] of [['query', () => false], ['headers', notCompared]]) {
-          const out = [];
-          diffNamed(left.line[part], right.line[part], skip, out);
-          for (const difference of out) add(endpoint, part, difference, where);
-        }
+        const out = [];
+        diffNamed(left.line.query, right.line.query, () => false, out);
+        for (const difference of out) add(endpoint, 'query', difference, where);
+      }
+      if (left.line || where.apart) {
+        const out = [];
+        diffNamed(headersOf(left), headersOf(right), notCompared, out);
+        for (const difference of out) add(endpoint, 'headers', difference, where);
       }
       const out = [];
       diffValues(left.body ?? null, right.body ?? null, '$', null, false, out);
