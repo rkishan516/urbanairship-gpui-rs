@@ -140,6 +140,15 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
 
+The columns of a grid are `{type: "fixed", count}` or `{type: "fit", min_width, max_width, max}`, which is
+as many as fit. `column_spacing` and `row_spacing` are `{type: "fixed", space}` or
+`{type: "spread", min_space, max_space}`, which takes up the space that the cells leave. A plain number is
+ignored, as on web. An item covers `config.column_span` columns from `config.column_start` on, counted
+from 0. `partial_row_position` places the rows that are not full. `content_position {horizontal, vertical}`
+places all of it, at the start and at the top when it is absent. A percentage as the height of an item is
+a part of its row, or with `percent_height_basis: "tallest_row"` of the tallest row that holds such an
+item. With `cell_aspect_ratio` the height of a row follows from the width of a column.
+
 Media fits: `center_inside` shows all of it, `center_crop` fills and crops, `fit_crop` fills and crops
 around `position`, `center` keeps the natural size.
 

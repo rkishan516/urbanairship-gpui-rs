@@ -429,9 +429,10 @@ fn text_inputs_take_text_of_every_kind(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_grid_puts_more_beside_each_other_when_it_is_wide(cx: &mut TestAppContext) {
+    let space = json!({ "type": "fixed", "space": 10 });
     let grid = json!({
         "type": "grid_layout", "identifier": "cards",
-        "config": { "columns": { "type": "fixed", "count": 1 }, "column_spacing": 10 },
+        "config": { "columns": { "type": "fixed", "count": 1 }, "column_spacing": space },
         "grid_state": { "conditions": { "size": [
             { "width": { "at_least": 600 }, "value": "wide" }, { "value": "narrow" },
         ] } },
@@ -440,7 +441,7 @@ fn a_grid_puts_more_beside_each_other_when_it_is_wide(cx: &mut TestAppContext) {
                 "scope": ["$grids", "current", "conditions"], "key": "size",
                 "value": { "equals": "wide" },
             },
-            "value": { "columns": { "type": "fixed", "count": 2 }, "column_spacing": 10 },
+            "value": { "columns": { "type": "fixed", "count": 2 }, "column_spacing": space },
         }] },
         "items": [{ "view": label("a") }, { "view": label("b") }],
     });

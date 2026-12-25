@@ -303,7 +303,7 @@ fn grid() -> Value {
     json!({
         "type": "grid_layout",
         "identifier": "cards",
-        "config": { "columns": { "type": "fixed", "count": 1 }, "column_spacing": 8 },
+        "config": { "columns": { "type": "fixed", "count": 1 }, "column_spacing": { "type": "fixed", "space": 8 } },
         "grid_state": { "conditions": { "size": [
             { "width": { "at_least": 600 }, "value": "wide" },
             { "value": "narrow" },
