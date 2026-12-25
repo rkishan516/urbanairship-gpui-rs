@@ -27,7 +27,7 @@ impl Shade {
                 patch: HostPatch {
                     bounds: from(patch.bounds),
                     visible: from(patch.visible),
-                    corners: patch.corners.clamp_radii_for_quad_size(patch.bounds.size),
+                    corners: patch.round_corners(),
                 },
                 color: (*color).into(),
             })

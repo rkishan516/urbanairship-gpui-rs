@@ -4,10 +4,11 @@ use std::time::Duration;
 
 use airship_layout::model::{Binding, CornerRadius, Icon, Shape, ShapeKind};
 use airship_layout::scene::SceneState;
+use airship_ui::paint_box;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Div,
-    ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Styled,
-    Window, canvas, div, point, px, quad, relative, size, transparent_black,
+    Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Corners, Div, Edges, ElementId,
+    Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window,
+    canvas, div, point, px, relative, size, transparent_black,
 };
 
 use super::icon::Glyph;
@@ -156,17 +157,16 @@ impl Layer {
                         top_right: points(corners.top_right),
                         bottom_left: points(corners.bottom_left),
                         bottom_right: points(corners.bottom_right),
-                    }
-                    .clamp_radii_for_quad_size(area.size),
+                    },
                 };
-                window.paint_quad(quad(
+                paint_box(
                     area,
                     corners,
                     fill.unwrap_or(transparent_black()),
-                    outline.map_or(px(0.), |outline| outline.width),
+                    Edges::all(outline.map_or(px(0.), |outline| outline.width)),
                     outline.map_or(transparent_black(), |outline| outline.color),
-                    BorderStyle::Solid,
-                ));
+                    window,
+                );
             }),
         }
     }

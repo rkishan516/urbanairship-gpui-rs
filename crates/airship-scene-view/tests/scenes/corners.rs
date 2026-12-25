@@ -208,3 +208,105 @@ fn what_scrolls_is_square_beside_its_bar(cx: &mut TestAppContext) {
         assert_eq!(is_round, round, "{direction} {way:?}");
     }
 }
+
+const NONE: [u32; 0] = [];
+
+/// A green box of 300 by 46 points with a blue border of 2, in a white modal of 300 by 200. The
+/// corners are clockwise from the top left.
+fn odd(corners: [i32; 4], view: Value) -> AirshipLayout {
+    let [top_left, top_right, bottom_right, bottom_left] = corners;
+    let look = json!({
+        "background_color": hex("#00FF00"),
+        "border": {
+            "stroke_width": 2, "stroke_color": hex(BLUE),
+            "corner_radius": {
+                "top_left": top_left, "top_right": top_right,
+                "bottom_right": bottom_right, "bottom_left": bottom_left,
+            },
+        },
+    });
+    let start = json!({ "horizontal": "start", "vertical": "top" });
+    let child = sized(json!(300), json!(46), merged(view, look));
+    let child = merged(child, json!({ "position": start }));
+    let size = json!({ "size": { "width": 300, "height": 200 } });
+    let around = json!({ "type": "container", "items": [child] });
+    layout(&modal(size, json!({}), around))
+}
+
+/// The arc of 40 points passes 11.7 points from the corner, one of 23 only 6.7 points.
+#[gpui::test]
+fn corners_at_one_side_can_be_rounder_than_half_of_the_box(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, odd([40, 40, 0, 0], empty("#00FF00")));
+    let panel = scene.at("panel").origin;
+    let mut painted = |x: f32, y: f32| scene.paths_at(panel + point(px(x), px(y)));
+    assert_eq!(painted(10.5, 10.5), NONE, "outside the arc");
+    assert_eq!(painted(289.5, 10.5), NONE);
+    assert_eq!(painted(12.5, 12.5), [0x00FF00, 0x0000FF], "the border");
+    assert_eq!(painted(287.5, 12.5), [0x00FF00, 0x0000FF]);
+    assert_eq!(painted(15.5, 15.5), [0x00FF00], "inside the border");
+    assert_eq!(painted(150.5, 1.), [0x00FF00, 0x0000FF]);
+    assert_eq!(painted(1., 45.), [0x00FF00, 0x0000FF], "square below");
+    assert_eq!(painted(4., 42.), [0x00FF00]);
+    assert_eq!(painted(150.5, 47.), NONE);
+}
+
+#[gpui::test]
+fn corners_that_do_not_fit_get_less_round_together(cx: &mut TestAppContext) {
+    // The left side has room for 46 of 60 points: 40 becomes 30.7 and 20 becomes 15.3.
+    let mut scene = Scene::settled(cx, odd([40, 0, 0, 20], empty("#00FF00")));
+    let panel = scene.at("panel").origin;
+    let mut is_painted = |x: f32, y: f32| !scene.paths_at(panel + point(px(x), px(y))).is_empty();
+    assert_eq!([8.5, 9.5].map(|at| is_painted(at, at)), [false, true]);
+    assert_eq!([4., 5.].map(|at| is_painted(at, 46. - at)), [false, true]);
+}
+
+#[gpui::test]
+fn a_very_round_box_cuts_what_it_holds_and_takes_no_press_outside(cx: &mut TestAppContext) {
+    let fill = sized(json!("100%"), json!("100%"), empty(RED));
+    let view = json!({ "type": "container", "items": [fill] });
+    let press = json!({ "type": "button_layout", "identifier": "go", "view": view });
+    let taps = |scene: &mut Scene<'_>| {
+        let reports = scene.reports().into_iter();
+        reports.filter(|it| it[0] == "in_app_button_tap").count()
+    };
+    let mut scene = Scene::settled(cx, odd([40, 40, 0, 0], press));
+    let panel = scene.at("panel").origin;
+    let at = |inset: f32| panel + point(px(inset), px(inset));
+    assert_eq!(scene.paths_at(at(10.5)), NONE);
+    assert_eq!(scene.paths_at(at(16.5)), [0x00FF00, 0xFF0000]);
+    scene.reports();
+    scene.click_at(at(9.));
+    assert_eq!(taps(&mut scene), 0, "outside the arc");
+    scene.click_at(at(16.));
+    assert_eq!(taps(&mut scene), 1);
+}
+
+/// GPUI cannot make a shadow or a picture so round.
+#[gpui::test]
+fn the_shadow_and_the_picture_of_a_very_round_box_have_its_corners(cx: &mut TestAppContext) {
+    let shadow = json!({ "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#FF0000"), "radius": 0, "blur_radius": 8, "offset_x": 0, "offset_y": 0,
+    } } }] });
+    let picture = json!({
+        "type": "media", "media_type": "image", "media_fit": "center_crop",
+        "url": "https://example.com/a.png",
+    });
+    let fill = sized(json!("100%"), json!("100%"), picture);
+    let view = json!({ "type": "container", "items": [fill], "shadow": shadow });
+    let mut scene = Scene::settled(cx, odd([40, 40, 0, 0], view));
+    let panel = scene.at("panel").origin;
+    let at = |inset: f32| panel + point(px(inset), px(inset));
+    let mut layers = |inset: f32| {
+        let colors = scene.paths_at(at(inset));
+        colors.into_iter().filter(|it| *it == 0xFF0000).count()
+    };
+    assert_eq!(layers(1.5), 0, "too far from the arc");
+    assert!((1..5).contains(&layers(7.)), "it fades out");
+    assert!(layers(11.) > layers(9.));
+    assert_eq!(scene.shadows("panel"), []);
+
+    assert_eq!(
+        [10., 14.].map(|inset| scene.shows_picture_at(at(inset))),
+        [false, true]
+    );
+}

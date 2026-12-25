@@ -1,9 +1,10 @@
 use gpui::{
-    BorderStyle, Bounds, Corners, Hsla, IntoElement, Pixels, Styled, Window, canvas, point, px,
-    quad, rgb, transparent_black, white,
+    Bounds, Corners, Edges, Hsla, IntoElement, Pixels, Styled, Window, canvas, point, px, rgb,
+    transparent_black, white,
 };
 
 use crate::outline;
+use crate::round_box::paint_box;
 
 /// What shows that a control has the keyboard focus, like `outline` in CSS.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -97,14 +98,8 @@ impl FocusRing {
         for line in self.lines() {
             let bounds = bounds.dilate(line.reach - inset);
             let radii = radii.map(|radius| self.outer_radius(line, *radius));
-            window.paint_quad(quad(
-                bounds,
-                radii.clamp_radii_for_quad_size(bounds.size),
-                transparent_black(),
-                line.width,
-                line.color.opacity(opacity),
-                BorderStyle::Solid,
-            ));
+            let (width, color) = (Edges::all(line.width), line.color.opacity(opacity));
+            paint_box(bounds, radii, transparent_black(), width, color, window);
         }
     }
 

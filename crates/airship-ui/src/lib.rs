@@ -20,6 +20,7 @@ mod presses;
 mod probe;
 mod remote_image;
 mod rich_text;
+mod round_box;
 mod round_clip;
 mod scroll_area;
 mod scroll_style;
@@ -52,6 +53,8 @@ pub use remote_image::{
 #[doc(hidden)]
 pub use rich_text::text_baseline;
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
+#[doc(hidden)]
+pub use round_box::{fit_radii, paint_box};
 pub use round_clip::{Reach, RoundClip, paint_picture, round_clip};
 pub use scroll_area::{BarPress, ScrollArea, ScrollState};
 pub use scroll_style::{ScrollbarColors, ScrollbarWidth};

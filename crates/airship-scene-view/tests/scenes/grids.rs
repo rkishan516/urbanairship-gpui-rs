@@ -3,7 +3,7 @@
 
 use airship_layout::environment::LayoutDirection;
 use airship_layout::model::AirshipLayout;
-use gpui::TestAppContext;
+use gpui::{Pixels, Point, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::{column, empty, hex, label, list, merged, sized, visible_when};
@@ -281,10 +281,20 @@ fn a_header_and_a_footer_are_as_round_as_the_edge_that_they_reach(cx: &mut TestA
         let mut scene = Scene::open(cx, sheet(cards, json!(300)));
         scene.wait(0.5);
         ["head", "foot"].map(|name| {
-            let radii = scene.quad_of(name).unwrap().corner_radii;
-            let top = [radii.top_left, radii.top_right];
-            let bottom = [radii.bottom_left, radii.bottom_right];
-            [top, bottom].map(|side| side.map(|radius| radius.as_f32() > 0.))
+            let place = scene.at(name);
+            let (near, far) = (place.origin, place.bottom_right());
+            // The arc of 20 points passes 5.9 points from the corner.
+            let mut is_round = |corner: Point<Pixels>, across: f32, down: f32| {
+                let at = corner + point(px(across), px(down));
+                !scene.colors_at(at).contains(&0xFF0000)
+            };
+            [
+                [is_round(near, 5., 5.), is_round(place.top_right(), -5., 5.)],
+                [
+                    is_round(place.bottom_left(), 5., -5.),
+                    is_round(far, -5., -5.),
+                ],
+            ]
         })
     };
     let [square, round] = [[false; 2], [true; 2]];

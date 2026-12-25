@@ -250,5 +250,6 @@ fn a_view_has_the_shadow_that_the_layout_names(cx: &mut TestAppContext) {
     );
     let mut scene = Scene::settled(cx, layout(&placed(json!(100), json!(40), card)));
     let around = [-2., -1., 106., 46.];
-    assert_eq!(scene.shadows("panel"), [(around, 5., 6., BLUE)]);
+    let radius = 6. + 3.;
+    assert_eq!(scene.shadows("panel"), [(around, 5., radius, BLUE)]);
 }

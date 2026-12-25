@@ -49,6 +49,18 @@ impl Copies {
         shown: RoundedRect,
         window: &mut Window,
     ) {
+        for part in shown.picture_parts(window.scale_factor()) {
+            self.paint_part(frame, placed, part, window);
+        }
+    }
+
+    fn paint_part(
+        &self,
+        frame: usize,
+        placed: Bounds<Pixels>,
+        shown: RoundedRect,
+        window: &mut Window,
+    ) {
         // GPUI cuts a picture between two of its pixels, and a mask does it anywhere. But only
         // the picture itself can have round corners.
         let painted = if shown.is_square() {
