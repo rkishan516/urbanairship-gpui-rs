@@ -347,6 +347,19 @@ fn start(config: Config, cx: &mut gpui::App) -> airship_gpui::Result<()> {
 
 The browser lies over what GPUI draws. A button or a text that a scene puts over a page or a video still shows, in a cut-out with the background of the scene around it. A video behind the content of a scene is left out.
 
+Everything that the SDK draws on top of the window is above a page too: other messages, the notification cards, the prompts and the preference center. Your own menus and dialogs go under a page unless you name them with `airship_gpui::over_pages`. Each layer needs a name of its own.
+
+```rust
+use airship_gpui::over_pages;
+use gpui::{IntoElement, ParentElement, Styled, div, px, white};
+
+fn menu() -> impl IntoElement {
+    over_pages("app-menu", div().absolute().top(px(32.)).bg(white()).child("Settings"))
+}
+```
+
+The page is left out where the layer is, so a layer that lets the app shine through shows the window there and not the page. A shadow ends at the edge of the layer.
+
 `cargo run -p airship-webview --example web_content` opens a window with a button for each kind. The sample `video` needs a video file as second argument.
 
 Without the crate, and on macOS and Linux, a video or a web view in a scene is a button that opens it in the browser, and an HTML message is not shown. You can supply your own views through `SceneExtensions`.

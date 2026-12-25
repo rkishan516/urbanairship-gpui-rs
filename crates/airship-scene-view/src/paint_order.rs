@@ -4,36 +4,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use airship_layout::model::{ButtonContent, CornerRadius, NodeId, View, ViewKind};
-use gpui::{Bounds, Corners, IntoElement, Pixels, Styled, WeakEntity, Window, canvas};
+use airship_ui::{HostPatch, NativePlace};
+use gpui::{Corners, IntoElement, Styled, WeakEntity, canvas};
 
 use crate::scene_view::SceneView;
 use crate::style::points;
-
-/// A rectangle with round corners in a window, and what is left of it there.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HostPatch {
-    /// In the coordinates of the window.
-    pub bounds: Bounds<Pixels>,
-    /// The part of `bounds` that shows. What is around it cuts off the rest.
-    pub visible: Bounds<Pixels>,
-    /// The radii of `bounds`.
-    pub corners: Corners<Pixels>,
-}
-
-impl HostPatch {
-    fn painted(bounds: Bounds<Pixels>, corners: CornerRadius, window: &Window) -> Self {
-        Self {
-            bounds,
-            visible: bounds.intersect(&window.content_mask().bounds),
-            corners: Corners {
-                top_left: points(corners.top_left),
-                top_right: points(corners.top_right),
-                bottom_right: points(corners.bottom_right),
-                bottom_left: points(corners.bottom_left),
-            },
-        }
-    }
-}
 
 /// The scene that a view of the host is in, and the place it has there.
 ///
@@ -60,13 +35,23 @@ impl HostPlace {
         self.order.shape(self.node)
     }
 
-    /// What the last frame painted over the view: buttons, texts, pictures and everything with
-    /// an opaque background. A frame paints them after the view itself, so read them when it is
-    /// over, for example with [`Window::defer`].
-    ///
-    /// What the app draws over the scene is not among them.
+    /// What the last frame painted over the view: of the scene, its buttons, texts, pictures and
+    /// everything with an opaque background, and then the [`layers`](Self::layers). A frame
+    /// paints them after the view itself, so read them when it is over, for example with
+    /// [`Window::defer`](gpui::Window::defer).
     pub fn covers(&self) -> Vec<HostPatch> {
-        self.order.covers(self.node)
+        let mut covers = self.order.covers(self.node);
+        covers.extend(self.layers());
+        covers
+    }
+
+    /// What the last frame painted over the scene: other messages, all else that the SDK draws
+    /// on top of the window, and the layers that the app named with
+    /// [`over_pages`](airship_ui::over_pages). Read them when the frame is over. A frame follows
+    /// when one of them comes, moves or goes.
+    pub fn layers(&self) -> Vec<HostPatch> {
+        let place = self.order.native_place(self.node);
+        place.map_or_else(Vec::new, |place| place.layers())
     }
 }
 
@@ -76,8 +61,19 @@ pub(crate) struct PaintOrder(RefCell<Vec<Painted>>);
 
 struct Painted {
     /// The view of the host, or `None` for something that hides what is under it.
-    host: Option<NodeId>,
+    host: Option<Host>,
     patch: HostPatch,
+}
+
+struct Host {
+    node: NodeId,
+    place: NativePlace,
+}
+
+impl Painted {
+    fn is_of(&self, node: NodeId) -> bool {
+        self.host.as_ref().is_some_and(|host| host.node == node)
+    }
 }
 
 impl PaintOrder {
@@ -96,9 +92,23 @@ impl PaintOrder {
     ) -> impl IntoElement + use<> {
         let order = self.clone();
         canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
+            move |_, window, cx| {
+                if host.is_some() {
+                    NativePlace::prepaint(window, cx);
+                }
+            },
+            move |bounds, _, window, cx| {
+                let corners = Corners {
+                    top_left: points(corners.top_left),
+                    top_right: points(corners.top_right),
+                    bottom_right: points(corners.bottom_right),
+                    bottom_left: points(corners.bottom_left),
+                };
                 let patch = HostPatch::painted(bounds.dilate(points(border)), corners, window);
+                let host = host.map(|node| Host {
+                    node,
+                    place: NativePlace::paint(("host", node.as_u64()), patch, window, cx),
+                });
                 order.0.borrow_mut().push(Painted { host, patch });
             },
         )
@@ -108,24 +118,27 @@ impl PaintOrder {
 
     fn shape(&self, node: NodeId) -> Option<HostPatch> {
         let painted = self.0.borrow();
-        let host = painted.iter().find(|it| it.host == Some(node))?;
+        let host = painted.iter().find(|it| it.is_of(node))?;
         Some(host.patch)
+    }
+
+    fn native_place(&self, node: NodeId) -> Option<NativePlace> {
+        let painted = self.0.borrow();
+        let hosts = painted.iter().filter_map(|it| it.host.as_ref());
+        let host = hosts.into_iter().find(|host| host.node == node)?;
+        Some(host.place.clone())
     }
 
     fn covers(&self, node: NodeId) -> Vec<HostPatch> {
         let painted = self.0.borrow();
-        let mut later = painted.iter().skip_while(|it| it.host != Some(node));
+        let mut later = painted.iter().skip_while(|it| !it.is_of(node));
         let Some(host) = later.next() else {
             return Vec::new();
         };
-        let host = host.patch.visible;
         later
             .filter(|it| it.host.is_none())
             .map(|it| it.patch)
-            .filter(|cover| {
-                let common = cover.visible.intersect(&host);
-                common.size.width > Pixels::ZERO && common.size.height > Pixels::ZERO
-            })
+            .filter(|cover| cover.meets(&host.patch))
             .collect()
     }
 }

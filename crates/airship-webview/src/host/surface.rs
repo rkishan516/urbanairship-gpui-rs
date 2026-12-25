@@ -3,8 +3,8 @@
 //! A web view is a child window of the GPUI window. It covers what GPUI draws, and GPUI
 //! neither moves nor clips it. So an element moves it to its own bounds, leaves of it what
 //! GPUI would show of an element there, and hides it in a frame that does not paint it. Where
-//! the scene paints something over it, it gets a hole: the button in it shows and takes the
-//! mouse. What lies behind the web view in the scene shows around the button, not the page.
+//! the scene or the window paints something over it, it gets a hole: the button in it shows and
+//! takes the mouse. What lies behind the web view shows around the button, not the page.
 
 use std::{
     cell::{Cell, RefCell},
@@ -302,33 +302,35 @@ impl Drop for Painted {
     }
 }
 
-/// Whether a web view leaves out what the scene paints over it.
+/// What a web view leaves out.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Holes {
-    Cut,
-    Unwanted,
+    /// All that is painted over it.
+    Covers,
+    /// Only what lies over its scene, and nothing of the scene.
+    Layers,
 }
 
 /// Puts a web view where this element is.
 pub(crate) struct Surface {
     web: Rc<Web>,
     name: &'static str,
-    place: Option<HostPlace>,
+    place: HostPlace,
     holes: Holes,
 }
 
 /// `name` tells the surfaces of one view apart. `place` is the place in the scene that the web
-/// view fills.
+/// view is in.
 pub(crate) fn surface(
     web: &Rc<Web>,
     name: &'static str,
-    place: Option<&HostPlace>,
+    place: &HostPlace,
     holes: Holes,
 ) -> Surface {
     Surface {
         web: web.clone(),
         name,
-        place: place.cloned(),
+        place: place.clone(),
         holes,
     }
 }
@@ -396,18 +398,18 @@ impl Element for Surface {
         let (web, place, holes) = (self.web.clone(), self.place.clone(), self.holes);
         // What covers the web view is painted after it.
         window.defer(cx, move |_, _| {
-            let place = place.as_ref();
-            let shape = place.and_then(HostPlace::shape);
             let covers = match holes {
-                Holes::Cut => place.map(HostPlace::covers),
-                Holes::Unwanted => None,
+                Holes::Covers => place.covers(),
+                Holes::Layers => place.layers(),
             };
+            // Something smaller than the place, such as a button in it, does not have its shape.
+            let shape = place.shape().filter(|shape| shape.bounds == bounds);
             let patch = HostPatch {
                 bounds,
                 visible,
                 corners: shape.map_or_else(Corners::default, |shape| shape.corners),
             };
-            web.cut(Outline::of(&patch, &covers.unwrap_or_default(), scale));
+            web.cut(Outline::of(&patch, &covers, scale));
         });
         let web = self.web.clone();
         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {

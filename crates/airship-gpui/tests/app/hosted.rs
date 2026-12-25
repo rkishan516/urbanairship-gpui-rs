@@ -5,13 +5,16 @@ use std::{cell::RefCell, rc::Rc};
 use airship_gpui::{
     ActionOutcome, SceneExtensions, ShownMessage,
     layout::report::LayoutContext,
-    message_of,
+    message_of, open_preference_center, over_pages,
     scene_view::{HostNeed, HostPlace, HostView},
 };
-use gpui::{AnyView, App, AppContext, Empty, TestAppContext, Window};
+use gpui::{
+    AnyView, App, AppContext, Bounds, Context, Empty, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, Styled, TestAppContext, Window, deferred, div, point, px, size,
+};
 use serde_json::{Map, Value, json};
 
-use crate::support::{App as Running, World, scene_on_screen};
+use crate::support::{App as Running, World, scene_on_screen, way_out};
 
 /// Writes down what it is asked for.
 #[derive(Clone, Default)]
@@ -121,4 +124,143 @@ fn a_page_learns_of_its_message_and_how_its_actions_ended(cx: &mut TestAppContex
     app.until("end of the message", |app| {
         shown(app, &place).is_none().then_some(())
     });
+}
+
+type Place = Rc<RefCell<Option<HostPlace>>>;
+
+/// An embedded page is on screen. The messages come when the user opens their screens.
+fn launch_with_page(messages: Vec<Value>, cx: &mut TestAppContext) -> (Running, Place) {
+    let page = json!({ "type": "web_view", "url": "https://example.com/page" });
+    let mut news = scene_on_screen("news", page);
+    news["message"]["display"]["layout"]["presentation"] = json!({
+        "type": "embedded",
+        "embedded_id": "home_hero",
+        "default_placement": { "size": { "width": "100%", "height": "100%" } },
+    });
+    let world = World::new();
+    world.set_messages([vec![news], messages].concat().into());
+    let place = Place::default();
+    let options = world.options().scene_extensions(Pages(place.clone()));
+    let mut app = world.launch_with(options, cx);
+    app.open_screen("news");
+    app.until("the page", |_| shape(&place));
+    assert_eq!(layers(&place), []);
+    (app, place)
+}
+
+fn shape(place: &Place) -> Option<Bounds<Pixels>> {
+    Some(place.borrow().as_ref()?.shape()?.bounds)
+}
+
+/// The places over the page that its scene knows nothing of.
+fn layers(place: &Place) -> Vec<Bounds<Pixels>> {
+    let place = place.borrow();
+    let place = place.as_ref().unwrap();
+    assert_eq!(place.covers(), place.layers(), "the scene covers its page");
+    place.layers().iter().map(|it| it.bounds).collect()
+}
+
+fn whole_window(app: &mut Running) -> Bounds<Pixels> {
+    let size = app.window.update(|window, _| window.viewport_size());
+    Bounds::new(point(px(0.), px(0.)), size)
+}
+
+fn until_uncovered(app: &mut Running, place: &Place) {
+    app.until("the whole page", |_| layers(place).is_empty().then_some(()));
+}
+
+#[gpui::test]
+fn a_modal_message_is_above_the_page_of_an_embedded_one(cx: &mut TestAppContext) {
+    let offer = scene_on_screen("deals", way_out(json!({})));
+    let (mut app, page) = launch_with_page(vec![offer], cx);
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    app.settle();
+    let panel = app.until_seen("panel");
+    assert_eq!(layers(&page), [whole_window(&mut app), panel]);
+    app.click("see_deals");
+    until_uncovered(&mut app, &page);
+}
+
+#[gpui::test]
+fn a_banner_covers_only_its_place_of_a_page(cx: &mut TestAppContext) {
+    let mut offer = scene_on_screen("deals", way_out(json!({})));
+    offer["message"]["display"]["layout"]["presentation"] = json!({
+        "type": "banner",
+        "default_placement": {
+            "size": { "width": "50%", "height": 100 },
+            "position": { "horizontal": "center", "vertical": "top" },
+            "border": { "radius": 9 },
+        },
+    });
+    let (mut app, page) = launch_with_page(vec![offer], cx);
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    app.settle();
+    let panel = app.until_seen("panel");
+    assert_eq!(layers(&page), [panel]);
+    let corners = page.borrow().as_ref().unwrap().layers()[0].corners;
+    assert_eq!(corners.top_left, px(9.));
+    app.click("see_deals");
+    until_uncovered(&mut app, &page);
+}
+
+#[gpui::test]
+fn a_notification_is_above_a_page(cx: &mut TestAppContext) {
+    let (mut app, page) = launch_with_page(Vec::new(), cx);
+    app.opt_in();
+    app.window.simulate_resize(size(px(500.), px(260.)));
+    app.show(crate::notifications::lasting("flight"));
+    let card = app.until_seen("airship-notification");
+    assert_eq!(layers(&page), [card]);
+    app.click("airship-notification-dismiss");
+    until_uncovered(&mut app, &page);
+}
+
+#[gpui::test]
+fn the_preference_center_is_above_a_page(cx: &mut TestAppContext) {
+    let (mut app, page) = launch_with_page(Vec::new(), cx);
+    app.window
+        .update(|_, cx| open_preference_center("tidewater_preferences", cx))
+        .unwrap();
+    app.settle();
+    assert_eq!(layers(&page), [whole_window(&mut app)]);
+    app.press("escape");
+    until_uncovered(&mut app, &page);
+}
+
+/// A menu of the app, open or not.
+struct Menu {
+    is_open: bool,
+}
+
+impl Menu {
+    fn turn(&mut self, cx: &mut Context<Self>) {
+        self.is_open = !self.is_open;
+        cx.notify();
+    }
+}
+
+impl Render for Menu {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let list = div()
+            .debug_selector(|| "menu".into())
+            .absolute()
+            .top(px(-90.))
+            .left(px(10.))
+            .w(px(80.))
+            .h(px(50.))
+            .rounded(px(6.));
+        div().children(self.is_open.then(|| deferred(over_pages("menu", list))))
+    }
+}
+
+#[gpui::test]
+fn the_app_names_its_own_layers_over_a_page(cx: &mut TestAppContext) {
+    let (mut app, page) = launch_with_page(Vec::new(), cx);
+    let menu = app.add_view(|_, cx| cx.new(|_| Menu { is_open: true }));
+    let list = app.until_seen("menu");
+    assert_eq!(layers(&page), [list]);
+    menu.update(&mut app.window, |menu, cx| menu.turn(cx));
+    until_uncovered(&mut app, &page);
 }

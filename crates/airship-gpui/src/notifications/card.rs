@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::PushMessage;
-use airship_ui::{Button, FocusRing, ImageFit, ImageState, RemoteImage, Scheme};
+use airship_ui::{Button, FocusRing, ImageFit, ImageState, RemoteImage, Scheme, over_pages};
 use gpui::{
     Animation, AnimationExt, App, AppContext, Context, Entity, FocusHandle, FontWeight, Hsla,
     IntoElement, Pixels, Point, Role, SharedString, accesskit::Live, div, ease_out_quint, hsla,
@@ -69,7 +69,7 @@ impl Card {
         let tag = self.tag.clone();
         let close_label = cx.global::<Sdk>().hooks.words.dismiss_notification.clone();
         let hovered = colors.hovered;
-        div()
+        let card = div()
             .id(self.tag.clone())
             .role(Role::Status)
             .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
@@ -117,15 +117,15 @@ impl Card {
                             .child("\u{2715}"),
                     ),
             )
-            .children((!self.push.buttons.is_empty()).then(|| self.draw_buttons(colors, cx)))
-            .with_animation(
-                "arrive",
-                Animation::new(SLIDE).with_easing(ease_out_quint()),
-                move |card, shown| {
-                    let away = away * (1. - shown);
-                    card.left(away.x).top(away.y).opacity(shown)
-                },
-            )
+            .children((!self.push.buttons.is_empty()).then(|| self.draw_buttons(colors, cx)));
+        over_pages("card", card).with_animation(
+            "arrive",
+            Animation::new(SLIDE).with_easing(ease_out_quint()),
+            move |card, shown| {
+                let away = away * (1. - shown);
+                card.left(away.x).top(away.y).opacity(shown)
+            },
+        )
     }
 
     fn draw_body(&self, colors: &Colors, cx: &mut Context<Cards>) -> impl IntoElement {

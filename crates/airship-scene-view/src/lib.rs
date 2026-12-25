@@ -27,10 +27,11 @@ mod scene_view;
 mod services;
 mod style;
 
+pub use airship_ui::HostPatch;
 pub use check::{NotDisplayable, Obstacle, can_display};
 pub use event::SceneViewEvent;
 pub use host_style::HostStyle;
-pub use paint_order::{HostPatch, HostPlace};
+pub use paint_order::HostPlace;
 pub use scene_view::{SceneOptions, SceneView};
 pub use services::{HostArea, HostAreaFollower};
 pub use services::{HostNeed, HostView, SceneServices, VideoPlayer};

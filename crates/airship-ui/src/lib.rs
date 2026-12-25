@@ -13,6 +13,7 @@ mod font_features;
 mod keys;
 mod modal;
 mod outline;
+mod over_pages;
 mod presses;
 #[cfg(test)]
 mod probe;
@@ -36,6 +37,9 @@ pub use focus_ring::FocusRing;
 pub use focus_ring::focus_ring_layer;
 pub use font_features::font_features;
 pub use modal::{DismissReason, Modal};
+#[doc(hidden)]
+pub use over_pages::NativePlace;
+pub use over_pages::{HostPatch, OverPages, over_pages};
 #[doc(hidden)]
 pub use presses::track_presses;
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};

@@ -286,7 +286,11 @@ impl<E: Element + Styled> RoundClip<E> {
     }
 }
 
-fn radii_of(style: &StyleRefinement, size: Size<Pixels>, window: &Window) -> Corners<Pixels> {
+pub(crate) fn radii_of(
+    style: &StyleRefinement,
+    size: Size<Pixels>,
+    window: &Window,
+) -> Corners<Pixels> {
     let mut whole = Style::default();
     whole.corner_radii.refine(&style.corner_radii);
     let radii = whole.corner_radii.to_pixels(window.rem_size());

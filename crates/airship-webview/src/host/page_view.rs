@@ -84,9 +84,9 @@ impl PageView {
     ) -> Self {
         let is_close_at_left = close.as_ref().is_some_and(|close| close.is_at_left);
         let holes = if close.is_some() {
-            Holes::Unwanted
+            Holes::Layers
         } else {
-            Holes::Cut
+            Holes::Covers
         };
         Self {
             place,
@@ -285,7 +285,7 @@ impl Render for PageView {
             } else {
                 corner.right_0()
             };
-            corner.child(surface(close, "close", None, Holes::Unwanted))
+            corner.child(surface(close, "close", &self.place, Holes::Layers))
         });
         div()
             .track_focus(self.input.focus())
@@ -294,7 +294,7 @@ impl Render for PageView {
             .children(
                 self.page
                     .as_ref()
-                    .map(|page| surface(page, "page", Some(&self.place), self.holes)),
+                    .map(|page| surface(page, "page", &self.place, self.holes)),
             )
             .children(close)
     }

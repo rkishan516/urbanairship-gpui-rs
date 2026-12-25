@@ -235,12 +235,12 @@ impl VideoView {
 
 impl Render for VideoView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let place = Some(&self.video.place);
+        let place = &self.video.place;
         let web = self.web.as_ref();
         div()
             .track_focus(self.input.focus())
             .size_full()
-            .children(web.map(|web| surface(web, "video", place, Holes::Cut)))
+            .children(web.map(|web| surface(web, "video", place, Holes::Covers)))
     }
 }
 

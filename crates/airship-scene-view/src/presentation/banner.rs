@@ -5,6 +5,7 @@ use std::time::Instant;
 use airship_layout::model::{BannerPlacement, HorizontalPosition, Position, VerticalPosition};
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
+use airship_ui::over_pages;
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Role, Window, canvas, deferred, div, prelude::*, px,
@@ -147,7 +148,7 @@ impl SceneView {
             .overflow_hidden()
             .opacity(appearance.opacity);
         let layer = style::place(layer, placement.position, is_rtl);
-        let layer = style::pad(layer, margin, is_rtl).child(panel);
+        let layer = style::pad(layer, margin, is_rtl).child(over_pages("panel", panel));
         deferred(over_window(layer))
             .with_priority(PRIORITY)
             .into_any_element()

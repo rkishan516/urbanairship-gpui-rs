@@ -118,6 +118,7 @@
 //!   for permission to notify. Their options are in [`forms`].
 //! - [`Options`] has a hook for each thing the app may want to do itself, and
 //!   [`SceneExtensions`] for the custom, web and video views inside messages.
+//! - [`over_pages`] keeps a menu or a dialog of the app above the web pages in messages.
 //!
 //! The SDK follows the windows: it is in the foreground while one of them is active, and has a
 //! moment to send what is queued when the app quits.
@@ -146,6 +147,7 @@ pub use airship_forms as forms;
 pub use airship_preference_view as preference_view;
 pub use airship_scene_view as scene_view;
 pub use airship_ui as ui;
+pub use airship_ui::over_pages;
 
 pub use embedded::{EmbeddedPlace, EmbeddedSelectors};
 pub use embedded::{EmbeddedView, EmbeddedViewEvent};
