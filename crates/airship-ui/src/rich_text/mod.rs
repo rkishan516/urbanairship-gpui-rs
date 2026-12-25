@@ -82,6 +82,7 @@ pub struct RichText {
     is_rtl: bool,
     focus_ring: FocusRing,
     on_link: Option<LinkHandler>,
+    has_fixed_links: bool,
     alert: Option<SharedString>,
     drawn: DrawnText,
     selection: Option<TextSelection>,
@@ -101,6 +102,7 @@ impl RichText {
             is_rtl: false,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             on_link: None,
+            has_fixed_links: false,
             alert: None,
             drawn: DrawnText::default(),
             selection: None,
@@ -169,8 +171,14 @@ impl RichText {
         self
     }
 
-    /// Makes links interactive. The handler gets the `link` of the span. A link that is dragged
-    /// does not open.
+    /// Lets a press open a link however far it went, if it ends on the link. Otherwise a link
+    /// that is dragged does not open.
+    pub fn fixed_links(mut self) -> Self {
+        self.has_fixed_links = true;
+        self
+    }
+
+    /// Makes links interactive. The handler gets the `link` of the span.
     pub fn on_link(
         mut self,
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
@@ -327,6 +335,7 @@ impl RenderOnce for RichText {
                 let away = pressed.clone();
                 let end = pressed.clone();
                 let under = drawn.clone();
+                let has_fixed_links = self.has_fixed_links;
                 base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
                     let press = under.link_at(event.position).map(|link| LinkPress {
                         link,
@@ -353,7 +362,7 @@ impl RenderOnce for RichText {
                         && drawn.link_at(event.position) == Some(press.link)
                     {
                         press.follow(event.position);
-                        if press.is_dragged {
+                        if press.is_dragged && !has_fixed_links {
                             return;
                         }
                         cx.stop_propagation();

@@ -213,7 +213,8 @@ impl SceneView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
             .child(self.measure_frame(cx))
             .child(self.follow_selection(cx))
-            .children(content);
+            .children(content)
+            .child(self.follow_presses(cx));
         round_clip(element).focus_ring_outside(ring)
     }
 

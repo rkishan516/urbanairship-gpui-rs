@@ -173,16 +173,16 @@ impl Texts {
 }
 
 impl SceneView {
-    /// Adds the text of a label to what can be selected. Returns where to say where it is
-    /// drawn, and what of it is selected.
+    /// Adds the text of a label, which says in `drawn` where it is, to what can be selected.
+    /// Returns what of it is selected.
     pub(crate) fn add_words(
         &self,
         node: NodeId,
         text: SharedString,
-    ) -> (DrawnText, Option<TextSelection>) {
-        let drawn = DrawnText::default();
+        drawn: &DrawnText,
+    ) -> Option<TextSelection> {
         if !self.host_style.selectable_text {
-            return (drawn, None);
+            return None;
         }
         let part = Part {
             node,
@@ -200,7 +200,7 @@ impl SceneView {
         });
         let area = Area::Words(drawn.clone());
         self.texts.drawing.borrow_mut().push(Shown { part, area });
-        (drawn, selection)
+        selection
     }
 
     /// Adds the label of a button, which cannot be selected. The element goes into the button.

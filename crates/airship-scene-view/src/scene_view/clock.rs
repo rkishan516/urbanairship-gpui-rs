@@ -68,6 +68,7 @@ impl SceneView {
         }
         effects.extend(self.state.apply(event));
         self.perform(effects, window, cx);
+        self.end_lost_presses(window, cx);
         self.plan_tick(window, cx);
         cx.notify();
     }

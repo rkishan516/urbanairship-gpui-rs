@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::pagers::{every_gesture, left_of, measured, reported, shown, three, turner};
 use crate::sample::*;
-use crate::support::{Host, Scene};
+use crate::support::{Host, Scene, layout};
 
 /// Three pages. The first has `thing` in its lower 100 px.
 fn pages_with(thing: Value) -> Vec<Value> {
@@ -52,7 +52,7 @@ fn press_on(
     press_at(scene, start, way)
 }
 
-fn press_at(scene: &mut Scene<'_>, start: Point<Pixels>, way: Way) -> (f32, String) {
+fn press_at(scene: &mut Scene<'_>, start: Point<Pixels>, way: &[(f32, f32, u64)]) -> (f32, String) {
     scene.take_events();
     let end = scene.pull(start, way);
     let by = left_of(scene, "one text");
@@ -205,6 +205,68 @@ fn a_drag_of_the_page_changes_no_answer(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn a_hold_on_a_switch_turns_it(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, form_of(pages_with(switch())));
+    let on_switch = scene.at("pages").bottom_left() + point(px(216.), px(-50.));
+    assert_eq!(press_at(&mut scene, on_switch, LONG).1, "hold");
+    assert_eq!(scene.named("News")["toggled"], "True");
+}
+
+/// The bar scrolls all the same. A drag to the side is for the bar alone.
+#[gpui::test]
+fn a_press_on_a_scroll_bar_is_one_on_the_page(cx: &mut TestAppContext) {
+    let lines = (0..60).map(|line| label(&format!("line {line}")));
+    let lines = [label("one text")].into_iter().chain(lines).collect();
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": column(lines) });
+    let mut pages = three();
+    pages[0] = json!({ "identifier": "one", "view": scroll });
+    let far: Way = &[(-20., 0., 60), (-150., 0., 60), (-200., 0., 60)];
+    for (from, way, expected) in [
+        (100., SHORT, "tap"),
+        (100., LONG, "hold"),
+        (100., &[(0., 20., 100)], "tap"),
+        (100., &[(-50., 0., 100)], ""),
+        (100., far, ""),
+        (400., UP, "up"),
+    ] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, form_of(pages.clone()));
+        let start = scene.at("scrollbar").origin + point(px(7.), px(from));
+        assert_eq!(
+            press_at(&mut scene, start, way),
+            (0., expected.into()),
+            "{way:?}"
+        );
+        scene.wait(0.6);
+        assert!(scene.has("line 1"), "{way:?}");
+    }
+}
+
+#[gpui::test]
+fn a_banner_stays_while_its_pages_turn(cx: &mut TestAppContext) {
+    for pager in [json!({}), json!({ "gestures": every_gesture() })] {
+        let mut cx = cx.clone();
+        let banner = banner("bottom", json!({}), tour(pager.clone(), three(), vec![]));
+        let mut scene = Scene::settled(&mut cx, layout(&banner));
+        let panel = scene.at("panel");
+        scene.drag(panel.center(), point(px(-150.), px(0.)));
+        scene.wait(0.6);
+        assert_eq!(shown(&mut scene), ["two text"], "{pager}");
+        scene.click_at(panel.center());
+        scene.wait(0.6);
+        assert_eq!(scene.at("panel"), panel, "{pager}");
+        // The banner and its pages follow one drag, each its own way.
+        scene.drag(panel.center(), point(px(-150.), px(20.)));
+        assert_eq!(scene.at("panel").top(), panel.top() + px(20.), "{pager}");
+        assert_eq!(shown(&mut scene), ["three text"], "{pager}");
+        assert_eq!(scene.at("panel"), panel, "{pager}");
+        scene.drag(panel.center(), point(px(100.), px(60.)));
+        scene.wait(0.6);
+        assert!(scene.is_dismissed(), "{pager}");
+    }
+}
+
 /// A view of the app that may keep a press to itself.
 struct Map {
     keeps_presses: bool,
@@ -337,4 +399,70 @@ fn a_drag_from_a_link_leaves_it_as_it_was(cx: &mut TestAppContext) {
     scene.pull(beside, &[]);
     scene.release(on_link);
     assert_eq!(scene.urls(), [] as [&str; 0]);
+}
+
+const LINKED: &str = "[terms](https://example.com/terms)";
+
+/// `count` pages. The first has a link above its words.
+fn linked(pager: Value, count: usize) -> AirshipLayout {
+    let mut pages = three();
+    pages.truncate(count);
+    let words = vec![label(LINKED), label("one text")];
+    pages[0] = json!({ "identifier": "one", "view": column(words) });
+    measured(tour(pager, pages, vec![]))
+}
+
+/// Whether the press opens a link, and what it reports.
+fn press_link(
+    scene: &mut Scene<'_>,
+    start: Point<Pixels>,
+    way: &[(f32, f32, u64)],
+) -> (bool, String) {
+    scene.take_events();
+    let end = scene.pull(start, way);
+    scene.release(end);
+    (scene.has_opened_url(), reported(scene).join(" "))
+}
+
+#[gpui::test]
+fn a_link_opens_up_to_where_a_drag_of_the_page_begins(cx: &mut TestAppContext) {
+    let gestures = every_gesture();
+    let some = || json!({ "gestures": gestures });
+    let fixed = json!({ "gestures": gestures, "disable_swipe": true });
+    for (pager, count, opens_up_to) in [
+        (some(), 3, 7.),
+        (json!({}), 3, 7.),
+        // No page can be dragged, and no link either.
+        (fixed, 3, 20.),
+        (some(), 1, 20.),
+        // Nothing waits for a press, so the browser drags the link.
+        (json!({}), 1, 2.),
+    ] {
+        for by in [0., 2., 5., 7., 9., 20.] {
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, linked(pager.clone(), count));
+            let start = scene.at(LINKED).origin + point(px(4.), px(8.));
+            let (opens, reports) =
+                press_link(&mut scene, start, &[(by / 2., 0., 50), (by, 0., 50)]);
+            let what = format!("{by} px, {count} pages, {pager}");
+            assert_eq!((opens, &*reports), (by <= opens_up_to, ""), "{what}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_press_that_ends_on_a_link_does_not_tap_the_page(cx: &mut TestAppContext) {
+    // From inside the link to 3 px below it, and back.
+    let ways: [(f32, Way, &str); 3] = [
+        (-3., &[(0., 6., 100)], "tap"),
+        (3., &[(0., -6., 100)], ""),
+        (-3., LONG, "hold"),
+    ];
+    for (from, way, expected) in ways {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, linked(json!({ "gestures": every_gesture() }), 3));
+        let start = scene.at(LINKED).bottom_left() + point(px(10.), px(from));
+        let (opens, reports) = press_link(&mut scene, start, way);
+        assert_eq!((opens, &*reports), (way == LONG, expected), "from {from}");
+    }
 }

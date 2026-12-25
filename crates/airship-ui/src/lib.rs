@@ -50,7 +50,7 @@ pub use remote_image::{
 pub use rich_text::text_baseline;
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 pub use round_clip::{RoundClip, paint_picture, round_clip};
-pub use scroll_area::{ScrollArea, ScrollState};
+pub use scroll_area::{BarPress, ScrollArea, ScrollState};
 pub use scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub use select::{Select, SelectColors, SelectEvent, SelectOption};
 pub use text_input::{InputColors, TextInput, TextInputEvent};
