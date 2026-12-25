@@ -35,6 +35,7 @@ Payloads of the app and contact sources are concatenated. A malformed item is dr
 | --- | --- |
 | `type` | `in_app_message`, `actions` or `deferred`; the member of that content is `message`, `actions`, `deferred` |
 | `priority` | lower first, default 0 |
+| `last_updated` | ISO 8601, breaks ties between schedules of one priority; without it `created` counts |
 | `limit` | executions, default 1, 0 is unlimited |
 | `interval` | seconds to rest after an execution |
 | `edit_grace_period` | days an ended schedule is remembered |
@@ -164,9 +165,9 @@ Right before a display the listing is checked again, the application is asked, a
 limits are charged. The application has 10 seconds to answer, then it counts as a refusal (this SDK's
 number). A refused message is asked about again after 15 seconds.
 
-One message is on screen at a time, lowest `priority` first, ties by trigger time. The display
-interval runs from the end of a display. Embedded messages and actions take no turn. Actions ignore
-a pause.
+One message is on screen at a time, lowest `priority` first, then the one that was triggered first,
+then the one that was edited last. The display interval runs from the end of a display. Embedded
+messages and actions take no turn. Actions ignore a pause.
 
 After a restart, a schedule that was waiting is prepared again. One that was on screen counts as
 executed and reports `interrupted`; an embedded one is offered again instead. An execution that was

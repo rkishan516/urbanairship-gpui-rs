@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{cmp::Reverse, collections::BTreeMap, sync::Arc, time::Duration};
 
 use airship_core::seams::RemoteDataInfo;
 use serde::{Deserialize, Serialize};
@@ -204,14 +204,21 @@ impl Entry {
     }
 
     /// The order in which schedules get their turn.
-    pub fn rank(&self) -> (i64, i64) {
-        let fired_ms = self.record.firing.as_ref().map_or(0, |firing| firing.at_ms);
-        (self.schedule.priority, fired_ms)
+    pub fn rank(&self) -> (i64, i64, Reverse<i64>) {
+        let Schedule {
+            priority,
+            updated_ms,
+            ..
+        } = *self.schedule;
+        (priority, self.fired_ms(), Reverse(updated_ms))
+    }
+
+    fn fired_ms(&self) -> i64 {
+        self.record.firing.as_ref().map_or(0, |firing| firing.at_ms)
     }
 
     pub fn waited(&self, now_ms: i64) -> Duration {
-        let (_, fired_ms) = self.rank();
-        Duration::from_millis(u64::try_from(now_ms - fired_ms).unwrap_or(0))
+        Duration::from_millis(u64::try_from(now_ms - self.fired_ms()).unwrap_or(0))
     }
 
     /// Shows `event` to the triggers that count now. Returns whether any count moved.

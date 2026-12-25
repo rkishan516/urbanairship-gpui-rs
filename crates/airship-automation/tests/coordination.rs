@@ -50,6 +50,47 @@ async fn one_at_a_time_by_priority_with_a_break_in_between() {
     assert_eq!(device.screen.shown(), ["first", "second", "last"]);
 }
 
+/// The guide on message priority: "If a user receives two messages with the same priority, the
+/// more recently updated message appears first."
+#[tokio::test]
+async fn of_messages_with_one_priority_the_one_edited_last_shows_first() {
+    let edited = |day: u8| json!({"last_updated": format!("2026-01-{day:02}T00:00:00")});
+    let device = Device::with(json!([
+        modal("a", edited(5)),
+        modal("b", edited(20)),
+        modal("c", edited(10)),
+    ]))
+    .await;
+    device.custom_event("go").await;
+    assert_eq!(device.screen.shown(), ["b"]);
+    device.screen.finish().await;
+    device.screen.finish().await;
+    assert_eq!(device.screen.shown(), ["b", "c", "a"]);
+}
+
+/// Pins what happens today. The guide does not say whether a later edit also outranks an earlier
+/// trigger, and the Android SDK goes by the trigger.
+#[tokio::test]
+async fn an_earlier_trigger_outranks_a_later_edit() {
+    let on_return = json!([{"type": "custom_event_count", "goal": 1, "id": "b-return",
+        "predicate": {"scope": ["event_name"], "value": {"equals": "return"}}}]);
+    let device = Device::with(json!([
+        modal(
+            "a",
+            json!({"last_updated": "2026-01-20T00:00:00", "triggers": on_return})
+        ),
+        modal("b", json!({"last_updated": "2026-01-05T00:00:00"})),
+    ]))
+    .await;
+    device.automation.pause();
+    device.custom_event("go").await;
+    device.pass(1).await;
+    device.custom_event("return").await;
+    device.automation.resume();
+    settle().await;
+    assert_eq!(device.screen.shown(), ["b"]);
+}
+
 #[tokio::test]
 async fn an_immediate_message_does_not_queue_but_respects_a_pause() {
     let immediate = json!({"priority": 9, "message": {

@@ -27,6 +27,8 @@ pub struct Schedule {
     pub triggers: Vec<Trigger>,
     pub active: TimeSpan,
     pub created_ms: i64,
+    /// When it was last edited. Of schedules with one priority the later edit runs first.
+    pub updated_ms: i64,
     pub limit: LimitRules,
     /// Groups whose schedules may share a limit with this one.
     pub shared_ids: Vec<String>,
@@ -126,6 +128,7 @@ struct Wire {
     id: String,
     triggers: Vec<Value>,
     created: Option<String>,
+    last_updated: Option<String>,
     group: Option<String>,
     metadata: Option<Value>,
     priority: Option<f64>,
@@ -172,6 +175,7 @@ impl Schedule {
                 })
                 .transpose()
         };
+        let created_ms = date(wire.created)?.unwrap_or(listed_ms);
         let triggers = wire
             .triggers
             .iter()
@@ -195,7 +199,12 @@ impl Schedule {
                 start_ms: date(wire.start)?,
                 end_ms: date(wire.end)?,
             },
-            created_ms: date(wire.created)?.unwrap_or(listed_ms),
+            created_ms,
+            // It only breaks ties, so a date that cannot be read is no reason to refuse the item.
+            updated_ms: wire
+                .last_updated
+                .and_then(|date| parse_iso8601(&date))
+                .unwrap_or(created_ms),
             priority: wire.priority.unwrap_or(0.0) as i64,
             limit: LimitRules::new(
                 wire.limit.map(|limit| limit.max(0.0) as u64),
@@ -290,6 +299,7 @@ mod tests {
         assert_eq!(schedule.priority, 0);
         assert_eq!(schedule.limit.limit, Some(1));
         assert_eq!(schedule.created_ms, 7);
+        assert_eq!(schedule.updated_ms, 7);
         assert_eq!(schedule.interval, Duration::ZERO);
         assert_eq!(schedule.miss_behavior, MissBehavior::Penalize);
         assert_eq!(schedule.message_type, None);
