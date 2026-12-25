@@ -368,7 +368,7 @@ class RunAll(unittest.TestCase):
             self.assertIn(value, sent)
         resolution = next(event for request in requests if request["path"] == "/warp9/"
                           for event in request["body"] if event["type"] == "in_app_resolution")
-        self.assertEqual(resolution["data"]["resolution"]["type"], "button_click")
+        self.assertEqual(resolution["data"]["resolution"]["type"], "user_dismissed")
 
     @needs_mock_server
     def test_a_typed_text_is_sent_whole_with_the_form(self):
