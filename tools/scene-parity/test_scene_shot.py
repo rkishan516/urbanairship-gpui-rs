@@ -210,6 +210,35 @@ class SceneShot(unittest.TestCase):
         self.assertLess(steps[-1]["ms"], 20000,
                         "the scene goes on between the picture and the tree")
 
+    @unittest.skipUnless(sys.platform == "win32", "the script is for Windows")
+    def test_a_program_that_is_killed_leaves_no_script_behind(self):
+        script = (HERE / "uia_tree.ps1").read_text(encoding="utf-8")
+        *before, loop = script.rstrip().splitlines()
+        self.assertIn("ReadLine", loop)
+        hangs = self.out / "hangs.ps1"
+        hangs.write_text("\n".join([
+            *before, f"Set-Content '{self.out / 'pid'}.new' $PID",
+            f"Move-Item '{self.out / 'pid'}.new' '{self.out / 'pid'}'", "Start-Sleep -Seconds 600",
+        ]), encoding="utf-8")
+        process = start("--scene", MODAL, "--uia-helper", hangs, "--out", self.out / "run")
+        try:
+            deadline = time.monotonic() + 75
+            while not (self.out / "pid").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+        finally:
+            process.kill()
+            begun = time.monotonic()
+            # It returns when the last program that writes into the pipes has ended.
+            closes = threading.Thread(target=process.communicate, daemon=True)
+            closes.start()
+            closes.join(10)
+            is_left = closes.is_alive()
+            if is_left:
+                subprocess.run(["taskkill", "/F", "/PID", (self.out / "pid").read_text().strip()],
+                               capture_output=True)
+                closes.join(10)
+        self.assertFalse(is_left, f"still there after {time.monotonic() - begun:.0f} s")
+
     def test_a_picture_after_the_scene_has_gone_is_no_failure(self):
         flow = self.flow(
             {"op": "wait_for", "what": "scene", "required": True},
