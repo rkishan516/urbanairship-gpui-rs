@@ -149,3 +149,25 @@ fn a_word_wider_than_the_box_breaks(cx: &mut TestAppContext) {
     let bounds = cx.debug_bounds("text").expect("the text is drawn");
     assert_eq!(bounds.size.height, px(3. * LINE));
 }
+
+#[gpui::test]
+fn a_row_is_as_high_as_the_line_height_says(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let lines = |name: &'static str, size: f32, line: f32| {
+                let text = RichText::new(name, [span(&["a"; 10].join("\n"))]);
+                let text = text.text_size(px(size)).line_height(relative(line));
+                div().debug_selector(|| name.into()).child(text)
+            };
+            let page = div().child(lines("usual", 14., 1.2));
+            page.child(lines("tight", 10., 0.5)).into_any_element()
+        },
+    );
+    let heights = ["usual", "tight"].map(|name| {
+        let text = cx.debug_bounds(name).expect("the text is drawn");
+        text.size.height
+    });
+    assert_eq!(heights, [px(168.), px(50.)]);
+}

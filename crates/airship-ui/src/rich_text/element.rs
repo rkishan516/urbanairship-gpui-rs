@@ -110,7 +110,7 @@ fn run(
         style: style.to_run(range.len()),
         range,
         font_size: style.font_size.to_pixels(rem),
-        line_height: style.line_height_in_pixels(rem),
+        line_height: style.line_height.to_pixels(style.font_size, rem),
         link,
     }
 }
