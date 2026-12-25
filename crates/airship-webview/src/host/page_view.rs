@@ -113,12 +113,12 @@ impl PageView {
                 return;
             };
             let page = nursery::hatch(parent, data_directory.clone(), |builder| {
-                page(builder, &url, &signals)
+                page(builder, &signals)
             });
             let page = match page {
                 Ok(view) => {
                     let signals = signals.clone();
-                    Web::new(view, parent, move |is_painted| {
+                    Web::new(view, parent, Some(url), move |is_painted| {
                         signals.unbounded_send(Signal::Painted(is_painted)).ok();
                     })
                 }
@@ -140,7 +140,7 @@ impl PageView {
                 });
                 match made {
                     Ok(view) => {
-                        let close = Web::new(view, parent, |_| {});
+                        let close = Web::new(view, parent, None, |_| {});
                         close.raise();
                         let kept = this.update(cx, |this, cx| {
                             this.close = Some(close);
@@ -241,17 +241,12 @@ impl Render for PageView {
     }
 }
 
-fn page<'a>(
-    builder: WebViewBuilder<'a>,
-    url: &str,
-    signals: &UnboundedSender<Signal>,
-) -> WebViewBuilder<'a> {
+fn page<'a>(builder: WebViewBuilder<'a>, signals: &UnboundedSender<Signal>) -> WebViewBuilder<'a> {
     let (said, commanded) = (signals.clone(), signals.clone());
     let (opened, loaded) = (signals.clone(), signals.clone());
     let begun = Rc::new(RefCell::new(Visit::default()));
     let visit = begun.clone();
     builder
-        .with_url(url)
         // What is behind shows until the page has painted, and where it has no background.
         .with_transparent(true)
         .with_ipc_handler(move |request| {

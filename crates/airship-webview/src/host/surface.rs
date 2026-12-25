@@ -35,6 +35,8 @@ pub(crate) struct Web {
     outline: RefCell<Option<Outline>>,
     /// How many elements paint it.
     painted: Cell<usize>,
+    /// What it loads when it shows for the first time.
+    address: Cell<Option<String>>,
     on_painted: Box<dyn Fn(bool)>,
 }
 
@@ -45,11 +47,13 @@ struct Placement {
 }
 
 impl Web {
-    /// `parent` is the GPUI window that `view` is in. `on_painted` hears when GPUI begins and
-    /// when it stops painting the web view.
+    /// `parent` is the GPUI window that `view` is in. The page at `address` loads when the web
+    /// view has its place, so that it never measures another size. `on_painted` hears when GPUI
+    /// begins and when it stops painting the web view.
     pub(crate) fn new(
         view: WebView,
         parent: isize,
+        address: Option<String>,
         on_painted: impl Fn(bool) + 'static,
     ) -> Rc<Self> {
         let windows = window_of_thread(parent).and_then(|top| {
@@ -65,6 +69,7 @@ impl Web {
             placed: Cell::new(None),
             outline: RefCell::default(),
             painted: Cell::new(0),
+            address: Cell::new(address),
             on_painted: Box::new(on_painted),
         })
     }
@@ -140,6 +145,12 @@ impl Web {
         }
         if let Err(error) = self.view.set_visible(is_shown) {
             tracing::warn!(%error, is_shown, "a web view did not show or hide");
+        }
+        if is_shown
+            && let Some(address) = self.address.take()
+            && let Err(error) = self.view.load_url(&address)
+        {
+            tracing::warn!(%error, "a web view did not load its page");
         }
         (self.on_painted)(is_shown);
     }

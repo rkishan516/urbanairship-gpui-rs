@@ -27,10 +27,8 @@ use crate::{
 };
 
 /// The player page has an address of its own, because YouTube plays nothing in a page without
-/// one.
-const PLAYER_PAGE: &str = "airship://localhost/player";
-
-/// What the browser of Windows makes of that address.
+/// one. The browser of Windows knows `airship://localhost/player` by this one only.
+const PLAYER_PAGE: &str = "http://airship.localhost/player";
 const PLAYER_ORIGIN: &str = "http://airship.localhost/";
 
 pub(crate) struct VideoView {
@@ -103,13 +101,17 @@ impl VideoView {
         let data_directory = data_directory(settings);
         let (signals, mut heard) = mpsc::unbounded();
         cx.spawn_in(window, async move |this, cx| {
+            let address = match page {
+                Some(_) => PLAYER_PAGE.to_owned(),
+                None => url.clone(),
+            };
             let made = match parent {
                 Some(parent) => nursery::hatch(parent, data_directory, |builder| {
-                    player(builder, &url, page, &signals)
+                    player(builder, page, &signals)
                 })
                 .map(|view| {
                     let signals = signals.clone();
-                    Web::new(view, parent, move |is_painted| {
+                    Web::new(view, parent, Some(address), move |is_painted| {
                         signals.unbounded_send(Signal::Painted(is_painted)).ok();
                     })
                 }),
@@ -201,7 +203,6 @@ impl Render for VideoView {
 
 fn player<'a>(
     builder: WebViewBuilder<'a>,
-    url: &str,
     page: Option<String>,
     signals: &UnboundedSender<Signal>,
 ) -> WebViewBuilder<'a> {
@@ -223,16 +224,13 @@ fn player<'a>(
             .with_custom_protocol("airship".into(), move |_, request| {
                 serve(&page, request.uri().path())
             })
-            .with_url(PLAYER_PAGE)
             // The player page stays where it is.
             .with_navigation_handler(|address| address.starts_with(PLAYER_ORIGIN)),
-        None => builder
-            .with_url(url)
-            .with_on_page_load_handler(move |event, _| {
-                if matches!(event, PageLoadEvent::Finished) {
-                    loaded.unbounded_send(Signal::Loaded).ok();
-                }
-            }),
+        None => builder.with_on_page_load_handler(move |event, _| {
+            if matches!(event, PageLoadEvent::Finished) {
+                loaded.unbounded_send(Signal::Loaded).ok();
+            }
+        }),
     }
 }
 
