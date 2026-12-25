@@ -281,16 +281,15 @@ impl SubscriptionForm {
             cx.notify();
             return;
         };
+        let had_focus = self.focus.contains_focused(window, cx);
         if addresses.is_empty() {
             // One address was registered before, and the user gave up on the other.
-            self.phase = Phase::Done;
-            cx.notify();
+            self.finish(had_focus, window, cx);
             return;
         }
         for field in &self.fields {
             field.set_disabled(true, cx);
         }
-        let had_focus = self.focus.contains_focused(window, cx);
         let now_ms = self.environment.clock.now_ms();
         let registrations: Vec<_> = addresses
             .into_iter()

@@ -348,6 +348,27 @@ fn a_form_for_both_retries_only_what_failed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn keys_still_reach_the_page_after_giving_up_on_the_second_address(cx: &mut TestAppContext) {
+    let page = open(
+        cx,
+        options(FormChannels::Both(EmailChannel::default(), sms())),
+    );
+    fill(page.cx, "email", "ann@shop.example");
+    fill(page.cx, "phone", "503 555 0142");
+    click(page.cx, "terms");
+    page.server.fail_next(Error::Timeout);
+    click(page.cx, "submit");
+
+    fill(page.cx, "email", "");
+    press(page.cx, "enter");
+    assert!(says(page.cx, "You are signed up"));
+    assert!(page.cx.update(|window, cx| {
+        let focused = window.focused(cx);
+        focused.is_some_and(|focused| focused.is_rendered(window))
+    }));
+}
+
+#[gpui::test]
 fn a_form_for_both_takes_one_address(cx: &mut TestAppContext) {
     let page = open(
         cx,
