@@ -1,9 +1,11 @@
 use airship_webview::{Scope, UrlAllowList};
 
 fn list(patterns: &[&str]) -> UrlAllowList {
-    patterns.iter().fold(UrlAllowList::empty(), |list, pattern| {
-        list.allow(pattern).expect("a valid pattern")
-    })
+    patterns
+        .iter()
+        .fold(UrlAllowList::empty(), |list, pattern| {
+            list.allow(pattern).expect("a valid pattern")
+        })
 }
 
 fn opens(list: &UrlAllowList, url: &str) -> bool {
@@ -27,9 +29,15 @@ fn the_default_list_loads_every_page_and_gives_the_bridge_to_airship_hosts_only(
     let list = UrlAllowList::default();
 
     assert!(opens(&list, "https://example.com/page"));
-    assert!(opens(&list, "https://dl.urbanairship.com/binary/public/abc/page.html"));
+    assert!(opens(
+        &list,
+        "https://dl.urbanairship.com/binary/public/abc/page.html"
+    ));
     assert!(!bridges(&list, "https://example.com/page"));
-    assert!(bridges(&list, "https://dl.urbanairship.com/binary/public/abc/page.html"));
+    assert!(bridges(
+        &list,
+        "https://dl.urbanairship.com/binary/public/abc/page.html"
+    ));
     assert!(bridges(&list, "https://www.airship.com/"));
     assert!(bridges(&list, "https://airship.com"));
     assert!(bridges(&list, "https://dl.asnapieu.com/x"));
@@ -87,7 +95,10 @@ fn a_star_in_the_path_stands_for_any_run_of_characters() {
 
     assert!(opens(&list, "https://example.com/pages/a.html"));
     assert!(opens(&list, "https://example.com/pages/more/b.html"));
-    assert!(opens(&list, "https://example.com/pages/a.html?from=message"));
+    assert!(opens(
+        &list,
+        "https://example.com/pages/a.html?from=message"
+    ));
     assert!(!opens(&list, "https://example.com/pages/a.htm"));
     assert!(!opens(&list, "https://example.com/other/a.html"));
 }
@@ -97,8 +108,14 @@ fn a_path_cannot_be_left_through_dot_segments() {
     let list = list(&["https://example.com/public/*"]);
 
     assert!(opens(&list, "https://example.com/public/a.html"));
-    assert!(!opens(&list, "https://example.com/public/../private/a.html"));
-    assert!(!opens(&list, "https://example.com/public/%2e%2e/private/a.html"));
+    assert!(!opens(
+        &list,
+        "https://example.com/public/../private/a.html"
+    ));
+    assert!(!opens(
+        &list,
+        "https://example.com/public/%2e%2e/private/a.html"
+    ));
 }
 
 #[test]

@@ -68,10 +68,7 @@ fn read(url: &str, depth: usize, commands: &mut Vec<BridgeCommand>) -> bool {
     match address.command {
         "close" => commands.push(BridgeCommand::Dismiss { button: None }),
         "dismiss" => commands.push(BridgeCommand::Dismiss {
-            button: address
-                .segments()
-                .first()
-                .and_then(|it| pressed_button(it)),
+            button: address.segments().first().and_then(|it| pressed_button(it)),
         }),
         "run-basic-actions" => {
             let actions: Vec<_> = address
