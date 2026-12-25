@@ -172,3 +172,12 @@ fn a_row_higher_than_its_label_starts_at_the_top(cx: &mut TestAppContext) {
     let label = small("first\nsecond", high);
     assert_eq!(rows_in(cx, 20, &label), [(words, 36.)]);
 }
+
+#[gpui::test]
+fn a_text_without_a_size_has_16_pixels(cx: &mut TestAppContext) {
+    let look = json!({ "color": hex("#000000"), "styles": ["underlined"], "alignment": "start" });
+    let label = json!({ "type": "label", "text": "Ten chars.", "text_appearance": look });
+    let mut scene = Scene::open(cx, full(column(vec![label])));
+    let (left, right, _) = line(&mut scene);
+    assert_eq!((left, right), (0., 96.), "a character is 0.6 of the size");
+}

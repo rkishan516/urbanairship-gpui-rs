@@ -260,10 +260,10 @@ mod tests {
                 text: "Plain".into(),
                 color: Some([0, 0, 0, 255]),
                 font_family: None,
-                font_size: Some(14.0),
+                font_size: Some(16.0),
                 font_weight: Some(400),
             },
-            "black text of 14 pixels and of normal weight"
+            "black text of 16 pixels and of normal weight"
         );
         assert_eq!(styles[1].font_weight, Some(900), "no weight above 900");
         assert_eq!(styles[2].font_weight, Some(100), "no weight below 100");
