@@ -53,7 +53,7 @@ Without a `FLOW` it runs every flow that is not left out, in about eight minutes
 
 `live_check` waits after each step until no request was sent for 150 ms. `drive.mjs` goes straight on. So put a `wait` between two steps when their requests must not influence each other.
 
-This SDK checks an email address 1.5 seconds after the last key, and a button that needs a valid form is disabled until then. The Web SDK lets the button be clicked sooner. So put a longer `wait` between a `type` and the click that sends the form.
+Both SDKs check a typed text for up to two seconds before the form goes out, also when its button is clicked right after the last key. So put a `wait` of more than two seconds after the click that sends the form.
 
 ## The allow list
 
