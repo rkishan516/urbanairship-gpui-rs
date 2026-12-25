@@ -1,7 +1,7 @@
-//! How modals and banners come and go, against what the Web SDK 2.25.2 was seen to do in Chromium.
+//! How modals and banners come, stay and go, against what the Web SDK 2.25.2 was seen to do in Chromium.
 
 use airship_layout::report::Resolution;
-use gpui::TestAppContext;
+use gpui::{TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -236,4 +236,58 @@ fn a_banner_comes_and_goes_like_in_the_web_sdk(cx: &mut TestAppContext) {
         scene.wait(half);
         assert!(scene.is_dismissed(), "{what}");
     }
+}
+
+/// A modal with `web.ignore_shade`, over a page whose button has the focus.
+fn shadeless(cx: &mut TestAppContext) -> Scene<'_> {
+    let placement = json!({
+        "size": { "width": 300, "height": 200 }, "shade_color": hex("#000000"),
+        "background_color": hex("#FFFFFF"), "web": { "ignore_shade": true },
+    });
+    let view = column(vec![button("one", json!({})), button("two", json!({}))]);
+    let extra = json!({ "dismiss_on_touch_outside": true });
+    let mut scene = Scene::open(cx, layout(&modal(placement, extra, view)));
+    scene.resize_window(1000., 800.);
+    scene
+}
+
+#[gpui::test]
+fn a_modal_without_a_shade_leaves_the_app_usable(cx: &mut TestAppContext) {
+    let mut scene = shadeless(cx);
+    scene.wait(0.1);
+    let there = alpha(&mut scene, "panel");
+    assert_near(there, EASE_IN_HALF, 0.002, "nothing fades but the panel");
+    scene.wait(0.1);
+    assert_near(alpha(&mut scene, "shade"), 0., 0., "there is no shade");
+    assert_eq!(scene.at("panel").origin, point(px(350.), px(300.)));
+    assert_eq!(scene.names_of("Dialog").len(), 1);
+
+    scene.click("host");
+    assert_eq!(scene.page.read_with(scene.cx, |page, _| page.clicks), 1);
+    scene.click_at(point(px(900.), px(700.)));
+    scene.wait(0.5);
+    assert!(!scene.is_dismissed(), "a click outside is for the app");
+}
+
+#[gpui::test]
+fn a_modal_without_a_shade_leaves_the_keyboard_to_the_app(cx: &mut TestAppContext) {
+    let mut scene = shadeless(cx);
+    scene.wait(0.5);
+    assert_eq!(scene.focused(), "Host");
+    scene.press("escape");
+    assert!(!scene.is_dismissed());
+    scene.wait(0.5);
+    assert!(!scene.is_dismissed(), "the key was for the app");
+
+    let mut stops = Vec::new();
+    for _ in 0..3 {
+        scene.press("tab");
+        stops.push(scene.focused());
+    }
+    assert_eq!(stops, ["one label", "two label", "Host"]);
+
+    scene.press("tab escape");
+    scene.wait(0.5);
+    assert!(scene.is_dismissed(), "the key was for the scene");
+    assert_eq!(scene.focused(), "Host");
 }

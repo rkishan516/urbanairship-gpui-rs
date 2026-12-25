@@ -77,7 +77,7 @@ first match wins.
 
 | Type | Members | Placement |
 | --- | --- | --- |
-| `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area` |
+| `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area`, `web.ignore_shade` (no shade, and the app around the modal stays usable) |
 | `banner` | `duration_seconds`, or `duration_milliseconds` in older layouts | as above without shade, with `swipe_to_dismiss` (default true) |
 | `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, `transition` |
 

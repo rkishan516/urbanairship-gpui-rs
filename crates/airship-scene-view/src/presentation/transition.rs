@@ -124,16 +124,22 @@ impl Appearance {
         shade: 1.,
     };
 
-    /// `there` goes from 0, not there at all, to 1. The panel of a modal lies in the shade, so
-    /// that the opacity of the shade counts for it too.
-    fn of_modal(motion: Motion, there: f32, window: Size<Pixels>, is_rtl: bool) -> Self {
-        let (opacity, from) = match motion {
-            Motion::Fade => (there * there, Self::SETTLED.shift),
-            Motion::Slide { edge } => (there, toward(edge.unwrap_or(BOTTOM), window, is_rtl)),
-            Motion::Explode { corner } => (there, toward(corner, window, is_rtl)),
+    /// `there` goes from 0, not there at all, to 1. The panel of a modal lies in the shade, if
+    /// it has one, so that the opacity of the shade counts for it too.
+    fn of_modal(
+        motion: Motion,
+        there: f32,
+        has_shade: bool,
+        window: Size<Pixels>,
+        is_rtl: bool,
+    ) -> Self {
+        let (own, from) = match motion {
+            Motion::Fade => (there, Self::SETTLED.shift),
+            Motion::Slide { edge } => (1., toward(edge.unwrap_or(BOTTOM), window, is_rtl)),
+            Motion::Explode { corner } => (1., toward(corner, window, is_rtl)),
         };
         Self {
-            opacity,
+            opacity: if has_shade { own * there } else { own },
             shift: from * (1. - there),
             shade: there,
         }
@@ -191,6 +197,7 @@ fn toward(position: Position, size: Size<Pixels>, is_rtl: bool) -> Point<Pixels>
 impl SceneView {
     pub(super) fn modal_appearance(
         &self,
+        has_shade: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Appearance {
@@ -198,7 +205,8 @@ impl SceneView {
         let is_rtl = self.state.environment().is_rtl();
         self.passing(window, cx)
             .map_or(Appearance::SETTLED, |(passage, way, part)| {
-                Appearance::of_modal(passage.motion, way.there(part), viewport, is_rtl)
+                let there = way.there(part);
+                Appearance::of_modal(passage.motion, there, has_shade, viewport, is_rtl)
             })
     }
 
@@ -286,7 +294,7 @@ mod tests {
             vertical: VerticalPosition::Center,
         });
         let window = size(px(300.), px(80.));
-        let half = Appearance::of_modal(Motion::Slide { edge }, 0.5, window, true);
+        let half = Appearance::of_modal(Motion::Slide { edge }, 0.5, true, window, true);
         assert_eq!(half.shift, point(px(150.), px(0.)));
     }
 }

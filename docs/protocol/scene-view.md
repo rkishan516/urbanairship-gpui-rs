@@ -19,7 +19,7 @@ out `SceneEffect`s.
 
 | Presentation | Drawn as |
 | --- | --- |
-| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape and a press on the shade close it if the layout allows. |
+| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, it takes no focus when it opens, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
 | banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer, during a drag and while it has keyboard focus. |
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 

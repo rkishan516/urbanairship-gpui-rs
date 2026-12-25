@@ -114,8 +114,13 @@ impl SceneView {
         matches!(self.state.layout().presentation, Presentation::Banner(_))
     }
 
-    pub(crate) fn is_modal(&self) -> bool {
-        matches!(self.state.layout().presentation, Presentation::Modal(_))
+    /// Whether the scene keeps the user from the app until it is closed.
+    pub(crate) fn takes_window(&self) -> bool {
+        let Presentation::Modal(modal) = &self.state.layout().presentation else {
+            return false;
+        };
+        let placement = modal.placements.resolve(self.state.environment());
+        !placement.web.ignore_shade
     }
 
     /// The layout in its box, with the keys that work everywhere in it.
