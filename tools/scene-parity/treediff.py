@@ -29,10 +29,10 @@ STATES = ("checked", "loaded")
 # How much of the larger of two rectangles the smaller must cover for two nodes of unlike text,
 # or of no text, to count as the same node.
 SAME_PLACE = 0.5
-# How far the edges of a box may lie from those of a label for the box to be its background. The
+# The kinds that can take the fill of a box, with how far its edges may lie from theirs. The
 # browser fills the height of the letters behind a marked text, 1 px less than its line of 24 px
 # above and below.
-MARK_ROOM = 2
+FILLED = {"label": 2, "image": 1}
 # The line that the Web SDK draws around a scroll area with the focus.
 SCROLL_RING = (0x00, 0x78, 0xd7, 0xff)
 
@@ -185,8 +185,8 @@ class Side:
         self.rects = [rect(node) for node in self.nodes]
         self.rings = rings_of(tree)
 
-    def is_filled_label(self, at):
-        return self.kinds[at] == "label" and colour(self.nodes[at].get("background")) is not None
+    def is_filled(self, at):
+        return self.kinds[at] in FILLED and colour(self.nodes[at].get("background")) is not None
 
     def boxes_of_ring(self, ring, free, room):
         """The free boxes without a fill that paint this outline of the other tree. All of its
@@ -209,14 +209,17 @@ class Side:
                 and colour(node.get("background")) is None and not node.get("border"))
 
     def take_mark(self, at, free, shown):
-        """Gives the label the fill of the free box at its place, if it has none of its own."""
-        if self.kinds[at] != "label" or self.is_filled_label(at) or self.rects[at] is None:
+        """Gives the label or the image the fill of the free box at its place, if it has none of
+        its own. A box that comes after an image covers it."""
+        if self.kinds[at] not in FILLED or self.is_filled(at) or self.rects[at] is None:
             return
         for box in free:
+            if self.kinds[at] == "image" and box > at:
+                continue
             fill = self.nodes[box].get("background")
             if (self.kinds[box] == "container" and colour(fill) is not None
                     and self.rects[box] is not None and is_on_show(self.nodes[box])
-                    and is_near(self.rects[box], self.rects[at], MARK_ROOM)):
+                    and is_near(self.rects[box], self.rects[at], FILLED[self.kinds[at]])):
                 shown[at] = {**self.nodes[at], "background": fill,
                              "radius": self.nodes[box].get("radius")}
                 free.remove(box)
@@ -255,7 +258,7 @@ def place_ring(ring, side, other, free, room, listed, lone):
 
 def pair_up(reference, candidate, room):
     """Pairs of positions in the two sides, each with whether the pair keeps the order, the
-    positions left over, the two sides' nodes with the background that a box gives a label, the
+    positions left over, the two sides' nodes with the background that a box gives them, the
     focus rings that the verdict leaves out, and those that only one side has."""
     pairs = in_order(reference, candidate)
     taken_reference = {a for a, _ in pairs}
@@ -294,9 +297,9 @@ def pair_up(reference, candidate, room):
 
     shown_reference, shown_candidate = list(reference.nodes), list(candidate.nodes)
     for a, b, _ in found:
-        if candidate.is_filled_label(b):
+        if candidate.is_filled(b):
             reference.take_mark(a, free_reference, shown_reference)
-        elif reference.is_filled_label(a):
+        elif reference.is_filled(a):
             candidate.take_mark(b, free_candidate, shown_candidate)
 
     rings, lone_rings = pair_rings(reference, candidate, free_reference, free_candidate, room)

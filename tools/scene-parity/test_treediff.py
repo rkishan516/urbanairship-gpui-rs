@@ -460,6 +460,19 @@ class Trees(unittest.TestCase):
             for room in rooms
         ))
 
+    def test_the_box_right_below_a_picture_may_be_the_fill_of_the_picture(self):
+        """The web writes the fill of an image on the image, and scene_shot always apart."""
+        at = (52, 165, 376, 160)
+        fill = {"background": "#20a060ff", "radius": [16, 16, 16, 16]}
+        picture, box = node("image", "A boat", *at), node("container", None, *at, **fill)
+        filled = {**picture, **fill}
+        self.assertEqual(self.diff(tree(filled), tree(box, picture))[0], 0)
+        self.assertEqual(self.diff(tree(box, picture), tree(box, picture))[0], 0)
+        self.assertEqual(self.diff(tree(filled), tree(picture, box))[0], 1, "it covers the picture")
+        self.assertEqual(self.diff(tree(picture), tree(box, picture))[0], 1)
+        moved = {**box, "x": 54, "w": 374}
+        self.assertEqual(self.diff(tree(filled), tree(moved, picture))[0], 1)
+
     def test_a_box_around_a_control_in_one_tree_only_is_a_difference(self):
         for name, box in (
             ("a frame of one pixel", self.boxed(1)),

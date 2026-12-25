@@ -310,7 +310,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
 | `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what is in it: what was chosen or typed, else the placeholder. A control without an accessible name has an empty text |
 | `name` | on a dropdown and a text field only: its accessible name, which is empty when it has none |
-| `background`, `radius` | the colour of the rectangle that was painted there, and the radii of its top left, top right, bottom right and bottom left corner. A scroll bar has `null` for both, and only `compare.py` sees the colour of its thumb |
+| `background`, `radius` | the colour of the rectangle that was painted there, and the radii of its top left, top right, bottom right and bottom left corner. An `image` has `null` for both, because a rectangle at its place is a node of its own. A scroll bar has `null` for both, and only `compare.py` sees the colour of its thumb |
 | `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
@@ -370,7 +370,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
 | `out_of_order` | pairs at another place in the order |
 
-`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. An empty `text` or `name` is a value too, so a control that lost its accessible name is a difference. The name of a field is compared with the name and its content with the content. Of a list of font families only the first name counts.
+`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. The Web SDK writes the fill of an image on the image and `scene_shot` as a box below it, and the two count as the same. Any other `null` means that the member is not compared. An empty `text` or `name` is a value too, so a control that lost its accessible name is a difference. The name of a field is compared with the name and its content with the content. Of a list of font families only the first name counts.
 
 ## Limits
 

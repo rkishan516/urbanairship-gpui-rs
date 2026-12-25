@@ -114,22 +114,23 @@ fn glyphs_of(window: &Window) -> Vec<Glyph> {
     let plain = scene
         .monochrome_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color)));
+        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
     let smoothed = scene
         .subpixel_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color)));
+        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
     let coloured = scene
         .polychrome_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, None));
+        .map(|it| (it.bounds, it.content_mask.bounds, None, it.order));
     plain
         .chain(smoothed)
         .chain(coloured)
-        .filter_map(|(bounds, mask, color)| {
+        .filter_map(|(bounds, mask, color, order)| {
             Some(Glyph {
                 rect: rect_of(bounds, scale).common(rect_of(mask, scale))?,
                 color: color.map(bytes_of),
+                order,
             })
         })
         .collect()
@@ -159,6 +160,7 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
                 .map(|radius| f64::from(radius) / scale),
                 bordered: has_width && !quad.border_color.is_transparent(),
                 mask: rect(quad.content_mask.bounds),
+                order: quad.order,
             }
         })
         .collect()

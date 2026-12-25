@@ -190,6 +190,7 @@ pub struct QuadPart {
     pub bordered: bool,
     /// Where it may paint.
     pub mask: Rect,
+    pub order: u32,
 }
 
 /// A rectangle the window painted, in pixels of the viewport.
@@ -201,6 +202,9 @@ pub struct PaintedQuad {
     pub background: Option<[u8; 4]>,
     pub radius: Corners,
     pub bordered: bool,
+    /// Of two things that overlap, the one with the larger order was painted later. Of the same
+    /// order, GPUI paints the rectangles before the letters and pictures.
+    pub order: u32,
 }
 
 impl PaintedQuad {
@@ -230,6 +234,7 @@ impl PaintedQuad {
                     background: part.background,
                     radius: part.radius,
                     has_width: part.bordered,
+                    order: part.order,
                     shown: vec![shown],
                 }),
             }
@@ -243,6 +248,7 @@ impl PaintedQuad {
                     background: it.background,
                     radius: it.radius,
                     bordered: it.has_width,
+                    order: it.order,
                 });
                 continue;
             }
@@ -260,6 +266,7 @@ impl PaintedQuad {
                     background: None,
                     radius: it.radius,
                     bordered: true,
+                    order: it.order,
                 }),
             }
         }
@@ -273,6 +280,7 @@ struct Gathered {
     background: Option<[u8; 4]>,
     radius: Corners,
     has_width: bool,
+    order: u32,
     /// Where each part painted.
     shown: Vec<Rect>,
 }
@@ -310,6 +318,8 @@ pub struct Glyph {
     pub rect: Rect,
     /// Red, green, blue, alpha. `None` for a picture letter, which brings its own colours.
     pub color: Option<[u8; 4]>,
+    /// As in `PaintedQuad`.
+    pub order: u32,
 }
 
 /// The colour that most of `glyphs` have, the first of equally many.
@@ -827,6 +837,19 @@ impl Tree {
                 .min_by(|&a, &b| quads[a].rect.area().total_cmp(&quads[b].rect.area()))
         };
 
+        // How many rectangles are painted under a picture.
+        let below = |rect: Rect| {
+            let picture = glyphs
+                .iter()
+                .filter(|it| it.color.is_none() && rect.holds(it.rect))
+                .map(|it| it.order)
+                .min();
+            quads.iter().rposition(|quad| match picture {
+                Some(order) => quad.order <= order && quad.rect.overlaps(rect),
+                None => quad.rect.is_about(rect),
+            })
+        };
+
         let mut is_thumb = vec![false; quads.len()];
         for index in 1..quads.len() {
             is_thumb[index] = are_scrollbar(quads[index - 1].rect, quads[index].rect);
@@ -839,8 +862,15 @@ impl Tree {
             if node.kind == Kind::Label && is_in_button(&node.path) {
                 continue;
             }
+            // GPUI paints no rectangle for a picture, so one at its place is another box.
+            let is_picture = node.kind == Kind::Image;
+            if let Some(quad) = node.rect.filter(|_| is_picture).and_then(below) {
+                // A rectangle comes after the nodes of the same place.
+                place = place.max(quad + 2);
+            }
             let quad = node
                 .rect
+                .filter(|_| !is_picture)
                 .and_then(|rect| {
                     (0..quads.len())
                         .find(|&index| !taken[index] && quads[index].rect.is_about(rect))
@@ -980,6 +1010,8 @@ impl Tree {
                         n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
                                         node, as measured; null when it painted none there. \
+                                        A rectangle at the place of an image is a node of \
+                                        its own. \
                                         The four radii are those of the top left, top right, \
                                         bottom right and bottom left corner",
                 color: "the colour that most letters inside the rectangle were painted in, as \
@@ -1068,6 +1100,7 @@ mod tests {
             background: Some(background),
             radius: [radius; 4],
             bordered: false,
+            order: 0,
         }
     }
 
@@ -1081,6 +1114,7 @@ mod tests {
             radius: [radius; 4],
             bordered: false,
             mask: rect_of(mask),
+            order: 0,
         }
     }
 
@@ -1104,6 +1138,7 @@ mod tests {
                 h: 10.,
             },
             color: Some(color),
+            order: 0,
         }
     }
 
@@ -1525,6 +1560,43 @@ mod tests {
     }
 
     #[test]
+    fn a_rectangle_at_the_place_of_a_picture_is_a_box_of_its_own() {
+        const AT: [f64; 4] = [40., 100., 400., 300.];
+        let dump = dump_of([
+            node(1, "Image", "A boat", [2504., 920., 400., 300.]),
+            node(1, "Text", "Tide table", [2520., 940., 100., 20.]),
+        ]);
+        let boxed = |background, order| PaintedQuad {
+            order,
+            ..quad(AT, background, 0.)
+        };
+        let picture = Glyph {
+            rect: boxed([0; 4], 0).rect,
+            color: None,
+            order: 2,
+        };
+        let quads = [boxed([255; 4], 2), boxed([0, 0, 0, 0x66], 3)];
+        let letter = glyph([60., 125.], BLACK);
+        let tree = build_with(&dump, &quads, &[letter, picture], &[]);
+
+        let said: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| json!([node["path"], node["kind"], node["background"]]))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                json!(["q0", "container", "#ffffffff"]),
+                json!(["1", "image", null]),
+                json!(["2", "label", null]),
+                json!(["q1", "container", "#00000066"]),
+            ]
+        );
+    }
+
+    #[test]
     fn an_image_says_whether_its_picture_was_painted() {
         let mut dump = modal();
         dump.nodes.truncate(2);
@@ -1540,6 +1612,7 @@ mod tests {
                 h: 50.,
             },
             color: None,
+            order: 0,
         };
         let tree = build_with(&dump, &[], &[picture(10.), glyph([130., 40.], BLACK)], &[]);
 
