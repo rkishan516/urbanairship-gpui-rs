@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use airship_core::{Storage, StorageExt};
 use parking_lot::Mutex;
@@ -8,6 +8,9 @@ use uuid::Uuid;
 const KEY: &str = "analytics_session";
 const IDLE_LIMIT_MS: u64 = 30 * 60 * 1000;
 const NOTIFICATION_CREDIT_MS: u64 = 20 * 1000;
+/// How often the time is noted while the user is there. A run that crashes seems to have ended up
+/// to this long before.
+pub(crate) const NOTE_EVERY: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Session {
@@ -102,8 +105,8 @@ impl Sessions {
         state.session.clone().filter(|_| begins)
     }
 
-    /// The user left. The idle limit counts from here.
-    pub fn leave(&self, now_ms: i64) {
+    /// The user is still there, or leaves. The idle limit counts from here.
+    pub fn note_activity(&self, now_ms: i64) {
         let mut state = self.state.lock();
         state.last_active_ms = now_ms;
         self.save(&state);
