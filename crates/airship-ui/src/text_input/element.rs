@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::{
-    TextInput,
+    Reveal, TextInput,
     layout::{TextLayout, TextShape},
 };
 
@@ -180,16 +180,20 @@ impl Element for TextElement {
         let line_height = row_height(window);
         let (scroll, rows) = self.0.update(cx, |input, _| {
             let caret = layout.position(input.buffer.cursor());
-            let reveals_caret = std::mem::take(&mut input.reveal_caret);
+            let reveal = input.reveal.take();
             if is_multi_line {
                 input.rows.measured(frame.size.height, range);
-                if reveals_caret {
+                if let Some(reveal) = reveal {
                     let top = view.top() - frame.top() + caret.y;
-                    input.rows.reveal(top, top + line_height);
+                    let height = match reveal {
+                        Reveal::Nearest => line_height,
+                        Reveal::AtTop => frame.size.height,
+                    };
+                    input.rows.reveal(top, top + height);
                 }
             } else {
                 let mut x = input.scroll_x;
-                if reveals_caret {
+                if reveal.is_some() {
                     x = x.min(caret.x).max(caret.x + CARET_WIDTH - view.size.width);
                 }
                 let overflow = layout.size().width + CARET_WIDTH - view.size.width;
@@ -249,7 +253,7 @@ impl Element for TextElement {
             }
         };
         window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
-            if !selection.is_empty() {
+            if focused && !selection.is_empty() {
                 for row in prepaint.layout.bounds_for_range(&selection) {
                     window.paint_quad(fill(row + origin, colors.selection));
                 }

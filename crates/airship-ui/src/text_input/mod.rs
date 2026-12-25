@@ -7,6 +7,7 @@ mod buffer;
 mod element;
 mod ime;
 mod layout;
+mod words;
 
 use std::{ops::Range, rc::Rc, time::Duration};
 
@@ -17,7 +18,7 @@ use gpui::{
     div, hsla, point, prelude::*, px,
 };
 
-use crate::focus::{disable, shown_on_focus};
+use crate::focus::{came_by_tab, disable, shown_on_focus};
 use crate::scroll_area::{FieldBar, ScrollState};
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub(crate) use actions::{CONTEXT, bind_keys};
@@ -62,6 +63,14 @@ enum Granularity {
     Line,
 }
 
+/// Where the row of the caret goes.
+#[derive(Clone, Copy)]
+enum Reveal {
+    /// No further than it takes to see it.
+    Nearest,
+    AtTop,
+}
+
 struct Selecting {
     by: Granularity,
     /// The unit that the button went down on.
@@ -94,7 +103,8 @@ pub struct TextInput {
     /// Where the text of many lines is.
     rows: ScrollState,
     bar: FieldBar,
-    reveal_caret: bool,
+    /// Scrolls to the caret when the text is drawn next.
+    reveal: Option<Reveal>,
     /// The column that moving up and down keeps to.
     goal_x: Option<Pixels>,
     selecting: Option<Selecting>,
@@ -117,7 +127,7 @@ impl TextInput {
     fn new(multi_line: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         let focus_changes = [
-            cx.on_focus(&focus, window, |input, _, cx| input.show_caret(true, cx)),
+            cx.on_focus(&focus, window, Self::focused),
             cx.on_blur(&focus, window, Self::blurred),
         ];
         Self {
@@ -137,7 +147,7 @@ impl TextInput {
             frame: Bounds::default(),
             scroll_x: px(0.),
             bar: FieldBar::default(),
-            reveal_caret: false,
+            reveal: None,
             goal_x: None,
             selecting: None,
             caret_visible: true,
@@ -154,7 +164,7 @@ impl TextInput {
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.reset(text);
         self.goal_x = None;
-        self.reveal_caret = true;
+        self.reveal = Some(Reveal::Nearest);
         cx.notify();
     }
 
@@ -249,7 +259,21 @@ impl TextInput {
         self.buffer.selected_text()
     }
 
+    fn focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_caret(true, cx);
+        if self.buffer.is_multi_line() {
+            return;
+        }
+        if came_by_tab(&self.focus, cx) {
+            self.buffer.select(0, self.text().len());
+            window.notify_text_selection_changed(&self.focus);
+        } else {
+            self.reveal = Some(Reveal::Nearest);
+        }
+    }
+
     fn blurred(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_x = px(0.);
         if self.buffer.commit() {
             cx.emit(TextInputEvent::Changed);
         }
@@ -279,7 +303,7 @@ impl TextInput {
     }
 
     fn selection_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.reveal_caret = true;
+        self.reveal = Some(Reveal::Nearest);
         self.show_caret(self.focus.is_focused(window), cx);
         window.notify_text_selection_changed(&self.focus);
     }
