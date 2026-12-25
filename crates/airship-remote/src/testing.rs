@@ -72,6 +72,10 @@ impl Identity for FakeIdentity {
         *self.has_channel.borrow()
     }
 
+    fn current_contact_id(&self) -> Option<ContactId> {
+        Some(self.contact_id.lock().clone())
+    }
+
     async fn channel_id(&self) -> Result<ChannelId> {
         until(&self.has_channel, true).await;
         Ok("channel-1".into())

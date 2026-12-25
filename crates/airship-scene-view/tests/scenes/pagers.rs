@@ -1,5 +1,7 @@
 //! Pages, and all the ways to turn them.
 
+use std::time::Duration;
+
 use airship_layout::environment::LayoutDirection;
 use airship_layout::model::AirshipLayout;
 use airship_scene_view::SceneViewEvent;
@@ -545,5 +547,22 @@ fn a_page_that_scrolls_still_swipes(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(tour(json!({}), pages, vec![])));
     let start = scene.at("pages").center();
     scene.drag(start, point(px(-200.), px(0.)));
+    assert_eq!(shown(&mut scene), ["two text"]);
+}
+
+#[gpui::test]
+async fn a_page_gives_its_picture_up_between_two_windows(cx: &mut TestAppContext) {
+    let host = Host {
+        has_no_images: true,
+        ..Host::default()
+    };
+    let layout = full(tour(json!({}), waits_for_a_picture(), vec![]));
+    let mut scene = Scene::with(cx, layout, host, |_| {});
+    scene.wait(29.);
+    scene
+        .change_window(|scene| scene.cx.executor().advance_clock(Duration::from_secs(2)))
+        .await;
+    assert_eq!(shown(&mut scene), ["one text"]);
+    scene.wait(3.);
     assert_eq!(shown(&mut scene), ["two text"]);
 }

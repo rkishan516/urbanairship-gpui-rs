@@ -1,7 +1,10 @@
 use std::time::{Duration, Instant};
 
 use super::{
-    super::frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+    super::{
+        copies::pixels_in,
+        frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+    },
     *,
 };
 
@@ -131,8 +134,7 @@ fn a_picture_is_drawn_with_twice_its_pixels() {
         </svg>"##;
     let decoded = decode(file.trim().as_bytes().to_vec()).unwrap();
     assert_eq!(decoded.natural_size, size(px(200.), px(100.)));
-    let picture = decoded.copies.largest();
-    let pixels = picture.as_bytes(0).unwrap().as_chunks::<4>().0;
+    let pixels = pixels_in(decoded.copies.largest());
     assert_eq!(pixels.len(), 400 * 200);
     let at = |x: usize, y: usize| pixels[y * 400 + x];
     assert_eq!(at(2, 2), [0; 4], "outside the circle");

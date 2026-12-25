@@ -1,6 +1,9 @@
 //! What analytics sends.
 
+use std::time::Duration;
+
 use airship::{CustomEvent, Error, Feature};
+use airship_core::clock::iso8601;
 
 use crate::support::{App, World, field};
 
@@ -150,4 +153,43 @@ async fn an_app_can_let_its_events_wait_for_the_channel() {
     let events = app.until_events("enhanced_custom_event", 1).await;
     assert_eq!(field(&events, "/data/event_name"), ["early"]);
     app.finish().await;
+}
+
+/// As measured on the Web SDK. An app may start with everything off until the user agrees.
+#[tokio::test]
+async fn a_session_is_decided_and_dated_by_a_channel_that_follows_a_consent() {
+    for has_analytics in [true, false] {
+        let world = World::new().await;
+        let app = world.app(|config| config, |builder| builder);
+        let privacy = app.airship.privacy();
+        privacy.disable(Feature::ALL).unwrap();
+        app.airship.start();
+        app.airship.foreground();
+        app.settle().await;
+
+        privacy.enable([Feature::TagsAndAttributes]).unwrap();
+        if has_analytics {
+            privacy.enable([Feature::Analytics]).unwrap();
+        }
+        let before = iso8601(app.clock_ms());
+        app.create_channel().await;
+        app.settle().await;
+        let after = iso8601(app.clock_ms());
+        for _ in 0..20 {
+            app.clock.advance(Duration::from_millis(500));
+            app.settle().await;
+            privacy.enable([Feature::Analytics]).unwrap();
+        }
+
+        let sent = app.server.requests_to("/api/web-events");
+        assert_eq!(sent.len(), usize::from(has_analytics));
+        for request in sent {
+            let occurred = request.body[0]["occurred"].as_str().unwrap();
+            assert!(
+                *before <= *occurred && *occurred <= *after,
+                "{before} {occurred} {after}"
+            );
+        }
+        app.finish().await;
+    }
 }

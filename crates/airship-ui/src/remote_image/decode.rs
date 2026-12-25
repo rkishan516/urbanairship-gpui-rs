@@ -213,7 +213,10 @@ fn is_foreign(bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        super::frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+        super::{
+            copies::size_in,
+            frames::tests::{animated_webp, gif_with_large_frames, still_webp},
+        },
         *,
     };
 
@@ -283,7 +286,7 @@ mod tests {
     fn frames_that_are_larger_than_the_picture_count_with_their_own_size() {
         let animation = decoded(gif_with_large_frames(100)).unwrap();
         assert_eq!(animation.frame_count(), 4, "each has 8 million pixels");
-        assert_eq!(animation.size(0).map(i32::from), gpui::size(1, 1));
+        assert_eq!(size_in(&animation, 0), gpui::size(1., 1.));
     }
 
     #[test]

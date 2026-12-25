@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use airship::{
-    Clock, Error, PreferenceCenterState,
+    Clock, Error, PreferenceCenterState, Storage,
     preference_center::{Item, Section, Toggle},
 };
 use serde_json::{Value, json};
@@ -262,4 +262,33 @@ async fn the_toggles_of_a_preference_center_arrive_as_subscriptions() {
     })
     .await;
     app.finish().await;
+}
+
+/// The name of a contact has a lifetime, so an app that starts offline names its user again.
+#[tokio::test]
+async fn the_listing_of_a_user_who_is_named_again_outlives_an_offline_restart() {
+    for (named_again, is_kept) in [("user-1", true), ("user-2", false)] {
+        let world = World::new().await;
+        world
+            .server
+            .set_remote_data_payload("app_config", json!({ "fetch_contact_remote_data": true }));
+        let app = world.launch();
+        app.create_channel().await;
+        app.wait_for(app.airship.contact().identify("user-1"))
+            .await
+            .unwrap();
+        let has_listing = || world.storage.get("remote_data.contact").unwrap().is_some();
+        app.until_true("the listing of the contact", has_listing)
+            .await;
+
+        world.network.disconnect();
+        app.clock.advance(Duration::from_secs(31 * 24 * 60 * 60));
+        let contact = app.airship.contact();
+        let identify = contact.identify(named_again);
+        let _ = tokio::time::timeout(Duration::from_millis(300), identify).await;
+        drop(app);
+
+        let _app = world.app(|config| config, |builder| builder);
+        assert_eq!(has_listing(), is_kept, "{named_again}");
+    }
 }

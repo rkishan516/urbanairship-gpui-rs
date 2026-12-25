@@ -35,7 +35,7 @@ def recording(*reported, trigger=1000.0, status=200):
 
 
 def display_and_end(display_ms, end_ms, display_time):
-    return [("in_app_display", display_ms, {"session_id": "s", "source": "a"}),
+    return [("in_app_display", display_ms, {"session_id": "s", "language": "en", "page_index": 1}),
             ("in_app_resolution", end_ms, {"display_time": display_time})]
 
 
@@ -96,6 +96,19 @@ class Events(unittest.TestCase):
                 lambda it: it[1]["data"].update(display_time="1.300"),
             'display_time is "1.115" on web and 1.115 here':
                 lambda it: it[1]["data"].update(display_time=1.115),
+            'display_time is "1.115" on web and "nan" here':
+                lambda it: it[1]["data"].update(display_time="nan"),
+            'display_time is "1.115" on web and "soon" here':
+                lambda it: it[1]["data"].update(display_time="soon"),
+            "page_index is 1 on web and true here":
+                lambda it: it[0]["data"].update(page_index=True),
+            "page_index is 1 on web and 1.0 here":
+                lambda it: it[0]["data"].update(page_index=1.0),
+            'session_id is "s" on web and null here':
+                lambda it: it[0]["data"].update(session_id=None),
+            'session_id is "s" on web and "" here':
+                lambda it: it[0]["data"].update(session_id=""),
+            'language is "en" on web and "" here': lambda it: it[0]["data"].update(language=""),
         }
         for expected, change in cases.items():
             with self.subTest(expected):
@@ -103,6 +116,32 @@ class Events(unittest.TestCase):
                 self.assertEqual(len(told), 1, told)
                 self.assertIn(expected, told[0])
         self.assertEqual(changed(lambda it: it[0]["data"].update(session_id="t")), [])
+        self.assertEqual(changed(lambda it: it[0]["data"].update(language="de")), [])
+
+    def test_an_id_repeats_where_it_does_on_the_other_side(self):
+        def side(*ids):
+            names = ("session_id", "trigger_session_id")
+            return [{"type": "in_app_display", "step": 0, "after_ms": 0, "ms": 0,
+                     "data": dict(zip(names, ids[at:at + 2]))} for at in range(0, len(ids), 2)]
+
+        web = side("a", "b", "a", "c")
+        self.assertEqual(events.compared(web, side("1", "2", "1", "3")), [])
+        for other in [("1", "2", "4", "3"), ("1", "2", "1", "2"), ("1", "1", "1", "3")]:
+            with self.subTest(other):
+                self.assertEqual(len(events.compared(web, side(*other))), 1)
+
+    def test_two_sides_without_events_are_not_equal(self):
+        with self.assertRaisesRegex(events.Refusal, "nothing to compare"):
+            events.compared([], [])
+
+    def test_an_event_without_a_time_is_no_recording(self):
+        for time in ["nan", "inf", "soon"]:
+            with self.subTest(time):
+                record = self.folder / "mock.jsonl"
+                record.write_text(recording(*display_and_end(200, 1315, "1.115"))
+                                  .replace('"1001.315"', f'"{time}"'), encoding="utf-8")
+                with self.assertRaisesRegex(events.Refusal, "time"):
+                    events.recorded(record)
 
     def test_the_cases_of_the_repository_can_be_read(self):
         runs = events.cases_of(sorted(CASES.glob("*.json")))

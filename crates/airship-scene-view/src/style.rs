@@ -6,7 +6,8 @@ use airship_layout::model::{
 };
 use airship_layout::scene::SceneState;
 use gpui::{
-    AlignSelf, BoxShadow, Hsla, Overflow, Pixels, StyleRefinement, Styled, point, px, relative,
+    AlignSelf, BoxShadow, Hsla, Overflow, Pixels, StyleRefinement, Styled, Window, point, px,
+    relative,
 };
 
 pub(crate) fn hsla(color: Rgba) -> Hsla {
@@ -309,6 +310,22 @@ pub(crate) fn place<E: Styled>(row: E, position: Position, is_rtl: bool) -> E {
         VerticalPosition::Center => row.items_center(),
         VerticalPosition::Bottom => row.items_end(),
     }
+}
+
+/// Makes the edges of a box over the window, and of all that is in it, round as in a browser.
+///
+/// An edge halfway between two pixels of the screen goes right or down in a browser, and left
+/// or up in GPUI. This moves the box by 1/256 of a pixel, which takes no other edge along: the
+/// smallest length in a browser is 1/64. It is a percentage, because GPUI rounds a length to
+/// whole pixels before the layout.
+pub(crate) fn round_half_up<E: Styled>(panel: E, window: &Window) -> E {
+    let width = f32::from(window.viewport_size().width).max(1.) * window.scale_factor();
+    let part = 1. / 256. / width;
+    panel
+        .ml(relative(part))
+        .mr(relative(-part))
+        .mt(relative(part))
+        .mb(relative(-part))
 }
 
 /// Cuts what does not fit. The view still takes the room that its content needs.

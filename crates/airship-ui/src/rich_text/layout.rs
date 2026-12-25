@@ -137,7 +137,8 @@ struct BrokenRow {
 
 impl Flow {
     /// Breaks the text at the width of `area`. If a height is given, the rows that
-    /// fit are in the middle of it, and one row is there in any case.
+    /// fit are in the middle of it, and the first is there in any case. As in a browser, a line
+    /// break at the end adds no row, so an empty text has none.
     pub(super) fn new(
         source: &Source,
         area: Size<Option<Pixels>>,
@@ -150,7 +151,7 @@ impl Flow {
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
         let mut start = 0;
-        for line in source.text.split('\n') {
+        for line in source.text.split_terminator('\n') {
             if broken.len() > max_lines {
                 break;
             }
@@ -224,7 +225,10 @@ impl Flow {
     pub(super) fn size(&self) -> Size<Pixels> {
         // GPUI rounds up to whole pixels, and a sum of many fractions of a pixel
         // is a little too large.
-        size(self.size.width.ceil(), self.size.height - px(0.01))
+        size(
+            self.size.width.ceil(),
+            (self.size.height - px(0.01)).max(px(0.)),
+        )
     }
 
     /// How many rows there are, if each is as high as the line height of the text.

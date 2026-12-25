@@ -10,8 +10,8 @@ Each flow runs twice, once with the hosted Web SDK in headless Edge (`tools/web-
 
 ```
 both clients speak en-US
-first-visit              differs  3 open, 12 accepted
-events                   differs  3 open, 20 accepted
+first-visit              ok       0 open, 12 accepted
+events                   ok       0 open, 20 accepted
 ```
 
 The exit code is 0 when no difference is open, 1 when one is open, and 2 when the tool or a flow could not run. A flow also counts as not run when a request of this SDK was refused or got no answer, when the mock server ended before the flow did, and when a client sent nothing in any run. Its line then says so. A request of the Web SDK that was refused or got no answer does not stop the comparison, because the Web SDK also sends requests that Airship refuses. It is an open difference in the `status` of the request. A client that sent something in an earlier run may be silent in the last one. When both are, they do the same. When only one is, what the other client sends is open, and the flow has no result when nothing is open.
@@ -57,12 +57,12 @@ This SDK checks an email address 1.5 seconds after the last key, and a button th
 
 ## The allow list
 
-`allow.json` holds the differences that stay. `allow` counts in every flow, `without_window` in the flows that `live_check` runs, `flows.<name>` in one. An entry of `allow` does not count in the flows that its member `except` lists. The page address that the Web SDK sends with an event is accepted this way, except in `event-fields`, where the app sets the interaction itself. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons. An entry about the order of two requests can accept nothing in a single run, because their order depends on the pace.
+`allow.json` holds the differences that stay. `allow` counts in every flow, `without_window` in the flows that `live_check` runs, `flows.<name>` in one. An entry of `allow` does not count in the flows that its member `except` lists. The page address that the Web SDK sends with an event is accepted this way, except in `event-fields`, where the app sets the interaction itself. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text, and `left`, `right`, `body`, `about`, `times` for the one case it is for) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons. An entry about the order of two requests can accept nothing in a single run, because their order depends on the pace.
 
 ## Notes
 
 - Both clients must speak one language, because it is part of many requests. The tool asks this SDK first and starts the browser with the same.
-- The comparison numbers the ids of each side. It reports an edit that goes to another contact than on the web, but not whether the web chose the right one.
+- The comparison numbers the ids of each side. It reports an edit or an event that goes to another contact than on the web, but not whether the web chose the right one.
 - When the tool ends, also by Ctrl+C, it has ended its browsers and servers. When the tool itself is killed, they stay. The profiles are then in `DIR/kept`. End the browser as [tools/web-reference](../web-reference/README.md#what-the-tool-does) describes, with the name of a folder in `kept`, and `airship-mock-server` by its process id, which `Get-Process airship-mock-server` lists.
 
 ## Tests

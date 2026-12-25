@@ -315,13 +315,27 @@ test('requests made in another order are reported', () => {
 });
 
 test('events sent in another order are reported, and the split into batches is not', () => {
-  const left = recording('web', [['POST', '/warp9/', { body: [event('in_app_page_view'), event('in_app_form_display'), event('in_app_display')] }]]);
+  const [view, form, display] = [event('in_app_page_view'), event('in_app_form_display', {}, 2), event('in_app_display', {}, 3)];
+  const left = recording('web', [['POST', '/warp9/', { body: [view, form, display] }]]);
   const right = recording('gpui', [
-    ['POST', '/warp9/', { body: [event('in_app_display')] }],
-    ['POST', '/warp9/', { body: [event('in_app_page_view'), event('in_app_form_display')] }],
+    ['POST', '/warp9/', { body: [display] }],
+    ['POST', '/warp9/', { body: [view, form] }],
   ]);
   const order = one(compare(left, right), {});
   assert.deepEqual([order.kind, order.endpoint], ['order', 'POST /warp9/ > in_app_display']);
+});
+
+test('the order of what a scene reports in one moment is not judged', () => {
+  const sent = (...events) => recording('web', [['POST', '/warp9/', { body: events.map(([type, at]) => ({ type, time: (1798173230 + at).toFixed(3), data: { event_name: 'app_opened' } })) }]]);
+  const orders = (left, right) => found(compare(sent(...left), sent(...right)), { kind: 'order' }).length;
+  const [form, display, view] = [['in_app_form_display', 0], ['in_app_display', 0.006], ['in_app_page_view', 0.013]];
+  assert.equal(orders([form, display, view], [display, form, view]), 0);
+  assert.equal(orders([form, display, view], [view, display, form]), 0);
+  const later = ['in_app_page_view', 0.2];
+  assert.equal(orders([form, display, later], [later, form, display]), 1, 'apart on both sides');
+  assert.equal(orders([form, display, later], [view, form, display]), 1, 'apart on one side');
+  assert.equal(orders([form, ['in_app_page_view', 0.15], ['in_app_display', 0.16]], [['in_app_display', 0.16], form, ['in_app_page_view', 0.15]]), 1, 'past an event of another moment');
+  assert.equal(orders([['app_event', 0], display], [display, ['app_event', 0]]), 1, 'an event that no scene reports');
 });
 
 test('a time in another format stays a difference', () => {
@@ -398,6 +412,33 @@ test('an id has to be the same one wherever the reference uses one id', () => {
       assert.notEqual(difference.left, difference.right);
     }
   }
+});
+
+/** The events that one client sent, each upload with the channel and the contact it names. */
+const uploads = (...sent) =>
+  recording('run', sent.map(([channel, contact, ...names]) => ['POST', '/warp9/', {
+    headers: { 'x-ua-channel-id': uuid(channel), ...(contact ? { 'x-ua-contact-id': uuid(contact) } : {}) },
+    body: names.map((name) => ({ type: 'enhanced_custom_event', data: { event_name: name } })),
+  }]));
+
+test('an event has to go out under the same channel and the same contact, however the uploads were split', () => {
+  const [channel, other, first, second] = [1, 2, 3, 4];
+  const left = uploads([channel, first, 'e1'], [channel, second, 'e2', 'e3']);
+  assert.deepEqual(compare(left, uploads([channel, first, 'e1'], [channel, second, 'e2'], [channel, second, 'e3'])).differences, []);
+  const cases = [
+    [uploads([channel, first, 'e1', 'e2'], [channel, second, 'e3']), 'x-ua-contact-id', 'value'],
+    [uploads([channel, first, 'e1'], [other, second, 'e2'], [channel, second, 'e3']), 'x-ua-channel-id', 'value'],
+  ];
+  for (const [right, path, kind] of cases) {
+    for (const report of [compare(left, right), compare(right, left)]) assert.ok(found(report, { part: 'headers', path, kind }).length > 0, path);
+  }
+  const wrong = one(compare(left, cases[0][0]), {});
+  assert.deepEqual([wrong.endpoint, wrong.left, wrong.right], ['POST /warp9/ > enhanced_custom_event e2', '<uuid 3>', '<uuid 2>']);
+
+  const signedOut = uploads([channel, first, 'e1'], [channel, null, 'e2', 'e3']);
+  const late = uploads([channel, first, 'e1', 'e2'], [channel, null, 'e3']);
+  assert.equal(one(compare(signedOut, late), {}).kind, 'extra');
+  assert.equal(one(compare(late, signedOut), {}).kind, 'missing');
 });
 
 test('the id of a contact in the place of the id of a channel is a difference, however often it stands there', () => {
@@ -561,6 +602,53 @@ test('an allow list covers the differences it names and no others', () => {
   assert.deepEqual(report.unused_allow, [{ endpoint: 'GET *', reason: 'Not about this endpoint' }]);
 });
 
+test('an entry of the allow list can name the values and the body that it is for', () => {
+  const edit = (key, status) => ['PUT', '/api/web-channels', { body: { attributes: [{ action: 'remove', key, timestamp: '2026-12-25T04:00:00' }] }, status }];
+  const left = recording('web', [edit('city', 400), edit('plan', 400), edit('team', 200)]);
+  const right = recording('gpui', [edit('city', 200), edit('plan', 200), edit('team', 400)]);
+  const entry = { part: 'status', reason: 'The server refuses it' };
+  const cases = [
+    [{}, 0],
+    [{ left: 400 }, 1],
+    [{ left: 400, right: 200 }, 1],
+    [{ left: '400' }, 3],
+    [{ right: 500 }, 3],
+    [{ body: { attributes: [{ action: 'remove', key: 'city' }] } }, 2],
+    [{ left: 400, body: { attributes: [{ action: 'remove', key: 'plan' }] } }, 2],
+    [{ body: { attributes: [] } }, 3],
+    [{ body: { attributes: [{ action: 'set', key: 'city' }] } }, 3],
+  ];
+  for (const [members, pairs] of cases) {
+    const report = compare(left, right, { allow: [{ ...entry, ...members }] });
+    const open = found(report, { allowed: null }).flatMap((difference) => difference.pairs);
+    assert.equal(open.length, pairs, JSON.stringify(members));
+    assert.equal(report.unused_allow.length, pairs === 3 ? 1 : 0, JSON.stringify(members));
+  }
+  const changed = recording('gpui', [edit('town', 200), edit('plan', 400), edit('team', 200)]);
+  const report = compare(left, changed, { allow: [{ ...entry, body: { attributes: [{ key: 'city' }] } }] });
+  assert.equal(one(report, { part: 'status' }).allowed, null, 'both sides have to have the body');
+});
+
+test('an entry of the allow list can name a whole value, how often it counts and the id it is about', () => {
+  const [ann, ben] = [uuid(1), uuid(2)];
+  const listing = (contact, headers = {}) => ['GET', `/api/remote-data-contact/web/${contact}`, { headers }];
+  const since = { 'if-modified-since': 'Fri, 25 Dec 2026 04:12:10 GMT' };
+  const left = recording('web', [listing(ann), listing(ben, since), listing(ann, since), listing(ann, since)]);
+  const right = recording('gpui', [listing(uuid(8)), listing(uuid(9)), listing(uuid(8)), listing(uuid(8))]);
+  const openPairs = (left, right, entry) => found(compare(left, right, { allow: [{ reason: 'Known', ...entry }] }), { allowed: null }).flatMap((difference) => difference.pairs);
+  const missing = { part: 'headers', kind: 'missing', path: 'if-modified-since' };
+  assert.deepEqual(openPairs(left, right, missing), []);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 1>' }), [2]);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 2>' }), [3, 4]);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 1>', times: 1 }), [2, 4]);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 3>' }), [2, 3, 4]);
+
+  const tags = (set) => recording('web', [['PUT', '/api/channels', { body: { tags: set === undefined ? {} : { set } } }]]);
+  const emptied = { part: 'body', path: '$.tags.set', right: { device: [] } };
+  assert.deepEqual(openPairs(tags(), tags({ device: [] }), emptied), []);
+  for (const other of [{ device: ['a'] }, { device: [], plan: [] }, { plan: [] }, {}]) assert.deepEqual(openPairs(tags(), tags(other), emptied), [1], JSON.stringify(other));
+});
+
 test('the text report prints the differences and the rules that hid the rest', () => {
   const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-appkey': APP_KEY }, body: { channel: { device_type: 'web' } } }]]);
   const right = recording('gpui', [['POST', '/api/web-channels', { body: { channel: { device_type: 'desktop' } } }]]);
@@ -642,6 +730,13 @@ test('the tool refuses an allow list it cannot trust', () => {
   const unknown = runTool(lines, lines, { allow: { allow: [{ header: 'accept', reason: 'A slip of the pen' }] } });
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /"header"/);
+  for (const vague of [{ left: 400 }, { body: { tags: {} } }]) assert.equal(runTool(lines, lines, { allow: { allow: [{ ...vague, reason: 'Names no place' }] } }).code, 2);
+  assert.equal(runTool(lines, lines, { allow: { allow: [{ part: 'status', body: 'tags', reason: 'A body is not text' }] } }).code, 2);
+  for (const [unusable, said] of [[{ times: 0 }, /times/], [{ times: '1' }, /times/], [{ about: 'user' }, /about/]]) {
+    const refused = runTool(lines, lines, { allow: { allow: [{ part: 'headers', ...unusable, reason: 'States what cannot be checked' }] } });
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, said);
+  }
   const everything = runTool(lines, lines, { allow: { allow: [{ reason: 'Covers all there is' }] } });
   assert.equal(everything.code, 2);
   const notJson = runTool(lines, lines, { allow: 'allow everything' });

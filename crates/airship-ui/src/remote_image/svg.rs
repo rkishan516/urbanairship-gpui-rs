@@ -36,8 +36,8 @@ const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_NODES: u32 = 200_000;
 /// The sizes in pixels that a side can have.
 const SIDES: std::ops::RangeInclusive<f32> = 0.01..=1_000_000.;
-/// No larger texture works on every graphics card.
-const MAX_SIDE: f64 = 8192.;
+/// No texture above 8192 pixels works on every graphics card, and [`Copies`] adds two.
+const MAX_SIDE: f64 = 8190.;
 /// How often an SVG that takes too much is tried at half the size.
 const ATTEMPTS: u32 = 5;
 /// How many characters may look through all fonts for one that has them.

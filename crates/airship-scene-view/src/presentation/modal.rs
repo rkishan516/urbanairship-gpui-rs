@@ -75,7 +75,8 @@ impl SceneView {
                 }))
             });
         let layer = style::place(layer, placement.position, is_rtl);
-        let layer = style::pad(layer, placement.margin, is_rtl).child(panel);
+        let layer = style::pad(layer, placement.margin, is_rtl);
+        let layer = layer.child(style::round_half_up(panel, window));
         deferred(over_window(layer))
             .with_priority(PRIORITY)
             .into_any_element()
