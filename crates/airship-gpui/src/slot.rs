@@ -13,6 +13,19 @@ use crate::{
     sdk::{self, AirshipExt, Sdk},
 };
 
+/// One message for all views with the same embedded id in the same window.
+///
+/// While such views are on the page, exactly one of them has the message and draws it: the one
+/// that came first. The others have no message and draw their placeholder. When it leaves the
+/// page, the next one has the message, with the same [`SceneView`], so the message goes on
+/// where it was and is not displayed a second time.
+///
+/// While no such view is on the page, the message waits for all of them. Each says that it has
+/// it, and the first to come on the page gets it.
+///
+/// GPUI tells only after a frame which views were in it. A view that is new in a frame
+/// therefore draws nothing there while there is a message, because the message may be about to
+/// move to it.
 pub(crate) struct Slot {
     id: String,
     offers: EmbeddedViews,
@@ -23,7 +36,8 @@ pub(crate) struct Slot {
     showing: Option<Showing>,
     /// The views that are drawn, in the order in which they came.
     on_page: Vec<EntityId>,
-    /// The view that shows the message. It stays the one while no view is drawn.
+    /// The view that has the message. It stays the one that draws it while no view is on the
+    /// page.
     host: Option<EntityId>,
     _follow: Task<()>,
 }
@@ -34,6 +48,16 @@ pub(crate) struct Showing {
     pub is_displayed: bool,
     session: SceneSession,
     _events: Subscription,
+}
+
+/// What a view draws in a frame.
+pub(crate) enum Content {
+    Scene(Entity<SceneView>),
+    /// Nothing yet. A message counts as displayed when it is first rendered, so a view that the
+    /// app renders hidden keeps it back until it is on the page. The placeholder would say
+    /// meanwhile that there is no message.
+    KeptBack,
+    Placeholder,
 }
 
 /// Where the views of a window find the slot that they share.
@@ -54,8 +78,9 @@ pub(crate) fn slot(id: &str, window: &mut Window, cx: &mut App) -> Option<Entity
         .iter()
         .find(|it| it.window == window_id && it.id == id)
         .and_then(|it| it.slot.upgrade());
-    if known.is_some() {
-        return known;
+    if let Some(slot) = known {
+        slot.update(cx, |slot, cx| slot.refresh(window, cx));
+        return Some(slot);
     }
     let slot = cx.new(|cx| Slot::new(id, window, cx));
     let key = Key {
@@ -81,7 +106,13 @@ impl Slot {
                     return;
                 }
                 // Fails while the app keeps the views without a window.
-                this.update_in(cx, Self::show_first).ok();
+                this.update_in(cx, |this, window, cx| {
+                    this.show_first(window, cx);
+                    // A view that was made during a draw has taken over the change already, but
+                    // GPUI drops a notification from a draw.
+                    cx.notify();
+                })
+                .ok();
             }
         });
         let mut this = Self {
@@ -111,10 +142,29 @@ impl Slot {
         self.listed = listed;
     }
 
-    /// The message, if `view` is the place for it.
+    /// The message, if `view` has it.
     pub fn showing_in(&self, view: EntityId) -> Option<&Showing> {
-        let is_place = self.host.is_none_or(|host| host == view);
-        self.showing.as_ref().filter(|_| is_place)
+        let has_it = self.on_page.is_empty() || self.host == Some(view);
+        self.showing.as_ref().filter(|_| has_it)
+    }
+
+    pub fn content_of(&self, view: EntityId) -> Content {
+        let Some(showing) = &self.showing else {
+            return Content::Placeholder;
+        };
+        let is_on_page = self.is_on_page(view);
+        if !self.host.is_none_or(|host| host == view) {
+            return if is_on_page {
+                Content::Placeholder
+            } else {
+                Content::KeptBack
+            };
+        }
+        if is_on_page || showing.is_displayed {
+            Content::Scene(showing.view.clone())
+        } else {
+            Content::KeptBack
+        }
     }
 
     pub fn is_on_page(&self, view: EntityId) -> bool {
@@ -124,12 +174,14 @@ impl Slot {
     pub fn came_on_page(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         self.on_page.push(view);
         self.show_first(window, cx);
-        self.choose_host(window, cx);
+        self.choose_host(cx);
+        self.sync_clock(window, cx);
     }
 
     pub fn left_page(&mut self, view: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         self.on_page.retain(|it| *it != view);
-        self.choose_host(window, cx);
+        self.choose_host(cx);
+        self.sync_clock(window, cx);
     }
 
     /// The window of the view closed, but the app keeps the view.
@@ -140,6 +192,7 @@ impl Slot {
         {
             showing.view.update(cx, |view, _| view.window_closed());
         }
+        self.choose_host(cx);
     }
 
     /// The view is gone for good.
@@ -148,11 +201,8 @@ impl Slot {
         self.left_page(view, window, cx);
     }
 
-    fn choose_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.host.is_some_and(|host| self.is_on_page(host)) {
-            self.host = self.on_page.first().copied().or(self.host);
-        }
-        self.sync_clock(window, cx);
+    fn choose_host(&mut self, cx: &mut Context<Self>) {
+        self.host = self.on_page.first().copied().or(self.host);
         cx.notify();
     }
 

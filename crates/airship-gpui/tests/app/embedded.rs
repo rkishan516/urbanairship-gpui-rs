@@ -582,6 +582,301 @@ fn an_embedded_message_leaves_the_keyboard_to_the_app(cx: &mut TestAppContext) {
     assert!(app_has_keyboard(&mut app));
 }
 
+/// Several views with the same embedded id in one window.
+mod sharing {
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+    use airship_gpui::{
+        CustomViewDelegate, EmbeddedPlace, EmbeddedSelectors, EmbeddedView,
+        set_custom_view_delegate,
+    };
+    use gpui::{
+        AnyView, AppContext, Canvas, Context, Entity, IntoElement, ParentElement, Render,
+        TestAppContext, Window, canvas, div,
+    };
+    use serde_json::{Value, json};
+
+    use super::{OFFER, name_of, offer_for, open_deals_behind_gpui, world_of};
+    use crate::{
+        places::{Folder, Tab},
+        support::{App, way_out},
+    };
+
+    /// How often a page painted the message and a placeholder in one frame.
+    #[derive(Debug, Default, PartialEq)]
+    struct Frame {
+        messages: usize,
+        placeholders: usize,
+    }
+
+    /// The frames of a page. The bounds of an element tell only of the last one.
+    #[derive(Clone, Default)]
+    struct Film(Rc<RefCell<Vec<Frame>>>);
+
+    impl Film {
+        fn on_paint(&self, act: impl FnOnce(&mut Vec<Frame>) + 'static) -> Canvas<()> {
+            let frames = self.0.clone();
+            canvas(
+                |_, _, _| {},
+                move |_, (), _, _| act(&mut frames.borrow_mut()),
+            )
+        }
+
+        /// The first element of the page.
+        fn new_frame(&self) -> Canvas<()> {
+            self.on_paint(|frames| frames.push(Frame::default()))
+        }
+
+        fn message(&self) -> Canvas<()> {
+            self.on_paint(|frames| frames.last_mut().unwrap().messages += 1)
+        }
+
+        fn placeholder(&self) -> Canvas<()> {
+            self.on_paint(|frames| frames.last_mut().unwrap().placeholders += 1)
+        }
+
+        /// The frames since the last call.
+        fn take(&self) -> Vec<Frame> {
+            self.0.take()
+        }
+    }
+
+    /// The custom view in the message.
+    struct Picture(Film);
+
+    impl Render for Picture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.message()
+        }
+    }
+
+    impl CustomViewDelegate for Film {
+        fn custom_view_shown(
+            &self,
+            _: &str,
+            _: &HashMap<String, String>,
+            _: &mut Window,
+            cx: &mut gpui::App,
+        ) -> Option<AnyView> {
+            Some(cx.new(|_| Picture(self.clone())).into())
+        }
+    }
+
+    /// An app with a message for `side_note`, which comes when the user opens `deals`.
+    fn launch(film: &Film, cx: &mut TestAppContext) -> App {
+        let half =
+            |view: Value| json!({ "size": { "width": "100%", "height": "50%" }, "view": view });
+        let picture = json!({ "type": "custom_view", "name": "picture" });
+        let mut note = offer_for("side_note");
+        note["message"]["display"]["layout"]["view"] = json!({
+            "type": "linear_layout",
+            "direction": "vertical",
+            "items": [half(picture), half(way_out(json!({})))],
+        });
+        let mut app = world_of([note]).launch(cx);
+        let delegate = Rc::new(film.clone());
+        app.window
+            .update(|_, cx| set_custom_view_delegate(Some(delegate), cx));
+        app
+    }
+
+    /// The user opens `deals`, and the message shows on the page of this film.
+    fn open_deals(app: &mut App, film: &Film) {
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        app.until_events("in_app_display", 1);
+        film.take();
+    }
+
+    fn side_note(window: &mut Window, cx: &mut gpui::App) -> Entity<EmbeddedView> {
+        cx.new(|cx| EmbeddedView::new("side_note", window, cx))
+    }
+
+    /// A page with two tabs. Each has a view of its own for the message, and the app keeps both.
+    struct Tabs {
+        views: [Entity<EmbeddedView>; 2],
+        open: Vec<usize>,
+        film: Film,
+    }
+
+    impl Render for Tabs {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let open = self.open.iter().map(|tab| self.views[*tab].clone());
+            div().child(self.film.new_frame()).children(open)
+        }
+    }
+
+    fn add_tabs(app: &mut App, film: &Film) -> Entity<Tabs> {
+        app.add_view(|window, cx| {
+            let mut view = || {
+                let film = film.clone();
+                cx.new(|cx| {
+                    EmbeddedView::new("side_note", window, cx)
+                        .placeholder(move |_, _| film.placeholder())
+                })
+            };
+            let views = [view(), view()];
+            cx.new(|_| Tabs {
+                views,
+                open: vec![0],
+                film: film.clone(),
+            })
+        })
+    }
+
+    /// Opens these tabs and closes the others. Returns the frames that this takes.
+    fn turn(app: &mut App, tabs: &Entity<Tabs>, open: &[usize]) -> Vec<Frame> {
+        let film = tabs.update(&mut app.window, |tabs, cx| {
+            tabs.open = open.to_vec();
+            cx.notify();
+            tabs.film.clone()
+        });
+        app.finish();
+        film.take()
+    }
+
+    #[gpui::test]
+    fn a_message_moves_from_tab_to_tab_without_a_placeholder(cx: &mut TestAppContext) {
+        let film = Film::default();
+        let mut app = launch(&film, cx);
+        let tabs = add_tabs(&mut app, &film);
+        open_deals(&mut app, &film);
+        for open in [&[1][..], &[0], &[], &[1], &[], &[0]] {
+            let frames = turn(&mut app, &tabs, open);
+            assert!(
+                frames.iter().all(|frame| frame.placeholders == 0),
+                "tabs {open:?}: {frames:?}"
+            );
+            assert_eq!(app.sees(OFFER), !open.is_empty());
+        }
+        app.click(OFFER);
+        app.until_events("in_app_resolution", 1);
+        assert_eq!(app.count("in_app_display"), 1);
+    }
+
+    /// A page with the places `shelf` and `ledge`.
+    struct Shelves(Film);
+
+    impl Render for Shelves {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let places = ["shelf", "ledge"].map(|name| {
+                let film = self.0.clone();
+                EmbeddedPlace::new(name).placeholder(move |_, _| film.placeholder())
+            });
+            div().child(self.0.new_frame()).children(places)
+        }
+    }
+
+    #[gpui::test]
+    fn a_message_moves_from_place_to_place_without_a_placeholder(cx: &mut TestAppContext) {
+        let film = Film::default();
+        let mut app = launch(&film, cx);
+        let put_it_on = |app: &mut App, place: &'static str| {
+            app.window
+                .update(|_, cx| EmbeddedSelectors::set_all([(place, "side_note")], cx));
+            app.finish();
+        };
+        put_it_on(&mut app, "shelf");
+        app.add_view(|_, cx| cx.new(|_| Shelves(film.clone())));
+        open_deals(&mut app, &film);
+
+        put_it_on(&mut app, "ledge");
+        // The place without an id draws its own.
+        let frames = film.take();
+        assert!(
+            frames.iter().all(|frame| frame.placeholders == 1),
+            "{frames:?}"
+        );
+        assert!(app.sees(OFFER));
+        app.settle();
+        assert_eq!(app.count("in_app_display"), 1);
+    }
+
+    #[gpui::test]
+    fn a_message_that_waits_is_in_a_second_view_from_the_start(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        let _first = app.window.update(side_note);
+        open_deals_behind_gpui(&app, "side_note", 1);
+        let at_the_start = app
+            .window
+            .update(|window, cx| name_of(side_note(window, cx).read(cx).message()));
+        assert_eq!(at_the_start.as_deref(), Some("deals"));
+    }
+
+    #[gpui::test]
+    fn a_message_waits_for_all_views_while_none_is_on_the_page(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        let first = app.add_view(side_note);
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        app.until_events("in_app_display", 1);
+        app.leave_page();
+        app.finish();
+
+        let second = app.window.update(side_note);
+        for view in [&first, &second] {
+            let name = view.read_with(&app.window, |view, _| name_of(view.message()));
+            assert_eq!(name.as_deref(), Some("deals"));
+            let name = view.update_in(&mut app.window, |view, window, cx| {
+                name_of(view.render_now(window, cx))
+            });
+            assert_eq!(name.as_deref(), Some("deals"));
+        }
+
+        app.add_view(|_, _| second.clone());
+        assert!(app.sees(OFFER));
+        let names = [&first, &second]
+            .map(|view| view.read_with(&app.window, |view, _| name_of(view.message())));
+        assert_eq!(names, [None, Some("deals".into())]);
+        app.settle();
+        assert_eq!(app.count("in_app_display"), 1);
+    }
+
+    struct Shelf;
+
+    impl Render for Shelf {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            EmbeddedPlace::new("shelf")
+        }
+    }
+
+    #[gpui::test]
+    fn a_message_that_a_hidden_place_found_shows_on_the_page(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        app.window
+            .update(|_, cx| EmbeddedSelectors::set("shelf", "side_note", cx));
+        app.add_view(side_note);
+        open_deals_behind_gpui(&app, "side_note", 1);
+        app.add_folder(Tab::Hidden, |_, _| Shelf);
+        app.finish();
+        assert!(app.sees(OFFER));
+    }
+
+    #[gpui::test]
+    fn a_message_moves_on_when_the_window_that_shows_it_closes(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        // The app keeps this view, but shows it in another window.
+        let moved = app.window.update(side_note);
+        let content = moved.clone();
+        let (_, other) = cx.add_window_view(|_, _| Folder {
+            content,
+            tab: Tab::Open,
+        });
+        app.add_view(side_note);
+        app.open_screen("deals");
+        app.until(OFFER, |_| other.debug_bounds(OFFER));
+        app.until_events("in_app_display", 1);
+        assert!(!app.sees(OFFER));
+
+        other.update(|window, _| window.remove_window());
+        app.finish();
+        assert!(app.sees(OFFER));
+        assert!(moved.read_with(&app.window, |view, _| view.message().is_none()));
+        app.settle();
+        assert_eq!(app.count("in_app_display"), 1);
+    }
+}
+
 /// Places that show the messages of the embedded id that their name is set to.
 mod selectors {
     use airship_gpui::{EmbeddedPlace, EmbeddedSelectors};
