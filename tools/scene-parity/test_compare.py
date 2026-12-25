@@ -555,6 +555,53 @@ class Pictures(unittest.TestCase):
         )
         self.assertEqual(code, 0, err)
 
+    def test_a_focus_ring_of_another_colour_is_above(self):
+        ring = self.drawn(*self.CROSS, frame=(0x5B, 0x5B, 0xD6))
+        for name, path in self.icon_trees().items():
+            for colour, code, said in (
+                ((0xD0, 0, 0), 1, "is 214 off (#5b5bd6, #d00000)"),
+                ((0x5B, 0x7B, 0xD6), 0, None),
+            ):
+                with self.subTest(tree=name, colour=colour):
+                    found, _report, err = self.compare(
+                        ring, self.drawn(*self.CROSS, frame=colour),
+                        "--reference-tree", path, "--max-ink-distance", "32",
+                    )
+
+                    self.assertEqual(found, code, err)
+                    if said:
+                        self.assertIn("the colour of a frame around button", err)
+                        self.assertIn(said, err)
+                        self.assertNotIn("only in the", err)
+
+    def test_a_thin_border_of_another_colour_is_above(self):
+        """Of a button with words, of a container and of a small checkbox."""
+        def bordered(place, colour, width):
+            x, y, w, h = place
+            return picture((x, y, w, h, colour),
+                           (x + width, y + width, w - 2 * width, h - 2 * width, (240, 240, 240)),
+                           (x + 8, y + 9, 2, 5, (0, 0, 0)))
+
+        for kind, place, width in (
+            ("button", (30, 20, 80, 40), 1), ("container", (30, 20, 80, 40), 2),
+            ("checkbox", (40, 30, 20, 20), 2),
+        ):
+            shown = self.save("tree.json", tree((kind, *place, True)))
+            with self.subTest(kind=kind):
+                grey = bordered(place, (16, 16, 16), width)
+                code, _report, err = self.compare(
+                    grey, bordered(place, (16, 16, 255), width),
+                    "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+                self.assertEqual(code, 1, err)
+                self.assertIn("is 239 off (#101010, #1010ff)", err)
+
+                code, _report, err = self.compare(
+                    grey, bordered(place, (40, 16, 16), width),
+                    "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+                self.assertEqual(code, 0, err)
+
     def test_words_that_only_one_tree_and_one_picture_have_are_above(self):
         bare = tree(("button", 40, 20, 40, 40, True))
         bare["nodes"][0]["text"] = None

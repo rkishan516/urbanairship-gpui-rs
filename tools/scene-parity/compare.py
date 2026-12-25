@@ -24,6 +24,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shapes
+from shapes import apart
 
 # The kinds of node whose rectangle holds letters.
 TEXT_KINDS = ("label", "button", "input", "dropdown")
@@ -33,6 +34,9 @@ TEXT_MARGIN = 2
 # of the box lie within this share of its smaller side.
 BOX_KINDS = ("button", "input", "dropdown")
 BOX_EDGE = 0.15
+# The other kinds of node that may have a border. Its lines lie this close to the edge.
+BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
+BORDER_REACH = 8
 # Under a text that can be judged, one colour covers at least this share of the rectangle.
 FLAT_SHARE = 0.5
 # The edge of the mark behind some words is mixed with what is around it.
@@ -233,52 +237,102 @@ def faults_of_drawings(drawings, max_ink_distance):
             yield f'the ink of {name} is {node["distance"]} off ({colours})'
 
 
-def compare_lines(trees, drawings, reference, candidate):
-    """The frames and lines in and around each control and text that one picture lacks."""
-    size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
+def line_places(trees, drawings, size):
+    """Where the frames and lines of a scene are looked for: the node, the box of pixels, the
+    shortest line from left to right and from top to bottom, and the part of the box that is left
+    out. Controls and texts come first, so that a line is told with the nearest of them."""
     boxes = {id(node): box for node, _place, box in drawings}
     texts = [found for tree in trees for found in text_nodes(tree)]
     texts.sort(key=lambda found: found[0]["kind"] not in BOX_KINDS)
     nodes = without_twins([(node, place) for node, place, _box in drawings] + texts)
-    told_of = {side: Image.new("L", size, 0) for side in ("reference", "candidate")}
-    found = []
-    for node, (x, y, w, h) in nodes:
-        reach = shapes.RING_REACH + max(shapes.COVER_REACHES)
+    bordered = [found for tree in trees for found in shown(tree, BORDERED_KINDS)]
+    bordered.sort(key=lambda found: found[1][2] * found[1][3])
+    reach = shapes.RING_REACH + max(shapes.COVER_REACHES)
+    for node, (x, y, w, h) in nodes + without_twins(bordered):
         box = (max(math.floor(x) - reach, 0), max(math.floor(y) - reach, 0),
                min(math.ceil(x + w) + reach, size[0]), min(math.ceil(y + h) + reach, size[1]))
         if box[0] >= box[2] or box[1] >= box[3]:
             continue
-        areas = {"reference": reference.crop(box), "candidate": candidate.crop(box)}
-        lengths, without = (shapes.LINE_LENGTH,) * 2, None
-        if id(node) in boxes:
+        lengths, inner = (shapes.LINE_LENGTH,) * 2, boxes.get(id(node))
+        if node["kind"] in BORDERED_KINDS:
+            edge = min(BORDER_REACH, w / 4, h / 4)
+            inner = [round(it) for it in (x + edge, y + edge, x + w - edge, y + h - edge)]
+        # The bars of letters in a low container, as the mark behind some words, are no border.
+        if inner and node["kind"] != "container":
             lengths = [max(4, min(shapes.LINE_LENGTH, math.ceil(shapes.SIDE_SHARE * side)))
                        for side in (w, h)]
-            inner = boxes[id(node)]
-            without = (inner[0] - box[0], inner[1] - box[1], inner[2] - box[0], inner[3] - box[1])
+        if inner:
+            inner = (inner[0] - box[0], inner[1] - box[1], inner[2] - box[0], inner[3] - box[1])
+        yield node, box, lengths, inner
+
+
+def compare_lines(places, reference, candidate):
+    """The frames and lines in and around each node that one picture lacks, and the colour of
+    those that both have."""
+    size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
+    told_of = {side: Image.new("L", size, 0) for side in ("reference", "candidate")}
+    missing, compared, known = [], [], []
+    for node, box, lengths, without in places:
+        named = {member: node.get(member) for member in ("kind", "text", "x", "y", "w", "h")}
+        areas = {"reference": reference.crop(box), "candidate": candidate.crop(box)}
         for side, other in (("reference", "candidate"), ("candidate", "reference")):
             across, down = shapes.missing_lines(
                 areas[side], areas[other], lengths, told_of[side].crop(box), without
             )
             bounds = ImageChops.lighter(across, down).getbbox()
-            if bounds is None:
-                continue
-            told_of[side].paste(255, box[:2], ImageChops.lighter(across, down))
-            left, top, right, bottom = bounds
-            found.append({
-                "kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h,
-                "only_in": side, "is_frame": bool(across.getbbox() and down.getbbox()),
-                "line": {"x": box[0] + left, "y": box[1] + top,
-                         "w": right - left, "h": bottom - top},
-            })
-    return found
+            if bounds is not None:
+                told_of[side].paste(255, box[:2], ImageChops.lighter(across, down))
+                missing.append({
+                    **named, "only_in": side,
+                    "is_frame": bool(across.getbbox() and down.getbbox()),
+                    "line": line_box(box, bounds),
+                })
+            both = shapes.line_colours(areas[side], areas[other], lengths, without)
+            for way, lines in zip(("across", "down"), both):
+                for bounds, *colours in lines:
+                    line = line_box(box, bounds)
+                    if any(way == another and touches(line, place) for another, place in known):
+                        continue
+                    known.append((way, line))
+                    seen = dict(zip((side, other), map(hexadecimal, colours)))
+                    compared.append({
+                        **named, "way": way, "line": line, "reference": seen["reference"],
+                        "candidate": seen["candidate"], "distance": apart(*colours),
+                    })
+    return {"missing": missing, "compared": compared}
 
 
-def faults_of_lines(lines):
-    for node in lines:
-        text = textwrap.shorten(node["text"] or "", 40, placeholder="...")
-        name = f'{node["kind"]} "{text}"' if text else placed(node)
+def line_box(box, bounds):
+    left, top, right, bottom = bounds
+    return {"x": box[0] + left, "y": box[1] + top, "w": right - left, "h": bottom - top}
+
+
+def touches(one, other):
+    return all(one[at] < other[at] + other[size] + shapes.LINE_PLAY
+               and other[at] < one[at] + one[size] + shapes.LINE_PLAY
+               for at, size in (("x", "w"), ("y", "h")))
+
+
+def name_of(node):
+    text = textwrap.shorten(node["text"] or "", 40, placeholder="...")
+    return f'{node["kind"]} "{text}"' if text else placed(node)
+
+
+def faults_of_lines(lines, max_ink_distance):
+    for node in lines["missing"]:
         what = "a frame around" if node["is_frame"] else "a line in"
-        yield f'{what} {name} is only in the {node["only_in"]}'
+        yield f'{what} {name_of(node)} is only in the {node["only_in"]}'
+    if max_ink_distance is None:
+        return
+    off = {}
+    for line in lines["compared"]:
+        if line["distance"] > max_ink_distance:
+            off.setdefault((line["kind"], line["x"], line["y"], line["w"], line["h"]), []).append(line)
+    for found in off.values():
+        what = "a frame around" if len({line["way"] for line in found}) > 1 else "a line in"
+        worst = max(found, key=lambda line: line["distance"])
+        yield (f'the colour of {what} {name_of(worst)} is {worst["distance"]} off '
+               f'({worst["reference"]}, {worst["candidate"]})')
 
 
 def inside(kind, place, picture):
@@ -367,10 +421,6 @@ def letters_in(area, tolerance):
     off = distances(Image.new("RGB", area.size, ground), area, area.size)
     inked = off.point([0 if value <= tolerance else 255 for value in range(256)])
     return inked.filter(ImageFilter.MaxFilter(2 * TEXT_MARGIN + 1))
-
-
-def apart(one, other):
-    return max(abs(a - b) for a, b in zip(one, other))
 
 
 def ink_of(area, tolerance, holes=()):
@@ -684,7 +734,8 @@ def main(argv=None):
         drawings = compare_drawings(places, reference, candidate, tolerance)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
-        lines = compare_lines(only_trees, places, reference, candidate)
+        both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
+        lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
 
     pixels = size[0] * size[1]
     whole = told(pixels, measure(distance.histogram(), tolerance))
@@ -741,7 +792,7 @@ def main(argv=None):
     )
     if is_judged and trees:
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
-        above.extend(faults_of_lines(lines))
+        above.extend(faults_of_lines(lines, options.max_ink_distance))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
     not_compared = None

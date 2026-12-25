@@ -2,6 +2,7 @@
 texts. compare.py uses it for what a count of differing pixels does not tell."""
 
 import math
+import statistics
 
 from PIL import Image, ImageChops, ImageFilter
 
@@ -59,6 +60,11 @@ def ground_of(area):
     edge += [pixels[x, y] for y in range(height) for x in (0, width - 1)]
     ground = max(set(edge), key=lambda colour: (edge.count(colour), colour))
     return ground if edge.count(ground) >= GROUND_SHARE * len(edge) else None
+
+
+def apart(one, other):
+    """The largest difference of the red, green and blue values of two colours."""
+    return max(abs(a - b) for a, b in zip(one, other))
 
 
 def distance_from(area, ground):
@@ -218,3 +224,75 @@ def missing_lines(area, other, lengths, known, without=None):
         area.transpose(turn), other.transpose(turn), lengths[1], known.transpose(turn), turned
     )
     return across, down.transpose(turn)
+
+
+def core_of(pixels, x, top, bottom, height):
+    """The colour of a line from the row `top` up to `bottom` in one column: that of the pixel
+    furthest from what lies above and below. The others are its soft edges."""
+    above, below = pixels[x, max(top - 1, 0)], pixels[x, min(bottom, height - 1)]
+    return max(
+        (pixels[x, y] for y in range(top, bottom)),
+        key=lambda colour: min(apart(colour, above), apart(colour, below)),
+    )
+
+
+def rows_of(marks, x, first, last):
+    """The marked rows of one column, as pairs of the first and the one behind the last."""
+    start = None
+    for y in range(first, last + 1):
+        is_marked = y < last and marks[x, y]
+        if is_marked and start is None:
+            start = y
+        elif not is_marked and start is not None:
+            yield start, y
+            start = None
+
+
+def colours_across(area, other, length, without):
+    """The lines from left to right that both areas have, each as (box, colour, other colour)."""
+    contrast, other_contrast = LINE_CONTRASTS[0]
+    lines = line_parts(area, LINE_REACHES, contrast)
+    if without:
+        lines.paste(0, without)
+    lines = runs(lines, length)
+    bounds = lines.getbbox()
+    if not bounds:
+        return []
+    cover = runs(line_parts(other, COVER_REACHES, other_contrast), min(PIECE_LENGTH, length))
+    marks, covered, pixels, others = (it.load() for it in (lines, cover, area, other))
+    height = area.height
+    pieces, open_pieces = [], []
+    for x in range(bounds[0], bounds[2]):
+        going = []
+        for top, bottom in rows_of(marks, x, bounds[1], bounds[3]):
+            piece = next((it for it in open_pieces if abs(it["top"] - top) <= 1), None)
+            if piece is None:
+                piece = {"left": x, "high": top, "low": bottom, "found": []}
+                pieces.append(piece)
+            piece.update(top=top, right=x + 1,
+                         high=min(piece["high"], top), low=max(piece["low"], bottom))
+            going.append(piece)
+            near = max(rows_of(covered, x, max(top - LINE_PLAY, 0),
+                               min(bottom + LINE_PLAY, height)),
+                       key=lambda rows: rows[1] - rows[0], default=None)
+            if near:
+                piece["found"].append((core_of(pixels, x, top, bottom, height),
+                                       core_of(others, x, *near, height)))
+        open_pieces = going
+    return [
+        ((piece["left"], piece["high"], piece["right"], piece["low"]),
+         *(tuple(round(statistics.median(channel)) for channel in zip(*side))
+           for side in zip(*piece["found"])))
+        for piece in pieces if len(piece["found"]) >= GAP_SHARE * length
+    ]
+
+
+def line_colours(area, other, lengths, without=None):
+    """The lines that both areas have, those from left to right and those from top to bottom, each
+    as (box, colour, other colour)."""
+    turn = Image.Transpose.TRANSPOSE
+    turned = without and (without[1], without[0], without[3], without[2])
+    down = colours_across(area.transpose(turn), other.transpose(turn), lengths[1], turned)
+    return colours_across(area, other, lengths[0], without), [
+        ((box[1], box[0], box[3], box[2]), *colours) for box, *colours in down
+    ]
