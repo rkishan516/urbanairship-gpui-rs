@@ -63,14 +63,19 @@ pub(crate) struct Sessions {
 
 impl Sessions {
     pub fn open(storage: Arc<dyn Storage>) -> Self {
-        let stored: State = storage.read(KEY).ok().flatten().unwrap_or_default();
-        Self {
+        let sessions = Self {
             storage,
-            state: Mutex::new(State {
-                is_allowed: true,
-                ..stored
-            }),
-        }
+            state: Mutex::default(),
+        };
+        *sessions.state.lock() = State {
+            is_allowed: true,
+            ..sessions.stored()
+        };
+        sessions
+    }
+
+    fn stored(&self) -> State {
+        self.storage.read(KEY).ok().flatten().unwrap_or_default()
     }
 
     /// `None` while analytics is off, and after it was switched off during this run.
@@ -125,6 +130,16 @@ impl Sessions {
         let session = state.session.get_or_insert_with(|| Session::new(None));
         let session = session.clone();
         self.save(&state);
+        if !state.is_allowed {
+            // The decision holds for later runs too, but nothing about this one is stored.
+            let stored = self.stored();
+            if stored.is_unreported {
+                self.write(&State {
+                    is_unreported: false,
+                    ..stored
+                });
+            }
+        }
         Some(session)
     }
 

@@ -647,3 +647,36 @@ async fn a_reported_url_over_the_limit_is_shortened_like_an_interaction_id() {
     assert!(id.starts_with(&format!("\"{}...", &url[..230])), "{id}");
     assert_eq!(sent[1].2, sent[0].2);
 }
+
+/// As measured on the Web SDK.
+#[tokio::test]
+async fn a_session_that_was_not_reported_when_the_channel_was_created_is_not_reported_later() {
+    for is_off_from_the_start in [false, true] {
+        let first = Fixture::new();
+        first.identity.channel.send_replace(None);
+        if is_off_from_the_start {
+            first.analytics.app_init();
+            first.deliver().await;
+        }
+        let f = Fixture::restart(first.harness.storage.clone());
+        f.identity.channel.send_replace(None);
+        if is_off_from_the_start {
+            f.analytics.set_enabled(false).unwrap();
+        }
+        f.analytics.app_init();
+        f.analytics.set_enabled(false).unwrap();
+        f.advance(Duration::from_secs(1)).await;
+        f.identity.channel.send_replace(Some("channel-1".into()));
+        f.advance(MINUTE).await;
+
+        let next = Fixture::restart(f.harness.storage.clone());
+        next.advance(3 * MINUTE).await;
+        next.analytics.set_enabled(true).unwrap();
+        next.analytics.app_init();
+        next.deliver().await;
+        assert!(
+            next.sent(WEB_EVENTS).is_empty(),
+            "off from the start: {is_off_from_the_start}"
+        );
+    }
+}
