@@ -113,6 +113,8 @@ impl PageView {
         let (signals, mut heard) = mpsc::unbounded();
         cx.spawn_in(window, async move |this, cx| {
             let Some(parent) = parent else {
+                tracing::warn!("a page could not be shown, because its window was not found");
+                this.update_in(cx, Self::end_without_page).ok();
                 return;
             };
             let page = nursery::hatch(parent, data_directory.clone(), |builder| {
@@ -128,6 +130,7 @@ impl PageView {
                 Err(error) => {
                     let url = page::for_log(&url);
                     tracing::warn!(%error, url, "a page could not be shown");
+                    this.update_in(cx, Self::end_without_page).ok();
                     return;
                 }
             };
@@ -136,7 +139,8 @@ impl PageView {
                     let ended = page.clone().ended(cx.background_executor().clone());
                     async move |this, cx| {
                         ended.await;
-                        this.update_in(cx, Self::browser_ended).ok();
+                        tracing::warn!("the browser that showed a page has ended");
+                        this.update_in(cx, Self::end_without_page).ok();
                     }
                 });
                 this.page = Some(page);
@@ -177,8 +181,7 @@ impl PageView {
 
     /// Without its page a message is nothing, and its close button was a web view too. A scene
     /// around a page stays, with an empty place in it.
-    fn browser_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::warn!("the browser that showed a page has ended");
+    fn end_without_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = None;
         self.close = None;
         cx.notify();

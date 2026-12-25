@@ -1,14 +1,15 @@
 //! What only shows with a real browser in a real window: who has the keyboard and the mouse, what
 //! of a page shows, and what happens when the browser is gone.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
+use airship_webview::WebContent;
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
 use serde_json::{Value, json};
 use winsafe as w;
 
 use crate::{
-    Outcome, Run, Server, TITLE,
+    Outcome, Run, Server, Services, TITLE,
     apart::{self, Hands},
     check, color, scene, web, web_views,
 };
@@ -248,6 +249,18 @@ pub async fn an_html_message_ends_with_its_browser(run: &mut Run<'_>, ours: &Ser
         .await?;
     run.open(scene(web(&ours.page("next", "say('next words')"))))?;
     run.until("the next message shows", |_| ours.heard("next%20words"))
+        .await
+}
+
+pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &Server) -> Outcome {
+    run.stage(|stage, _, cx| {
+        // A browser cannot keep its data below a file.
+        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/inner");
+        let content = WebContent::new(cx).data_directory(nowhere);
+        stage.services = Rc::new(Services(content));
+    })?;
+    run.open(json!({ "html": html(&ours.page("never", "")) }))?;
+    run.until("the message closed", |run| run.told("Dismissed"))
         .await
 }
 

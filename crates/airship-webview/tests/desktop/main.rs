@@ -149,6 +149,9 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
     case!(hosted::an_html_message_ends_with_its_browser(
         &mut run, ours
     ));
+    case!(hosted::an_html_message_without_a_browser_closes(
+        &mut run, ours
+    ));
     Ok(())
 }
 
