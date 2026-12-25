@@ -291,3 +291,17 @@ fn a_modal_without_a_shade_leaves_the_keyboard_to_the_app(cx: &mut TestAppContex
     assert!(scene.is_dismissed(), "the key was for the scene");
     assert_eq!(scene.focused(), "Host");
 }
+
+/// Chromium leaves a banner alone while the page has the focus, and Escape in it dismisses it.
+#[gpui::test]
+fn escape_in_a_banner_dismisses_it(cx: &mut TestAppContext) {
+    let view = banner("top", json!({}), column(vec![button("ok", json!({}))]));
+    let mut scene = Scene::open(cx, layout(&view));
+    scene.wait(0.5);
+    scene.press("escape");
+    scene.wait(0.5);
+    assert!(!scene.is_dismissed(), "the page has the focus");
+    scene.press("tab escape");
+    scene.wait(0.5);
+    assert!(scene.is_dismissed());
+}
