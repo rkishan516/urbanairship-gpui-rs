@@ -133,6 +133,12 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - A browser starts an inline `svg` on a whole pixel and draws it in its exact size. A path that is
   painted on a canvas starts where the canvas starts, so an icon gets an element that begins where
   the icon does. (W)
+- A browser rounds each edge of a fitted image, a half to the right and down, and stretches the
+  image to these pixels. `RemoteImage` does the same from the exact place of its box. In GPUI's
+  rounded box, a logo of 289.8 by 46.4 px would be 3 px narrower. (W)
+- The `bounds` that an element gets are rounded. A measured leaf as large as its parent is asked with
+  the exact size, and boxes of less than a pixel tell the exact place. `remote_image/exact.rs` has
+  a canvas that knows both, with a test.
 - Boxes in a row end elsewhere than in a browser where a length is no whole number of device pixels.
   With the display at 125 %, 20 boxes of 5 px take 120 device pixels here and 125 there. (S)
 
