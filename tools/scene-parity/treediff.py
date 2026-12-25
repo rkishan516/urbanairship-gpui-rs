@@ -324,6 +324,10 @@ def compare(reference_tree, candidate_tree, tolerance):
         candidate, free_candidate, reference_tree
     )
 
+    lists = [tree["left_out"] if isinstance(tree.get("left_out"), list) else []
+             for tree in (reference_tree, candidate_tree)]
+    left_out_of_both = sorted(set(map(str, lists[0])) & set(map(str, lists[1])))
+
     viewports = [
         {"w": plain(number(tree["viewport"]["w"])), "h": plain(number(tree["viewport"]["h"]))}
         for tree in (reference_tree, candidate_tree)
@@ -349,6 +353,7 @@ def compare(reference_tree, candidate_tree, tolerance):
         "hidden_only_reference": hidden_reference,
         "hidden_only_candidate": hidden_candidate,
         "left_out": left_out_reference + left_out_candidate,
+        "in_neither": left_out_of_both,
         "kinds_not_told": kinds_not_told,
         "not_compared": not_compared,
         "visible": visible,
@@ -359,15 +364,17 @@ def compare(reference_tree, candidate_tree, tolerance):
 def not_judged(report):
     """What the report lists and the verdict leaves out, so that `same` does not hide it."""
     hidden = report["hidden_only_reference"] + report["hidden_only_candidate"]
+    kinds = ", ".join(sorted({node["kind"] for node in report["left_out"]}))
     counts = (
         (len(report["out_of_order"]), "out of order"),
-        (len(report["left_out"]), "left out by the other tree"),
+        (len(report["left_out"]), f"left out by the other tree ({kinds})"),
         (len(hidden), "hidden without a partner"),
         (len(report["kinds_not_told"]), "pairs of two kinds"),
         (sum(report["not_compared"].values()), "members that only one tree knew"),
     )
-    said = ", ".join(f"{count} {what}" for count, what in counts if count)
-    return f"; not judged: {said}" if said else ""
+    said = [f"{count} {what}" for count, what in counts if count]
+    said += [f"any {kind}, which neither tree lists" for kind in report["in_neither"]]
+    return f"; not judged: {', '.join(said)}" if said else ""
 
 
 def arguments(argv):

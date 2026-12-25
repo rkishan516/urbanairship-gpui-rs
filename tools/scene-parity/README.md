@@ -103,6 +103,8 @@ Both SDKs get the scene from the mock server here, as an app gets it from Airshi
 
 Two text engines draw a letter with different pixels, so two pictures with text never match. `compare.py` counts the text and the rest apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ. With `--max-ink-distance 32` it does so when the letters of a text have another colour in the two pictures, or only one picture has them. The place and the size of a text are judged by the trees.
 
+With any limit, `compare.py` also ends with 1 when an icon is another drawing, lies more than 1.5 pixels off or is in one picture only, and when a frame or a line at a control or a text is in one picture only. The Web SDK draws a black focus ring around the first control of a scene that opens. `scene_shot` draws none, so the two pictures of such a scene differ, and the printed line names the control.
+
 The limit of 32 comes from two scenes, `modal.json` and `dropdown-survey.json`. The ink of a text that both sides painted in the same colour was at most 23 off there, in a dropdown whose arrow the two draw differently. In the labels it was 0 off.
 
 ## Draw many scenes
@@ -313,7 +315,11 @@ With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_
 | `difference.png` | the reference in faint grey with every differing pixel in red, and a blue frame around each listed cluster |
 | `sheet.png` | the reference, the candidate and the difference side by side |
 
-In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text` and for `other`. The text is the rectangles of the visible labels in the trees and the letters in the visible buttons, text inputs and dropdowns, with two pixels around them. The letters of a box are the pixels that differ from its fill in one of the pictures. The fill and the border of the box belong to `other`, and so does everything in a box without a flat fill. `ink` lists the texts of the reference tree, or of the candidate tree when it is the only one, with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. `ink.not_judged` lists the texts that do not stand on a flat colour. `clusters` lists the places where the most pixels differ. `verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
+In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text`, `icons` and `other`. The icons are those that both pictures show alike and in the same place. Any other icon counts under `other`. The text is the rectangles of the visible labels in the trees and the letters in the visible buttons, text inputs and dropdowns, with two pixels around them. The letters of a box are the pixels that differ from its fill in one of the pictures. The fill and the border of the box belong to `other`, and so does everything in a box without a flat fill. `ink` lists the texts of the trees with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. `ink.not_judged` lists the texts that do not stand on a flat colour. `clusters` lists the places where the most pixels differ.
+
+`drawings.compared` lists the icons, which are the `icon` nodes and the controls without words. `same_shape` says whether the two pictures show the same icon. `missing` has the two numbers behind that: the share of the ink of one picture that finds none in the other, with a pixel of play and without. `offset` is how far the icon of the candidate lies to the right and further down. `drawings.not_judged` lists the icons without one flat colour under them, and the printed line counts them. `lines` lists each frame or line of at most 4 pixels that only one picture has, in or around a text or a control, and `line` is its place.
+
+`verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
 
 ## `treediff.py` reference
 
@@ -327,6 +333,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `only_reference`, `only_candidate` | visible nodes without a partner |
 | `hidden_only_reference`, `hidden_only_candidate` | hidden nodes without a partner |
 | `left_out` | nodes of a kind that the other tree says it leaves out |
+| `in_neither` | the kinds that both trees leave out. A scene may show them, and `treediff.py` cannot know |
 | `kinds_not_told` | pairs whose kinds differ because one tree cannot tell them apart |
 | `not_compared` | how often only one of the trees knew a member |
 | `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
@@ -346,6 +353,9 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
 - `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size or weight shows only in the rectangle of its text. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
 - A wrong colour on less than half of a button counts as its letters. `--max-ink-distance` sees it, `--max-other-share` does not.
+- Icons of 17 pixels and less can look alike to `compare.py`. Of the 1560 pairs of two different icons in a button of 24x24, it took one for the same: a filled heart and an asterisk in a filled circle. From 28 pixels on it told all of them apart. An icon that fills a control to its edge is judged only when a tree has its `icon` node.
+- A thin stroke of a small icon that falls between two rows of pixels is fainter. `--max-ink-distance` may then call the same icon another colour.
+- A frame or a line is found from 24 pixels of length on, or from 60 percent of the side of a small control. A difference in its thickness is not told.
 - The ink of a text that a scroll area cuts in half is taken from its whole rectangle, with what else is painted there.
 - In a `--scene` run each request for an image has 30 seconds, and an image may be redirected five times.
 - At the end of a `--mock` run the window closes. The SDK reports an open scene as dismissed by the user. It then has 10 seconds to send its queue, while an app that quits gives it 200 ms.
