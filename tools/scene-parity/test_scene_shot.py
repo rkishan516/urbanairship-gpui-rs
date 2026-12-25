@@ -191,7 +191,9 @@ class SceneShot(unittest.TestCase):
         title = next(node for node in tree["nodes"]
                      if node["kind"] == "label" and node["text"] == "World Wide Web")
         self.assertLess(title["y"], button["y"])
-        self.assertIsNotNone(title["font_size"])
+        self.assertEqual(title["color"], "#00ff00ff", "the colour its letters were painted in")
+        self.assertIsNone(title["font_size"], "nothing measures the size of a letter")
+        self.assertIsNotNone(title["declared"]["font_size"])
 
     def test_what_the_tree_cannot_name_is_not_reported_as_missing(self):
         code, _out, err = run("--scene", PAGER, "--out", self.out / "run")
@@ -239,8 +241,8 @@ class SceneShot(unittest.TestCase):
         paragraph = next((node for node in tree["nodes"]
                           if "1993\u20134" in (node["text"] or "")), None)
         self.assertIsNotNone(paragraph, texts)
-        self.assertEqual(paragraph["color"], "#00ff00ff", "the style the scene declares for it")
-        self.assertEqual(paragraph["font_size"], 16)
+        self.assertEqual(paragraph["declared"]["color"], "#00ff00ff")
+        self.assertEqual(paragraph["declared"]["font_size"], 16)
 
     def test_the_viewport_can_have_another_size(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run", "--viewport", "360x500",

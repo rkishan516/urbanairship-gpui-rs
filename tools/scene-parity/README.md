@@ -2,7 +2,7 @@
 
 These tools show an in-app scene in a real GPUI window and compare it with what the Airship Web SDK draws.
 
-- `scene_shot` draws a scene in a window of 480x640 pixels and takes pictures of it. Each picture comes with a tree, which lists the labels, buttons, images and boxes of the scene with their places, sizes and styles.
+- `scene_shot` draws a scene in a window of 480x640 pixels and takes pictures of it. Each picture comes with a tree, which lists the labels, buttons, images and boxes of the scene with their places, sizes and colours.
 - `run_all.py` runs `scene_shot` over many scene files and puts the pictures on contact sheets.
 - `compare.py` compares two pictures pixel by pixel.
 - `treediff.py` compares two trees node by node.
@@ -91,16 +91,19 @@ Both SDKs get the scene from the mock server here, as an app gets it from Airshi
 
 	```sh
 	python tools/scene-parity/compare.py $RUN/web/open.png $RUN/gpui/open.png --out $RUN/compare \
-		--reference-tree $RUN/web/tree-open.json --candidate-tree $RUN/gpui/tree-open.json
+		--reference-tree $RUN/web/tree-open.json --candidate-tree $RUN/gpui/tree-open.json \
+		--max-other-share 0.01 --max-ink-distance 32
 	python tools/scene-parity/treediff.py $RUN/web/tree-open.json $RUN/gpui/tree-open.json \
 		--out $RUN/treediff.json
 	```
 
-5. Look into `target/scene-parity/modal`. There `compare/sheet.png` shows the Web SDK's picture, the picture of `scene_shot` and their difference side by side. `treediff.json` lists the places, sizes, colours and fonts that differ.
+5. Look into `target/scene-parity/modal`. There `compare/sheet.png` shows the Web SDK's picture, the picture of `scene_shot` and their difference side by side. `treediff.json` lists the places, sizes and colours that differ.
 
 6. Stop the mock server with Ctrl+C.
 
-Two text engines draw a letter with different pixels, so two pictures with text never match. Judge the text by the trees and the rest by the pictures. `compare.py` counts the two apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ.
+Two text engines draw a letter with different pixels, so two pictures with text never match. `compare.py` counts the text and the rest apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ. With `--max-ink-distance 32` it does so when the letters of a text have another colour in the two pictures, or only one picture has them. The place and the size of a text are judged by the trees.
+
+The limit of 32 comes from two scenes, `modal.json` and `dropdown-survey.json`. The ink of a text that both sides painted in the same colour was at most 23 off there, in a dropdown whose arrow the two draw differently. In the labels it was 0 off.
 
 ## Draw many scenes
 
@@ -140,7 +143,7 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --background RGB    the colour behind the scene (#1f2329)
   --color-scheme NAME light or dark (light)
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
-  --styles-from FILE  with --mock: the scene file the mock serves, for the text styles in trees
+  --styles-from FILE  with --mock: the scene file the mock serves, for `declared` in trees
   --hide-urls         write only the scheme of an address into result.json
   --uia-helper FILE   the script that reads the geometry (tools/scene-parity/uia_tree.ps1)
 ```
@@ -282,9 +285,11 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `shade` or `other` |
 | `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport |
 | `background`, `radius` | the colour and the corner radius of the rectangle that was painted there |
-| `color`, `font_family`, `font_size`, `font_weight` | what the scene file declares for this text. Where it declares nothing they are black, no family, 14 and 400. A `--mock` run knows them only with `--styles-from` |
+| `color` | the colour that most letters inside the rectangle of a label or a button were painted in |
+| `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
+| `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
 | `opacity` | always `null` |
-| `visible` | whether the rectangle reaches into the viewport. What a scroll area cuts off counts as visible |
+| `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
 
 Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. A page indicator is written as `image`, and so is an icon, unless it has no node at all. A pager has no node, and a video is a button with the text `Watch video`.
 
@@ -308,7 +313,7 @@ With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_
 | `difference.png` | the reference in faint grey with every differing pixel in red, and a blue frame around each listed cluster |
 | `sheet.png` | the reference, the candidate and the difference side by side |
 
-In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text` and for `other`. The text is the rectangles of the visible labels, buttons, text inputs and dropdowns in the trees, with two pixels around them. `clusters` lists the places where the most pixels differ. `verdict` is `above` when a limit was exceeded, `within` when none was, and `not judged` without a limit.
+In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text` and for `other`. The text is the rectangles of the visible labels, buttons, text inputs and dropdowns in the trees, with two pixels around them. `ink` lists the texts of the reference tree, or of the candidate tree when it is the only one, with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. `ink.not_judged` lists the texts that do not stand on a flat colour. `clusters` lists the places where the most pixels differ. `verdict` is `above` when a limit was exceeded, `within` when none was, and `not judged` without a limit.
 
 ## `treediff.py` reference
 
@@ -339,7 +344,8 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
 - `scene_shot` gives a page indicator its whole place and lists each dot as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
-- The font in a tree of `scene_shot` is the one that the scene file asks for, also when the computer does not have it.
+- `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size or weight shows only in the rectangle of its text. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
+- The ink of a text that a scroll area cuts in half is taken from its whole rectangle, with what else is painted there.
 - In a `--scene` run each request for an image has 30 seconds, and an image may be redirected five times.
 - At the end of a `--mock` run the window closes. The SDK reports an open scene as dismissed by the user. It then has 10 seconds to send its queue, while an app that quits gives it 200 ms.
 - `--hide-urls` changes only `result.json`. The pictures and the trees still show an address that is a text of the scene.

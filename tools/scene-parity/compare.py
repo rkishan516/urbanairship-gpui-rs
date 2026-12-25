@@ -16,6 +16,7 @@ import argparse
 import json
 import math
 import sys
+import textwrap
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageOps
@@ -25,6 +26,15 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 TEXT_KINDS = ("label", "button", "input", "dropdown")
 # Letters reach over the rectangle of their node by a pixel or two.
 TEXT_MARGIN = 2
+# The kinds of TEXT_KINDS that paint a box around their letters. The border and the round corners
+# of the box lie within this share of its smaller side.
+BOX_KINDS = ("button", "input", "dropdown")
+BOX_EDGE = 0.15
+# Under a text that can be judged, one colour covers at least this share of the rectangle.
+FLAT_SHARE = 0.5
+# The ink is the mean of this share of the pixels of a text, those furthest from what is under
+# it. The other pixels are the soft edges of the letters.
+INK_SHARE = 0.1
 # Differences are gathered in cells of this many pixels each way. Cells that touch are one
 # cluster, so specks closer than this always are.
 CELL = 8
@@ -80,20 +90,24 @@ def distances(reference, candidate, size):
     return distance
 
 
+def text_nodes(tree):
+    """The nodes on show that hold letters, each with its place."""
+    for node in tree["nodes"]:
+        if node.get("kind") not in TEXT_KINDS or node.get("visible") is False:
+            continue
+        place = [node.get(member) for member in ("x", "y", "w", "h")]
+        if not all(isinstance(value, (int, float)) for value in place):
+            continue
+        if place[2] > 0 and place[3] > 0:
+            yield node, place
+
+
 def text_areas(trees, size):
     """A picture that is white where a tree has text on show."""
     areas = Image.new("L", size, 0)
     draw = ImageDraw.Draw(areas)
     for tree in trees:
-        for node in tree["nodes"]:
-            if node.get("kind") not in TEXT_KINDS or node.get("visible") is False:
-                continue
-            place = [node.get(member) for member in ("x", "y", "w", "h")]
-            if not all(isinstance(value, (int, float)) for value in place):
-                continue
-            x, y, w, h = place
-            if w <= 0 or h <= 0:
-                continue
+        for _node, (x, y, w, h) in text_nodes(tree):
             draw.rectangle(
                 (
                     math.floor(x - TEXT_MARGIN),
@@ -104,6 +118,69 @@ def text_areas(trees, size):
                 fill=255,
             )
     return areas
+
+
+def apart(one, other):
+    return max(abs(a - b) for a, b in zip(one, other))
+
+
+def ink_of(picture, box, tolerance):
+    """The colour of the letters in a box, or None when all of it has one colour. The first value
+    says whether the box can be judged: under the letters there has to be a flat colour."""
+    area = picture.crop(box)
+    pixels = area.width * area.height
+    colours = area.getcolors(pixels)
+    count, ground = max(colours)
+    if count < FLAT_SHARE * pixels:
+        return False, None
+    inked = sorted(
+        ((apart(colour, ground), count, colour) for count, colour in colours
+         if apart(colour, ground) > tolerance),
+        reverse=True,
+    )
+    if not inked:
+        return True, None
+    wanted = math.ceil(INK_SHARE * sum(count for _distance, count, _colour in inked))
+    left, total = wanted, [0, 0, 0]
+    for _distance, count, colour in inked:
+        taken = min(count, left)
+        total = [value + taken * channel for value, channel in zip(total, colour)]
+        left -= taken
+        if not left:
+            break
+    return True, tuple(round(value / wanted) for value in total)
+
+
+def compare_ink(tree, reference, candidate, tolerance):
+    """The colour of each text of a tree, in the same place of both pictures."""
+    texts, not_judged = [], []
+    width = min(reference.width, candidate.width)
+    height = min(reference.height, candidate.height)
+    for node, (x, y, w, h) in text_nodes(tree):
+        edge = BOX_EDGE * min(w, h) if node["kind"] in BOX_KINDS else 0
+        box = (
+            max(math.floor(x + edge), 0), max(math.floor(y + edge), 0),
+            min(math.ceil(x + w - edge), width), min(math.ceil(y + h - edge), height),
+        )
+        if box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        named = {"kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h}
+        inks = [ink_of(picture, box, tolerance) for picture in (reference, candidate)]
+        if not all(can_be_judged for can_be_judged, _ink in inks):
+            not_judged.append(named)
+            continue
+        one, other = (ink for _can_be_judged, ink in inks)
+        texts.append({
+            **named,
+            "reference": one and hexadecimal(one),
+            "candidate": other and hexadecimal(other),
+            "distance": apart(one, other) if one and other else 0 if one == other else 255,
+        })
+    return {"texts": texts, "not_judged": not_judged}
+
+
+def hexadecimal(colour):
+    return "#" + "".join(f"{channel:02x}" for channel in colour)
 
 
 def measure(histogram, tolerance):
@@ -231,6 +308,9 @@ def arguments(argv):
                         help="exit 1 when more than this share of the pixels of text differs")
     parser.add_argument("--max-other-share", type=float, metavar="SHARE",
                         help="exit 1 when more than this share of the other pixels differs")
+    parser.add_argument("--max-ink-distance", type=int, metavar="N",
+                        help="exit 1 when the colour of a text is further off than this, of 255, "
+                             "or only one picture has the text")
     parser.add_argument("--reference-tree", metavar="FILE",
                         help="the tree of the reference, which says where its text is")
     parser.add_argument("--candidate-tree", metavar="FILE",
@@ -260,7 +340,8 @@ def main(argv=None):
         ]
         if not trees:
             for option, limit in (("--max-text-share", options.max_text_share),
-                                  ("--max-other-share", options.max_other_share)):
+                                  ("--max-other-share", options.max_other_share),
+                                  ("--max-ink-distance", options.max_ink_distance)):
                 if limit is not None:
                     raise Refusal(
                         f"{option} needs --reference-tree or --candidate-tree, because only a "
@@ -290,6 +371,7 @@ def main(argv=None):
                 measure(distance.histogram(ImageChops.invert(text)), tolerance),
             ),
         }
+    ink = compare_ink(trees[0][1], reference, candidate, tolerance) if trees else None
     clusters = find_clusters(distance, differs, text, tolerance)
     listed = clusters[:max(options.clusters, 0)]
 
@@ -308,7 +390,19 @@ def main(argv=None):
         if limit is not None and measured["differing"] > limit * measured["pixels"]:
             share = measured["differing"] / measured["pixels"]
             above.append(f"{name} {share:.6f} is above {limit}")
-    is_judged = not same_size or any(limit is not None for _name, limit, _measured in limits)
+    if options.max_ink_distance is not None:
+        for node in ink["texts"]:
+            if node["distance"] > options.max_ink_distance:
+                colours = ", ".join(node[side] or "no ink" for side in ("reference", "candidate"))
+                text = textwrap.shorten(node["text"] or "", 40, placeholder="...")
+                above.append(
+                    f'the ink of {node["kind"]} "{text}" is {node["distance"]} off '
+                    f"({colours})"
+                )
+    is_judged = (
+        not same_size or options.max_ink_distance is not None
+        or any(limit is not None for _name, limit, _measured in limits)
+    )
     verdict = "above" if above else "within" if is_judged else "not judged"
 
     out = Path(options.out)
@@ -334,12 +428,14 @@ def main(argv=None):
         "distance": "the largest difference of the red, green and blue values of a pixel, 0 to 255",
         **whole,
         "areas": areas,
+        "ink": ink,
         "clusters": listed,
         "clusters_total": len(clusters),
         "limits": {
             "max_share": options.max_share,
             "max_text_share": options.max_text_share,
             "max_other_share": options.max_other_share,
+            "max_ink_distance": options.max_ink_distance,
         },
         "above": above,
         "verdict": verdict,

@@ -274,6 +274,59 @@ class Pictures(unittest.TestCase):
                     report["areas"]["text"]["pixels"], 44 * 16 if holds_letters else 0
                 )
 
+    def letters(self, ink, fill=WHITE, frame=None):
+        """The picture of a node of 40x12 at (30, 20), with strokes of one colour as its text."""
+        strokes = [(36 + 6 * step, 24, 2, 5, ink) for step in range(4)] if ink else []
+        return picture((30, 20, 40, 12, frame or fill), (31, 21, 38, 10, fill), *strokes)
+
+    def test_a_text_in_another_colour_is_above_the_limit_of_the_ink(self):
+        shown = self.save("tree.json", tree(("label", 30, 20, 40, 12, True)))
+        limits = ("--reference-tree", shown, "--max-other-share", "0", "--max-ink-distance", "32")
+        dark, red, near = (26, 26, 26), (255, 0, 0), (26, 40, 26)
+
+        code, report, _err = self.compare(self.letters(dark), self.letters(near), *limits)
+        self.assertEqual((code, report["verdict"]), (0, "within"))
+
+        code, report, err = self.compare(self.letters(dark), self.letters(red), *limits)
+        self.assertEqual((code, report["verdict"]), (1, "above"))
+        self.assertEqual(
+            report["ink"]["texts"],
+            [{"kind": "label", "text": "text", "x": 30, "y": 20, "w": 40, "h": 12,
+              "reference": "#1a1a1a", "candidate": "#ff0000", "distance": 229}],
+        )
+        self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
+
+    def test_a_text_that_only_one_picture_has_is_above_the_limit_of_the_ink(self):
+        for kind in ("label", "button", "input", "dropdown"):
+            with self.subTest(kind=kind):
+                shown = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+                border = None if kind == "label" else (200, 200, 200)
+
+                code, report, err = self.compare(
+                    self.letters((0, 0, 0), frame=border), self.letters(None, frame=border),
+                    "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+
+                self.assertEqual((code, report["verdict"]), (1, "above"))
+                self.assertEqual(report["ink"]["texts"][0]["candidate"], None)
+                self.assertEqual(report["ink"]["texts"][0]["distance"], 255)
+                self.assertIn("(#000000, no ink)", err)
+
+    def test_a_text_over_a_picture_is_named_as_not_judged(self):
+        shown = self.save("tree.json", tree(("label", 30, 20, 40, 12, True),
+                                            ("label", 30, 40, 40, 12, True)))
+        stripes = [(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)]
+        photo = picture(*stripes, (36, 24, 6, 5, (0, 0, 0)))
+
+        code, report, _err = self.compare(
+            photo, photo, "--reference-tree", shown, "--max-ink-distance", "0"
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(report["ink"]["texts"]), 1)
+        self.assertEqual([(node["y"], node["w"]) for node in report["ink"]["not_judged"]],
+                         [(40, 40)])
+
     def test_a_tolerance_that_is_no_distance_is_refused(self):
         for tolerance in ("-1", "256"):
             with self.subTest(tolerance=tolerance):
@@ -286,9 +339,9 @@ class Pictures(unittest.TestCase):
                 self.assertIn("--tolerance", err)
 
     def test_a_limit_for_text_without_a_tree_is_refused(self):
-        for option in ("--max-text-share", "--max-other-share"):
+        for option in ("--max-text-share", "--max-other-share", "--max-ink-distance"):
             with self.subTest(option=option):
-                code, report, err = self.compare(picture(), picture(), option, "0.1")
+                code, report, err = self.compare(picture(), picture(), option, "0")
 
                 self.assertEqual(code, 2)
                 self.assertIsNone(report)
@@ -368,7 +421,8 @@ class Pictures(unittest.TestCase):
         self.assertEqual(report["reference"], str(reference))
         self.assertEqual(report["candidate"], str(candidate))
         self.assertEqual(report["limits"], {"max_share": 0.01, "max_text_share": None,
-                                            "max_other_share": None})
+                                            "max_other_share": None,
+                                            "max_ink_distance": None})
         self.assertIn("above", done.stderr)
 
     def test_an_option_that_does_not_exist_is_refused(self):

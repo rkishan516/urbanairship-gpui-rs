@@ -602,6 +602,7 @@ impl Run {
             viewport,
             &dump,
             &picture.quads,
+            &picture.glyphs,
             &self.plan.styles,
             background,
         )?;

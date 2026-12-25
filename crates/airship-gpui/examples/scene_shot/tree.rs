@@ -1,8 +1,9 @@
 //! `tree-<name>.json`: where the parts of the scene are, in pixels of the viewport.
 //!
 //! Three sources are joined here. The accessibility tree of the window gives the nodes, their
-//! text and their rectangles. The rectangles the window painted give backgrounds and corner
-//! radii. The scene file gives the text styles it declares.
+//! text and their rectangles. What the window painted gives backgrounds, corner radii and the
+//! colour of the text. The scene file gives the text styles it declares, which are kept apart
+//! from what was measured.
 //!
 //! What counts as a node follows the tree that the web reference tool writes, so that the two
 //! can be compared: the label of a button is part of the button, and a node that only holds
@@ -13,6 +14,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::args::Viewport;
+
+/// The colour of a text of which nothing was painted.
+const NOTHING: [u8; 4] = [0, 0, 0, 0];
 
 /// The name of the node that marks the viewport in the accessibility tree.
 pub const ANCHOR: &str = "scene_shot viewport";
@@ -69,7 +73,7 @@ impl Rect {
     }
 
     /// What both cover.
-    fn common(self, other: Self) -> Option<Self> {
+    pub fn common(self, other: Self) -> Option<Self> {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
         let w = (self.x + self.w).min(other.x + other.w) - x;
@@ -82,6 +86,12 @@ impl Rect {
     fn covers_some_of(self, other: Self) -> bool {
         self.common(other)
             .is_some_and(|both| both.w > 0.01 && both.h > 0.01)
+    }
+
+    /// Whether the middle of `other` lies in it.
+    fn holds(self, other: Self) -> bool {
+        let (x, y) = other.center();
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
     }
 
     fn area(self) -> f64 {
@@ -262,6 +272,29 @@ impl Gathered {
     }
 }
 
+/// A letter the window painted, in pixels of the viewport.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Glyph {
+    pub rect: Rect,
+    /// Red, green, blue, alpha. `None` for a picture letter, which brings its own colours.
+    pub color: Option<[u8; 4]>,
+}
+
+/// The colour that most of `glyphs` have, the first of equally many.
+fn main_color<'a>(glyphs: impl Iterator<Item = &'a Glyph>) -> Option<[u8; 4]> {
+    let mut counted: Vec<([u8; 4], usize)> = Vec::new();
+    for color in glyphs.filter_map(|glyph| glyph.color) {
+        match counted.iter_mut().find(|(known, _)| *known == color) {
+            Some((_, count)) => *count += 1,
+            None => counted.push((color, 1)),
+        }
+    }
+    let most = counted.iter().map(|(_, count)| *count).max()?;
+    counted
+        .into_iter()
+        .find_map(|(color, count)| (count == most).then_some(color))
+}
+
 /// What the scene file says about one piece of text.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TextStyle {
@@ -289,7 +322,9 @@ pub struct Tree {
 pub struct Sources {
     pub nodes: &'static str,
     pub background_and_radius: &'static str,
-    pub text_style: &'static str,
+    pub color: &'static str,
+    pub font: &'static str,
+    pub declared: &'static str,
     pub opacity: &'static str,
     pub visible: &'static str,
     pub order: &'static str,
@@ -314,6 +349,27 @@ pub struct Node {
     pub radius: Option<f64>,
     pub opacity: Option<f64>,
     pub visible: bool,
+    /// What the scene file asks for, whatever was painted.
+    pub declared: Option<Declared>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Declared {
+    pub color: Option<String>,
+    pub font_family: Option<String>,
+    pub font_size: Option<f64>,
+    pub font_weight: Option<u32>,
+}
+
+impl From<&TextStyle> for Declared {
+    fn from(style: &TextStyle) -> Self {
+        Self {
+            color: style.color.map(hex),
+            font_family: style.font_family.clone(),
+            font_size: style.font_size,
+            font_weight: style.font_weight,
+        }
+    }
 }
 
 /// Places the nodes of `dump` in the viewport. The window itself and the anchor are left out.
@@ -526,6 +582,7 @@ impl Tree {
         viewport: Viewport,
         dump: &UiaDump,
         quads: &[PaintedQuad],
+        glyphs: &[Glyph],
         styles: &[TextStyle],
         stage: [u8; 3],
     ) -> Result<Self, String> {
@@ -562,6 +619,19 @@ impl Tree {
                 .any(|(end, _)| buttons.contains(&&path[..end]))
         };
 
+        let labelled: Vec<&str> = located
+            .iter()
+            .filter(|node| node.kind == Kind::Label && !node.text.trim().is_empty())
+            .map(|node| node.path.as_str())
+            .collect();
+        let holds_label = |path: &str| {
+            labelled.iter().any(|label| {
+                label
+                    .strip_prefix(path)
+                    .is_some_and(|it| it.starts_with('/'))
+            })
+        };
+
         // The place in the order of painting, then the node.
         let mut placed: Vec<(usize, Node)> = Vec::new();
         let mut place = 0;
@@ -592,6 +662,25 @@ impl Tree {
             }
             let style = style.map(|index| &styles[index]);
             let has_text = !matches!(kind, Kind::Container | Kind::Shade) && !node.text.is_empty();
+            let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
+            let letters = || {
+                glyphs
+                    .iter()
+                    .filter(|glyph| node.rect.is_some_and(|rect| rect.holds(glyph.rect)))
+            };
+            let must_have_letters = match kind {
+                Kind::Label => has_text,
+                Kind::Button => holds_label(&node.path),
+                _ => false,
+            };
+            let is_unwritten = must_have_letters && letters().next().is_none();
+            let color = if !matches!(kind, Kind::Label | Kind::Button) {
+                None
+            } else if is_unwritten && quad.is_some() && is_in_viewport {
+                Some(NOTHING)
+            } else {
+                main_color(letters())
+            };
             placed.push((
                 place,
                 Node {
@@ -602,14 +691,15 @@ impl Tree {
                     y: node.rect.map(|rect| rect.y),
                     w: node.rect.map(|rect| rect.w),
                     h: node.rect.map(|rect| rect.h),
-                    color: style.and_then(|style| style.color).map(hex),
+                    color: color.map(hex),
                     background: quad.and_then(|quad| quad.background).map(hex),
-                    font_family: style.and_then(|style| style.font_family.clone()),
-                    font_size: style.and_then(|style| style.font_size),
-                    font_weight: style.and_then(|style| style.font_weight),
+                    font_family: None,
+                    font_size: None,
+                    font_weight: None,
                     radius: quad.map(|quad| round(quad.radius)),
                     opacity: None,
-                    visible: node.rect.is_some_and(|rect| rect.overlaps(whole)),
+                    visible: is_in_viewport && (!is_unwritten || quad.is_some()),
+                    declared: style.map(Declared::from),
                 },
             ));
         }
@@ -636,6 +726,7 @@ impl Tree {
                     radius: Some(round(quad.radius)),
                     opacity: None,
                     visible: quad.rect.overlaps(whole),
+                    declared: None,
                 },
             ));
         }
@@ -650,16 +741,19 @@ impl Tree {
                         n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
                                         node, as measured; null when it painted none there",
-                text_style: "color, font_family, font_size and font_weight are what the scene \
-                             file declares for the label with this text, not what was measured. \
-                             Where the file says nothing they are what the scene view draws \
-                             then: black, 16 pixels, weight 400, and no font_family. The font \
-                             that is drawn is the first declared one that is installed, which \
-                             the tree does not tell. A node with no label of its text in the \
-                             file has null for all four",
+                color: "the colour that most letters inside the rectangle were painted in, as \
+                        measured, with the opacity of the parents in its alpha; #00000000 for a \
+                        painted rectangle whose text has no letter",
+                font: "font_family, font_size and font_weight cannot be read, always null. The \
+                       rectangle of a label changes with all three",
+                declared: "what the scene file asks for in the label with this text, not what \
+                           was painted. Where the file says nothing it is what the scene view \
+                           draws then: black, 16 pixels, weight 400, and no font_family. Null \
+                           when the file has no label of this text",
                 opacity: "cannot be read, always null",
-                visible: "whether the rectangle reaches into the viewport. What a parent cuts \
-                          off, as a scrolling one does, still counts as visible",
+                visible: "whether the rectangle reaches into the viewport and, for a text, \
+                          whether a letter of it was painted. What a parent cuts off, as a \
+                          scrolling one does, still counts as visible when it is no text",
                 order: "painted rectangles in the order of painting; a node without one comes \
                         after the last node before it that has one",
                 unreadable_nodes: dump.unreadable,
@@ -755,8 +849,29 @@ mod tests {
         ]
     }
 
+    fn glyph([x, y]: [f64; 2], color: [u8; 4]) -> Glyph {
+        Glyph {
+            rect: Rect {
+                x,
+                y,
+                w: 8.,
+                h: 10.,
+            },
+            color: Some(color),
+        }
+    }
+
     fn build(dump: &UiaDump, quads: &[PaintedQuad], styles: &[TextStyle]) -> Value {
-        let tree = Tree::build(VIEWPORT, dump, quads, styles, STAGE).unwrap();
+        build_with(dump, quads, &[], styles)
+    }
+
+    fn build_with(
+        dump: &UiaDump,
+        quads: &[PaintedQuad],
+        glyphs: &[Glyph],
+        styles: &[TextStyle],
+    ) -> Value {
+        let tree = Tree::build(VIEWPORT, dump, quads, glyphs, styles, STAGE).unwrap();
         serde_json::to_value(tree).unwrap()
     }
 
@@ -780,7 +895,8 @@ mod tests {
                 "path": "1/0", "kind": "label", "text": "World Wide Web",
                 "x": 71.0, "y": 139.0, "w": 182.0, "h": 30.0,
                 "color": null, "background": null, "font_family": null, "font_size": null,
-                "font_weight": null, "radius": null, "opacity": null, "visible": true
+                "font_weight": null, "radius": null, "opacity": null, "visible": false,
+                "declared": null
             })
         );
         let paths: Vec<_> = tree["nodes"]
@@ -914,7 +1030,7 @@ mod tests {
     }
 
     #[test]
-    fn the_styles_of_the_scene_file_go_to_the_labels_with_their_text() {
+    fn the_styles_of_the_scene_file_are_kept_apart_from_what_was_painted() {
         let mut dump = modal();
         dump.nodes
             .push(node(2, "Text", "World Wide Web", [2535., 1340., 100., 20.]));
@@ -942,29 +1058,82 @@ mod tests {
         let tree = build(&dump, &[], &styles);
 
         let title = by_path(&tree, "1/0");
-        assert_eq!(title["color"], "#000000ff");
-        assert_eq!(title["font_family"], "Arial");
-        assert_eq!(title["font_size"], 24.0);
-        assert_eq!(title["font_weight"], 700);
+        assert_eq!(title["declared"]["color"], "#000000ff");
+        assert_eq!(title["declared"]["font_family"], "Arial");
+        assert_eq!(title["declared"]["font_size"], 24.0);
+        assert_eq!(title["declared"]["font_weight"], 700);
         let again = by_path(&tree, "1/3");
         assert_eq!(
-            again["font_size"], 10.0,
+            again["declared"]["font_size"], 10.0,
             "the second of two equal texts takes the second style"
         );
-        assert_eq!(again["color"], Value::Null);
+        assert_eq!(again["declared"]["color"], Value::Null);
         let button = by_path(&tree, "1/2");
         assert_eq!(
-            button["color"], "#ffffff80",
+            button["declared"]["color"], "#ffffff80",
             "a button has the style of its label"
         );
-        assert_eq!(button["font_size"], 14.0);
-        assert_eq!(button["font_weight"], 400);
-        assert_eq!(button["font_family"], Value::Null);
+        assert_eq!(button["declared"]["font_size"], 14.0);
+        assert_eq!(button["declared"]["font_weight"], 400);
+        assert_eq!(button["declared"]["font_family"], Value::Null);
         assert_eq!(
-            by_path(&tree, "1/1")["font_size"],
+            by_path(&tree, "1/1")["declared"],
             Value::Null,
             "no style for this text"
         );
+        for member in ["font_family", "font_size", "font_weight"] {
+            assert_eq!(title[member], Value::Null, "{member} was not measured");
+        }
+        assert_eq!(title["color"], Value::Null, "nothing was painted");
+    }
+
+    #[test]
+    fn a_text_has_the_colour_its_letters_were_painted_in() {
+        let black = TextStyle {
+            text: "World Wide Web".into(),
+            color: Some([0, 0, 0, 255]),
+            ..TextStyle::default()
+        };
+        let red = [255, 0, 0, 255];
+        let glyphs = [
+            glyph([72., 145.], [0, 0, 255, 255]),
+            glyph([90., 145.], red),
+            glyph([110., 145.], red),
+            glyph([80., 480.], [255, 255, 255, 128]),
+        ];
+        let tree = build_with(&modal(), &[], &glyphs, &[black]);
+
+        assert_eq!(by_path(&tree, "1/0")["color"], "#ff0000ff");
+        assert_eq!(by_path(&tree, "1/2")["color"], "#ffffff80", "the button");
+    }
+
+    #[test]
+    fn a_text_without_a_painted_letter_does_not_pass_for_one_on_show() {
+        let button = quad([63., 467., 354., 42.], [0, 128, 0, 255], 0.);
+        let glyphs = [glyph([72., 145.], [0, 0, 0, 0])];
+        let tree = build_with(&modal(), &[button], &glyphs, &[]);
+
+        let clear = by_path(&tree, "1/0");
+        assert_eq!(clear["color"], "#00000000", "painted, but transparent");
+        let lost = by_path(&tree, "1/1");
+        assert_eq!(lost["visible"], false);
+        assert_eq!(lost["color"], Value::Null);
+        let button = by_path(&tree, "1/2");
+        assert_eq!(button["visible"], true, "its rectangle was painted");
+        assert_eq!(button["color"], "#00000000", "its label was not");
+    }
+
+    #[test]
+    fn a_text_of_picture_letters_is_on_show_without_a_colour() {
+        let picture = Glyph {
+            color: None,
+            ..glyph([72., 145.], [0; 4])
+        };
+        let tree = build_with(&modal(), &[], &[picture], &[]);
+
+        let label = by_path(&tree, "1/0");
+        assert_eq!(label["visible"], true);
+        assert_eq!(label["color"], Value::Null);
     }
 
     #[test]
@@ -995,7 +1164,9 @@ mod tests {
             quad([0., 0., 480., 640.], [0x1f, 0x23, 0x29, 255], 0.),
             quad([500., 10., 20., 20.], [9, 9, 9, 255], 0.),
         ];
-        let tree = build(&dump, &quads, &[]);
+        let black = [0, 0, 0, 255];
+        let glyphs = [[72., 145.], [2., 85.]].map(|at| glyph(at, black));
+        let tree = build_with(&dump, &quads, &glyphs, &[]);
 
         assert_eq!(by_path(&tree, "1/0")["visible"], true);
         assert_eq!(by_path(&tree, "1/3")["visible"], false, "below the window");
@@ -1141,7 +1312,9 @@ mod tests {
         for member in [
             "nodes",
             "background_and_radius",
-            "text_style",
+            "color",
+            "font",
+            "declared",
             "opacity",
             "visible",
             "order",
@@ -1154,12 +1327,12 @@ mod tests {
     fn without_the_anchor_there_is_no_tree() {
         let mut dump = modal();
         dump.nodes.remove(1);
-        let error = Tree::build(VIEWPORT, &dump, &[], &[], STAGE).unwrap_err();
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE).unwrap_err();
         assert!(error.contains(ANCHOR), "{error}");
 
         let mut dump = modal();
         dump.ready = false;
-        let error = Tree::build(VIEWPORT, &dump, &[], &[], STAGE).unwrap_err();
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE).unwrap_err();
         assert!(error.contains("not ready"), "{error}");
     }
 
