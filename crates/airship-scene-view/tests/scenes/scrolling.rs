@@ -141,6 +141,22 @@ fn the_bar_of_a_row_lies_below_it(cx: &mut TestAppContext) {
     assert_eq!(scene.boxes("scroll", GREEN), [[0., 0., 432., 120.]]);
 }
 
+/// A browser has nothing to scroll to in content without a height.
+#[gpui::test]
+fn a_row_without_a_height_has_no_bar(cx: &mut TestAppContext) {
+    let height_of = |cx: &mut TestAppContext, height: Value| {
+        let part = || sized(json!(200), height.clone(), empty("#00FF00"));
+        let row = list("horizontal", vec![part(), part(), part()]);
+        let row = json!({ "type": "scroll_layout", "direction": "horizontal", "view": row });
+        let row = sized(json!("100%"), json!("auto"), row);
+        let mut scene = Scene::settled(cx, around(list("vertical", vec![row])));
+        let height = f32::from(scene.at("scroll").size.height);
+        (height, scene.has("scrollbar"))
+    };
+    assert_eq!(height_of(cx, json!("100%")), (0., false));
+    assert_eq!(height_of(cx, json!(40)), (55., true));
+}
+
 #[gpui::test]
 fn the_bar_is_on_the_left_where_text_runs_from_right_to_left(cx: &mut TestAppContext) {
     let mut scene = Scene::with(cx, modal(319.), Host::default(), |options| {

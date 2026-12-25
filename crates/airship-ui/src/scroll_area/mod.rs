@@ -337,7 +337,9 @@ impl Element for ScrollArea {
             .content
             .map(|id| window.layout_bounds(id).size)
             .unwrap_or_default();
-        let is_too_long = content.along(self.axis) > bounds.size.along(self.axis);
+        // A browser has nothing to scroll to in content without an area.
+        let is_too_long = content.along(self.axis) > bounds.size.along(self.axis)
+            && content.along(self.axis.invert()) > px(0.);
         let sizes = Sizes::of(self.width).filter(|_| is_too_long);
         if self.state.has_bar() != sizes.is_some() && !self.is_vertical() {
             window.request_animation_frame();
