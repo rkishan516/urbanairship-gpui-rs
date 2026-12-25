@@ -512,6 +512,31 @@ fn a_button_that_closes_the_scene_holds_the_answers_back() {
     }
 }
 
+/// Played on Web SDK 2.25.2 with exits of 0.9 to 1.1 s.
+#[test]
+fn answers_that_are_due_when_the_exit_is_over_stay_here() {
+    for (exit, late, is_told) in [(1000, 0.0, false), (1000, 0.02, false), (1040, 0.0, true)] {
+        let bye = button("bye", json!({ "button_click": ["dismiss"] }));
+        let views = vec![text("name", "text", false), save(), bye];
+        let fade = json!({ "out": { "type": "fade", "duration_milliseconds": exit } });
+        let mut stage = Stage::with_transition(fade, form("on_demand", views));
+        stage.send(SceneEvent::Displayed);
+        stage.lingers = true;
+        stage.tap("save");
+        stage.wait(0.4);
+        stage.tap("bye");
+        stage.take();
+        // Clocks tell that the time is over a little after it is.
+        stage.wait(f64::from(exit) / 1000. + late);
+        assert_eq!(stage.scene.next_deadline(), None);
+        stage.send(SceneEvent::Gone);
+        let has_told = stage
+            .take_report_types()
+            .contains(&"in_app_form_result".into());
+        assert_eq!(has_told, is_told, "{exit} ms, {late} s late");
+    }
+}
+
 /// In the order of the layout, whichever was pressed first, and one inside
 /// another before that one.
 #[test]

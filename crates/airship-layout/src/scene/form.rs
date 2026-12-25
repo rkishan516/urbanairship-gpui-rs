@@ -6,11 +6,11 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use super::SceneState;
 use super::field::{Field, FieldStatus, Input};
 use super::outcome::{Origin, PendingTap};
 use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect};
 use super::tree::Scope;
+use super::{Life, SceneState};
 use crate::model::{
     EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
@@ -273,7 +273,8 @@ impl SceneState {
     }
 
     /// When the validation in progress ends. `None` while a field is still
-    /// being checked, and when there is no validation.
+    /// being checked, when there is no validation, and when the scene is gone
+    /// by then.
     pub(super) fn verdict_at(&self, form: usize) -> Option<Duration> {
         let it = &self.forms[form];
         if it.status != FormStatus::Validating {
@@ -286,12 +287,19 @@ impl SceneState {
             }
             settled_at = settled_at.max(field.settled_at);
         }
-        Some(match it.mode {
+        let at = match it.mode {
             ValidationMode::OnDemand => it.asked_at.max(settled_at).saturating_add(VALIDATION_TIME),
             ValidationMode::Immediate => {
                 it.asked_at.saturating_add(VALIDATION_TIME).max(settled_at)
             }
-        })
+        };
+        let is_in_time = match self.life {
+            Life::Leaving {
+                until: Some(until), ..
+            } => at < until,
+            _ => true,
+        };
+        is_in_time.then_some(at)
     }
 
     /// Lets the second of every validation in progress begin anew. On the web

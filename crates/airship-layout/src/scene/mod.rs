@@ -111,6 +111,8 @@ enum Life {
     Leaving {
         resolution: Resolution,
         cause: Cause,
+        /// The end of the exit, if the layout says how long that takes.
+        until: Option<Duration>,
     },
     Over,
 }
@@ -441,6 +443,9 @@ impl SceneState {
             self.life = Life::Leaving {
                 resolution,
                 cause: self.cause,
+                until: self
+                    .stated_exit()
+                    .map(|exit| self.clock.saturating_add(exit)),
             };
             self.effects.push(SceneEffect::Dismiss { cancel });
         }
@@ -449,7 +454,9 @@ impl SceneState {
     /// Reports the end of the scene. Nothing comes after it.
     fn end(&mut self) {
         let resolution = match std::mem::replace(&mut self.life, Life::Over) {
-            Life::Leaving { resolution, cause } => {
+            Life::Leaving {
+                resolution, cause, ..
+            } => {
                 self.cause = cause;
                 resolution
             }

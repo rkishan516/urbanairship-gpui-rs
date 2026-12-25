@@ -366,7 +366,8 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   a new page, an edit in another form, or a value of the state that changes or expires. What leads to
   nothing does not count, such as another press of the same button, and neither do Escape, a press
   outside and a view that only dismisses. So a button that closes the scene within the second holds
-  the answers back, unless the exit takes longer than the second.
+  the answers back, unless the exit takes longer than the second. A verdict that would come just when
+  the exit ends (`transition.out.duration_milliseconds`) does not come.
 - Forms whose second ends at the same moment go out in the order of the layout, whichever button was
   pressed first, and a form inside another one before that one. The answers of such a form are then
   part of those of the form around it. Web 2.25.2 loses them if both end at once.
