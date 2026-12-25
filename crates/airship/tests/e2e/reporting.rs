@@ -99,6 +99,23 @@ async fn an_event_before_the_channel_is_refused_and_never_sent() {
 }
 
 #[tokio::test]
+async fn a_screen_shown_before_there_is_a_channel_is_reported_later() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.wait_for(app.airship.track_screen("welcome"))
+        .await
+        .unwrap();
+    app.wait_for(app.airship.clear_screen()).await.unwrap();
+    app.settle().await;
+    assert_eq!(app.server.requests_to("/warp9/"), []);
+
+    app.create_channel().await;
+    let screens = app.until_events("screen_tracking", 1).await;
+    assert_eq!(field(&screens, "/data/screen"), ["welcome"]);
+    app.finish().await;
+}
+
+#[tokio::test]
 async fn an_event_waits_while_a_channel_that_the_server_lost_is_replaced() {
     let app = App::registered().await;
     let lost = app.channel().id;
