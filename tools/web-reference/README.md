@@ -265,6 +265,8 @@ The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicat
 
 The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `placeholder`, `label`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `text_align` and `line_height`. The file also has `fonts`, the fonts the browser really drew with per computed font family.
 
+`visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out.
+
 `radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius.
 
 ## What was measured
@@ -318,6 +320,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - The shade is the placement's `shade_color`. A placement without one has no shade.
 - The `window_size` and the `orientation` of a placement selector follow the viewport and not the screen, which was 800x600 and landscape in every run. The size class comes from the longer side of the viewport, small below 1024 and large from 1920 on. At 600x1023 a `small` selector applied and at 600x1024 it did not. At 1919x900 a `large` selector did not apply and at 1920x900 it did. `displayBreakpoints` moves both limits.
 - A scene inherits the font of the page. A label without font families is drawn in the page's font, which is the browser's default serif on the harness page. `sans-serif` is Arial on Windows.
+- A label's line is 1.2 times its font size high, whatever line height the page has. A text input and a dropdown take the family and the size of the page's font, not those of their own text appearance. Its colours they do use. Where a layout asked for 15 px they were 16 px on the harness page, and 13 px on a page set to 13 px.
 - A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.
 - The current page of a pager takes the focus when a modal opens. Tab stays inside the modal. Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so. The arrow keys do not change the page.
 - Dark selectors of a layout follow the browser's colour scheme by default. `matchBrowserDarkMode: false` keeps the light colours.
