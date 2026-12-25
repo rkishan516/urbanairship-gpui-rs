@@ -48,7 +48,7 @@ pub struct Arrival {
     /// How a layout is presented: modal or banner.
     pub presentation: Option<String>,
     /// What the project calls the kind of message, such as `transactional`.
-    pub message_type: String,
+    pub message_type: Option<String>,
     pub priority: i64,
     pub handed_to: &'static str,
 }
