@@ -2,11 +2,12 @@ use std::rc::Rc;
 
 use gpui::{
     AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, InteractiveElement,
-    IntoElement, KeyContext, Modifiers, StatefulInteractiveElement, Styled, Window, actions,
-    canvas,
+    IntoElement, KeyContext, Modifiers, MouseButton, StatefulInteractiveElement, Styled, Window,
+    actions, canvas,
 };
 
 use crate::keys;
+use crate::layers::is_covered;
 use crate::presses::is_untouched;
 
 actions!(
@@ -258,7 +259,17 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
     let handler = Rc::new(handler);
     let by_request = handler.clone();
     element
-        .on_click(move |event, window, cx| handler(event, window, cx))
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            if is_covered() {
+                // The focus stays where it is.
+                window.prevent_default();
+            }
+        })
+        .on_click(move |event, window, cx| {
+            if !(matches!(event, ClickEvent::Mouse(_)) && is_covered()) {
+                handler(event, window, cx);
+            }
+        })
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
             by_request(&ClickEvent::default(), window, cx)
         })

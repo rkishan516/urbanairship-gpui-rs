@@ -253,9 +253,12 @@ impl SceneView {
 
     /// Whether the pointer shows that the words of a label can be selected.
     pub(crate) fn has_text_cursor(&self) -> bool {
-        self.host_style.selectable_text
-            && !self.texts.is_in_control
-            && !(self.is_banner() && self.state.is_message_tappable())
+        self.host_style.selectable_text && !self.is_in_what_is_tapped()
+    }
+
+    /// Whether what is drawn now is a part of something that takes taps as a whole.
+    pub(crate) fn is_in_what_is_tapped(&self) -> bool {
+        self.texts.is_in_control || (self.is_banner() && self.state.is_message_tappable())
     }
 
     /// Notes what a press hit. Something around it hears of the press later.

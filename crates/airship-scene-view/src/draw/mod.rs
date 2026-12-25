@@ -31,7 +31,7 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing, round_clip};
 use gpui::{
-    AnyElement, Context, ElementId, Hsla, IntoElement, MouseButton, Refineable, Role, SharedString,
+    AnyElement, Context, ElementId, Hsla, IntoElement, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
@@ -366,14 +366,11 @@ impl SceneView {
                 Button::stop_when_disabled,
             )
             .focus_ring(self.ring_of(view))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(if is_control(view) {
-                    Self::take_press
-                } else {
-                    Self::take_tap
-                }),
-            )
+            .on_press(cx.listener(if is_control(view) {
+                Self::take_press
+            } else {
+                Self::take_tap
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
             }))

@@ -7,12 +7,13 @@
 
 use std::cell::RefCell;
 use std::panic::Location;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     A11ySubtreeBuilder, AnyElement, App, Bounds, ContentMask, Corners, CornersRefinement, Edges,
     Element, ElementId, Fill, GlobalElementId, InspectorElementId, InteractiveElement,
-    Interactivity, LayoutId, ParentElement, Pixels, Refineable, RenderImage, Size,
+    Interactivity, LayoutId, ParentElement, Pixels, Point, Refineable, RenderImage, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Window,
     accesskit::{Node, Role},
     px,
@@ -49,6 +50,22 @@ impl RoundedRect {
     pub fn new(bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Self {
         let radii = radii.clamp_radii_for_quad_size(bounds.size);
         Self { bounds, radii }
+    }
+
+    fn contains(&self, point: Point<Pixels>) -> bool {
+        let Bounds { origin, size } = self.bounds;
+        let (left, top) = (point.x - origin.x, point.y - origin.y);
+        let (right, bottom) = (size.width - left, size.height - top);
+        let is_in = |radius: Pixels, across: Pixels, down: Pixels| {
+            let across = f32::from(radius - across).max(0.);
+            let down = f32::from(radius - down).max(0.);
+            across.hypot(down) <= f32::from(radius)
+        };
+        self.bounds.contains(&point)
+            && is_in(self.radii.top_left, left, top)
+            && is_in(self.radii.top_right, right, top)
+            && is_in(self.radii.bottom_left, left, bottom)
+            && is_in(self.radii.bottom_right, right, bottom)
     }
 
     pub fn is_square(&self) -> bool {
@@ -187,6 +204,24 @@ impl Drop for Inside {
 pub struct RoundClip<E> {
     element: E,
     ring: Option<Ring>,
+    reach: Reach,
+}
+
+/// Where a painted element can be pressed: not in the corners that are cut off, neither its own
+/// nor those of the outlines around it.
+#[derive(Clone, Default)]
+pub(crate) struct Reach(Rc<RefCell<Vec<RoundedRect>>>);
+
+impl Reach {
+    pub fn contains(&self, point: Point<Pixels>) -> bool {
+        self.0.borrow().iter().all(|shape| shape.contains(point))
+    }
+
+    fn note(&self, own: RoundedRect) {
+        let mut shapes = OUTLINES.with_borrow(Clone::clone);
+        shapes.push(own);
+        self.0.replace(shapes);
+    }
 }
 
 /// The mark of the keyboard focus on a [`RoundClip`].
@@ -203,6 +238,7 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
     RoundClip {
         element,
         ring: None,
+        reach: Reach::default(),
     }
 }
 
@@ -212,6 +248,12 @@ impl<E: Element + Styled> RoundClip<E> {
     pub fn focus_ring(mut self, ring: Option<FocusRing>) -> Self {
         let is_outside = false;
         self.ring = ring.map(|look| Ring { look, is_outside });
+        self
+    }
+
+    /// Keeps `reach` up to date.
+    pub(crate) fn reach(mut self, reach: Reach) -> Self {
+        self.reach = reach;
         self
     }
 
@@ -256,6 +298,7 @@ impl<E: Element + Styled> RoundClip<E> {
     fn cut_to_outlines(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> RoundedRect {
         let radii = radii_of(self.element.style(), bounds.size, window);
         let own = RoundedRect::new(bounds, radii);
+        self.reach.note(own);
         let Some(cut) = cut(own) else {
             return own;
         };

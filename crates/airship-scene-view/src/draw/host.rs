@@ -5,8 +5,8 @@ use airship_layout::model::{CustomView, Media, MediaType, View, WebView};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing};
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, hsla,
-    prelude::*, px, white,
+    AnyElement, AnyView, Context, FontWeight, SharedString, Window, div, hsla, prelude::*, px,
+    white,
 };
 
 use super::image::Picture;
@@ -237,7 +237,7 @@ impl SceneView {
             .text_size(px(14. * self.text_scale() as f32))
             .font_weight(FontWeight::MEDIUM)
             .hover(|style| style.opacity(0.9))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_press(cx.listener(Self::take_press))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(SceneViewEvent::OpenUrl(url.clone()));
             }))

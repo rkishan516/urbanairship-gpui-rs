@@ -7,6 +7,7 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{
     InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
+    is_covered,
 };
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
@@ -211,6 +212,9 @@ impl SceneView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {
+                    if is_covered() {
+                        return;
+                    }
                     this.note_press(PressOn::Field);
                     this.take_press(event, window, cx);
                 }),

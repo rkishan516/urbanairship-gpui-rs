@@ -3,7 +3,7 @@ use std::sync::Arc;
 use airship_layout::model::{
     Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
 };
-use airship_ui::{FocusRing, ScrollArea, ScrollState};
+use airship_ui::{FocusRing, Layers, ScrollArea, ScrollState};
 use gpui::{
     AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px, rgb,
 };
@@ -37,6 +37,7 @@ impl SceneView {
             _ => None,
         };
         let mut children = self.draw_backdrops(view.id, &container.backgrounds, inside, cx);
+        let mut layers = Layers::default();
         for item in &container.items {
             // In a container that hugs its content, a part of the height means a
             // part of what the other items need.
@@ -62,6 +63,8 @@ impl SceneView {
             let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
                 continue;
             };
+            let open_edges = style::open_edges(item.size, item.margin, is_rtl);
+            let child = layers.layer(child, open_edges, !self.is_in_what_is_tapped());
             let cell = style::place(div().flex(), item.position, is_rtl).child(child);
             let cell = if follows {
                 cell.absolute().inset_0()
@@ -135,7 +138,18 @@ impl SceneView {
                 .iter()
                 .any(|index| matches!(linear.items[*index].size.height, Dimension::Percent(_)));
 
+        let can_overlap = linear.items.iter().any(|item| {
+            let Margin {
+                top,
+                bottom,
+                start,
+                end,
+            } = item.margin;
+            [top, bottom, start, end].iter().any(|side| *side < 0.)
+        });
+
         let mut children = self.draw_backdrops(view.id, &linear.backgrounds, inside, cx);
+        let mut layers = Layers::default();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
             let mut slot = Slot::new(item.size, inside);
@@ -163,7 +177,17 @@ impl SceneView {
                     slot.corners.bottom_right = inside.corners.bottom_right;
                 }
             }
-            children.extend(self.draw_item(&item.view, slot, item.margin, window, cx));
+            let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
+                continue;
+            };
+            children.push(if can_overlap {
+                let open_edges = style::open_edges(item.size, item.margin, is_rtl);
+                let resets_cursor = !self.is_in_what_is_tapped();
+                let layer = layers.layer(child, open_edges, resets_cursor);
+                layer.into_any_element()
+            } else {
+                child
+            });
         }
 
         let layout = style::clip(StyleRefinement::default().flex().items_center());

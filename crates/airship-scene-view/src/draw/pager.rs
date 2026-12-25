@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
-use airship_ui::{FocusRing, focus_ring_layer, shows_focus_ring};
+use airship_ui::{FocusRing, focus_ring_layer, is_covered, shows_focus_ring};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, Context, Corners, Div, FocusHandle, KeyDownEvent,
     KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, accesskit::Live, canvas, div,
@@ -330,7 +330,7 @@ fn listen_for_gestures(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                if !std::mem::replace(&mut this.is_press_taken, true) {
+                if !is_covered() && !std::mem::replace(&mut this.is_press_taken, true) {
                     if this.is_dragged_by_pointer(node) {
                         this.note_press(PressOn::Pager);
                     }

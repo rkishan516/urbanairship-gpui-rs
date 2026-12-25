@@ -5,8 +5,8 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing};
 use gpui::{
-    AnyElement, Context, Div, ElementId, Hsla, MouseButton, Role, SharedString, Toggled, Window,
-    div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, Hsla, Role, SharedString, Toggled, Window, div,
+    prelude::*, px,
 };
 
 use super::squares::{Arrangement, Squares};
@@ -182,7 +182,7 @@ impl SceneView {
             // The score is dimmed as a whole.
             .opacity(1.)
             .focus_ring(FocusRing::Auto)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_press(cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let event = SceneEvent::ScoreSelected { input: node, score };
                 this.apply(event, window, cx);

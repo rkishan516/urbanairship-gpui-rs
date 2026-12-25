@@ -11,6 +11,7 @@ mod focus;
 mod focus_ring;
 mod font_features;
 mod keys;
+mod layers;
 mod modal;
 mod outline;
 mod over_pages;
@@ -36,6 +37,8 @@ pub use focus_ring::FocusRing;
 #[doc(hidden)]
 pub use focus_ring::focus_ring_layer;
 pub use font_features::font_features;
+#[doc(hidden)]
+pub use layers::{Layer, Layers, is_covered};
 pub use modal::{DismissReason, Modal};
 pub use over_pages::{HostPatch, HostShade, OverPages, over_pages};
 #[doc(hidden)]

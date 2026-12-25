@@ -18,6 +18,7 @@ use gpui::{
 };
 
 use crate::focus::{disable, shown_on_focus};
+use crate::layers::is_covered;
 use crate::scroll_area::WHEEL_LINE;
 pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
@@ -313,6 +314,10 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if is_covered() {
+            window.prevent_default();
+            return;
+        }
         if self.buffer.commit() {
             cx.emit(TextInputEvent::Changed);
         }
