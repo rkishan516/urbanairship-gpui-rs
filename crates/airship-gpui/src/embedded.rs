@@ -53,6 +53,9 @@ pub enum EmbeddedViewEvent {
 impl EventEmitter<EmbeddedViewEvent> for EmbeddedView {}
 
 impl EmbeddedView {
+    /// Makes the place for the messages with this embedded id, as `EmbeddedViewManager.create()`
+    /// of the web SDK does. A message that waits for the id is in the view from the start.
+    ///
     /// Shows only the placeholder if [`init`](crate::init) failed, or was not called yet.
     pub fn new(id: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let id = id.into();
@@ -100,6 +103,27 @@ impl EmbeddedView {
     /// The message in this view, also if the app does not draw the view yet.
     pub fn message(&self) -> Option<&MessageDetails> {
         Some(&self.message.as_ref()?.message.details)
+    }
+
+    /// Puts the message that waits for this view into it now, as `View.render()` of the web
+    /// SDK does, and returns it. GPUI paints it with the next frame.
+    ///
+    /// The view follows its messages by itself, but hears of a change only when GPUI runs its
+    /// tasks again. Call this where the app cannot wait for that, for example to read
+    /// [`message`](Self::message) right after what made a message come.
+    ///
+    /// A message that shows already stays as it is. `None` also in a view that leaves the
+    /// message to another one with the same id.
+    pub fn render_now(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<&MessageDetails> {
+        if let Some(slot) = self.slot.clone() {
+            slot.update(cx, |slot, cx| slot.refresh(window, cx));
+            self.sync(&slot, cx);
+        }
+        self.message()
     }
 
     fn sync(&mut self, slot: &Entity<Slot>, cx: &mut Context<Self>) {

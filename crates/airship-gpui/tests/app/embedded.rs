@@ -1,20 +1,45 @@
-use gpui::TestAppContext;
-use serde_json::json;
+use std::time::{Duration, Instant};
 
-use crate::support::{World, scene_on_screen, way_out};
+use airship_gpui::{EmbeddedView, MessageDetails};
+use gpui::{AppContext, TestAppContext};
+use serde_json::{Value, json};
+
+use crate::support::{App, World, scene_on_screen, way_out};
 
 const OFFER: &str = "see_deals";
 
-fn world() -> World {
+/// An offer for the place with this embedded id, which comes when the user opens `deals`.
+fn offer_for(embedded_id: &str) -> Value {
     let mut offer = scene_on_screen("deals", way_out(json!({})));
     offer["message"]["display"]["layout"]["presentation"] = json!({
         "type": "embedded",
-        "embedded_id": "home_hero",
+        "embedded_id": embedded_id,
         "default_placement": { "size": { "width": "100%", "height": 80 } },
     });
+    offer
+}
+
+fn world() -> World {
     let world = World::new();
-    world.set_messages(json!([offer]));
+    world.set_messages(json!([offer_for("home_hero")]));
     world
+}
+
+/// The user opens `deals`, and the SDK has a message for the place with this embedded id.
+/// GPUI stands still meanwhile, so no view has heard of it.
+fn open_deals_behind_gpui(app: &App, embedded_id: &str) {
+    futures::executor::block_on(app.airship.track_screen("deals")).unwrap();
+    let waiting = app.airship.embedded().messages(embedded_id);
+    let start = Instant::now();
+    while waiting.borrow().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(20), "no message");
+        std::thread::sleep(Duration::from_millis(1));
+        app.clock.advance(Duration::from_millis(100));
+    }
+}
+
+fn name_of(message: Option<&MessageDetails>) -> Option<String> {
+    message.map(|it| it.name.clone())
 }
 
 #[gpui::test]
@@ -49,6 +74,49 @@ fn a_message_that_the_server_takes_back_leaves_the_page(cx: &mut TestAppContext)
         .unwrap();
     app.until_seen("nothing-new");
     assert!(!app.sees(OFFER));
+}
+
+#[gpui::test]
+fn a_view_made_while_a_message_waits_has_it_from_the_start(cx: &mut TestAppContext) {
+    let world = World::new();
+    world.set_messages(json!([offer_for("side_note")]));
+    let mut app = world.launch(cx);
+    open_deals_behind_gpui(&app, "side_note");
+    let mut at_the_start = None;
+    app.add_view(|window, cx| {
+        let view = cx.new(|cx| EmbeddedView::new("side_note", window, cx));
+        at_the_start = name_of(view.read(cx).message());
+        view
+    });
+    assert_eq!(at_the_start.as_deref(), Some("deals"));
+    app.until_seen(OFFER);
+    app.until_events("in_app_display", 1);
+}
+
+#[gpui::test]
+fn a_view_draws_what_waits_for_it_as_soon_as_it_is_asked(cx: &mut TestAppContext) {
+    let mut app = world().launch(cx);
+    let hero = app.page.read_with(&app.window, |page, _| page.hero.clone());
+    let draw = |app: &mut App| {
+        hero.update_in(&mut app.window, |hero, window, cx| {
+            name_of(hero.render_now(window, cx))
+        })
+    };
+    assert_eq!(draw(&mut app), None);
+    assert!(app.sees("nothing-new"));
+
+    open_deals_behind_gpui(&app, "home_hero");
+    let before = hero.read_with(&app.window, |hero, _| name_of(hero.message()));
+    assert_eq!(before, None);
+    assert_eq!(draw(&mut app).as_deref(), Some("deals"));
+    app.until_seen(OFFER);
+    app.until_events("in_app_display", 1);
+
+    // The message that shows is not drawn anew.
+    assert_eq!(draw(&mut app).as_deref(), Some("deals"));
+    app.settle();
+    assert!(app.sees(OFFER));
+    assert_eq!(app.server.events_of_type("in_app_display").len(), 1);
 }
 
 /// Custom views, which the app draws inside a message.
