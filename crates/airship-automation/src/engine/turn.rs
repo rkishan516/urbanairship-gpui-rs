@@ -38,7 +38,9 @@ impl Engine {
         self.withdraw_from_former_contact();
         self.pass_time();
         if self.session != SessionState::default() {
-            self.observe_with_all(&TriggerEvent::State(self.session.clone()));
+            // For schedules that were not there yet, or not active, when the session began.
+            let state = TriggerEvent::State(self.session.clone());
+            self.observe_with_all(&state, self.core.clock.now_ms());
         }
         self.start_preparing();
         self.start_confirming();
@@ -237,7 +239,7 @@ impl Engine {
                     .next_turn_ms()
                     .filter(|_| takes_turn(prepared))
                     .unwrap_or(now_ms);
-                self.delay_ends_ms(entry)
+                self.delay_ends_ms(entry, now_ms)
                     .map(|ends_ms| ends_ms.max(turn_ms))
             };
             match opens_ms {
@@ -293,8 +295,7 @@ impl Engine {
     }
 
     /// `None` while the user is not where the message belongs.
-    fn delay_ends_ms(&self, entry: &Entry) -> Option<i64> {
-        let now_ms = self.core.clock.now_ms();
+    fn delay_ends_ms(&self, entry: &Entry, now_ms: i64) -> Option<i64> {
         let delay = &entry.schedule.delay;
         match delay.until_execution(entry.waited(now_ms), &self.surroundings, now_ms) {
             Wait::Over => Some(now_ms),
@@ -383,7 +384,7 @@ impl Engine {
                 let is_still_due = !self.must_wait(entry, &prepared)
                     && !entry.is_over(&self.ledger, now_ms)
                     && self
-                        .delay_ends_ms(entry)
+                        .delay_ends_ms(entry, now_ms)
                         .is_some_and(|at_ms| at_ms <= now_ms);
                 if is_still_due {
                     self.execute(id, prepared);

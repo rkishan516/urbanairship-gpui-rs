@@ -354,6 +354,176 @@ async fn a_new_schedule_sees_the_events_of_the_last_moments() {
     }
 }
 
+/// Each look at it takes a millisecond.
+struct RestlessClock(TestClock);
+
+#[async_trait]
+impl Clock for RestlessClock {
+    fn now_ms(&self) -> i64 {
+        self.0.advance(Duration::from_millis(1));
+        self.0.now_ms()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        self.0.sleep(duration).await;
+    }
+}
+
+fn restless_device() -> Device {
+    device_with(
+        |clock| Arc::new(RestlessClock(clock)),
+        |storage, _| Arc::new(storage),
+    )
+}
+
+/// A message on one trigger, edited on that day of December.
+fn edited(id: &str, day: usize, trigger: &str) -> Value {
+    let triggers = json!([{"type": trigger, "goal": 1}]);
+    let last_updated = format!("2025-12-{day:02}T00:00:00");
+    modal(
+        id,
+        json!({"last_updated": last_updated, "triggers": triggers}),
+    )
+}
+
+/// Makes a trigger of this type count.
+async fn happen(device: &Device, trigger: &str) {
+    match trigger {
+        "app_init" => device.emit(AppEvent::AppInit).await,
+        "foreground" => device.emit(AppEvent::Foreground).await,
+        "screen" => {
+            let name = Some("home".into());
+            device.emit(AppEvent::ScreenView { name }).await;
+        }
+        "url_match" => {
+            device
+                .automation
+                .set_url(&"app://main/shop".parse().unwrap());
+            settle().await;
+        }
+        _ => {
+            device
+                .emit(AppEvent::CustomEvent {
+                    name: "go".into(),
+                    value: Some(3.0),
+                    body: json!({}),
+                })
+                .await;
+        }
+    }
+}
+
+/// Closes one message after the other. Returns all of them in the order they showed.
+async fn show_all(device: &Device, count: usize) -> Vec<String> {
+    for _ in 0..count {
+        device.screen.finish().await;
+    }
+    device.screen.shown()
+}
+
+#[tokio::test]
+async fn messages_of_one_event_keep_their_order_when_the_listing_comes_after_it() {
+    for trigger in [
+        "app_init",
+        "foreground",
+        "screen",
+        "url_match",
+        "custom_event_count",
+        "active_session",
+    ] {
+        for (had_listing, count) in [(false, 2), (false, 6), (false, 20), (true, 2), (true, 6)] {
+            let device = restless_device();
+            if had_listing {
+                device.server.list(json!([]));
+            }
+            device.start().await;
+            let event = match trigger {
+                "active_session" => "app_init",
+                event => event,
+            };
+            happen(&device, event).await;
+            let id = |day: usize| format!("m{day:02}");
+            let messages = (1..=count).map(|day| edited(&id(day), day, trigger));
+            device.server.list(messages.collect());
+            settle().await;
+            let last_edited_first: Vec<_> = (1..=count).rev().map(id).collect();
+            assert_eq!(
+                show_all(&device, count).await,
+                last_edited_first,
+                "{trigger}, had a listing: {had_listing}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn what_happened_first_shows_first_when_the_listing_comes_after_both() {
+    for had_listing in [false, true] {
+        let device = Device::new(MemoryStorage::default());
+        if had_listing {
+            device.server.list(json!([]));
+        }
+        device.start().await;
+        happen(&device, "custom_event_count").await;
+        device.pass(5).await;
+        happen(&device, "screen").await;
+        device.server.list(json!([
+            edited("second", 20, "screen"),
+            edited("first", 5, "custom_event_count"),
+        ]));
+        settle().await;
+        assert_eq!(show_all(&device, 2).await, ["first", "second"]);
+    }
+}
+
+#[tokio::test]
+async fn a_delay_counts_from_the_event_when_the_listing_comes_after_it() {
+    let device = Device::new(MemoryStorage::default());
+    device.start().await;
+    device.custom_event("go").await;
+    device.pass(20).await;
+    device
+        .server
+        .list(json!([modal("m", json!({"delay": {"seconds": 60}}))]));
+    device.pass(39).await;
+    assert!(device.screen.shown().is_empty());
+    device.pass(1).await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+/// What one event does is done at one time, so the message edited last comes first.
+#[tokio::test]
+async fn one_event_is_one_moment_for_all_its_triggers() {
+    for (event, one, other) in [
+        (
+            "custom_event_count",
+            "custom_event_count",
+            "custom_event_value",
+        ),
+        ("app_init", "app_init", "active_session"),
+        ("foreground", "foreground", "active_session"),
+    ] {
+        for is_listed_before in [true, false] {
+            for (older, newer) in [(one, other), (other, one)] {
+                let messages = json!([edited("older", 5, older), edited("newer", 20, newer)]);
+                let device = restless_device();
+                if is_listed_before {
+                    device.server.list(messages.clone());
+                }
+                device.start().await;
+                happen(&device, event).await;
+                device.server.list(messages);
+                settle().await;
+                assert_eq!(
+                    show_all(&device, 2).await,
+                    ["newer", "older"],
+                    "{older} and {newer}, listed before: {is_listed_before}"
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn events_from_before_the_feature_was_switched_off_are_forgotten() {
     let device = Device::with(json!([])).await;
