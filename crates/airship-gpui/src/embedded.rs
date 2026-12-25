@@ -25,8 +25,10 @@ fn placeholder<E: IntoElement>(draw: impl Fn(&mut Window, &mut App) -> E + 'stat
 /// shows stays until it is closed, also when a more important one comes.
 ///
 /// The view is as wide as its parent, and as high as the message. A message whose height is a
-/// percentage takes it of the parent, so give the parent a height. Without a message the view
-/// is as high as its placeholder.
+/// percentage takes it of the parent, so give the parent a height. Without one, a percentage
+/// below 100 can cut the message off. If the parent is in a flex column, for example, a message
+/// with a height of 80 % shows only the upper 80 % of its content, and nobody can click the
+/// rest. Without a message the view is as high as its placeholder.
 ///
 /// A message counts as displayed when the view is first drawn with it. While the app does not
 /// draw the view, for example because it is in a hidden tab, a story in it stands still.
