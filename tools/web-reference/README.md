@@ -325,6 +325,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 
 - A scene with a pager and a form reports `in_app_page_view`, `in_app_form_display` and `in_app_display` when it opens, `in_app_button_tap` for a button, `in_app_pager_completed` when the last page is reached, `in_app_form_result` for a submitted form, and `in_app_resolution` with `in_app_pager_summary` about half a second after it closes. It also sends one `web_impression` to the metered usage endpoint.
 - Every dismissal of a shown scene is reported as `user_dismissed`. That includes a button with a dismiss or cancel behaviour and a banner whose time ran out.
+- A button with a cancel behaviour also ends the schedule for the page load. A further trigger event did not ask the delegate and showed nothing within 6 seconds. After a button with a dismiss behaviour the same event showed the scene again. Whether the cancellation outlives a reload was not measured.
 - A branching pager reports a `page_count` of -1 and no `in_app_pager_completed`.
 - The response type of a form's layout goes into `form_response_type` as it stands and is left out when the layout has none. The submitted form's own `response_type` is always `user_feedback`.
 - A text input for an email address is reported as `email_input`.
