@@ -166,11 +166,14 @@ fn waiting_for_one(reset: Option<Value>) -> Stage {
     Stage::new(with_state(views))
 }
 
+/// The buttons to tap, each with how often the trigger fires then.
+type Taps = &'static [(&'static str, usize)];
+
 /// Played on Web SDK 2.25.2 with the same taps.
 #[test]
 fn a_trigger_fires_whenever_the_state_comes_to_match() {
     let on = |key: &str, value: i32| Some(key_equals(key, json!(value)));
-    let cases: [(Option<Value>, &[(&str, usize)]); 5] = [
+    let cases: [(Option<Value>, Taps); 5] = [
         (
             None,
             &[("x=1", 1), ("x=1", 0), ("z=1", 0), ("x=2", 0), ("x=1", 1)],
