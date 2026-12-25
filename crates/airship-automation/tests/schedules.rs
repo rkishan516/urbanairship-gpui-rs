@@ -382,6 +382,74 @@ async fn places_with_urls_can_trigger() {
 }
 
 #[tokio::test]
+async fn every_report_of_a_place_is_one_visit() {
+    let twice = json!({"type": "url_match", "goal": 2, "path_groups": "/shop/*"});
+    let device = Device::with(json!([modal("m", json!({"triggers": [twice]}))])).await;
+    let shop = "app://main/shop/shoes".parse().unwrap();
+    for shown in [0, 1] {
+        device.automation.set_url(&shop);
+        settle().await;
+        assert_eq!(device.screen.shown().len(), shown);
+    }
+}
+
+#[tokio::test]
+async fn a_place_reported_before_the_first_listing_counts() {
+    let device = Device::new(MemoryStorage::default());
+    device.start().await;
+    device
+        .automation
+        .set_url(&"app://main/shop/shoes".parse().unwrap());
+    settle().await;
+    let visit = json!({"type": "url_match", "goal": 1, "path_groups": "/shop/*"});
+    device
+        .server
+        .list(json!([modal("m", json!({"triggers": [visit]}))]));
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+/// The path examples of the web guide for URL triggers. The two misses are not in the guide.
+#[tokio::test]
+async fn the_path_patterns_of_the_web_guide_match() {
+    for (pattern, path, matches) in [
+        ("/products*", "/products/1109/reviews", true),
+        ("/products*", "/products/reviews", true),
+        ("/products/reviews", "/products/reviews", true),
+        ("/products/reviews", "/products/1109/reviews", false),
+        ("/products/:id/reviews", "/products/1109/reviews", true),
+        ("/products/:id/reviews", "/products/reviews", false),
+        (
+            "/cart/:cart_id/checkout/complete",
+            "/cart/77/checkout/complete",
+            true,
+        ),
+    ] {
+        let trigger = json!({"type": "url_match", "goal": 1, "path_groups": pattern});
+        let device = Device::with(json!([modal("m", json!({"triggers": [trigger]}))])).await;
+        let url = format!("https://example.com{path}?utm_campaign=winter_clearance#my-anchor");
+        device.automation.set_url(&url.parse().unwrap());
+        settle().await;
+        let is_shown = !device.screen.shown().is_empty();
+        assert_eq!(is_shown, matches, "{pattern} for {path}");
+    }
+}
+
+#[tokio::test]
+async fn a_schedule_that_waits_for_a_region_is_kept_and_never_fires() {
+    let regions = json!([{"type": "region_enter", "goal": 1}, {"type": "region_exit", "goal": 1}]);
+    let device = Device::with(json!([
+        modal("r", json!({"triggers": regions})),
+        modal("m", json!({})),
+    ]))
+    .await;
+    device.emit(AppEvent::Foreground).await;
+    device.custom_event("go").await;
+    assert_eq!(device.screen.shown(), ["m"]);
+    assert_eq!(device.state("r").await, Some(Idle));
+}
+
+#[tokio::test]
 async fn schedules_related_by_the_ledger_share_a_limit() {
     let shared = json!({"limit": 1, "ledger_config": {"shared_id": "launch"},
         "limit_config": {"type": "shared"}});
