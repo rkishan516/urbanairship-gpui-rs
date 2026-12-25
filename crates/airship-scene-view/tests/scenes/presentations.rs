@@ -326,3 +326,10 @@ fn a_tall_window_is_not_small(cx: &mut TestAppContext) {
         assert_eq!(scene.at("panel").size.width, px(expected), "{window:?}");
     }
 }
+
+#[gpui::test]
+fn a_banner_is_a_region(cx: &mut TestAppContext) {
+    let view = banner("top", json!({}), column(vec![label("Hello")]));
+    let mut scene = Scene::open(cx, layout(&view));
+    assert_eq!(scene.names_of("Region").len(), 1);
+}

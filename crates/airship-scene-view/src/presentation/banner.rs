@@ -90,7 +90,7 @@ impl SceneView {
             .role(if is_tappable {
                 Role::Button
             } else {
-                Role::Group
+                Role::Region
             })
             .aria_label(self.title())
             .track_focus(&self.focus.clone().tab_stop(is_tappable))
