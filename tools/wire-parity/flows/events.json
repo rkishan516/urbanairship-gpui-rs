@@ -1,0 +1,29 @@
+{
+  "name": "events",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "event", "name": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "value": 0},
+    {"op": "event", "name": "fare_bought", "value": 1234.567891, "properties": {"text": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp", "count": 3, "share": 0.25, "new": true, "seats": ["4A", 5, false]}},
+    {"op": "event", "name": "fare_refunded", "value": -1e-06},
+    {"op": "event", "name": "route_saved", "value": 2147483.647, "properties": {}},
+    {"op": "event", "name": "route_opened"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "screen", "name": "home"},
+    {"op": "wait", "ms": 1200},
+    {"op": "screen", "name": "home"},
+    {"op": "wait", "ms": 1200},
+    {"op": "screen", "name": "fares"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

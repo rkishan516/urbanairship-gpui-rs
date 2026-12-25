@@ -1,0 +1,104 @@
+{
+  "flows": [
+    {
+      "name": "first-visit",
+      "covers": "a first visit with analytics on at create",
+      "runs": ["flows/first-visit.json"]
+    },
+    {
+      "name": "desktop",
+      "covers": "the start of a desktop app that switches analytics on after create, with a scene",
+      "runs": ["../web-reference/flows/desktop-flow.json"],
+      "scene": "../web-reference/flows/desktop-scene.json",
+      "scene_event": "app_opened"
+    },
+    {
+      "name": "second-start",
+      "covers": "a second start with kept storage, within a minute after the first",
+      "runs": ["flows/first-visit.json", "flows/create.json"]
+    },
+    {
+      "name": "sign-out",
+      "covers": "a sign-out that removes tags and attributes and resets the contact",
+      "runs": ["flows/sign-out.json"]
+    },
+    {
+      "name": "sign-out-everything",
+      "covers": "a sign-out that also switches data collection and every feature off",
+      "runs": ["flows/sign-out-everything.json"]
+    },
+    {
+      "name": "data-collection",
+      "covers": "data collection off and on again",
+      "runs": ["flows/data-collection.json"]
+    },
+    {
+      "name": "channel-tags",
+      "covers": "tags of the channel: unsorted, repeated, several edits in a row, an edit and its reverse, two groups",
+      "runs": ["flows/channel-tags.json"]
+    },
+    {
+      "name": "contact-attributes",
+      "covers": "attributes of the contact: several edits in a row, an edit and its reverse",
+      "runs": ["flows/contact-attributes.json"]
+    },
+    {
+      "name": "user-change",
+      "covers": "one named user after another, and the same one twice",
+      "runs": ["flows/user-change.json"]
+    },
+    {
+      "name": "locale-change",
+      "covers": "one locale after another, and the same one twice",
+      "runs": ["flows/locale-change.json"]
+    },
+    {
+      "name": "events",
+      "covers": "custom events and screens with values at the limits",
+      "runs": ["flows/events.json"]
+    },
+    {
+      "name": "deferred-message",
+      "covers": "an in-app message that the server decides on",
+      "runs": ["flows/deferred-message.json"]
+    },
+    {
+      "name": "later-start",
+      "covers": "a second start with kept storage after the refresh interval",
+      "runs": ["flows/create.json", "flows/create.json"],
+      "pause_ms": 330000,
+      "left_out": "waits five and a half minutes between its two runs"
+    },
+    {
+      "name": "audience-edits",
+      "covers": "tags and subscription lists of the contact, attributes and subscription lists of the channel, several groups in one edit",
+      "runs": ["flows/audience-edits.json"],
+      "left_out": "live_check has no op for contact.tags, contact.subscriptions, channel.attributes, channel.subscriptions and groups yet"
+    },
+    {
+      "name": "event-fields",
+      "covers": "a custom event with every field, and associated identifiers",
+      "runs": ["flows/event-fields.json"],
+      "left_out": "live_check has no op for identifiers and drops transaction_id, interaction_type and interaction_id of an event yet"
+    },
+    {
+      "name": "flags",
+      "covers": "feature flags, one of them decided by the server, and their interactions",
+      "runs": ["flows/flags.json"],
+      "left_out": "live_check has no op for flag.get and flag.interaction yet"
+    },
+    {
+      "name": "flags-before-create",
+      "covers": "feature flag and preference center calls before create, which the Web SDK refuses",
+      "runs": ["flows/flags-before-create.json"],
+      "may_fail": ["flag.get", "preference_center.list", "preference_center.get"],
+      "left_out": "live_check has no op for flag.get and preference_center.get yet"
+    },
+    {
+      "name": "preference-centers",
+      "covers": "preference center calls",
+      "runs": ["flows/preference-centers.json"],
+      "left_out": "live_check has no op for preference_center.list and preference_center.get yet"
+    }
+  ]
+}
