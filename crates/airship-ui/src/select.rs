@@ -502,7 +502,7 @@ impl Select {
                         cx.notify();
                     }
                 }))
-                .child(plain_text(label.clone(), self.letter_spacing, None));
+                .child(plain_text(one_line(label), self.letter_spacing, Some(1)));
             clickable(
                 row,
                 cx.listener(move |select, _, _, cx| select.choose(Some(ix), cx)),
@@ -516,7 +516,8 @@ impl Select {
             .occlude()
             .flex()
             .flex_col()
-            .w(trigger.size.width)
+            .min_w(trigger.size.width)
+            .max_w(window.viewport_size().width - px(8.))
             .max_h(self.room_for_options(window))
             .overflow_y_scroll()
             .track_scroll(&open.scroll)
@@ -561,17 +562,18 @@ impl Render for Select {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let spoken = self.selected().map(|option| option.name().clone());
         let selected = self.selected().map(|option| option.label.clone());
+        let shown = selected.as_ref().unwrap_or(&self.placeholder);
+        let words = plain_text(one_line(shown), self.letter_spacing, Some(1));
+        // The words keep their width, so that they are cut off and do not end in dots.
         let shown = div()
+            .flex()
             .flex_1()
             .min_w_0()
+            .overflow_x_hidden()
             .when(selected.is_none(), |shown| {
                 shown.text_color(self.colors.placeholder)
             })
-            .child(plain_text(
-                selected.unwrap_or_else(|| self.placeholder.clone()),
-                self.letter_spacing,
-                Some(1),
-            ));
+            .child(div().flex_none().min_w_full().child(words));
         let entity = cx.entity().downgrade();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -653,6 +655,15 @@ impl Render for Select {
         .when_some(self.open.as_ref(), |root, open| {
             root.child(self.render_options(open, window, cx))
         })
+    }
+}
+
+/// A label as a browser writes it, which makes a space of a line break.
+fn one_line(label: &SharedString) -> SharedString {
+    if label.contains(['\r', '\n']) {
+        label.replace(['\r', '\n'], " ").into()
+    } else {
+        label.clone()
     }
 }
 

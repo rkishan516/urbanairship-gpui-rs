@@ -91,6 +91,7 @@ pub struct TextInput {
     disabled: bool,
     required: bool,
     colors: InputColors,
+    selected_text: Option<Hsla>,
     letter_spacing: Pixels,
     style: StyleRefinement,
     focused_style: StyleRefinement,
@@ -139,6 +140,7 @@ impl TextInput {
             disabled: false,
             required: false,
             colors: InputColors::default(),
+            selected_text: None,
             letter_spacing: px(0.),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
@@ -203,6 +205,12 @@ impl TextInput {
 
     pub fn set_colors(&mut self, colors: InputColors, cx: &mut Context<Self>) {
         self.colors = colors;
+        cx.notify();
+    }
+
+    /// The colour of the text that is selected. Without one it keeps its own.
+    pub fn set_selected_text(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        self.selected_text = color;
         cx.notify();
     }
 

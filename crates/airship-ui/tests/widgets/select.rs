@@ -490,3 +490,92 @@ fn the_options_leave_the_control_in_sight(cx: &mut TestAppContext) {
         assert_eq!(edges, [from, to], "{count} options at {top}");
     }
 }
+
+/// A select in a box 100 px wide, with a line under its words.
+fn narrow<'a>(
+    labels: &[&'static str],
+    cx: &'a mut TestAppContext,
+) -> (Entity<Select>, &'a mut VisualTestContext) {
+    let options = labels.iter().map(|label| SelectOption::new(*label, *label));
+    let options: Vec<_> = options.collect();
+    let (stage, cx) = stage(
+        cx,
+        |window, cx| cx.new(|cx| Select::new(options, window, cx)),
+        |select, _, _| {
+            let trigger = div().debug_selector(|| "select".into());
+            trigger
+                .w(px(100.))
+                .line_height(px(ROW - 8.))
+                .underline()
+                .child(select.clone())
+                .into_any_element()
+        },
+    );
+    cx.simulate_resize(size(px(400.), px(300.)));
+    (stage.read_with(cx, |stage, _| stage.state.clone()), cx)
+}
+
+/// Where the lines under words are, as they are and as they show: left, top and width.
+fn lines(cx: &mut VisualTestContext) -> Vec<([f32; 3], [f32; 3])> {
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let edges = |it: gpui::Bounds<gpui::ScaledPixels>| {
+            [it.left(), it.top(), it.size.width].map(|it| it.as_f32() / scale)
+        };
+        let lines = window.painted_underlines().into_iter();
+        let lines = lines.map(|it| {
+            let shown = it.bounds.intersect(&it.content_mask.bounds);
+            (edges(it.bounds), edges(shown))
+        });
+        lines.collect()
+    })
+}
+
+/// Measured in Edge, which cuts the words off without dots, and writes a line break as a space.
+#[gpui::test]
+fn a_name_longer_than_the_control_is_cut_off(cx: &mut TestAppContext) {
+    let (select, cx) = narrow(&["Longer than the control", "Longer\nthan the control"], cx);
+    let mut shown = |value: &str| {
+        select.update_in(cx, |it, _, cx| it.set_selected(Some(value), cx));
+        lines(cx)
+    };
+    let first = shown("Longer than the control");
+    let [(whole, seen)] = first[..] else {
+        panic!("one line: {first:?}")
+    };
+    assert!(whole[2] > 150., "{first:?}");
+    assert!(seen[2] <= 100., "{first:?}");
+    assert_eq!(shown("Longer\nthan the control"), first);
+}
+
+/// As in a browser: the list is as wide as its longest name and at least as wide as the control.
+#[gpui::test]
+fn the_options_are_as_wide_as_their_longest_name(cx: &mut TestAppContext) {
+    let (select, cx) = narrow(&["a"], cx);
+    let press_open = |labels: &[&'static str], cx: &mut VisualTestContext| {
+        let options = labels.iter().map(|label| SelectOption::new(*label, *label));
+        select.update(cx, |it, cx| it.set_options(options.collect(), cx));
+        let focus = select.read_with(cx, |it, cx| it.focus_handle(cx));
+        crate::focus(cx, &focus);
+        press(cx, "enter");
+        let texts = lines(cx);
+        let border = SelectColors::default().options_border;
+        let quads = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let list = quads.0.iter().find(|quad| quad.border_color == border);
+        let list = list.expect("the options are drawn").bounds;
+        let width = list.size.width.as_f32() / quads.1;
+        (width, list.size.height.as_f32() / quads.1, texts)
+    };
+    let (width, ..) = press_open(&["a", "b"], cx);
+    assert_eq!(width, 100.);
+
+    let (width, height, texts) = press_open(&["a", "A name that is longer", "Two\nlines"], cx);
+    let longest = texts.iter().map(|it| it.1[2]).fold(0., f32::max);
+    assert!((width - longest - 18.).abs() < 1.1, "{width} for {longest}");
+    assert_eq!(height, 3. * ROW + 2.);
+
+    let long = "A name that is so long that no window of this size could ever show all of it";
+    let (width, height, _) = press_open(&["a", long], cx);
+    assert_eq!((width, height), (392., 2. * ROW + 2.));
+}

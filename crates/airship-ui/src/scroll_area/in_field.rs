@@ -21,7 +21,14 @@ pub(crate) struct FieldBar {
 impl FieldBar {
     /// How much narrower the text gets.
     pub fn room(self) -> Pixels {
-        px(Sizes::of(self.width).map_or(0., |sizes| sizes.bar))
+        self.width.room()
+    }
+}
+
+impl ScrollbarWidth {
+    /// How much narrower a bar makes what lies beside it.
+    pub fn room(self) -> Pixels {
+        px(Sizes::of(self).map_or(0., |sizes| sizes.bar))
     }
 }
 

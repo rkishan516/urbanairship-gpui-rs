@@ -84,6 +84,11 @@ pub(crate) fn field_width(letter: Pixels, widest: Pixels) -> Pixels {
     (letter.max(letter.round()) * 19.).ceil() + widest.round()
 }
 
+/// The room for text and scroll bar in a `<textarea>` whose height is known but not its width.
+pub(crate) fn area_width(letter: Pixels, bar: Pixels) -> Pixels {
+    (letter.max(letter.round()) * 20.).ceil() + bar
+}
+
 /// How high the row of an `<input>` is, which is `line-height: normal`. All lengths are in
 /// pixels of the screen, as browsers round each part of it to one of these.
 pub(crate) fn row_height(family: &str, ascent: Pixels, descent: Pixels, size: Pixels) -> Pixels {

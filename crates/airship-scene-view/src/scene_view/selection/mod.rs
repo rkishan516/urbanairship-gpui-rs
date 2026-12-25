@@ -17,8 +17,8 @@ use super::SceneView;
 use rules::{Part, PartKind, Place, Selection, Spot, Unit};
 
 /// What browsers on Windows put behind selected text, in the light and in the dark scheme.
-const BEHIND: u32 = 0x0041c6;
-const BEHIND_OPACITY: f32 = 0.8;
+pub(crate) const BEHIND: u32 = 0x0041c6;
+pub(crate) const BEHIND_OPACITY: f32 = 0.8;
 /// A press inside the selection that moves this far is no click.
 const DRAG_DISTANCE: Pixels = px(3.);
 

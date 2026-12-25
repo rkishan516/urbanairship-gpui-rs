@@ -27,6 +27,8 @@ pub(super) struct TextElement(pub(super) Entity<TextInput>);
 pub(super) struct Prepaint {
     layout: Rc<TextLayout>,
     placeholder: Option<TextLayout>,
+    /// The text in the colour of what is selected.
+    selected: Option<TextLayout>,
     /// The place of the text beside the bar.
     view: Bounds<Pixels>,
     scroll: Point<Pixels>,
@@ -176,6 +178,16 @@ impl Element for TextElement {
             (layout, hint) = lay_out(view.size.width);
         }
         let range = height(&layout, &hint) - view.size.height;
+        let focused = !input.disabled && input.focus.is_focused(window);
+        let selected = input.selected_text.filter(|_| focused);
+        let selected = selected.filter(|_| !input.buffer.selection().is_empty());
+        let selected = selected.map(|color| {
+            let shape = text.in_color(color);
+            let mut layout =
+                TextLayout::new(&shape, is_multi_line.then_some(view.size.width), window);
+            layout.align(align, view.size.width);
+            layout
+        });
         let layout = Rc::new(layout);
         let line_height = row_height(window);
         let (scroll, rows) = self.0.update(cx, |input, _| {
@@ -208,6 +220,7 @@ impl Element for TextElement {
         Prepaint {
             layout,
             placeholder: hint,
+            selected,
             view,
             scroll,
             frame: hitbox,
@@ -253,16 +266,29 @@ impl Element for TextElement {
             }
         };
         window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
+            let width = bounds.size.width;
+            let text = prepaint.placeholder.as_ref().unwrap_or(&prepaint.layout);
+            let mut areas = Vec::new();
             if focused && !selection.is_empty() {
-                for row in prepaint.layout.bounds_for_range(&selection) {
-                    window.paint_quad(fill(row + origin, colors.selection));
-                }
+                areas = prepaint.layout.bounds_for_range(&selection);
             }
-            prepaint
-                .placeholder
-                .as_ref()
-                .unwrap_or(&prepaint.layout)
-                .paint(origin, bounds.size.width, window, cx);
+            for area in &mut areas {
+                *area = *area + origin;
+                window.paint_quad(fill(*area, colors.selection));
+            }
+            match &prepaint.selected {
+                Some(selected) => {
+                    paint_around(&areas, window, |window| {
+                        text.paint(origin, width, window, cx);
+                    });
+                    for area in areas {
+                        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                            selected.paint(origin, width, window, cx);
+                        });
+                    }
+                }
+                None => text.paint(origin, width, window, cx),
+            }
             if focused && blink_on && selection.is_empty() {
                 let color = colors.caret.unwrap_or(window.text_style().color);
                 let mut at = origin + prepaint.layout.position(cursor);
@@ -296,6 +322,25 @@ impl TextElement {
             }
         });
     }
+}
+
+/// Paints everywhere but in `areas`, which lie below each other.
+fn paint_around(areas: &[Bounds<Pixels>], window: &mut Window, mut paint: impl FnMut(&mut Window)) {
+    let all = window.content_mask().bounds;
+    let mut paint_in = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
+        if left < right && top < bottom {
+            let bounds = Bounds::from_corners(point(left, top), point(right, bottom));
+            window.with_content_mask(Some(ContentMask { bounds }), &mut paint);
+        }
+    };
+    let mut top = all.top();
+    for area in areas {
+        paint_in(all.left(), top, all.right(), area.top());
+        paint_in(all.left(), area.top(), area.left(), area.bottom());
+        paint_in(area.right(), area.top(), all.right(), area.bottom());
+        top = area.bottom();
+    }
+    paint_in(all.left(), top, all.right(), all.bottom());
 }
 
 pub(super) fn to_text(position: Point<Pixels>, input: &TextInput) -> Point<Pixels> {

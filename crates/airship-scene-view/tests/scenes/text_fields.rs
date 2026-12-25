@@ -103,6 +103,167 @@ fn a_field_without_a_width_shrinks_to_its_container(cx: &mut TestAppContext) {
     assert_eq!(width(&mut scene, "name"), 150.);
 }
 
+/// Measured with the Web SDK, whose text areas without any size grow with their text.
+#[gpui::test]
+fn a_text_area_without_a_size_grows_inside_its_container(cx: &mut TestAppContext) {
+    let notes = auto(text_input("notes", "text_multiline", json!({})));
+    let column = list("vertical", vec![notes.clone()]);
+    let send = sized(json!(20), json!(20), button("send", json!({})));
+    let row = list("horizontal", vec![notes, send]);
+    for (content, widest) in [(column, 300.), (row, 280.)] {
+        let content = sized(json!(300), json!("auto"), content);
+        let mut scene = Scene::settled(cx, full(form(vec![list("vertical", vec![content])])));
+        assert_eq!(width(&mut scene, "notes"), 11.);
+        scene.fill("notes", "one");
+        assert!((width(&mut scene, "notes") - 38.8).abs() < 0.26);
+        scene.fill("notes", &["word"; 20].join(" "));
+        let size = scene.at("notes").size;
+        let is_full = widest - 48. < size.width.as_f32() && size.width.as_f32() <= widest + 0.26;
+        assert!(is_full, "{size:?} of {widest}");
+        assert!(size.height > px(60.), "{size:?}");
+    }
+}
+
+/// Measured with the Web SDK, where such a field is a `<textarea cols="20">`: 20 letters and the
+/// room for a scroll bar, whatever is in it.
+#[gpui::test]
+fn a_text_area_with_only_a_height_has_room_for_twenty_letters(cx: &mut TestAppContext) {
+    let notes = text_input("notes", "text_multiline", json!({}));
+    let notes = sized(json!("auto"), json!(60), notes);
+    let area = |notes: &Value| full(form(vec![list("vertical", vec![notes.clone()])]));
+    let mut scene = Scene::settled(cx, area(&notes));
+    assert_eq!(width(&mut scene, "notes"), 225.);
+    scene.fill("notes", &["word"; 60].join(" "));
+    assert_eq!(width(&mut scene, "notes"), 225.);
+    for (bar, wanted) in [(ScrollbarWidth::Thin, 220.), (ScrollbarWidth::None, 210.)] {
+        scene.host.host_style.set(HostStyle {
+            scrollbar_width: bar,
+            ..HostStyle::default()
+        });
+        scene.view.update(scene.cx, |_, cx| cx.notify());
+        scene.wait(0.5);
+        assert_eq!(width(&mut scene, "notes"), wanted, "{bar:?}");
+    }
+}
+
+/// Measured with the Web SDK on a page in the light and in the dark scheme.
+#[gpui::test]
+fn selected_text_is_white_on_the_blue_of_a_browser(cx: &mut TestAppContext) {
+    let look = json!({ "text_appearance": {
+        "font_size": 16, "color": hex("#00FF00"), "styles": ["underlined"],
+    } });
+    for (kind, dark_mode) in [("text", false), ("text", true), ("text_multiline", false)] {
+        let field = text_input("name", kind, look.clone());
+        let field = sized(json!(200), json!(40), field);
+        let area = full(form(vec![list("vertical", vec![field])]));
+        let mut scene = Scene::with(cx, area, Host::default(), move |options| {
+            options.environment.dark_mode = dark_mode;
+        });
+        scene.wait(0.5);
+        scene.fill("name", "abcd");
+        scene.press("home shift-right shift-right");
+        let origin = scene.at("name").origin.x.as_f32() + 5.;
+        // The lines under the letters show which of them have which colour.
+        let lines = scene.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let lines = window.painted_underlines().into_iter().map(|line| {
+                let shown = line.bounds.intersect(&line.content_mask.bounds);
+                let edges = [shown.left(), shown.right()].map(|x| x.as_f32() / scale - origin);
+                (edges.map(f32::round), line.color)
+            });
+            let lines = lines.filter(|([left, right], _)| left < right);
+            lines.collect::<Vec<_>>()
+        });
+        let green = rgb(0x00FF00).into();
+        assert_eq!(
+            lines,
+            [([19., 39.], green), ([0., 20.], gpui::white())],
+            "{kind}"
+        );
+        let selected = scene.at("name").origin + point(px(10.), px(20.));
+        let field = scene.at("name").origin + point(px(100.), px(20.));
+        assert_eq!(scene.color_at(field), 0xffffff);
+        assert_eq!(scene.color_at(selected), 0x3367d1);
+    }
+}
+
+/// As a browser does, which cannot tell such options apart afterwards.
+#[gpui::test]
+fn options_with_one_value_all_show_the_first_of_them(cx: &mut TestAppContext) {
+    let options = [
+        ("a", "Same"),
+        ("b", "Same"),
+        ("c", "First"),
+        ("c", "Second"),
+    ];
+    let options = options.map(|(value, label)| json!({ "reporting_value": value, "label": label }));
+    let options = json!({ "options": { "type": "default", "options": options } });
+    let field = sized(json!(200), json!(40), dropdown(options));
+    let mut scene = Scene::settled(cx, full(form(vec![list("vertical", vec![field])])));
+    scene.click("size");
+    scene.press("escape");
+    let shown = ["down"; 5].map(|key| {
+        scene.press(key);
+        let nodes = scene.spoken();
+        let select = nodes.iter().find(|node| node["role"] == "ComboBox");
+        select.expect("a dropdown")["value"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    let shown = shown.map(Option::unwrap_or_default);
+    assert_eq!(shown, ["Same", "Same", "First", "First", "First"]);
+}
+
+/// The list has the background of the dropdown on white, as in a browser.
+#[gpui::test]
+fn the_options_lie_on_the_background_of_the_dropdown(cx: &mut TestAppContext) {
+    let look = |color: &str| json!({ "font_size": 16, "color": hex(color) });
+    for (text, background, wanted) in [
+        ("#000000", Some("#FFEEDD"), 0xffeedd),
+        ("#FFFFFF", Some("#CC2200"), 0xcc2200),
+        ("#000000", Some("#80FF0000"), 0xff7f7f),
+        ("#000000", None, 0xffffff),
+        ("#FFFFFF", None, 0x212121),
+    ] {
+        let mut field = dropdown(json!({ "text_appearance": look(text) }));
+        if let Some(color) = background {
+            field = merged(field, json!({ "background_color": hex(color) }));
+        }
+        let field = sized(json!(200), json!(40), field);
+        let mut scene = Scene::settled(cx, full(form(vec![list("vertical", vec![field])])));
+        scene.click("size");
+        let below = scene.at("size").bottom_left() + point(px(100.), px(42.));
+        assert_eq!(scene.color_at(below), wanted, "{text} on {background:?}");
+    }
+}
+
+/// Measured with the Web SDK, for a column and for a row that is too narrow for its fields.
+#[gpui::test]
+fn fields_without_a_width_shrink_in_a_list(cx: &mut TestAppContext) {
+    let views = || {
+        let long = json!({ "place_holder": "Longer than what is there for it" });
+        let notes = text_input("notes", "text_multiline", json!({}));
+        let views = [
+            auto(text_input("name", "text", json!({}))),
+            sized(json!("auto"), json!(60), notes),
+            auto(dropdown(long)),
+        ];
+        let margin = json!({ "margin": { "start": 4, "end": 4 } });
+        views.map(|view| merged(view, margin.clone())).into()
+    };
+    let mut widths = |direction, space: i32| {
+        let narrow = sized(json!(space), json!("auto"), list(direction, views()));
+        let mut scene = Scene::settled(cx, full(form(vec![list("vertical", vec![narrow])])));
+        ["name", "notes", "size"].map(|field| width(&mut scene, field))
+    };
+    assert_eq!(widths("vertical", 150), [142.; 3]);
+    // The browser gives each the same share. Here the wider ones keep a little more.
+    let shares = widths("horizontal", 300);
+    let sum: f32 = shares.iter().sum();
+    assert!((sum - 276.).abs() < 1., "{shares:?}");
+    assert!(shares.iter().all(|share| *share > 70.), "{shares:?}");
+}
+
 #[gpui::test]
 fn a_field_with_a_width_keeps_it(cx: &mut TestAppContext) {
     let name = text_input("name", "text", json!({}));

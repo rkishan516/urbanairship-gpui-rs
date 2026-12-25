@@ -1,8 +1,8 @@
 use std::{ops::Range, sync::Arc};
 
 use gpui::{
-    App, Bounds, LineLayout, Pixels, Point, SharedString, Size, TextAlign, TextRun, Window,
-    WrapBoundary, WrappedLine, WrappedLineLayout, point, px, size,
+    App, Bounds, Hsla, LineLayout, Pixels, Point, SharedString, Size, TextAlign, TextRun,
+    UnderlineStyle, Window, WrapBoundary, WrappedLine, WrappedLineLayout, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -43,6 +43,25 @@ pub(super) struct TextShape {
     /// How far below the top of a row the letters stand.
     pub(super) baseline: Pixels,
     pub(super) letter_spacing: Pixels,
+}
+
+impl TextShape {
+    /// The same text in another colour.
+    pub(super) fn in_color(&self, color: Hsla) -> Self {
+        let runs = self.runs.iter().map(|run| TextRun {
+            color,
+            underline: run.underline.map(|line| UnderlineStyle {
+                color: Some(color),
+                ..line
+            }),
+            ..run.clone()
+        });
+        Self {
+            text: self.text.clone(),
+            runs: runs.collect(),
+            ..*self
+        }
+    }
 }
 
 /// Shaped text split into visual rows. Positions are relative to the top left of the text.

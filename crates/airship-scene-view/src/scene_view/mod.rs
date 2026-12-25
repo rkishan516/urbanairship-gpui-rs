@@ -28,7 +28,7 @@ use effects::told;
 pub(crate) use page_drag::{SLIDE, Track};
 use pager_gesture::PagerPress;
 pub(crate) use pager_gesture::{Under, note_front};
-pub(crate) use selection::{PressOn, Texts};
+pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
 
 use crate::check::can_display;
 use crate::draw::{Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage};
