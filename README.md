@@ -666,6 +666,7 @@ What users see:
 - Every `EmbeddedView` with one id shows a copy of the message, and closing one closes all.
 - A message shows even if your app does not draw its custom view, unless you set `Options::require_custom_views`.
 - Text in a scene that names only fonts the computer does not have is in Times New Roman on Windows, or the serif font elsewhere, as in a browser. Register your brand font with GPUI (`cx.text_system().add_fonts`), so that scenes find it.
+- A label in a scene that states no alignment starts at the left, as on the web.
 - Text in a scene without a size is 16 pixels high, `sans-serif` is Arial, and links are blue.
 - A scene that scrolls has a bar 15 pixels wide, and can be reached with tab.
 - The longer side of the window decides which design of a scene shows.
