@@ -707,6 +707,25 @@ class Trees(unittest.TestCase):
         _code, _report, err = self.diff(modal(), modal())
         self.assertNotIn("not judged", err)
 
+    def test_a_tree_of_a_later_moment_than_its_picture_cannot_be_compared(self):
+        moved = {**modal(), "same_moment": False}
+        still = {**modal(), "same_moment": True}
+        self.assertEqual(self.diff(still, still)[0], 0)
+
+        for reference, candidate, sides in (
+            (still, moved, ["candidate"]),
+            (moved, still, ["reference"]),
+            (moved, {**modal(y=300), "same_moment": False}, ["reference", "candidate"]),
+        ):
+            with self.subTest(sides=sides):
+                code, report, err = self.diff(reference, candidate)
+
+                self.assertEqual((code, report["verdict"]), (2, "not compared"))
+                self.assertEqual(report["of_two_moments"], sides)
+                self.assertIn(
+                    f"not compared: the window changed between the picture and the tree of the "
+                    f"{' and the '.join(sides)}", err)
+
     def test_a_tree_with_nothing_on_show_cannot_be_compared(self):
         nothing = tree()
         hidden = tree(node("label", "Page two", 560, 150, 320, 28, visible=False))

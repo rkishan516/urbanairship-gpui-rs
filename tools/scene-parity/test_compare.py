@@ -123,6 +123,25 @@ class Pictures(unittest.TestCase):
                         err,
                     )
 
+    def test_a_tree_of_a_later_moment_than_its_picture_cannot_be_compared(self):
+        still, moved = {**tree(), "same_moment": True}, {**tree(), "same_moment": False}
+        for reference, candidate, code, sides in (
+            (still, still, 0, None),
+            (still, moved, 2, "candidate"),
+            (moved, still, 2, "reference"),
+            (moved, moved, 2, "reference and the candidate"),
+        ):
+            with self.subTest(sides=sides):
+                got, report, err = self.compare(
+                    picture(), picture(), "--reference-tree", self.save("a.json", reference),
+                    "--candidate-tree", self.save("b.json", candidate), "--max-other-share", "1")
+
+                self.assertEqual(got, code)
+                if sides:
+                    self.assertEqual(report["verdict"], "not compared")
+                    self.assertIn(f"not compared: the window changed between the picture and the "
+                                  f"tree of the {sides}", err)
+
     def test_without_a_limit_nothing_is_judged(self):
         code, report, _err = self.compare(picture(), picture((30, 20, 20, 10, (0, 0, 0))))
 

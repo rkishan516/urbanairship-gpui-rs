@@ -482,6 +482,9 @@ pub struct Tree {
     pub written_as: BTreeMap<&'static str, Kind>,
     /// Kinds that the window can show without a node here.
     pub left_out: [&'static str; 3],
+    /// Whether the window looked the same before and after the nodes were read. If not, they may
+    /// be of a later moment than the picture.
+    pub same_moment: bool,
     pub nodes: Vec<Node>,
 }
 
@@ -816,6 +819,7 @@ impl Tree {
         glyphs: &[Glyph],
         styles: &[TextStyle],
         stage: [u8; 3],
+        same_moment: bool,
     ) -> Result<Self, String> {
         let located = locate(dump, viewport)?;
         let whole = Rect {
@@ -1135,6 +1139,7 @@ impl Tree {
             },
             written_as: BTreeMap::from([("icon", Kind::Image)]),
             left_out: ["pager", "icon", "indicator"],
+            same_moment,
             nodes: placed.into_iter().map(|(_, node)| node).collect(),
         })
     }
@@ -1251,7 +1256,7 @@ mod tests {
         glyphs: &[Glyph],
         styles: &[TextStyle],
     ) -> Value {
-        let tree = Tree::build(VIEWPORT, dump, quads, glyphs, styles, STAGE).unwrap();
+        let tree = Tree::build(VIEWPORT, dump, quads, glyphs, styles, STAGE, true).unwrap();
         serde_json::to_value(tree).unwrap()
     }
 
@@ -2232,12 +2237,12 @@ mod tests {
     fn without_the_anchor_there_is_no_tree() {
         let mut dump = modal();
         dump.nodes.remove(1);
-        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE).unwrap_err();
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE, true).unwrap_err();
         assert!(error.contains(ANCHOR), "{error}");
 
         let mut dump = modal();
         dump.ready = false;
-        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE).unwrap_err();
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], &[], STAGE, true).unwrap_err();
         assert!(error.contains("not ready"), "{error}");
     }
 

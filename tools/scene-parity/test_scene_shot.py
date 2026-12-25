@@ -121,6 +121,26 @@ def modal_with_image(url):
     }
 
 
+def pages_that_turn(seconds):
+    """A layout with pages that differ only in their words and turn by themselves."""
+    white, black = ({"default": {"type": "hex", "hex": colour, "alpha": 1}}
+                    for colour in ("#FFFFFF", "#000000"))
+    pages = [{
+        "identifier": f"page-{index}",
+        "automated_actions": [{"identifier": f"turn-{index}", "delay": seconds,
+                               "behaviors": ["pager_next_or_first"]}],
+        "view": {"type": "label", "text": f"Harbour {index}", "text_appearance": {
+            "font_size": 16, "color": black, "alignment": "start", "font_families": ["Arial"]}},
+    } for index in range(60)]
+    placement = {"size": {"width": 300, "height": 200}, "background_color": white,
+                 "position": {"horizontal": "center", "vertical": "center"}}
+    return {
+        "version": 1, "presentation": {"type": "modal", "default_placement": placement},
+        "view": {"type": "pager_controller", "identifier": "pages",
+                 "view": {"type": "pager", "items": pages}},
+    }
+
+
 def layout(presentation, placement):
     """A layout with nothing in it."""
     return {
@@ -201,6 +221,26 @@ class SceneShot(unittest.TestCase):
         code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
 
         self.assertEqual(code, 0, err + json.dumps(self.result(self.out / "run")["steps"]))
+
+    def test_a_tree_of_a_later_moment_than_its_picture_says_so(self):
+        flow = self.flow(
+            {"op": "wait", "ms": 700},
+            *({"op": "shot", "name": f"page-{index}"} for index in range(4)),
+        )
+        for name, seconds, still in (("turns", 0.1, False), ("rests", 600, True)):
+            with self.subTest(name=name):
+                scene, out = self.out / f"{name}.json", self.out / name
+                scene.write_text(json.dumps(pages_that_turn(seconds)), encoding="utf-8")
+
+                code, _said, err = run("--scene", scene, "--flow", flow, "--out", out)
+
+                self.assertEqual(code, 0, err)
+                steps = [it for it in self.result(out)["steps"] if it["op"] == "shot"]
+                trees = [json.loads((out / f"tree-page-{index}.json").read_text(encoding="utf-8"))
+                         for index in range(4)]
+                self.assertEqual([it.get("same_moment") for it in trees], [still] * 4)
+                self.assertEqual(["window changed" in (it.get("note") or "") for it in steps],
+                                 [not still] * 4)
 
     def test_the_picture_waits_for_the_images_of_the_scene(self):
         red = io.BytesIO()

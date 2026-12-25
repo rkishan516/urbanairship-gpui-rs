@@ -244,7 +244,7 @@ These steps are done in the window.
 - A point is `[x, y]` in pixels from the top left corner of the viewport.
 - `idle` means that no request is in flight and none has started for 500 ms.
 - A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
-- A `shot` takes the picture and then reads the tree. That takes about a second, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
+- A `shot` takes the picture and then reads the tree. That takes about a second, and longer on a busy computer. The scene goes on meanwhile, so `scene_shot` draws the window again after the reading. If anything in it changed, or a node vanished from two readings in a row, the tree may be of a later moment than the picture. The note of the step then says so, `same_moment` in the tree is `false`, and `compare.py` and `treediff.py` end with `not compared`. To compare a scene that moves by itself, take the picture while it rests. A scene that changes and is back at the start when the reading ends is not noticed.
 - A `click` on a text and a `type` read the tree first, so they take as long.
 - The script that reads the tree is a PowerShell that starts once, before the first step, when a step of the flow needs it. It has 75 seconds to start, which a busy computer can need, and 25 seconds for each answer. When the window has no tree after 5 seconds, the step fails.
 - A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is a control with a text of its own. The click goes to the middle of its rectangle, which holds other words when the link goes over several lines, so click such a link with `at`.
@@ -303,6 +303,7 @@ A tree has these members:
 | `sources` | where each group of members comes from, and how many nodes could not be read |
 | `written_as` | kinds that UI Automation does not tell from another kind, each with the kind that is written instead |
 | `left_out` | kinds that can be on screen without a node in the tree |
+| `same_moment` | whether the window looked the same before and after the nodes were read. When it is `false`, no tool calls the scene equal |
 | `nodes` | the nodes, in the order of painting |
 
 A node has these members. `null` means that `scene_shot` cannot tell.
@@ -359,7 +360,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 
 `treediff.py --help` lists the options with their defaults. The report goes to standard output or into the file that `--out` names.
 
-`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. Nodes without a text pair in their order only when the two rectangles cover at least half of the larger one. What is left it pairs by equal kind when the rectangles cover that much. A visible node without a text that still has no partner pairs with the closest visible one of its kind, so the report tells how far it moved. A filled box whose edges lie within 2 pixels of a label without a fill is the background of that label. The `verdict` is `same` when the viewports are equal, no pair differs, every visible node has a partner and no pair is visible in only one tree. The printed line ends with the counts of what the report lists and the verdict leaves out. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
+`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. Nodes without a text pair in their order only when the two rectangles cover at least half of the larger one. What is left it pairs by equal kind when the rectangles cover that much. A visible node without a text that still has no partner pairs with the closest visible one of its kind, so the report tells how far it moved. A filled box whose edges lie within 2 pixels of a label without a fill is the background of that label. The `verdict` is `same` when the viewports are equal, no pair differs, every visible node has a partner and no pair is visible in only one tree. The printed line ends with the counts of what the report lists and the verdict leaves out. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. It is `not compared` too when a tree is not of the moment of its picture, and `of_two_moments` names it. Otherwise it is `different`.
 
 | Member of the report | Content |
 | --- | --- |

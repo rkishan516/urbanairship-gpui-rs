@@ -563,6 +563,10 @@ def compare(reference_tree, candidate_tree, tolerance):
         name for name, side in (("reference", reference), ("candidate", candidate))
         if not any(map(shows_the_scene, side.nodes))
     ]
+    of_two_moments = [
+        name for name, tree in (("reference", reference_tree), ("candidate", candidate_tree))
+        if tree.get("same_moment") is False
+    ]
     return {
         "tolerance": tolerance,
         "viewport": {"reference": viewports[0], "candidate": viewports[1], "same": same_viewport},
@@ -570,8 +574,12 @@ def compare(reference_tree, candidate_tree, tolerance):
             "reference": len(reference.nodes), "candidate": len(candidate.nodes),
             "paired": len(pairs),
         },
-        "verdict": "not compared" if nothing_on_show else "same" if is_same else "different",
+        "verdict": (
+            "not compared" if nothing_on_show or of_two_moments
+            else "same" if is_same else "different"
+        ),
         "nothing_on_show": nothing_on_show,
+        "of_two_moments": of_two_moments,
         "differing": differing,
         "only_reference": only_reference,
         "only_candidate": only_candidate,
@@ -663,6 +671,13 @@ def main(argv=None):
         print(
             "treediff: not compared: no node is on show in the "
             + " and ".join(report["nothing_on_show"]),
+            file=sys.stderr,
+        )
+        return 2
+    if report["of_two_moments"]:
+        print(
+            "treediff: not compared: the window changed between the picture and the tree of the "
+            + " and the ".join(report["of_two_moments"]),
             file=sys.stderr,
         )
         return 2

@@ -17,6 +17,7 @@ pub const METHOD: &str = "the window is drawn again at scale 1 and that frame is
                           the renderer; the picture is its top left corner of the size of the \
                           viewport";
 
+#[derive(PartialEq)]
 pub struct Picture {
     pub image: RgbImage,
     pub quads: Vec<PaintedQuad>,
@@ -50,7 +51,7 @@ pub fn take(
 }
 
 /// The rectangles of the window as it draws itself now.
-pub fn quads(window: &mut Window, cx: &mut App) -> Vec<PaintedQuad> {
+fn quads(window: &mut Window, cx: &mut App) -> Vec<PaintedQuad> {
     draw_at_scale_one(window, cx);
     PaintedQuad::from_parts(&parts_of(window))
 }

@@ -1109,9 +1109,14 @@ def main(argv=None):
         above.extend(faults_of_letters(ink["texts"]))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
+    moved = [name.split()[0] for name, tree in trees if tree.get("same_moment") is False]
     not_compared = None
     if blank:
         not_compared = f"nothing is drawn in the {' and '.join(blank)}, which has one flat colour"
+    elif moved:
+        not_compared = (
+            "the window changed between the picture and the tree of the " + " and the ".join(moved)
+        )
     elif options.max_ink_distance is not None and ink["not_judged"] and not ink["texts"]:
         not_compared = f"none of the {len(ink['not_judged'])} texts stands on a flat colour"
     verdict = (
