@@ -66,6 +66,17 @@ test('naming an API host as allowed does not let a mock run reach it', () => {
   assert.throws(() => parseArguments(['--flow', 'f', '--out', 'o', '--allow-host', 'aswpapieu.com']), /never reaches/);
 });
 
+test('the push worker and the notification permission are left alone unless they are named', () => {
+  const needed = ['--flow', 'f', '--out', 'o'];
+  const plain = parseArguments(needed);
+  assert.equal(plain.pushWorker, undefined);
+  assert.equal(plain.notifications, undefined);
+  const named = parseArguments([...needed, '--push-worker', 'worker.js', '--notifications', 'denied']);
+  assert.equal(named.pushWorker, 'worker.js');
+  assert.equal(named.notifications, 'denied');
+  assert.throws(() => parseArguments([...needed, '--notifications', 'maybe']), /granted, denied or prompt/);
+});
+
 test('a mock run blocks every host it was not told about', () => {
   const urls = [
     'https://example.com/pixel.gif',
