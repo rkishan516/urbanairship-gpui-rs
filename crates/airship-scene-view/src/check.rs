@@ -25,7 +25,7 @@ impl fmt::Display for Obstacle {
             Self::WebPage { url } => {
                 // What follows the path can hold personal data, and this text goes to logs.
                 let page = url.split(['?', '#']).next().unwrap_or_default();
-                write!(f, "no web view shows {page}")
+                write!(f, "there is no web view to show {page}")
             }
         }
     }

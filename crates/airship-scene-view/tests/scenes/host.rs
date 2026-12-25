@@ -156,7 +156,7 @@ fn the_reason_against_a_page_leaves_out_what_follows_its_path() {
     };
     assert_eq!(
         obstacle.to_string(),
-        "no web view shows https://example.com/message"
+        "there is no web view to show https://example.com/message"
     );
 }
 
