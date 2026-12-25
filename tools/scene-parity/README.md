@@ -217,6 +217,8 @@ These steps are done in the window.
 - A point is `[x, y]` in pixels from the top left corner of the viewport.
 - `idle` means that no request is in flight and none has started for 500 ms.
 - A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
+- A `shot` takes the picture and then reads the tree. That takes one to three seconds, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
+- A `click` on a text and a `type` read the tree first, so they take as long.
 - A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is no element of its own, so click it with `at`.
 - A `drag` with `points` presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is an extra wait between the press and the first move.
 - The note of a `drag` step says how late its events came at most. When that number is large, the window saw a slower movement than the flow describes.
@@ -235,7 +237,7 @@ These steps are done in the window.
 | File | Content |
 | --- | --- |
 | `<name>.png` | the picture of a `shot` step, in the size of the viewport |
-| `tree-<name>.json` | the tree of the same moment |
+| `tree-<name>.json` | the tree, read right after the picture |
 | `result.json` | the record of the run |
 
 `result.json` has these members. Times in `t_ms` are milliseconds since the start of the run.
