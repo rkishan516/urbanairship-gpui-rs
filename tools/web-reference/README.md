@@ -139,7 +139,7 @@ Measured with Web SDK 2.25.2 in Edge 159.
 | `dom-<name>.txt` | the elements the SDK added to the page, as an outline |
 | `harness.log` | what the tool did, with times |
 
-A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `drag` and a `wheel` wait for the same before they start. A `click` or `type` waits up to 3 seconds for its target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
+A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `click` at a point, a `drag` and a `wheel` wait for the same before they start. A `click` on a text and a `type` wait up to 3 seconds for their target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
 
 ## The mock server's flags
 
@@ -239,7 +239,7 @@ A recording holds the time zone and the locale of the machine the browser ran on
 | `wait` | `ms` | |
 | `wait_for` | `what`, `timeout_ms` | `idle`, `scene` or `no_scene` |
 | `shot` | `name` | |
-| `click` | `text`, `index` from 0 | |
+| `click` | `text`, `index` from 0, or `at` | |
 | `drag` | `from`, `to`, `steps`, `step_ms`, `hold_ms`, or `points`, `hold_ms` | |
 | `wheel` | `at`, `dx`, `dy` | |
 | `type` | `label`, `text` | |
@@ -252,7 +252,11 @@ A recording holds the time zone and the locale of the machine the browser ran on
 - A failed step does not stop the run unless it has `"required": true`. `create` is always required.
 - Mouse and key input is synthetic input inside the headless page. Nothing touches the real pointer or keyboard.
 
-`drag` presses the left mouse button at `from`, moves to `to` in `steps` equal parts, one every `step_ms`, rests there for `hold_ms`, and releases. The defaults are 20 parts, 20 ms and 400 ms. `from` and `to` are `[x, y]` in pixels from the top left corner of the viewport.
+A point is `[x, y]` in pixels from the top left corner of the viewport.
+
+`click` with `at` clicks a point. It is for what has no text, such as a page dot or the shade around a modal.
+
+`drag` presses the left mouse button at the point `from`, moves to the point `to` in `steps` equal parts, one every `step_ms`, rests there for `hold_ms`, and releases. The defaults are 20 parts, 20 ms and 400 ms.
 
 A drag with a shape has `points` instead, a list of `[x, y, ms]`. It presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is a wait between the press and the first move, on top of the second point's own `ms`. Such a drag rests at its end only when `hold_ms` says so.
 
@@ -260,7 +264,7 @@ A `drag` returns `late_ms`, the longest delay of any of its events. The page saw
 
 `wheel` turns the mouse wheel once over the point `at`. `dx` and `dy` are pixels as a browser counts them, 0 and 120 by default. A positive `dy` shows what is further down.
 
-Two ops exist only here, and a flow that uses one cannot be run by the other tools. `web.eval` has `expression`, the body of `async (sdk) => { ... }`, and an optional `save_as`. `web.click_at` has `x` and `y`, for what has no name, such as the shade around a modal.
+One op exists only here, and a flow that uses it cannot be run by the other tools. `web.eval` has `expression`, the body of `async (sdk) => { ... }`, and an optional `save_as`.
 
 A promise of the SDK that has not settled after `--pending-after` is noted on the step as `pending`, and the run goes on. Setting the display delegate before `create` is such a call.
 

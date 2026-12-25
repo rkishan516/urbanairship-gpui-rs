@@ -26,7 +26,7 @@ export const SHARED_OPS = {
   wait: ['ms'],
   wait_for: ['what'],
   shot: ['name'],
-  click: ['text'],
+  click: oneOf(['text'], ['at']),
   drag: oneOf(['from', 'to'], ['points']),
   wheel: ['at'],
   type: ['label', 'text'],
@@ -36,7 +36,6 @@ export const SHARED_OPS = {
 /** Ops that only this runner knows. A flow that uses one cannot be run by the other tools. */
 export const WEB_ONLY_OPS = {
   'web.eval': ['expression'],
-  'web.click_at': ['x', 'y'],
 };
 
 const OPS = { ...SHARED_OPS, ...WEB_ONLY_OPS };
@@ -53,6 +52,7 @@ const TIME = { looks: 'a number from 0', fits: (value) => typeof value === 'numb
 
 /** What the members of the steps for the mouse look like. */
 const SHAPES = {
+  click: { at: POINT },
   drag: { from: POINT, to: POINT, points: POINTS, steps: COUNT, step_ms: TIME, hold_ms: TIME },
   wheel: { at: POINT, dx: NUMBER, dy: NUMBER },
 };

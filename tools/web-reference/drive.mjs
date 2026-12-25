@@ -777,6 +777,11 @@ async function run(options) {
       return undefined;
     },
     click: async (step) => {
+      if (step.at) {
+        await motionEnds();
+        await mouse(...step.at);
+        return undefined;
+      }
       const target = await targetOf(
         step,
         () => inPage('clickTarget', step.text, step.index ?? 0),
@@ -821,12 +826,6 @@ async function run(options) {
       await send('Input.dispatchKeyEvent', { type: event.text ? 'keyDown' : 'rawKeyDown', ...event });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: event.key, code: event.code, windowsVirtualKeyCode: event.windowsVirtualKeyCode });
       return { focus: await inPage('focus') };
-    },
-    // A click at a point, for what has no name to find it by, such as the shade around a modal.
-    'web.click_at': async (step) => {
-      await motionEnds();
-      await mouse(step.x, step.y);
-      return { x: step.x, y: step.y };
     },
     'web.eval': async (step, result) => {
       const value = took(await withSdk(`async (sdk) => { ${step.expression} }`, {}, result.index, options.pendingAfter), result);

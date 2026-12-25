@@ -221,6 +221,17 @@ test('a step that lacks a member, a wait for something unknown and an unknown ke
   });
 });
 
+test('a click needs the text of a control or the point it clicks, and not both', () => {
+  resolveFlow(flowWith([{ op: 'click', text: 'Continue' }, { op: 'click', at: [248, 499] }]), {});
+  const flow = flowWith([{ op: 'click' }, { op: 'click', text: 'Continue', at: [248, 499] }, { op: 'click', at: [248] }]);
+  assert.throws(() => resolveFlow(flow, {}), (error) => {
+    assert.match(error.message, /step 0 \(click\): needs either "text", or "at"/);
+    assert.match(error.message, /step 1 \(click\): needs either "text", or "at"/);
+    assert.match(error.message, /step 2 \(click\): "at" is not \[x, y\]/);
+    return true;
+  });
+});
+
 test('a drag needs its two ends or its list of points, in the shape a point has', () => {
   resolveFlow(flowWith([
     { op: 'drag', from: [400, 300], to: [100, 300] },
