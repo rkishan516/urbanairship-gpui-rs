@@ -53,7 +53,6 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
             json!(["in_app_display", {}]),
         ]
     );
-    scene.press("tab");
     scene.cx.simulate_input("Ada");
     scene.press("tab");
     scene.cx.simulate_input("London");
@@ -143,7 +142,7 @@ fn a_phone_number_has_a_country(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(form(vec![phone, submit()])));
     let country = scene.named("Country code");
     assert_eq!(country["value"], "US +1");
-    scene.press("tab down down enter");
+    scene.press("down down enter");
     let country = scene.named("Country code");
     assert_eq!(country["value"], "FR +33");
     scene.press("tab");

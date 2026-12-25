@@ -60,6 +60,8 @@ fn the_ring_of_the_app_is_only_for_what_a_page_has_as_a_button(cx: &mut TestAppC
         button_focus_ring: ring,
         ..HostStyle::default()
     });
+    // The first one has the focus from the start, without a ring until a key is pressed.
+    scene.press("shift-tab");
     for name in names {
         scene.press("tab");
         let is_plain = ["label", "switch"].contains(&name);

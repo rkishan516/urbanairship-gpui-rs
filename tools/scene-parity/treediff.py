@@ -168,8 +168,8 @@ def rings_of(tree):
 
 
 def is_left_out_ring(ring):
-    """Whether it is one of the two that the Web SDK draws when a scene opens and `scene_shot`
-    does not. Both have a strong colour, so compare.py sees them."""
+    """Whether it marks the focus of a scene that opens. Such a mark has a strong colour, so
+    compare.py sees it."""
     return ring.get("style") == "auto" or colour(ring.get("color")) == SCROLL_RING
 
 

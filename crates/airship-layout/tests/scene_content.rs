@@ -10,7 +10,7 @@ use airship_layout::scene::{
     AsyncViewError, AsyncViewPhase, SceneEffect, SceneEvent, Swipe, VideoPlayback,
 };
 use serde_json::{Value, json};
-use support::stage::{Stage, button, column, key_equals, label, setter, with_state};
+use support::stage::{Stage, button, column, find, key_equals, label, setter, with_state};
 
 fn video(identifier: &str) -> Value {
     json!({
@@ -185,6 +185,22 @@ fn content_replaces_the_placeholder_when_it_arrives() {
         json!(true),
         "new views join the state"
     );
+}
+
+#[test]
+fn a_view_knows_all_that_it_is_in() {
+    let mut stage = Stage::new(column(vec![async_view(json!({}))]));
+    let controller = stage.id("offer");
+    let list = column(vec![label("new", json!({}))]);
+    stage.send(SceneEvent::AsyncViewLoaded {
+        controller,
+        content: json!({ "type": "async_response", "view": list }),
+    });
+    let content = stage.scene.async_content(controller).unwrap();
+    let new = find(content, "new").unwrap();
+    let around: Vec<_> = stage.scene.with_parents(new).map(|it| it.id).collect();
+    let top = stage.scene.layout().view.id;
+    assert_eq!(around, [new, content.id, controller, top]);
 }
 
 #[test]

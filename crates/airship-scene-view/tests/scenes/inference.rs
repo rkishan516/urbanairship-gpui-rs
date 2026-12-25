@@ -82,7 +82,7 @@ fn sample() -> AirshipLayout {
 
 /// Whether the label stands in the pager, once nothing moves.
 fn is_on_page(scene: &mut Scene<'_>, text: &'static str) -> bool {
-    scene.wait(0.4);
+    scene.wait(0.6);
     let pages = scene.at("pages");
     scene.has(text) && pages.contains(&scene.at(text).center())
 }

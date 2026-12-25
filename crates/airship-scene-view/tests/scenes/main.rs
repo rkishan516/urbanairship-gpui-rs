@@ -19,6 +19,8 @@ mod images;
 mod inference;
 mod lists;
 mod modal;
+mod page_focus;
+mod page_presses;
 mod pagers;
 mod presentations;
 mod rings;

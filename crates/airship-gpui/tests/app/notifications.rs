@@ -13,7 +13,10 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use crate::support::{App, World, open_page, scene_on_screen, way_out};
+use crate::{
+    places::story,
+    support::{App, World, open_page, scene_on_screen, way_out},
+};
 
 pub const CARD: &str = "airship-notification-open";
 const DISMISS: &str = "airship-notification-dismiss";
@@ -331,6 +334,51 @@ fn the_keyboard_finds_the_page_when_its_card_went_before_the_message(cx: &mut Te
     app.until_gone("see_deals");
     app.settle();
     assert_eq!(app.focused(), app.own_button());
+}
+
+/// On the web a notification belongs to the system, where no page can take the keyboard from it.
+#[gpui::test]
+fn a_card_keeps_the_keyboard_from_a_story_in_the_page(cx: &mut TestAppContext) {
+    let mut scene = scene_on_screen("deals", story());
+    scene["message"]["display"]["layout"]["presentation"] = json!({
+        "type": "embedded",
+        "embedded_id": "home_hero",
+        "default_placement": { "size": { "width": "100%", "height": 80 } },
+    });
+    let world = World::new();
+    world.set_messages(json!([scene]));
+    let mut app = world.launch(cx);
+    app.opt_in();
+    app.show(lasting("boarding"));
+    app.press("f6");
+    let on_card = app.focused();
+
+    app.open_screen("deals");
+    app.until_events("in_app_page_view", 1);
+    app.settle();
+    assert_eq!(app.focused(), on_card, "the story opened");
+    app.until_events("in_app_page_view", 2);
+    app.settle();
+    assert_eq!(app.focused(), on_card, "its page turned");
+    app.press("escape");
+    app.settle();
+    assert_eq!(app.focused(), app.own_button());
+}
+
+#[gpui::test]
+fn a_dialog_with_pages_takes_the_keyboard_from_a_card(cx: &mut TestAppContext) {
+    let mut app = World::with_scene("deals", story()).launch(cx);
+    app.opt_in();
+    app.show(lasting("boarding"));
+    app.press("f6");
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    app.settle();
+    // From the page to its button.
+    app.press("tab");
+    app.press("enter");
+    app.until_gone("see_deals");
+    assert!(app.sees(CARD));
 }
 
 /// The last thing on the page that takes the keyboard.

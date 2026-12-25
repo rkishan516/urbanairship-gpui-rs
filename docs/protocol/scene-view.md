@@ -19,7 +19,7 @@ out `SceneEffect`s.
 
 | Presentation | Drawn as |
 | --- | --- |
-| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, it takes no focus when it opens, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
+| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
 | banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time goes on under the pointer, during a drag and while it has keyboard focus, as on the web. |
 | embedded | in place, in the middle of the host's element and by the rules in [layout.md](layout.md), except that a width in points ends at the margins too. It comes and goes at once, whatever `transition` says. Escape is left to the host. |
 
@@ -83,7 +83,7 @@ iOS SDKs count the same way.
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style, alignment and `kerning` from the layout. A field for one line that has no width of its own is as wide as an `<input>`: 20 letters of its font. A field for many lines starts with one row and grows. |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
-| `pager` | the page, and during a drag or a turn its neighbour. Turning takes 300 ms, a swipe needs 60 px or 20% of a narrow pager. |
+| `pager` | the page, and the pages beside it while they move, see [How pages turn](#how-pages-turn) |
 | `pager_indicator`, `story_indicator` | shapes and bars. A screen reader does not find them, whatever `content_description` says, as on the web. It finds the number of the page on the pager. A dot is at most 32 px high. The bars of a story are equal and lie in a row, whatever its `direction` and `sizing` say, as on the web. |
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
@@ -103,7 +103,7 @@ What a screen reader is told by itself, as Windows UI Automation raises it for a
 | When | Told |
 | --- | --- |
 | A modal opens | the opening of a dialog that has the first text of the scene as its name |
-| A pager turns | one polite status with the words of the page in reading order. "2 / 3" comes before them where a `pager_indicator` or `story_indicator` of the same `pager_controller` has `automated_accessibility_actions` with `announce`. The page that a scene opens with is not told. |
+| A pager turns | one polite status with the words of the page in reading order. It comes one frame after the focus is on the page, because a screen reader stops reading when the focus moves. "2 / 3" comes before the words where a `pager_indicator` or `story_indicator` of the same `pager_controller` has `automated_accessibility_actions` with `announce`, and where the focus was in the pager before. A focus that comes from outside has it read anyway, as the name of the pager. The page that a scene opens with is not told. |
 | A label with `is_accessibility_alert` appears, or its text changes | its `content_description`, or else its text, at once |
 | A wrong input | "Invalid input", at once |
 
@@ -111,6 +111,48 @@ In the web SDK a pager is a polite live region too. It ignores `is_accessibility
 the Android SDK follows as is done here.
 
 The example `show` and the script `listen.ps1` beside it tell these for any layout file.
+
+## How pages turn
+
+Buttons of the scene, the clock, gestures and a drag with the mouse turn pages. Keys, the wheel and a click on
+a dot do not. The rules and numbers are those of the Web SDK 2.25.2, measured with `tools/web-reference`:
+
+- A press becomes a drag at the first move of 8 px or more on one axis. The pages follow the pointer if it went
+  further sideways than up or down by then, and had not left the pager.
+- They follow 1:1, also outside of the pager, and by 0.35 of the way to a side without a page.
+- The release turns the page if the way since the press and 0.2 s more at the last speed come to more than a
+  quarter of the pager's width. One drag turns one page at most.
+- The last speed is measured from the last move but one. Only moves more than 30 ms after each other count.
+- Pages slide to their place in 500 ms on `cubic-bezier(0.25, 0.46, 0.45, 0.94)`, whatever turned them. A drag
+  takes them over where they are. Where the system asks for less motion they are there at once.
+- A page that comes by the clock ends a drag.
+
+A press on a pager can also be a gesture that the scene waits for:
+
+- A tap ends within 0.4 s and at most 30 px from where it began. The area where it ends is the one that was tapped.
+- From 0.4 s on a press holds the page, until the button comes up, wherever that is.
+- A swipe up or down goes 250 px or more and leans to a side by 15 degrees at most. It can take any time. It also
+  counts where `disable_swipe` keeps the pages from being dragged.
+- A tap and a swipe have to end on the pager.
+- A press that drags the pages is no tap, and holds the page only if it already did. It can still be a swipe up or
+  down. The scene then hears of the page first, of the end of the hold next, and of the swipe last.
+
+The view in front, under the pointer, decides what a press can be:
+
+| In front | Drags the pages | Holds the page, swipes up or down | Taps the page |
+| --- | --- | --- | --- |
+| the page and what it shows. Also words and boxes that have a tap of their own, videos, custom views and the gaps between the numbers of a `score` | yes | yes | yes |
+| a button, a checkbox, a radio button, a toggle, a number of a `score`. Also a disabled one | yes | yes | no |
+| a `text_input` or `dropdown_input` | no | yes | no |
+| a view over the pager, a `web_view`, a YouTube or Vimeo video | no | no | no |
+
+- The end of a drag of the pages presses nothing. Any other press on a button still presses it, whatever else it was,
+  if it ends on the button.
+- For a tap it counts where the button of the mouse comes up. A press that begins on a control and ends beside it taps
+  the page, and one that begins beside it and ends on it does nothing.
+- A view of the host keeps a press for itself if it stops the event.
+- A video file with controls keeps the mouse where `airship-webview` plays it. On the web a press on it counts for
+  the page too.
 
 ## Selecting text
 
@@ -120,11 +162,29 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 - Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
   an empty line in between. The text of a label button is left out.
 - A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
-- A pager with several pages turns when it is dragged, so its text is selected with clicks.
+- A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
+  select there.
 - A banner whose text is dragged stays where it is.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 
-Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
+## Where the focus goes
+
+Measured with the web SDK 2.25.2 in Chromium.
+
+| What opens | What gets the focus |
+| --- | --- |
+| a scene with a pager of two pages or more, in any presentation | the box around its page |
+| any other modal with a shade | its first tab stop, which can be a control, a `scroll_layout` or the box of a `pager_controller`. The dialog, if it has none |
+| any other scene | nothing. The app keeps the focus |
+
+- Each new page takes the focus, whatever turned it and whatever had the focus, also a control of the app. Only an
+  open modal keeps it from a page behind, and here also a notification card, as a notification of the system does.
+- A pager of two pages or more that appears later takes the focus too. Of several that appear at once the last one
+  gets it, or the one that is on the page of another.
+- Tab comes to the box of the `pager_controller`, then to the pager, to its page, and to what is on the page.
+- A `scroll_layout` is a tab stop even if it shows all.
+- The first focus passes over a `web_view`, a video and a `custom_view`. Tab comes to them afterwards. On the web it
+  comes to a `web_view` only if that lies between two other tab stops of the modal.
 
 ## Focus rings
 
@@ -133,8 +193,9 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 | What has the focus | Its mark |
 | --- | --- |
 | button, link, checkbox, radio button, toggle, score, a banner that is one button | the ring of the browser |
-| `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above the content |
-| `pager` | the ring of the browser, below the page |
+| `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above its background and its scroll bar, below what is in it |
+| `pager`, `pager_controller` | the ring of the browser, below what is in it |
+| a page of a pager | none |
 | `text_input`, `dropdown_input` | no ring. The border has 0.7 of its opacity |
 | a modal in which nothing takes the keyboard | the ring of the browser around the whole dialog |
 
@@ -195,6 +256,7 @@ Gradients and images that let the page through are not named.
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
+| Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a line at most 100 scores |
 | Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |
