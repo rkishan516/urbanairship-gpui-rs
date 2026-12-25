@@ -107,6 +107,18 @@ impl<'a> Desk<'a> {
         self.wait();
     }
 
+    /// The app closes these in one go, without a frame in between.
+    fn dismiss(&mut self, scenes: &[Entity<SceneView>]) {
+        self.cx.update(|window, cx| {
+            for scene in scenes {
+                scene.update(cx, |scene, cx| {
+                    scene.dismiss(Resolution::UserDismissed, window, cx);
+                });
+            }
+        });
+        self.cx.run_until_parked();
+    }
+
     /// The app takes all scenes away at once.
     fn remove_all(&mut self) {
         self.app.update(self.cx, |app, cx| {
@@ -248,6 +260,97 @@ fn a_scene_that_closes_leaves_the_user_where_they_are(cx: &mut TestAppContext) {
             assert_eq!(desk.stop(), "Home", "{what}");
         }
     }
+}
+
+/// The app closes all scenes in one go, or takes them away.
+fn close_at_once(first: usize, cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    let kinds: [(&str, Present); 3] = [("story", slot), ("dialog", dialog), ("banner", low)];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let (a, first) = kinds[first];
+    for (b, second) in kinds {
+        for (c, third) in kinds {
+            for has_field in [true, false] {
+                for order in orders.map(Some).into_iter().chain([None]) {
+                    let mut cx = cx.clone();
+                    let mut desk = Desk::new(&mut cx);
+                    let scenes = [first(story("a")), second(story("b")), third(story("c"))]
+                        .map(|it| desk.open(&it));
+                    if !has_field {
+                        desk.app.update(desk.cx, |app, cx| {
+                            app.has_field = false;
+                            cx.notify();
+                        });
+                        desk.wait();
+                    }
+                    if let Some(order) = order {
+                        desk.dismiss(&order.map(|it| scenes[it].clone()));
+                        desk.wait();
+                    }
+                    drop(scenes);
+                    desk.remove_all();
+                    let stop = desk.stop();
+                    let is_right = match has_field {
+                        true => stop == "Field",
+                        false => ["Home", "Send", "Last"].contains(&stop.as_str()),
+                    };
+                    if !is_right {
+                        wrong.push(format!("{a}, {b}, {c}, {order:?}, {has_field}: {stop}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_story_and_others_go_at_once(cx: &mut TestAppContext) {
+    close_at_once(0, cx);
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_dialog_and_others_go_at_once(cx: &mut TestAppContext) {
+    close_at_once(1, cx);
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_banner_and_others_go_at_once(cx: &mut TestAppContext) {
+    close_at_once(2, cx);
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_scene_closes_while_another_leaves(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (what, first, second) in PAIRS {
+        for closes_first in [0, 1] {
+            for gap in [50, 150, 250, 450] {
+                let mut cx = cx.clone();
+                let mut desk = Desk::new(&mut cx);
+                let mut scenes = [first(story("a")), second(story("b"))].map(|it| desk.open(&it));
+                scenes.rotate_left(closes_first);
+                for scene in scenes {
+                    desk.dismiss(&[scene]);
+                    desk.cx.executor().advance_clock(Duration::from_millis(gap));
+                    desk.cx.update(|window, cx| window.simulate_next_frame(cx));
+                    desk.cx.run_until_parked();
+                }
+                desk.remove_all();
+                let stop = desk.stop();
+                if stop != "Field" {
+                    wrong.push(format!("{what}, {closes_first} first, {gap} ms: {stop}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The scene closes itself, by its clock or by a hold, while the user is in another window.
