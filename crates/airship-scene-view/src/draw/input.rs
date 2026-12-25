@@ -11,6 +11,7 @@ use airship_ui::{
 use gpui::{
     AnyElement, App, BoxShadow, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
     StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, point, prelude::*, px,
+    relative,
 };
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
@@ -18,8 +19,9 @@ use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
 /// The room between the border of a field and its text.
-const PADDING: f32 = 10.;
-const MULTILINE_ROWS: f64 = 3.;
+const PADDING: f32 = 5.;
+/// How high a row in a field is in parts of the font size.
+const LINE_HEIGHT: f32 = 1.15;
 
 /// The fields that keep a caret, a selection or an open list between frames.
 #[derive(Default)]
@@ -70,13 +72,9 @@ impl SceneView {
     ) -> AnyElement {
         let is_multiline = input.input_type == TextInputType::TextMultiline;
         let placeholder = input.placeholder.clone().unwrap_or_default();
-        let mut look = self.look(view, &input.text_appearance, placeholder.into(), cx);
+        let mut look = self.look(view, &input.text_appearance, placeholder.into(), window);
         look.style = look.style.flex_1().min_w_0();
-        if is_multiline && hugs(slot.height) {
-            let line = self.font_size(&input.text_appearance) * 1.25;
-            let height = line * MULTILINE_ROWS + 2. * f64::from(PADDING);
-            look.style = look.style.min_h(style::points(height));
-        } else if is_multiline {
+        if is_multiline && !hugs(slot.height) {
             look.style = look.style.h_full();
         }
         let mut children = Vec::new();
@@ -135,7 +133,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let placeholder = dropdown.placeholder.clone().unwrap_or_default();
-        let mut look = self.look(view, &dropdown.text_appearance, placeholder.into(), cx);
+        let mut look = self.look(view, &dropdown.text_appearance, placeholder.into(), window);
         look.style = look.style.flex_1().min_w_0();
         let order = self.state.item_order(view.id);
         look.options = order
@@ -202,12 +200,14 @@ impl SceneView {
             .into_any_element()
     }
 
+    /// A field writes with the font and the size of the app around the scene,
+    /// as on the web. Only the rest comes from the layout.
     fn look(
         &self,
         view: &View,
         appearance: &TextAppearance,
         placeholder: SharedString,
-        cx: &mut Context<Self>,
+        window: &Window,
     ) -> Look {
         let name = self
             .description(view.id)
@@ -220,6 +220,7 @@ impl SceneView {
         let text = appearance.color.as_ref();
         let text = text.map_or(gpui::black(), |color| style::hsla(self.state.color(color)));
         let placeholder_color = appearance.place_holder_color.as_ref();
+        let size = window.text_style().font_size.to_pixels(window.rem_size());
         let ring = BoxShadow {
             color: self.focus_ring(),
             offset: point(px(0.), px(0.)),
@@ -228,13 +229,16 @@ impl SceneView {
             inset: true,
         };
         Look {
-            style: self.text_style(appearance, cx).p(px(PADDING)),
+            style: self
+                .text_look(appearance)
+                .text_size(size * self.text_scale() as f32)
+                .line_height(relative(LINE_HEIGHT))
+                .p(px(PADDING)),
             focused: StyleRefinement::default().shadow(vec![ring]),
             name,
             placeholder,
-            placeholder_color: placeholder_color.map_or(text.opacity(0.6), |color| {
-                style::hsla(self.state.color(color))
-            }),
+            placeholder_color: placeholder_color
+                .map_or(text, |color| style::hsla(self.state.color(color))),
             list_color: if text.l > 0.6 {
                 hsla(0., 0., 0.13, 1.)
             } else {

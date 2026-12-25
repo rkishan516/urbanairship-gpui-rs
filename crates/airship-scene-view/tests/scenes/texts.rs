@@ -1,6 +1,6 @@
 //! Where the words of a label and of a button are drawn.
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -180,4 +180,69 @@ fn a_text_without_a_size_has_16_pixels(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(column(vec![label])));
     let (left, right, _) = line(&mut scene);
     assert_eq!((left, right), (0., 96.), "a character is 0.6 of the size");
+}
+
+/// Asks for 15 points in a field, in an app that writes with 13.
+fn field_in_a_small_app<'a>(cx: &'a mut TestAppContext, kind: Value) -> Scene<'a> {
+    let field = json!({
+        "identifier": "field", "input_type": "text", "place_holder": "Your words",
+        "options": [{ "reporting_value": "a", "label": "First" }],
+        "text_appearance": {
+            "font_size": 15, "color": hex("#ff0000"), "styles": ["underlined"],
+        },
+    });
+    let mut scene = Scene::open(cx, full(form(vec![merged(field, kind)])));
+    scene.page.update(scene.cx, |page, cx| {
+        page.text_size = px(13.);
+        cx.notify();
+    });
+    scene.cx.run_until_parked();
+    scene.wait(0.5);
+    scene
+}
+
+#[gpui::test]
+fn a_field_takes_the_size_of_the_app_and_the_colour_of_the_layout(cx: &mut TestAppContext) {
+    for kind in ["text_input", "dropdown_input"] {
+        let mut scene = field_in_a_small_app(cx, json!({ "type": kind }));
+        let (left, right, _) = line(&mut scene);
+        assert_eq!((left, right), (5., 83.), "ten letters of 13 px in a {kind}");
+        let lines = scene.cx.update(|window, _| window.painted_underlines());
+        assert_eq!(
+            lines[0].color,
+            rgb(0xff0000).into(),
+            "the placeholder of a {kind}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_field_is_as_high_as_one_row_and_the_room_around_it(cx: &mut TestAppContext) {
+    for kind in [
+        json!({ "type": "text_input" }),
+        json!({ "type": "text_input", "input_type": "text_multiline" }),
+        json!({ "type": "dropdown_input" }),
+    ] {
+        let mut scene = field_in_a_small_app(cx, kind.clone());
+        let height = scene.at("field").size.height.as_f32();
+        assert!((height - 24.95).abs() <= 0.5, "{height} of {kind}");
+    }
+}
+
+/// Fonts such as Segoe UI are 1.33 times their size high, more than the row.
+#[gpui::test]
+fn a_field_shows_the_letters_that_reach_out_of_the_row(cx: &mut TestAppContext) {
+    let mut scene = field_in_a_small_app(cx, json!({ "type": "text_input" }));
+    let field = scene.at("field");
+    let clip = scene.cx.update(|window, _| {
+        let clip = window.painted_underlines()[0].content_mask.bounds;
+        let scale = window.scale_factor();
+        [clip.top(), clip.bottom()].map(|edge| edge.as_f32() / scale)
+    });
+    let above = field.center().y.as_f32() - clip[0];
+    let below = clip[1] - field.center().y.as_f32();
+    assert!(
+        above >= 13. * 1.33 / 2. && below >= 13. * 1.33 / 2.,
+        "{above} above and {below} below the middle"
+    );
 }

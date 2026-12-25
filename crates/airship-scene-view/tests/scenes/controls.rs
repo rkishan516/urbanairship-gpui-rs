@@ -300,14 +300,15 @@ fn text_inputs_take_text_of_every_kind(cx: &mut TestAppContext) {
             text_input("story", "text_multiline", json!({})),
         ])),
     );
-    let story = scene.at("story");
-    assert!(story.size.height > scene.at("name").size.height * 1.5);
     scene.fill("name", "Ada");
     scene.press("tab");
     scene.cx.simulate_input("36");
     scene.fill("story", "Once");
+    let one_row = scene.at("story").size.height;
     scene.press("enter");
     scene.cx.simulate_input("upon");
+    let grown = (scene.at("story").size.height - one_row).as_f32();
+    assert!((grown - 18.4).abs() <= 1., "a second row of {grown}");
     scene.click("send");
     let answers = scene.answers();
     assert_eq!(answers["name"], "Ada");

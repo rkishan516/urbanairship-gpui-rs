@@ -54,7 +54,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `stack_image_view` | images, icons and shapes over each other |
 | `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
 | `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. A pressed button fades unless its tap effect is `none`. |
-| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |
+| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style and alignment from the layout. A field for many lines starts with one row and grows. |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
 | `pager` | the page, and during a drag or a turn its neighbour. Turning takes 300 ms, a swipe needs 60 px or 20% of a narrow pager. |

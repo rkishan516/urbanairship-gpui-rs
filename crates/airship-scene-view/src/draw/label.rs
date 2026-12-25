@@ -219,12 +219,22 @@ impl SceneView {
         appearance: &TextAppearance,
         cx: &mut Context<Self>,
     ) -> StyleRefinement {
+        let style = self
+            .text_look(appearance)
+            .text_size(style::points(self.font_size(appearance)))
+            .line_height(relative(line_height(appearance) as f32));
+        match installed(&appearance.font_families, cx) {
+            Some(family) => style.font_family(family),
+            None => style,
+        }
+    }
+
+    /// The part of the text style that a field has in common with a label.
+    pub(super) fn text_look(&self, appearance: &TextAppearance) -> StyleRefinement {
         let color = appearance.color.as_ref();
         let style = StyleRefinement::default()
-            .text_size(style::points(self.font_size(appearance)))
-            .line_height(relative(line_height(appearance) as f32))
-            .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))));
-        let style = style.font_weight(weight(appearance));
+            .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))))
+            .font_weight(weight(appearance));
         let style = match (appearance.alignment, self.is_rtl()) {
             (Some(TextAlignment::Center), _) => style.text_center(),
             (Some(TextAlignment::End), false) | (Some(TextAlignment::Start) | None, true) => {
@@ -239,14 +249,10 @@ impl SceneView {
         } else {
             style
         };
-        let style = if appearance.has(TextStyle::Underlined) {
+        if appearance.has(TextStyle::Underlined) {
             style.underline()
         } else {
             style
-        };
-        match installed(&appearance.font_families, cx) {
-            Some(family) => style.font_family(family),
-            None => style,
         }
     }
 
