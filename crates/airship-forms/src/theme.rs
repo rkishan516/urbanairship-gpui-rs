@@ -3,6 +3,7 @@ use std::{collections::HashMap, rc::Rc};
 use airship_ui::Scheme;
 use gpui::{
     Display, Hsla, Pixels, Refineable, SharedString, StyleRefinement, Styled, Window, px, rgb,
+    transparent_black,
 };
 
 /// How the views of this crate look, in light and in dark windows.
@@ -59,7 +60,8 @@ pub enum Part {
     /// What a modal covers the window with. Its background has to be a plain colour, and its
     /// padding keeps the panel off the edges.
     Backdrop,
-    /// The box in a modal that holds the form and scrolls it.
+    /// The box in a modal that holds the form and scrolls it. It has the background, the border,
+    /// the corners and the shadow of [`Part::Form`] unless it gets its own.
     Panel,
     /// The cross of a modal.
     Close,
@@ -113,6 +115,36 @@ impl Theme {
         for (styles, scheme) in [(light, Scheme::Light), (dark, Scheme::Dark)] {
             let style = styles.entry(part).or_default();
             *style = change(std::mem::take(style), scheme);
+        }
+        self
+    }
+
+    /// Moves the box of the form to the panel of a modal. On the form it would scroll, and the
+    /// edge of the panel would cut off its corners.
+    pub(crate) fn for_modal(mut self) -> Self {
+        let PartStyles { light, dark } = &mut self.parts;
+        for (styles, palette) in [(light, self.light), (dark, self.dark)] {
+            let mut panel = StyleRefinement::default()
+                .bg(palette.background)
+                .rounded(self.corner_radius);
+            let form = styles.entry(Part::Form).or_default();
+            panel.refine(&StyleRefinement {
+                background: form.background.clone(),
+                border_color: form.border_color,
+                border_style: form.border_style,
+                border_widths: form.border_widths.clone(),
+                corner_radii: form.corner_radii.clone(),
+                box_shadow: form.box_shadow.clone(),
+                ..StyleRefinement::default()
+            });
+            *form = std::mem::take(form)
+                .bg(transparent_black())
+                .border_0()
+                .rounded_none()
+                .shadow_none();
+            let own = styles.entry(Part::Panel).or_default();
+            panel.refine(own);
+            *own = panel;
         }
         self
     }
