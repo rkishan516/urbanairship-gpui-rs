@@ -265,13 +265,31 @@ fn served(served: &Served) -> Vec<String> {
                        set up is not known here";
         return vec![unknown.to_owned()];
     }
-    let mut lines = vec![format!(
-        "the project serves {} in {} with remote data: {}, of which this SDK can display {}",
-        counted(served.automations, "automation"),
-        counted(served.remote_data_answers, "answer"),
-        counted(served.messages, "message"),
-        served.can_display
-    )];
+    let mut lines = Vec::new();
+    if served.app_answers == 0 {
+        // The server sends the data of a contact that is new to the install, and answers that
+        // the data of the app has not changed. The automations for everyone are in the latter.
+        let unknown = "the SDK received remote data for the contact only in this run, so what \
+                       the project serves to everyone is not known here";
+        lines.push(unknown.to_owned());
+        if served.automations == 0 {
+            return lines;
+        }
+        lines.push(format!(
+            "  to the contact it serves {}: {}, of which this SDK can display {}",
+            counted(served.automations, "automation"),
+            counted(served.messages, "message"),
+            served.can_display
+        ));
+    } else {
+        lines.push(format!(
+            "the project serves {} in {} with remote data: {}, of which this SDK can display {}",
+            counted(served.automations, "automation"),
+            counted(served.remote_data_answers, "answer"),
+            counted(served.messages, "message"),
+            served.can_display
+        ));
+    }
     for message in &served.cannot_display {
         let name = message.name.as_deref().unwrap_or_default();
         lines.push(format!(
@@ -332,9 +350,11 @@ mod tests {
         );
     }
 
+    /// A run in which one of the answers, if any came, was for the app.
     fn project(answers: usize, messages: usize) -> Served {
         Served {
             remote_data_answers: answers,
+            app_answers: answers.min(1),
             automations: messages,
             messages,
             can_display: messages,
@@ -349,6 +369,35 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("received no remote data"), "{lines:?}");
         assert!(!lines[0].contains("serves"), "{lines:?}");
+    }
+
+    #[test]
+    fn remote_data_for_the_contact_alone_does_not_tell_what_everyone_is_served() {
+        let nothing_for_the_contact = Served {
+            app_answers: 0,
+            ..project(3, 0)
+        };
+        let a_message_for_the_contact = Served {
+            app_answers: 0,
+            ..project(1, 1)
+        };
+
+        assert_eq!(
+            served(&nothing_for_the_contact),
+            [
+                "the SDK received remote data for the contact only in this run, so what the \
+                 project serves to everyone is not known here"
+            ]
+        );
+        assert_eq!(
+            served(&a_message_for_the_contact),
+            [
+                "the SDK received remote data for the contact only in this run, so what the \
+                 project serves to everyone is not known here",
+                "  to the contact it serves 1 automation: 1 message, of which this SDK can \
+                 display 1"
+            ]
+        );
     }
 
     #[test]

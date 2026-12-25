@@ -258,7 +258,7 @@ These rules apply to the recording, to every other file, and to everything that 
 | `shutdown` | How long the SDK took to shut down, and the error if the shutdown failed. The tool gives the SDK 10 seconds |
 | `storage` | Whether the install stays, and where |
 | `requests` | The numbers of requests that started, that got no answer, and that the SDK tried after the recording was closed |
-| `project` | The numbers behind the line `the project serves`, and each message that this SDK cannot display |
+| `project` | The numbers behind the line `the project serves`, and each message that this SDK cannot display. `app_answers` counts the answers with what the project serves to everyone |
 | `files` | The files of the run |
 | `notes` | What else the reader of the result needs to know |
 
@@ -298,7 +298,14 @@ cargo run -p airship --example live_check -- --flow tools/flows/sign-out.json --
 
 The directory holds the token of the contact. Keep it as safe as the app token.
 
-The SDK also keeps the remote data there. If the server answers 304 to every request for remote data, the run receives none, and `automations.json` lists no automation. The tool then prints `the SDK received no remote data in this run`.
+The SDK also keeps the remote data there. The server answers 304 to a request for remote data that has not changed, and the run then does not receive that data. `automations.json` lists only what the run received.
+
+| The run received | The tool prints | `automations.json` lists |
+| --- | --- | --- |
+| No remote data | `the SDK received no remote data in this run` | No automation |
+| Remote data for the contact only | `the SDK received remote data for the contact only in this run` | The automations for the contact |
+
+The second case happens when the contact changes on an install that has the remote data of the app. In both cases, the automations that the project serves to everyone are missing from the file. To list them, run the flow without `--storage`. A fresh install has no remote data, so the server sends it.
 
 ## Limits
 

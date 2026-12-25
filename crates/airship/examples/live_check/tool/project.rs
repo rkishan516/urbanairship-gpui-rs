@@ -16,6 +16,8 @@ const FILE: &str = "automations.json";
 const PAYLOAD: &str = "in_app_messages";
 const CONSTRAINTS: &str = "frequency_constraints";
 const CONTACT_LISTING: &str = "/api/remote-data-contact/";
+const APP: &str = "app";
+const CONTACT: &str = "contact";
 /// The trigger types that this SDK counts for, as `airship-automation` has them. It takes a
 /// schedule with any other type too, and that trigger never fires.
 const TRIGGER_TYPES: [&str; 13] = [
@@ -179,6 +181,10 @@ pub fn read(listings: &[Listing]) -> Project {
     if project.listings.is_empty() {
         let none = "the SDK received no remote data in this run";
         project.notes.push(none.to_owned());
+    } else if project.app_answers() == 0 {
+        let none = "the SDK received no remote data for the app in this run, so the automations \
+                    that the project serves to everyone are not listed here";
+        project.notes.push(none.to_owned());
     }
     project.note_silent_triggers();
     project
@@ -186,9 +192,9 @@ pub fn read(listings: &[Listing]) -> Project {
 
 fn source(listing: &Listing) -> &'static str {
     if listing.path.starts_with(CONTACT_LISTING) {
-        "contact"
+        CONTACT
     } else {
-        "app"
+        APP
     }
 }
 
@@ -213,6 +219,12 @@ fn text(value: &Value, name: &str) -> Option<String> {
 }
 
 impl Project {
+    /// How many of the answers hold what the project serves to everyone.
+    pub fn app_answers(&self) -> usize {
+        let from_app = self.listings.iter().filter(|it| it.source == APP);
+        from_app.count()
+    }
+
     /// The ids for which the SDK keeps a place where an embedded message shows.
     pub fn embedded_ids(&self) -> BTreeSet<String> {
         let ids = self
@@ -978,6 +990,22 @@ mod tests {
             BTreeSet::new(),
             "a modal has no place of its own"
         );
+    }
+
+    #[test]
+    fn answers_for_the_contact_alone_leave_a_note_that_the_listing_of_the_app_is_missing() {
+        let app = "/api/remote-data/app/key/web/";
+        let contact = "/api/remote-data-contact/web/contact-1";
+
+        let alone = read(&[listing(3, contact, json!([]))]);
+        let both = read(&[listing(1, app, json!([])), listing(3, contact, json!([]))]);
+
+        assert_eq!(alone.app_answers(), 0);
+        assert_eq!(alone.notes.len(), 1, "{:?}", alone.notes);
+        let note = &alone.notes[0];
+        assert!(note.contains("no remote data for the app"), "{note}");
+        assert_eq!(both.app_answers(), 1);
+        assert_eq!(both.notes, Vec::<String>::new());
     }
 
     #[test]

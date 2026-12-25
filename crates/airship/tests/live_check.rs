@@ -713,6 +713,53 @@ async fn storage_keeps_the_install_and_signing_out_leaves_the_contact() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_data_for_the_contact_alone_is_not_taken_for_all_that_the_project_serves() {
+    let bench = Bench::new().await;
+    list(&bench.server, json!([on_screen("on-home", "home")]));
+    let storage = bench.storage("install");
+    let features = json!(["contacts", "in_app_automation"]);
+    let idle = json!({"op": "wait_for", "what": "idle", "timeout_ms": 15000});
+    let start = bench.flow(
+        "start",
+        features.clone(),
+        json!([{"op": "create"}, idle.clone()]),
+    );
+    let leave = bench.flow(
+        "leave",
+        features,
+        json!([{"op": "create"}, {"op": "contact.reset"}, idle]),
+    );
+
+    let first = bench.run(&start, &["--storage", &storage]).await;
+    // The install has the remote data of the app by now, so the server answers that nothing
+    // changed. The contact is new to the install, and its remote data comes.
+    let second = bench.run(&leave, &["--storage", &storage]).await;
+
+    assert_eq!(first.code, 0, "{}", first.printed);
+    let told = "the project serves 1 automation";
+    assert!(first.printed.contains(told), "{}", first.printed);
+    let from_app = first.result()["project"]["app_answers"].as_u64();
+    assert!(from_app.is_some_and(|count| count > 0), "{}", first.printed);
+    assert_eq!(second.code, 0, "{}", second.printed);
+    let project = second.json("automations.json");
+    let sources: Vec<&str> = project["listings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| it["source"].as_str().unwrap())
+        .collect();
+    assert!(!sources.is_empty(), "{}", second.printed);
+    assert!(sources.iter().all(|it| *it == "contact"), "{sources:?}");
+    let wrong = "the project serves 0 automations";
+    assert!(!second.printed.contains(wrong), "{}", second.printed);
+    let told = "what the project serves to everyone is not known here";
+    assert!(second.printed.contains(told), "{}", second.printed);
+    assert_eq!(second.result()["project"]["app_answers"], 0);
+    let notes = project["notes"].to_string();
+    assert!(notes.contains("no remote data for the app"), "{notes}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn it_saves_what_the_project_serves() {
     let bench = Bench::new().await;
     let flow = bench.flow(

@@ -150,6 +150,9 @@ pub struct Counts {
 #[derive(Serialize)]
 pub struct Served {
     pub remote_data_answers: usize,
+    /// How many of those answers hold what the project serves to everyone. The others are for
+    /// the contact of the install.
+    pub app_answers: usize,
     pub automations: usize,
     pub messages: usize,
     pub can_display: usize,
@@ -710,6 +713,7 @@ impl Served {
             messages.partition(|it| it.can_display == Some(true));
         Self {
             remote_data_answers: project.listings.len(),
+            app_answers: project.app_answers(),
             automations: project.automations.len(),
             messages: shown.len() + unshown.len(),
             can_display: shown.len(),
