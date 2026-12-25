@@ -9,7 +9,7 @@ use std::time::Duration;
 use airship_layout::model::{AirshipLayout, AsyncViewAuth};
 use airship_layout::scene::{AsyncViewError, InputToValidate, InputVerdict};
 use airship_scene_view::{
-    HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
+    HostNeed, HostStyle, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
 use airship_ui::{Button, FocusScope, ImageLoader};
 use futures::FutureExt;
@@ -50,6 +50,9 @@ pub struct Host {
     /// Whether the app has a model for typed text, and whether it can be used.
     pub text_model: Option<bool>,
     pub texts: RefCell<Vec<TextToInfer>>,
+    pub host_style: Cell<HostStyle>,
+    /// How often the scene asked for the style since the last time.
+    pub style_questions: Cell<usize>,
 }
 
 /// What the model of the app was asked, and the way to answer by hand.
@@ -71,6 +74,11 @@ impl SceneServices for Host {
         } else {
             Arc::new(|_| async { Ok(PIXEL.to_vec()) }.boxed())
         }
+    }
+
+    fn host_style(&self, _: &Window, _: &App) -> HostStyle {
+        self.style_questions.set(self.style_questions.get() + 1);
+        self.host_style.get()
     }
 
     fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {

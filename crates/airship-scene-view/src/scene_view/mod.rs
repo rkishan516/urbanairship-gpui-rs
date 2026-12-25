@@ -26,6 +26,7 @@ pub(crate) use pager_gesture::{Press, Wheel};
 use crate::check::can_display;
 use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
 use crate::event::SceneViewEvent;
+use crate::host_style::HostStyle;
 use crate::presentation::{BannerMotion, exit_duration};
 use crate::services::SceneServices;
 
@@ -86,6 +87,9 @@ pub(crate) enum Phase {
 pub struct SceneView {
     pub(crate) state: SceneState,
     pub(crate) services: Rc<dyn SceneServices>,
+    /// The answer of the services for the frame that is being drawn.
+    #[allow(dead_code)] // The rings, scroll bars and texts that read it follow.
+    pub(crate) host_style: HostStyle,
     pub(crate) phase: Phase,
     /// An embedded scene can be on a part of the app that does not show.
     is_on_page: bool,
@@ -167,6 +171,7 @@ impl SceneView {
         Self {
             state: SceneState::new(layout, options.environment, options.seed),
             services,
+            host_style: HostStyle::default(),
             phase,
             is_on_page: true,
             focus,
@@ -335,6 +340,7 @@ impl Render for SceneView {
             self.show(window, cx);
         }
         self.draws_progress = false;
+        self.host_style = self.services.host_style(window, cx);
         let scene: AnyElement = self.present(window, cx);
         self.plan_tick(window, cx);
         let later = std::mem::take(&mut self.later);

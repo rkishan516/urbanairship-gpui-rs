@@ -6,7 +6,7 @@ use airship::{
 };
 use airship_forms::Registration;
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
-use airship_scene_view::{HostNeed, HostView};
+use airship_scene_view::{HostNeed, HostStyle, HostView};
 use airship_ui::{Scheme, ToastAlign, ToastEdge};
 use gpui::{AnyView, App, SharedString, Window};
 use url::Url;
@@ -16,6 +16,7 @@ type OpenPreferenceCenter = Rc<dyn Fn(&str, &mut App)>;
 type OpenWindow = Rc<dyn Fn(&mut App)>;
 type OpenUrl = Rc<dyn Fn(&str, bool, &mut App) -> bool>;
 type OnRegistration = Rc<dyn Fn(&Registration, &mut App)>;
+type AskHostStyle = Rc<dyn Fn(&Window, &App) -> HostStyle>;
 type Share = Rc<dyn Fn(&str, &mut App)>;
 
 /// What [`init`](crate::init) needs from the app. Only the configuration is required.
@@ -42,6 +43,7 @@ pub(crate) struct Hooks {
     pub words: Words,
     /// The app's own, or `None` to follow the window.
     pub scheme: Option<Scheme>,
+    pub host_style: AskHostStyle,
     pub breakpoints: Breakpoints,
     /// Whether a message waits for all of its custom views.
     pub requires_custom_views: bool,
@@ -179,6 +181,7 @@ impl Options {
                 preference_center_text: PreferenceCenterText::default(),
                 words: Words::default(),
                 scheme: None,
+                host_style: Rc::new(|_, _| HostStyle::default()),
                 breakpoints: Breakpoints::default(),
                 requires_custom_views: false,
             },
@@ -283,6 +286,17 @@ impl Options {
     /// theme of a form or prompt, counts more.
     pub fn scheme(mut self, scheme: Scheme) -> Self {
         self.hooks.scheme = Some(scheme);
+        self
+    }
+
+    /// How scenes look where a web page would decide it with its stylesheet: scroll bars, focus
+    /// rings and the colour scheme. Without this they look as on a page that has none.
+    ///
+    /// Asked each time a scene is drawn, so it can read the theme of the app. After a change,
+    /// draw the windows again with `cx.refresh_windows()`. A scheme in it counts more than
+    /// [`scheme`](Self::scheme).
+    pub fn host_style(mut self, style: impl Fn(&Window, &App) -> HostStyle + 'static) -> Self {
+        self.hooks.host_style = Rc::new(style);
         self
     }
 
