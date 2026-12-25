@@ -8,7 +8,7 @@
 //! plain colour that lets the page through is no hole: the page shows it itself.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     panic::Location,
     rc::Rc,
     time::Duration,
@@ -25,6 +25,7 @@ use wry::{
     dpi::{LogicalPosition, LogicalSize},
 };
 
+use super::curtain::{Cloth, Curtain};
 use crate::{
     guest::{self, Arrival, Keyboard},
     outline::{Area, Outline},
@@ -34,11 +35,13 @@ use crate::{
 /// How often a web view looks whether its browser still runs.
 const LOOK: Duration = Duration::from_secs(1);
 
+/// A GPUI window and, inside it, the window of a web view.
+pub(super) type Windows = (w::HWND, w::HWND);
+
 /// A web view inside a GPUI window.
 pub(crate) struct Web {
     view: WebView,
-    /// The GPUI window and, inside it, the window of the web view.
-    windows: Option<(w::HWND, w::HWND)>,
+    windows: Option<Rc<Windows>>,
     placed: Cell<Option<Placement>>,
     /// `None` while all of it shows.
     outline: RefCell<Option<Outline>>,
@@ -47,6 +50,8 @@ pub(crate) struct Web {
     /// Whether a shade lies over all of it.
     is_shaded: Cell<bool>,
     ignores_mouse: Cell<bool>,
+    /// Lies over the parts that shades cover, from the first one on.
+    curtain: OnceCell<Rc<Curtain>>,
     /// How many elements paint it.
     painted: Cell<usize>,
     /// What it loads when it shows for the first time.
@@ -71,9 +76,9 @@ impl Web {
         address: Option<String>,
         on_painted: impl Fn(bool) + 'static,
     ) -> Rc<Self> {
-        let windows = window_of_thread(parent).and_then(|top| {
+        let windows = window_of_thread(w::GetCurrentThreadId(), parent).and_then(|top| {
             let child = child_of(&top, view.hwnd().0 as isize)?;
-            Some((top, child))
+            Some(Rc::new((top, child)))
         });
         if windows.is_none() {
             tracing::warn!("the window of a web view was not found, so it is not clipped");
@@ -86,6 +91,7 @@ impl Web {
             shades: RefCell::default(),
             is_shaded: Cell::new(false),
             ignores_mouse: Cell::new(false),
+            curtain: OnceCell::new(),
             painted: Cell::new(0),
             address: Cell::new(address),
             keyboard: Cell::default(),
@@ -115,7 +121,7 @@ impl Web {
 
     /// A window that is not enabled gets no mouse. The GPUI window under it does.
     fn enable(&self) {
-        if let Some((_, child)) = &self.windows {
+        if let Some((_, child)) = self.windows.as_deref() {
             child.EnableWindow(!self.ignores_mouse.get() && !self.is_shaded.get());
         }
     }
@@ -148,7 +154,7 @@ impl Web {
 
     /// Puts it in front of the other web views of the window.
     pub(crate) fn raise(&self) {
-        let Some((_, child)) = &self.windows else {
+        let Some((_, child)) = self.windows.as_deref() else {
             return;
         };
         let raised = child.SetWindowPos(
@@ -159,6 +165,27 @@ impl Web {
         );
         if let Err(error) = raised {
             tracing::warn!(%error, "a web view did not come to the front");
+        }
+        if let Some(curtain) = self.curtain.get() {
+            curtain.adjust();
+        }
+    }
+
+    /// Keeps the mouse from the part that `outline` shows.
+    fn drape(&self, outline: Option<Outline>, window: &mut Window, cx: &mut App) {
+        let (Some(windows), Some(placed)) = (&self.windows, self.placed.get()) else {
+            return;
+        };
+        let cloth = outline.map(|outline| Cloth {
+            place: Area::on_screen(placed.bounds, placed.scale),
+            outline,
+        });
+        if self.curtain.get().is_none() && cloth.is_some() {
+            self.curtain
+                .get_or_init(|| Curtain::new(windows.clone(), window, cx));
+        }
+        if let Some(curtain) = self.curtain.get() {
+            curtain.hang(cloth);
         }
     }
 
@@ -178,7 +205,7 @@ impl Web {
 
     /// Leaves of it what `outline` says.
     fn cut(&self, outline: Option<Outline>) {
-        let Some((_, child)) = &self.windows else {
+        let Some((_, child)) = self.windows.as_deref() else {
             return;
         };
         if *self.outline.borrow() == outline {
@@ -201,6 +228,9 @@ impl Web {
         if !is_shown {
             // Windows gives the keyboard of a window that hides to nobody.
             self.release_keyboard();
+            if let Some(curtain) = self.curtain.get() {
+                curtain.hang(None);
+            }
         }
         if let Err(error) = self.view.set_visible(is_shown) {
             tracing::warn!(%error, is_shown, "a web view did not show or hide");
@@ -263,7 +293,7 @@ impl Web {
     }
 
     fn has_keyboard(&self) -> bool {
-        let Some((_, child)) = &self.windows else {
+        let Some((_, child)) = self.windows.as_deref() else {
             return false;
         };
         w::HWND::GetFocus().is_some_and(|focus| focus == *child || child.IsChild(&focus))
@@ -279,7 +309,7 @@ impl Web {
 
 /// Of rectangles, because `HRGN::CreateRoundRectRgn` of winsafe 0.0.29 mixes up its numbers and
 /// gives an empty region.
-fn region_of(outline: &Outline) -> w::SysResult<w::guard::DeleteObjectGuard<w::HRGN>> {
+pub(super) fn region_of(outline: &Outline) -> w::SysResult<w::guard::DeleteObjectGuard<w::HRGN>> {
     let region_of = |area: &Area| {
         w::HRGN::CreateRectRgn(w::RECT {
             left: area.left,
@@ -297,10 +327,10 @@ fn region_of(outline: &Outline) -> w::SysResult<w::guard::DeleteObjectGuard<w::H
     Ok(region)
 }
 
-fn window_of_thread(raw: isize) -> Option<w::HWND> {
+pub(super) fn window_of_thread(thread: u32, raw: isize) -> Option<w::HWND> {
     let mut found = None;
     // Enumerating is the way to a handle that needs no unsafe code. It stops at the match.
-    let _ = w::EnumThreadWindows(w::GetCurrentThreadId(), |window: w::HWND| {
+    let _ = w::EnumThreadWindows(thread, |window: w::HWND| {
         if window.ptr() as isize == raw {
             found = Some(window);
         }
@@ -309,7 +339,7 @@ fn window_of_thread(raw: isize) -> Option<w::HWND> {
     found
 }
 
-fn child_of(top: &w::HWND, raw: isize) -> Option<w::HWND> {
+pub(super) fn child_of(top: &w::HWND, raw: isize) -> Option<w::HWND> {
     let mut found = None;
     top.EnumChildWindows(|window: w::HWND| {
         if window.ptr() as isize == raw {
@@ -450,7 +480,7 @@ impl Element for Surface {
         let (web, place, holes) = (self.web.clone(), self.place.clone(), self.holes);
         let shows_shades = self.shows_shades;
         // What covers the web view is painted after it.
-        window.defer(cx, move |_, _| {
+        window.defer(cx, move |window, cx| {
             let (covers, shades) = match holes {
                 Holes::Covers => (place.covers(), place.shades()),
                 Holes::Layers => (place.layers(), place.layer_shades()),
@@ -464,12 +494,16 @@ impl Element for Surface {
             };
             web.cut(Outline::of(&patch, &covers, scale));
             // Between solid covers a shade can lie over all the rest.
-            let solid = covers.into_iter().map(|patch| HostShade {
+            let solid = covers.iter().map(|&patch| HostShade {
                 patch,
                 color: gpui::black(),
             });
             let over: Vec<_> = shades.iter().copied().chain(solid).collect();
-            web.set_shaded(!shades.is_empty() && shade::covers(&patch, &over));
+            let is_shaded = !shades.is_empty() && shade::covers(&patch, &over);
+            web.set_shaded(is_shaded);
+            let shaded: Vec<_> = shades.iter().map(|shade| shade.patch).collect();
+            let kept = Outline::shaded(&patch, &shaded, &covers, scale);
+            web.drape(kept.filter(|_| !is_shaded), window, cx);
             if shows_shades {
                 web.show_shades(Shade::of(&patch, &shades));
             }

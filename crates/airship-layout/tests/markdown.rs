@@ -289,6 +289,41 @@ fn plain_addresses_become_links() {
 }
 
 #[test]
+fn e_mail_addresses_become_links() {
+    let mail = |address: &str| linked(address, &format!("mailto:{address}"));
+    for (before, address, after) in [
+        ("Write to ", "help@example.com", " today."),
+        ("", "a.b+c-d_e@mail.example.co.uk", ", now"),
+        ("see:", "help@example.com", "."),
+        ("(", "help@example.com", ")"),
+        ("\u{e9}", "help@example.com", "/path"),
+        ("a@", "b@example.com", ""),
+        ("", "help@-exam_ple.com", "?subject=x"),
+        ("<", "help@example.com", ">"),
+        ("", "help@example.co", "m-"),
+        ("", "_help@example.co", "m_"),
+        ("[see ", "help@example.com", "]"),
+    ] {
+        let mut runs = vec![text(before), mail(address), text(after)];
+        runs.retain(|run| !run.text.is_empty());
+        assert_eq!(parse(&format!("{before}{address}{after}")), runs);
+    }
+    let italic = Run {
+        style: RunStyle {
+            italic: true,
+            ..mail("help@example.com").style
+        },
+        ..mail("help@example.com")
+    };
+    assert_eq!(parse("*help@example.com*"), [italic]);
+    assert_eq!(
+        parse("[help@example.com](https://www.airship.com)"),
+        [linked("help@example.com", URL)]
+    );
+    assert_literal(&["x@y z", "help@@example.com", "help@example..com", "a@b.c_"]);
+}
+
+#[test]
 fn text_beyond_ascii_survives() {
     assert_eq!(
         parse("\u{e000} **\u{4f60}\u{597d}** \u{fc}"),

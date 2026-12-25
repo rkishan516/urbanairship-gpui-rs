@@ -27,11 +27,27 @@ fn placeholder<E: IntoElement>(draw: impl Fn(&mut Window, &mut App) -> E + 'stat
 /// shows stays until it is closed, also when a more important one comes.
 ///
 /// The view is as wide as its parent, and as high as the message with its margins. GPUI does not
-/// tell it whether the parent has more room, so an app that wants the message in the middle of a
-/// higher parent centres the view there, for example with `flex().items_center()`.
+/// tell it whether the parent has more room. On the web a lower message is in the middle of its
+/// place, and a higher one starts at the top and is cut off at the end. For that, put a spacer on
+/// both sides of the view:
+///
+/// ```
+/// # use airship_gpui::EmbeddedView;
+/// # use gpui::{Entity, IntoElement, ParentElement, Styled, div, px};
+/// # fn place(view: Entity<EmbeddedView>) -> impl IntoElement {
+/// div()
+///     .h(px(240.))
+///     .flex()
+///     .flex_col()
+///     .overflow_hidden()
+///     .child(div().flex_1())
+///     .child(view)
+///     .child(div().flex_1())
+/// # }
+/// ```
 ///
 /// A message whose height is a percentage takes it of the parent instead, and is in the middle
-/// of it. Give the parent a height then, and no other children. Without a height, a percentage
+/// of it. Give the parent a height then, and nothing else that needs room. Without a height, a percentage
 /// below 100 cuts the message off. With a height of 80 %, for example, it shows only 80 % of its
 /// content, and nobody can click the rest. Without a message the view is as high as its
 /// placeholder.

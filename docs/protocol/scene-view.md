@@ -164,6 +164,10 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 - A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
   select there.
+- A drag that is held near an edge of the scroll area that it began in scrolls it, sideways too. The belt is 20 px
+  wide inside each edge. Every frame scrolls by as many pixels as the pointer is past the inner side of the belt,
+  also when it is outside of the area.
+- Ctrl+A takes the page that is on screen. The Web SDK also takes the text of the next page, which nobody sees.
 - A banner whose text is dragged stays where it is.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 
@@ -240,6 +244,9 @@ the patches that later items painted over it, where that frame painted them. The
 out of its window. Such a hole shows the background of the scene around the item, and not the page or
 the video. A plain colour with an alpha below 1 is no hole. `HostPlace::shades` names it with its place,
 and the host shows it in its own window: `airship-webview` runs a script that lays it over the page.
+In the Web SDK such a layer takes the press and the wheel, whatever its alpha is, and the page hears
+nothing. So `HostPlace::shades` names clear colours too, and `airship-webview` lays a window of its own
+over that part of the page, which shows nothing and hands the mouse to the scene.
 Gradients and images that let the page through are not named.
 
 ## Known differences

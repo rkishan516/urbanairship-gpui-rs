@@ -242,7 +242,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `EmbeddedViewManager.create()` | `airship_gpui::EmbeddedView::new` | different | A GPUI view, which the app renders where it wants. Every view with one id shows its own copy of the message and sends a display, and only the first is an impression. Closing one copy closes all. If the parent is higher than a message with a height in pixels or `auto`, the app centers the view itself |
+| `EmbeddedViewManager.create()` | `airship_gpui::EmbeddedView::new` | different | A GPUI view, which the app renders where it wants. Every view with one id shows its own copy of the message and sends a display, and only the first is an impression. Closing one copy closes all. If the parent is higher than the message, the app puts a spacer on both sides, as the doc of `EmbeddedView` shows |
 | `View.render()` | `EmbeddedView::render_now` | yes | Puts the message that waits into the view at once, and returns its details. The view also follows its messages by itself |
 | `View.destroy()` | Dropping the view | yes | |
 | `EmbeddedSelectorManager` `set`, `setAll`, `remove`, `removeAll` | `EmbeddedSelectors` `set`, `set_all`, `remove`, `remove_all`, with `EmbeddedPlace` | different | A selector is the exact name of a place that the app draws, not a CSS selector. Several places with one name show a copy each. They do not affect an `EmbeddedView` that the app made itself |

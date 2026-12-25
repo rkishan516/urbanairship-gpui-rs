@@ -11,8 +11,13 @@ use serde_json::{Value, json};
 use crate::sample::*;
 use crate::support::{Scene, layout};
 
+fn greeting() -> Value {
+    let line = sized(json!("100%"), json!("auto"), label("Hello"));
+    list("vertical", vec![line])
+}
+
 fn top(extra: Value) -> AirshipLayout {
-    let mut banner = banner("top", extra, list("vertical", vec![label("Hello")]));
+    let mut banner = banner("top", extra, greeting());
     banner["presentation"]["default_placement"]["background_color"] = hex("#FFFFFF");
     layout(&banner)
 }
@@ -41,7 +46,7 @@ fn the_margin_comes_out_of_a_banners_part_of_the_window(cx: &mut TestAppContext)
         "position": { "horizontal": "center", "vertical": "top" },
         "margin": { "top": 10, "start": 20, "end": 40 },
     } });
-    let view = banner("top", placement, list("vertical", vec![label("Hello")]));
+    let view = banner("top", placement, greeting());
     let mut scene = Scene::open(cx, layout(&view));
     scene.resize_window(1000., 800.);
     scene.wait(0.5);

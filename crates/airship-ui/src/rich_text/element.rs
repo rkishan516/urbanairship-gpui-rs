@@ -1,15 +1,20 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui::{
     AlignSelf, App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase, Display,
     Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, Position,
-    ShapedLine, SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle,
+    HitboxBehavior, Hsla, InspectorElementId, LayoutId, Length, MouseMoveEvent, Pixels, Point,
+    Position, ShapedLine, SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle,
     UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
 use super::{
     LinkPress, SpanStyle, TextSpan,
+    bidi::Order,
     layout::{Flow, Mark, Run, Source, TextPlace},
     placement,
 };
@@ -84,6 +89,8 @@ pub(super) struct RichTextElement {
     pub(super) max_lines: Option<usize>,
     pub(super) fills_height: bool,
     pub(super) letter_spacing: Pixels,
+    /// Whether the paragraph runs from right to left.
+    pub(super) is_rtl: bool,
     /// The press on a link, if links can be clicked.
     pub(super) link_press: Option<Entity<Option<LinkPress>>>,
     pub(super) selection: Option<TextSelection>,
@@ -116,10 +123,12 @@ impl RichTextElement {
         }
         Source {
             text: self.text.clone(),
+            order: Order::of(&self.text, self.is_rtl),
             runs,
             marks: self.marks(base.background_color),
             line_height,
             baseline,
+            longest_word: OnceCell::new(),
         }
     }
 
@@ -196,70 +205,167 @@ fn run(
     }
 }
 
-/// The width that a text may take, if there is a limit.
-fn room(known: Size<Option<Pixels>>, available: Size<AvailableSpace>) -> Option<Pixels> {
-    known.width.or(match available.width {
-        AvailableSpace::Definite(width) => Some(width),
-        AvailableSpace::MinContent => Some(px(0.)),
-        AvailableSpace::MaxContent => None,
-    })
-}
-
-#[derive(Clone, Copy)]
-struct Extent {
-    size: Size<Pixels>,
-    even_rows: Option<usize>,
-}
-
 /// How large a text is at each width that the layout engine asks for. It asks for the same few
 /// widths again and again, and each answer takes breaking and shaping the whole text.
 struct Extents {
     source: Rc<Source>,
     max_lines: Option<usize>,
-    found: RefCell<Vec<(Option<Pixels>, Extent)>>,
+    found: RefCell<Vec<(Option<Pixels>, Size<Pixels>)>>,
+    /// Every width the text was given, the last one at the end.
+    given: RefCell<Vec<Pixels>>,
 }
 
 impl Extents {
-    fn at(&self, width: Option<Pixels>, window: &Window) -> Extent {
+    /// The width that the text may take, if there is a limit.
+    fn room(
+        &self,
+        known: Option<Pixels>,
+        available: AvailableSpace,
+        window: &Window,
+    ) -> Option<Pixels> {
+        known.or(match available {
+            AvailableSpace::Definite(width) => Some(width),
+            AvailableSpace::MinContent => Some(self.source.longest_word(window)),
+            AvailableSpace::MaxContent => None,
+        })
+    }
+
+    /// The part of a device pixel that is left of the width of the text without a limit.
+    fn rest_of_width(&self, window: &Window) -> f32 {
+        let width = self.at(None, window).width.as_f32() * window.scale_factor();
+        ((width * 64. - 0.01).ceil() / 64.).max(0.).fract()
+    }
+
+    /// The width that the box was rounded from.
+    fn exact(&self, rounded: Pixels, window: &Window) -> Pixels {
+        let pixel = 1.001 / window.scale_factor();
+        let given = self.given.borrow();
+        let near = |width: &&Pixels| (**width - rounded).abs().as_f32() < pixel;
+        given.iter().rev().find(near).copied().unwrap_or(rounded)
+    }
+
+    fn at(&self, width: Option<Pixels>, window: &Window) -> Size<Pixels> {
         let mut found = self.found.borrow_mut();
         let known = found.iter().find(|(limit, extent)| {
             // The rows stay the same down to the width of the widest one, but how a text is
             // cut after its last line depends on the width.
             let is_below = width.is_some_and(|it| limit.is_none_or(|limit| it < limit));
-            let fits = width.is_some_and(|it| it >= extent.size.width);
+            let fits = width.is_some_and(|it| it >= extent.width);
             *limit == width || self.max_lines.is_none() && is_below && fits
         });
         if let Some((_, extent)) = known {
             return *extent;
         }
-        let flow = Flow::new(&self.source, size(width, None), self.max_lines, window);
-        let extent = Extent {
-            size: flow.size(),
-            even_rows: flow.even_rows(&self.source),
-        };
+        let extent = Flow::new(&self.source, size(width, None), self.max_lines, window).size();
         found.push((width, extent));
         extent
     }
+
+    /// The height in whole device pixels, and the sixty-fourths of one that are left.
+    fn height(&self, width: Option<Pixels>, window: &Window) -> (u32, u32) {
+        let height = self.at(width, window).height.as_f32() * window.scale_factor();
+        let parts = (height * 64.).round() as u32;
+        (parts / 64, parts % 64)
+    }
 }
 
-/// A box exactly as high as the rows of a text, or without a height if they differ.
+/// The words of a text, in a row with a box as wide as the part of a device pixel that is left of
+/// their width. GPUI rounds as [`request_rest`] says.
+fn request_words(
+    extents: Rc<Extents>,
+    fills_height: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> LayoutId {
+    let full = if fills_height {
+        relative(1.).into()
+    } else {
+        Length::Auto
+    };
+    let mut words = Style {
+        flex_grow: 1.,
+        ..Default::default()
+    };
+    words.min_size.width = px(0.).into();
+    words.size.height = full;
+    let mut row = Style {
+        display: Display::Flex,
+        ..Default::default()
+    };
+    row.size.height = full;
+
+    let rest = extents.rest_of_width(window);
+    let measure = move |known: Size<Option<Pixels>>,
+                        available: Size<AvailableSpace>,
+                        window: &mut Window,
+                        _: &mut App| {
+        let scale = window.scale_factor();
+        let with_rest = |it: Pixels| it + px(rest / scale);
+        let across = match available.width {
+            AvailableSpace::Definite(it) => AvailableSpace::Definite(with_rest(it)),
+            it => it,
+        };
+        let room = extents.room(known.width.map(with_rest), across, window);
+        let (content, height) = if fills_height {
+            let area = size(room, known.height);
+            let content = Flow::new(&extents.source, area, extents.max_lines, window).size();
+            // GPUI rounds up, and a sum of many fractions of a pixel is a little too large.
+            (content.width, (content.height - px(0.01)).max(px(0.)))
+        } else {
+            let (whole, _) = extents.height(room, window);
+            (extents.at(room, window).width, device_pixels(whole, window))
+        };
+        extents.given.borrow_mut().push(room.unwrap_or(content));
+        let whole = (content.as_f32() * scale - rest - 0.01).ceil().max(0.) as u32;
+        size(
+            known.width.unwrap_or(device_pixels(whole, window)),
+            known.height.unwrap_or(height),
+        )
+    };
+    let mut parts = vec![window.request_measured_layout(words, measure)];
+    if rest > 0. {
+        let pixel = px(1. / window.scale_factor());
+        let mut style = Style {
+            aspect_ratio: Some(rest),
+            align_self: Some(AlignSelf::Start),
+            flex_shrink: 0.,
+            ..Default::default()
+        };
+        style.size.height = pixel.into();
+        style.margin.bottom = (-pixel).into();
+        parts.push(window.request_layout(style, [], cx));
+    }
+    window.request_layout(row, parts, cx)
+}
+
+/// A length that GPUI makes `count` device pixels of. It rounds up, and three times a pixel at a
+/// scale of 1.75 is a little more than three.
+fn device_pixels(count: u32, window: &Window) -> Pixels {
+    px((count as f32 - 0.5).max(0.) / window.scale_factor())
+}
+
+/// A box as high as the part of a device pixel that is left of the height of a text.
 ///
 /// GPUI rounds each length that it measures or is given up or to the nearest device pixel, but
 /// not a height that follows from `aspect_ratio`. So this box is a device pixel wide for each
-/// row. The layout engine applies the ratio to the children of a block only, hence the parent.
-fn request_even_rows(extents: Rc<Extents>, window: &mut Window, cx: &mut App) -> LayoutId {
-    let pixel = px(1. / window.scale_factor());
+/// sixty-fourth. The layout engine applies the ratio to the children of a block only, hence the
+/// parent.
+fn request_rest(extents: Rc<Extents>, window: &mut Window, cx: &mut App) -> LayoutId {
+    let widest = px(64. / window.scale_factor());
     let style = Style {
-        aspect_ratio: Some(pixel / extents.source.line_height),
+        aspect_ratio: Some(64.),
         ..Default::default()
     };
-    let rows = window.request_measured_layout(style, move |known, available, window, _| {
-        // The margin of the parent gives this box a device pixel more than the text has.
-        let width = room(known, available).map(|it| (it - pixel).max(px(0.)));
-        let rows = extents.at(width, window).even_rows;
-        // GPUI rounds up, and three times a pixel at a scale of 1.75 is a little more than three.
-        let pixels = (rows.unwrap_or(0) as f32 - 0.5).max(0.);
-        size(pixel * pixels, px(0.))
+    let rest = window.request_measured_layout(style, move |known, available, window, _| {
+        // The margin of the parent gives this box more room than the text has.
+        let without_margin = |it: Pixels| (it - widest).max(px(0.));
+        let available = match available.width {
+            AvailableSpace::Definite(it) => AvailableSpace::Definite(without_margin(it)),
+            it => it,
+        };
+        let width = extents.room(known.width.map(without_margin), available, window);
+        let (_, rest) = extents.height(width, window);
+        size(device_pixels(rest, window), px(0.))
     });
     let mut parent = Style {
         align_self: Some(AlignSelf::Start),
@@ -267,8 +373,8 @@ fn request_even_rows(extents: Rc<Extents>, window: &mut Window, cx: &mut App) ->
         ..Default::default()
     };
     // A text without words stays without a width.
-    parent.margin.right = (-pixel).into();
-    window.request_layout(parent, [rows], cx)
+    parent.margin.right = (-widest).into();
+    window.request_layout(parent, [rest], cx)
 }
 
 /// A place in the box of a text, where the words are the same however wide or high they are.
@@ -325,7 +431,7 @@ impl Anchor {
 }
 
 pub(super) struct Requested {
-    source: Rc<Source>,
+    extents: Rc<Extents>,
     anchor: Anchor,
 }
 
@@ -349,51 +455,24 @@ impl Element for RichTextElement {
         cx: &mut App,
     ) -> (LayoutId, Requested) {
         let source = Rc::new(self.source(window));
-        let max_lines = self.max_lines;
-        let measured = source.clone();
-        let fills_height = self.fills_height;
-        let row = source.line_height.as_f32() * window.scale_factor();
-        let is_whole = (row - row.round()).abs() < 0.001;
+        let extents = Rc::new(Extents {
+            source: source.clone(),
+            max_lines: self.max_lines,
+            found: RefCell::default(),
+            given: RefCell::default(),
+        });
         let mut style = Style {
             display: Display::Flex,
             flex_direction: FlexDirection::Column,
             ..Default::default()
         };
-        let mut parts = Vec::with_capacity(3);
-        if fills_height || is_whole {
-            let mut words = Style::default();
-            if fills_height {
-                style.size.height = relative(1.).into();
-                words.size.height = relative(1.).into();
-            }
-            let measure =
-                move |known: Size<Option<Pixels>>, available, window: &mut Window, _: &mut App| {
-                    let height = known.height.filter(|_| fills_height);
-                    let area = size(room(known, available), height);
-                    let content = Flow::new(&measured, area, max_lines, window).size();
-                    size(
-                        known.width.unwrap_or(content.width),
-                        known.height.unwrap_or(content.height),
-                    )
-                };
-            parts.push(window.request_measured_layout(words, measure));
-        } else {
-            let extents = Rc::new(Extents {
-                source: measured,
-                max_lines,
-                found: RefCell::default(),
-            });
-            let measured = extents.clone();
-            let measure = move |known, available, window: &mut Window, _: &mut App| {
-                let extent = measured.at(room(known, available), window);
-                let height = match extent.even_rows {
-                    Some(_) => px(0.),
-                    None => extent.size.height,
-                };
-                size(known.width.unwrap_or(extent.size.width), height)
-            };
-            parts.push(window.request_measured_layout(Style::default(), measure));
-            parts.push(request_even_rows(extents, window, cx));
+        if self.fills_height {
+            style.size.height = relative(1.).into();
+        }
+        let words = request_words(extents.clone(), self.fills_height, window, cx);
+        let mut parts = vec![words];
+        if !self.fills_height && !source.has_whole_rows(window) {
+            parts.push(request_rest(extents.clone(), window, cx));
         }
         let across = match window.text_style().text_align {
             TextAlign::Left => 0.,
@@ -401,11 +480,11 @@ impl Element for RichTextElement {
             TextAlign::Right => 1.,
         };
         // Rows that do not fill the height are in the middle of it.
-        let down = if fills_height { 0.5 } else { 0. };
+        let down = if self.fills_height { 0.5 } else { 0. };
         let anchor = Anchor::request(point(across, down), window, cx);
         parts.push(anchor.pixel);
         let layout = window.request_layout(style, parts, cx);
-        (layout, Requested { source, anchor })
+        (layout, Requested { extents, anchor })
     }
 
     fn prepaint(
@@ -417,10 +496,12 @@ impl Element for RichTextElement {
         window: &mut Window,
         _: &mut App,
     ) -> Vec<Hitbox> {
-        let source = &requested.source;
-        let mut origin = requested.anchor.origin(bounds, window);
-        origin.y -= self.raised;
+        let source = &requested.extents.source;
         let Size { width, height } = bounds.size;
+        let width = requested.extents.exact(width, window);
+        let exact = Bounds::new(bounds.origin, size(width, height));
+        let mut origin = requested.anchor.origin(exact, window);
+        origin.y -= self.raised;
         let area = size(Some(width), self.fills_height.then_some(height));
         let mut flow = Flow::new(source, area, self.max_lines, window);
         flow.align(window.text_style().text_align, width);
@@ -539,23 +620,32 @@ fn paint_selected(
     };
     let mut top = all.top();
     for row in &rows {
-        let area = row.area + origin;
-        for mask in [
-            within(top, area.top(), all.left(), all.right()),
-            within(area.top(), area.bottom(), all.left(), area.left()),
-            within(area.top(), area.bottom(), area.right(), all.right()),
-        ] {
+        let areas: Vec<_> = row.areas.iter().map(|area| *area + origin).collect();
+        let Some(area) = areas.first() else {
+            continue;
+        };
+        let (row_top, row_bottom) = (area.top(), area.bottom());
+        let mut others = vec![within(top, row_top, all.left(), all.right())];
+        let mut left = all.left();
+        for area in &areas {
+            others.push(within(row_top, row_bottom, left, area.left()));
+            left = area.right();
+        }
+        others.push(within(row_top, row_bottom, left, all.right()));
+        for mask in others {
             window.with_content_mask(Some(mask), |window| {
                 words.iter().for_each(|it| paint_words(*it, window, cx));
             });
         }
-        window.paint_quad(fill(area, selection.background));
-        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            for (at, line) in &row.words {
-                paint_words((origin + *at, line), window, cx);
-            }
-        });
-        top = area.bottom();
+        for area in areas {
+            window.paint_quad(fill(area, selection.background));
+            window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                for (at, line) in &row.words {
+                    paint_words((origin + *at, line), window, cx);
+                }
+            });
+        }
+        top = row_bottom;
     }
     let rest = within(top, all.bottom(), all.left(), all.right());
     window.with_content_mask(Some(rest), |window| {
@@ -587,6 +677,7 @@ mod tests {
             max_lines: None,
             fills_height: false,
             letter_spacing: px(0.),
+            is_rtl: false,
             raised: px(0.),
             link_press: None,
             selection: None,

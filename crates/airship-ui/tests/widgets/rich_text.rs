@@ -547,6 +547,32 @@ fn many_short_texts_are_as_high_together_as_in_a_browser(cx: &mut TestAppContext
     assert_eq!(under(311.95), Some(0));
 }
 
+/// The row is as high as the large letters need it, which is 55.1875 device pixels at 23 px.
+#[gpui::test]
+fn rows_of_mixed_sizes_are_as_high_together_as_in_a_browser(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| DrawnText::default(),
+        |drawn, _, _| {
+            let text = |ix: usize| {
+                let mut large = span("large");
+                large.style.size = Some(px(23.));
+                RichText::new(("text", ix), [span("small "), large])
+            };
+            div()
+                .text_size(px(11.))
+                .line_height(relative(1.2))
+                .children((0..20).map(text))
+                .child(text(20).track_text(drawn))
+                .into_any_element()
+        },
+    );
+    let drawn = stage.read_with(cx, |stage, _| stage.state.clone());
+    let under = |y: f32| drawn.place_at(point(px(1.), px(y))).expect("a row").under;
+    assert_eq!(under(551.8), None);
+    assert_eq!(under(551.95), Some(0));
+}
+
 /// GPUI would round the 3.6 device pixels to 4.
 #[gpui::test]
 fn raised_text_is_at_a_part_of_a_pixel(cx: &mut TestAppContext) {
@@ -674,4 +700,161 @@ fn a_line_break_at_the_end_adds_no_row(cx: &mut TestAppContext) {
             assert!((height - rows * line).abs() <= 0.5, "{words:?}: {height}");
         }
     }
+}
+
+/// Edge counts a blank before the end of a text and before a line break, and leaves out the one
+/// where a row wraps. A character is 6 px wide.
+#[gpui::test]
+fn a_blank_at_the_end_of_a_row_counts_unless_the_row_wraps_there(cx: &mut TestAppContext) {
+    for (words, width, starts) in [
+        ("ten", 120., vec![51.]),
+        ("ten ", 120., vec![48.]),
+        ("ten    ", 120., vec![39.]),
+        (" ten", 120., vec![48.]),
+        ("ten \nletters", 120., vec![48., 39.]),
+        ("ten letters", 60., vec![21., 9.]),
+        // The blank does not fit, so it hangs over.
+        ("ten letters", 66., vec![0.]),
+        ("ten letters ", 66., vec![0.]),
+    ] {
+        let (stage, cx) = stage(
+            cx,
+            move |_, _| (words, width, DrawnText::default()),
+            |(words, width, drawn), _, _| {
+                let text = RichText::new("text", [span(words)]).track_text(drawn);
+                let text = div().w(px(*width)).text_center().child(text);
+                text.text_size(px(FONT))
+                    .line_height(px(LINE))
+                    .into_any_element()
+            },
+        );
+        let drawn = stage.read_with(cx, |stage, _| stage.state.2.clone());
+        let found = (0..starts.len()).map(|row| {
+            let y = px(LINE * (row as f32 + 0.5));
+            let is_word = |x: &i32| {
+                let place = drawn.place_at(point(px(*x as f32 + 0.5), y));
+                place.is_some_and(|it| it.under.is_some())
+            };
+            (0..120).find(is_word).expect("a character") as f32
+        });
+        assert_eq!(found.collect::<Vec<_>>(), starts, "{words:?} in {width}");
+    }
+}
+
+#[gpui::test]
+fn a_box_around_a_text_has_room_for_the_blank_at_its_end(cx: &mut TestAppContext) {
+    for (words, width) in [("ten", 18.), ("ten ", 24.), ("ten \nsix", 24.)] {
+        let (_, cx) = stage(
+            cx,
+            move |_, _| words,
+            |words, _, _| {
+                let text = RichText::new("text", [span(words)]);
+                let text = div().debug_selector(|| "text".into()).child(text);
+                div()
+                    .flex()
+                    .text_size(px(FONT))
+                    .child(text)
+                    .into_any_element()
+            },
+        );
+        let text = cx.debug_bounds("text").expect("it is drawn");
+        assert_eq!(text.size.width, px(width), "{words:?}");
+    }
+}
+
+/// GPUI would round each text of 24.72 device pixels up to 25.
+#[gpui::test]
+fn texts_side_by_side_start_where_the_one_before_ends(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| DrawnText::default(),
+        |drawn, _, _| {
+            let text = |ix: usize| RichText::new(("text", ix), [span("at")]);
+            div()
+                .flex()
+                .text_size(px(10.3))
+                .line_height(px(LINE))
+                .children((0..20).map(text))
+                .child(text(20).track_text(drawn))
+                .into_any_element()
+        },
+    );
+    let drawn = stage.read_with(cx, |stage, _| stage.state.clone());
+    let under = |x: f32| drawn.place_at(point(px(x), px(1.))).expect("a row").under;
+    // A browser makes each a sixty-fourth of a device pixel wider at the most.
+    assert_eq!(under(247.1), None);
+    assert_eq!(under(247.5), Some(0));
+}
+
+/// "ten letter" is 60 px wide at this size and 61.8 px at 10.3 px.
+#[gpui::test]
+fn a_row_that_is_a_little_too_wide_wraps(cx: &mut TestAppContext) {
+    for (font, width, rows) in [
+        (10., 60., 1.),
+        (10., 59.5, 2.),
+        (10.3, 62., 1.),
+        (10.3, 61.5, 2.),
+    ] {
+        let (stage, cx) = stage(
+            cx,
+            move |_, _| (font, width, DrawnText::default()),
+            |(font, width, drawn), _, _| {
+                let text = RichText::new("text", [span("ten letter")]).track_text(drawn);
+                let text = div().w(px(*width)).child(text);
+                let below = div().debug_selector(|| "below".into()).size(px(LINE));
+                div()
+                    .text_size(px(*font))
+                    .line_height(px(LINE))
+                    .child(text)
+                    .child(below)
+                    .into_any_element()
+            },
+        );
+        let below = cx.debug_bounds("below").expect("the box is drawn");
+        assert_eq!(below.top(), px(rows * LINE), "{font} px in {width} px");
+        let drawn = stage.read_with(cx, |stage, _| stage.state.2.clone());
+        let in_second_row = drawn.place_at(point(px(1.), px(1.5 * LINE)));
+        let is_drawn = in_second_row.is_some_and(|it| it.under.is_some());
+        assert_eq!(is_drawn, rows == 2., "{font} px in {width} px");
+    }
+}
+
+/// What is drawn has the rows that were measured, wherever the text is.
+#[gpui::test]
+fn a_text_that_fits_exactly_stays_in_one_row(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (0., 0., DrawnText::default()),
+        |(font, left, drawn), _, _| {
+            let text = RichText::new("text", [span("ten letter words")]).track_text(drawn);
+            div()
+                .flex()
+                .pl(gpui::relative(*left))
+                .text_size(px(*font))
+                .line_height(px(LINE))
+                .child(div().px(px(3.)).child(text))
+                .into_any_element()
+        },
+    );
+    let mut wrong = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for font in 0..20 {
+            for left in 0..8 {
+                let (font, left) = (10. + font as f32 * 0.37, left as f32 * 0.000_13);
+                stage.update(cx, |stage, cx| {
+                    (stage.state.0, stage.state.1) = (font, left);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let drawn = stage.read_with(cx, |stage, _| stage.state.2.clone());
+                let start = drawn.visible_bounds().expect("it is drawn").left();
+                let lower = drawn.place_at(point(start + px(1.), px(1.5 * LINE)));
+                if lower.is_some_and(|it| it.under.is_some()) {
+                    wrong.push((scale, font, left));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:?}", wrong.len());
 }

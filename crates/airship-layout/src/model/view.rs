@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
@@ -13,7 +13,7 @@ use super::container::{
     AsyncViewController, Container, CustomView, Grid, LinearLayout, ScrollLayout, StateController,
     VideoController, WebView,
 };
-use super::graphic::Override;
+use super::graphic::{IconName, MediaType, Override};
 use super::input::{
     Checkbox, CheckboxController, ChoiceController, Dropdown, FormController, RadioInput, Score,
     TextInput, Toggle, ToggleLayout,
@@ -220,7 +220,8 @@ pub enum ViewKind {
 pub struct Unsupported {
     pub view_type: String,
     pub reason: String,
-    /// Whether the type is known and only this view of it did not decode.
+    /// Whether the Web SDK shows nothing of a scene with such a view. Without this it leaves the
+    /// place of the view empty, as it does for a type that it does not know.
     pub is_known: bool,
 }
 
@@ -353,7 +354,21 @@ impl ViewKind {
         })
     }
 
-    fn decode(view_type: &str, value: Value) -> serde_json::Result<Self> {
+    fn decode(view_type: &str, mut value: Value) -> serde_json::Result<Self> {
+        if let Some(reason) = left_out(view_type, &value) {
+            return Ok(Self::Unsupported(Unsupported {
+                view_type: view_type.to_owned(),
+                reason,
+                is_known: false,
+            }));
+        }
+        if let Some(missing) = missing_in_items(view_type, &value) {
+            return Err(serde_json::Error::custom(missing));
+        }
+        if has_unknown_icon(view_type, &value) {
+            value["type"] = "stack_image_button".into();
+            value["items"] = Value::Array(Vec::new());
+        }
         match view_type {
             "container" => read(value, Self::Container),
             "linear_layout" => read(value, Self::LinearLayout),
@@ -397,6 +412,55 @@ impl ViewKind {
             })),
         }
     }
+}
+
+/// Why the Web SDK leaves the place of this view empty.
+fn left_out(view_type: &str, value: &Value) -> Option<String> {
+    match view_type {
+        "media" => {
+            let Some(media_type) = value.get("media_type").and_then(Value::as_str) else {
+                return Some("unknown media type".into());
+            };
+            let is_known = MediaType::deserialize(&value["media_type"]).is_ok();
+            (!is_known).then(|| format!("unknown media type {media_type}"))
+        }
+        "pager_indicator" => {
+            let has_bindings = value.get("bindings").is_some_and(|it| !it.is_null());
+            (!has_bindings).then(|| "the indicator has no bindings".into())
+        }
+        _ => None,
+    }
+}
+
+/// What an item of this layout lacks that the Web SDK cannot do without. Any other bad item is
+/// dropped.
+fn missing_in_items(view_type: &str, value: &Value) -> Option<&'static str> {
+    let is_linear = view_type == "linear_layout";
+    if !is_linear && !matches!(view_type, "container" | "grid_layout" | "pager") {
+        return None;
+    }
+    let items = value.get("items").and_then(Value::as_array)?;
+    let lacks = |key: &str| {
+        let mut items = items.iter().filter_map(Value::as_object);
+        items.any(|item| item.get(key).is_none_or(Value::is_null))
+    };
+    if lacks("view") {
+        Some("an item has no view")
+    } else if is_linear && lacks("size") {
+        Some("an item has no size")
+    } else {
+        None
+    }
+}
+
+/// The Web SDK draws such a button without a picture.
+fn has_unknown_icon(view_type: &str, value: &Value) -> bool {
+    let image = value.get("image").filter(|_| view_type == "image_button");
+    image.is_some_and(|image| {
+        image.get("type").and_then(Value::as_str) == Some("icon")
+            && (image.get("icon").and_then(Value::as_str))
+                .is_some_and(|name| IconName::ALL.iter().all(|it| it.as_str() != name))
+    })
 }
 
 /// Views decode views, so what one level takes from the stack counts. A call of

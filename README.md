@@ -362,7 +362,8 @@ The page is left out where the layer is, so a layer that lets the app shine thro
 
 A plain colour that lets a page through, such as the shade behind a message or a half-transparent background in a scene, is drawn by the page itself. This has limits:
 
-- The page takes no clicks where the colour is.
+- The colour takes the mouse, not the page: a tap on it runs what the scene has there, and the wheel does not scroll the page. A colour with an alpha of 0 does the same. A part of a scene without any background leaves the mouse to the page, where the Web SDK takes it.
+- Over a colour that covers a part of a page, the mouse pointer keeps the shape that it had.
 - Text or a button on top of the colour stands in a rectangle without the page.
 - Where the page itself is transparent, and in the bars beside a video, the colour shows twice.
 - A page that is still loading gets the colour when it has loaded.
@@ -404,7 +405,7 @@ impl Render for Home {
 }
 ```
 
-The view is as wide as its parent, and as high as the message with its margins. If the parent is higher and the message should be in its middle, center the view there, for example with `.flex().items_center()`. A message whose height is a percentage takes that share of the parent's height, so give the parent a height and no other children. Without a height, a percentage below 100 cuts the message off. Without a message, the view is as high as its placeholder.
+The view is as wide as its parent, and as high as the message with its margins. If the parent is higher and the message should be in its middle, make the parent `.flex().flex_col().overflow_hidden()` and put a `div().flex_1()` before and after the view. A message that is higher than the parent then starts at its top and is cut off, as on the web. A message whose height is a percentage takes that share of the parent's height, so give the parent a height and nothing else that needs room. Without a height, a percentage below 100 cuts the message off. Without a message, the view is as high as its placeholder.
 
 You can keep the view while another tab of your app is open. A message counts as displayed when the view is first drawn with it, and a story in it stands still while the view is not drawn. If you drop the view and make a new one, the message starts on its first page and counts as displayed again.
 
@@ -704,7 +705,7 @@ What users see:
 - Every `EmbeddedView` with one id shows a copy of the message, and closing one closes all.
 - A message shows even if your app does not draw its custom view, unless you set `Options::require_custom_views`.
 - Text in a scene that names only fonts the computer does not have is in Times New Roman on Windows, or the serif font elsewhere, as in a browser. Register your brand font with GPUI (`cx.text_system().add_fonts`), so that scenes find it.
-- A label in a scene that states no alignment starts at the left, as on the web.
+- A label in a scene that states no alignment shows a single row in the middle, and starts longer text at the left, as on the web. In a button all rows are in the middle.
 - Text in a scene without a size is 16 pixels high, `sans-serif` is Arial, and links are blue.
 - A scene that scrolls has a bar 15 pixels wide, and can be reached with tab.
 - The pages of a scene turn by a drag with the mouse as in the Web SDK. A drag can start on a button, and then presses nothing. The arrow keys, Space, Enter, and the wheel turn no page.
@@ -723,6 +724,7 @@ Web pages and videos, with the crate `airship-webview`:
 
 - Buttons and texts that a scene puts over a page or a video show. So does what the SDK itself draws over the window. Your own layers need `airship_gpui::over_pages` for that.
 - The shade of a modal message also darkens the page of an embedded one.
+- A button or a tappable box with a see-through background works over a page, and the page hears nothing of the tap.
 - Pages and videos have the round corners of their frame, and tab reaches them.
 - A video in a video controller starts by itself and without sound, whatever its own options say.
 - A video without controls leaves the mouse to the scene, one with controls keeps it. A video stands still while its story is paused.

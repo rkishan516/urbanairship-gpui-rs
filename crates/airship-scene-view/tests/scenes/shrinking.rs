@@ -1,0 +1,294 @@
+//! How the items of rows and columns share the room that they have, and give way when there is too
+//! little. The numbers were measured in the Web SDK, in a window of 480 by 640.
+
+use gpui::{TestAppContext, px};
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, full};
+
+const RED: u32 = 0xFF0000;
+
+fn scene(cx: &mut TestAppContext, view: Value) -> Scene<'_> {
+    let mut scene = Scene::open(cx, full(view));
+    scene.resize_window(480., 640.);
+    scene.wait(0.5);
+    scene
+}
+
+/// The top and the bottom of what shows of each red box in a column that fills the window.
+fn down(cx: &mut TestAppContext, items: Vec<Value>) -> Vec<[f32; 2]> {
+    let boxes = scene(cx, list("vertical", items)).boxes("panel", RED);
+    boxes.iter().map(|it| [it[1], it[1] + it[3]]).collect()
+}
+
+/// The left and the right of what shows of each red box in a row that fills the window.
+fn across(cx: &mut TestAppContext, items: Vec<Value>) -> Vec<[f32; 2]> {
+    let boxes = scene(cx, list("horizontal", items)).boxes("panel", RED);
+    boxes.iter().map(|it| [it[0], it[0] + it[2]]).collect()
+}
+
+fn block(height: Value, color: &str) -> Value {
+    sized(json!("100%"), height, empty(color))
+}
+
+fn hugged(view: Value) -> Value {
+    sized(json!("100%"), json!("auto"), view)
+}
+
+fn red(view: Value) -> Value {
+    merged(view, json!({ "background_color": hex("#FF0000") }))
+}
+
+fn rows(count: usize) -> String {
+    vec!["One row of words"; count].join("\n")
+}
+
+#[gpui::test]
+fn fixed_heights_stay_and_the_rest_is_cut(cx: &mut TestAppContext) {
+    let items = vec![block(json!(400), "#0000FF"), block(json!(400), "#FF0000")];
+    assert_eq!(down(cx, items), [[400., 640.]]);
+}
+
+/// 60 rows of 16.8 share 640.
+#[gpui::test]
+fn texts_in_a_column_give_way_together(cx: &mut TestAppContext) {
+    let mut items = vec![hugged(label(&rows(1))); 60];
+    items[1] = hugged(red(label(&rows(1))));
+    items[59] = items[1].clone();
+    assert_eq!(down(cx, items), [[10.5, 21.5], [629.5, 640.]]);
+}
+
+/// 50% of 640 becomes 48.81, and nothing else gives way.
+#[gpui::test]
+fn a_part_of_the_height_gives_way_first(cx: &mut TestAppContext) {
+    let items = vec![
+        block(json!(200), "#0000FF"),
+        hugged(label(&rows(2))),
+        block(json!(300), "#0000FF"),
+        hugged(button("go", json!({}))),
+        block(json!("50%"), "#FF0000"),
+        hugged(label(&rows(1))),
+    ];
+    assert_eq!(down(cx, items), [[574.5, 623.]]);
+}
+
+/// The text of 336 has 192 left, because the gap of 8 and four margins of 10 stay.
+#[gpui::test]
+fn gaps_and_margins_stay(cx: &mut TestAppContext) {
+    let margin = json!({ "margin": { "top": 10, "bottom": 10 } });
+    let items = vec![
+        merged(block(json!(400), "#0000FF"), margin.clone()),
+        merged(hugged(red(label(&rows(20)))), margin),
+    ];
+    let column = merged(list("vertical", items), json!({ "spacing": 8 }));
+    let boxes = scene(cx, column).boxes("panel", RED);
+    assert_eq!(boxes, [[0., 438., 480., 192.]]);
+}
+
+/// 20 rows in a column of their own take 10.91 each beside a box of 400 and a text of two rows.
+#[gpui::test]
+fn a_column_in_a_column_passes_the_lack_of_room_on(cx: &mut TestAppContext) {
+    let mut inner = vec![hugged(label(&rows(1))); 20];
+    inner[19] = hugged(red(label(&rows(1))));
+    let place = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+    let stack = json!({
+        "type": "container",
+        "items": [merged(hugged(label(&rows(2))), place)],
+    });
+    let items = vec![
+        block(json!(400), "#0000FF"),
+        hugged(list("vertical", inner)),
+        hugged(stack),
+    ];
+    assert_eq!(down(cx, items), [[607.5, 618.]]);
+}
+
+/// The last box starts at 539.8. What scrolls gave way.
+#[gpui::test]
+fn nothing_gives_way_in_a_scroll_area(cx: &mut TestAppContext) {
+    let mut inner = vec![hugged(label(&rows(1))); 60];
+    inner[1] = hugged(red(label(&rows(1))));
+    let items = vec![
+        block(json!(100), "#0000FF"),
+        hugged(scrolling(list("vertical", inner))),
+        block(json!(140.8), "#FF0000"),
+    ];
+    assert_eq!(down(cx, items), [[117., 133.5], [499., 640.]]);
+}
+
+fn scrolling(view: Value) -> Value {
+    json!({ "type": "scroll_layout", "direction": "vertical", "view": view })
+}
+
+/// A text of 168 and a box of 40.8 leave 431 for 60 rows that scroll.
+#[gpui::test]
+fn what_scrolls_gives_way_before_a_text(cx: &mut TestAppContext) {
+    let items = vec![
+        hugged(red(label(&rows(10)))),
+        hugged(scrolling(label(&rows(60)))),
+        block(json!(40.8), "#FF0000"),
+    ];
+    assert_eq!(down(cx, items), [[0., 168.], [599., 640.]]);
+}
+
+/// The texts are 33.6 and 50.4 high, wherever the scroll area is.
+#[gpui::test]
+fn what_scrolls_inside_other_views_gives_way_before_a_text(cx: &mut TestAppContext) {
+    let inner = vec![
+        hugged(red(label(&rows(3)))),
+        hugged(scrolling(label(&rows(60)))),
+    ];
+    let stack = json!({ "type": "container", "items": [
+        merged(hugged(list("vertical", inner)), json!({ "position": {
+            "horizontal": "center", "vertical": "center",
+        } })),
+    ] });
+    let items = vec![
+        hugged(red(label(&rows(2)))),
+        hugged(stack),
+        block(json!(50), "#FF0000"),
+    ];
+    assert_eq!(down(cx, items), [[0., 33.5], [33.5, 84.], [590., 640.]]);
+}
+
+/// 50% of 640 becomes nothing, as the rows that scroll need all the room.
+#[gpui::test]
+fn a_part_of_the_height_gives_way_before_what_scrolls(cx: &mut TestAppContext) {
+    let items = vec![
+        hugged(red(label(&rows(2)))),
+        hugged(scrolling(label(&rows(60)))),
+        block(json!("50%"), "#FF0000"),
+    ];
+    assert_eq!(down(cx, items), [[0., 33.5]]);
+}
+
+/// 60 rows of 16.8 are 1008 high.
+#[gpui::test]
+fn a_message_as_high_as_its_texts_grows_past_the_window(cx: &mut TestAppContext) {
+    let mut items = vec![hugged(label(&rows(1))); 60];
+    items[30] = hugged(red(label(&rows(1))));
+    let size = json!({ "size": { "width": "100%", "height": "auto" } });
+    let layout = modal(size, json!({}), list("vertical", items));
+    let mut scene = Scene::open(cx, crate::support::layout(&layout));
+    scene.resize_window(480., 640.);
+    scene.wait(0.5);
+    let boxes = scene.boxes("panel", RED);
+    assert_eq!(boxes, [[0., 504., 480., 17.]]);
+}
+
+#[gpui::test]
+fn a_part_of_the_width_gives_way_first(cx: &mut TestAppContext) {
+    let items = vec![
+        sized(json!("50%"), json!(40), empty("#0000FF")),
+        sized(json!(200), json!(40), empty("#FF0000")),
+        sized(json!(270), json!(40), empty("#0000FF")),
+    ];
+    assert_eq!(across(cx, items), [[10., 210.]]);
+}
+
+/// The longest word of the label and the longest word of the button have to fit.
+#[gpui::test]
+fn texts_in_a_row_wrap_down_to_their_longest_word(cx: &mut TestAppContext) {
+    let auto = |view| sized(json!("auto"), json!("auto"), view);
+    let press = |words: &str| {
+        red(merged(
+            button("press", json!({})),
+            json!({ "label": label(words) }),
+        ))
+    };
+    let own = |cx: &mut TestAppContext, view: Value| {
+        let mut scene = scene(cx, list("horizontal", vec![auto(view)]));
+        let shown = scene.boxes("panel", RED);
+        px(shown[0][2])
+    };
+    let word = own(cx, red(label("Afternoon")));
+    let word_button = own(cx, press("Afternoon"));
+    let items = vec![
+        sized(json!(260), json!(40), empty("#0000FF")),
+        auto(red(label("Good Afternoon to you all of the world"))),
+        auto(press("Good Afternoon to you all of the world")),
+        sized(json!(40), json!(40), empty("#0000FF")),
+    ];
+    let shown = across(cx, items);
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!([shown[0][0], shown[1][0]], [260., shown[0][1]]);
+    for (shown, word) in shown.iter().zip([word, word_button]) {
+        let width = px(shown[1] - shown[0]);
+        assert!(width >= word - px(0.5), "{width} is less than {word}");
+    }
+}
+
+fn hugging(view: Value) -> Value {
+    sized(json!("auto"), json!("auto"), view)
+}
+
+fn score(end: i64) -> Value {
+    let look = json!({ "shapes": [], "text_appearance": { "font_size": 12 } });
+    json!({
+        "type": "score", "identifier": "rating",
+        "style": {
+            "type": "number_range", "start": 0, "end": end, "spacing": 2,
+            "bindings": { "selected": look, "unselected": look },
+        },
+    })
+}
+
+const LONG: &str = "Rate the visit to the shop that you made on the first day of this week";
+
+const LONGER: &str = "Rate the visit to the shop that you made on the first day of this week, \
+    and then the visit to the shop that you made on the last day of the week before it";
+
+/// In a row where all are as wide as their content, each gets the same, and what one does not
+/// need goes to the others.
+#[gpui::test]
+fn items_without_a_width_share_the_row(cx: &mut TestAppContext) {
+    let items = [LONG, LONGER].map(|words| hugging(label(words)));
+    let mut scene = scene(cx, list("horizontal", items.to_vec()));
+    let found = [LONG, LONGER].map(|words| scene.at(words));
+    let found = found.map(|it| [it.left(), it.right()].map(f32::from));
+    assert_eq!(found, [[0., 240.], [240., 480.]]);
+}
+
+#[gpui::test]
+fn a_score_takes_the_room_that_a_label_leaves(cx: &mut TestAppContext) {
+    for (end, last) in [(2, "score-2"), (10, "score-10")] {
+        let items = vec![hugging(label("Rate it")), hugging(score(end))];
+        let mut scene = scene(cx, list("horizontal", items));
+        let (label, score) = (scene.at("Rate it"), scene.at("rating"));
+        assert!(
+            label.left() == px(0.) && label.size.width < px(80.) && label.size.height < px(20.),
+            "{label:?}"
+        );
+        assert_eq!([score.left(), score.right()], [label.right(), px(480.)]);
+        let middle = (scene.at("score-0").left() + scene.at(last).right()) / 2.;
+        assert!((middle - score.center().x).abs() <= px(0.5), "{middle}");
+    }
+}
+
+#[gpui::test]
+fn a_score_takes_the_room_between_fixed_widths(cx: &mut TestAppContext) {
+    let block = || sized(json!(100), json!(30), empty("#0000FF"));
+    let items = vec![block(), hugging(score(2)), block()];
+    let score = scene(cx, list("horizontal", items)).at("rating");
+    assert_eq!([score.left(), score.right()], [px(100.), px(380.)]);
+}
+
+#[gpui::test]
+fn items_that_share_a_row_stand_where_they_say(cx: &mut TestAppContext) {
+    let high = sized(json!("auto"), json!(100), label("High"));
+    let mut row = list("horizontal", vec![high, hugging(label("Low"))]);
+    row["items"][1]["position"] = json!({ "horizontal": "center", "vertical": "bottom" });
+    let items = vec![hugged(row)];
+    let mut scene = scene(cx, list("vertical", items));
+    assert_eq!(scene.at("Low").bottom(), scene.at("High").bottom());
+}
+
+/// The web view shows the short label in one row, although the long one lacks room.
+#[gpui::test]
+fn a_short_label_beside_a_long_one_stays_in_one_row(cx: &mut TestAppContext) {
+    let items = [LONGER, "right side"].map(|words| hugging(label(words)));
+    let mut scene = scene(cx, list("horizontal", items.to_vec()));
+    let height = scene.at("right side").size.height;
+    assert!(height < px(20.), "{height}");
+}

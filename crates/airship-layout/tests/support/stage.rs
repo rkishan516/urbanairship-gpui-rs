@@ -197,7 +197,7 @@ fn merged(mut base: Value, extra: Value) -> Value {
     base
 }
 
-fn black() -> Value {
+pub fn black() -> Value {
     json!({ "default": { "type": "hex", "hex": "#000000", "alpha": 1 } })
 }
 

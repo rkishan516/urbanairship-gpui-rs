@@ -278,7 +278,7 @@ mod tests {
         let layout = r##"{
             "presentation": {"type": "modal", "default_placement": {"size": {"width": "80%", "height": "60%"}}},
             "view": {"type": "linear_layout", "direction": "vertical", "items": [
-                {"size": {"width": "100%", "height": "auto"}, "view": {"type": "label", "text": "Plain"}},
+                {"size": {"width": "100%", "height": "auto"}, "view": {"type": "label", "text": "Plain", "text_appearance": {}}},
                 {"size": {"width": "100%", "height": "auto"}, "view": {
                     "type": "label", "text": "Heavy", "text_appearance": {"font_weight": 1200}}},
                 {"size": {"width": "100%", "height": "auto"}, "view": {
