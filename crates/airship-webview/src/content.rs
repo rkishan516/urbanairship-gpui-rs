@@ -1,4 +1,4 @@
-//! The one object that an app adds to show web pages inside its window.
+//! The one object that an app adds to show web pages and videos inside its window.
 
 use std::{path::PathBuf, rc::Rc};
 
@@ -14,11 +14,11 @@ use crate::host::Host;
 use crate::no_host::Host;
 use crate::{UrlAllowList, page::PageRules};
 
-/// Shows the page of an HTML message and the web views of scenes inside the window.
+/// Shows the page of an HTML message, and the web views and videos of scenes, inside the window.
 ///
-/// Without it an HTML message is not shown, and a web view of a scene is a button that opens
-/// the page in the browser. It needs the WebView2 runtime of Windows. Where that is missing,
-/// and on other systems, everything stays as it is without it.
+/// Without it an HTML message is not shown, and a web view or a video of a scene is a button
+/// that opens it in the browser. It needs the WebView2 runtime of Windows. Where that is
+/// missing, and on other systems, everything stays as it is without it.
 ///
 /// ```no_run
 /// use airship_gpui::{Config, Options};
@@ -54,7 +54,7 @@ impl WebContent {
         }
     }
 
-    /// Whether pages can show on this machine.
+    /// Whether pages and videos can show on this machine.
     pub fn is_available(&self) -> bool {
         self.host.is_some()
     }
@@ -91,8 +91,7 @@ impl SceneExtensions for WebContent {
     fn provides(&self, need: HostNeed<'_>) -> bool {
         match need {
             HostNeed::CustomView(_) => self.app.as_ref().is_some_and(|app| app.provides(need)),
-            HostNeed::WebView => self.host.is_some(),
-            HostNeed::Video(_) => false,
+            HostNeed::WebView | HostNeed::Video(_) => self.host.is_some(),
         }
     }
 
@@ -105,7 +104,7 @@ impl SceneExtensions for WebContent {
                 let host = self.host.as_ref()?;
                 Some(host.page(url, dismiss, &self.settings, window, cx))
             }
-            HostView::Video(_) => None,
+            HostView::Video(video) => self.host.as_ref()?.video(video, &self.settings, window, cx),
         }
     }
 }

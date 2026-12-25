@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use airship_gpui::scene_view::VideoPlayer;
 use gpui::{AnyView, App, SharedString, Window};
 
 use crate::content::Settings;
@@ -22,6 +23,16 @@ impl Host {
         _: &mut Window,
         _: &mut App,
     ) -> AnyView {
+        match *self {}
+    }
+
+    pub(crate) fn video(
+        &self,
+        _: VideoPlayer,
+        _: &Rc<Settings>,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Option<AnyView> {
         match *self {}
     }
 }

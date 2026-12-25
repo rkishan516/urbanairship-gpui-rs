@@ -1,6 +1,9 @@
 //! How a video of a scene is played: its settings, its player and the page that holds it.
 
-use airship_gpui::layout::model::{MediaType, VideoOptions};
+use airship_gpui::layout::{
+    model::{MediaType, VideoOptions},
+    scene::VideoPlayback,
+};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -353,3 +356,175 @@ const players = {
 };
 
 window.airshipPlayer = players[config.kind]();"##;
+
+/// One video while a scene shows it: what its player last said, and what follows from it.
+///
+/// A scene has switches for playing and for sound when the video is inside a video
+/// controller. They say nothing until something sets them, and a video outside a controller
+/// has none, so [`VideoPlayback`] is `None` there.
+#[derive(Debug, Clone)]
+pub struct Screening {
+    settings: PlayerSettings,
+    /// Whether the user can stop the video in the player itself.
+    is_stoppable: bool,
+    /// `None` until the player is ready.
+    heard: Option<Heard>,
+    is_shown: bool,
+    /// What the user last did with the player itself.
+    chosen: Option<bool>,
+}
+
+/// What the player last said of itself.
+#[derive(Debug, Clone, Copy)]
+struct Heard {
+    is_playing: bool,
+    is_muted: bool,
+}
+
+/// What follows when something happens to a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Ask this of the player page.
+    Ask(PlayerCommand),
+    /// Tell the scene that it need not wait for the video any longer.
+    TellReady,
+    /// Tell the scene that the video plays, or that it stopped.
+    TellPlaying(bool),
+    TellMuted(bool),
+}
+
+impl Screening {
+    /// A video that is not on the screen yet.
+    pub fn new(player: &Player, settings: PlayerSettings) -> Self {
+        Self {
+            settings,
+            // A click on the picture stops a video of YouTube or Vimeo, with controls or not.
+            is_stoppable: settings.controls || !matches!(player, Player::File { .. }),
+            heard: None,
+            is_shown: false,
+            chosen: None,
+        }
+    }
+
+    /// The player page said `event`, while the scene wants `wish`.
+    pub fn heard(&mut self, event: &PlayerEvent, wish: VideoPlayback) -> Vec<Step> {
+        let mut steps = Vec::new();
+        match *event {
+            PlayerEvent::Ready {
+                is_playing,
+                is_muted,
+            } => {
+                self.heard = Some(Heard {
+                    is_playing,
+                    is_muted,
+                });
+                steps.push(Step::TellReady);
+                // The video names the state that its buttons in the scene start from.
+                if wish.is_playing.is_none() {
+                    steps.push(Step::TellPlaying(self.settings.autoplay));
+                }
+                if wish.is_muted.is_none() {
+                    steps.push(Step::TellMuted(self.settings.muted));
+                }
+                let is_muted = wish.is_muted.or(Some(self.settings.muted));
+                self.settle(VideoPlayback { is_muted, ..wish }, &mut steps);
+            }
+            PlayerEvent::Playing | PlayerEvent::Paused => {
+                let is_playing = matches!(event, PlayerEvent::Playing);
+                let Some(heard) = &mut self.heard else {
+                    return steps;
+                };
+                heard.is_playing = is_playing;
+                if !self.is_shown {
+                    self.settle(wish, &mut steps);
+                } else if is_playing == self.plays(wish) {
+                    // The player did what it was asked.
+                } else if !is_playing && !self.is_stoppable {
+                    // Not the user, so the video plays on.
+                    steps.push(Step::Ask(PlayerCommand::Play));
+                } else {
+                    self.chosen = Some(is_playing);
+                    steps.push(Step::TellPlaying(is_playing));
+                }
+            }
+            PlayerEvent::Ended => {
+                let Some(heard) = &mut self.heard else {
+                    return steps;
+                };
+                if !self.settings.loops {
+                    heard.is_playing = false;
+                    self.chosen = Some(false);
+                    if wish.is_playing != Some(false) {
+                        steps.push(Step::TellPlaying(false));
+                    }
+                }
+            }
+            PlayerEvent::Muted(is_muted) => {
+                let Some(heard) = &mut self.heard else {
+                    return steps;
+                };
+                heard.is_muted = is_muted;
+                if wish.is_muted != Some(is_muted) {
+                    steps.push(Step::TellMuted(is_muted));
+                }
+            }
+            PlayerEvent::Failed(_) => steps.push(Step::TellReady),
+        }
+        steps
+    }
+
+    /// A button of the scene changed what the scene wants.
+    pub fn asked(&mut self, wish: VideoPlayback) -> Vec<Step> {
+        let mut steps = Vec::new();
+        self.settle(wish, &mut steps);
+        steps
+    }
+
+    /// The video came to the screen or left it, as when the user turns to another page.
+    ///
+    /// A video that left stops, and the scene is not told, because the user did not stop it.
+    pub fn shown(&mut self, is_shown: bool, wish: VideoPlayback) -> Vec<Step> {
+        let mut steps = Vec::new();
+        if self.is_shown != is_shown {
+            self.is_shown = is_shown;
+            if !is_shown && self.heard.is_some() && self.settings.restarts {
+                steps.push(Step::Ask(PlayerCommand::Restart));
+            }
+            self.settle(wish, &mut steps);
+        }
+        steps
+    }
+
+    /// Whether the video is to play while it is on the screen.
+    fn plays(&self, wish: VideoPlayback) -> bool {
+        let wanted = wish.is_playing.or(self.chosen);
+        wanted.unwrap_or(self.settings.autoplay)
+    }
+
+    /// Asks the player for what it does not do yet.
+    fn settle(&self, wish: VideoPlayback, steps: &mut Vec<Step>) {
+        let Some(heard) = self.heard else {
+            return;
+        };
+        if !self.is_shown {
+            if heard.is_playing {
+                steps.push(Step::Ask(PlayerCommand::Pause));
+            }
+            return;
+        }
+        let plays = self.plays(wish);
+        if heard.is_playing != plays {
+            let command = if plays {
+                PlayerCommand::Play
+            } else {
+                PlayerCommand::Pause
+            };
+            steps.push(Step::Ask(command));
+        }
+        if let Some(is_muted) = wish.is_muted
+            && heard.is_muted != is_muted
+        {
+            steps.push(Step::Ask(PlayerCommand::SetMuted(is_muted)));
+        }
+    }
+}

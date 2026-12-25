@@ -3,19 +3,23 @@
 mod nursery;
 mod page_view;
 mod surface;
+mod video_view;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use airship_gpui::{
     layout::model::{AirshipLayout, ViewKind},
-    scene_view::SceneView,
+    scene_view::{SceneView, VideoPlayer},
 };
 use gpui::{
     AnyView, App, AppContext, Entity, SharedString, Subscription, WeakEntity, Window, WindowId,
 };
 
-use self::page_view::{Close, PageView};
-use crate::{close_button, content::Settings};
+use self::{
+    page_view::{Close, PageView},
+    video_view::VideoView,
+};
+use crate::{close_button, content::Settings, player::Player};
 
 pub(crate) struct Host {
     scenes: Rc<RefCell<Vec<Known>>>,
@@ -74,6 +78,26 @@ impl Host {
         let scene = scene.map(|scene| scene.downgrade());
         cx.new(|cx| PageView::new(url, scene, close, settings, window, cx))
             .into()
+    }
+
+    /// The view that plays `video`. `None` for what is no video, and for an address that is to
+    /// show as a page although the allow-list keeps messages from it.
+    pub(crate) fn video(
+        &self,
+        video: VideoPlayer,
+        settings: &Rc<Settings>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView> {
+        let player = Player::of(video.media_type, &video.url)?;
+        if let Player::Page { url } = &player
+            && !settings.rules.opens(url)
+        {
+            tracing::warn!(url, "the allow-list does not let a scene show this page");
+            return None;
+        }
+        let view = cx.new(|cx| VideoView::new(video, &player, settings, window, cx));
+        Some(view.into())
     }
 
     /// The scene that asks for the page at `url`. The scene does not say which one it is, so
