@@ -303,6 +303,22 @@ test('a box that fills an ancestor which cuts it to rounded corners is listed wi
   );
 });
 
+test('a corner is as round as the box lets it be, and not as round as the style asks for', () => {
+  const pill = (width, height, radius) =>
+    treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, borderTopLeftRadius: radius } })]).nodes[0].radius;
+  assert.equal(pill(168, 40, '100px'), 20);
+  assert.equal(pill(40, 168, '75%'), 20);
+  assert.equal(pill(168, 40, '8px'), 8);
+});
+
+test('a button that shows no words has a name to read out and no colour of a text', () => {
+  const button = (children, text) =>
+    treeOf([el('button', [0, 0, 48, 48], { attrs: { role: 'button', 'aria-label': 'Close' }, text }, children)]).nodes[0];
+  const cross = el('svg', [14, 14, 20, 20]);
+  assert.deepEqual([button([cross]).text, button([cross]).color], ['Close', null]);
+  assert.deepEqual([button([], 'x').text, button([], 'x').color], ['Close', '#000000ff']);
+});
+
 test('rounded corners of an ancestor that lets its content overflow are not those of the box inside', () => {
   const tree = treeOf([
     el('div', [24, 128, 432, 384], { style: { borderTopLeftRadius: '12px' } }, [el('div', [24, 128, 432, 384], { style: WHITE })]),

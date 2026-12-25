@@ -355,7 +355,7 @@ The tool walks the elements the SDK added to the page, shadow roots and same-ori
 
 `visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out.
 
-`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius.
+`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius. A radius of more than half the shorter side is written as that half, because the browser draws no more. A button that draws no words has `color` null, also when it has a name that is read out.
 
 ## What was measured
 

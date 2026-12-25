@@ -307,7 +307,8 @@ export function pageLibrary() {
     const first = style.borderTopLeftRadius.split(' ')[0];
     const number = parseFloat(first);
     if (!Number.isFinite(number)) return 0;
-    return round(first.endsWith('%') ? (Math.min(rect.width, rect.height) * number) / 100 : number);
+    const side = Math.min(rect.width, rect.height);
+    return round(Math.min(first.endsWith('%') ? (side * number) / 100 : number, side / 2));
   };
 
   const intersect = (a, b) => {
@@ -528,7 +529,8 @@ export function pageLibrary() {
       let kind = kindOf(el, style, rect, background, context.inLabel);
       if (kind === 'label' && context.inButton) kind = null;
       if (kind === null) return true;
-      const texted = kind === 'button' ? [el, ...el.querySelectorAll('*')].find((inner) => ownText(inner)) ?? el : el;
+      const worded = kind === 'button' ? [el, ...el.querySelectorAll('*')].find((inner) => ownText(inner)) : el;
+      const texted = worded ?? el;
       const font = texted === el ? style : texted.ownerDocument.defaultView.getComputedStyle(texted);
       const hasText = ['label', 'button', 'input', 'dropdown'].includes(kind);
       // A node that only holds others has no text of its own: its labels carry it.
@@ -555,7 +557,7 @@ export function pageLibrary() {
         y: round(box.y),
         w: round(box.w),
         h: round(box.h),
-        color: hasText ? colour(font.color) : null,
+        color: hasText && worded ? colour(font.color) : null,
         background,
         font_family: hasText ? font.fontFamily : null,
         font_size: hasText ? round(parseFloat(font.fontSize)) : null,
