@@ -58,6 +58,21 @@ fn what_scrolls_is_cut_by_round_corners(cx: &mut TestAppContext) {
     assert_eq!(in_corners(&mut scene, 2.), ["other"; 4], "on its way");
 }
 
+/// The bar is narrower than two corners. The arc passes 5.9 points from a corner.
+#[gpui::test]
+fn a_scroll_bar_is_cut_by_round_corners(cx: &mut TestAppContext) {
+    let tall = list(
+        "vertical",
+        vec![sized(json!("100%"), json!(600), empty(RED))],
+    );
+    let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": tall });
+    let mut scene = Scene::settled(cx, rounded(view));
+    let corner = scene.at("scrollbar").top_right();
+    let track = Some(Background::from(gpui::rgb(0xFCFCFC)));
+    let mut is_track = |inset: f32| scene.fill_at(corner + point(px(-inset), px(inset))) == track;
+    assert_eq!([4., 7.].map(&mut is_track), [false, true]);
+}
+
 #[gpui::test]
 fn pages_that_slide_are_cut_by_round_corners(cx: &mut TestAppContext) {
     let page = |name: &str, color: &str| json!({ "identifier": name, "view": empty(color) });

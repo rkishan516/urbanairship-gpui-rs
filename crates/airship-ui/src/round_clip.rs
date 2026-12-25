@@ -192,7 +192,11 @@ impl<E: Element + Styled> RoundClip<E> {
             return own;
         }
         let style = self.element.style();
-        if cut.visible == bounds {
+        // GPUI makes the corners of a narrow box less round.
+        let fits = cut.radii.clamp_radii_for_quad_size(bounds.size) == cut.radii;
+        let is_plain =
+            matches!(&style.background, Some(Fill::Color(fill)) if fill.as_solid().is_some());
+        if cut.visible == bounds && (fits || !is_plain) {
             style.corner_radii = CornersRefinement {
                 top_left: Some(cut.radii.top_left.into()),
                 top_right: Some(cut.radii.top_right.into()),
