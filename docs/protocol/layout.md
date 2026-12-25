@@ -222,7 +222,7 @@ comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_
 fires, and after that it fires at the next change also if the state matched all along. What one tap sets
 and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
 in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
-chain stops after 1000 rounds of triggers for one event from outside.
+chain stops after 100 rounds of triggers for one event from outside.
 
 ## Outcomes
 
@@ -262,6 +262,8 @@ Until then the view itself takes no tap. What is inside it still does, as on the
   or dismisses sets the length of the page, and so its story progress. Other pages show progress 0.
   Its outcomes come from `outcomes`, or else from `behaviors` and `actions` (an object or a list).
   `button_click` and `state_actions` directly in the entry do nothing, as on web.
+  A `delay` can have a fraction, and every action runs. In tests of Web SDK 2.25.2 only delays of 0 and
+  1 ran, those of 0.3, 0.5, 0.9, 1.5 and 2.5 never did.
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
@@ -274,6 +276,10 @@ Until then the view itself takes no tap. What is inside it still does, as on the
   path ahead ends where it would repeat itself. `page_count` is reported as -1, and
   `pager_completions[]` say when it is complete.
   Without it, showing the last page completes it.
+- Several page steps at once, in one list of outcomes, are one turn, as on web. Only the page they end
+  on is viewed. The pages in between are not in the summary, and their actions do not run. Steps that
+  end where they began view nothing. Coming to the last page on the way completes a pager without
+  `branching`. When the last step closes the scene, the page before it is not viewed either.
 
 ### Triggers at open
 
@@ -310,6 +316,11 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
 - A form starts as `pending_validation`. A button that validates or submits makes it `validating`. The
   verdict comes 1 s later, or 1 s after the last text is settled, and only then the button goes on. It
   is `valid`, `invalid`, or `error` when a check could not be carried out.
+- That second begins anew with whatever happens in the scene, as on web: a report, an outcome that runs,
+  a new page, an edit in another form, or a value of the state that changes or expires. What leads to
+  nothing does not count, such as another press of the same button, and neither do Escape, a press
+  outside and a view that only dismisses. So a button that closes the scene within the second holds
+  the answers back, unless the exit takes longer than the second.
 - With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
   `pending_validation`, and a button that was waiting does nothing more.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
@@ -402,6 +413,15 @@ of the pager, the display of the form, the display of the scene, the page view. 
 completes a pager, the completion goes out first and the view after everything else of that moment.
 This also holds when the page's own state actions satisfy `pager_completions[]`. Web 2.25.2 does the
 same.
+
+Events of one moment can come in another order than on web, where it is not always the same either.
+Seen on Web 2.25.2:
+- A trigger that turns the page at open: the view of the second page can come before the display of the
+  scene. Here it comes after it.
+- A trigger that dismisses and sets another one off: the actions of the second can run before the rest
+  of the first. Here each list of outcomes runs to its end first.
+- A button whose step goes past the last page and so closes the scene: the tap can come after the
+  resolution and the summary. Here it comes first.
 
 However a scene ends, by a button that
 dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it

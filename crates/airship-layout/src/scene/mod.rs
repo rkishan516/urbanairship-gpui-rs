@@ -84,6 +84,8 @@ pub struct SceneState {
     /// Of the event that is being handled.
     cause: Cause,
     clock: Duration,
+    /// The clock before the event that is being handled.
+    event_began_at: Duration,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
     life: Life,
@@ -127,9 +129,9 @@ struct Trigger {
 /// Work one event may cause before the triggers look again. A guard against
 /// outcomes that cause each other.
 const MAX_STEPS: usize = 1000;
-/// How often one event may set off triggers. A guard against more turns than a
-/// layout needs. A circle ends long before, see `refresh_triggers`.
-const MAX_ROUNDS: usize = 1000;
+/// How often one event may set off triggers, while the host waits. A layout needs
+/// far fewer. A circle ends long before, see `refresh_triggers`.
+const MAX_ROUNDS: usize = 100;
 /// Passes until derived state stops moving. Two or three are normal.
 const MAX_PASSES: usize = 32;
 
@@ -155,6 +157,7 @@ impl SceneState {
             contexts: Vec::new(),
             cause: Cause::Scene,
             clock: Duration::ZERO,
+            event_began_at: Duration::ZERO,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
             life: Life::Open,
@@ -185,6 +188,7 @@ impl SceneState {
         };
         if is_heard {
             self.cause = event.cause();
+            self.event_began_at = self.clock;
             self.handle(event);
             self.run_to_rest();
             for (view, origin) in std::mem::take(&mut self.completing_views) {
@@ -321,8 +325,10 @@ impl SceneState {
     /// Brings everything that follows from something else up to date.
     fn settle(&mut self) {
         for _ in 0..MAX_PASSES {
-            let mut has_changed = self.refresh_contexts();
-            has_changed |= self.refresh_pagers();
+            // All that follows sees the new contexts, so they alone are no
+            // reason for another pass.
+            self.refresh_contexts();
+            let mut has_changed = self.refresh_pagers();
             has_changed |= self.refresh_checks();
             has_changed |= self.refresh_forms();
             has_changed |= self.refresh_inferences();
@@ -396,10 +402,7 @@ impl SceneState {
         }
         let mut has_changed = false;
         for pager in 0..self.pagers.len() {
-            if !self.pagers[pager].is_page_announced && self.is_shown(self.pagers[pager].node) {
-                self.announce_page(pager);
-                has_changed = true;
-            }
+            has_changed |= self.refresh_page(pager);
         }
         // The pages around a form are reported before it.
         if self.queue.is_empty() {
@@ -464,6 +467,7 @@ impl SceneState {
     fn report(&mut self, report: Report, origin: &Origin) {
         let context = self.layout_context(origin);
         self.effects.push(SceneEffect::Report { report, context });
+        self.restart_validations();
     }
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {

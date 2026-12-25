@@ -34,7 +34,7 @@ pub(super) struct Form {
     /// Those of them that are not switched off. Only these run the signals of a
     /// validation.
     listening: Vec<usize>,
-    /// When the validation in progress began.
+    /// When the second of the validation in progress began, see `restart_validations`.
     asked_at: Duration,
     /// The taps that go on once the form is valid.
     waiting: Vec<PendingTap>,
@@ -280,6 +280,21 @@ impl SceneState {
                 it.asked_at.saturating_add(VALIDATION_TIME).max(settled_at)
             }
         })
+    }
+
+    /// Lets the second of every validation in progress begin anew. On the web
+    /// whatever happens in a scene does that: something is reported, an outcome
+    /// runs, or the state changes. A verdict that is due already stays due.
+    pub(super) fn restart_validations(&mut self) {
+        // A late tick may come long after a field was judged.
+        let settled_at = self.fields.iter().map(|it| it.settled_at);
+        let just_settled = settled_at.filter(|at| *at > self.event_began_at).max();
+        let now = just_settled.unwrap_or(self.clock);
+        for form in 0..self.forms.len() {
+            if self.verdict_at(form).is_none_or(|at| at > now) {
+                self.forms[form].asked_at = now;
+            }
+        }
     }
 
     /// When an immediate form repeats the checks that failed.
@@ -558,10 +573,13 @@ impl SceneState {
             }
             field.enter(&mut children, payload);
         }
-        let mut data = json!({ "type": form.kind.as_str(), "children": children });
+        let mut data = json!({ "type": form.kind.as_str() });
+        data["children"] = children.into_iter().collect();
         if let Some(score_id) = form.kind.score_id() {
             data["score_id"] = score_id.into();
         }
-        json!({ "data": data, "status": { "type": self.forms[index].status.as_str() } })
+        let mut payload = json!({ "status": { "type": self.forms[index].status.as_str() } });
+        payload["data"] = data;
+        payload
     }
 }

@@ -49,8 +49,21 @@ pub(super) struct Pager {
     loading_media: HashSet<(usize, NodeId)>,
     view_counts: HashMap<usize, usize>,
     visits: Vec<Visit>,
-    /// The current page has been reported and started.
-    pub is_page_announced: bool,
+    /// The current page has been reported and started. While a turn is open,
+    /// this is about the page where it began.
+    is_page_announced: bool,
+    turn: Option<Turn>,
+}
+
+/// Steps that follow each other at once are one turn. The Web SDK looks at the
+/// page only after all of them, so nobody saw the pages in between.
+#[derive(Debug, Clone)]
+struct Turn {
+    /// The way to the page where it began, and the position of that page.
+    visited: Vec<usize>,
+    position: usize,
+    /// It came to the last page, also when it went on from there.
+    has_met_end: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +106,7 @@ impl Pager {
             view_counts: HashMap::new(),
             visits: Vec::new(),
             is_page_announced: false,
+            turn: None,
         }
     }
 
@@ -100,6 +114,7 @@ impl Pager {
     /// arrives late can bring other pages than its placeholder had.
     pub fn set_pages(&mut self, pager: NodeId, pages: &[PagerItem], now: Duration) {
         self.end_visit(now);
+        self.turn = None;
         self.node = pager;
         self.pages = pages.to_vec();
         self.path = if self.completions.is_some() {
@@ -252,7 +267,11 @@ impl Pager {
     }
 
     pub fn report_context(&self, now: Duration) -> Option<PagerContext> {
-        let page = self.page()?;
+        let turn = self.turn.as_ref().filter(|_| self.is_page_announced);
+        let (page, page_index) = match turn {
+            Some(turn) => (*turn.visited.last()?, turn.position),
+            None => (self.page()?, self.position),
+        };
         let before = self
             .visits
             .split_last()
@@ -260,11 +279,24 @@ impl Pager {
         Some(PagerContext {
             identifier: self.identifier.clone(),
             page_identifier: self.pages[page].identifier.clone(),
-            page_index: self.position,
+            page_index,
             completed: self.is_completed,
             count: self.view_counts.get(&page).copied().unwrap_or(0),
             page_history: before.iter().map(|it| it.viewed(now)).collect(),
         })
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.position + 1 == self.pages.len()
+    }
+
+    /// Completes a pager without branching once its last page was met.
+    fn complete_at_end(&mut self, has_met_end: bool) -> Option<Report> {
+        if self.completions.is_some() || self.is_completed || !has_met_end {
+            return None;
+        }
+        self.is_completed = true;
+        self.completion()
     }
 
     fn completion(&self) -> Option<Report> {
@@ -314,7 +346,8 @@ impl SceneState {
                 has_changed = true;
             }
             // Completion counts from the first page view on.
-            if !outcomes.is_empty() && self.pagers[index].is_page_announced {
+            let pager = &self.pagers[index];
+            if !outcomes.is_empty() && pager.is_page_announced && pager.turn.is_none() {
                 self.pagers[index].is_completed = true;
                 has_changed = true;
                 let origin = self.origin(self.pagers[index].node);
@@ -329,17 +362,56 @@ impl SceneState {
         has_changed
     }
 
+    /// Ends the turn of a pager unless more steps wait, and announces a page
+    /// that is new on screen.
+    pub(super) fn refresh_page(&mut self, index: usize) -> bool {
+        let mut has_met_end = false;
+        if self.pagers[index].turn.is_some() {
+            if self.has_step_ahead(index) {
+                return false;
+            }
+            let now = self.clock;
+            let pager = &mut self.pagers[index];
+            if let Some(turn) = pager.turn.take() {
+                has_met_end = turn.has_met_end;
+                if turn.visited.last() != pager.visited.last() {
+                    pager.end_visit(now);
+                } else if pager.is_page_announced {
+                    let completion = pager.complete_at_end(has_met_end);
+                    let origin = self.origin(self.pagers[index].node);
+                    if let Some(completion) = completion {
+                        self.report(completion, &origin);
+                    }
+                    return true;
+                }
+            }
+        }
+        let pager = &self.pagers[index];
+        if pager.is_page_announced || !self.is_shown(pager.node) {
+            return false;
+        }
+        self.announce_page(index, has_met_end);
+        true
+    }
+
+    fn has_step_ahead(&self, pager: usize) -> bool {
+        self.queue.iter().any(|it| {
+            let is_step = matches!(
+                it.step,
+                Step::Run(Outcome::PagerStep { .. } | Outcome::PagerJump { .. })
+            );
+            is_step && it.origin.scope.pager == Some(pager)
+        })
+    }
+
     /// Reports the page that came on screen and starts it.
-    pub(super) fn announce_page(&mut self, index: usize) {
+    fn announce_page(&mut self, index: usize, has_met_end: bool) {
         let now = self.clock;
         self.latest_pager = Some(index);
         let pager = &mut self.pagers[index];
         pager.is_page_announced = true;
         let Some(page) = pager.page() else { return };
-        let completes = pager.completions.is_none()
-            && !pager.is_completed
-            && pager.position + 1 == pager.pages.len();
-        pager.is_completed |= completes;
+        let completion = pager.complete_at_end(has_met_end || pager.is_at_end());
         let count = pager.view_counts.entry(page).or_default();
         *count += 1;
         let viewed_count = *count;
@@ -361,7 +433,6 @@ impl SceneState {
             page_history,
         };
         let is_undecided = pager.completions.is_some() && !pager.is_completed;
-        let completion = pager.completion().filter(|_| completes);
         let origin = self.origin(self.pagers[index].node);
         if is_undecided {
             self.enqueue(&item.on_display, &origin);
@@ -434,7 +505,15 @@ impl SceneState {
             // The web SDK looks at the boundary only on the way on.
             _ if direction == PagerStep::Previous => {}
             AtBoundary::Ignore => {}
-            AtBoundary::Dismiss => self.dismiss(origin.resolution(), false),
+            AtBoundary::Dismiss => {
+                // The scene closes from the page where the turn began.
+                let pager = &mut self.pagers[index];
+                if let Some(turn) = pager.turn.take() {
+                    pager.visited = turn.visited;
+                    pager.position = turn.position;
+                }
+                self.dismiss(origin.resolution(), false);
+            }
             AtBoundary::Wrap => self.jump_pager(index, PagerEnd::Start),
         }
     }
@@ -466,7 +545,6 @@ impl SceneState {
 
     /// Shows the last of the pages that the user has then come past.
     fn go_to(&mut self, index: usize, visited: Vec<usize>) {
-        let now = self.clock;
         let pager = &mut self.pagers[index];
         let page = visited.last();
         if pager.visited.last() == page {
@@ -474,9 +552,15 @@ impl SceneState {
         }
         // With branching the path follows once the scene settles.
         let position = pager.path.iter().position(|it| Some(it) == page);
-        pager.position = position.unwrap_or(0);
-        pager.visited = visited;
-        pager.end_visit(now);
+        let from = std::mem::replace(&mut pager.position, position.unwrap_or(0));
+        let way = std::mem::replace(&mut pager.visited, visited);
+        let is_at_end = pager.is_at_end();
+        let turn = pager.turn.get_or_insert(Turn {
+            visited: way,
+            position: from,
+            has_met_end: false,
+        });
+        turn.has_met_end |= is_at_end;
         self.effects.push(SceneEffect::ClearFocus);
     }
 

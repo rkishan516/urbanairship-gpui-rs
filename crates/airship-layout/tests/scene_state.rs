@@ -394,11 +394,39 @@ fn a_long_chain_of_triggers_runs_to_its_end() {
             "on_trigger": { "state_actions": [{ "type": "set", "key": "step", "value": it + 1 }] },
         })
     };
-    start["state_triggers"] = (0..400).map(link).collect();
-    let end = label("end", visible_when("step", json!(400)));
+    start["state_triggers"] = (0..90).map(link).collect();
+    let end = label("end", visible_when("step", json!(90)));
     let mut stage = Stage::new(with_state(column(vec![start, end])));
     stage.tap("start");
     assert!(stage.is_visible("end"));
+}
+
+/// A counter of twelve digits comes past 4096 situations that all differ. The
+/// host waits for them, so it stops. On the web it goes on beside the page.
+#[test]
+fn a_chain_that_hardly_ever_ends_stops_after_a_hundred_rounds() {
+    let digit = |it: usize| {
+        let lower = (0..it).map(|it| key_equals(&format!("digit{it}"), json!(1)));
+        let ripe = lower.chain([
+            key_equals("beat", json!(1)),
+            key_equals(&format!("digit{it}"), json!(0)),
+        ]);
+        let mut then: Vec<_> = (0..it).map(|it| set(&format!("digit{it}"), 0)).collect();
+        then.extend([set(&format!("digit{it}"), 1), action("counted")]);
+        when_state(json!({ "and": ripe.collect::<Vec<_>>() }), then.into())
+    };
+    let beat = |it: i32| when_state(key_equals("beat", json!(it)), json!([set("beat", 1 - it)]));
+    let mut triggers = vec![beat(0), beat(1)];
+    triggers.extend((0..12).map(digit));
+    let mut start = setter("start", "beat", json!(0));
+    let zero = (0..12).map(|it| set(&format!("digit{it}"), 0));
+    let zero: Vec<_> = zero.chain([set("beat", 0)]).collect();
+    start["event_handlers"] = json!([{ "type": "tap", "outcomes": zero }]);
+    let mut stage = with_triggers(start, triggers);
+    stage.tap("start");
+    assert_eq!(stage.take_actions().len(), 49, "every other round counts");
+    stage.wait(1.0);
+    assert_eq!(stage.take_actions().len(), 0, "time does not wake it");
 }
 
 #[test]

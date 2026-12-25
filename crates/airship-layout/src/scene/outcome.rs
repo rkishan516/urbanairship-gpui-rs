@@ -95,6 +95,10 @@ impl SceneState {
                 return;
             }
         };
+        // A dismissal alone changes nothing in the scene.
+        if !matches!(outcome, Outcome::Dismiss { .. }) {
+            self.restart_validations();
+        }
         match outcome {
             Outcome::RunActions { actions } => {
                 let actions = actions.resolve(self.environment.platform);
