@@ -79,11 +79,11 @@ fn buttons_move_through_the_pages_and_report_them() {
     assert_eq!(
         stage.take_reports(),
         [
-            json!(["in_app_display", {}]),
             json!(["in_app_page_view", {
                 "pager_identifier": "tour", "page_identifier": "one", "page_index": 0,
                 "page_count": 2, "viewed_count": 1, "completed": false, "page_history": [],
             }]),
+            json!(["in_app_display", {}]),
         ]
     );
     assert!(!stage.is_enabled("back"));
@@ -96,15 +96,15 @@ fn buttons_move_through_the_pages_and_report_them() {
         stage.take_reports(),
         [
             json!(["in_app_button_tap", { "button_identifier": "next" }]),
+            json!(["in_app_pager_completed", {
+                "pager_identifier": "tour", "page_identifier": "two", "page_index": 1,
+                "page_count": 2,
+            }]),
             json!(["in_app_page_view", {
                 "pager_identifier": "tour", "page_identifier": "two", "page_index": 1,
                 "page_count": 2, "viewed_count": 1, "completed": true, "page_history": [
                     { "page_identifier": "one", "page_index": 0, "display_time": "1.000" },
                 ],
-            }]),
-            json!(["in_app_pager_completed", {
-                "pager_identifier": "tour", "page_identifier": "two", "page_index": 1,
-                "page_count": 2,
             }]),
         ]
     );
@@ -118,6 +118,52 @@ fn buttons_move_through_the_pages_and_report_them() {
         !types.contains(&"in_app_pager_completed".into()),
         "only once: {types:?}"
     );
+}
+
+/// The types of the reports that `event` causes, with the pager that each names.
+fn reports_with_pagers(stage: &mut Stage, event: SceneEvent) -> Vec<(String, Value)> {
+    let effects = stage.scene.apply(event);
+    let reports = effects.iter().filter_map(|it| match it {
+        SceneEffect::Report { report, context } => {
+            let pager = context.to_json().get("pager").cloned();
+            Some((report.event_type().to_owned(), pager.unwrap_or_default()))
+        }
+        _ => None,
+    });
+    reports.collect()
+}
+
+#[test]
+fn the_first_reports_name_the_pager_and_come_in_a_fixed_order() {
+    let survey = |pages: Vec<Value>| {
+        json!({
+            "type": "form_controller", "identifier": "survey", "submit": "submit_event",
+            "view": controller(pager(pages), vec![]),
+        })
+    };
+    let one_page = [
+        "in_app_pager_completed",
+        "in_app_form_display",
+        "in_app_display",
+        "in_app_page_view",
+    ];
+    let two_pages = ["in_app_page_view", "in_app_form_display", "in_app_display"];
+    let cases = [
+        (survey(vec![plain("one")]), &one_page[..], true),
+        (survey(vec![plain("one"), plain("two")]), &two_pages, false),
+    ];
+    for (view, order, completed) in cases {
+        let reports = reports_with_pagers(&mut Stage::waiting(view), SceneEvent::Displayed);
+        let types: Vec<_> = reports.iter().map(|(event_type, _)| event_type).collect();
+        assert_eq!(types, order);
+        for (event_type, pager) in &reports {
+            let expected = json!({
+                "identifier": "tour", "page_identifier": "one", "page_index": 0,
+                "completed": completed, "count": 1, "page_history": [],
+            });
+            assert_eq!(*pager, expected, "{event_type}");
+        }
+    }
 }
 
 #[test]

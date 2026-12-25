@@ -352,9 +352,13 @@ impl SceneState {
         });
         let completion = pager.completion().filter(|_| completes);
         let origin = self.origin(self.pagers[index].node);
-        self.report(viewed, &origin);
+        // As the web SDK reports it: a completion at once, and the view that
+        // caused it after everything else that happens right now.
         if let Some(completion) = completion {
             self.report(completion, &origin);
+            self.enqueue_report(viewed, &origin);
+        } else {
+            self.report(viewed, &origin);
         }
         self.enqueue(&item.on_display, &origin);
         self.advance_pager(index, Duration::ZERO);

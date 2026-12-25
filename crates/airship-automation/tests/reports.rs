@@ -203,13 +203,13 @@ async fn pages() {
     settle().await;
     let reports = device.reports.take();
     assert_eq!(reports.len(), 2);
-    assert_eq!(reports[0].0, "in_app_page_view");
-    assert_eq!(reports[0].1["completed"], true);
-    assert_eq!(reports[1].0, "in_app_pager_completed");
-    assert_eq!(reports[1].1["page_identifier"], "page 1");
-    assert_eq!(reports[1].1["page_index"], 1);
+    assert_eq!(reports[0].0, "in_app_pager_completed");
+    assert_eq!(reports[0].1["page_identifier"], "page 1");
+    assert_eq!(reports[0].1["page_index"], 1);
+    assert_eq!(reports[1].0, "in_app_page_view");
+    assert_eq!(reports[1].1["completed"], true);
     assert_eq!(
-        reports[0].1["context"]["pager"]["page_history"],
+        reports[1].1["context"]["pager"]["page_history"],
         json!([{"page_identifier": "page 0", "page_index": 0, "display_time": "3.000"}])
     );
 

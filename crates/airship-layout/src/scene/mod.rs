@@ -163,8 +163,14 @@ impl SceneState {
     fn handle(&mut self, event: SceneEvent) {
         match event {
             SceneEvent::Displayed => {
+                let is_first = self.first_displayed_at.is_none();
                 self.first_displayed_at.get_or_insert(self.clock);
                 self.displayed_at = self.clock;
+                // The web SDK reports what comes on screen with the scene
+                // before the scene itself.
+                if is_first {
+                    self.refresh_shown();
+                }
                 self.report(Report::Displayed, &Origin::default());
             }
             SceneEvent::Tick(elapsed) => self.tick(elapsed),

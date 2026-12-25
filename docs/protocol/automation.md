@@ -310,7 +310,7 @@ unconfirmed. Those for messages nobody saw to
 their end (`interrupted`, `control` and the variant ones) have a time of `"0.000"` and carry no layout
 context.
 
-`in_app_pager_completed` follows the page view that completes the pager. One summary per pager
+`in_app_pager_completed` comes before the page view that completes the pager. One summary per pager
 follows the resolution. A page in `viewed_pages` and `page_history` is
 `{"page_identifier": "a", "page_index": 0, "display_time": "3.000"}`.
 

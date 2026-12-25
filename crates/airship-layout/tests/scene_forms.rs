@@ -51,12 +51,12 @@ fn a_form_reports_its_display_once() {
     assert_eq!(
         stage.take_reports(),
         [
-            json!(["in_app_display", {}]),
             json!(["in_app_form_display", {
                 "form_identifier": "survey",
                 "form_type": "form",
                 "form_response_type": "user_feedback",
             }]),
+            json!(["in_app_display", {}]),
         ]
     );
     stage.wait(1.0);

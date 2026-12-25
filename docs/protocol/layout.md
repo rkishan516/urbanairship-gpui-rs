@@ -299,7 +299,13 @@ or the `registration` of the chosen country. Web 2.25.2 and Android add it too. 
 the inputs of a nested form, whose addresses it does not register. This registers them, as Android
 does, and reports them with it. View state never has `registration` or `ai_inference`.
 
-The page view goes out before the completion it causes. However a scene ends, by a button that
+The first reports of a scene come in a fixed order, and all of them know the pager. With several
+pages: the page view, the display of the form, the display of the scene. With one page: the completion
+of the pager, the display of the form, the display of the scene, the page view. Whenever a page view
+completes a pager, the completion goes out first and the view after everything else of that moment.
+Web 2.25.2 does the same.
+
+However a scene ends, by a button that
 dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it
 resolves as `user_dismissed` without a `button_id`, followed by a summary for each pager. Web 2.25.2
 does the same.

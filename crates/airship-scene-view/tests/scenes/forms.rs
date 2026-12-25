@@ -47,10 +47,10 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
     assert_eq!(
         scene.reports(),
         [
-            json!(["in_app_display", {}]),
             json!(["in_app_form_display", {
                 "form_identifier": "survey", "form_type": "form",
             }]),
+            json!(["in_app_display", {}]),
         ]
     );
     scene.press("tab");
