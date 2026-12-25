@@ -452,6 +452,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "airship-webview"
+version = "0.1.0"
+dependencies = [
+ "url",
+]
+
+[[package]]
 name = "aligned"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
