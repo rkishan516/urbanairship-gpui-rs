@@ -646,7 +646,7 @@ Unconfirmed against Airship's service:
 
 Not there:
 
-- Region triggers, AI inference in scenes, and dropdowns with several choices.
+- Region triggers.
 - Pushes at the moment they are sent, while the app is not running. They show at the next start unless their time to live is over.
 - A web view and video playback on macOS and Linux. There a video or web view in a scene is a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`. On Windows the crate `airship-webview` shows them inside the window, except for a video behind the content of a scene. What does not show over a page is [above](#web-pages-and-videos).
 - The action `rate_app_action`. The SDK skips it like an unknown action.
