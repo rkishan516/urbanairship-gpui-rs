@@ -8,6 +8,7 @@ mod content;
 mod host;
 #[cfg(not(target_os = "windows"))]
 mod no_host;
+pub mod outline;
 pub mod page;
 pub mod player;
 mod script;

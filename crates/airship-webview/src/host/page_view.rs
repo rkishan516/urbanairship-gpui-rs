@@ -8,21 +8,19 @@ use airship_gpui::{
         model::Rgba,
         report::{Cause, LayoutContext, Resolution},
     },
-    scene_view::{SceneView, SceneViewEvent},
+    scene_view::{HostPlace, SceneViewEvent},
 };
 use futures::{
     StreamExt,
     channel::mpsc::{self, UnboundedSender},
 };
-use gpui::{
-    App, Context, IntoElement, Render, SharedString, Task, WeakEntity, Window, div, prelude::*, px,
-};
+use gpui::{App, Context, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px};
 use serde_json::Value;
 use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder};
 
 use super::{
     data_directory, nursery,
-    surface::{Web, surface},
+    surface::{Holes, Web, surface},
     window_of,
 };
 use crate::{
@@ -44,11 +42,12 @@ pub(crate) struct Close {
 const CLOSE_SIZE: f32 = 48.;
 
 pub(crate) struct PageView {
-    scene: Option<WeakEntity<SceneView>>,
+    place: HostPlace,
     rules: PageRules,
     page: Option<Rc<Web>>,
     close: Option<Rc<Web>>,
     is_close_at_left: bool,
+    holes: Holes,
     _work: Task<()>,
 }
 
@@ -69,16 +68,20 @@ enum Signal {
 }
 
 impl PageView {
-    /// `scene` is the message that shows the page, if that is known.
     pub(crate) fn new(
         url: String,
-        scene: Option<WeakEntity<SceneView>>,
+        place: HostPlace,
         close: Option<Close>,
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let is_close_at_left = close.as_ref().is_some_and(|close| close.is_at_left);
+        let holes = if close.is_some() {
+            Holes::Unwanted
+        } else {
+            Holes::Cut
+        };
         let work = if settings.rules.opens(&url) {
             Self::work(url, close, settings, window, cx)
         } else {
@@ -86,7 +89,8 @@ impl PageView {
             Task::ready(())
         };
         Self {
-            scene,
+            place,
+            holes,
             rules: settings.rules.clone(),
             page: None,
             close: None,
@@ -210,20 +214,15 @@ impl PageView {
     }
 
     fn dismiss(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(scene) = self.scene.as_ref().and_then(|scene| scene.upgrade()) else {
-            tracing::warn!("a page asked to close a message that is not known");
-            return;
-        };
-        scene.update(cx, |scene, cx| scene.dismiss(resolution, window, cx));
+        let scene = self.place.scene();
+        scene
+            .update(cx, |scene, cx| scene.dismiss(resolution, window, cx))
+            .ok();
     }
 
     /// The scene tells the app, as for what happens in the scene itself.
     fn tell_scene(&mut self, event: SceneViewEvent, cx: &mut Context<Self>) {
-        let Some(scene) = self.scene.as_ref().and_then(|scene| scene.upgrade()) else {
-            tracing::warn!("a page asked for something, but its message is not known");
-            return;
-        };
-        scene.update(cx, |_, cx| cx.emit(event));
+        self.place.scene().update(cx, |_, cx| cx.emit(event)).ok();
     }
 }
 
@@ -236,12 +235,16 @@ impl Render for PageView {
             } else {
                 corner.right_0()
             };
-            corner.child(surface(close, "close"))
+            corner.child(surface(close, "close", None, Holes::Unwanted))
         });
         div()
             .size_full()
             .relative()
-            .children(self.page.as_ref().map(|page| surface(page, "page")))
+            .children(
+                self.page
+                    .as_ref()
+                    .map(|page| surface(page, "page", Some(&self.place), self.holes)),
+            )
             .children(close)
     }
 }

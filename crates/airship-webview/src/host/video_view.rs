@@ -15,7 +15,7 @@ use wry::{
 
 use super::{
     data_directory, nursery,
-    surface::{Web, surface},
+    surface::{Holes, Web, surface},
     window_of,
 };
 use crate::{
@@ -176,9 +176,11 @@ impl VideoView {
 
 impl Render for VideoView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let place = Some(&self.video.place);
+        let web = self.web.as_ref();
         div()
             .size_full()
-            .children(self.web.as_ref().map(|web| surface(web, "video")))
+            .children(web.map(|web| surface(web, "video", place, Holes::Cut)))
     }
 }
 

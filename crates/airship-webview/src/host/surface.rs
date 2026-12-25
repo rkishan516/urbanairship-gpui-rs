@@ -2,13 +2,20 @@
 //!
 //! A web view is a child window of the GPUI window. It covers what GPUI draws, and GPUI
 //! neither moves nor clips it. So an element moves it to its own bounds, leaves of it what
-//! GPUI would show of an element there, and hides it in a frame that does not paint it.
+//! GPUI would show of an element there, and hides it in a frame that does not paint it. Where
+//! the scene paints something over it, it gets a hole: the button in it shows and takes the
+//! mouse. What lies behind the web view in the scene shows around the button, not the page.
 
-use std::{cell::Cell, panic::Location, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    panic::Location,
+    rc::Rc,
+};
 
+use airship_gpui::scene_view::{HostPatch, HostPlace};
 use gpui::{
-    App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    MouseDownEvent, Pixels, Style, Window, relative,
+    App, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId, InspectorElementId,
+    LayoutId, MouseDownEvent, Pixels, Style, Window, relative,
 };
 use winsafe::{self as w, co, prelude::Handle};
 use wry::{
@@ -16,13 +23,16 @@ use wry::{
     dpi::{LogicalPosition, LogicalSize},
 };
 
+use crate::outline::{Area, Outline};
+
 /// A web view inside a GPUI window.
 pub(crate) struct Web {
     view: WebView,
     /// The GPUI window and, inside it, the window of the web view.
     windows: Option<(w::HWND, w::HWND)>,
     placed: Cell<Option<Placement>>,
-    is_cut: Cell<bool>,
+    /// `None` while all of it shows.
+    outline: RefCell<Option<Outline>>,
     /// How many elements paint it.
     painted: Cell<usize>,
     on_painted: Box<dyn Fn(bool)>,
@@ -31,8 +41,6 @@ pub(crate) struct Web {
 #[derive(Clone, Copy, PartialEq)]
 struct Placement {
     bounds: Bounds<Pixels>,
-    /// The part of `bounds` that GPUI would show.
-    shown: Bounds<Pixels>,
     scale: f32,
 }
 
@@ -55,7 +63,7 @@ impl Web {
             view,
             windows,
             placed: Cell::new(None),
-            is_cut: Cell::new(false),
+            outline: RefCell::default(),
             painted: Cell::new(0),
             on_painted: Box::new(on_painted),
         })
@@ -100,41 +108,25 @@ impl Web {
         if let Err(error) = moved {
             tracing::warn!(%error, "a web view did not move to its place");
         }
-        self.cut(placement);
     }
 
-    /// Only a rectangle: a window with a round region does not show its page at all.
-    fn cut(&self, placement: Placement) {
+    /// Leaves of it what `outline` says.
+    fn cut(&self, outline: Option<Outline>) {
         let Some((_, child)) = &self.windows else {
             return;
         };
-        let Placement {
-            bounds,
-            shown,
-            scale,
-        } = placement;
-        let is_cut = shown != bounds;
-        if !is_cut && !self.is_cut.get() {
+        if *self.outline.borrow() == outline {
             return;
         }
-        let cut = if is_cut {
-            let edge = |at: Pixels, from: Pixels| (f32::from(at - from) * scale).round() as i32;
-            let left = edge(shown.left(), bounds.left());
-            let top = edge(shown.top(), bounds.top());
-            let rect = w::RECT {
-                left,
-                top,
-                right: edge(shown.right(), bounds.left()).max(left),
-                bottom: edge(shown.bottom(), bounds.top()).max(top),
-            };
+        let cut = match &outline {
             // Windows owns the region of a window.
-            w::HRGN::CreateRectRgn(rect)
-                .and_then(|mut region| child.SetWindowRgn(&region.leak(), true))
-        } else {
-            child.SetWindowRgn(&w::HRGN::NULL, true)
+            Some(outline) => {
+                region_of(outline).and_then(|mut region| child.SetWindowRgn(&region.leak(), true))
+            }
+            None => child.SetWindowRgn(&w::HRGN::NULL, true),
         };
         match cut {
-            Ok(()) => self.is_cut.set(is_cut),
+            Ok(()) => *self.outline.borrow_mut() = outline,
             Err(error) => tracing::warn!(%error, "a web view was not clipped"),
         }
     }
@@ -156,6 +148,26 @@ impl Web {
             tracing::warn!(%error, "the keyboard did not leave a web view");
         }
     }
+}
+
+/// Of rectangles, because `HRGN::CreateRoundRectRgn` of winsafe 0.0.29 mixes up its numbers and
+/// gives an empty region.
+fn region_of(outline: &Outline) -> w::SysResult<w::guard::DeleteObjectGuard<w::HRGN>> {
+    let region_of = |area: &Area| {
+        w::HRGN::CreateRectRgn(w::RECT {
+            left: area.left,
+            top: area.top,
+            right: area.right,
+            bottom: area.bottom,
+        })
+    };
+    let region = w::HRGN::CreateRectRgn(w::RECT::default())?;
+    let shows = outline.shows.iter().map(|area| (area, co::RGN::OR));
+    let holes = outline.holes.iter().map(|area| (area, co::RGN::DIFF));
+    for (area, how) in shows.chain(holes) {
+        region.CombineRgn(&region, &*region_of(area)?, how)?;
+    }
+    Ok(region)
 }
 
 fn window_of_thread(raw: isize) -> Option<w::HWND> {
@@ -205,17 +217,34 @@ impl Drop for Painted {
     }
 }
 
+/// Whether a web view leaves out what the scene paints over it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Holes {
+    Cut,
+    Unwanted,
+}
+
 /// Puts a web view where this element is.
 pub(crate) struct Surface {
     web: Rc<Web>,
     name: &'static str,
+    place: Option<HostPlace>,
+    holes: Holes,
 }
 
-/// `name` tells the surfaces of one view apart.
-pub(crate) fn surface(web: &Rc<Web>, name: &'static str) -> Surface {
+/// `name` tells the surfaces of one view apart. `place` is the place in the scene that the web
+/// view fills.
+pub(crate) fn surface(
+    web: &Rc<Web>,
+    name: &'static str,
+    place: Option<&HostPlace>,
+    holes: Holes,
+) -> Surface {
     Surface {
         web: web.clone(),
         name,
+        place: place.cloned(),
+        holes,
     }
 }
 
@@ -255,7 +284,6 @@ impl Element for Surface {
     ) {
         self.web.place(Placement {
             bounds,
-            shown: bounds.intersect(&window.content_mask().bounds),
             scale: window.scale_factor(),
         });
         let Some(id) = id else {
@@ -272,12 +300,30 @@ impl Element for Surface {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) {
+        let visible = bounds.intersect(&window.content_mask().bounds);
+        let scale = window.scale_factor();
+        let (web, place, holes) = (self.web.clone(), self.place.clone(), self.holes);
+        // What covers the web view is painted after it.
+        window.defer(cx, move |_, _| {
+            let place = place.as_ref();
+            let shape = place.and_then(HostPlace::shape);
+            let covers = match holes {
+                Holes::Cut => place.map(HostPlace::covers),
+                Holes::Unwanted => None,
+            };
+            let patch = HostPatch {
+                bounds,
+                visible,
+                corners: shape.map_or_else(Corners::default, |shape| shape.corners),
+            };
+            web.cut(Outline::of(&patch, &covers.unwrap_or_default(), scale));
+        });
         let web = self.web.clone();
         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
             if phase == DispatchPhase::Capture {

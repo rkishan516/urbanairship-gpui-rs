@@ -98,11 +98,11 @@ impl SceneExtensions for WebContent {
     fn view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         match view {
             HostView::Custom { .. } => self.app.as_ref()?.view(view, window, cx),
-            HostView::Web { url } => {
+            HostView::Web { url, place } => {
                 let dismiss = self.translate("ua_dismiss");
                 let dismiss = dismiss.unwrap_or_else(|| "Dismiss".into());
                 let host = self.host.as_ref()?;
-                Some(host.page(url, dismiss, &self.settings, window, cx))
+                Some(host.page(url, place, dismiss, &self.settings, window, cx))
             }
             HostView::Video(video) => self.host.as_ref()?.video(video, &self.settings, window, cx),
         }

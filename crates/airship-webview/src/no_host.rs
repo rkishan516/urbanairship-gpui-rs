@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use airship_gpui::scene_view::VideoPlayer;
+use airship_gpui::scene_view::{HostPlace, VideoPlayer};
 use gpui::{AnyView, App, SharedString, Window};
 
 use crate::content::Settings;
@@ -18,6 +18,7 @@ impl Host {
     pub(crate) fn page(
         &self,
         _: String,
+        _: HostPlace,
         _: SharedString,
         _: &Rc<Settings>,
         _: &mut Window,
