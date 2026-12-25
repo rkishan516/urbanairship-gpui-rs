@@ -13,11 +13,11 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 131 |
-| different | 46 |
+| yes | 132 |
+| different | 47 |
 | no | 1 |
 | no, browser only | 7 |
-| All | 185 |
+| All | 187 |
 <!-- /counts -->
 
 `python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
@@ -214,7 +214,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Banners, modals and full-screen messages | Drawn by `AirshipLayer` | yes | |
 | HTML messages | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the window. A plain colour that lets a page through is drawn in the page; gradients, pictures and layers of the app that let it through are not (README, "Web pages and videos"). While a web view is made, foreground tasks of the app wait, about a second each time. On other systems they show only if the app supplies a web view |
 | Web views in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the scene, with the same limits as an HTML message. On other systems, without a web view from the app, a button opens the page in the browser |
-| Videos in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Video` | different | On Windows the crate `airship-webview` plays files, YouTube and Vimeo inside the scene, with the same limits as an HTML message. On other systems, without a player from the app, a button opens the video in the browser. After a video has ended the first press on play starts it again; in the Web SDK the second one does. A video in the background is left out everywhere |
+| Videos in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Video` | different | On Windows the crate `airship-webview` plays files, YouTube and Vimeo inside the scene, with the same limits as an HTML message. On other systems, without a player from the app, a button opens the video in the browser. After a video has ended the first press on play starts it again; in the Web SDK the second one does. A video in the background is left out everywhere. A video with controls keeps the mouse, so a drag on it turns no page |
 | Multi-select dropdowns | `dropdown_input` | yes | Neither SDK has several choices in a dropdown. A dropdown takes one choice, as on the web |
 | AI inference | `SceneExtensions::text_model`, `infer_from_text` | yes | The Web SDK ignores such settings, and so does this SDK as long as the app gives it no model. With a model, the result is reported in the form that Android sends |
 | Region triggers | | no | They never fire. The web guide does not list them as triggers either |
@@ -232,6 +232,8 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Letter spacing, `kerning` | Drawn by the SDK | yes | |
 | Transitions of banners and modals | Drawn by the SDK | different | They look and last as on the web. A time that a scene states is cut to three seconds |
 | The app beside a banner | Drawn by `AirshipLayer` | different | It takes clicks as usual. On the web, the element around a banner takes every click |
+| Pages of a scene that turn by a drag, a button or a clock | Drawn by the SDK | yes | With the distances, the speed and the slide of the Web SDK. Keys and the wheel turn no page there either |
+| Keyboard focus of a scene | Set by the SDK | different | As on the web, a scene with several pages takes the focus when it opens and with each new page, also from your app. Here your app gets it back after every scene, on the web only after a modal with a shade. Pages that are out of view have no tab stops here. A notification card keeps the focus that the user gave it. Tab reaches every web page of a scene, on the web only one that lies between two other tab stops |
 | Timed actions of a page | Run by the SDK | different | A delay can have a fraction of a second. In tests of the Web SDK, an action with a delay of 1.5 seconds never ran, and one with 1 second did |
 | A button whose label names no `type` | Drawn by the SDK | different | The button shows its text here. On the web it is empty |
 | Deferred content and audience checks at the server | Evaluated inside the SDK | different | Only hosts of Airship are asked, because the request carries the credential of the contact or channel. The Web SDK asks any host. When the contact changes while a message waits, the check is made again. The Web SDK keeps the first answer |
