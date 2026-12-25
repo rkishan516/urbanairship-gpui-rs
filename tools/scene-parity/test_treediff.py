@@ -180,6 +180,24 @@ class Trees(unittest.TestCase):
             }},
         )
 
+    def test_a_mark_or_a_picture_that_only_one_side_has_is_reported(self):
+        def scene(checked, loaded):
+            return tree(
+                node("checkbox", "Morning", 80, 150, 24, 24, checked=checked),
+                node("image", "A boat", 80, 190, 50, 50, loaded=loaded),
+            )
+
+        self.assertEqual(
+            self.differences(scene("false", True), scene("true", False)),
+            {
+                "Morning": {"checked": {"reference": "false", "candidate": "true"}},
+                "A boat": {"loaded": {"reference": True, "candidate": False}},
+            },
+        )
+        code, report, _err = self.diff(scene("true", True), scene(None, None))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["not_compared"], {"checked": 1, "loaded": 1})
+
     def test_what_one_side_could_not_read_is_counted_and_is_not_a_difference(self):
         unread = modal(opacity=None, radius=None, color=None, font_size=None)
 

@@ -45,6 +45,7 @@ pub struct UiaNode {
     pub enabled: bool,
     pub value: Option<String>,
     pub toggle: Option<String>,
+    pub selected: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -143,6 +144,8 @@ pub struct Located {
     pub enabled: bool,
     /// What a text input holds, which is its placeholder while it is empty.
     pub value: Option<String>,
+    /// Whether it is on, spelled as `aria-checked` is.
+    pub checked: Option<&'static str>,
 }
 
 /// A rectangle as the renderer got it, in pixels of the viewport. GPUI hands over a rectangle
@@ -392,6 +395,7 @@ pub struct Sources {
     pub declared: &'static str,
     pub opacity: &'static str,
     pub visible: &'static str,
+    pub checked_and_loaded: &'static str,
     pub order: &'static str,
     /// Nodes that left the accessibility tree while it was read.
     pub unreadable_nodes: u32,
@@ -414,6 +418,12 @@ pub struct Node {
     pub radius: Option<f64>,
     pub opacity: Option<f64>,
     pub visible: bool,
+    /// Whether a checkbox, a radio button or a toggle is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<&'static str>,
+    /// Whether the picture of an image was painted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loaded: Option<bool>,
     /// What the scene file asks for, whatever was painted.
     pub declared: Option<Declared>,
 }
@@ -511,6 +521,7 @@ pub fn locate(dump: &UiaDump, viewport: Viewport) -> Result<Vec<Located>, String
             is_inside: rect.is_some_and(inside),
             enabled: node.enabled,
             value: node.value.clone(),
+            checked: checked(node),
         });
     }
     Ok(located)
@@ -543,6 +554,15 @@ fn kind_of(node: &UiaNode) -> Kind {
             Kind::Container
         }
         _ => Kind::Other,
+    }
+}
+
+fn checked(node: &UiaNode) -> Option<&'static str> {
+    match (node.toggle.as_deref(), node.selected) {
+        (Some("On"), _) | (None, Some(true)) => Some("true"),
+        (Some("Off"), _) | (None, Some(false)) => Some("false"),
+        (Some(_), _) => Some("mixed"),
+        (None, None) => None,
     }
 }
 
@@ -809,6 +829,11 @@ impl Tree {
                     radius: quad.map(|quad| round(quad.radius)),
                     opacity: None,
                     visible: is_in_viewport && (!is_unwritten || quad.is_some()),
+                    checked: node
+                        .checked
+                        .filter(|_| matches!(kind, Kind::Checkbox | Kind::Radio | Kind::Toggle)),
+                    loaded: (kind == Kind::Image && is_in_viewport)
+                        .then(|| letters().any(|glyph| glyph.color.is_none())),
                     declared: style.map(Declared::from),
                 },
             ));
@@ -836,6 +861,8 @@ impl Tree {
                     radius: Some(round(quad.radius)),
                     opacity: None,
                     visible: quad.rect.overlaps(whole),
+                    checked: None,
+                    loaded: None,
                     declared: None,
                 },
             ));
@@ -866,6 +893,9 @@ impl Tree {
                 visible: "whether the rectangle reaches into the viewport and, for a text, \
                           whether a letter of it was painted. What a parent cuts off, as a \
                           scrolling one does, still counts as visible when it is no text",
+                checked_and_loaded: "checked is what a checkbox, a radio button or a toggle \
+                                     tells UI Automation. loaded says whether a picture was \
+                                     painted in the rectangle of an image",
                 order: "painted rectangles in the order of painting; a node without one comes \
                         after the last node before it that has one",
                 unreadable_nodes: dump.unreadable,
@@ -1338,6 +1368,71 @@ mod tests {
         let label = by_path(&tree, "1/0");
         assert_eq!(label["visible"], true);
         assert_eq!(label["color"], Value::Null);
+    }
+
+    #[test]
+    fn a_control_says_whether_it_is_on() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        let place = [2464., 820., 10., 10.];
+        for (control, toggle, selected) in [
+            ("CheckBox", Some("On"), None),
+            ("CheckBox", Some("Off"), None),
+            ("Button", Some("Off"), None),
+            ("RadioButton", None, Some(true)),
+            ("RadioButton", None, Some(false)),
+            ("Text", None, Some(true)),
+        ] {
+            dump.nodes.push(UiaNode {
+                toggle: toggle.map(str::to_owned),
+                selected,
+                ..node(1, control, "Mornings", place)
+            });
+        }
+        let tree = build(&dump, &[], &[]);
+
+        let checked: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["checked"].as_str())
+            .collect();
+        assert_eq!(
+            checked,
+            [
+                Some("true"),
+                Some("false"),
+                Some("false"),
+                Some("true"),
+                Some("false"),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_says_whether_its_picture_was_painted() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        for x in [2474., 2574., 3074.] {
+            dump.nodes
+                .push(node(1, "Image", "A boat", [x, 840., 50., 50.]));
+        }
+        let picture = |x| Glyph {
+            rect: Rect {
+                x,
+                y: 20.,
+                w: 50.,
+                h: 50.,
+            },
+            color: None,
+        };
+        let tree = build_with(&dump, &[], &[picture(10.), glyph([130., 40.], BLACK)], &[]);
+
+        let nodes = tree["nodes"].as_array().unwrap();
+        assert_eq!(nodes[0]["loaded"], true);
+        assert_eq!(nodes[1]["loaded"], false, "a letter is no picture");
+        assert_eq!(nodes[2]["loaded"], Value::Null, "outside the window");
     }
 
     #[test]

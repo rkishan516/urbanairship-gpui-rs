@@ -105,6 +105,8 @@ Two text engines draw a letter with different pixels, so two pictures with text 
 
 With any limit, `compare.py` also ends with 1 when an icon is another drawing, lies more than 1.5 pixels off or is in one picture only, and when a frame or a line at a control or a text is in one picture only. The Web SDK draws a black focus ring around the first control of a scene that opens. `scene_shot` draws none, so the two pictures of such a scene differ, and the printed line names the control.
 
+With any limit and a tree, `compare.py` also ends with 1 when an image, a checkbox, a radio button or a toggle shows something else in more than 2 percent of its own pixels. The whole picture is so large that a missing check mark does not show in its share. The line names the control and the share. The words over a picture do not count. In equal scenes that share was 0 for controls and at most 0.4 percent for images, also for a photo that was made eight times smaller. A missing check mark of 14 pixels in a box of 24 gave 8.7 percent or more, another picture 69 percent or more.
+
 The limit of 32 comes from two scenes, `modal.json` and `dropdown-survey.json`. The ink of a text that both sides painted in the same colour was at most 23 off there, in a dropdown whose arrow the two draw differently. In the labels it was 0 off.
 
 ## Draw many scenes
@@ -304,6 +306,8 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
 | `opacity` | always `null` |
+| `checked` | `true`, `false` or `mixed` of a checkbox, a radio button or a toggle. Other nodes do not have it |
+| `loaded` | whether the picture of an `image` was painted. An icon has `false`. An image outside the viewport does not have it |
 | `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
 
 Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A pager has no node, and a video is a button with the text `Watch video`.
@@ -332,6 +336,8 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 
 `drawings.compared` lists the icons, which are the `icon` nodes and the controls without words. `same_shape` says whether the two pictures show the same icon. `missing` has the two numbers behind that: the share of the ink of one picture that finds none in the other, with a pixel of play and without. `offset` is how far the icon of the candidate lies to the right and further down. `drawings.not_judged` lists the icons without one flat colour under them, and the printed line counts them. `lines` is about the frames and lines of at most 4 pixels in and around the texts, the controls and the pictures, and along the edges of the containers. `lines.missing` lists those that only one picture has. `lines.compared` lists those that both have, with the colour in each picture and the distance of the two. `--max-ink-distance` holds for that distance too. `line` is the place of the line.
 
+`pictures` lists the images and the small controls. `share` is the part of the `pixels` of each that shows something else. A pixel does when it is more than 32 away from every colour that the other picture has there or one pixel around. An image is first smoothed by the mean of 3x3 pixels.
+
 `verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
 
 ## `treediff.py` reference
@@ -352,7 +358,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
 | `out_of_order` | pairs at another place in the order |
 
-A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. Of a list of font families only the first name counts.
+`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. Of a list of font families only the first name counts.
 
 ## Limits
 
@@ -364,6 +370,7 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - `scene_shot` lists each dot of a page indicator as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
 - `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size or weight shows only in the rectangle of its text. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
+- A detail that covers less than 2 percent of an image or of a small control can be missing without a word from `compare.py`.
 - A wrong colour on less than half of a button counts as its letters. `--max-ink-distance` sees it, `--max-other-share` does not.
 - Icons of 17 pixels and less can look alike to `compare.py`. Of the 1560 pairs of two different icons in a button of 24x24, it took one for the same: a filled heart and an asterisk in a filled circle. From 28 pixels on it told all of them apart. An icon that fills a control to its edge is judged only when a tree has its `icon` node.
 - A thin stroke of a small icon that falls between two rows of pixels is fainter. `--max-ink-distance` may then call the same icon another colour.

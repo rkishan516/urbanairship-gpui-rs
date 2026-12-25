@@ -20,6 +20,8 @@ COLOURS = ("color", "background")
 # Members whose null means that the tool could not read them. A background that is null is a
 # value: nothing is painted there.
 MEASURES = {"font_size": "font_size", "font_weight": None, "radius": "radius", "opacity": "opacity"}
+# Whether a control is on and whether the picture of an image is there.
+STATES = ("checked", "loaded")
 # How much of the larger of two rectangles the smaller must cover for two nodes of unlike text,
 # or of no text, to count as the same node.
 SAME_PLACE = 0.5
@@ -246,6 +248,14 @@ def compare_pair(reference, candidate, tolerance):
             unread.append("font_family")
     elif one != other:
         differences["font_family"] = {"reference": one, "candidate": other}
+
+    for member in STATES:
+        one, other = reference.get(member), candidate.get(member)
+        if one is None or other is None:
+            if one is not other:
+                unread.append(member)
+        elif one != other:
+            differences[member] = {"reference": one, "candidate": other}
 
     one, other = squash(reference.get("text")), squash(candidate.get("text"))
     if one and other and one != other:

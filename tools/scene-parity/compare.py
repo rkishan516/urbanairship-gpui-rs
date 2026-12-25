@@ -37,6 +37,14 @@ BOX_EDGE = 0.15
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
 BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
 BORDER_REACH = 8
+# The kinds whose whole rectangle is one small picture. It shows something else when more than this
+# share of its pixels is further off than PICTURE_DISTANCE from every pixel next to it.
+PICTURE_KINDS = ("image", "checkbox", "radio", "toggle")
+PICTURE_DISTANCE = 32
+# A picture is judged by the mean of so many pixels around each, because two programs that make a
+# detailed picture smaller mix its pixels in different ways.
+PICTURE_MEAN = 1
+PICTURE_SHARE = 0.02
 # Under a text that can be judged, one colour covers at least this share of the rectangle.
 FLAT_SHARE = 0.5
 # The edge of the mark behind some words is mixed with what is around it.
@@ -333,6 +341,53 @@ def faults_of_lines(lines, max_ink_distance):
         worst = max(found, key=lambda line: line["distance"])
         yield (f'the colour of {what} {name_of(worst)} is {worst["distance"]} off '
                f'({worst["reference"]}, {worst["candidate"]})')
+
+
+def out_of_reach(reference, candidate, size):
+    """A grey picture of how far each pixel of one picture is from the colours that the other has
+    there and one pixel around. The soft edges of a shape that lies between the pixels are 0."""
+    pictures = [on_canvas(picture, size, (0, 0, 0)) for picture in (reference, candidate)]
+    furthest = Image.new("L", size, 0)
+    for one, other in (pictures, reversed(pictures)):
+        darkest = other.filter(ImageFilter.MinFilter(3)).split()
+        lightest = other.filter(ImageFilter.MaxFilter(3)).split()
+        for value, low, high in zip(one.split(), darkest, lightest):
+            for beyond in (ImageChops.subtract(low, value), ImageChops.subtract(value, high)):
+                furthest = ImageChops.lighter(furthest, beyond)
+    return furthest
+
+
+def compare_pictures(trees, text, reference, candidate):
+    """How much of each picture and each small control is something else. The words over it do not
+    count."""
+    size = text.size
+    smooth = ImageFilter.BoxBlur(PICTURE_MEAN)
+    beyond = out_of_reach(reference, candidate, size)
+    beyond_smooth = out_of_reach(reference.filter(smooth), candidate.filter(smooth), size)
+    without_text = ImageChops.invert(text)
+    found = []
+    for node, place in without_twins(it for tree in trees for it in shown(tree, PICTURE_KINDS)):
+        x, y, w, h = place
+        box = (max(round(x), 0), max(round(y), 0),
+               min(round(x + w), size[0]), min(round(y + h), size[1]))
+        if box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        judged = beyond_smooth if node["kind"] == "image" else beyond
+        histogram = judged.crop(box).histogram(without_text.crop(box))
+        pixels = sum(histogram)
+        if pixels:
+            differing = sum(histogram[PICTURE_DISTANCE + 1:])
+            found.append({
+                "kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h,
+                "pixels": pixels, "differing": differing, "share": round(differing / pixels, 6),
+            })
+    return found
+
+
+def faults_of_pictures(pictures):
+    for node in pictures:
+        if node["share"] > PICTURE_SHARE:
+            yield f'{name_of(node)} shows something else in {node["share"]:.1%} of its pixels'
 
 
 def inside(kind, place, picture):
@@ -727,7 +782,7 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = lines = None
+    text = drawings = lines = small = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         places = drawings_of(only_trees, size)
@@ -736,6 +791,7 @@ def main(argv=None):
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
         lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
+        small = compare_pictures(only_trees, text, reference, candidate)
 
     pixels = size[0] * size[1]
     whole = told(pixels, measure(distance.histogram(), tolerance))
@@ -793,6 +849,7 @@ def main(argv=None):
     if is_judged and trees:
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
         above.extend(faults_of_lines(lines, options.max_ink_distance))
+        above.extend(faults_of_pictures(small))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
     not_compared = None
@@ -831,6 +888,7 @@ def main(argv=None):
         "ink": ink,
         "drawings": drawings,
         "lines": lines,
+        "pictures": small,
         "clusters": listed,
         "clusters_total": len(clusters),
         "limits": {

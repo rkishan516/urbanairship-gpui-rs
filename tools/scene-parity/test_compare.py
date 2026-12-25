@@ -6,6 +6,7 @@
 import contextlib
 import io
 import json
+import random
 import subprocess
 import sys
 import tempfile
@@ -601,6 +602,60 @@ class Pictures(unittest.TestCase):
                     "--reference-tree", shown, "--max-ink-distance", "32",
                 )
                 self.assertEqual(code, 0, err)
+
+    def test_a_small_control_or_picture_that_shows_something_else_is_above(self):
+        """Its pixels are a small share of the picture and a large one of the node."""
+        def box(*blocks):
+            return picture((40, 30, 24, 24, (16, 16, 16)), (42, 32, 20, 20, WHITE), *blocks)
+
+        mark = (46, 41, 12, 3, (16, 16, 16))
+        lower = (46, 42, 12, 3, (16, 16, 16))
+        blue, red = (40, 30, 24, 24, (40, 80, 200)), (40, 30, 24, 24, (200, 80, 40))
+        for kind, one, other in (
+            ("checkbox", box(mark), box()), ("radio", box(), box(mark)),
+            ("toggle", box(mark), box()), ("image", picture(blue), picture(red)),
+            ("image", picture(blue), picture()),
+        ):
+            with self.subTest(kind=kind):
+                shown = self.save("tree.json", tree((kind, 40, 30, 24, 24, True)))
+                code, report, err = self.compare(
+                    one, other, "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+                self.assertEqual(code, 1, err)
+                self.assertRegex(err, f'{kind} "text" shows something else in [0-9.]+% of its')
+                self.assertEqual(len(report["pictures"]), 1)
+
+        shown = self.save("tree.json", tree(("checkbox", 40, 30, 24, 24, True)))
+        code, report, err = self.compare(
+            box(mark), box(lower), "--reference-tree", shown, "--max-ink-distance", "32",
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(report["pictures"][0]["share"], 0, "a pixel of play")
+
+    def test_a_detailed_picture_that_another_scaler_made_small_is_the_same(self):
+        grain = random.Random(4)
+        detailed = Image.new("RGB", (200, 200))
+        detailed.putdata([tuple(grain.randrange(64, 192) for _ in range(3)) for _ in range(40000)])
+        shown = self.save("tree.json", tree(("image", 35, 15, 50, 50, True)))
+        small = [picture(), picture()]
+        for made, scaler in zip(small, (Image.Resampling.BOX, Image.Resampling.NEAREST)):
+            made.paste(detailed.resize((50, 50), scaler), (35, 15))
+
+        _code, report, err = self.compare(*small, "--reference-tree", shown,
+                                          "--max-other-share", "1")
+
+        self.assertLess(report["pictures"][0]["share"], 0.02, err)
+
+    def test_words_over_a_picture_are_not_part_of_it(self):
+        shown = self.save("tree.json", tree(
+            ("image", 20, 10, 80, 60, True), ("label", 30, 20, 40, 20, True),
+        ))
+        code, report, err = self.compare(
+            picture((34, 24, 30, 10, (0, 0, 0))), picture(),
+            "--reference-tree", shown, "--max-other-share", "0.01",
+        )
+
+        self.assertEqual(report["pictures"][0]["share"], 0)
 
     def test_words_that_only_one_tree_and_one_picture_have_are_above(self):
         bare = tree(("button", 40, 20, 40, 40, True))
