@@ -63,6 +63,13 @@
         "reason": "The edits before the sign-out go out at the same moment for the channel and for the contact. The attribute that is removed right before contact.reset is removed from the user who signs out, so that request leaves before the reset. The Web SDK sends it afterwards, to the new contact."
       },
       {
+        "endpoint": "POST /api/contacts/{uuid}",
+        "part": "request",
+        "kind": "value",
+        "path": "path[3]",
+        "reason": "An attribute that the app removes right before contact.reset is removed from the user who signs out. The Web SDK removes it from the new contact, and the user keeps it."
+      },
+      {
         "endpoint": "PUT /api/channels/sdk/batch/{uuid}",
         "part": "body",
         "kind": "extra",
