@@ -292,20 +292,28 @@ pub struct DropdownOption {
     pub order: Option<f64>,
 }
 
+/// An object names a preset when its `type` says so and carries the options
+/// otherwise, which is how the Web SDK reads it. Android also takes the options
+/// or the name of a preset by themselves.
 fn options<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<DropdownOption>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(tag = "type", rename_all = "snake_case")]
-    enum Wire {
-        Default {
-            #[serde(deserialize_with = "lossy::list")]
-            options: Vec<DropdownOption>,
+    use serde::de::Error;
+
+    let listed = |options: Value| lossy::list(options).map_err(D::Error::custom);
+    match Value::deserialize(d)? {
+        Value::String(preset) => Ok(preset::options(&preset)),
+        options @ Value::Array(_) => listed(options),
+        Value::Object(mut wire) if wire.get("type").is_some_and(|it| it == "preset") => {
+            match wire.remove("preset") {
+                Some(Value::String(preset)) => Ok(preset::options(&preset)),
+                _ => Err(D::Error::missing_field("preset")),
+            }
+        }
+        Value::Object(mut wire) => match wire.remove("options") {
+            Some(options) => listed(options),
+            None => Err(D::Error::missing_field("options")),
         },
-        Preset {
-            preset: String,
-        },
+        _ => Err(D::Error::custom(
+            "options that are neither a list nor a preset",
+        )),
     }
-    Ok(match Wire::deserialize(d)? {
-        Wire::Default { options } => options,
-        Wire::Preset { preset } => preset::options(&preset),
-    })
 }

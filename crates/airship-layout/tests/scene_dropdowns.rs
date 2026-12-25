@@ -1,0 +1,116 @@
+//! The dropdown: where its options come from, and what choosing and clearing
+//! does.
+
+mod support;
+
+use airship_layout::model::ViewKind;
+use airship_layout::scene::SceneEvent;
+use serde_json::{Value, json};
+use support::form::{form, form_result, submit};
+use support::stage::Stage;
+
+fn dropdown(identifier: &str, options: Value, extra: Value) -> Value {
+    let mut view = json!({
+        "type": "dropdown_input",
+        "identifier": identifier,
+        "text_appearance": { "font_size": 14 },
+        "options": options,
+    });
+    let Value::Object(extra) = extra else {
+        panic!("not an object");
+    };
+    view.as_object_mut().unwrap().extend(extra);
+    view
+}
+
+fn sizes() -> Value {
+    json!([
+        { "reporting_value": "s", "label": "Small", "attribute_value": "small" },
+        { "reporting_value": "m", "label": "Medium", "attribute_value": "medium" },
+        { "reporting_value": "l", "label": "Large", "attribute_value": "large" },
+    ])
+}
+
+/// The options as Airship writes them.
+fn listed(options: Value) -> Value {
+    json!({ "type": "default", "options": options })
+}
+
+/// The labels of a dropdown in the order in which it shows them.
+fn labels(stage: &Stage, name: &str) -> Vec<String> {
+    let id = stage.id(name);
+    let view = stage.scene.view(id).unwrap();
+    let ViewKind::Dropdown(dropdown) = &view.kind else {
+        panic!("{name} is not a dropdown");
+    };
+    let order = stage.scene.item_order(id);
+    order
+        .into_iter()
+        .map(|it| dropdown.options[it].label.clone())
+        .collect()
+}
+
+fn select(stage: &mut Stage, name: &str, index: usize) {
+    let dropdown = stage.id(name);
+    stage.send(SceneEvent::OptionSelected { dropdown, index });
+}
+
+#[test]
+fn the_options_are_read_in_every_way_that_a_client_of_the_format_reads_them() {
+    let stage = Stage::new(form(
+        "immediate",
+        vec![
+            dropdown("typed", listed(sizes()), json!({})),
+            // The Web SDK and Android take the list of an object that names no type.
+            dropdown("untyped", json!({ "options": sizes() }), json!({})),
+            // The Web SDK takes the list of every object that is not a preset.
+            dropdown(
+                "of_a_new_type",
+                json!({ "type": "ranked", "options": sizes() }),
+                json!({}),
+            ),
+            // Android takes a list or the name of a preset by itself.
+            dropdown("list", sizes(), json!({})),
+            dropdown(
+                "preset",
+                json!({ "type": "preset", "preset": "us_states" }),
+                json!({}),
+            ),
+            dropdown("preset_name", json!("us_states"), json!({})),
+        ],
+    ));
+
+    for name in ["typed", "untyped", "of_a_new_type", "list"] {
+        assert_eq!(labels(&stage, name), ["Small", "Medium", "Large"], "{name}");
+    }
+    let states = labels(&stage, "preset");
+    assert_eq!(states[0], "Alabama");
+    assert_eq!(labels(&stage, "preset_name"), states);
+}
+
+/// The format reserves `selection_mode: multiple` and no SDK draws it. The Web SDK
+/// does not read the key, so a dropdown takes one answer there, and here.
+#[test]
+fn a_dropdown_takes_one_answer_whatever_its_selection_mode() {
+    let mut stage = Stage::new(form(
+        "immediate",
+        vec![
+            dropdown(
+                "size",
+                listed(sizes()),
+                json!({ "selection_mode": "multiple" }),
+            ),
+            submit(),
+        ],
+    ));
+
+    select(&mut stage, "size", 0);
+    select(&mut stage, "size", 2);
+    assert_eq!(stage.scene.selected_option(stage.id("size")), Some(2));
+
+    stage.tap("send");
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["size"],
+        json!({ "type": "single_choice", "value": "l" }),
+    );
+}
