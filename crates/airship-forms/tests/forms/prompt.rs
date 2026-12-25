@@ -258,6 +258,11 @@ fn a_prompt_counts_as_asked_when_it_is_called(cx: &mut TestAppContext) {
     let mut options = PromptOptions::alert();
     options.timing.appear_after = Duration::from_secs(5);
     let (prompt, cx) = start(cx, &computer, &services, options);
+    prompt.update(cx, |prompt, cx| {
+        prompt.prompt(cx);
+        // The status of the user is still unknown, so this call does not count.
+        prompt.hide(cx);
+    });
     let call_off = |cx: &mut VisualTestContext| prompt.update(cx, |prompt, cx| prompt.hide(cx));
     assert_eq!(ask(&prompt, &computer, call_off, cx), []);
     computer.wait(60, cx);

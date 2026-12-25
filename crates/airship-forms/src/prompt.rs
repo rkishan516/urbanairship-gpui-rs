@@ -245,8 +245,8 @@ impl OptInPrompt {
     /// outcome comes as [`PromptEvent`]s. Does nothing while this prompt is on its way or
     /// shown.
     ///
-    /// The user counts as asked from this call on, also if the prompt is hidden before it
-    /// appears. That is the rule of the Web SDK.
+    /// The user counts as asked as soon as the status of the user is known, not first when the
+    /// prompt appears. That is the rule of the Web SDK.
     pub fn prompt(&mut self, cx: &mut Context<Self>) {
         self.prompt_with(self.options.clone(), cx);
     }
@@ -332,7 +332,7 @@ impl OptInPrompt {
     }
 
     /// Takes the prompt off the screen, or cancels it on its way there. The user still counts
-    /// as asked.
+    /// as asked, unless this comes before the status of the user is known.
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.check = None;
         self.schedule.stop();
