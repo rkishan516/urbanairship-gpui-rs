@@ -13,6 +13,55 @@ use serde_json::{Map, Value, json};
 
 use crate::support::{App as Running, World, scene_on_screen};
 
+/// Writes down what it is asked for.
+#[derive(Clone, Default)]
+struct Heard(Rc<RefCell<Vec<String>>>);
+
+impl SceneExtensions for Heard {
+    fn provides(&self, _: HostNeed<'_>) -> bool {
+        true
+    }
+
+    fn prepare(&self, need: HostNeed<'_>, _: &mut App) {
+        self.0.borrow_mut().push(format!("prepare {need:?}"));
+    }
+
+    fn view(&self, _: HostView, _: &mut Window, _: &mut App) -> Option<AnyView> {
+        self.0.borrow_mut().push("view".into());
+        None
+    }
+}
+
+#[gpui::test]
+fn a_page_and_a_video_are_announced_before_their_message_shows(cx: &mut TestAppContext) {
+    let world = World::new();
+    let page = json!({ "type": "web_view", "url": "https://example.com/page" });
+    let video = json!({
+        "type": "media",
+        "media_type": "video",
+        "media_fit": "center_inside",
+        "url": "https://example.com/clip.mp4",
+    });
+    let size = json!({ "width": "100%", "height": "50%" });
+    let parts = json!({
+        "type": "linear_layout",
+        "direction": "vertical",
+        "items": [{ "size": size, "view": page }, { "size": size, "view": video }],
+    });
+    world.set_messages(json!([scene_on_screen("news", parts)]));
+    let heard = Heard::default();
+    let options = world.options().scene_extensions(heard.clone());
+    let mut app = world.launch_with(options, cx);
+
+    app.open_screen("news");
+    app.until("the views", |_| (heard.0.borrow().len() >= 4).then_some(()));
+    let page = r#"prepare WebView { url: "https://example.com/page" }"#;
+    assert_eq!(
+        *heard.0.borrow(),
+        [page, "prepare Video(Video)", "view", "view"]
+    );
+}
+
 /// Shows nothing, and keeps the place of the page that it should show.
 struct Pages(Rc<RefCell<Option<HostPlace>>>);
 

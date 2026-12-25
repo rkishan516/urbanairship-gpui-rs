@@ -3,13 +3,19 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use airship::{DisplayOutcome, Error, InAppMessage, PreparedMessage, Renderer, Result, Scenes};
+use airship::{
+    DisplayOutcome, Error, InAppMessage, PreparedMessage, Renderer, Result, Scenes,
+    layout::model::{AirshipLayout, MediaType, ViewKind},
+};
+use airship_scene_view::HostNeed;
 use async_trait::async_trait;
 use futures::{channel::oneshot, future};
+use gpui::App;
 
 use crate::{
     foreground::Foreground,
     scene::layout_of,
+    sdk::Sdk,
     stage::{self, Display},
 };
 
@@ -33,6 +39,9 @@ impl Presenter {
 #[async_trait]
 impl Renderer for Presenter {
     async fn prepare(&self, message: &InAppMessage) -> Result<()> {
+        if let Ok(layout) = layout_of(message) {
+            self.foreground.send(move |cx| announce(&layout, cx));
+        }
         if message.embedded_id().is_some() {
             return Ok(());
         }
@@ -71,6 +80,21 @@ impl Renderer for Presenter {
             Err(_) => future::pending().await,
         }
     }
+}
+
+/// Tells the app which pages and videos it is going to be asked for.
+fn announce(layout: &AirshipLayout, cx: &mut App) {
+    let extensions = cx.global::<Sdk>().hooks.scenes.clone();
+    layout.view.walk(&mut |view| {
+        let need = match &view.kind {
+            ViewKind::WebView(page) => HostNeed::WebView { url: &page.url },
+            ViewKind::Media(media) if media.media_type != MediaType::Image => {
+                HostNeed::Video(media.media_type)
+            }
+            _ => return,
+        };
+        extensions.prepare(need, cx);
+    });
 }
 
 /// Closes a message whose display nobody waits for any more.
