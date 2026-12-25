@@ -254,10 +254,15 @@ impl Watch {
 }
 
 /// Follows every scene that the SDK draws, from the moment it makes the view.
-fn follow_scenes(watch: &Rc<RefCell<Watch>>, cx: &App) {
+fn follow_scenes(watch: &Rc<RefCell<Watch>>, services: Rc<dyn SceneServices>, cx: &App) {
     let watch = watch.clone();
-    cx.observe_new::<SceneView>(move |_, _, cx| {
+    cx.observe_new::<SceneView>(move |view, _, cx| {
         let scene = cx.entity_id().as_u64();
+        // The view says this to its host before a subscription that starts here takes effect.
+        if let Err(reason) = scene_view::can_display(view.state().layout(), &*services) {
+            let event = SceneViewEvent::NotDisplayable(reason);
+            watch.borrow_mut().hear(scene, &event);
+        }
         let (heard, released) = (watch.clone(), watch.clone());
         cx.subscribe_self(move |_, event, _| {
             heard.borrow_mut().hear(scene, event);
@@ -330,10 +335,16 @@ impl Run {
                 Source::Mock(url) => Some(url.clone()),
             },
         });
+        let runtime =
+            Runtime::new().map_err(|error| format!("images cannot be loaded: {error}"))?;
+        let cache = plan.args.image_cache.clone();
+        let services: Rc<dyn SceneServices> = Rc::new(Services {
+            images: images::loader(runtime, transport.clone(), cache, fetches.clone()),
+        });
         let session = match &plan.subject {
             Subject::Scene { .. } => None,
             Subject::Mock(config) => {
-                let (config, transport) = (Config::clone(config), transport.clone());
+                let config = Config::clone(config);
                 let scheme = match scheme {
                     Scheme::Light => ui::Scheme::Light,
                     Scheme::Dark => ui::Scheme::Dark,
@@ -344,7 +355,7 @@ impl Run {
                     move |what, detail| watch.borrow_mut().note(what, detail)
                 };
                 let session = cx.update(|cx| {
-                    follow_scenes(&watch, cx);
+                    follow_scenes(&watch, services.clone(), cx);
                     Session::start(config, transport, scheme, started, asked, cx)
                 })?;
                 Some(session)
@@ -375,12 +386,6 @@ impl Run {
                 })
                 .map_err(|error| format!("the window closed: {error}"))?,
             Subject::Scene { layout, .. } => {
-                let runtime =
-                    Runtime::new().map_err(|error| format!("images cannot be loaded: {error}"))?;
-                let cache = plan.args.image_cache.clone();
-                let services: Rc<dyn SceneServices> = Rc::new(Services {
-                    images: images::loader(runtime, transport, cache, fetches.clone()),
-                });
                 let (layout, watch) = (layout.clone(), watch.clone());
                 window
                     .update(cx, |_, window, cx| {

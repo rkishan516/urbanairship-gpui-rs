@@ -4,17 +4,20 @@
 
 Some tests open small windows at the bottom right of the screen for a few seconds, as those of
 test_scene_shot.py do. SCENE_SHOT_BIN names a built scene_shot to use. Without it run_all.py
-builds the example with cargo first, into CARGO_TARGET_DIR.
+builds the example with cargo first, into CARGO_TARGET_DIR. MOCK_SERVER_BIN names a built
+airship-mock-server that knows --scene. Without it the tests that need one are skipped.
 """
 
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -29,6 +32,9 @@ WEB_PAGE = FIXTURES / "messages" / "html-sized-airship.json"
 # Where the first and the second picture of a sheet are.
 FIRST = (8, 48, 488, 688)
 SECOND = (496, 48, 976, 688)
+MOCK_SERVER = os.environ.get("MOCK_SERVER_BIN")
+needs_mock_server = unittest.skipUnless(
+    MOCK_SERVER, "MOCK_SERVER_BIN names no built airship-mock-server")
 
 
 class RunAll(unittest.TestCase):
@@ -140,6 +146,91 @@ class RunAll(unittest.TestCase):
         self.assertEqual(scene["error"], "scene_shot did not end within 1 seconds")
         # Windows does not let go of a file that a living program still writes to.
         (self.out / "modal" / "gpui" / "scene_shot.log").unlink()
+
+    @needs_mock_server
+    def test_with_a_mock_server_the_whole_sdk_draws_the_same_picture(self):
+        tokens = []
+        environment = run_all.Mock.environment
+
+        def listened(server):
+            values = environment(server)
+            tokens.append(values["AIRSHIP_TOKEN"])
+            return values
+
+        with mock.patch.object(run_all.Mock, "environment", listened):
+            code, said = self.run_all("--mock", "--mock-bin", MOCK_SERVER, MODAL)
+
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.report()["source"], "mock")
+        self.assertEqual(self.report()["scenes"][0]["events"], ["displayed", "report", "removed"])
+        folder = self.out / "modal" / "gpui"
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        self.assertTrue(result["sent_at_end"]["ok"], result["sent_at_end"])
+        requests = [json.loads(line) for line in
+                    (folder / "requests.jsonl").read_text(encoding="utf-8").splitlines()]
+        reports = [event["type"] for request in requests if request["path"] == "/warp9/"
+                   for event in request["body"]]
+        self.assertEqual(
+            reports, ["enhanced_custom_event", "in_app_display", "in_app_resolution"],
+            "what the window's end causes is on record, and nothing is there twice")
+        for file in folder.iterdir():
+            self.assertNotIn(tokens[0].encode(), file.read_bytes(), file.name)
+
+        with_sdk = self.pixels("modal/gpui/open.png")
+        code, said = self.run_all(MODAL)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(with_sdk, self.pixels("modal/gpui/open.png"))
+
+    @needs_mock_server
+    def test_a_flow_calls_the_sdk_as_an_app_does_and_clicks_the_scene_away(self):
+        flow = json.loads((run_all.HERE / "scene-flow.json").read_text(encoding="utf-8"))
+        flow["steps"] = [
+            {"op": "create"},
+            {"op": "channel.id", "save_as": "channel"},
+            {"op": "contact.identify", "id": "user-1"},
+            {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+            {"op": "iaa.display_delegate", "ready": True},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+            {"op": "event", "name": "show_scene"},
+            {"op": "wait_for", "what": "scene", "timeout_ms": 10000},
+            {"op": "click", "text": "Dial Modem"},
+            {"op": "wait_for", "what": "no_scene", "timeout_ms": 5000},
+            {"op": "shot", "name": "closed"},
+        ]
+        file = self.folder / "flow.json"
+        file.write_text(json.dumps(flow), encoding="utf-8")
+
+        code, said = self.run_all(
+            "--mock", "--mock-bin", MOCK_SERVER, "--flow", file, MODAL)
+
+        self.assertEqual(code, 0, said)
+        folder = self.out / "modal" / "gpui"
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        requests = [json.loads(line) for line in
+                    (folder / "requests.jsonl").read_text(encoding="utf-8").splitlines()]
+        made = next(request["response_body"] for request in requests
+                    if request["path"] == "/api/web-channels")
+        self.assertEqual(result["saved"], {"channel": made["channel_id"]})
+        self.assertEqual(
+            [call["callback"] for call in result["delegate_calls"]],
+            ["isMessageReadyToDisplay", "messageWillDisplay", "messageFinishedDisplaying"])
+        sent = json.dumps([request["body"] for request in requests])
+        for value in ["user-1", "desktop", "show_scene"]:
+            self.assertIn(value, sent)
+        resolution = next(event for request in requests if request["path"] == "/warp9/"
+                          for event in request["body"] if event["type"] == "in_app_resolution")
+        self.assertEqual(resolution["data"]["resolution"]["type"], "button_click")
+
+    @needs_mock_server
+    def test_a_scene_that_the_sdk_cannot_draw_is_told_with_the_reason(self):
+        code, said = self.run_all("--mock", "--mock-bin", MOCK_SERVER, WEB_PAGE)
+
+        self.assertEqual(code, 1, said)
+        scene = self.report()["scenes"][0]
+        self.assertEqual(scene["failed_steps"][0]["op"], "wait_for")
+        self.assertIn("cannot be drawn: there is no web view",
+                      scene["failed_steps"][0]["error"])
+        self.assertEqual(scene["events"], ["not_displayable"])
 
     def test_a_mock_server_that_does_not_start_is_told_for_its_scene(self):
         # Python stands in for a server here. It does not know --port and ends at once.
