@@ -220,9 +220,12 @@ pub enum ViewKind {
 pub struct Unsupported {
     pub view_type: String,
     pub reason: String,
-    /// Whether the Web SDK shows nothing of a scene with such a view. Without this it leaves the
-    /// place of the view empty, as it does for a type that it does not know.
+    /// Whether the Web SDK shows nothing of a scene with such a view on screen. Without this it
+    /// leaves the place of the view empty, as it does for a type that it does not know.
     pub is_known: bool,
+    /// Whether it does so while the view is hidden or on a later page as well. It asks all views
+    /// for their pictures before it shows any.
+    pub stops_unseen: bool,
 }
 
 impl View {
@@ -335,6 +338,7 @@ impl ViewKind {
                 view_type: String::new(),
                 reason: "the view has no type".into(),
                 is_known: false,
+                stops_unseen: false,
             });
         };
         let view_type = view_type.to_owned();
@@ -343,13 +347,17 @@ impl ViewKind {
                 view_type,
                 reason: format!("it is inside more than {} views", View::MAX_DEPTH - 1),
                 is_known: true,
+                stops_unseen: false,
             });
         }
-        Self::decode(&view_type, Value::Object(object)).unwrap_or_else(|reason| {
+        let value = Value::Object(object);
+        let stops_unseen = has_no_picture(&view_type, &value);
+        Self::decode(&view_type, value).unwrap_or_else(|reason| {
             Self::Unsupported(Unsupported {
                 view_type,
                 reason: reason.to_string(),
                 is_known: true,
+                stops_unseen,
             })
         })
     }
@@ -360,6 +368,7 @@ impl ViewKind {
                 view_type: view_type.to_owned(),
                 reason,
                 is_known: false,
+                stops_unseen: false,
             }));
         }
         if let Some(missing) = missing_in_items(view_type, &value) {
@@ -409,6 +418,7 @@ impl ViewKind {
                 view_type: other.to_owned(),
                 reason: format!("unknown view type {other}"),
                 is_known: false,
+                stops_unseen: false,
             })),
         }
     }
@@ -445,13 +455,25 @@ fn missing_in_items(view_type: &str, value: &Value) -> Option<&'static str> {
         items.any(|item| item.get(key).is_none_or(Value::is_null))
     };
     if lacks("view") {
-        Some("an item has no view")
+        Some(NO_VIEW)
     } else if is_linear && lacks("size") {
         Some("an item has no size")
     } else {
         None
     }
 }
+
+/// Whether the view, if it cannot be read, is one that the Web SDK fails on while it looks for
+/// the pictures of a scene.
+fn has_no_picture(view_type: &str, value: &Value) -> bool {
+    match view_type {
+        "image_button" => true,
+        "media" => value["media_type"] == "image",
+        _ => missing_in_items(view_type, value) == Some(NO_VIEW),
+    }
+}
+
+const NO_VIEW: &str = "an item has no view";
 
 /// The Web SDK draws such a button without a picture.
 fn has_unknown_icon(view_type: &str, value: &Value) -> bool {

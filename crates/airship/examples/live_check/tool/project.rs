@@ -410,16 +410,16 @@ impl Verdict {
             Presentation::Embedded(_) => "embedded",
         };
         self.presentation = Some(presentation.to_owned());
-        let is_blank = layout.view.is_blank();
         let mut obstacles = Vec::new();
+        for view in layout.stopping_views() {
+            let (kind, reason) = (&view.view_type, &view.reason);
+            let obstacle = format!("the view type {kind} is not supported ({reason})");
+            if !obstacles.contains(&obstacle) {
+                obstacles.push(obstacle);
+            }
+        }
         layout.view.walk(&mut |view: &View| {
             let (obstacle, need) = match &view.kind {
-                ViewKind::Unsupported(it) if !it.is_known && !is_blank => return,
-                ViewKind::Unsupported(it) => {
-                    let (kind, reason) = (&it.view_type, &it.reason);
-                    let obstacle = format!("the view type {kind} is not supported ({reason})");
-                    (obstacle, None)
-                }
                 ViewKind::CustomView(it) => (
                     format!("the custom view {} is not provided", it.name),
                     Some(format!("custom view {}", it.name)),

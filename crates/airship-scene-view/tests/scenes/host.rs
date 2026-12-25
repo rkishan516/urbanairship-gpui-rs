@@ -257,6 +257,33 @@ fn a_known_view_that_cannot_be_read_stops_the_display(_: &mut TestAppContext) {
     );
 }
 
+/// As on the web, except that the web takes the whole message away without a report at the moment
+/// when the view would show.
+#[gpui::test]
+fn a_view_that_cannot_be_read_does_no_harm_while_it_is_hidden(cx: &mut TestAppContext) {
+    let shown = json!({ "key": "shown", "value": { "equals": "yes" } });
+    let mut wordless = label("Wordless");
+    wordless["text"] = Value::Null;
+    wordless["visibility"] = json!({ "default": false, "invert_when_state_matches": shown });
+    let show = json!({
+        "type": "label_button", "identifier": "show", "label": label("Show"),
+        "event_handlers": [{
+            "type": "tap", "state_actions": [{ "type": "set", "key": "shown", "value": "yes" }],
+        }],
+    });
+    let rows = [(20, wordless), (40, show), (20, label("After"))];
+    let rows = rows.map(|(height, view)| sized(json!("100%"), json!(height), view));
+    let view = list("vertical", rows.to_vec());
+    let layout = full(json!({ "type": "state_controller", "view": view }));
+    assert_eq!(can_display(&layout, &Host::default()), Ok(()));
+    let mut scene = Scene::open(cx, layout);
+    scene.wait(0.5);
+    let before = scene.at("After").top();
+    scene.click("show");
+    scene.wait(0.5);
+    assert_eq!(scene.at("After").top() - before, px(20.));
+}
+
 #[gpui::test]
 fn a_page_and_a_video_open_outside(cx: &mut TestAppContext) {
     let page = json!({ "type": "web_view", "url": "https://example.com/page" });

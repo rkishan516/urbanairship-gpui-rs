@@ -220,3 +220,68 @@ fn a_view_without_which_the_web_shows_nothing_stops_the_scene() {
         assert!(found[0].is_known, "{reason}");
     }
 }
+
+fn stops(view: Value) -> bool {
+    !read(view).stopping_views().is_empty()
+}
+
+fn hidden(view: Value) -> Value {
+    let never = json!({ "key": "never", "value": { "equals": "yes" } });
+    let mut around = column(vec![view]);
+    around["visibility"] = json!({ "default": false, "invert_when_state_matches": never });
+    column(vec![words(), around])
+}
+
+/// The Web SDK builds only what is switched on. It asks the whole scene for pictures first.
+#[test]
+fn a_hidden_view_stops_the_scene_only_if_its_picture_is_missing() {
+    let nothing = |kind: &str| json!({ "type": kind, "identifier": "it" });
+    for harmless in [
+        without(words(), "text"),
+        without(words(), "text_appearance"),
+        without(input(), "text_appearance"),
+        nothing("label_button"),
+        nothing("toggle"),
+        nothing("scroll_layout"),
+        nothing("button_layout"),
+        nothing("dropdown_input"),
+    ] {
+        assert!(stops(column(vec![words(), harmless.clone()])), "{harmless}");
+        assert!(!stops(hidden(harmless.clone())), "{harmless}");
+    }
+    let items = json!([{ "size": { "width": 10, "height": 10 } }]);
+    for harmful in [
+        without(media(), "url"),
+        nothing("image_button"),
+        json!({ "type": "container", "items": items }),
+        json!({ "type": "pager", "items": items }),
+        json!({ "type": "linear_layout", "direction": "vertical", "items": items }),
+        json!({
+            "type": "grid_layout", "items": items,
+            "config": { "columns": { "type": "fixed", "count": 2 } },
+        }),
+    ] {
+        assert!(stops(hidden(harmful.clone())), "{harmful}");
+    }
+    assert!(!stops(hidden(media())));
+}
+
+/// The Web SDK builds the page that shows and the next one.
+#[test]
+fn a_view_on_a_later_page_does_not_stop_the_scene() {
+    let pages = |bad: usize| {
+        let page = |index| match index == bad {
+            true => without(words(), "text"),
+            false => words(),
+        };
+        let items: Vec<_> = (0..4)
+            .map(|index| json!({ "identifier": index.to_string(), "view": page(index) }))
+            .collect();
+        let pager = json!({ "type": "pager", "items": items });
+        json!({ "type": "pager_controller", "identifier": "pages", "view": pager })
+    };
+    assert_eq!(
+        [0, 1, 2, 3].map(|bad| stops(pages(bad))),
+        [true, true, false, false]
+    );
+}

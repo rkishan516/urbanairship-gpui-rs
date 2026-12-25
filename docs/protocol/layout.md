@@ -19,11 +19,17 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
-- `unsupported_views()` lists the views that this version cannot show. If `is_known` is false, leave
-  the place of the view empty and show the rest, as web does. That is a view of an unknown type, media
-  without a known `media_type`, or a `pager_indicator` without `bindings`. Refuse the message for any
-  other. Web shows nothing of it if a label has no `text` or `text_appearance`, media no `url`,
-  a `text_input` no `text_appearance`, or an item of a layout no `view`.
+- `unsupported_views()` lists the views that this version cannot show. Refuse the message if
+  `stopping_views()` lists any. Leave the place of the others empty and show the rest, as web does. Empty
+  stay a view of an unknown type, media without a known `media_type`, and a `pager_indicator` without
+  `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
+  label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
+  item of a layout no `view`.
+- Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
+  what is switched on and only the page that shows and the next. Three things stop the message all the
+  same, as web looks through the whole scene for pictures first: an image without `url`, an `image_button`
+  without a picture, an item without `view`. When the user gets to the view after all, web takes the whole
+  message away at once and sends no `in_app_resolution`. Here the place of the view stays empty.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,

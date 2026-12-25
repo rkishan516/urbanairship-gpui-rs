@@ -54,7 +54,8 @@ impl std::error::Error for NotDisplayable {}
 /// Whether `layout` can be drawn with `services`.
 ///
 /// A view of an unknown type leaves its place empty, as on the web, and is an
-/// obstacle only if the scene has nothing else.
+/// obstacle only if the scene has nothing else. So does a view that cannot be
+/// read, if it does not show when the scene opens.
 ///
 /// A web page inside a scene and a video are no obstacle, because the user can
 /// open them outside. An HTML in-app message is one: it is nothing but the page,
@@ -63,15 +64,18 @@ pub fn can_display(
     layout: &AirshipLayout,
     services: &dyn SceneServices,
 ) -> Result<(), NotDisplayable> {
-    let is_blank = layout.view.is_blank();
     let mut obstacles = Vec::new();
+    for view in layout.stopping_views() {
+        let obstacle = Obstacle::Unsupported {
+            view_type: view.view_type.clone(),
+            reason: view.reason.clone(),
+        };
+        if !obstacles.contains(&obstacle) {
+            obstacles.push(obstacle);
+        }
+    }
     layout.view.walk(&mut |view: &View| {
         let obstacle = match &view.kind {
-            ViewKind::Unsupported(it) if !it.is_known && !is_blank => return,
-            ViewKind::Unsupported(it) => Obstacle::Unsupported {
-                view_type: it.view_type.clone(),
-                reason: it.reason.clone(),
-            },
             ViewKind::CustomView(it) if !services.provides(HostNeed::CustomView(&it.name)) => {
                 Obstacle::CustomView {
                     name: it.name.clone(),
