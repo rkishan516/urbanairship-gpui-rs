@@ -13,14 +13,16 @@ use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    Along, AnyElement, App, AvailableSpace, Axis, BorderStyle, Bounds, CursorStyle, Element,
-    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, Refineable, ScrollDelta, ScrollEvent,
-    StatefulInteractiveElement, Style, StyleRefinement, Styled, Window, div, fill, outline, point,
+    Along, AnyElement, App, AvailableSpace, Axis, Bounds, Corners, CursorStyle, Element, ElementId,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, PathBuilder, Pixels, Point, Refineable, ScrollDelta, ScrollEvent,
+    StatefulInteractiveElement, Style, StyleRefinement, Styled, Window, div, fill, point,
     prelude::FluentBuilder, px, size,
 };
 
+use crate::focus::shows_focus_ring;
+use crate::focus_ring::FocusRing;
 use crate::round_clip::round_clip;
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 use crate::text_input::CONTEXT;
@@ -43,7 +45,7 @@ pub struct ScrollArea {
     colors: Option<ScrollbarColors>,
     fills_height: bool,
     is_rtl: bool,
-    ring: Option<Hsla>,
+    ring: FocusRing,
     child: Option<AnyElement>,
 }
 
@@ -65,7 +67,7 @@ impl ScrollArea {
             colors: None,
             fills_height: false,
             is_rtl: false,
-            ring: None,
+            ring: FocusRing::None,
             child: None,
         }
     }
@@ -93,10 +95,9 @@ impl ScrollArea {
         self
     }
 
-    /// The colour of the line inside the edge while the area has the focus from
-    /// the keyboard.
-    pub fn focus_ring(mut self, color: Hsla) -> Self {
-        self.ring = Some(color);
+    /// What shows that the area has the keyboard focus. It covers the content.
+    pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
+        self.ring = ring.into();
         self
     }
 
@@ -375,10 +376,9 @@ impl Element for ScrollArea {
             bar.paint(self.axis, Palette::of(self.colors), active, window);
             bar.listen_to_pointer(self.axis, &self.state.0, active, window);
         }
-        let shows_ring = self.state.0.focus.is_focused(window) && window.last_input_was_keyboard();
-        if let Some(color) = self.ring.filter(|_| shows_ring) {
-            let ring = outline(bounds, color, BorderStyle::Solid).border_widths(px(2.));
-            window.paint_quad(ring);
+        if shows_focus_ring(&self.id, &self.state.0.focus, window, cx) {
+            self.ring
+                .paint(bounds, Corners::default(), false, 1., window);
         }
     }
 }

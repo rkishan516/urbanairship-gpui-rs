@@ -119,6 +119,39 @@ A press on a pager can also be a gesture that the scene waits for:
 - A press that drags the pages is no tap, and holds the page only if it already did. It can still be a swipe up or
   down. The scene then hears of the page first, of the end of the hold next, and of the swipe last.
 
+## Focus rings
+
+Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints them.
+
+| What has the focus | Its mark |
+| --- | --- |
+| button, link, checkbox, radio button, toggle, score, a banner that is one button | the ring of the browser |
+| `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above the content |
+| `pager` | the ring of the browser, below the page |
+| `text_input`, `dropdown_input` | no ring. The border has 0.7 of its opacity |
+| a modal in which nothing takes the keyboard | the ring of the browser around the whole dialog |
+
+- The ring of the browser is a white line of 2 px from the edge outward, and over it a line of 2 px in
+  `rgb(16, 16, 16)`, half of it inside the edge. The outer radius of both is `max(corner, 3) + 1`. If the
+  control has a border, both lie 1 px further in.
+- The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
+  other have one line around all of them.
+- A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes.
+- A scene also opens with a ring if nobody has pressed a mouse button in the window yet. GPUI does not
+  tell, so `AirshipLayer` notes the first press. A browser even shows the ring if the last press was on an
+  empty place and either nothing had the focus or a key had brought it. Here such a press counts like any
+  other.
+- A box that cuts its content cuts the ring too.
+- A disabled button stays a tab stop that does nothing, and can have the first focus. Its ring is as
+  pale as the button.
+- `HostStyle::button_focus_ring` replaces the ring of what is a `<button>` in the web SDK: image buttons,
+  stack image buttons, button layouts and toggle layouts. It is what a page says with `button:focus-visible`.
+
+## Light and dark
+
+The web SDK reads the colour scheme of the browser when it opens a scene. The scene keeps its colours
+when the scheme changes, and the next scene has the new ones. Scenes here do the same.
+
 ## What GPUI cannot show
 
 GPUI has neither web views nor videos. `SceneServices::provides` says which of them the host has.

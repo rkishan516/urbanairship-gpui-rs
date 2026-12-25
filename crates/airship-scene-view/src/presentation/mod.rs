@@ -12,10 +12,10 @@ use airship_layout::model::{
 };
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
-use airship_ui::{RoundClip, round_clip};
+use airship_ui::{FocusRing, RoundClip, focus_ring_layer, round_clip, shows_focus_ring};
 use gpui::{
-    Anchored, AnyElement, Bounds, Context, Div, KeyDownEvent, Length, Pixels, Stateful, Window,
-    anchored, canvas, div, point, prelude::*, px, relative,
+    Anchored, AnyElement, Bounds, Context, Corners, Div, KeyDownEvent, Length, Pixels, Stateful,
+    Window, anchored, canvas, div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
@@ -186,23 +186,45 @@ impl SceneView {
         if let Some(color) = &panel.background {
             element = element.bg(style::hsla(self.state.color(color)));
         }
+        let mut border = px(0.);
         if let Some(color) = &panel.border.stroke_color
             && border_width > 0.
         {
+            border = style::points(border_width);
             element = element
-                .border(style::points(border_width))
+                .border(border)
                 .border_color(style::hsla(self.state.color(color)));
         }
         let shadow = panel.shadow.as_ref();
         if let Some(shadow) = shadow.and_then(|it| style::shadow(it, &self.state)) {
             element = element.shadow(vec![shadow]);
         }
+        let ring = self.panel_ring(window, cx);
+        let radii = Corners {
+            top_left: style::points(corners.top_left),
+            top_right: style::points(corners.top_right),
+            bottom_right: style::points(corners.bottom_right),
+            bottom_left: style::points(corners.bottom_left),
+        };
+        // The content covers what is inside the edge, as in a browser.
         let element = element
             .overflow_hidden()
+            .children(ring.map(|ring| focus_ring_layer(ring, radii, border)))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.is_press_taken = false))
             .child(self.measure_frame(cx))
             .children(content);
-        round_clip(element)
+        round_clip(element).focus_ring_outside(ring)
+    }
+
+    /// The ring of the scene as a whole, while it has the keyboard itself.
+    fn panel_ring(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusRing> {
+        let is_stop = match self.state.layout().presentation {
+            Presentation::Modal(_) => !self.draws_stop.get(),
+            Presentation::Banner(_) => self.state.is_message_tappable(),
+            Presentation::Embedded(_) => false,
+        };
+        let is_marked = is_stop && shows_focus_ring(&"panel".into(), &self.focus, window, cx);
+        is_marked.then_some(FocusRing::Auto)
     }
 
     /// Tells the scene how large it is, for the selectors that ask.

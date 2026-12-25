@@ -6,6 +6,7 @@ mod page_drag;
 mod pager_gesture;
 mod text_model;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -35,14 +36,12 @@ use crate::services::SceneServices;
 /// How a scene starts.
 #[derive(Debug, Clone)]
 pub struct SceneOptions {
-    /// Selectors, colours and text direction depend on it.
+    /// Selectors, colours and text direction depend on it. Light or dark stays as it is here
+    /// while the scene shows, also if the window changes. A [`HostStyle::scheme`] counts more.
     pub environment: Environment,
     /// Decides the order of shuffled items. Something that stays the same when
     /// this message shows again to this user keeps the order too.
     pub seed: String,
-    /// Whether light and dark follow the window. Turn it off if the app has a
-    /// theme of its own, and use [`SceneView::set_environment`].
-    pub follows_appearance: bool,
 }
 
 impl SceneOptions {
@@ -50,19 +49,14 @@ impl SceneOptions {
     pub fn new(seed: impl Into<String>, window: &Window) -> Self {
         let environment = Environment {
             window: extent(window.viewport_size()),
-            dark_mode: is_dark(window),
+            dark_mode: Scheme::from(window.appearance()) == Scheme::Dark,
             ..Environment::default()
         };
         Self {
             environment,
             seed: seed.into(),
-            follows_appearance: true,
         }
     }
-}
-
-fn is_dark(window: &Window) -> bool {
-    Scheme::from(window.appearance()) == Scheme::Dark
 }
 
 pub(crate) fn extent(size: gpui::Size<gpui::Pixels>) -> Extent {
@@ -90,7 +84,6 @@ pub struct SceneView {
     pub(crate) state: SceneState,
     pub(crate) services: Rc<dyn SceneServices>,
     /// The answer of the services for the frame that is being drawn.
-    #[allow(dead_code)] // The rings, scroll bars and texts that read it follow.
     pub(crate) host_style: HostStyle,
     pub(crate) phase: Phase,
     /// An embedded scene can be on a part of the app that does not show.
@@ -120,6 +113,8 @@ pub struct SceneView {
     clock: Clock,
     /// Whether the last frame has a progress bar that moves with the time.
     pub(crate) draws_progress: bool,
+    /// Whether the frame has something that takes the keyboard, so that the dialog need not.
+    pub(crate) draws_stop: Cell<bool>,
     animation_end: Option<Task<()>>,
     departure: Option<Task<()>>,
     jobs: HashMap<u64, Task<()>>,
@@ -133,11 +128,14 @@ impl SceneView {
     /// before a display is counted.
     pub fn new(
         layout: Arc<AirshipLayout>,
-        options: SceneOptions,
+        mut options: SceneOptions,
         services: Rc<dyn SceneServices>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(scheme) = services.host_style(window, cx).scheme {
+            options.environment.dark_mode = scheme == Scheme::Dark;
+        }
         let mut phase = Phase::Waiting;
         if let Err(reason) = can_display(&layout, &*services) {
             phase = Phase::Closed;
@@ -146,7 +144,7 @@ impl SceneView {
             });
         }
         let focus = cx.focus_handle();
-        let mut subscriptions = vec![
+        let subscriptions = vec![
             cx.on_focus_in(&focus, window, Self::sync_clock),
             cx.on_focus_out(&focus, window, |this, _, window, cx| {
                 this.sync_clock(window, cx);
@@ -164,13 +162,6 @@ impl SceneView {
                 this.restore_focus(window, cx);
             }),
         ];
-        if options.follows_appearance {
-            subscriptions.push(cx.observe_window_appearance(window, |this, window, cx| {
-                let mut environment = this.state.environment().clone();
-                environment.dark_mode = is_dark(window);
-                this.set_environment(environment, window, cx);
-            }));
-        }
         Self {
             state: SceneState::new(layout, options.environment, options.seed),
             services,
@@ -195,6 +186,7 @@ impl SceneView {
             later: Vec::new(),
             clock: Clock::default(),
             draws_progress: false,
+            draws_stop: Cell::default(),
             animation_end: None,
             departure: None,
             jobs: HashMap::new(),
@@ -344,6 +336,7 @@ impl Render for SceneView {
             self.show(window, cx);
         }
         self.draws_progress = false;
+        self.draws_stop.set(false);
         self.host_style = self.services.host_style(window, cx);
         let scene: AnyElement = self.present(window, cx);
         self.plan_tick(window, cx);

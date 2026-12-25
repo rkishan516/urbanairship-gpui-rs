@@ -2,10 +2,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
+use airship_ui::{FocusRing, focus_ring_layer, shows_focus_ring};
 use gpui::{
-    AccessibleAction, AnyElement, Bounds, BoxShadow, Context, DispatchPhase, FocusHandle,
+    AccessibleAction, AnyElement, Bounds, Context, Corners, DispatchPhase, FocusHandle,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, Window,
-    accesskit::Live, canvas, div, point, prelude::*, px,
+    accesskit::Live, canvas, div, prelude::*, px,
 };
 
 use super::backdrop::{self, Travel, Way};
@@ -59,15 +60,20 @@ impl SceneView {
         let area = motion.area.clone();
         let focus = motion.focus.get_or_insert_with(|| cx.focus_handle());
         let focus = focus.clone();
+        let id = part_id(view.id, "pages");
+        let is_marked = count > 1 && shows_focus_ring(&id, &focus, window, cx);
+        // The pages cover it, and the frame around them cuts it.
+        let ring = is_marked.then(|| focus_ring_layer(FocusRing::Auto, Corners::default(), px(0.)));
         let mut pages = div()
-            .id(part_id(view.id, "pages"))
+            .id(id)
             .debug_selector(|| "pages".into())
             .relative()
             .flex()
             .flex_col()
             .min_h_0()
             .w_full()
-            .when(inside.height.is_known(), |pages| pages.h_full());
+            .when(inside.height.is_known(), |pages| pages.h_full())
+            .children(ring);
         for (other, at) in others {
             let Some(item) = pager.items.get(other) else {
                 continue;
@@ -122,19 +128,11 @@ impl SceneView {
                     }),
                 )
         });
-        let ring = BoxShadow {
-            color: self.focus_ring(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            inset: true,
-        };
         let pages = pages.when(count > 1, |pages| {
             pages
                 .role(Role::Group)
                 .aria_label(format!("{} / {count}", place + 1))
                 .track_focus(&focus.tab_stop(true))
-                .focus_visible(move |style| style.shadow(vec![ring]))
                 .on_a11y_action(AccessibleAction::Click, {
                     let scene = cx.weak_entity();
                     move |_, window, cx| {

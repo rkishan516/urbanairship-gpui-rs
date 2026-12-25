@@ -18,6 +18,7 @@ mod inference;
 mod modal;
 mod pagers;
 mod presentations;
+mod rings;
 mod sample;
 mod scrolling;
 mod support;

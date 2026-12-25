@@ -2,7 +2,7 @@ use std::{rc::Rc, sync::Arc};
 
 use airship::{
     Airship, AirshipBuilder, Config, CoreContext, PushTransport, Result,
-    layout::environment::Breakpoints,
+    layout::environment::{Breakpoints, LayoutDirection},
 };
 use airship_forms::Registration;
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
@@ -43,6 +43,8 @@ pub(crate) struct Hooks {
     pub words: Words,
     /// The app's own, or `None` to follow the window.
     pub scheme: Option<Scheme>,
+    /// The app's own, or `None` to follow the language.
+    pub layout_direction: Option<LayoutDirection>,
     pub host_style: AskHostStyle,
     pub breakpoints: Breakpoints,
     /// Whether a message waits for all of its custom views.
@@ -181,6 +183,7 @@ impl Options {
                 preference_center_text: PreferenceCenterText::default(),
                 words: Words::default(),
                 scheme: None,
+                layout_direction: None,
                 host_style: Rc::new(|_, _| HostStyle::default()),
                 breakpoints: Breakpoints::default(),
                 requires_custom_views: false,
@@ -290,12 +293,19 @@ impl Options {
         self
     }
 
+    /// Lays scenes out from left to right or from right to left, whatever the language is, as the
+    /// `dir` of a web page does. Without this the language of Airship decides.
+    pub fn layout_direction(mut self, direction: LayoutDirection) -> Self {
+        self.hooks.layout_direction = Some(direction);
+        self
+    }
+
     /// How scenes look where a web page would decide it with its stylesheet: scroll bars, focus
     /// rings and the colour scheme. Without this they look as on a page that has none.
     ///
     /// Asked each time a scene is drawn, so it can read the theme of the app. After a change,
-    /// draw the windows again with `cx.refresh_windows()`. A scheme in it counts more than
-    /// [`scheme`](Self::scheme).
+    /// draw the windows again with `cx.refresh_windows()`. A scene keeps the colour scheme that
+    /// it opened with. A scheme in it counts more than [`scheme`](Self::scheme).
     pub fn host_style(mut self, style: impl Fn(&Window, &App) -> HostStyle + 'static) -> Self {
         self.hooks.host_style = Rc::new(style);
         self

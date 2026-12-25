@@ -13,7 +13,9 @@ use airship_core::{ReqwestTransport, Runtime};
 use airship_gpui::{
     AirshipLayer, Config,
     layout::model::AirshipLayout,
-    scene_view::{self, SceneOptions, SceneServices, SceneView, SceneViewEvent},
+    scene_view::{
+        self, FocusRing, HostStyle, SceneOptions, SceneServices, SceneView, SceneViewEvent,
+    },
     ui::{self, ImageLoader},
 };
 use gpui::{
@@ -278,14 +280,35 @@ fn follow_scenes(watch: &Rc<RefCell<Watch>>, services: Rc<dyn SceneServices>, cx
     .detach();
 }
 
-/// What a scene gets from an app that sets nothing: images, and no more.
+/// What a scene gets from an app that sets nothing but the style of its page.
 struct Services {
     images: ImageLoader,
+    style: HostStyle,
+}
+
+fn style_of(args: &Args) -> HostStyle {
+    let ring = args.button_ring.map(|ring| FocusRing::Solid {
+        width: px(ring.width),
+        color: stage::opaque(ring.color).into(),
+        offset: px(ring.offset),
+    });
+    HostStyle {
+        button_focus_ring: ring.unwrap_or_default(),
+        scheme: Some(match args.color_scheme {
+            Scheme::Light => ui::Scheme::Light,
+            Scheme::Dark => ui::Scheme::Dark,
+        }),
+        ..HostStyle::default()
+    }
 }
 
 impl SceneServices for Services {
     fn image_loader(&self) -> ImageLoader {
         self.images.clone()
+    }
+
+    fn host_style(&self, _: &Window, _: &App) -> HostStyle {
+        self.style
     }
 }
 
@@ -322,9 +345,10 @@ impl Run {
         let Args {
             viewport,
             background,
-            color_scheme,
             ..
         } = plan.args;
+        let style = style_of(&plan.args);
+        let font = plan.args.font.clone();
         let watch = Rc::new(RefCell::new(Watch::new(Instant::now())));
         let activity = Arc::new(Activity::default());
         let fetches = Fetches::default();
@@ -344,15 +368,12 @@ impl Run {
         let cache = plan.args.image_cache.clone();
         let services: Rc<dyn SceneServices> = Rc::new(Services {
             images: images::loader(runtime, transport.clone(), cache, fetches.clone()),
+            style,
         });
         let session = match &plan.subject {
             Subject::Scene { .. } => None,
             Subject::Mock(config) => {
                 let config = Config::clone(config);
-                let scheme = match color_scheme {
-                    Scheme::Light => ui::Scheme::Light,
-                    Scheme::Dark => ui::Scheme::Dark,
-                };
                 let started = watch.borrow().started;
                 let asked = {
                     let watch = watch.clone();
@@ -360,7 +381,7 @@ impl Run {
                 };
                 let session = cx.update(|cx| {
                     follow_scenes(&watch, services.clone(), cx);
-                    Session::start(config, transport, scheme, started, asked, cx)
+                    Session::start(config, transport, style, started, asked, cx)
                 })?;
                 Some(session)
             }
@@ -372,7 +393,7 @@ impl Run {
         let handle = cx
             .open_window(options, move |window, cx| {
                 seen_scale.set(window.scale_factor());
-                cx.new(|_| Stage::new(background))
+                cx.new(|_| Stage::new(background, font))
             })
             .await
             .map_err(|error| format!("the window did not open: {error}"))?;
@@ -393,9 +414,7 @@ impl Run {
                 let (layout, watch) = (layout.clone(), watch.clone());
                 window
                     .update(cx, |_, window, cx| {
-                        let mut options = SceneOptions::new("scene_shot", window);
-                        options.follows_appearance = false;
-                        options.environment.dark_mode = color_scheme == Scheme::Dark;
+                        let options = SceneOptions::new("scene_shot", window);
                         let place = Place::of(&layout.presentation);
                         let view =
                             cx.new(|cx| SceneView::new(layout, options, services, window, cx));

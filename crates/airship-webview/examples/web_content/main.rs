@@ -83,8 +83,7 @@ impl Picker {
         if name == "video" && !self.has_video {
             println!("the sample video needs a video file as the second argument");
         }
-        let mut options = SceneOptions::new("example", window);
-        options.follows_appearance = false;
+        let options = SceneOptions::new("example", window);
         let services = self.services.clone();
         let scene = cx.new(|cx| SceneView::new(layout.into(), options, services, window, cx));
         cx.subscribe(&scene, |this, scene, event: &SceneViewEvent, cx| {

@@ -3,9 +3,9 @@ use std::sync::Arc;
 use airship_layout::model::{
     Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
 };
-use airship_ui::{ScrollArea, ScrollState};
+use airship_ui::{FocusRing, ScrollArea, ScrollState};
 use gpui::{
-    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px,
+    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px, rgb,
 };
 
 use super::backdrop::{self, Travel, Way};
@@ -211,7 +211,7 @@ impl SceneView {
             .rtl(self.is_rtl())
             .bar_width(self.host_style.scrollbar_width)
             .bar_colors(self.host_style.scrollbar_colors)
-            .focus_ring(self.focus_ring())
+            .focus_ring(scroll_ring())
             .when_some(child, ScrollArea::child);
         let handle = state.handle().clone();
         let travel = Travel {
@@ -229,6 +229,15 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+}
+
+/// The ring that the Web SDK gives a scroll area. It covers the content.
+fn scroll_ring() -> FocusRing {
+    FocusRing::Solid {
+        width: px(2.),
+        color: rgb(0x0078d7).into(),
+        offset: px(-2.),
     }
 }
 

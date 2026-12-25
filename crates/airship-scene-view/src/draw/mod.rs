@@ -19,12 +19,14 @@ pub(crate) use container::can_scroll;
 
 use std::sync::Arc;
 
-use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
+use airship_layout::model::{
+    ButtonContent, MediaType, NodeId, TapEffect, ToggleLayoutKind, View, ViewKind,
+};
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Button, round_clip};
+use airship_ui::{Button, FocusRing, round_clip};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, MouseButton, Refineable, Role, SharedString,
-    StyleRefinement, Toggled, Window, div, hsla, prelude::*,
+    StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
 pub(crate) use backdrop::Radial;
@@ -52,6 +54,8 @@ struct Frame {
     level: Option<usize>,
     /// For what is on or off.
     toggled: Option<bool>,
+    /// Makes the border paler than the layout has it.
+    border_opacity: f32,
     children: Vec<AnyElement>,
 }
 
@@ -74,6 +78,7 @@ impl Frame {
             name: Name::Description,
             level: None,
             toggled: None,
+            border_opacity: 1.,
             children,
         }
     }
@@ -95,6 +100,9 @@ impl SceneView {
     ) -> Option<AnyElement> {
         if !self.state.is_visible(view.id) {
             return None;
+        }
+        if is_stop(view) || self.state.is_tappable(view.id) {
+            self.draws_stop.set(true);
         }
         Some(match &view.kind {
             ViewKind::Container(it) => self.draw_container(view, it, slot, window, cx),
@@ -252,8 +260,11 @@ impl SceneView {
             .debug_selector(|| selector)
             .relative();
         element.style().refine(&frame.layout);
-        let element = self
-            .dress(element, view, slot)
+        let mut element = self.dress(element, view, slot);
+        if let Some(color) = &mut element.style().border_color {
+            *color = color.opacity(frame.border_opacity);
+        }
+        let element = element
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
@@ -276,7 +287,11 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
-            .focus_ring(self.focus_ring())
+            .when(
+                matches!(view.kind, ViewKind::Button(_)),
+                Button::stop_when_disabled,
+            )
+            .focus_ring(self.ring_of(view))
             .when(gives_way, |button| {
                 button
                     .hover(|style| style.opacity(0.9))
@@ -288,12 +303,14 @@ impl SceneView {
             }))
     }
 
-    /// Blue that stands out from white and from black.
-    pub(crate) fn focus_ring(&self) -> gpui::Hsla {
-        if self.state.environment().dark_mode {
-            hsla(0.58, 1., 0.7, 1.)
-        } else {
-            hsla(0.6, 0.9, 0.45, 1.)
+    /// A page can give what is a `<button>` in the Web SDK another ring.
+    fn ring_of(&self, view: &View) -> FocusRing {
+        match &view.kind {
+            ViewKind::Button(it) if !matches!(it.content, ButtonContent::Label { .. }) => {
+                self.host_style.button_focus_ring
+            }
+            ViewKind::ToggleLayout(_) => self.host_style.button_focus_ring,
+            _ => FocusRing::Auto,
         }
     }
 
@@ -368,6 +385,21 @@ fn is_control(view: &View) -> bool {
             | ViewKind::Toggle(_)
             | ViewKind::ToggleLayout(_)
     )
+}
+
+/// Whether the keyboard can be on the view or on something in it. A link in a label says so itself.
+fn is_stop(view: &View) -> bool {
+    match &view.kind {
+        ViewKind::Score(_)
+        | ViewKind::TextInput(_)
+        | ViewKind::Dropdown(_)
+        | ViewKind::Pager(_)
+        | ViewKind::ScrollLayout(_)
+        | ViewKind::WebView(_)
+        | ViewKind::CustomView(_) => true,
+        ViewKind::Media(it) => it.media_type != MediaType::Image,
+        _ => is_control(view),
+    }
 }
 
 /// Whether the user has to answer before the form can go.
