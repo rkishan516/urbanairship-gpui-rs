@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use super::{Panel, Room, ease, over_window};
-use crate::scene_view::{Phase, SceneView};
+use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style;
 
 /// Above the page of the host, below its modals.
@@ -42,6 +42,8 @@ struct Press {
     home: Position,
     has_moved: bool,
     is_taken: bool,
+    /// Then a tap is for the control alone.
+    is_on_control: bool,
 }
 
 impl BannerMotion {
@@ -107,7 +109,7 @@ impl SceneView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    if this.is_press_taken {
+                    if this.texts.press == PressOn::Field {
                         return;
                     }
                     this.banner.press = Some(Press {
@@ -115,6 +117,7 @@ impl SceneView {
                         home,
                         has_moved: false,
                         is_taken: false,
+                        is_on_control: this.is_press_taken,
                     });
                     this.banner.released = None;
                     cx.notify();
@@ -268,7 +271,8 @@ impl SceneView {
             self.notify_after(SNAP_BACK, cx);
         }
         cx.notify();
-        if may_tap && !press.has_moved && self.state.is_message_tappable() {
+        let is_tap = may_tap && !press.has_moved && !press.is_on_control;
+        if is_tap && self.state.is_message_tappable() {
             self.apply(SceneEvent::MessageTapped, window, cx);
         }
     }

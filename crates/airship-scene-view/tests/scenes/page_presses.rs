@@ -8,6 +8,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+use crate::banner::message;
 use crate::pagers::{every_gesture, left_of, measured, reported, shown, three, turner};
 use crate::sample::*;
 use crate::support::{Host, Scene, layout};
@@ -377,6 +378,123 @@ fn a_story_goes_on_when_its_banner_takes_the_press(cx: &mut TestAppContext) {
         let on = if goes_on { "two text" } else { "one text" };
         assert_eq!(shown(&mut scene), [on], "{what}");
     }
+}
+
+/// The distances are those of the Web SDK. Nothing on a banner is tapped by a drag that moves it,
+/// and a drag from a text field or a dropdown is for that alone.
+#[gpui::test]
+fn a_banner_can_be_dragged_by_what_is_on_it(cx: &mut TestAppContext) {
+    let sizes = json!({
+        "type": "dropdown_input", "identifier": "size",
+        "text_appearance": { "font_size": 14, "color": hex("#000000") },
+        "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
+    });
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum End {
+        Tap,
+        Stay,
+        Gone,
+    }
+    use End::{Gone, Stay, Tap};
+    let ways: [(Way, [End; 2]); 9] = [
+        (&[(0., 0., 60)], [Tap, Tap]),
+        (&[(0., 7., 60)], [Tap, Tap]),
+        (&[(0., -7., 60)], [Tap, Tap]),
+        (&[(0., 8., 60)], [Stay, Stay]),
+        (&[(0., -8., 60)], [Stay, Stay]),
+        (&[(0., 20., 60)], [Stay, Stay]),
+        (&[(0., 20., 60), (0., 0., 60)], [Stay, Stay]),
+        (&[(0., 60., 60)], [Gone, Gone]),
+        // To the side the drag is for the pages, if there are any.
+        (&[(20., 0., 60)], [Tap, Stay]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, thing, is_field) in [
+        (
+            "button",
+            button("ok", json!({ "actions": { "ok": true } })),
+            false,
+        ),
+        ("switch", switch(), false),
+        ("score", number_score(), false),
+        ("text", text_input("name", "text", json!({})), true),
+        ("dropdown", sizes, true),
+    ] {
+        for (has_pages, is_tappable) in [(false, false), (true, false), (false, true)] {
+            for (way, ends) in ways {
+                let mut cx = cx.clone();
+                let mut pages = three();
+                let view = list(
+                    "vertical",
+                    vec![sized(json!("100%"), json!("100%"), thing.clone())],
+                );
+                pages[0] = json!({ "identifier": "one", "view": view });
+                let content = if has_pages {
+                    tour(json!({}), pages, vec![])
+                } else {
+                    view
+                };
+                let form = json!({
+                    "type": "form_controller", "identifier": "survey", "submit": "submit_event",
+                    "view": content,
+                });
+                let mut banner = layout(&banner("bottom", json!({}), form));
+                if is_tappable {
+                    banner.legacy = message(json!({ "actions": { "tapped": true } })).legacy;
+                }
+                let mut scene = Scene::settled(&mut cx, banner);
+                let at = match name {
+                    "button" => scene.at("ok").center(),
+                    "score" => scene.at("score-1").center(),
+                    _ => scene.at("panel").center(),
+                };
+                let is_on = |scene: &mut Scene<'_>| match name {
+                    "switch" => scene.named("News")["toggled"].clone(),
+                    "score" => scene.named("1").clone(),
+                    _ => Value::Null,
+                };
+                let before = is_on(&mut scene);
+                scene.take_events();
+                let end = scene.pull(at, way);
+                scene.release(end);
+                scene.wait(0.6);
+                let is_gone = scene.is_dismissed();
+                let after = if is_gone {
+                    before.clone()
+                } else {
+                    is_on(&mut scene)
+                };
+                let events = scene.take_events().into_iter();
+                let actions = events.filter_map(|it| match it {
+                    SceneViewEvent::RunActions { actions, .. } => Some(Value::Object(actions)),
+                    _ => None,
+                });
+                let actions: Vec<_> = actions.collect();
+                assert!(
+                    !actions.contains(&json!({ "tapped": true })),
+                    "{name} {way:?}"
+                );
+                let acts = !actions.is_empty();
+                let end = match (is_gone, acts || before != after) {
+                    (true, false) => Gone,
+                    (false, true) => Tap,
+                    (false, false) => Stay,
+                    (true, true) => panic!("{name} {way:?}: both"),
+                };
+                let expected = if is_field {
+                    Stay
+                } else {
+                    ends[usize::from(has_pages)]
+                };
+                if end != expected {
+                    wrong.push(format!(
+                        "{name}, pages: {has_pages}, tappable: {is_tappable}, {way:?}: {end:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[gpui::test]
