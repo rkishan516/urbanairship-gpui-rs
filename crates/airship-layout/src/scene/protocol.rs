@@ -44,6 +44,11 @@ pub enum SceneEvent {
         dropdown: NodeId,
         index: usize,
     },
+    /// The user went back to the first entry of a dropdown, the one that
+    /// shows the placeholder. Does nothing to a required dropdown.
+    OptionCleared {
+        dropdown: NodeId,
+    },
     ScoreSelected {
         input: NodeId,
         score: i64,
@@ -118,6 +123,7 @@ impl SceneEvent {
             | Self::TextChanged { .. }
             | Self::SmsLocaleSelected { .. }
             | Self::OptionSelected { .. }
+            | Self::OptionCleared { .. }
             | Self::ScoreSelected { .. }
             | Self::PagerSwiped { .. }
             | Self::PagerTapped { .. }

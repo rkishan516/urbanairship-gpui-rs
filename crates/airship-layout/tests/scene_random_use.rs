@@ -87,6 +87,7 @@ fn act(scene: &SceneState, dice: &mut Dice) -> SceneEvent {
                 .pick(&["", " ", "ada@example.com", "5035550123"])
                 .into(),
         },
+        ViewKind::Dropdown(_) if is_on => SceneEvent::OptionCleared { dropdown: node },
         ViewKind::Dropdown(it) => SceneEvent::OptionSelected {
             dropdown: node,
             index: dice.throw(it.options.len().max(1)),

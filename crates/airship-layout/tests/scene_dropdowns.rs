@@ -4,7 +4,7 @@
 mod support;
 
 use airship_layout::model::ViewKind;
-use airship_layout::scene::SceneEvent;
+use airship_layout::scene::{SceneEffect, SceneEvent};
 use serde_json::{Value, json};
 use support::form::{form, form_result, submit};
 use support::stage::Stage;
@@ -112,5 +112,116 @@ fn a_dropdown_takes_one_answer_whatever_its_selection_mode() {
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"]["size"],
         json!({ "type": "single_choice", "value": "l" }),
+    );
+}
+
+fn clear(stage: &mut Stage, name: &str) {
+    let dropdown = stage.id(name);
+    stage.send(SceneEvent::OptionCleared { dropdown });
+}
+
+/// What predicates read about the dropdown `size`.
+fn size_in_state(stage: &Stage) -> Value {
+    stage.state("size")["$forms"]["current"]["data"]["children"]["size"].clone()
+}
+
+fn sets_attributes(stage: &Stage) -> bool {
+    let mut effects = stage.effects.iter();
+    effects.any(|it| matches!(it, SceneEffect::SetAttributes(_)))
+}
+
+/// On the web the first entry of the list stands for no answer, and a dropdown
+/// that is not required lets the user go back to it.
+#[test]
+fn going_back_to_the_first_entry_takes_the_answer_back() {
+    let mut stage = Stage::new(form(
+        "immediate",
+        vec![
+            dropdown(
+                "size",
+                listed(sizes()),
+                json!({
+                    "place_holder": "Choose a size",
+                    "attribute_name": { "channel": "size" },
+                    "event_handlers": [{
+                        "type": "form_input",
+                        "state_actions": [{ "type": "set_form_value", "key": "chosen" }],
+                    }],
+                }),
+            ),
+            submit(),
+        ],
+    ));
+    let size = stage.id("size");
+
+    select(&mut stage, "size", 1);
+    assert_eq!(stage.state("size")["chosen"], "m");
+
+    clear(&mut stage, "size");
+    assert_eq!(stage.scene.selected_option(size), None);
+    assert_eq!(stage.state("size")["chosen"], "", "handlers hear of it");
+    assert_eq!(
+        size_in_state(&stage)["value"],
+        "",
+        "the web keeps an empty text as the value"
+    );
+
+    stage.tap("send");
+    assert!(!sets_attributes(&stage), "no answer, no attribute");
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["size"],
+        json!({ "type": "single_choice", "value": "" }),
+    );
+}
+
+#[test]
+fn a_required_dropdown_keeps_its_answer() {
+    let mut stage = Stage::new(form(
+        "immediate",
+        vec![
+            dropdown("size", listed(sizes()), json!({ "required": true })),
+            submit(),
+        ],
+    ));
+
+    select(&mut stage, "size", 1);
+    clear(&mut stage, "size");
+
+    assert_eq!(stage.scene.selected_option(stage.id("size")), Some(1));
+    stage.tap("send");
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["size"],
+        json!({ "type": "single_choice", "value": "m" }),
+    );
+}
+
+/// Nothing changes when the first entry is chosen while it already shows.
+#[test]
+fn a_dropdown_without_an_answer_has_nothing_to_take_back() {
+    let mut stage = Stage::new(form(
+        "immediate",
+        vec![
+            dropdown(
+                "size",
+                listed(sizes()),
+                json!({
+                    "event_handlers": [{
+                        "type": "form_input",
+                        "state_actions": [{ "type": "set_form_value", "key": "chosen" }],
+                    }],
+                }),
+            ),
+            submit(),
+        ],
+    ));
+
+    clear(&mut stage, "size");
+
+    assert_eq!(stage.state("size")["chosen"], Value::Null);
+    assert_eq!(size_in_state(&stage).get("value"), None);
+    stage.tap("send");
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"],
+        json!({}),
     );
 }

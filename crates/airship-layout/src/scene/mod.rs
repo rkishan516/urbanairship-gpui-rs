@@ -171,6 +171,7 @@ impl SceneState {
             SceneEvent::TextChanged { input, text } => self.change_text(input, text),
             SceneEvent::SmsLocaleSelected { input, index } => self.select_locale(input, index),
             SceneEvent::OptionSelected { dropdown, index } => self.select_option(dropdown, index),
+            SceneEvent::OptionCleared { dropdown } => self.clear_option(dropdown),
             SceneEvent::ScoreSelected { input, score } => self.select_score(input, score),
             SceneEvent::PagerSwiped { pager, swipe } => self.swipe_pager(pager, swipe),
             SceneEvent::PagerTapped { pager, x, y } => self.tap_pager(pager, x, y),
