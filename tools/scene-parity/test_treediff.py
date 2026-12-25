@@ -343,6 +343,27 @@ class Trees(unittest.TestCase):
         code, report, _ = self.diff(field("Harbor", name="Your harbor"), field("Harbor", name=None))
         self.assertEqual((code, report["not_compared"]), (0, {"name": 1}))
 
+    def test_a_field_with_nothing_written_in_it_is_not_one_with_unknown_words(self):
+        for kind in ("dropdown", "input"):
+            for one, other, code in (
+                ("", None, 1), (None, "", 1), ("Harbor", "", 1), ("Harbor", None, 0), ("", "", 0),
+            ):
+                with self.subTest(kind=kind, one=one, other=other):
+                    found, report, _err = self.diff(
+                        tree(node(kind, one, 10, 10, 200, 40)),
+                        tree(node(kind, other, 10, 10, 200, 40)))
+
+                    self.assertEqual(found, code)
+                    told = report["differing"][0]["differences"] if code else {}
+                    self.assertEqual(
+                        told, {"text": {"reference": one, "candidate": other}} if code else {})
+
+            hidden = [tree(node("label", "Hello", 10, 80, 50, 20),
+                           node(kind, text, 10, 10, 200, 40, visible=False)) for text in ("", None)]
+            self.assertEqual(self.diff(*hidden)[0], 0)
+        self.assertEqual(self.diff(tree(node("button", "", 10, 10, 200, 40)),
+                                   tree(node("button", None, 10, 10, 200, 40)))[0], 0)
+
     def test_a_name_that_could_not_be_read_is_counted_and_not_compared(self):
         code, report, err = self.diff(modal(), modal(text=None))
 

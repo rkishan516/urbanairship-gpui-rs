@@ -934,17 +934,20 @@ impl Tree {
             }
             let style = style.map(|index| &styles[index]);
             let name = node.is_name_known.then_some(&node.text);
-            let is_field = matches!(kind, Kind::Dropdown | Kind::Input);
-            let text = match kind {
-                Kind::Container | Kind::Shade => None,
-                _ if is_field => node.value.clone(),
-                _ => name.cloned(),
-            };
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
             let letters = || {
                 glyphs
                     .iter()
                     .filter(|glyph| node.rect.is_some_and(|rect| rect.holds(glyph.rect)))
+            };
+            let is_field = matches!(kind, Kind::Dropdown | Kind::Input);
+            let text = match kind {
+                Kind::Container | Kind::Shade => None,
+                _ if is_field && is_in_viewport && letters().next().is_none() => {
+                    Some(String::new())
+                }
+                _ if is_field => node.value.clone(),
+                _ => name.cloned(),
             };
             let must_have_letters = match kind {
                 Kind::Label => !node.text.is_empty(),
@@ -1047,7 +1050,8 @@ impl Tree {
                         text and rectangle as measured. The label of a button is left out, and so \
                         is a node that only holds others and paints nothing. A dropdown is as \
                         large as the box painted around it. The text of a dropdown or a text \
-                        input is what is in it, and its name stands apart. A scroll bar is one node, without \
+                        input is what is in it, empty when no letter was painted there and null \
+                        when letters were painted that nothing names. Its name stands apart. A scroll bar is one node, without \
                         its colours. Path q<n> is the \
                         n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
@@ -1747,8 +1751,8 @@ mod tests {
             nodes(&tree),
             [
                 json!(["container", null, 30.0, 190.0, 420.0, 200.0]),
-                json!(["dropdown", null, 39.0, 202.0, 402.0, 48.0]),
-                json!(["dropdown", null, 40.0, 306.0, 400.0, 28.0]),
+                json!(["dropdown", "", 39.0, 202.0, 402.0, 48.0]),
+                json!(["dropdown", "", 40.0, 306.0, 400.0, 28.0]),
             ]
         );
         let dropdown = by_path(&tree, "1");
@@ -1767,7 +1771,7 @@ mod tests {
             placeholder: Some("Any pier".into()),
             ..node
         };
-        let tree = build(
+        let tree = build_with(
             &dump_of([
                 holding("ComboBox", Some("North pier")),
                 holding("ComboBox", None),
@@ -1783,6 +1787,7 @@ mod tests {
                 waiting(holding("Edit", Some("South pier"))),
             ]),
             &[],
+            &[glyph([48., 220.], [0, 0, 0, 255])],
             &[],
         );
 
@@ -1814,6 +1819,46 @@ mod tests {
     }
 
     #[test]
+    fn a_dropdown_and_a_field_without_a_painted_letter_say_that_nothing_is_written() {
+        let holding = |control: &str, value: Option<&str>, y: f64| {
+            let mut node = node(1, control, "Harbour", [2504., 820. + y, 400., 28.]);
+            node.value = value.map(Into::into);
+            node
+        };
+        let texts = |glyphs: &[Glyph]| {
+            let tree = build_with(
+                &dump_of([
+                    holding("ComboBox", Some("North pier"), 212.),
+                    holding("ComboBox", None, 212.),
+                    holding("Edit", Some("South pier"), 212.),
+                    holding("Edit", Some("South pier"), 700.),
+                ]),
+                &[quad([39., 202., 402., 48.], [255; 4], 0.)],
+                glyphs,
+                &[],
+            );
+            nodes(&tree)
+                .iter()
+                .map(|node| node[1].clone())
+                .collect::<Vec<_>>()
+        };
+
+        let [north, south] = [json!("North pier"), json!("South pier")];
+        let black = [0, 0, 0, 255];
+        for elsewhere in [&[][..], &[glyph([48., 260.], black)]] {
+            assert_eq!(
+                texts(elsewhere),
+                [json!(""), json!(""), json!(""), south.clone()],
+                "below the viewport nothing is painted"
+            );
+        }
+        assert_eq!(
+            texts(&[glyph([48., 220.], black)]),
+            [north, json!(null), south.clone(), south]
+        );
+    }
+
+    #[test]
     fn a_dropdown_in_which_nothing_is_chosen_says_the_placeholder_of_the_scene_file() {
         let texts = |placeholders: &[&str]| {
             let empty = |name| node(1, "ComboBox", name, [2504., 1032., 400., 28.]);
@@ -1830,7 +1875,7 @@ mod tests {
                     .map(|it| it.to_string())
                     .collect::<Vec<_>>(),
             );
-            let tree = build(&dump, &[], &[]);
+            let tree = build_with(&dump, &[], &[glyph([48., 220.], [0, 0, 0, 255])], &[]);
             nodes(&tree)
                 .iter()
                 .map(|node| node[1].clone())

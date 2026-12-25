@@ -22,6 +22,9 @@ COLOURS = ("color", "background")
 MEASURES = {"font_size": "font_size", "font_weight": None, "opacity": "opacity"}
 # What a node says, and what a field is called.
 WORDS = ("text", "name")
+# The kinds that a user fills in. A tree gives "" for one in which nothing is written, and null
+# when it cannot tell the words that are.
+FIELDS = ("dropdown", "input")
 # The look of an outline.
 RING = ("style", "width", "offset", "color")
 # Whether a control is on and whether the picture of an image is there.
@@ -445,10 +448,13 @@ def compare_pair(reference, candidate, tolerance):
         elif one != other:
             differences[member] = {"reference": one, "candidate": other}
 
+    is_field = reference.get("kind") in FIELDS and is_on_show(reference) and is_on_show(candidate)
     for member in WORDS:
         one, other = reference.get(member), candidate.get(member)
         if one is None or other is None:
-            if one is not other:
+            if member == "text" and is_field and "" in (one, other):
+                differences[member] = {"reference": one, "candidate": other}
+            elif one is not other:
                 unread.append(member)
         elif squash(one) != squash(other):
             differences[member] = {"reference": squash(one), "candidate": squash(other)}

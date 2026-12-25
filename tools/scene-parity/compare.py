@@ -34,6 +34,11 @@ TEXT_MARGIN = 2
 # of the box lie within this share of its smaller side.
 BOX_KINDS = ("button", "input", "dropdown")
 BOX_EDGE = 0.15
+# The arrow of a dropdown lies this close to its right end and to its middle, and this far from the
+# border.
+ARROW_ROOM = 28
+ARROW_REACH = 8
+ARROW_EDGE = 4
 # The letters of a text may lie this many pixels off, and this share of their ink elsewhere.
 LETTERS_OFF = 2
 LETTERS_ELSEWHERE = 0.15
@@ -192,13 +197,38 @@ def drawings_of(trees, size):
             x, y, w, h = place
             made.append((node, place, (x - TEXT_MARGIN, y - TEXT_MARGIN,
                                        x + w + TEXT_MARGIN, y + h + TEXT_MARGIN)))
-    clipped = (
+    return clipped(made, size)
+
+
+def clipped(made, size):
+    """The drawings as whole pixels of the pictures, without those that have none."""
+    boxes = (
         (node, place, (max(math.ceil(box[0]), 0), max(math.ceil(box[1]), 0),
                        min(math.floor(box[2]), size[0]), min(math.floor(box[3]), size[1])))
         for node, place, box in made
     )
-    return [(node, place, box) for node, place, box in clipped
+    return [(node, place, box) for node, place, box in boxes
             if box[0] < box[2] and box[1] < box[3]]
+
+
+def arrow_left(place):
+    x, _y, w, h = place
+    return x + w - min(ARROW_ROOM, w / 2, h)
+
+
+def arrows_of(trees, size):
+    """The places of the arrows of the dropdowns with words, as `drawings_of` gives them. The
+    arrow of a dropdown without words is part of what `drawings_of` finds in it."""
+    made = []
+    for node, place in without_twins(
+            found for tree in trees for found in text_nodes(tree) if found[0]["kind"] == "dropdown"):
+        x, y, w, h = place
+        reach = min(ARROW_REACH, h / 2 - ARROW_EDGE)
+        box = within_cut(node, (arrow_left(place), y + h / 2 - reach,
+                                x + w - ARROW_EDGE, y + h / 2 + reach))
+        if box:
+            made.append(({**node, "kind": "arrow"}, place, box))
+    return clipped(made, size)
 
 
 def compare_drawings(drawings, reference, candidate, tolerance):
@@ -237,6 +267,8 @@ def placed(node):
 def faults_of_drawings(drawings, max_ink_distance):
     for node in drawings["compared"]:
         name = f"the icon of {placed(node)}"
+        if node["kind"] == "arrow":
+            name = f'the arrow of {placed({**node, "kind": "dropdown"})}'
         if node["same_shape"] is None:
             side = "reference" if node["reference"] else "candidate"
             yield f"{name} is only in the {side}"
@@ -694,7 +726,7 @@ def drawings_in(trees, named):
     place = [named[side] for side in "xywh"]
     x, y, w, h = place
     if named["kind"] == "dropdown":
-        yield max(x, x + w - h), y, x + w, y + h
+        yield arrow_left(place), y, x + w, y + h
     if named["kind"] in BOX_KINDS:
         for _icon, (left, top, wide, high) in (it for tree in trees for it in shown(tree, ("icon",))):
             if holds(place, (left, top, wide, high)):
@@ -702,8 +734,34 @@ def drawings_in(trees, named):
                        left + wide + TEXT_MARGIN, top + high + TEXT_MARGIN)
 
 
+def has_to_show(trees, named, size, grounds, tolerance):
+    """Whether the words of a text have to be seen in the pictures: all of it lies in them,
+    nothing cuts it, and the words have another colour than what is under them."""
+    place = [named[side] for side in "xywh"]
+    if not all(0 <= start and start + length <= end
+               for start, length, end in zip(place, place[2:], size)):
+        return False
+    return any(
+        node["kind"] == named["kind"] and is_same_place(place, other) and "cut" not in node
+        and (node.get("text") or "").strip() and (node["kind"] != "button" or "color" in node)
+        and not any(is_unseen(node.get("color"), ground, tolerance) for ground in grounds)
+        for tree in trees for node, other in text_nodes(tree)
+    )
+
+
+def is_unseen(colour, ground, tolerance):
+    if not isinstance(colour, str):
+        return False
+    *ink, alpha = bytes.fromhex(colour[1:].ljust(8, "f"))
+    return apart(ink, ground) * alpha / 255 <= tolerance
+
+
 def faults_of_letters(texts):
     for node in texts:
+        if node["words_in"] == "neither":
+            yield f"the words of {name_of(node)} are in neither picture"
+        elif node["words_in"] in ("reference", "candidate"):
+            yield f'the words of {name_of(node)} are only in the {node["words_in"]}'
         apart_by = node["letters"]
         if apart_by and apart_by["off"] > LETTERS_OFF:
             yield f'the letters of {name_of(node)} lie {apart_by["off"]} pixels off'
@@ -736,7 +794,11 @@ def compare_ink(trees, reference, candidate, tolerance):
         if None in grounds:
             not_judged.append(named)
             continue
-        one, other = (ink_of(area, ground, tolerance, holes)
+        drawn = holes + [
+            tuple(round(side - box[at % 2]) for at, side in enumerate(sides))
+            for sides in drawings_in(trees, named)
+        ]
+        one, other = (ink_of(area, ground, tolerance, drawn)
                       for area, ground in zip(areas, grounds))
         if holes and not one and not other:
             not_judged.append(named)
@@ -746,14 +808,14 @@ def compare_ink(trees, reference, candidate, tolerance):
                 "reference": hexadecimal(grounds[0]), "candidate": hexadecimal(grounds[1]),
                 "distance": apart(*grounds),
             }
-        drawn = holes + [
-            tuple(round(side - box[at % 2]) for at, side in enumerate(sides))
-            for sides in drawings_in(trees, named)
-        ]
+        words_in = "both" if one and other else "reference" if one else "candidate" if other else None
+        if not words_in and has_to_show(trees, named, common, grounds, tolerance):
+            words_in = "neither"
         greys = [shapes.coverage(area, ground, drawn) for area, ground in zip(areas, grounds)]
         letters = shapes.letters_apart(greys, tolerance)
         texts.append({
             **named,
+            "words_in": words_in,
             "letters": letters,
             "words": letters and compare_words(areas, grounds, greys, box, tolerance, drawn),
             **compare_inks(one, other),
@@ -948,7 +1010,8 @@ def main(argv=None):
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
         places = drawings_of(only_trees, size)
-        drawings = compare_drawings(places, reference, candidate, tolerance)
+        drawings = compare_drawings(places + arrows_of(only_trees, size), reference, candidate,
+                                    tolerance)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
@@ -1076,6 +1139,9 @@ def main(argv=None):
     left = len(drawings["not_judged"]) if drawings else 0
     if left:
         said += f'; {left} drawing{"s" if left > 1 else ""} not judged, no flat colour under it'
+    left = len(ink["not_judged"]) if ink else 0
+    if left:
+        said += f'; the letters of {left} text{"s" if left > 1 else ""} not judged'
     print(f"compare: {verdict}: {said}", file=sys.stderr)
     return 2 if not_compared else 1 if above else 0
 
