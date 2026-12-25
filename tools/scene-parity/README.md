@@ -303,9 +303,9 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | Member | Content |
 | --- | --- |
 | `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
-| `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `shade` or `other` |
-| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport |
-| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there |
+| `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
+| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it |
+| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there. A scroll bar has `null` for both, and only `compare.py` sees its colours |
 | `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
@@ -314,7 +314,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `loaded` | whether the picture of an `image` was painted. An icon has `false`. An image outside the viewport does not have it |
 | `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
 
-Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A pager has no node, and a video is a button with the text `Watch video`.
+Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A scroll bar is one node, thumb included. A pager has no node, and a video is a button with the text `Watch video`.
 
 ## `run_all.py` reference
 
@@ -348,7 +348,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 
 `treediff.py --help` lists the options with their defaults. The report goes to standard output or into the file that `--out` names.
 
-`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. What is left it pairs by equal kind when the two rectangles cover at least half of the larger one. The `verdict` is `same` when the viewports are equal, no pair differs, every visible node has a partner and no pair is visible in only one tree. The printed line ends with the counts of what the report lists and the verdict leaves out. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
+`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. Nodes without a text pair in their order only when the two rectangles cover at least half of the larger one. What is left it pairs by equal kind when the rectangles cover that much. A visible node without a text that still has no partner pairs with the closest visible one of its kind, so the report tells how far it moved. A filled box whose edges lie within 2 pixels of a label without a fill is the background of that label. The `verdict` is `same` when the viewports are equal, no pair differs, every visible node has a partner and no pair is visible in only one tree. The printed line ends with the counts of what the report lists and the verdict leaves out. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
 
 | Member of the report | Content |
 | --- | --- |
@@ -370,8 +370,6 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 - The Web SDK does not show messages whose `display_type` is `modal`, `banner` or `fullscreen`, so there is nothing to compare them with.
 - `scene_shot` has no web view. The `wait_for` step of an `html` message fails and gives this reason.
 - With `--embedded` the place has a size and nothing else. The Web SDK cuts off a scene that is higher than its place, and `EmbeddedView` leaves that to the app, so the two pictures of such a scene differ.
-- The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
-- `scene_shot` lists each dot of a page indicator as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
 - `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size, weight or slant shows in the letters that `compare.py` judges. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
 - A detail that covers less than 2 percent of an image or of a small control can be missing without a word from `compare.py`.

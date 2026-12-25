@@ -343,6 +343,71 @@ class Trees(unittest.TestCase):
                 self.assertEqual(report["nodes"]["paired"], 2)
                 self.assertEqual([pair["kind"] for pair in report["out_of_order"]], ["container"])
 
+    def test_a_box_is_no_partner_of_a_hidden_one_at_another_place(self):
+        page = node("container", None, 0, 300, 480, 200, background="#112233ff")
+        frame = node("container", None, 0, 50, 480, 200)
+        hidden = node("container", None, 480, 50, 480, 200, visible=False)
+
+        code, report, _err = self.diff(tree(frame, page, hidden), tree(page, frame))
+
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["nodes"]["paired"], 2)
+        self.assertEqual([lone["x"] for lone in report["hidden_only_reference"]], [480])
+
+    def test_a_box_that_moved_away_is_reported_with_the_distance(self):
+        def dots(second):
+            return tree(modal()["nodes"][1], *(
+                node("container", None, x, 490, 8, 8, background="#888888ff", radius=4)
+                for x in (220, second)
+            ))
+
+        self.assertEqual(
+            self.differences(dots(234), dots(254)),
+            {"container": {"x": {"reference": 234, "candidate": 254, "by": 20}}},
+        )
+
+    def test_a_box_that_only_one_side_shows_is_no_partner_of_a_hidden_one(self):
+        behind = modal()["nodes"][1]
+        shown = node("container", None, 20, 20, 30, 30, background="#ff0000ff")
+        hidden = {**shown, "x": 500, "visible": False}
+
+        code, report, _err = self.diff(tree(behind, hidden), tree(behind, shown))
+
+        self.assertEqual(code, 1)
+        self.assertEqual([lone["x"] for lone in report["only_candidate"]], [20])
+        self.assertEqual([lone["x"] for lone in report["hidden_only_reference"]], [500])
+
+    def test_the_box_at_the_place_of_a_label_is_the_background_of_the_label(self):
+        behind = modal()["nodes"][1]
+        plain = node("label", "Everything counts", 80, 200, 200, 24)
+        filled = {**plain, "background": "#ffe27aff"}
+
+        def mark(**members):
+            return node("container", None, 80, 201.4, 200, 21.2,
+                        **{"background": "#ffe27aff", **members})
+
+        for name, one, other, code, differences in (
+            ("equal", [plain, mark()], [filled], 0, []),
+            ("another colour", [plain, mark(background="#ff0000ff")], [filled], 1,
+             [{"background": {"reference": "#ff0000ff", "candidate": "#ffe27aff", "by": 226}}]),
+            ("no mark", [plain], [filled], 1,
+             [{"background": {"reference": None, "candidate": "#ffe27aff"}}]),
+        ):
+            for turned in (False, True):
+                with self.subTest(name, turned=turned):
+                    trees = [tree(behind, *one), tree(behind, *other)]
+                    got, report, _err = self.diff(*(reversed(trees) if turned else trees))
+                    self.assertEqual(got, code, report)
+                    if not turned:
+                        self.assertEqual(
+                            [pair["differences"] for pair in report["differing"]], differences)
+                    self.assertEqual(report["only_reference"] + report["only_candidate"], [])
+
+        code, report, _err = self.diff(
+            tree(behind, plain, {**mark(), "w": 120}), tree(behind, filled))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(report["only_reference"]), 1, "half of the words are marked")
+
     def test_kinds_that_a_tree_cannot_tell_apart_are_paired(self):
         reference = tree(
             node("icon", None, 400, 20, 24, 24), node("indicator", None, 200, 600, 80, 12)

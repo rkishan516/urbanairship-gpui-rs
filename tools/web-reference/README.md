@@ -340,9 +340,11 @@ This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `ar
     "font_weight": 700, "radius": 0, "opacity": 1 } ] }
 ```
 
-The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read is `null`. The nodes are in drawing order.
+The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read is `null`. The nodes are in drawing order.
 
-The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on. The other formatted parts are no nodes.
+The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on. The other formatted parts are no nodes. A link that begins and ends on different lines is as wide as its words, without the blank at the end of a line.
+
+A box that the SDK draws around a control at the same place, or as the frame around a text field, is no node of its own. The control has its fill, its corners and its border. The box stays when the control lets it show. The fill of a checkbox is that of the shape the SDK draws for it. After an `indicator` each of its dots is a `container`. A `scrollbar` is listed when it takes room, without colours, because the page does not tell them.
 
 The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `placeholder`, `label`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `text_align` and `line_height`. The file also has `fonts`, the fonts the browser really drew with per computed font family.
 

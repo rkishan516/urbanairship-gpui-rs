@@ -236,6 +236,7 @@ class SceneShot(unittest.TestCase):
         nodes = list(tree["nodes"])
         nodes.append({"kind": "pager", "text": None, "x": 24, "y": 128, "w": 432, "h": 384})
         nodes.append({"kind": "icon", "text": None, "x": 422, "y": 142, "w": 20, "h": 20})
+        nodes.append({"kind": "indicator", "text": None, "x": 229, "y": 496, "w": 22, "h": 8})
         theirs = self.out / "reference.json"
         theirs.write_text(json.dumps({"viewport": tree["viewport"], "nodes": nodes}),
                           encoding="utf-8")
@@ -249,15 +250,17 @@ class SceneShot(unittest.TestCase):
 
         code, report = compared()
         self.assertEqual(code, 0, json.dumps(report, indent=1))
-        self.assertEqual([node["kind"] for node in report["left_out"]], ["pager", "icon"])
+        self.assertEqual([node["kind"] for node in report["left_out"]],
+                         ["pager", "icon", "indicator"])
 
-        # The dots are boxes here, so a page indicator is no kind that the tree leaves out.
-        nodes.append({"kind": "indicator", "text": None, "x": 229, "y": 496, "w": 22, "h": 8})
+        # The indicator itself is not listed, but each of its dots is a box of its own.
+        dot = next(node for node in nodes if node["kind"] == "container" and node["w"] < 20)
+        nodes.append({**dot, "x": dot["x"] + 40})
         theirs.write_text(json.dumps({"viewport": tree["viewport"], "nodes": nodes}),
                           encoding="utf-8")
         code, report = compared()
         self.assertEqual(code, 1, json.dumps(report, indent=1))
-        self.assertEqual([node["kind"] for node in report["only_reference"]], ["indicator"])
+        self.assertEqual([node["x"] for node in report["only_reference"]], [dot["x"] + 40])
 
     def test_a_border_is_part_of_the_node_it_runs_around(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
