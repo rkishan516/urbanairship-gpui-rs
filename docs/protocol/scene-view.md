@@ -240,6 +240,9 @@ the patches that later items painted over it, where that frame painted them. The
 out of its window. Such a hole shows the background of the scene around the item, and not the page or
 the video. A plain colour with an alpha below 1 is no hole. `HostPlace::shades` names it with its place,
 and the host shows it in its own window: `airship-webview` runs a script that lays it over the page.
+In the Web SDK such a layer takes the press and the wheel, whatever its alpha is, and the page hears
+nothing. So `HostPlace::shades` names clear colours too, and `airship-webview` lays a window of its own
+over that part of the page, which shows nothing and hands the mouse to the scene.
 Gradients and images that let the page through are not named.
 
 ## Known differences

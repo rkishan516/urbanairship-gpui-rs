@@ -1,0 +1,362 @@
+//! A window that shows nothing and takes the mouse from a part of a web view.
+//!
+//! Where a colour lets a page through, the page has to be there and cannot get a hole. But the
+//! browser hears each press on its window, and lets the page act for the user before any script
+//! could stop it. So a window of our own lies there above the web view, and hands to GPUI what
+//! it hears.
+
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    mem,
+    rc::Rc,
+    thread,
+};
+
+use futures::{
+    StreamExt,
+    channel::mpsc::{self, UnboundedSender},
+};
+use gpui::{
+    App, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    Window, point, px,
+};
+use winsafe::{self as w, co, gui, prelude::*};
+
+use super::surface::{Windows, child_of, region_of, window_of_thread};
+use crate::outline::{Area, Outline};
+
+/// The part of a web view that the mouse is kept from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Cloth {
+    /// Where the web view is in the GPUI window, in pixels of the screen.
+    pub(crate) place: Area,
+    pub(crate) outline: Outline,
+}
+
+pub(crate) struct Curtain {
+    around: Rc<Windows>,
+    /// `None` until its thread has made it.
+    window: OnceCell<w::HWND>,
+    maker: gui::WindowMain,
+    wanted: RefCell<Option<Cloth>>,
+    hung: RefCell<Option<Cloth>>,
+}
+
+/// What the thread of a curtain tells the one of GPUI.
+enum Word {
+    /// The thread `thread` has made the window `window`.
+    Made { thread: u32, window: isize },
+    /// In pixels from the corner of the GPUI window.
+    Mouse {
+        at: w::POINT,
+        keys: co::MK,
+        deed: Deed,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum Deed {
+    Move,
+    Down { button: MouseButton, clicks: usize },
+    Up { button: MouseButton },
+}
+
+impl Curtain {
+    pub(crate) fn new(around: Rc<Windows>, window: &mut Window, cx: &mut App) -> Rc<Self> {
+        let (words, mut heard) = mpsc::unbounded();
+        let maker = window_that_tells(&words);
+        let curtain = Rc::new(Self {
+            around,
+            window: OnceCell::new(),
+            maker: maker.clone(),
+            wanted: RefCell::default(),
+            hung: RefCell::default(),
+        });
+        let runs = maker.clone();
+        // Without unsafe code only the loop of `run_main` makes a window, and it takes a thread.
+        let started = thread::Builder::new()
+            .name("airship-curtain".into())
+            .spawn(move || {
+                if let Err(error) = runs.run_main(Some(co::SW::HIDE)) {
+                    tracing::warn!(%error, "the mouse goes to a page under a faint layer");
+                }
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "the mouse goes to a page under a faint layer");
+            return curtain;
+        }
+        let kept = Rc::downgrade(&curtain);
+        window
+            .spawn(cx, async move |cx| {
+                while let Some(word) = heard.next().await {
+                    match word {
+                        Word::Made { thread, window } => {
+                            let Some(curtain) =
+                                kept.upgrade().filter(|_| cx.update(|_, _| ()).is_ok())
+                            else {
+                                maker.close();
+                                return;
+                            };
+                            curtain.made(thread, window);
+                        }
+                        Word::Mouse { at, keys, deed } => {
+                            let told = cx.update(|window, cx| {
+                                let input = input_of(at, keys, deed, window.scale_factor());
+                                window.dispatch_event(input, cx);
+                            });
+                            if told.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            })
+            .detach();
+        curtain
+    }
+
+    fn made(&self, thread: u32, window: isize) {
+        let Some(window) = window_of_thread(thread, window) else {
+            return;
+        };
+        window.set_style(co::WS::CHILD | co::WS::CLIPSIBLINGS);
+        if let Err(error) = window.SetParent(&self.around.0) {
+            tracing::warn!(%error, "the mouse goes to a page under a faint layer");
+            self.maker.close();
+            return;
+        }
+        // It is made once.
+        let _ = self.window.set(window);
+        self.adjust();
+    }
+
+    /// Lies over this part from now on.
+    pub(crate) fn hang(&self, cloth: Option<Cloth>) {
+        *self.wanted.borrow_mut() = cloth;
+        self.adjust();
+    }
+
+    /// Follows its web view, which may have come in front of it.
+    pub(crate) fn adjust(&self) {
+        let Some(window) = self.window.get() else {
+            return;
+        };
+        let wanted = self.wanted.borrow();
+        let is_hung = *self.hung.borrow() == *wanted;
+        let Some(cloth) = &*wanted else {
+            if !is_hung {
+                window.ShowWindow(co::SW::HIDE);
+                *self.hung.borrow_mut() = None;
+            }
+            return;
+        };
+        let above = self.around.1.GetWindow(co::GW::HWNDPREV).ok();
+        if is_hung && above.as_ref() == Some(window) {
+            return;
+        }
+        let Area {
+            left,
+            top,
+            right,
+            bottom,
+        } = cloth.place;
+        let hung = region_of(&cloth.outline)
+            // Windows owns the region of a window.
+            .and_then(|mut region| window.SetWindowRgn(&region.leak(), false))
+            .and_then(|()| {
+                let (order, keep) = match above {
+                    Some(above) if above == *window => (w::HwndPlace::None, co::SWP::NOZORDER),
+                    Some(above) => (w::HwndPlace::Hwnd(above), co::SWP::default()),
+                    None => (w::HwndPlace::Place(co::HWND_PLACE::TOP), co::SWP::default()),
+                };
+                window.SetWindowPos(
+                    order,
+                    w::POINT { x: left, y: top },
+                    w::SIZE {
+                        cx: right - left,
+                        cy: bottom - top,
+                    },
+                    keep | co::SWP::NOACTIVATE | co::SWP::SHOWWINDOW,
+                )
+            });
+        match hung {
+            Ok(()) => *self.hung.borrow_mut() = Some(cloth.clone()),
+            Err(error) => tracing::warn!(%error, "the mouse goes to a page under a faint layer"),
+        }
+    }
+}
+
+impl Drop for Curtain {
+    fn drop(&mut self) {
+        // It has gone already if the GPUI window has.
+        if self.window.get().is_some_and(w::HWND::IsWindow) {
+            self.maker.close();
+        }
+    }
+}
+
+/// A window that is not made yet. Its thread must never wait for the one of GPUI, which waits for
+/// it when it moves the window.
+fn window_that_tells(words: &UnboundedSender<Word>) -> gui::WindowMain {
+    let window = gui::WindowMain::new(gui::WindowMainOpts {
+        class_name: "AirshipCurtain",
+        class_bg_brush: gui::Brush::None,
+        // The GPUI window sets the cursor when its child leaves that to it.
+        class_cursor: gui::Cursor::None,
+        style: co::WS::POPUP,
+        ex_style: co::WS_EX::NOPARENTNOTIFY,
+        process_dlg_msgs: false,
+        ..gui::WindowMainOpts::default()
+    });
+    let (own, says) = (window.clone(), words.clone());
+    window.on().wm_create(move |_| {
+        let made = Word::Made {
+            thread: w::GetCurrentThreadId(),
+            window: own.hwnd().ptr() as isize,
+        };
+        says.unbounded_send(made).ok();
+        Ok(0)
+    });
+
+    let tell = {
+        let (own, says) = (window.clone(), words.clone());
+        move |at: w::POINT, keys: co::MK, deed: Deed| {
+            if let Some(at) = in_parent(own.hwnd(), at) {
+                says.unbounded_send(Word::Mouse { at, keys, deed }).ok();
+            }
+        }
+    };
+    let is_watched = Rc::new(Cell::new(false));
+    window.on().wm_mouse_move({
+        let (own, tell, is_watched) = (window.clone(), tell.clone(), is_watched.clone());
+        move |it| {
+            if !is_watched.get() {
+                is_watched.set(watch(own.hwnd()));
+            }
+            tell(it.coords, it.vkey_code, Deed::Move);
+            Ok(())
+        }
+    });
+    window.on().wm_mouse_leave({
+        let (own, tell) = (window.clone(), tell.clone());
+        move || {
+            is_watched.set(false);
+            // What the mouse was over must hear that it is elsewhere now.
+            let now = w::GetCursorPos().and_then(|at| own.hwnd().ScreenToClient(at));
+            if let Ok(at) = now {
+                tell(at, co::MK::default(), Deed::Move);
+            }
+            Ok(())
+        }
+    });
+    macro_rules! button {
+        ($button:expr, $down:ident, $twice:ident, $up:ident) => {
+            for clicks in [1, 2] {
+                let (own, tell) = (window.clone(), tell.clone());
+                let down = move |at, keys| {
+                    // Until the button is up, the mouse is followed beyond the window.
+                    mem::forget(own.hwnd().SetCapture());
+                    let button = $button;
+                    tell(at, keys, Deed::Down { button, clicks });
+                    Ok(())
+                };
+                match clicks {
+                    1 => window.on().$down(move |it| down(it.coords, it.vkey_code)),
+                    _ => window.on().$twice(move |it| down(it.coords, it.vkey_code)),
+                }
+            }
+            let (own, tell) = (window.clone(), tell.clone());
+            window.on().$up(move |it| {
+                tell(it.coords, it.vkey_code, Deed::Up { button: $button });
+                if pressed(it.vkey_code).is_none() {
+                    drop(own.hwnd().SetCapture());
+                }
+                Ok(())
+            });
+        };
+    }
+    button!(
+        MouseButton::Left,
+        wm_l_button_down,
+        wm_l_button_dbl_clk,
+        wm_l_button_up
+    );
+    button!(
+        MouseButton::Right,
+        wm_r_button_down,
+        wm_r_button_dbl_clk,
+        wm_r_button_up
+    );
+    button!(
+        MouseButton::Middle,
+        wm_m_button_down,
+        wm_m_button_dbl_clk,
+        wm_m_button_up
+    );
+    window
+}
+
+/// Asks for word when the mouse leaves `window`.
+fn watch(window: &w::HWND) -> bool {
+    let mut wish = w::TRACKMOUSEEVENT::default();
+    wish.dwFlags = co::TME::LEAVE;
+    let own = window.ptr() as isize;
+    let found = window.GetParent().map(|top| child_of(&top, own));
+    let Ok(Some(found)) = found else {
+        return false;
+    };
+    wish.hwndTrack = found;
+    w::TrackMouseEvent(&mut wish).is_ok()
+}
+
+/// The point `at` of `window` in the window around it.
+fn in_parent(window: &w::HWND, at: w::POINT) -> Option<w::POINT> {
+    // winsafe reads them without their sign, which they have while the mouse is followed.
+    let at = w::POINT {
+        x: at.x as i16 as i32,
+        y: at.y as i16 as i32,
+    };
+    let screen = window.ClientToScreen(at).ok()?;
+    window.GetParent().ok()?.ScreenToClient(screen).ok()
+}
+
+fn pressed(keys: co::MK) -> Option<MouseButton> {
+    [
+        (co::MK::LBUTTON, MouseButton::Left),
+        (co::MK::RBUTTON, MouseButton::Right),
+        (co::MK::MBUTTON, MouseButton::Middle),
+    ]
+    .into_iter()
+    .find_map(|(key, button)| keys.has(key).then_some(button))
+}
+
+fn input_of(at: w::POINT, keys: co::MK, deed: Deed, scale: f32) -> PlatformInput {
+    let position = point(px(at.x as f32 / scale), px(at.y as f32 / scale));
+    let modifiers = Modifiers {
+        control: keys.has(co::MK::CONTROL),
+        shift: keys.has(co::MK::SHIFT),
+        alt: w::GetAsyncKeyState(co::VK::MENU),
+        platform: w::GetAsyncKeyState(co::VK::LWIN) || w::GetAsyncKeyState(co::VK::RWIN),
+        function: false,
+    };
+    match deed {
+        Deed::Move => PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: pressed(keys),
+            modifiers,
+        }),
+        Deed::Down { button, clicks } => PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: clicks,
+            first_mouse: false,
+        }),
+        Deed::Up { button } => PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        }),
+    }
+}

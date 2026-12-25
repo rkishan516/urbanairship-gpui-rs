@@ -5,40 +5,94 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
+    path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::mpsc,
-    thread,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use futures::channel::oneshot;
-use winsafe::{self as w, co};
+use winsafe::{self as w, co, prelude::Handle};
 
 use crate::TITLE;
 
 /// Longer than any run takes, so that a test that hangs ends too.
-const LIMIT: u32 = 300_000;
+const LIMIT: u32 = 600_000;
 
 /// Set for the program that runs on the desktop of its own.
 const MARK: &str = "AIRSHIP_WEBVIEW_APART";
+
+/// Set for the program that stands for a browser which other code of the app started.
+const OTHER: &str = "AIRSHIP_WEBVIEW_OTHER";
 
 pub fn is_apart() -> bool {
     std::env::var_os(MARK).is_some()
 }
 
+pub fn is_another_browser() -> bool {
+    std::env::var_os(OTHER).is_some()
+}
+
+/// Shows a box, as a browser does in which the user picks a file, until somebody ends it.
+pub fn ask_the_user() {
+    let answer = w::HWND::NULL.MessageBox("Pick a file", "Open", co::MB::OK);
+    answer.expect("a box");
+}
+
+/// Starts this program under the name of a browser as soon as a real one starts. Gives it back
+/// when its box shows.
+pub fn start_another_browser(beside: &Path) -> io::Result<JoinHandle<io::Result<Child>>> {
+    fs::create_dir_all(beside)?;
+    let program = beside.join("msedgewebview2.exe");
+    fs::copy(std::env::current_exe()?, &program)?;
+    let mut command = Command::new(program);
+    command
+        .args(["pages_and_videos_behave_in_a_window", "--ignored"])
+        .env(OTHER, "yes")
+        .stdout(Stdio::null());
+    Ok(thread::spawn(move || {
+        while browsers().is_empty() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut child = command.spawn()?;
+        while !has_box(child.id()) && child.try_wait()?.is_none() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(child)
+    }))
+}
+
+fn has_box(program: u32) -> bool {
+    let mut is_found = false;
+    let _ = w::EnumWindows(|window: w::HWND| {
+        is_found |= window.GetWindowThreadProcessId().1 == program
+            && window.IsWindowVisible()
+            && window.GetClassName().is_ok_and(|class| class == "#32770");
+        !is_found
+    });
+    is_found
+}
+
 /// Runs the ignored test `name` of this program on a desktop that nobody sees and whose keyboard
-/// is not the user's. The browsers that it starts are there too.
-pub fn run(name: &str) {
+/// is not the user's. The browsers that it starts are there too. `variables` go to its environment.
+pub fn run(name: &str, variables: &[(&str, &str)]) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let id = now.expect("a clock").as_millis();
+    let id = format!("{name}-{}", now.expect("a clock").as_millis());
     let desktop = format!("airship-webview-{id}");
     let _kept = w::HDESK::CreateDesktop(&desktop, None, co::DESKTOP_RIGHTS::GENERIC_ALL, None)
         .expect("a desktop");
 
     let program = std::env::current_exe().expect("the test program");
     let said = format!("{}/desktop-{id}.txt", env!("CARGO_TARGET_TMPDIR"));
+    let set = |(name, value): &(&str, &str)| format!("set {name}={value}&& ");
+    let set: String = variables.iter().chain(&[(MARK, "yes")]).map(set).collect();
     let line = format!(
-        "cmd.exe /d /s /c \"set {MARK}=yes&& \"{}\" --exact {name} --ignored --nocapture > \"{said}\" 2>&1\"",
+        "cmd.exe /d /s /c \"{set}\"{}\" --exact {name} --ignored --nocapture > \"{said}\" 2>&1\"",
         program.display()
     );
     let mut place = w::WString::from_str(&desktop);
@@ -118,6 +172,23 @@ pub fn stop_browsers() {
     browsers().into_iter().for_each(stop);
 }
 
+/// Turns true when this program starts a browser, until the caller drops it. The main thread
+/// stands still while a browser starts, so another one looks.
+pub fn watch_for_a_browser() -> Arc<AtomicBool> {
+    let has_started = Arc::new(AtomicBool::new(false));
+    let told = Arc::downgrade(&has_started);
+    thread::spawn(move || {
+        while let Some(told) = told.upgrade() {
+            if !browsers().is_empty() {
+                told.store(true, Ordering::Relaxed);
+            }
+            drop(told);
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    has_started
+}
+
 /// Presses and looks in the window of the test, with pixels of the window's inside.
 ///
 /// The window has to answer while they work, so a thread waits for them.
@@ -138,7 +209,16 @@ impl Hands {
     }
 
     pub async fn press(&self, x: i32, y: i32) -> Result<(), String> {
-        match self.ask(format!("press {x} {y}")).await.as_str() {
+        self.act(format!("press {x} {y}")).await
+    }
+
+    /// Turns the mouse wheel down by one notch.
+    pub async fn wheel(&self, x: i32, y: i32) -> Result<(), String> {
+        self.act(format!("wheel {x} {y}")).await
+    }
+
+    async fn act(&self, words: String) -> Result<(), String> {
+        match self.ask(words).await.as_str() {
             "done" => Ok(()),
             other => Err(other.to_owned()),
         }
