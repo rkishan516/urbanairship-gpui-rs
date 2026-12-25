@@ -59,4 +59,22 @@ impl Error {
             _ => false,
         }
     }
+
+    /// Whether the call was refused because the user's privacy choices rule out reporting.
+    ///
+    /// The counterpart of the Web SDK's `ReportingDisabledError`, the parent class of
+    /// `AnalyticsDisabledError`, `DataCollectionDisabledError` and, through the latter,
+    /// `FeatureCannotEnableError`.
+    pub fn is_reporting_disabled(&self) -> bool {
+        matches!(self, Self::AnalyticsDisabled) || self.is_data_collection_disabled()
+    }
+
+    /// The counterpart of the Web SDK's `DataCollectionDisabledError`, which is also the
+    /// parent class of `FeatureCannotEnableError`.
+    pub fn is_data_collection_disabled(&self) -> bool {
+        matches!(
+            self,
+            Self::DataCollectionDisabled | Self::FeatureCannotEnable
+        )
+    }
 }

@@ -510,3 +510,32 @@ fn sdk_futures_resolve_outside_tokio() {
     }));
     assert_eq!(value, Ok(7));
 }
+
+#[test]
+fn one_check_covers_every_error_for_disabled_reporting() {
+    let reporting_disabled = [
+        Error::AnalyticsDisabled,
+        Error::DataCollectionDisabled,
+        Error::FeatureCannotEnable,
+    ];
+    for error in reporting_disabled {
+        assert!(error.is_reporting_disabled(), "{error:?}");
+    }
+    let others = [
+        Error::FeatureDisabled(Feature::Analytics),
+        Error::MissingChannel,
+        Error::Validation("too long".into()),
+        Error::UserDeniedPermission,
+    ];
+    for error in others {
+        assert!(!error.is_reporting_disabled(), "{error:?}");
+    }
+}
+
+#[test]
+fn a_refused_enable_counts_as_disabled_data_collection() {
+    assert!(Error::DataCollectionDisabled.is_data_collection_disabled());
+    assert!(Error::FeatureCannotEnable.is_data_collection_disabled());
+    assert!(!Error::AnalyticsDisabled.is_data_collection_disabled());
+    assert!(!Error::FeatureDisabled(Feature::Push).is_data_collection_disabled());
+}
