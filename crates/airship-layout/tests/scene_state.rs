@@ -306,6 +306,29 @@ fn what_follows_from_a_dismissal_still_runs() {
     }
 }
 
+/// Played on Web SDK 2.25.2: a scene that closes itself at once was displayed.
+#[test]
+fn a_scene_that_a_trigger_closes_at_open_is_displayed_first() {
+    let closes = |set_off_by: Value| when_state(set_off_by, json!([{ "type": "dismiss" }]));
+    let is_new = json!({ "not": key_equals("x", json!(1)) });
+    let cases = [
+        vec![closes(is_new.clone())],
+        vec![
+            when_state(is_new, json!([set("x", 1)])),
+            closes(key_equals("x", json!(1))),
+        ],
+    ];
+    for triggers in cases {
+        let mut stage = with_triggers(label("words", json!({})), triggers);
+        assert!(stage.scene.is_open());
+        stage.send(SceneEvent::Displayed);
+        assert_eq!(
+            take_told(&mut stage),
+            ["in_app_display", "dismiss", "in_app_resolution"]
+        );
+    }
+}
+
 /// Played on Web SDK 2.25.2.
 #[test]
 fn time_still_changes_the_state_while_the_scene_leaves() {

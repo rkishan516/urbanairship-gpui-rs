@@ -668,6 +668,157 @@ fn step(direction: &str, boundary: &str) -> Value {
     })
 }
 
+/// What happens as a scene with three pages comes on screen: the pages that
+/// are viewed, the display and the end.
+fn opening(view: Value) -> String {
+    let mut stage = Stage::waiting(with_state(view));
+    stage.send(SceneEvent::Displayed);
+    let told = stage.take_reports().into_iter().map(|it| {
+        let kind = it[0].as_str().unwrap().trim_start_matches("in_app_");
+        match it[1]["page_identifier"].as_str() {
+            Some(page) if kind == "page_view" => page.to_owned(),
+            _ => kind.to_owned(),
+        }
+    });
+    told.collect::<Vec<_>>().join(" ")
+}
+
+fn fires_at_open(command: Value) -> Value {
+    json!([{
+        "identifier": "at open",
+        "trigger_when_state_matches": { "not": key_equals("x", json!(1)) },
+        "on_trigger": { "outcomes": [
+            { "type": "state_action", "action": { "type": "set", "key": "x", "value": 1 } },
+            command,
+        ] },
+    }])
+}
+
+fn follows_at_open(command: Value) -> Value {
+    json!([
+        {
+            "identifier": "first",
+            "trigger_when_state_matches": { "not": key_equals("x", json!(1)) },
+            "on_trigger": { "state_actions": [{ "type": "set", "key": "x", "value": 1 }] },
+        },
+        {
+            "identifier": "second",
+            "trigger_when_state_matches": key_equals("x", json!(1)),
+            "on_trigger": { "outcomes": [command] },
+        },
+    ])
+}
+
+/// Played on Web SDK 2.25.2. There a trigger that stands before the pager comes
+/// before the pager is ready.
+#[test]
+fn a_trigger_that_matches_at_open_turns_the_page_only_from_some_places() {
+    let next = || step("next", "ignore");
+    let or_dismiss = || step("next", "dismiss");
+    let end = || json!({ "type": "pager_jump_navigation", "page": "end" });
+    let before = |triggers: Value| {
+        let mut view = controller(
+            label("words", json!({ "state_triggers": triggers })),
+            vec![],
+        );
+        let pages = pager(vec![plain("one"), plain("two"), plain("three")]);
+        view["view"] = column(vec![view["view"].take(), pages]);
+        view
+    };
+    let after = |triggers: Value| {
+        controller(
+            pager(vec![plain("one"), plain("two"), plain("three")]),
+            vec![label("words", json!({ "state_triggers": triggers }))],
+        )
+    };
+    let around = |triggers: Value| {
+        let mut view = after(json!([]));
+        view["view"]["state_triggers"] = triggers;
+        view
+    };
+    let inside = |triggers: Value| {
+        let mut first = plain("one");
+        first["view"]["state_triggers"] = triggers;
+        controller(pager(vec![first, plain("two"), plain("three")]), vec![])
+    };
+    let closes = "one display resolution pager_summary";
+    let cases = [
+        ("before", before(fires_at_open(next())), "one display"),
+        (
+            "before, wrapping",
+            before(fires_at_open(step("next", "wrap"))),
+            "one display",
+        ),
+        (
+            "before, to the end",
+            before(fires_at_open(end())),
+            "one display",
+        ),
+        (
+            "before, closing",
+            before(fires_at_open(or_dismiss())),
+            closes,
+        ),
+        (
+            "before, set off by another",
+            before(follows_at_open(next())),
+            "one display two",
+        ),
+        (
+            "before, closing, set off by another",
+            before(follows_at_open(or_dismiss())),
+            "one display two",
+        ),
+        ("after", after(fires_at_open(next())), "two display"),
+        (
+            "after, to the end",
+            after(fires_at_open(end())),
+            "pager_completed display three",
+        ),
+        ("after, closing", after(fires_at_open(or_dismiss())), closes),
+        ("around", around(fires_at_open(next())), "two display"),
+        (
+            "in the first page",
+            inside(fires_at_open(next())),
+            "one display two",
+        ),
+        (
+            "in the first page, closing",
+            inside(fires_at_open(or_dismiss())),
+            "one display two",
+        ),
+    ];
+    for (place, view, told) in cases {
+        assert_eq!(opening(view), told, "{place}");
+    }
+}
+
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_trigger_before_the_pager_does_not_pause_it_at_open() {
+    let pause = json!({ "type": "pager_playback", "command": "pause" });
+    let mut view = controller(
+        label("words", json!({ "state_triggers": fires_at_open(pause) })),
+        vec![],
+    );
+    let pages = pager(vec![page("one", ends_after(1.0)), plain("two")]);
+    view["view"] = column(vec![view["view"].take(), pages]);
+    let mut stage = Stage::new(with_state(view));
+    stage.wait(1.0);
+    assert_eq!(page_of(&stage), 1);
+}
+
+/// What the first page does by itself is not held back.
+#[test]
+fn the_first_page_can_turn_itself_at_open() {
+    let itself = json!({ "display_outcomes": [step("next", "ignore")] });
+    let view = controller(
+        pager(vec![page("one", itself), plain("two"), plain("three")]),
+        vec![],
+    );
+    assert_eq!(opening(view), "one two display");
+}
+
 /// Played on Web SDK 2.25.2, which looks at the boundary only on the way on.
 #[test]
 fn a_step_back_from_the_first_page_does_nothing() {

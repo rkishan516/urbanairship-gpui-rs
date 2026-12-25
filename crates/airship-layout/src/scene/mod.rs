@@ -14,6 +14,7 @@ mod form;
 mod gesture;
 mod inference;
 mod input;
+mod opening;
 mod outcome;
 mod pager;
 mod protocol;
@@ -46,6 +47,7 @@ use async_view::AsyncView;
 use context::PredicateContext;
 use field::Field;
 use form::Form;
+use opening::Opening;
 use outcome::{Origin, Work};
 use pager::Pager;
 use tree::{Node, Scope};
@@ -85,6 +87,7 @@ pub struct SceneState {
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
     life: Life,
+    opening: Option<Opening>,
     next_request: u64,
     latest_pager: Option<usize>,
     latest_form: Option<usize>,
@@ -114,6 +117,8 @@ enum Life {
 struct Trigger {
     node: NodeId,
     index: usize,
+    /// The pager that it can turn comes later in the layout, or is in its view.
+    precedes_pager: bool,
     has_fired: bool,
     /// The revision of the state that it was last matched against.
     seen_revision: u64,
@@ -153,6 +158,7 @@ impl SceneState {
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
             life: Life::Open,
+            opening: Some(Opening::default()),
             next_request: 0,
             latest_pager: None,
             latest_form: None,
@@ -202,6 +208,7 @@ impl SceneState {
                     self.run_to_rest();
                 }
                 self.report(Report::Displayed, &Origin::default());
+                self.finish_opening();
             }
             SceneEvent::Tick(elapsed) => self.tick(elapsed),
             SceneEvent::EnvironmentChanged(host) => {
@@ -360,16 +367,10 @@ impl SceneState {
             trigger.has_fired = is_on;
             trigger.seen_revision = revision;
         }
-        if firing.is_empty() || !seen.insert(self.situation(&firing)) {
-            return;
+        if !firing.is_empty() && seen.insert(self.situation(&firing)) {
+            self.fire(&firing);
         }
-        for index in firing {
-            let Trigger { node, index, .. } = self.triggers[index];
-            if let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) {
-                let rule = &view.common.state_triggers[index];
-                self.enqueue(&rule.on_trigger, &self.origin(node));
-            }
-        }
+        self.begin_opening();
     }
 
     /// Stands for everything that decides what the `firing` triggers lead to.
