@@ -154,14 +154,29 @@ impl EmbeddedView {
         cx.notify();
     }
 
-    /// A message counts as displayed when it is first rendered. A view that the app renders
-    /// hidden has to keep it back until then.
-    fn scene_to_draw(&self, cx: &Context<Self>) -> Option<Entity<SceneView>> {
-        let slot = self.slot.as_ref()?.read(cx);
+    fn content(&self, cx: &Context<Self>) -> Content {
         let view = cx.entity_id();
-        let showing = slot.showing_in(view)?;
-        (showing.is_displayed || slot.is_on_page(view)).then(|| showing.view.clone())
+        let slot = self.slot.as_ref().map(|slot| slot.read(cx));
+        let Some((slot, showing)) = slot.and_then(|slot| Some((slot, slot.showing_in(view)?)))
+        else {
+            return Content::Placeholder;
+        };
+        if showing.is_displayed || slot.is_on_page(view) {
+            Content::Scene(showing.view.clone())
+        } else {
+            Content::KeptBack
+        }
     }
+}
+
+/// What the view draws in a frame.
+enum Content {
+    Scene(Entity<SceneView>),
+    /// A message counts as displayed when it is first rendered, so a view that the app renders
+    /// hidden keeps it back until it is on the page. The placeholder would say meanwhile that
+    /// there is no message.
+    KeptBack,
+    Placeholder,
 }
 
 impl Present for EmbeddedView {
@@ -192,11 +207,14 @@ impl Present for EmbeddedView {
 
 impl Render for EmbeddedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scene = self.scene_to_draw(cx);
-        let takes_height = (scene.as_ref()).is_some_and(|it| it.read(cx).takes_height_from_host());
-        let content = scene
-            .map(IntoElement::into_any_element)
-            .or_else(|| self.placeholder.as_ref().map(|draw| draw(window, cx)));
+        let content = self.content(cx);
+        let takes_height =
+            matches!(&content, Content::Scene(it) if it.read(cx).takes_height_from_host());
+        let content = match content {
+            Content::Scene(scene) => Some(scene.into_any_element()),
+            Content::KeptBack => None,
+            Content::Placeholder => self.placeholder.as_ref().map(|draw| draw(window, cx)),
+        };
         div()
             .w_full()
             // A share of the parent's height reaches the message only through a view that is

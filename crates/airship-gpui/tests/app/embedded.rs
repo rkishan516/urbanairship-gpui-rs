@@ -1,4 +1,8 @@
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use airship_gpui::{EmbeddedView, MessageDetails};
 use gpui::{
@@ -103,6 +107,29 @@ fn a_view_made_while_a_message_waits_has_it_from_the_start(cx: &mut TestAppConte
     assert_eq!(at_the_start.as_deref(), Some("deals"));
     app.until_seen(OFFER);
     app.until_events("in_app_display", 1);
+}
+
+#[gpui::test]
+fn a_view_with_a_message_that_waits_does_not_draw_its_placeholder(cx: &mut TestAppContext) {
+    let world = World::new();
+    world.set_messages(json!([offer_for("side_note")]));
+    let mut app = world.launch(cx);
+    open_deals_behind_gpui(&app, "side_note", 1);
+    let drawn = Rc::new(Cell::new(0));
+    let count = drawn.clone();
+    app.add_view(move |window, cx| {
+        cx.new(|cx| {
+            EmbeddedView::new("side_note", window, cx).placeholder(move |_, _| {
+                count.set(count.get() + 1);
+                div().child("No notes")
+            })
+        })
+    });
+    app.until_seen(OFFER);
+    assert_eq!(drawn.get(), 0);
+
+    app.click(OFFER);
+    app.until("placeholder", |_| (drawn.get() > 0).then_some(()));
 }
 
 #[gpui::test]
