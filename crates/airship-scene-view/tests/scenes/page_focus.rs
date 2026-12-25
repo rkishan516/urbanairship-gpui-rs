@@ -3,12 +3,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, Focusable, IntoElement, Render, TestAppContext, VisualTestContext, Window,
-    div, point, prelude::*, px,
+    AnyView, Context, Entity, Focusable, IntoElement, Render, TestAppContext, VisualTestContext,
+    Window, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};
 
 use airship_scene_view::{SceneOptions, SceneView};
+use airship_ui::Button;
 
 use crate::pagers::{shown, turner};
 use crate::sample::*;
@@ -104,6 +105,38 @@ fn a_scene_opens_on_its_page_or_on_its_first_stop(cx: &mut TestAppContext) {
             };
             assert_eq!(scene.stop(), expected, "{kind}: {view}");
         }
+    }
+}
+
+/// A view of the app with a control in it.
+struct Own;
+
+impl Render for Own {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Button::new("own").aria_label("Own")
+    }
+}
+
+#[gpui::test]
+fn a_dialog_opens_on_no_control_of_the_app(cx: &mut TestAppContext) {
+    let own = json!({ "type": "custom_view", "name": "own", "properties": {} });
+    for (below, first) in [
+        (vec![button("ok", json!({}))], "ok label"),
+        (vec![], "scene"),
+    ] {
+        let mut cx = cx.clone();
+        let host = Host {
+            custom_view: Some("own"),
+            host_view: Some(Box::new(|_, _, cx| Some(AnyView::from(cx.new(|_| Own))))),
+            ..Host::default()
+        };
+        let mut views = vec![own.clone()];
+        views.extend(below);
+        let view = layout(&dialog(column(views)));
+        let mut scene = Scene::with(&mut cx, view, host, |_| {});
+        assert_eq!(scene.stop(), first);
+        scene.press("tab");
+        assert_eq!(scene.stop(), "Own");
     }
 }
 

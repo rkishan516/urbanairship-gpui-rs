@@ -181,6 +181,8 @@ Measured with the web SDK 2.25.2 in Chromium.
   gets it, or the one that is on the page of another.
 - Tab comes to the box of the `pager_controller`, then to the pager, to its page, and to what is on the page.
 - A `scroll_layout` is a tab stop even if it shows all.
+- The first focus passes over a `web_view`, a video and a `custom_view`. Tab comes to them afterwards. On the web it
+  comes to a `web_view` only if that lies between two other tab stops of the modal.
 
 ## Focus rings
 
