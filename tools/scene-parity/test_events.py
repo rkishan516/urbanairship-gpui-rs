@@ -121,6 +121,39 @@ class Events(unittest.TestCase):
         here = self.side(display_and_end(250, 2350, "2.100"), flow(1000, 1040))
         self.assertEqual(events.compared(web, here), [])
 
+    def tour(self, slower, change=float):
+        """Two pages, shown by a runner that takes `slower` times as long, with every time of the
+        bodies put through `change`."""
+        def page(name, seconds):
+            return {"page_identifier": name, "display_time": f"{change(seconds * slower):.3f}"}
+
+        def view(name, history):
+            return {"pager_identifier": "tour", "page_identifier": name, "page_history": history,
+                    "context": {"pager": {"identifier": "tour", "page_history": history}}}
+
+        first, second = page("one", 1.0), page("two", 0.5)
+        return self.side([
+            ("in_app_page_view", 100, view("one", [])),
+            ("in_app_display", 110, {}),
+            ("in_app_page_view", 100 + 1000 * slower, view("two", [first])),
+            ("in_app_resolution", 100 + 1500 * slower,
+             {"resolution": {"display_time": f"{change(1.5 * slower):.3f}"}}),
+            ("in_app_pager_summary", 100 + 1500 * slower,
+             {"pager_identifier": "tour", "viewed_pages": [first, second]}),
+        ], [{"op": "event", "ms": 0}, {"op": "click", "ms": 100 + 1000 * slower},
+            {"op": "click", "ms": 500 * slower}, {"op": "wait", "ms": 1000}])
+
+    def test_a_time_in_a_body_is_judged_by_the_events_of_its_own_side(self):
+        for slower in [1, 3]:
+            with self.subTest(slower=slower):
+                self.assertEqual(events.compared(self.tour(1), self.tour(slower)), [])
+                self.assertEqual(events.compared(self.tour(slower), self.tour(1)), [])
+            for wrong in [lambda it: 0, lambda it: it / 10, lambda it: it * 2]:
+                with self.subTest(slower=slower, wrong=wrong(1)):
+                    told = events.compared(self.tour(1), self.tour(slower, wrong))
+                    self.assertEqual(len(told), 5, told)
+                    self.assertTrue(all("display_time is" in it for it in told), told)
+
     def test_every_kind_of_difference_is_told(self):
         web = self.side(display_and_end(200, 1315, "1.115"), flow(1000, 10))
 
@@ -137,7 +170,7 @@ class Events(unittest.TestCase):
             "follows input 1 on web and 0 here": lambda it: it[1].update(step=0),
             'session_id is "s" on web and missing here': lambda it: it[0]["data"].pop("session_id"),
             "extra is null here and missing on web": lambda it: it[0]["data"].update(extra=None),
-            "display_time is 1.115 on web and 1.300 here, with 100 ms allowed":
+            "is 1.115 on web and 1.300 here, by the events 1.115 and 1.115, with 100 ms allowed":
                 lambda it: it[1]["data"]["resolution"].update(display_time="1.300"),
             'display_time is "1.115" on web and 1.115 here':
                 lambda it: it[1]["data"]["resolution"].update(display_time=1.115),

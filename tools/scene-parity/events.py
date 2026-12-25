@@ -18,7 +18,9 @@ did not work. DIR/events.json holds the events and what differs.
 A time counts from the step of the flow that came before, because the two runners need different
 times to find a button. The events at the opening count from the first of them. An event within the
 tolerance of an input may be older or younger than it, so both steps are tried. A time that an event
-names in its body may in addition differ by as much as the runners have moved apart.
+names in its body is held against the events of its own side: the time of a display against the first
+event, the time of a page against the views of the pages. How far it is off there may differ by the
+tolerance between the sides. A time to which no event belongs is compared as it is.
 A case waits for more than a second between typing and a button of the form, because the Web SDK
 counts that second from the last key, and the runners need different times to get to the button.
 
@@ -159,7 +161,31 @@ class SameIds:
         return self.here.get(web) == here
 
 
-def fields_that_differ(web, here, allowed_ms, ids):
+def times_by_the_events(events, index):
+    """The milliseconds that the times in the body of an event should name, by the path of each,
+    as far as the times of the events around it tell."""
+    event = events[index]
+    data, at = event["data"], event["ms"]
+    # A scene counts from its first event, because the Web SDK reports the display of a big form up
+    # to 150 ms after it began.
+    told = {("resolution", "display_time"): at - events[0]["ms"]}
+    in_context = data.get("context", {}).get("pager", {})
+    for path, pager, pages in [
+            (("page_history",), data.get("pager_identifier"), data.get("page_history")),
+            (("viewed_pages",), data.get("pager_identifier"), data.get("viewed_pages")),
+            (("context", "pager", "page_history"), in_context.get("identifier"),
+             in_context.get("page_history"))]:
+        views = [other for other in events if other["type"] == "in_app_page_view"
+                 and other["data"].get("pager_identifier") == pager]
+        ends = [view["ms"] for view in views[1:]] + [at]
+        for number, (page, view, end) in enumerate(zip(pages or [], views, ends)):
+            if page.get("page_identifier") == view["data"].get("page_identifier"):
+                told[(*path, number, "display_time")] = end - view["ms"]
+    return told
+
+
+def fields_that_differ(web, here, by_events, tolerance_ms, ids):
+    """`by_events` has what `times_by_the_events` tells of both sides."""
     web, here = dict(leaves(web)), dict(leaves(here))
     for path in sorted(web.keys() | here.keys(), key=spelled):
         name = spelled(path)
@@ -171,9 +197,13 @@ def fields_that_differ(web, here, allowed_ms, ids):
         elif path not in web:
             yield f"{name} is {json.dumps(here[path])} here and missing on web"
         elif None not in times:
-            if abs(times[0] - times[1]) > allowed_ms:
+            expected = [side.get(path) for side in by_events]
+            known = None not in expected
+            off = [time - by for time, by in zip(times, expected)] if known else times
+            if abs(off[0] - off[1]) > tolerance_ms:
                 yield (f"{name} is {web[path]} on web and {here[path]} here, "
-                       f"with {round(allowed_ms)} ms allowed")
+                       + (f"by the events {expected[0] / 1000:.3f} and {expected[1] / 1000:.3f}, "
+                          if known else "") + f"with {tolerance_ms} ms allowed")
         elif place in RUN_IDS and all(map(says_something, both)):
             if not ids.fit(*both):
                 yield (f"{name} is {json.dumps(web[path])} on web and {json.dumps(here[path])} "
@@ -196,7 +226,7 @@ def compared(web, here, tolerance_ms=TOLERANCE_MS):
     if order[0] != order[1]:
         return [f"web reports {', '.join(order[0]) or 'nothing'}; "
                 f"here come {', '.join(order[1]) or 'none'}"]
-    told, apart, ids = [], [0], SameIds()
+    told, ids = [], SameIds()
     for index, (theirs, ours) in enumerate(zip(web, here)):
         name = f"{index + 1} {theirs['type']}"
         after = [{**dict(event.get("also", [])), event["step"]: event["after_ms"]}
@@ -207,10 +237,9 @@ def compared(web, here, tolerance_ms=TOLERANCE_MS):
         elif all(abs(on_web - in_ours) > tolerance_ms for on_web, in_ours in both):
             on_web, in_ours = min(both, key=lambda it: abs(it[0] - it[1]))
             told.append(f"{name}: comes after {on_web} ms on web and after {in_ours} ms here")
-        apart.append(ours["ms"] - theirs["ms"])
-        allowed = tolerance_ms + max(apart) - min(apart)
-        told += [f"{name}: {what}"
-                 for what in fields_that_differ(theirs["data"], ours["data"], allowed, ids)]
+        by_events = [times_by_the_events(side, index) for side in (web, here)]
+        told += [f"{name}: {what}" for what in fields_that_differ(
+            theirs["data"], ours["data"], by_events, tolerance_ms, ids)]
     return told
 
 
