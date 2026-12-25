@@ -472,6 +472,8 @@ impl Render for SceneView {
         }
         if self.phase == Phase::Waiting {
             self.show(window, cx);
+        } else if self.is_shown() {
+            app_focus::come_back(&self.focus, window, cx);
         }
         self.draws_progress = false;
         self.draws_stop.set(false);

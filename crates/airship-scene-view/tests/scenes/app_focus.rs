@@ -7,7 +7,7 @@ use airship_layout::report::Resolution;
 use airship_scene_view::{SceneOptions, SceneView};
 use airship_ui::{Button, Modal};
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, Modifiers, MouseButton, Render, Role,
+    Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, Render, Role,
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};
@@ -143,6 +143,20 @@ impl<'a> Desk<'a> {
     fn blur(&mut self) {
         self.cx.update(|window, cx| window.blur(cx));
         self.wait();
+    }
+
+    /// The user goes on from stop to stop, to the button of this name.
+    fn tab_to(&mut self, name: &str) {
+        let mut stops = Vec::new();
+        for _ in 0..12 {
+            stops.push(self.stop());
+            if stops.last().unwrap() == name {
+                return;
+            }
+            self.cx.update(|window, cx| window.focus_next(cx));
+            self.wait();
+        }
+        panic!("no way to {name}: {stops:?}");
     }
 
     /// The app takes all scenes away at once.
@@ -447,6 +461,60 @@ fn a_scene_that_is_not_drawn_any_more_gives_the_focus_back(cx: &mut TestAppConte
         drop(kept);
         desk.wait();
         assert_eq!(desk.stop(), "null", "{kind}, dropped");
+    }
+}
+
+/// The app has tabs and keeps the scene in one of them. The user leaves that tab three times.
+#[gpui::test]
+fn a_scene_that_is_drawn_again_gives_the_focus_back_again(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        for page_turns in [true, false] {
+            let what = format!("{kind}, a page turns: {page_turns}");
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let ok = json!({ "identifier": "a2", "view": button("ok", json!({})) });
+            let pages = vec![page("a1", lasts(2.)), ok];
+            let kept = desk.open(&present(tour(json!({}), pages, vec![])));
+            for round in 1..=3 {
+                desk.remove_all();
+                assert_eq!(desk.stop(), "Field", "{what}, round {round}");
+                desk.change(|app| app.scenes.push(kept.clone()));
+                if round == 1 {
+                    (0..4).for_each(|_| desk.wait());
+                }
+                if !page_turns || round > 1 {
+                    desk.tab_to("ok label");
+                }
+                assert_ne!(desk.stop(), "Field", "{what}, round {round}");
+            }
+            desk.close(kept);
+            assert_eq!(desk.stop(), "Field", "{what}, closed");
+        }
+    }
+}
+
+/// A dialog gives the focus back to the scene below, even if that was away before.
+#[gpui::test]
+fn a_dialog_over_a_scene_that_is_drawn_again_gives_it_the_focus_back(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        for was_away in [false, true] {
+            let what = format!("{kind}, was away: {was_away}");
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let below = desk.open(&present(button("ok", json!({}))));
+            desk.tab_to("ok label");
+            if was_away {
+                desk.remove_all();
+                desk.change(|app| app.scenes.push(below.clone()));
+                desk.tab_to("ok label");
+            }
+            let above = desk.open(&dialog(story("b")));
+            assert_ne!(desk.stop(), "ok label", "{what}");
+            desk.close(above);
+            assert_eq!(desk.stop(), "ok label", "{what}");
+            desk.close(below);
+            assert_eq!(desk.stop(), "Field", "{what}");
+        }
     }
 }
 
