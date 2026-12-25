@@ -489,32 +489,24 @@ fn sdk_futures_resolve_outside_tokio() {
 }
 
 #[test]
-fn one_check_covers_every_error_for_disabled_reporting() {
-    let reporting_disabled = [
-        Error::AnalyticsDisabled,
-        Error::DataCollectionDisabled,
-        Error::FeatureCannotEnable,
+fn errors_answer_as_the_error_classes_of_the_web_sdk() {
+    // The error, whether data collection counts as disabled, and whether reporting does.
+    let table = [
+        (Error::DataCollectionDisabled, true, true),
+        (Error::FeatureCannotEnable, true, true),
+        (Error::MissingChannel, true, true),
+        (Error::AnalyticsDisabled, false, true),
+        (Error::FeatureDisabled(Feature::Push), false, false),
+        (Error::Validation("too long".into()), false, false),
+        (Error::UserDeniedPermission, false, false),
     ];
-    for error in reporting_disabled {
-        assert!(error.is_reporting_disabled(), "{error:?}");
+    for (error, data_collection, reporting) in table {
+        let answers = (
+            error.is_data_collection_disabled(),
+            error.is_reporting_disabled(),
+        );
+        assert_eq!(answers, (data_collection, reporting), "{error:?}");
     }
-    let others = [
-        Error::FeatureDisabled(Feature::Push),
-        Error::MissingChannel,
-        Error::Validation("too long".into()),
-        Error::UserDeniedPermission,
-    ];
-    for error in others {
-        assert!(!error.is_reporting_disabled(), "{error:?}");
-    }
-}
-
-#[test]
-fn disabled_analytics_do_not_count_as_disabled_data_collection() {
-    assert!(Error::DataCollectionDisabled.is_data_collection_disabled());
-    assert!(Error::FeatureCannotEnable.is_data_collection_disabled());
-    assert!(!Error::AnalyticsDisabled.is_data_collection_disabled());
-    assert!(!Error::FeatureDisabled(Feature::Push).is_data_collection_disabled());
 }
 
 #[test]
