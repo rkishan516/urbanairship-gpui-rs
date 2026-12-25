@@ -534,9 +534,23 @@ export function pageLibrary() {
   /** The geometry of what the SDK drew, as `tree-<name>.json` holds it. */
   const tree = () => {
     const nodes = [];
+    const rings = [];
     walk((el, style, rect, path, context) => {
       if (rect.w <= 0 || rect.h <= 0) return true;
       const visible = !context.hidden && context.opacity > 0 && context.shown !== null;
+      if (visible && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) {
+        rings.push({
+          path,
+          x: round(rect.x),
+          y: round(rect.y),
+          w: round(rect.w),
+          h: round(rect.h),
+          style: style.outlineStyle,
+          width: parseFloat(style.outlineWidth),
+          offset: parseFloat(style.outlineOffset),
+          color: colour(style.outlineColor),
+        });
+      }
       const drawn = (kind, path, { x, y, w, h }, { background, radius }) => ({
         path,
         kind,
@@ -663,7 +677,7 @@ export function pageLibrary() {
       if (kind === 'button' || kind === 'label') return kind;
       return !LEAVES.has(kind);
     });
-    return { viewport: { w: innerWidth, h: innerHeight }, nodes: withoutFrames(nodes) };
+    return { viewport: { w: innerWidth, h: innerHeight }, nodes: withoutFrames(nodes), rings };
   };
 
   /** Whether an in-app message is on screen, and the elements that hold it. */

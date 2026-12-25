@@ -22,6 +22,8 @@ COLOURS = ("color", "background")
 MEASURES = {"font_size": "font_size", "font_weight": None, "opacity": "opacity"}
 # What a node says, and what a field is called.
 WORDS = ("text", "name")
+# The look of an outline.
+RING = ("style", "width", "offset", "color")
 # Whether a control is on and whether the picture of an image is there.
 STATES = ("checked", "loaded")
 # How much of the larger of two rectangles the smaller must cover for two nodes of unlike text,
@@ -31,8 +33,8 @@ SAME_PLACE = 0.5
 # browser fills the height of the letters behind a marked text, 1 px less than its line of 24 px
 # above and below.
 MARK_ROOM = 2
-# How far the box of a focus ring lies outside of its control at most.
-RING_ROOM = 5
+# The line that the Web SDK draws around a scroll area with the focus.
+SCROLL_RING = (0x00, 0x78, 0xd7, 0xff)
 
 
 class Refusal(Exception):
@@ -147,6 +149,30 @@ def is_near(one, other, room):
     )
 
 
+def grown(box, by):
+    return box[0] - by, box[1] - by, box[2] + 2 * by, box[3] + 2 * by
+
+
+def reaches_of(ring):
+    """How far the lines of this outline reach out of its element, for each way to draw it. A
+    browser draws its own ring as two lines, one pixel further in when the element has a border."""
+    if ring.get("style") == "auto":
+        return (2, 1), (1, 0)
+    return ((number(ring.get("offset")) or 0) + (number(ring.get("width")) or 0),),
+
+
+def rings_of(tree):
+    """The outlines on show, or None when the tool that wrote the tree does not list them."""
+    rings = tree.get("rings")
+    return [ring for ring in rings if rect(ring)] if isinstance(rings, list) else None
+
+
+def is_left_out_ring(ring):
+    """Whether it is one of the two that the Web SDK draws when a scene opens and `scene_shot`
+    does not. Both have a strong colour, so compare.py sees them."""
+    return ring.get("style") == "auto" or colour(ring.get("color")) == SCROLL_RING
+
+
 class Side:
     """The nodes of one tree, with the kinds as the other tree would write them."""
 
@@ -157,25 +183,30 @@ class Side:
         self.kinds = [written_as.get(node["kind"], node["kind"]) for node in self.nodes]
         self.texts = [squash(node.get("text")) for node in self.nodes]
         self.rects = [rect(node) for node in self.nodes]
+        self.rings = rings_of(tree)
 
     def is_filled_label(self, at):
         return self.kinds[at] == "label" and colour(self.nodes[at].get("background")) is not None
 
-    def is_ring(self, at):
-        """Whether it is a box that only a focus ring paints: without a fill, and by the same few
-        pixels outside of another node on every side."""
-        box, node = self.rects[at], self.nodes[at]
-        if (self.kinds[at] != "container" or box is None or not is_on_show(node)
-                or colour(node.get("background")) is not None or node.get("border")):
-            return False
+    def boxes_of_ring(self, ring, free, room):
+        """The free boxes without a fill that paint this outline of the other tree. All of its
+        lines have to be there."""
+        for reaches in reaches_of(ring):
+            found = []
+            for reach in reaches:
+                edge = grown(rect(ring), reach)
+                near = [at for at in free if at not in found and self.is_empty_box(at)
+                        and is_near(self.rects[at], edge, room)]
+                if near:
+                    found.append(max(near, key=lambda at: closeness(self.rects[at], edge)))
+            if len(found) == len(reaches):
+                return found
+        return []
 
-        def is_around(inner):
-            rooms = (inner[0] - box[0], inner[1] - box[1],
-                     box[0] + box[2] - inner[0] - inner[2], box[1] + box[3] - inner[1] - inner[3])
-            return 0 < min(rooms) and max(rooms) <= min(RING_ROOM, min(rooms) + 1)
-
-        return any(inner is not None and is_on_show(other) and is_around(inner)
-                   for inner, other in zip(self.rects, self.nodes))
+    def is_empty_box(self, at):
+        node = self.nodes[at]
+        return (self.kinds[at] == "container" and self.rects[at] is not None and is_on_show(node)
+                and colour(node.get("background")) is None and not node.get("border"))
 
     def take_mark(self, at, free, shown):
         """Gives the label the fill of the free box at its place, if it has none of its own."""
@@ -192,10 +223,40 @@ class Side:
                 return
 
 
-def pair_up(reference, candidate):
+def pair_rings(reference, candidate, free_reference, free_candidate, room):
+    """The focus rings that the verdict leaves out, each with the trees that have it, and those
+    of each side that the other should have and does not. The boxes of a ring are no longer free."""
+    listed, lone = [], ([], [])
+    theirs = list(candidate.rings or [])
+    for ring in reference.rings or []:
+        twin = next((it for it in theirs if is_near(rect(it), rect(ring), room)
+                     and all(it.get(member) == ring.get(member) for member in RING)), None)
+        if twin is not None:
+            theirs.remove(twin)
+            listed.append({**ring, "in": "both"})
+            continue
+        place_ring(ring, "reference", candidate, free_candidate, room, listed, lone[0])
+    for ring in theirs:
+        place_ring(ring, "candidate", reference, free_reference, room, listed, lone[1])
+    return listed, lone
+
+
+def place_ring(ring, side, other, free, room, listed, lone):
+    """Looks for the ring of one side among the boxes of the other."""
+    boxes = other.boxes_of_ring(ring, free, room)
+    free[:] = [at for at in free if at not in boxes]
+    if boxes:
+        listed.append({**ring, "in": "both"})
+    elif other.rings is None and is_left_out_ring(ring):
+        listed.append({**ring, "in": side})
+    else:
+        lone.append({**ring, "kind": "ring"})
+
+
+def pair_up(reference, candidate, room):
     """Pairs of positions in the two sides, each with whether the pair keeps the order, the
-    positions left over, the two sides' nodes with the background that a box gives a label, and
-    the boxes of focus rings that have no partner."""
+    positions left over, the two sides' nodes with the background that a box gives a label, the
+    focus rings that the verdict leaves out, and those that only one side has."""
     pairs = in_order(reference, candidate)
     taken_reference = {a for a, _ in pairs}
     taken_candidate = {b for _, b in pairs}
@@ -238,11 +299,7 @@ def pair_up(reference, candidate):
         elif reference.is_filled_label(a):
             candidate.take_mark(b, free_candidate, shown_candidate)
 
-    rings = []
-    for side, free in ((reference, free_reference), (candidate, free_candidate)):
-        found_rings = [at for at in free if side.is_ring(at)]
-        rings += [brief(side.nodes[at]) for at in found_rings]
-        free[:] = [at for at in free if at not in found_rings]
+    rings, lone_rings = pair_rings(reference, candidate, free_reference, free_candidate, room)
 
     # A box without a text that lies elsewhere, so that the report tells how far it moved.
     far = sorted(
@@ -259,7 +316,7 @@ def pair_up(reference, candidate):
             free_candidate.remove(b)
 
     return (sorted(found), free_reference, free_candidate, shown_reference, shown_candidate,
-            rings)
+            rings, lone_rings)
 
 
 def may_pair(reference, a, candidate, b):
@@ -406,9 +463,8 @@ def brief(node):
 def compare(reference_tree, candidate_tree, tolerance):
     reference = Side(reference_tree, candidate_tree)
     candidate = Side(candidate_tree, reference_tree)
-    pairs, free_reference, free_candidate, shown_reference, shown_candidate, rings = pair_up(
-        reference, candidate
-    )
+    (pairs, free_reference, free_candidate, shown_reference, shown_candidate, rings,
+     lone_rings) = pair_up(reference, candidate, tolerance["position"])
 
     differing, out_of_order, kinds_not_told, visible, not_compared = [], [], [], [], {}
     for a, b, keeps_order in pairs:
@@ -455,6 +511,9 @@ def compare(reference_tree, candidate_tree, tolerance):
         candidate, free_candidate, reference_tree
     )
 
+    only_reference += map(brief, lone_rings[0])
+    only_candidate += map(brief, lone_rings[1])
+
     lists = [tree["left_out"] if isinstance(tree.get("left_out"), list) else []
              for tree in (reference_tree, candidate_tree)]
     left_out_of_both = sorted(set(map(str, lists[0])) & set(map(str, lists[1])))
@@ -497,10 +556,13 @@ def not_judged(report):
     """What the report lists and the verdict leaves out, so that `same` does not hide it."""
     hidden = report["hidden_only_reference"] + report["hidden_only_candidate"]
     kinds = ", ".join(sorted({node["kind"] for node in report["left_out"]}))
+    rings = [ring["in"] for ring in report["rings"]]
     counts = (
         (len(report["out_of_order"]), "out of order"),
         (len(report["left_out"]), f"left out by the other tree ({kinds})"),
-        (len(report["rings"]), "boxes of a focus ring, which compare.py judges"),
+        (rings.count("both"), "focus ring in both, whose look compare.py judges"),
+        (rings.count("reference"), "focus ring only in the reference, which compare.py judges"),
+        (rings.count("candidate"), "focus ring only in the candidate, which compare.py judges"),
         (len(hidden), "hidden without a partner"),
         (len(report["kinds_not_told"]), "pairs of two kinds"),
         (sum(report["not_compared"].values()), "members that only one tree knew"),

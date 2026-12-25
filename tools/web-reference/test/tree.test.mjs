@@ -47,6 +47,10 @@ const STYLE = {
   textAlign: 'start',
   lineHeight: 'normal',
   objectFit: 'fill',
+  outlineStyle: 'none',
+  outlineWidth: '3px',
+  outlineOffset: '0px',
+  outlineColor: 'rgb(0, 0, 0)',
   fill: 'rgb(0, 0, 0)',
   stroke: 'none',
   strokeWidth: '1px',
@@ -476,6 +480,22 @@ test('each dot of a page indicator is a box with its colour', () => {
       ['0/1', 'container', 243, 629, 7, 7, '#bcbdc2ff', 3.5],
     ],
   );
+});
+
+test('the tree lists the outlines on show, also around an element that is no node', () => {
+  const line = { outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '-2px', outlineColor: 'rgb(0, 120, 215)' };
+  const { nodes, rings } = treeOf([
+    el('div', [40, 100, 400, 300], { style: line }, [
+      el('button', [60, 120, 100, 40], { text: 'Go on', style: { outlineStyle: 'auto', outlineWidth: '1px', outlineColor: 'rgb(16, 16, 16)' } }),
+      el('button', [60, 180, 100, 40], { text: 'Not now', style: { ...line, outlineWidth: '0px' } }),
+      el('button', [60, 240, 100, 40], { text: 'Never', style: { ...line, visibility: 'hidden' } }),
+    ]),
+  ]);
+  assert.deepEqual(rings, [
+    { path: '0', x: 40, y: 100, w: 400, h: 300, style: 'solid', width: 2, offset: -2, color: '#0078d7ff' },
+    { path: '0/0', x: 60, y: 120, w: 100, h: 40, style: 'auto', width: 1, offset: 0, color: '#101010ff' },
+  ]);
+  assert.equal(nodes.length, 3);
 });
 
 test('the frame that runs right around a text field belongs to the field', () => {

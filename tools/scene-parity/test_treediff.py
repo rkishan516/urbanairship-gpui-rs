@@ -55,6 +55,11 @@ def modal(**title):
     )
 
 
+AUTO = {"style": "auto", "width": 1, "offset": 0, "color": "#101010ff"}
+OF_A_SCROLL_AREA = {"style": "solid", "width": 2, "offset": -2, "color": "#0078d7ff"}
+OF_THE_PAGE = {"style": "solid", "width": 2, "offset": 2, "color": "#5b5bd6ff"}
+
+
 class Trees(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="treediff-test-")
@@ -442,31 +447,76 @@ class Trees(unittest.TestCase):
         self.assertEqual([lone["x"] for lone in report["only_candidate"]], [20])
         self.assertEqual([lone["x"] for lone in report["hidden_only_reference"]], [500])
 
-    def test_a_focus_ring_is_listed_and_left_to_compare_py(self):
-        """Only the tree of scene_shot has the boxes of a ring."""
-        def around(room, **members):
-            return node("container", None, 80 - room, 440 - room, 320 + 2 * room, 48 + 2 * room,
-                        radius=4, **members)
+    def ringed(self, *outlines):
+        """The modal of the Web SDK, whose button has these outlines."""
+        button = {"path": "0", "x": 80, "y": 440, "w": 320, "h": 48}
+        return {**modal(), "rings": [{**button, **outline} for outline in outlines]}
 
-        plain = modal()
-        for name, boxes, code, rings in (
-            ("a ring", [around(2), around(1)], 0, 2),
-            ("a filled box", [around(2, background="#ff0000ff")], 1, 0),
+    def boxed(self, *rooms, **members):
+        """The modal of scene_shot with a box this far around the button for each of `rooms`."""
+        return tree(*modal()["nodes"], *(
+            node("container", None, 80 - room, 440 - room, 320 + 2 * room, 48 + 2 * room,
+                 path=f"q{room}", radius=4, **members)
+            for room in rooms
+        ))
+
+    def test_a_box_around_a_control_in_one_tree_only_is_a_difference(self):
+        for name, box in (
+            ("a frame of one pixel", self.boxed(1)),
+            ("a frame of three pixels", self.boxed(3)),
+            ("the two lines of a focus ring", self.boxed(2, 1)),
             ("the border of a container",
-             [around(2, border={"width": 1, "color": "#000000ff"})], 1, 0),
-            ("a box further out", [around(9)], 1, 0),
-            ("a box that lies askew", [{**around(4), "x": 80}], 1, 0),
+             self.boxed(2, border={"width": 1, "color": "#000000ff"})),
         ):
-            for ringed_is in ("candidate", "reference"):
-                with self.subTest(name=name, ringed_is=ringed_is):
-                    sides = [plain, tree(*plain["nodes"], *boxes)]
-                    found, report, err = self.diff(
-                        *(sides if ringed_is == "candidate" else reversed(sides))
-                    )
+            for only_in, sides in (
+                ("candidate", (self.ringed(), box)), ("reference", (box, modal()))
+            ):
+                with self.subTest(name=name, only_in=only_in):
+                    code, report, err = self.diff(*sides)
+                    self.assertEqual((code, report["rings"]), (1, []), err)
+                    self.assertTrue(report[f"only_{only_in}"])
 
-                    self.assertEqual(found, code, err)
-                    self.assertEqual(len(report["rings"]), rings)
-                    self.assertEqual("focus ring" in err, bool(rings))
+    def test_a_focus_ring_that_both_draw_is_left_to_compare_py(self):
+        for name, outline, rooms in (
+            ("the browser's own", AUTO, (2, 1)),
+            ("the browser's own over a border", AUTO, (1, 0)),
+            ("one of the page", OF_THE_PAGE, (4,)),
+            ("one inside of the edge", {**OF_THE_PAGE, "offset": -4}, (-2,)),
+        ):
+            with self.subTest(name=name):
+                code, report, err = self.diff(self.ringed(outline), self.boxed(*rooms))
+                self.assertEqual((code, [it["in"] for it in report["rings"]]), (0, ["both"]), err)
+                self.assertIn("1 focus ring in both, whose look compare.py judges", err)
+
+    def test_a_focus_ring_excuses_no_other_box(self):
+        for outline, rooms, left in (
+            (AUTO, (3, 2, 1), ["q3"]), (AUTO, (3,), ["q3"]), (OF_THE_PAGE, (4, 2), ["q2"]),
+        ):
+            with self.subTest(outline=outline, rooms=rooms):
+                code, report, _ = self.diff(self.ringed(outline), self.boxed(*rooms))
+                self.assertEqual(code, 1)
+                self.assertEqual([it["path"] for it in report["only_candidate"]], left)
+
+    def test_only_the_rings_that_scene_shot_is_known_to_leave_out_are_no_difference(self):
+        for outline, code, listed, told in (
+            (AUTO, 0, ["reference"], []),
+            (OF_A_SCROLL_AREA, 0, ["reference"], []),
+            (OF_THE_PAGE, 1, [], ["ring"]),
+        ):
+            with self.subTest(outline=outline):
+                found, report, err = self.diff(self.ringed(outline), modal())
+                self.assertEqual(found, code, err)
+                self.assertEqual([it["in"] for it in report["rings"]], listed)
+                self.assertEqual([it["kind"] for it in report["only_reference"]], told)
+                said = "1 focus ring only in the reference, which compare.py judges"
+                self.assertEqual(said in err, code == 0)
+
+    def test_two_trees_of_the_web_sdk_have_the_same_rings_or_differ(self):
+        self.assertEqual(self.diff(self.ringed(AUTO), self.ringed(AUTO))[0], 0)
+        self.assertEqual(self.diff(self.ringed(AUTO), self.ringed())[0], 1)
+        self.assertEqual(self.diff(self.ringed(), self.ringed(AUTO))[0], 1)
+        pale = {**OF_THE_PAGE, "color": "#dcdcdcff"}
+        self.assertEqual(self.diff(self.ringed(OF_THE_PAGE), self.ringed(pale))[0], 1)
 
     def test_the_box_at_the_place_of_a_label_is_the_background_of_the_label(self):
         behind = modal()["nodes"][1]
