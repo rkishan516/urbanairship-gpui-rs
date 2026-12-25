@@ -230,8 +230,8 @@ fn a_score_is_a_row_of_numbers(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "rating": 9 }));
 }
 
-#[gpui::test]
-fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
+/// A dropdown that asks for a size.
+fn sizes(extra: Value) -> Value {
     let sizes = json!({
         "type": "dropdown_input", "identifier": "size", "place_holder": "Pick one",
         "content_description": "Size",
@@ -242,11 +242,16 @@ fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
             { "reporting_value": "l", "label": "Large" },
         ] },
     });
-    let mut scene = Scene::open(cx, asked(sizes));
+    merged(sizes, extra)
+}
+
+#[gpui::test]
+fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(sizes(json!({ "required": true }))));
     scene.click("size");
     assert_eq!(
-        scene.named("Medium")["position_in_set"],
-        2,
+        scene.names_of("ListBoxOption"),
+        ["Small", "Medium", "Large"],
         "the list is open"
     );
     scene.press("down down enter");
@@ -255,6 +260,33 @@ fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
     assert!(
         ["m", "l"].contains(&answer["size"].as_str().unwrap()),
         "{answer}"
+    );
+}
+
+#[gpui::test]
+fn the_first_entry_of_a_dropdown_takes_the_answer_back(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(sizes(json!({}))));
+    scene.click("size");
+    assert_eq!(
+        scene.names_of("ListBoxOption"),
+        ["Pick one", "Small", "Medium", "Large"]
+    );
+    scene.press("end enter");
+    assert_eq!(scene.named("Size")["value"], "Large");
+    scene.click("size");
+    scene.press("home enter");
+    assert_eq!(scene.named("Size")["value"], Value::Null);
+    scene.click("send");
+    assert_eq!(scene.answers(), json!({ "size": "" }));
+}
+
+#[gpui::test]
+fn a_dropdown_without_a_placeholder_starts_with_an_empty_entry(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(sizes(json!({ "place_holder": null }))));
+    scene.click("size");
+    assert_eq!(
+        scene.names_of("ListBoxOption"),
+        ["", "Small", "Medium", "Large"]
     );
 }
 
