@@ -44,6 +44,9 @@ pub struct UiaNode {
     #[serde(default)]
     pub enabled: bool,
     pub value: Option<String>,
+    /// What an empty field shows.
+    #[serde(default)]
+    pub placeholder: Option<String>,
     pub toggle: Option<String>,
     pub selected: Option<bool>,
 }
@@ -568,11 +571,17 @@ pub fn locate(dump: &UiaDump, viewport: Viewport) -> Result<Vec<Located>, String
             rect,
             is_inside: rect.is_some_and(inside),
             enabled: node.enabled,
-            value: node.value.clone(),
+            value: held(node),
             checked: checked(node),
         });
     }
     Ok(located)
+}
+
+fn held(node: &UiaNode) -> Option<String> {
+    let is_empty = |text: &String| text.trim().is_empty();
+    let value = node.value.as_ref().filter(|value| !is_empty(value));
+    value.or(node.placeholder.as_ref()).cloned()
 }
 
 fn screen_rect(node: &UiaNode) -> Option<Rect> {
@@ -1739,6 +1748,10 @@ mod tests {
             node.value = value.map(Into::into);
             node
         };
+        let waiting = |node| UiaNode {
+            placeholder: Some("Any pier".into()),
+            ..node
+        };
         let tree = build(
             &dump_of([
                 holding("ComboBox", Some("North pier")),
@@ -1750,6 +1763,9 @@ mod tests {
                     name: None,
                     ..holding("Edit", Some("South pier"))
                 },
+                waiting(holding("ComboBox", None)),
+                waiting(holding("Edit", Some(""))),
+                waiting(holding("Edit", Some("South pier"))),
             ]),
             &[],
             &[],
@@ -1775,6 +1791,9 @@ mod tests {
                 [json!(""), json!(["Harbour"])],
                 [json!("Harbour"), json!([])],
                 [json!("South pier"), json!([null])],
+                [json!("Any pier"), json!(["Harbour"])],
+                [json!("Any pier"), json!(["Harbour"])],
+                [json!("South pier"), json!(["Harbour"])],
             ]
         );
     }
@@ -2112,7 +2131,8 @@ mod tests {
         dump.nodes
             .push(node(2, "Edit", "Email", [2535., 1200., 300., 40.]));
         let mut placeholder = node(2, "Edit", "", [2535., 1250., 300., 40.]);
-        placeholder.value = Some("Your name".into());
+        placeholder.value = Some(String::new());
+        placeholder.placeholder = Some("Your name".into());
         dump.nodes.push(placeholder);
         let nodes = locate(&dump, VIEWPORT).unwrap();
 

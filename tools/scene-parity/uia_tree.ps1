@@ -47,6 +47,8 @@ function Read-Node($element, [int]$depth) {
         offscreen = $now.IsOffscreen
         focused   = $now.HasKeyboardFocus
         value     = $null
+        # AccessKit reports the placeholder of a field here.
+        placeholder = $now.HelpText
         toggle    = $null
         selected  = $null
     }
