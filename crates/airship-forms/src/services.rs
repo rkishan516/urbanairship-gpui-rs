@@ -35,6 +35,8 @@ pub enum OptInStatus {
     Permitted,
     /// The user has not decided yet.
     Undecided,
+    /// The user opted in once and has opted out since. A prompt leaves such a user alone.
+    OptedOut,
     /// Notifications are denied, unsupported or switched off, so asking is pointless.
     Unavailable,
 }

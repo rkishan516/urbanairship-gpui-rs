@@ -210,6 +210,22 @@ async fn opting_out_does_not_wait_for_a_reconnect_that_hangs() {
 }
 
 #[tokio::test]
+async fn an_opt_out_is_told_from_no_choice_also_after_a_restart() {
+    let app = start(config(), MemoryStorage::default(), FakeTransport::default());
+    soon(app.push.opt_out()).await.unwrap();
+    assert!(!app.push.has_opted_out());
+    soon(app.push.opt_in()).await.unwrap();
+    assert!(!app.push.has_opted_out());
+    soon(app.push.opt_out()).await.unwrap();
+    assert!(app.push.has_opted_out());
+
+    let app = start(config(), app.storage.clone(), FakeTransport::default());
+    assert!(app.push.has_opted_out());
+    soon(app.push.opt_in()).await.unwrap();
+    assert!(!app.push.has_opted_out());
+}
+
+#[tokio::test]
 async fn opting_out_ends_an_opt_in_that_hangs() {
     let app = start(config(), MemoryStorage::default(), hanging());
     let opting_in = app.push.opt_in();

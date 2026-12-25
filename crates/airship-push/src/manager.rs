@@ -57,6 +57,9 @@ struct Shared {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Stored {
     opted_in: bool,
+    /// Set by an opt-out after an opt-in, until the next opt-in.
+    #[serde(default)]
+    opted_out: bool,
     /// Ids of the latest pushes, oldest first.
     #[serde(default)]
     seen: VecDeque<String>,
@@ -134,6 +137,11 @@ impl PushManager {
     /// The user's choice. It stands while the `push` feature is off.
     pub fn is_opted_in(&self) -> bool {
         *self.0.shared.opted_in.borrow()
+    }
+
+    /// Whether the user opted in once and has opted out since. False for one who never chose.
+    pub fn has_opted_out(&self) -> bool {
+        self.0.shared.stored.lock().opted_out
     }
 
     /// The subscription in effect. Register each new value with the channel, because the push
@@ -220,9 +228,10 @@ impl Shared {
         if stored.opted_in == opted_in {
             return Ok(());
         }
-        let before = std::mem::replace(&mut stored.opted_in, opted_in);
+        let before = (stored.opted_in, stored.opted_out);
+        (stored.opted_in, stored.opted_out) = (opted_in, !opted_in);
         if let Err(error) = self.core.storage.write(KEY, stored) {
-            stored.opted_in = before;
+            (stored.opted_in, stored.opted_out) = before;
             return Err(error);
         }
         self.opted_in.send_replace(opted_in);

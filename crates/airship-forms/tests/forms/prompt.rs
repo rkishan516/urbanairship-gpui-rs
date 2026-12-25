@@ -176,6 +176,10 @@ fn asks_only_who_can_still_decide(cx: &mut TestAppContext) {
             OptInStatus::Unavailable,
             PromptEvent::Suppressed(Suppression::Unavailable),
         ),
+        (
+            OptInStatus::OptedOut,
+            PromptEvent::Suppressed(Suppression::OptedOut),
+        ),
         (OptInStatus::Permitted, PromptEvent::OptedIn),
     ] {
         let computer = Computer::new();

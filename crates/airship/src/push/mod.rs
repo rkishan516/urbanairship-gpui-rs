@@ -138,6 +138,12 @@ impl Push {
         self.0.channel.is_opted_in()
     }
 
+    /// Whether the user opted in once and has opted out since. False for one who never chose.
+    pub fn has_opted_out(&self) -> bool {
+        let manager = self.0.manager.as_ref();
+        manager.is_some_and(PushManager::has_opted_out)
+    }
+
     /// Emits the new value each time [`is_opted_in`](Self::is_opted_in) changes.
     pub fn opt_in_changes(&self) -> EventStream<bool> {
         self.0.channel.opt_in_changes()
