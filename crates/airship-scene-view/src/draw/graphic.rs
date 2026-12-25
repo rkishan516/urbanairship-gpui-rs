@@ -114,17 +114,18 @@ impl Layer {
     /// An element as large as the parent that starts where the layer does. In the layout that
     /// place is rounded to whole pixels, as in a browser.
     fn draw(self, turn: f32) -> Div {
-        let (name, start) = match self {
-            Self::Shape { .. } => ("shape", 0.),
-            Self::Glyph(glyph) => ("icon", (1. - glyph.scale) / 2.),
+        let (name, (across, down)) = match self {
+            Self::Shape { .. } => ("shape", (1., 1.)),
+            Self::Glyph(glyph) => ("icon", glyph.room()),
         };
+        let start = |part: f32| relative((1. - part) / 2.);
         let paint =
             move |area, (), window: &mut Window, _: &mut App| self.paint(area, turn, window);
         div()
             .debug_selector(|| name.into())
             .absolute()
-            .top(relative(start))
-            .left(relative(start))
+            .top(start(down))
+            .left(start(across))
             .size_full()
             .child(canvas(|_, _, _| {}, paint).size_full())
     }
@@ -132,7 +133,7 @@ impl Layer {
     fn paint(&self, area: Bounds<Pixels>, turn: f32, window: &mut Window) {
         match self {
             Self::Glyph(glyph) => glyph.paint(area, turn, window),
-            // The Web SDK cuts a shape to its box, but not an icon.
+            // The Web SDK cuts a shape to its box. An icon can be higher than its box.
             Self::Shape {
                 kind,
                 fill,

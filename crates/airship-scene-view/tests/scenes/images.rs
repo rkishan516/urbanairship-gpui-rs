@@ -119,3 +119,22 @@ fn a_picture_of_free_height_is_in_the_middle_of_its_container(cx: &mut TestAppCo
         assert_eq!(top_of(cx, vertical, json!("auto")), 20., "{vertical}");
     }
 }
+
+/// The Web SDK shrinks only the height of a picture in a stack, and never one in a button.
+#[gpui::test]
+fn a_scaled_picture_keeps_its_width(cx: &mut TestAppContext) {
+    let mut size = |view: Value| Scene::settled(cx, alone(view)).at("image").size;
+    let mut stacked = |scale: f64| {
+        size(json!({ "type": "stack_image_view", "items": [{
+            "type": "image_url", "url": "https://example.com/a.png",
+            "media_fit": "center_inside", "scale": scale,
+        }] }))
+    };
+    assert_eq!(stacked(0.5), size_of(100., 20.));
+    assert_eq!(stacked(2.), size_of(100., 40.));
+    let button = json!({ "type": "image_button", "identifier": "send", "image": {
+        "type": "url", "url": "https://example.com/a.png",
+        "media_fit": "center_inside", "scale": 0.5,
+    } });
+    assert_eq!(size(button), size_of(100., 40.));
+}

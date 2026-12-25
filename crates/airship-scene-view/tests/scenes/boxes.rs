@@ -204,7 +204,7 @@ fn an_icon_starts_on_a_whole_pixel(cx: &mut TestAppContext) {
     assert_eq!(start(48., 0.4), [14.5; 2], "not 14.4");
     assert_eq!(start(49., 0.5), [12.5; 2], "not 12.25");
     assert_eq!(start(48., 0.5), [12.; 2]);
-    assert_eq!(start(40., 1.5), [-10.; 2]);
+    assert_eq!(start(40., 1.5), [0., -10.]);
 }
 
 /// The places are the ones that the Web SDK gives to the same shapes.

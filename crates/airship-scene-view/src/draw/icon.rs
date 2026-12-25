@@ -594,10 +594,17 @@ impl Glyph {
         marks(self.icon).iter().any(|mark| matches!(mark, Spin(..)))
     }
 
-    /// Where the square of the units goes: in the middle of `area` once that has shrunk by the
-    /// scale, without moving its start.
+    /// The parts of the width and the height of its box that the icon has room in. In the Web
+    /// SDK a scale above 1 makes that room higher, but not wider.
+    pub fn room(self) -> (f32, f32) {
+        (self.scale.min(1.), self.scale)
+    }
+
+    /// Where the square of the units goes: in the middle of its room, which starts where `area`
+    /// does.
     fn square(self, area: Bounds<Pixels>) -> Bounds<Pixels> {
-        let room = area.size.map(|side| side * self.scale);
+        let (across, down) = self.room();
+        let room = size(area.size.width * across, area.size.height * down);
         let side = room.width.min(room.height);
         let before = point((room.width - side) / 2., (room.height - side) / 2.);
         Bounds::new(area.origin + before, size(side, side))
@@ -817,22 +824,31 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_icon_keeps_its_exact_size_in_the_middle_of_its_box() {
+    fn square(scale: f32, width: f32, height: f32) -> [f32; 4] {
         let icon = Glyph {
             icon: IconName::Close,
             color: gpui::black(),
-            scale: 0.4,
+            scale,
             is_rtl: false,
         };
-        let square = |width: f32, height: f32| {
-            let area = Bounds::new(point(px(18.), px(7.)), size(px(width), px(height)));
-            let Bounds { origin, size } = icon.square(area);
-            [origin.x, origin.y, size.width, size.height].map(f32::from)
-        };
-        assert_eq!(square(48., 48.), [18., 7., 19.2, 19.2]);
-        assert_eq!(square(60., 40.), [22., 7., 16., 16.]);
-        assert_eq!(square(40., 60.), [18., 11., 16., 16.]);
+        let area = Bounds::new(point(px(18.), px(7.)), size(px(width), px(height)));
+        let Bounds { origin, size } = icon.square(area);
+        [origin.x, origin.y, size.width, size.height].map(f32::from)
+    }
+
+    #[test]
+    fn an_icon_keeps_its_exact_size_in_the_middle_of_its_box() {
+        assert_eq!(square(0.4, 48., 48.), [18., 7., 19.2, 19.2]);
+        assert_eq!(square(0.4, 60., 40.), [22., 7., 16., 16.]);
+        assert_eq!(square(0.4, 40., 60.), [18., 11., 16., 16.]);
+    }
+
+    #[test]
+    fn a_large_scale_makes_an_icon_higher_than_its_box_but_not_wider() {
+        assert_eq!(square(2., 40., 40.), [18., 27., 40., 40.]);
+        assert_eq!(square(1.5, 30., 60.), [18., 37., 30., 30.]);
+        assert_eq!(square(1.5, 60., 30.), [25.5, 7., 45., 45.]);
+        assert_eq!(square(3., 60., 30.), [18., 22., 60., 60.]);
     }
 
     /// How strong the ink of the spinner is on its ring, clockwise from the top.

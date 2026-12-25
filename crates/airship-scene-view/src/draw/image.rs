@@ -156,32 +156,32 @@ impl SceneView {
         );
     }
 
-    /// An image that a layout refers to by URL, as part of a stack or a button.
-    fn draw_image_url(
+    fn picture_of(&self, image: &ImageUrl) -> Picture {
+        let url = self.state.image_url(image).to_owned();
+        Picture::new(url, image.media_fit, image.position)
+    }
+
+    /// An image over or under others. The Web SDK applies its scale to the height only, and
+    /// ignores one above 1.
+    fn draw_stacked_image(
         &mut self,
         key: (NodeId, usize),
         image: &ImageUrl,
-        slot: Slot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let url = self.state.image_url(image).to_owned();
-        let picture = Picture::new(url, image.media_fit, image.position);
-        let scale = image.scale.unwrap_or(1.).clamp(0., 1.) as f32;
-        if scale == 1. || hugs(slot.height) {
-            return self.draw_picture(key, picture.in_slot(slot), cx);
-        }
-        let mut part = Slot::FILL;
-        part.width = Extent::Part(scale);
-        part.height = Extent::Part(scale);
+        let mut slot = Slot::FILL;
+        slot.height = Extent::Part(image.scale.unwrap_or(1.).clamp(0., 1.) as f32);
+        let picture = self.picture_of(image).in_slot(slot);
         div()
-            .size_full()
+            .absolute()
+            .inset_0()
             .flex()
             .items_center()
-            .justify_center()
-            .child(self.draw_picture(key, picture.in_slot(part), cx))
+            .child(self.draw_picture(key, picture, cx))
             .into_any_element()
     }
 
+    /// The Web SDK ignores the scale of such an image.
     pub(super) fn draw_button_image(
         &mut self,
         node: NodeId,
@@ -189,7 +189,8 @@ impl SceneView {
         slot: Slot,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.draw_image_url((node, 0), image, slot, cx)
+        let picture = self.picture_of(image).in_slot(slot);
+        self.draw_picture((node, 0), picture, cx)
     }
 
     /// Images, icons and shapes over each other.
@@ -211,8 +212,7 @@ impl SceneView {
             match item {
                 StackItem::ImageUrl(image) => {
                     stack = stack.children(flush(node, index, &mut layers));
-                    let image = self.draw_image_url((node, index), image, Slot::FILL, cx);
-                    stack = stack.child(div().absolute().inset_0().child(image));
+                    stack = stack.child(self.draw_stacked_image((node, index), image, cx));
                 }
                 StackItem::Icon { icon } => {
                     layers.push(graphic::Layer::Glyph(graphic::glyph(icon, &self.state)));
