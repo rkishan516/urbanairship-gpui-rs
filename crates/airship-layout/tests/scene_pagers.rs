@@ -834,6 +834,64 @@ fn a_step_back_from_the_first_page_does_nothing() {
     }
 }
 
+/// Played on Web SDK 2.25.2. An automated action takes fewer keys than a
+/// button does.
+#[test]
+fn an_automated_action_does_what_the_keys_say_that_the_web_reads() {
+    let state = json!([{ "type": "set", "key": "x", "value": 1 }]);
+    let share = json!({ "share": "x" });
+    let cases = [
+        (json!({ "behaviors": ["pager_next"] }), (1, 0)),
+        (json!({ "button_click": ["pager_next"] }), (0, 0)),
+        (json!({ "actions": [share, share] }), (0, 2)),
+        (json!({ "actions": share }), (0, 1)),
+        (json!({ "state_actions": state }), (0, 0)),
+        (
+            json!({ "state_actions": state, "actions": [share], "behaviors": ["pager_next"] }),
+            (1, 1),
+        ),
+        (
+            json!({ "outcomes": [step("next", "ignore")], "actions": [share] }),
+            (1, 0),
+        ),
+        (
+            json!({ "outcomes": [], "actions": [share], "behaviors": ["pager_next"] }),
+            (0, 0),
+        ),
+    ];
+    for (keys, (page_index, actions)) in cases {
+        let mut auto = json!({
+            "identifier": "auto",
+            "delay": 1,
+            "reporting_metadata": { "note": "timed" },
+        });
+        let more = keys.as_object().unwrap().clone();
+        auto.as_object_mut().unwrap().extend(more);
+        let first = page("one", json!({ "automated_actions": [auto] }));
+        let pages = controller(pager(vec![first, plain("two"), plain("three")]), vec![]);
+        let mut stage = Stage::new(with_state(pages));
+        stage.wait(1.0);
+        assert_eq!(page_of(&stage), page_index, "{keys}");
+        assert_eq!(stage.state("pager").get("x"), None, "{keys}");
+        let effects = stage.take();
+        let ran = effects.iter().find_map(|it| match it {
+            SceneEffect::Report { report, .. } => Some(support::stage::reported(report)),
+            _ => None,
+        });
+        assert_eq!(
+            ran.unwrap(),
+            json!(["in_app_page_action", {
+                "action_identifier": "auto",
+                "reporting_metadata": { "note": "timed" },
+            }])
+        );
+        let run = effects
+            .iter()
+            .filter(|it| matches!(it, SceneEffect::RunActions { .. }));
+        assert_eq!(run.count(), actions, "{keys}");
+    }
+}
+
 #[test]
 fn an_indicator_reads_the_position_of_its_pager() {
     let mut view = controller(pager(vec![plain("one"), plain("two")]), vec![next()]);

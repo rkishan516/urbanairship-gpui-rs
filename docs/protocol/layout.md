@@ -259,6 +259,8 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 - Pages: `items[] {identifier, view, automated_actions, accessibility_actions, display_outcomes, branching}`.
 - An automated action has `identifier`, `delay` in seconds and outcomes. The first one that moves on
   or dismisses sets the length of the page, and so its story progress. Other pages show progress 0.
+  Its outcomes come from `outcomes`, or else from `behaviors` and `actions` (an object or a list).
+  `button_click` and `state_actions` directly in the entry do nothing, as on web.
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
