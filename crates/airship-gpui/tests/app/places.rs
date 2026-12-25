@@ -6,8 +6,11 @@ use std::time::{Duration, Instant};
 
 use airship_core::seams::AppEvent;
 use airship_gpui::{
-    AirshipExt, AirshipLayer, EmbeddedView, EmbeddedViewEvent, Error, Feature,
-    layout::environment::Breakpoints, open_preference_center, scene_view::HostStyle, ui::Scheme,
+    AirshipExt, AirshipLayer, EmbeddedView, EmbeddedViewEvent, Error, Feature, Options,
+    layout::environment::{Breakpoints, LayoutDirection},
+    open_preference_center,
+    scene_view::HostStyle,
+    ui::Scheme,
 };
 use futures::{FutureExt, StreamExt};
 use gpui::{
@@ -492,6 +495,42 @@ fn the_app_decides_between_light_and_dark(cx: &mut TestAppContext) {
     app.until_seen(OFFER);
     app.settle();
     assert_eq!(app.until_seen(OFFER).size.width, px(300.));
+}
+
+/// Whether the first of two boxes in a row is on the left, in an app with the language `ar`.
+fn arabic_starts_on_the_left(
+    cx: &mut TestAppContext,
+    adjust: impl FnOnce(Options) -> Options,
+) -> bool {
+    let size = json!({ "width": 100, "height": 50 });
+    let row = json!({ "type": "linear_layout", "direction": "horizontal", "items": [
+        { "size": size, "view": way_out(json!({})) },
+        { "size": size, "view": { "type": "empty_view" } },
+    ] });
+    let world = world([scene_on_screen("deals", row)]);
+    let options = adjust(world.options());
+    let mut app = world.launch_with(options, cx);
+    app.airship.locale().set("ar-EG".parse().unwrap()).unwrap();
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    let middle = app
+        .window
+        .update(|window, _| window.viewport_size().width / 2.);
+    app.until_seen(OFFER).center().x < middle
+}
+
+#[gpui::test]
+fn the_language_decides_where_a_message_starts(cx: &mut TestAppContext) {
+    assert!(!arabic_starts_on_the_left(cx, |options| options));
+}
+
+#[gpui::test]
+fn the_app_can_decide_where_a_message_starts(cx: &mut TestAppContext) {
+    let left_to_right = LayoutDirection::LeftToRight;
+    assert!(arabic_starts_on_the_left(cx, |options| {
+        options.layout_direction(left_to_right)
+    }));
 }
 
 #[gpui::test]

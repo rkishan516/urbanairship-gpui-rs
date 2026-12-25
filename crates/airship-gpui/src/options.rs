@@ -2,7 +2,7 @@ use std::{rc::Rc, sync::Arc};
 
 use airship::{
     Airship, AirshipBuilder, Config, CoreContext, PushTransport, Result,
-    layout::environment::Breakpoints,
+    layout::environment::{Breakpoints, LayoutDirection},
 };
 use airship_forms::Registration;
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
@@ -43,6 +43,8 @@ pub(crate) struct Hooks {
     pub words: Words,
     /// The app's own, or `None` to follow the window.
     pub scheme: Option<Scheme>,
+    /// The app's own, or `None` to follow the language.
+    pub layout_direction: Option<LayoutDirection>,
     pub host_style: AskHostStyle,
     pub breakpoints: Breakpoints,
     /// Whether a message waits for all of its custom views.
@@ -181,6 +183,7 @@ impl Options {
                 preference_center_text: PreferenceCenterText::default(),
                 words: Words::default(),
                 scheme: None,
+                layout_direction: None,
                 host_style: Rc::new(|_, _| HostStyle::default()),
                 breakpoints: Breakpoints::default(),
                 requires_custom_views: false,
@@ -286,6 +289,13 @@ impl Options {
     /// theme of a form or prompt, counts more.
     pub fn scheme(mut self, scheme: Scheme) -> Self {
         self.hooks.scheme = Some(scheme);
+        self
+    }
+
+    /// Lays scenes out from left to right or from right to left, whatever the language is, as the
+    /// `dir` of a web page does. Without this the language of Airship decides.
+    pub fn layout_direction(mut self, direction: LayoutDirection) -> Self {
+        self.hooks.layout_direction = Some(direction);
         self
     }
 
