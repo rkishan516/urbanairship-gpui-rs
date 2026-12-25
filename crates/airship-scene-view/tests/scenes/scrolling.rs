@@ -349,3 +349,59 @@ fn an_area_that_shows_all_is_a_tab_stop(cx: &mut TestAppContext) {
     scene.press("tab");
     assert_eq!(scene.focused(), "first label");
 }
+
+/// An area of 200 points inside one of 293.
+fn nested(direction: &str, inner: Value) -> airship_layout::model::AirshipLayout {
+    let inner = json!({ "type": "scroll_layout", "direction": direction, "view": inner });
+    let content = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(200), inner),
+            sized(json!("100%"), json!(1000), empty("#0000FF")),
+        ],
+    );
+    let content = merged(content, json!({ "identifier": "content" }));
+    around(json!({ "type": "scroll_layout", "direction": "vertical", "view": content }))
+}
+
+/// How far the outer and the inner content are scrolled after each turn of a
+/// wheel over the inner area.
+fn wheel_inside(scene: &mut Scene, turns: &[(f32, f32)]) -> Vec<[f32; 2]> {
+    let outer = scene.at("content").origin;
+    let inner = scene.at("inside").origin;
+    let at = outer + point(px(50.), px(20.));
+    let turns = turns.iter().map(|(x, y)| {
+        scene.wheel(at, point(px(*x), px(*y)));
+        let gone = outer - scene.at("content").origin;
+        let inside = inner - scene.at("inside").origin - gone;
+        [gone.y.into(), (inside.x + inside.y).into()]
+    });
+    turns.collect()
+}
+
+#[gpui::test]
+fn an_inner_area_scrolls_before_the_outer_one(cx: &mut TestAppContext) {
+    let tall = list(
+        "vertical",
+        vec![sized(json!("100%"), json!(260), empty("#00FF00"))],
+    );
+    let tall = merged(tall, json!({ "identifier": "inside" }));
+    let mut scene = Scene::settled(cx, nested("vertical", tall));
+    let seen = wheel_inside(&mut scene, &[(0., -40.), (0., -40.), (0., -40.), (0., 40.)]);
+    assert_eq!(seen, [[0., 40.], [0., 60.], [40., 60.], [40., 20.]]);
+}
+
+#[gpui::test]
+fn a_row_leaves_the_wheel_to_the_area_around_it(cx: &mut TestAppContext) {
+    let wide = list(
+        "horizontal",
+        vec![sized(json!(900), json!("100%"), empty("#00FF00"))],
+    );
+    let wide = merged(wide, json!({ "identifier": "inside" }));
+    let mut scene = Scene::settled(cx, nested("horizontal", wide));
+    let seen = wheel_inside(
+        &mut scene,
+        &[(0., -40.), (-30., 0.), (-900., 0.), (-30., 0.)],
+    );
+    assert_eq!(seen, [[40., 0.], [40., 30.], [40., 483.], [40., 483.]]);
+}
