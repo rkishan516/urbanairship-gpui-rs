@@ -7,6 +7,7 @@ use std::{
     path::Path,
     process::Command,
     rc::Rc,
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -575,11 +576,13 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
 
     let short = Duration::from_secs(5);
-    for (what, directory, limit) in [
-        ("a file", file.clone(), short),
-        ("below a file", file.join("inner"), short),
-        ("closed", closed, short),
-        ("too long", long, Duration::from_secs(15)),
+    // A browser that starts holds the app until it gives up. Only the one that finds out about the
+    // long path by itself has to.
+    for (what, directory, limit, may_start) in [
+        ("a file", file.clone(), short, false),
+        ("below a file", file.join("inner"), short, false),
+        ("closed", closed, short, false),
+        ("too long", long, Duration::from_secs(15), true),
     ] {
         apart::stop_browsers();
         run.until("the browsers of before ended", |_| {
@@ -590,6 +593,7 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
             let content = WebContent::new(cx).data_directory(directory);
             stage.services = Rc::new(Services(content));
         })?;
+        let started = apart::watch_for_a_browser();
         run.open(json!({ "html": html(&ours.page("never", "")) }))?;
         let began = Instant::now();
         run.until("the message closed", |run| run.told("Dismissed"))
@@ -597,6 +601,11 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
         let took = began.elapsed();
         eprintln!("{what}: {took:?}");
         check(&format!("{what}: closed after {took:?}"), took < limit)?;
+        let has_started = started.load(Ordering::Relaxed);
+        check(
+            &format!("{what}: a browser starts: {has_started}"),
+            has_started == may_start,
+        )?;
         let left = apart::browsers();
         check(&format!("{what}: {left:?} stay"), left.is_empty())?;
     }

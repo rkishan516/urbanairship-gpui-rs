@@ -6,9 +6,13 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use futures::channel::oneshot;
@@ -116,6 +120,23 @@ pub fn browsers() -> Vec<u32> {
 
 pub fn stop_browsers() {
     browsers().into_iter().for_each(stop);
+}
+
+/// Turns true when this program starts a browser, until the caller drops it. The main thread
+/// stands still while a browser starts, so another one looks.
+pub fn watch_for_a_browser() -> Arc<AtomicBool> {
+    let has_started = Arc::new(AtomicBool::new(false));
+    let told = Arc::downgrade(&has_started);
+    thread::spawn(move || {
+        while let Some(told) = told.upgrade() {
+            if !browsers().is_empty() {
+                told.store(true, Ordering::Relaxed);
+            }
+            drop(told);
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    has_started
 }
 
 /// Presses and looks in the window of the test, with pixels of the window's inside.
