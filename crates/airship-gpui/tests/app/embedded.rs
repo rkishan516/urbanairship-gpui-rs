@@ -1,7 +1,10 @@
 use std::time::{Duration, Instant};
 
 use airship_gpui::{EmbeddedView, MessageDetails};
-use gpui::{AppContext, TestAppContext};
+use gpui::{
+    AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Pixels, Render, Styled,
+    TestAppContext, Window, div, prelude::*, px, size,
+};
 use serde_json::{Value, json};
 
 use crate::support::{App, World, scene_on_screen, way_out};
@@ -19,19 +22,28 @@ fn offer_for(embedded_id: &str) -> Value {
     offer
 }
 
-fn world() -> World {
+fn sized(mut offer: Value, size: Value) -> Value {
+    offer["message"]["display"]["layout"]["presentation"]["default_placement"]["size"] = size;
+    offer
+}
+
+fn world_of(messages: impl IntoIterator<Item = Value>) -> World {
     let world = World::new();
-    world.set_messages(json!([offer_for("home_hero")]));
+    world.set_messages(messages.into_iter().collect());
     world
 }
 
-/// The user opens `deals`, and the SDK has a message for the place with this embedded id.
-/// GPUI stands still meanwhile, so no view has heard of it.
-fn open_deals_behind_gpui(app: &App, embedded_id: &str) {
+fn world() -> World {
+    world_of([offer_for("home_hero")])
+}
+
+/// The user opens `deals`, and the SDK has this many messages for the place with this embedded
+/// id. GPUI stands still meanwhile, so no view has heard of them.
+fn open_deals_behind_gpui(app: &App, embedded_id: &str, count: usize) {
     futures::executor::block_on(app.airship.track_screen("deals")).unwrap();
     let waiting = app.airship.embedded().messages(embedded_id);
     let start = Instant::now();
-    while waiting.borrow().is_empty() {
+    while waiting.borrow().len() < count {
         assert!(start.elapsed() < Duration::from_secs(20), "no message");
         std::thread::sleep(Duration::from_millis(1));
         app.clock.advance(Duration::from_millis(100));
@@ -81,7 +93,7 @@ fn a_view_made_while_a_message_waits_has_it_from_the_start(cx: &mut TestAppConte
     let world = World::new();
     world.set_messages(json!([offer_for("side_note")]));
     let mut app = world.launch(cx);
-    open_deals_behind_gpui(&app, "side_note");
+    open_deals_behind_gpui(&app, "side_note", 1);
     let mut at_the_start = None;
     app.add_view(|window, cx| {
         let view = cx.new(|cx| EmbeddedView::new("side_note", window, cx));
@@ -105,7 +117,7 @@ fn a_view_draws_what_waits_for_it_as_soon_as_it_is_asked(cx: &mut TestAppContext
     assert_eq!(draw(&mut app), None);
     assert!(app.sees("nothing-new"));
 
-    open_deals_behind_gpui(&app, "home_hero");
+    open_deals_behind_gpui(&app, "home_hero", 1);
     let before = hero.read_with(&app.window, |hero, _| name_of(hero.message()));
     assert_eq!(before, None);
     assert_eq!(draw(&mut app).as_deref(), Some("deals"));
@@ -372,4 +384,173 @@ mod custom_views {
         let displays = app.until_events("in_app_display", 1);
         assert_eq!(displays.len(), 1);
     }
+}
+
+/// How high the page makes its place for `home_hero`.
+const ROOM: Pixels = px(220.);
+
+#[gpui::test]
+fn a_message_takes_its_share_of_the_place(cx: &mut TestAppContext) {
+    let half = json!({ "width": "50%", "height": "50%" });
+    let mut app = world_of([sized(offer_for("home_hero"), half)]).launch(cx);
+    let place = app.until_seen("nothing-new");
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    let panel = app.until_seen("panel");
+    assert_eq!(panel.size, size(place.size.width / 2., ROOM / 2.));
+}
+
+/// A place for the messages with the id `side_note`, and a line of the app right below it.
+struct Shelf(Entity<EmbeddedView>);
+
+impl Render for Shelf {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let line = div().h(px(10.)).debug_selector(|| "line-below".into());
+        div()
+            .debug_selector(|| "shelf".into())
+            .child(self.0.clone())
+            .child(line)
+    }
+}
+
+fn add_shelf(app: &mut App) {
+    app.add_view(|window, cx| {
+        let place = cx.new(|cx| EmbeddedView::new("side_note", window, cx));
+        cx.new(|_| Shelf(place))
+    });
+}
+
+/// How far below the top of the shelf the app's line is, which is the height of the place.
+fn height_of_the_place(app: &mut App) -> Pixels {
+    app.settle();
+    app.until_seen("line-below").top() - app.until_seen("shelf").top()
+}
+
+#[gpui::test]
+fn a_place_is_as_high_as_the_message_that_brings_its_height(cx: &mut TestAppContext) {
+    let own = json!({ "width": 300, "height": 120 });
+    let mut app = world_of([sized(offer_for("side_note"), own)]).launch(cx);
+    add_shelf(&mut app);
+    assert_eq!(height_of_the_place(&mut app), px(0.));
+
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    assert_eq!(height_of_the_place(&mut app), px(120.));
+    let (panel, shelf) = (app.until_seen("panel"), app.until_seen("shelf"));
+    assert_eq!(panel.size, size(px(300.), px(120.)));
+    assert_eq!(panel.top(), shelf.top());
+
+    app.click(OFFER);
+    app.until_gone(OFFER);
+    assert_eq!(height_of_the_place(&mut app), px(0.));
+}
+
+#[gpui::test]
+fn a_place_is_as_high_as_the_content_of_a_message_without_a_height(cx: &mut TestAppContext) {
+    let hugging = json!({ "width": "100%", "height": "auto" });
+    let mut app = world_of([sized(offer_for("side_note"), hugging)]).launch(cx);
+    add_shelf(&mut app);
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    let height = height_of_the_place(&mut app);
+    assert!(height > px(0.));
+    assert_eq!(height, app.until_seen("panel").size.height);
+    assert_eq!(height, app.until_seen(OFFER).size.height);
+}
+
+/// A message for `home_hero` that comes on `screen`, with a button of its name that closes it.
+fn note(name: &'static str, screen: &str, priority: i64) -> Value {
+    let button = json!({
+        "type": "label_button",
+        "identifier": name,
+        "button_click": ["dismiss"],
+        "label": { "type": "label", "text": name, "text_appearance": { "font_size": 16 } },
+    });
+    let mut note = sized(
+        offer_for("home_hero"),
+        json!({ "width": "100%", "height": 80 }),
+    );
+    note["id"] = json!(name);
+    note["priority"] = json!(priority);
+    note["triggers"][0]["predicate"]["value"]["equals"] = json!(screen);
+    note["message"]["name"] = json!(name);
+    note["message"]["display"]["layout"]["view"] = button;
+    note
+}
+
+/// The messages that the server has the first `count` events of this type for, oldest first.
+fn reported(app: &mut App, kind: &str, count: usize) -> Vec<String> {
+    let events = app.until_events(kind, count);
+    let ids = events.iter().map(|it| &it["data"]["id"]["message_id"]);
+    ids.map(|it| it.as_str().unwrap().to_owned()).collect()
+}
+
+/// The names of the messages that the SDK offers for `home_hero`, the first to show first.
+fn waiting(app: &App) -> Vec<String> {
+    let waiting = app.airship.embedded().messages("home_hero");
+    let waiting = waiting.borrow();
+    let names = waiting.iter().map(|it| it.message.details.name.clone());
+    names.collect()
+}
+
+#[gpui::test]
+fn the_most_important_of_the_messages_that_wait_shows_first(cx: &mut TestAppContext) {
+    let notes = [note("later", "deals", 2), note("sooner", "deals", 1)];
+    let mut app = world_of(notes).launch(cx);
+    // Both wait before the view hears of either.
+    open_deals_behind_gpui(&app, "home_hero", 2);
+    assert_eq!(waiting(&app), ["sooner", "later"]);
+
+    app.until_seen("sooner");
+    app.settle();
+    assert!(!app.sees("later"));
+    app.click("sooner");
+    app.until_seen("later");
+    assert!(!app.sees("sooner"));
+    app.click("later");
+    app.until_seen("nothing-new");
+    assert_eq!(reported(&mut app, "in_app_display", 2), ["sooner", "later"]);
+    assert_eq!(
+        reported(&mut app, "in_app_resolution", 2),
+        ["sooner", "later"]
+    );
+}
+
+#[gpui::test]
+fn a_message_that_shows_stays_when_a_more_important_one_comes(cx: &mut TestAppContext) {
+    let notes = [note("first", "deals", 5), note("urgent", "news", 1)];
+    let mut app = world_of(notes).launch(cx);
+    app.open_screen("deals");
+    app.until_seen("first");
+    app.until_events("in_app_display", 1);
+
+    app.open_screen("news");
+    app.until("second message", |app| {
+        (waiting(app).len() == 2).then_some(())
+    });
+    assert_eq!(waiting(&app), ["first", "urgent"]);
+    app.settle();
+    assert!(app.sees("first") && !app.sees("urgent"));
+    assert_eq!(app.server.events_of_type("in_app_display").len(), 1);
+
+    app.click("first");
+    app.until_seen("urgent");
+    assert_eq!(reported(&mut app, "in_app_display", 2), ["first", "urgent"]);
+}
+
+#[gpui::test]
+fn an_embedded_message_leaves_the_keyboard_to_the_app(cx: &mut TestAppContext) {
+    let mut app = world().launch(cx);
+    let page = app.page.clone();
+    let app_has_keyboard = |app: &mut App| {
+        let page = page.clone();
+        app.window
+            .update(|window, cx| page.focus_handle(cx).is_focused(window))
+    };
+    assert!(app_has_keyboard(&mut app));
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    assert!(app_has_keyboard(&mut app));
 }

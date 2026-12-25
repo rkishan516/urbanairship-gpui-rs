@@ -1,5 +1,5 @@
 use airship_layout::model::{
-    Dimension, EmbeddedPlacement, HorizontalPosition, Position, VerticalPosition,
+    Dimension, EmbeddedPlacement, HorizontalPosition, Position, Presentation, VerticalPosition,
 };
 use gpui::{AnyElement, Context, Window, div, prelude::*};
 
@@ -12,7 +12,22 @@ const BELOW: Position = Position {
     vertical: VerticalPosition::Bottom,
 };
 
+fn takes_height_from_host(placement: &EmbeddedPlacement) -> bool {
+    matches!(placement.size.height, Dimension::Percent(_))
+}
+
 impl SceneView {
+    /// Whether this is an embedded scene whose height is a share of the height of the host's
+    /// element. The host has to give that element a height then. Any other embedded scene
+    /// brings its height along.
+    pub fn takes_height_from_host(&self) -> bool {
+        let Presentation::Embedded(embedded) = &self.state.layout().presentation else {
+            return false;
+        };
+        let placement = embedded.placements.resolve(self.state.environment());
+        takes_height_from_host(placement)
+    }
+
     /// Fills the element of the host, or takes the height of its content.
     pub(super) fn present_embedded(
         &mut self,
@@ -20,7 +35,7 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let has_height = matches!(placement.size.height, Dimension::Percent(_));
+        let has_height = takes_height_from_host(placement);
         let reach = window.viewport_size();
         let appearance = self.appearance(BELOW, reach, window, cx);
         let panel = Panel {

@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use airship::{EmbeddedMessage, MessageDetails};
+use airship_scene_view::SceneView;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, Styled,
-    Subscription, Window, div,
+    Subscription, Window, div, prelude::FluentBuilder,
 };
 
 use crate::{
@@ -15,9 +16,12 @@ type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// The place in the app for the messages with one embedded id.
 ///
-/// Shows the most important message, and after it is closed the next one. The view is as wide
-/// as its parent. Its height is that of the message, or of the parent for a message whose
-/// height is a percentage.
+/// Shows the most important message, and after it is closed the next one. A message that
+/// shows stays until it is closed, also when a more important one comes.
+///
+/// The view is as wide as its parent, and as high as the message. A message whose height is a
+/// percentage takes it of the parent, so give the parent a height. Without a message the view
+/// is as high as its placeholder.
 ///
 /// A message counts as displayed when the view is first drawn with it. While the app does not
 /// draw the view, for example because it is in a hidden tab, a story in it stands still.
@@ -148,12 +152,11 @@ impl EmbeddedView {
 
     /// A message counts as displayed when it is first rendered. A view that the app renders
     /// hidden has to keep it back until then.
-    fn draw_message(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn scene_to_draw(&self, cx: &Context<Self>) -> Option<Entity<SceneView>> {
         let slot = self.slot.as_ref()?.read(cx);
         let view = cx.entity_id();
         let showing = slot.showing_in(view)?;
-        (showing.is_displayed || slot.is_on_page(view))
-            .then(|| showing.view.clone().into_any_element())
+        (showing.is_displayed || slot.is_on_page(view)).then(|| showing.view.clone())
     }
 }
 
@@ -185,9 +188,17 @@ impl Present for EmbeddedView {
 
 impl Render for EmbeddedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self
-            .draw_message(cx)
+        let scene = self.scene_to_draw(cx);
+        let takes_height = (scene.as_ref()).is_some_and(|it| it.read(cx).takes_height_from_host());
+        let content = scene
+            .map(IntoElement::into_any_element)
             .or_else(|| self.placeholder.as_ref().map(|draw| draw(window, cx)));
-        div().w_full().children(content).child(presence_marker(cx))
+        div()
+            .w_full()
+            // A share of the parent's height reaches the message only through a view that is
+            // as high as the parent.
+            .when(takes_height, |view| view.h_full())
+            .children(content)
+            .child(presence_marker(cx))
     }
 }
