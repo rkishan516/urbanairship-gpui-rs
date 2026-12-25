@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use airship_audience::{DeferredOutcome, DeferredRequest, DeferredResolver};
 use airship_core::{
-    Error, HttpResponse, Result,
+    Error, HttpResponse, Result, Site,
     seams::AudienceOverrides,
     testing::{TestHarness, harness, harness_with, json_body, test_config},
 };
@@ -274,6 +274,20 @@ async fn a_redirect_cannot_carry_the_request_to_another_origin() {
             assert_eq!(urls(&harness), [URL, URL], "{location} was not remembered");
         }
     }
+}
+
+#[tokio::test]
+async fn a_payload_is_asked_at_the_host_it_names() {
+    let domain = "https://go.example.test/airship";
+    let site = Site::Custom(domain.parse().unwrap());
+    let harness = harness_with(test_config().site(site), Default::default());
+    let resolver = resolver(&harness, FakeIdentity::default());
+    let own = "https://go.example.test/deferred/original";
+    for url in [URL, own, "/deferred/original"] {
+        resolver.resolve(request(url)).await.unwrap();
+    }
+    let below = format!("{domain}/deferred/original");
+    assert_eq!(urls(&harness), [URL, own, &below]);
 }
 
 #[tokio::test]

@@ -13,14 +13,13 @@ pub enum Site {
     #[default]
     Us,
     Eu,
-    /// One origin that stands for every host of Airship, with the paths as they are. It is what
-    /// `apiUrl` is to the Web SDK: the custom domain whose reverse proxy passes all of its
-    /// traffic on to Airship. A mock server is one too. [`ConfigBuilder::build`] refuses a URL
-    /// with a path, because Airship does not support a proxy that only has part of a domain.
+    /// One address that stands for every host of Airship. It is what `apiUrl` is to the Web SDK:
+    /// the custom domain whose reverse proxy passes all of its traffic on to Airship. A mock
+    /// server is one too. Airship's own paths follow the path of this address, if it has one.
     ///
     /// Airship's support has to commit the custom domain to the project. Without that step Airship
     /// can name another host in the URL of a deferred flag, a deferred message or an audience
-    /// check. No request goes there, because it would carry the app credential.
+    /// check. It is asked if it is one of Airship's own API hosts, see [`Site::trusts`].
     Custom(Url),
 }
 
@@ -33,27 +32,60 @@ impl Site {
         }
     }
 
-    /// Whether `url` is a host that may receive the app credential.
-    pub fn trusts(&self, url: &Url) -> bool {
-        self.api_url().origin() == url.origin()
+    /// The URL for `address`: a path below [`api_url`](Self::api_url), or a whole URL, which stays
+    /// as it is.
+    pub fn resolve(&self, address: &str) -> Result<Url> {
+        let base = self.api_url();
+        let names_a_host = address.starts_with("//") || address.starts_with("/\\");
+        let resolved = if address.starts_with('/') && !names_a_host {
+            base.join(&format!("{}{address}", base.path().trim_end_matches('/')))
+        } else {
+            base.join(address)
+        };
+        resolved.map_err(|error| Error::InvalidValue(error.to_string()))
     }
 
-    /// A request path replaces the path of this URL, so a prefix would be dropped without a
-    /// word and the requests would go to the root of the host.
+    /// Whether `url` is at a host that may receive a request, and with it a credential and the
+    /// user's ids: the host of this site, or over https one of Airship's own API hosts.
+    ///
+    /// A custom site without https is a server for tests. What it hands out does not lead to
+    /// Airship.
+    pub fn trusts(&self, url: &Url) -> bool {
+        let own = self.api_url();
+        let is_airships = || {
+            let host = url.host_str().unwrap_or_default();
+            url.scheme() == "https"
+                && url.port().is_none()
+                && API_DOMAINS.iter().any(|domain| {
+                    host.strip_suffix(domain)
+                        .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+                })
+        };
+        own.origin() == url.origin() || (own.scheme() == "https" && is_airships())
+    }
+
     fn check(&self) -> Result<()> {
         let Self::Custom(url) = self else {
             return Ok(());
         };
-        let origin = url.origin().ascii_serialization();
-        let is_origin = url.as_str().strip_suffix('/') == Some(origin.as_str());
-        if is_origin && matches!(url.scheme(), "http" | "https") {
+        let is_address = matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none();
+        if is_address {
             return Ok(());
         }
         Err(Error::InvalidConfiguration(
-            "a custom site is a protocol and a host, like https://airship.example.com".into(),
+            "a custom site is a protocol, a host and perhaps a path, like \
+             https://airship.example.com"
+                .into(),
         ))
     }
 }
+
+/// The domains of [`Site::Us`] and [`Site::Eu`].
+const API_DOMAINS: [&str; 2] = ["aswpapius.com", "aswpapieu.com"];
 
 fn parse_static(url: &'static str) -> Url {
     Url::parse(url).expect("static URL is valid")

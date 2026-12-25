@@ -59,7 +59,7 @@ impl DeferredResolver {
     }
 
     /// An `Err` from the server is permanent for this request: the server refused it, or a URL is
-    /// not one the app credential may be sent to. Everything else worth trying again is a
+    /// at a host that is not trusted. Everything else worth trying again is a
     /// [`DeferredOutcome`]. An error of the [`Identity`] is passed on as it is.
     pub async fn resolve(&self, request: DeferredRequest) -> Result<DeferredOutcome> {
         let resolver = self.clone();
@@ -70,13 +70,7 @@ impl DeferredResolver {
     }
 
     async fn resolve_inner(&self, request: DeferredRequest) -> Result<DeferredOutcome> {
-        let original = self
-            .core
-            .config
-            .site
-            .api_url()
-            .join(&request.url)
-            .map_err(|error| Error::InvalidValue(error.to_string()))?;
+        let original = self.core.config.site.resolve(&request.url)?;
         let mut url = {
             let routes = self.routes.lock();
             let url = routes.moved.get(&original).unwrap_or(&original).clone();
@@ -142,7 +136,7 @@ impl DeferredResolver {
     /// Later requests for `original` go to the response's `Location`.
     ///
     /// The body names the user and the request carries the app credential, so a server cannot send
-    /// either to another origin.
+    /// either to a host that the site does not trust.
     fn remember_move(
         &self,
         original: &Url,

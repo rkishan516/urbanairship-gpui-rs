@@ -163,9 +163,12 @@ credential and no extra headers. Timeout 61 s.
 The 307, 409 and 429 rules come from mobile. `Retry-After` is seconds, an ISO 8601 date or an HTTP date.
 Stored locations live in memory.
 
-A URL or `Location` outside the configured site's origin gets no request, because it would carry the
-app credential and the user's ids. A flag then fails, and an automation is skipped. Web asks the
-host that the URL names, whatever `apiUrl` says (confirmed for flags and the audience check).
+The request goes to the host that the URL or `Location` names, whatever address the app configured, as
+on web (confirmed there for flags and the audience check). It carries the app credential and the
+user's ids, so only two kinds of host get one (ours): the configured site, and over https the domains
+`aswpapius.com` and `aswpapieu.com` with their subdomains. Any other gets no request. A flag then
+fails, and an automation is skipped. A site configured without https is a server for tests, and what
+it hands out does not lead to Airship's hosts.
 
 Airship's guide to custom domains says that its support has to commit the domain to the project, and
 that the URLs which Airship makes up are right from then on. Which host they name without that step
@@ -196,5 +199,5 @@ Automations that ask the same at the same time share one request. Different ques
 each other.
 
 In web, a refusal cancels the automation and a temporary failure holds it back. An enabled check
-without a URL lets the automation proceed. A URL outside the configured site's origin gets no
-request. This crate reports it as `Error::InvalidValue`, and the automation is held back.
+without a URL lets the automation proceed. A URL on a host that is not trusted (see above) gets
+no request. This crate reports it as `Error::InvalidValue`, and the automation is held back.

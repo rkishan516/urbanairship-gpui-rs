@@ -31,19 +31,88 @@ async fn app_requests_carry_the_app_credential() {
 }
 
 #[tokio::test]
-async fn app_credential_never_leaves_the_api_host() {
-    let h = harness();
-    let foreign = "https://example.com/collect";
-    assert!(matches!(
-        h.context.api.send(ApiRequest::get(foreign)).await,
-        Err(Error::InvalidValue(_))
-    ));
-    assert!(h.transport.requests().is_empty());
+async fn a_credential_only_goes_to_the_configured_host_and_to_hosts_of_airship() {
+    let custom = |url: &str| Site::Custom(url.parse().unwrap());
+    let own = "https://go.example.test/airship/collect";
+    let mock = "http://127.0.0.1:8080/collect";
+    let airship = [
+        "https://aswpapius.com/collect",
+        "https://aswpapieu.com/collect",
+        "https://flags.aswpapius.com/collect",
+    ];
+    // The site, and what may be asked besides or instead of the hosts of Airship.
+    let table = [
+        (Site::Us, vec![], true),
+        (Site::Eu, vec![], true),
+        (custom("https://go.example.test/airship"), vec![own], true),
+        // Only a server for tests has no https. What it hands out must not lead to the real one.
+        (custom("http://127.0.0.1:8080"), vec![mock], false),
+    ];
+    for (site, trusted, trusts_airship) in table {
+        let addresses = airship.into_iter().chain([
+            own,
+            mock,
+            "http://aswpapius.com/collect",
+            "https://aswpapius.com:8443/collect",
+            "https://aswpapius.com.example.com/collect",
+            "https://notaswpapius.com/collect",
+            "https://aswpapius.com@example.com/collect",
+            "https://example.com/collect",
+            "//example.com/collect",
+            "/\\example.com/collect",
+            "http://go.example.test/collect",
+        ]);
+        for address in addresses {
+            let is_trusted =
+                trusted.contains(&address) || (trusts_airship && airship.contains(&address));
+            for auth in [Auth::App, Auth::Bearer("contact".into()), Auth::AppKeyOnly] {
+                let row = format!("{site:?}, {address}, {auth:?}");
+                let h = harness_with(test_config().site(site.clone()), Default::default());
+                let sent = h
+                    .context
+                    .api
+                    .send(ApiRequest::get(address).auth(auth))
+                    .await;
+                let urls: Vec<_> = (h.transport.requests().into_iter())
+                    .map(|request| request.url)
+                    .collect();
+                if is_trusted {
+                    assert_eq!(urls, [address], "{row}");
+                } else {
+                    assert!(matches!(sent, Err(Error::InvalidValue(_))), "{row}");
+                    assert!(urls.is_empty(), "{row}");
+                }
+            }
+        }
+    }
+}
 
-    let with_token = ApiRequest::get(foreign).auth(Auth::Bearer("contact".into()));
-    h.context.api.send(with_token).await.unwrap();
-    let sent = &h.transport.requests()[0];
-    assert_eq!(sent.header("authorization"), Some("Bearer contact"));
+#[tokio::test]
+async fn a_path_in_the_address_of_the_site_is_kept() {
+    for (site, asked) in [
+        (
+            "https://go.example.test",
+            "https://go.example.test/api/contacts",
+        ),
+        (
+            "https://go.example.test/",
+            "https://go.example.test/api/contacts",
+        ),
+        (
+            "https://go.example.test/airship",
+            "https://go.example.test/airship/api/contacts",
+        ),
+        (
+            "https://go.example.test/a/b/",
+            "https://go.example.test/a/b/api/contacts",
+        ),
+    ] {
+        let config = test_config().site(Site::Custom(site.parse().unwrap()));
+        let h = harness_with(config, Default::default());
+        let request = ApiRequest::get("/api/contacts");
+        h.context.api.send(request).await.unwrap();
+        assert_eq!(h.transport.requests()[0].url, asked, "{site}");
+    }
 }
 
 #[test]
@@ -531,31 +600,28 @@ fn enabled_features_and_opt_in_mode_exclude_each_other() {
 }
 
 #[test]
-fn a_custom_site_is_one_origin_and_nothing_below_it() {
+fn a_custom_site_is_a_host_and_perhaps_a_path() {
     let built = |url: &str| {
         let site = Site::Custom(url.parse().unwrap());
         test_config().site(site).build()
     };
-    for origin in [
+    for address in [
         "https://airship.example.test",
         "https://airship.example.test/",
         "http://127.0.0.1:8080",
-    ] {
-        assert!(built(origin).is_ok(), "{origin}");
-    }
-    for more_than_an_origin in [
         "https://example.test/airship",
         "https://example.test/airship/",
+    ] {
+        assert!(built(address).is_ok(), "{address}");
+    }
+    for address in [
         "https://example.test/?via=proxy",
         "https://example.test/#airship",
         "https://user:word@example.test",
         "ftp://example.test",
     ] {
-        let refused = matches!(
-            built(more_than_an_origin),
-            Err(Error::InvalidConfiguration(_))
-        );
-        assert!(refused, "{more_than_an_origin}");
+        let refused = matches!(built(address), Err(Error::InvalidConfiguration(_)));
+        assert!(refused, "{address}");
     }
 }
 
