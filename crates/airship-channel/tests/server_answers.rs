@@ -278,5 +278,5 @@ async fn contacts_turned_off_while_the_contact_is_resolved_are_reset() {
         session.trace(),
         ["POST /api/web-channels", "resolve", "reset"]
     );
-    assert_eq!(session.stored("channel.contact")["confirmed"], false);
+    assert_eq!(session.stored("channel.contact")["id"], "fresh");
 }

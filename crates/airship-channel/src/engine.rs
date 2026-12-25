@@ -507,7 +507,9 @@ impl Engine {
                 |cache: &mut SubscriptionCache| *cache = SubscriptionCache::default();
             saved.push(state.subscriptions.enforce(forget_lists));
         }
-        if !chosen.contains(&Feature::Contacts) {
+        if chosen.contains(&Feature::Contacts) {
+            saved.push(state.contact.enforce(ContactRecord::turn_on));
+        } else {
             let channel_exists = state.channel.id.is_some();
             let seq = state.next_seq();
             let turn_off = |contact: &mut ContactRecord| {

@@ -114,6 +114,7 @@ The channel and contact endpoints take the same body. Empty sections are left ou
 - `token_expires_in` is in milliseconds, counted here from when the request was sent. A token is replaced 30 seconds before it expires.
 - Before the first answer the contact has a locally made UUID, which is sent as `contact_id`.
 - An anonymous contact is sent along with an identify, and the server may answer with the same id or another one. If the contact already has a different named user, a new local UUID is sent instead.
+- Turning contacts off sends one `reset`. Its answer names the contact that is in use when contacts come back, so nothing is sent then.
 - A named user counts as current for 30 days after the identify, after which the same name is sent again.
 - A conflict is reported when the contact id changes or the name is lost, and something was known about the old contact: a named user, delivered or pending edits, or associated channels. Replacing one named user with another by identify is not a conflict. The old name is reported also when it is older than 30 days.
 

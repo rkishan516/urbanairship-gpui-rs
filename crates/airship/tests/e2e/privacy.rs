@@ -312,6 +312,45 @@ async fn a_restart_during_a_remote_switch_off_sends_nothing_about_the_contact() 
     assert_eq!(identified(), before);
 }
 
+/// The Web SDK sends the same numbers of requests at these steps.
+#[tokio::test]
+async fn a_sign_out_in_steps_asks_for_each_new_contact_once() {
+    let app = App::registered().await;
+    app.wait_for(app.airship.contact().identify("ada"))
+        .await
+        .unwrap();
+    app.settle().await;
+    let asked = || {
+        let paths = [
+            "/api/contacts/identify/v2_web",
+            "/api/remote-data/app/*/web/",
+            "/api/remote-data-contact/web/*",
+        ];
+        paths.map(|path| app.server.requests_to(path).len())
+    };
+    let mut before = asked();
+    let mut news = async || {
+        app.settle().await;
+        let now = asked();
+        let news = [0, 1, 2].map(|kind| now[kind] - before[kind]);
+        before = now;
+        news
+    };
+
+    let privacy = app.airship.privacy();
+    app.airship.set_data_collection_enabled(false).unwrap();
+    assert_eq!(news().await, [1, 0, 0]);
+    privacy.disable(Feature::ALL).unwrap();
+    assert_eq!(news().await, [0, 0, 0]);
+    privacy.enable([Feature::Contacts]).unwrap();
+    assert_eq!(news().await, [0, 0, 0]);
+    app.wait_for(app.airship.contact().reset()).await.unwrap();
+    assert_eq!(news().await, [1, 1, 1]);
+    privacy.disable(Feature::ALL).unwrap();
+    assert_eq!(news().await, [1, 0, 0]);
+    app.finish().await;
+}
+
 #[tokio::test]
 async fn nothing_names_the_user_after_a_withdrawal() {
     let world = World::new().await;

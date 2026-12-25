@@ -193,7 +193,6 @@ impl Engine {
         let outcome = self.ask_identity(&request).await;
 
         let mut state = self.state();
-        let is_given_up = !(self.core.privacy.chosen()).contains(&Feature::Contacts);
         let (step, conflict) = match outcome {
             Ok(answer) => {
                 let contact = ServerContact {
@@ -205,7 +204,7 @@ impl Engine {
                         expires_at_ms: sent_ms.saturating_add(answer.token_expires_in),
                     },
                 };
-                let conflict = accept(&mut state, &request, contact, is_given_up, sent_ms);
+                let conflict = accept(&mut state, &request, contact, sent_ms);
                 if state.channel.id.as_ref() != Some(&request.channel) {
                     // The answer is about a channel that was replaced meanwhile.
                     state.renew_contact_token();
@@ -214,6 +213,7 @@ impl Engine {
             }
             Err(error) if is_refusal(&error) => {
                 tracing::warn!(%error, "the contact request was refused");
+                let is_given_up = !(self.core.privacy.chosen()).contains(&Feature::Contacts);
                 (refuse(&mut state, &request, is_given_up, error), None)
             }
             Err(error) => {
@@ -294,7 +294,6 @@ fn accept(
     state: &mut State,
     request: &IdentityRequest,
     answer: ServerContact,
-    is_given_up: bool,
     now_ms: i64,
 ) -> Option<crate::ContactConflict> {
     let (seq, conflict) = match &request.action {
@@ -330,11 +329,7 @@ fn accept(
         Action::Reset { seq, stand_in } => {
             let conflict = state.contact.settle(|contact| {
                 contact.remove_op(*seq);
-                let conflict = contact.was_reset(stand_in, answer);
-                if is_given_up {
-                    contact.become_provisional();
-                }
-                conflict
+                contact.was_reset(stand_in, answer)
             });
             (*seq, conflict)
         }

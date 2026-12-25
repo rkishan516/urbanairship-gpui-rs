@@ -5,7 +5,9 @@
 mod support;
 
 use airship_channel::{AudienceEdits, ChannelPlatform};
-use airship_core::{Error, Feature, NamedUserId, seams::Identity, testing::json_response};
+use airship_core::{
+    ContactId, Error, Feature, NamedUserId, seams::Identity, testing::json_response,
+};
 use futures::FutureExt;
 use serde_json::json;
 use support::{IDENTIFY, Session, contact, settle};
@@ -409,8 +411,38 @@ async fn turning_contacts_off_resets_the_contact_once() {
     let privacy = &session.harness.context.privacy;
     privacy.enable([Feature::Contacts]).unwrap();
     settle().await;
+    // The token of the reset ran out within the hour.
     assert_eq!(session.trace(), ["resolve"]);
     assert_eq!(session.identity.contact.named_user_id(), None);
+}
+
+#[tokio::test]
+async fn contacts_that_come_back_stay_with_the_contact_of_the_reset() {
+    let session = Session::with_channel().await;
+    session.identity.contact.identify("ann").await.unwrap();
+    let privacy = session.harness.context.privacy.clone();
+    privacy.disable([Feature::Contacts]).unwrap();
+    settle().await;
+    session.harness.transport.clear();
+    // Contacts are off already, so neither of these gives up a contact.
+    privacy.set_data_collection_enabled(false).unwrap();
+    settle().await;
+    assert_eq!(session.trace(), Vec::<String>::new());
+    let session = session.restart().await;
+    settle().await;
+    assert_eq!(session.identity.contact.id(), None);
+
+    let privacy = session.harness.context.privacy.clone();
+    privacy.enable([Feature::Contacts]).unwrap();
+    settle().await;
+    assert_eq!(session.identity.contact.id(), Some(ContactId::new("fresh")));
+    let token = session.identity.contact_token().await.unwrap();
+    assert_eq!(token, "token-of-fresh");
+    assert!(session.sent(IDENTIFY).is_empty(), "{:?}", session.trace());
+
+    privacy.disable([Feature::Contacts]).unwrap();
+    settle().await;
+    assert_eq!(session.bodies(IDENTIFY).len(), 1, "{:?}", session.trace());
 }
 
 #[tokio::test]
