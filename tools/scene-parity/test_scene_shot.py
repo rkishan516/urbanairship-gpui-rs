@@ -216,6 +216,18 @@ class SceneShot(unittest.TestCase):
         tree = json.loads((self.out / "run" / "tree-open.json").read_text(encoding="utf-8"))
         self.assertEqual(tree["viewport"], {"w": 360, "h": 500})
 
+    def test_a_scene_for_a_place_in_the_app_has_the_window_as_its_place(self):
+        # This scene asks for the whole width of its place and for 200 pixels of its height.
+        scene = SCENES / "pager-100pct-by-200pt.json"
+        code, _out, err = run("--scene", scene, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        with Image.open(self.out / "run" / "open.png") as picture:
+            picture = picture.convert("RGB")
+        self.assertNotEqual(picture.getpixel((470, 100)), STAGE, "it ends before the right edge")
+        self.assertNotEqual(picture.getpixel((10, 195)), STAGE, "it is lower than 200 pixels")
+        self.assertEqual(picture.getpixel((240, 205)), STAGE, "it is higher than 200 pixels")
+
     def test_a_click_on_the_button_closes_the_scene(self):
         flow = self.flow(
             {"op": "wait_for", "what": "scene", "timeout_ms": 10000},

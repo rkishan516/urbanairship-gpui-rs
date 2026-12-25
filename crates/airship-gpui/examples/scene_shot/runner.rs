@@ -27,7 +27,7 @@ use crate::{
     result::{RUNNER, RunResult, Scale, SceneEventRecord, Shot, StepResult},
     scene_file::{SceneFile, Shape},
     shot,
-    stage::{self, Content, Stage},
+    stage::{self, Content, Place, Stage},
     tree::{self, Located, TextStyle, Tree, UiaDump},
     uia,
 };
@@ -294,16 +294,18 @@ impl Run {
                         let mut options = SceneOptions::new("scene_shot", window);
                         options.follows_appearance = false;
                         options.environment.dark_mode = scheme == Scheme::Dark;
-                        let scene =
+                        let place = Place::of(&layout.presentation);
+                        let view =
                             cx.new(|cx| SceneView::new(layout, options, services, window, cx));
                         let on_stage = stage.clone();
-                        cx.subscribe(&scene, move |_, event: &SceneViewEvent, cx| {
+                        cx.subscribe(&view, move |_, event: &SceneViewEvent, cx| {
                             if watch.borrow_mut().hear(event) {
                                 on_stage.update(cx, |stage, cx| stage.show(Content::Empty, cx));
                             }
                         })
                         .detach();
-                        stage.update(cx, |stage, cx| stage.show(Content::Scene(scene), cx));
+                        let content = Content::Scene { view, place };
+                        stage.update(cx, |stage, cx| stage.show(content, cx));
                     })
                     .map_err(|error| format!("the window closed: {error}"))?;
             }

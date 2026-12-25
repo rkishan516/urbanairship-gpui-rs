@@ -1,6 +1,8 @@
 //! The window, and what it shows behind the scene.
 
-use airship_gpui::{AirshipLayer, scene_view::SceneView, ui::FocusScope};
+use airship_gpui::{
+    AirshipLayer, layout::model::Presentation, scene_view::SceneView, ui::FocusScope,
+};
 use gpui::{
     App, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Rgba,
     Role, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowKind, WindowOptions, div,
@@ -16,9 +18,30 @@ const MARGIN: f32 = 16.0;
 pub enum Content {
     Empty,
     /// A scene file, drawn without the SDK.
-    Scene(Entity<SceneView>),
+    Scene {
+        view: Entity<SceneView>,
+        place: Place,
+    },
     /// Whatever the SDK shows.
     Layer(Entity<AirshipLayer>),
+}
+
+/// Where a scene goes.
+#[derive(Clone, Copy)]
+pub enum Place {
+    /// Over the window, as the layer of the SDK holds a modal or a banner.
+    Over,
+    /// In a place of the app that the scene is made for. Here that place is the whole window.
+    Within,
+}
+
+impl Place {
+    pub fn of(presentation: &Presentation) -> Self {
+        match presentation {
+            Presentation::Modal(_) | Presentation::Banner(_) => Self::Over,
+            Presentation::Embedded(_) => Self::Within,
+        }
+    }
 }
 
 /// The root of the window. Its node in the accessibility tree marks the viewport.
@@ -51,8 +74,13 @@ impl Render for Stage {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.content {
             Content::Empty => None,
-            // As the layer of the SDK holds a scene.
-            Content::Scene(scene) => Some(div().absolute().child(scene.clone()).into_any_element()),
+            Content::Scene { view, place } => {
+                let holder = match place {
+                    Place::Over => div().absolute(),
+                    Place::Within => div().size_full(),
+                };
+                Some(holder.child(view.clone()).into_any_element())
+            }
             Content::Layer(layer) => Some(layer.clone().into_any_element()),
         };
         div()
