@@ -728,7 +728,7 @@ Web pages and videos, with the crate `airship-webview`:
 
 - Buttons and texts that a scene puts over a page or a video show. So does what the SDK itself draws over the window. Your own layers need `airship_gpui::over_pages` for that.
 - The shade of a modal message also darkens the page of an embedded one.
-- A button or a tappable box with a see-through background works over a page, and the page hears nothing of the tap.
+- A button or a tappable box with a see-through background works over a page, and the page hears nothing of the tap. Quick clicks on both sides of the edge of the page count apart, so a double click across it is two single ones.
 - Pages and videos have the round corners of their frame, and tab reaches them.
 - A video in a video controller starts by itself and without sound, whatever its own options say.
 - A video without controls leaves the mouse to the scene, one with controls keeps it. A video stands still while its story is paused.

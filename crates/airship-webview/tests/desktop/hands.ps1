@@ -1,5 +1,5 @@
 # Presses and looks as a user would, in the window with the given title on the desktop of this process.
-# Reads one command a line, "press <x> <y> <button> <times>", "turn <x> <y> <message> <way> <times>" or "color <x> <y>" with pixels of the window's inside, and answers with one line.
+# Reads one command a line, "press <x> <y> <button> <times>", "move <x> <y>", "turn <x> <y> <message> <way> <times>" or "color <x> <y>" with pixels of the window's inside, and answers with one line.
 param([string]$Title)
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
@@ -58,6 +58,12 @@ public static class Hands {
         }
     }
 
+    public static void Move(string title, int x, int y) {
+        At screen, own;
+        IntPtr under = Under(title, x, y, out screen, out own);
+        PostMessageW(under, 0x0200, IntPtr.Zero, Pair(own.X, own.Y));
+    }
+
     // Turns a wheel by "way" as many times as asked, with the pace of a hand in a hurry.
     public static void Turn(string title, int x, int y, uint message, int way, int times) {
         for (int turn = 0; turn < times; turn++) {
@@ -88,6 +94,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $verb, $x, $y, $rest = $line.Split(' ')
     try {
         if ($verb -eq 'press') { [Hands]::Press($Title, $x, $y, $rest[0], $rest[1]); $answer = 'done' }
+        elseif ($verb -eq 'move') { [Hands]::Move($Title, $x, $y); $answer = 'done' }
         elseif ($verb -eq 'turn') { [Hands]::Turn($Title, $x, $y, $rest[0], $rest[1], $rest[2]); $answer = 'done' }
         else { $answer = [Hands]::Color($Title, $x, $y) }
     } catch { $answer = 'failed: ' + $_.Exception.GetBaseException().Message }
