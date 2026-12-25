@@ -94,6 +94,17 @@ async fn an_event_is_checked_before_the_channel_and_the_channel_before_privacy()
 }
 
 #[tokio::test]
+async fn a_screen_is_refused_for_the_analytics_whatever_else_is_off() {
+    for off in [vec![Feature::Analytics], Feature::ALL.to_vec()] {
+        let f = Fixture::new();
+        f.harness.context.privacy.disable(off).unwrap();
+        let refused = Err(Error::AnalyticsDisabled);
+        assert_eq!(f.analytics.track_screen("home").await, refused);
+        assert_eq!(f.analytics.clear_screen().await, refused);
+    }
+}
+
+#[tokio::test]
 async fn turning_analytics_off_discards_queued_reports() {
     for by_handle in [true, false] {
         let f = Fixture::new();

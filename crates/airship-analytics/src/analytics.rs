@@ -367,11 +367,11 @@ impl Recorder {
     /// it counts for the right screen.
     fn show_screen(&self, name: Option<String>, now: &Moment) -> Result<()> {
         let _recording = self.recording.lock();
-        if let Err(error) = self.require_enabled() {
+        if !self.core.privacy.is_enabled(Feature::Analytics) {
             if self.core.privacy.chosen().contains(&Feature::Analytics) {
                 self.presence.lock().screen.show(name, now.now_ms);
             }
-            return Err(error);
+            return Err(Error::AnalyticsDisabled);
         }
         self.core
             .app_events

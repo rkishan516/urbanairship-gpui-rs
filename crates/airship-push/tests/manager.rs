@@ -258,7 +258,7 @@ async fn opting_in_requires_privacy_a_key_and_permission() {
 
     assert_eq!(
         refused(config().data_collection_opt_in(true), None).await,
-        Error::DataCollectionDisabled
+        Error::FeatureDisabled(Feature::Push)
     );
     assert_eq!(
         refused(config().enabled_features([Feature::Analytics].into()), None).await,

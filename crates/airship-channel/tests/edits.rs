@@ -301,7 +301,7 @@ async fn edits_need_the_tags_feature_and_turning_it_off_forgets_them() {
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::TagsAndAttributes]).unwrap();
     settle().await;
-    let refused = Err(Error::FeatureDisabled(Feature::TagsAndAttributes));
+    let refused = Err(Error::DataCollectionDisabled);
     assert_eq!(
         identity.channel.edit_tags().add("g", ["a"]).apply(),
         refused

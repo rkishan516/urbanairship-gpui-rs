@@ -212,10 +212,6 @@ async fn opt_in_mode_blocks_every_feature_until_consent() {
     let config = test_config().data_collection_opt_in(true);
     let privacy = harness_with(config, Default::default()).context.privacy;
     assert!(privacy.enabled().is_empty());
-    assert_eq!(
-        privacy.require(Feature::Push),
-        Err(Error::DataCollectionDisabled)
-    );
     privacy.set_data_collection_enabled(true).unwrap();
     assert_eq!(privacy.enabled().len(), Feature::ALL.len());
 }
@@ -564,6 +560,46 @@ fn a_custom_site_is_one_origin_and_nothing_below_it() {
 }
 
 #[tokio::test]
+async fn the_error_of_a_feature_goes_by_its_area() {
+    use Error::{AnalyticsDisabled, DataCollectionDisabled, FeatureDisabled};
+    use Feature::{Analytics, Contacts, FeatureFlags, InAppAutomation, Push, TagsAndAttributes};
+    // The answers while only this feature is off, and while all are.
+    let table = [
+        (Push, FeatureDisabled(Push), FeatureDisabled(Push)),
+        (
+            InAppAutomation,
+            FeatureDisabled(InAppAutomation),
+            FeatureDisabled(InAppAutomation),
+        ),
+        (
+            Contacts,
+            FeatureDisabled(Contacts),
+            FeatureDisabled(Contacts),
+        ),
+        (
+            FeatureFlags,
+            FeatureDisabled(FeatureFlags),
+            FeatureDisabled(FeatureFlags),
+        ),
+        (
+            TagsAndAttributes,
+            DataCollectionDisabled,
+            DataCollectionDisabled,
+        ),
+        (Analytics, AnalyticsDisabled, DataCollectionDisabled),
+    ];
+    assert_eq!(table.len(), Feature::ALL.len());
+    for (feature, alone, with_all) in table {
+        let privacy = harness().context.privacy;
+        assert_eq!(privacy.require(feature), Ok(()));
+        privacy.disable([feature]).unwrap();
+        assert_eq!(privacy.require(feature), Err(alone));
+        privacy.disable(Feature::ALL).unwrap();
+        assert_eq!(privacy.require(feature), Err(with_all));
+    }
+}
+
+#[tokio::test]
 async fn opt_in_mode_lets_one_feature_be_turned_on_alone() {
     let config = test_config().data_collection_opt_in(true);
     let privacy = harness_with(config, Default::default()).context.privacy;
@@ -606,10 +642,6 @@ async fn the_data_collection_switch_stands_for_all_features() {
     privacy.set_data_collection_enabled(false).unwrap();
     assert!(privacy.enabled().is_empty());
     assert!(!privacy.is_data_collection_enabled());
-    assert_eq!(
-        privacy.require(Feature::Push),
-        Err(Error::DataCollectionDisabled)
-    );
 
     privacy.enable([Feature::Contacts]).unwrap();
     assert_eq!(privacy.enabled(), [Feature::Contacts].into());

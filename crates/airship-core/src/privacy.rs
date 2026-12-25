@@ -165,19 +165,24 @@ impl PrivacyManager {
         self.enabled().contains(&feature)
     }
 
-    /// Fails with `DataCollectionDisabled` while no feature at all is in effect. While others are
-    /// but this one is not, fails with `AnalyticsDisabled` for analytics and with
-    /// `FeatureDisabled` for any other feature.
+    /// Fails while the feature is not in effect, with the error of its area in the Web SDK:
+    /// `DataCollectionDisabled` for tags and attributes, `AnalyticsDisabled` for analytics unless
+    /// no feature at all is in effect, which is `DataCollectionDisabled`, and `FeatureDisabled`
+    /// for any other feature.
     pub fn require(&self, feature: Feature) -> Result<()> {
-        if self.is_enabled(feature) {
-            Ok(())
-        } else if !self.is_data_collection_enabled() {
-            Err(Error::DataCollectionDisabled)
-        } else if feature == Feature::Analytics {
-            Err(Error::AnalyticsDisabled)
-        } else {
-            Err(Error::FeatureDisabled(feature))
+        let enabled = self.enabled();
+        if enabled.contains(&feature) {
+            return Ok(());
         }
+        Err(match feature {
+            Feature::TagsAndAttributes => Error::DataCollectionDisabled,
+            Feature::Analytics if enabled.is_empty() => Error::DataCollectionDisabled,
+            Feature::Analytics => Error::AnalyticsDisabled,
+            Feature::Push
+            | Feature::InAppAutomation
+            | Feature::Contacts
+            | Feature::FeatureFlags => Error::FeatureDisabled(feature),
+        })
     }
 
     /// A feature that is switched off remotely takes effect once that switch is lifted.
