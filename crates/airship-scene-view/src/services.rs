@@ -216,7 +216,10 @@ impl HostAreaFollower {
                     bounds,
                     visible: bounds.intersect(&window.content_mask().bounds),
                 };
-                let place = window.use_keyed_state("airship-host-area", cx, |window, cx| {
+                // A view may draw several followers. The state holds on to its own one, so no
+                // other follower gets the address meanwhile.
+                let key = ("airship-host-area", Rc::as_ptr(&followed) as usize);
+                let place = window.use_keyed_state(key, cx, |window, cx| {
                     let followed = followed.clone();
                     let place = cx.entity_id();
                     cx.on_release_in(window, move |_, window, cx| {
