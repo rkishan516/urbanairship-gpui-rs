@@ -7,7 +7,7 @@ use airship_gpui::{
     layout::model::{AiInference, MediaType},
     scene_view::HostNeed,
 };
-use airship_webview::WebContent;
+use airship_webview::{UrlAllowList, WebContent};
 use futures::{FutureExt, future::BoxFuture};
 use gpui::TestAppContext;
 use serde_json::{Value, json};
@@ -44,6 +44,23 @@ fn videos_play_wherever_pages_show(cx: &mut TestAppContext) {
         let plays = content.provides(HostNeed::Video(media_type));
         assert_eq!(plays, shows_pages, "{media_type:?}");
     }
+}
+
+/// It would be an empty message otherwise, and count as a display.
+#[gpui::test]
+fn a_page_that_the_app_does_not_allow_is_refused_before_it_shows(cx: &mut TestAppContext) {
+    let shop = UrlAllowList::empty()
+        .allow_open_url("https://shop.example/*")
+        .expect("a pattern");
+    let content = cx.update(WebContent::new);
+    let is_available = content.is_available();
+    let content = content.allow_list(shop).extensions(Own);
+
+    let shop = HostNeed::WebView {
+        url: "https://shop.example/offer",
+    };
+    assert!(content.provides(shop));
+    assert_eq!(content.provides(PAGE), !is_available);
 }
 
 #[gpui::test]

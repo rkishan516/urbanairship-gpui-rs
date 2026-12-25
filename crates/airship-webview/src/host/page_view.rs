@@ -86,12 +86,6 @@ impl PageView {
         } else {
             Holes::Cut
         };
-        let work = if settings.rules.opens(&url) {
-            Self::work(url, close, settings, window, cx)
-        } else {
-            tracing::warn!(url, "the allow-list does not let a message show this page");
-            Task::ready(())
-        };
         Self {
             place,
             holes,
@@ -100,7 +94,7 @@ impl PageView {
             close: None,
             input: Input::new(true, |this: &Self| this.page.as_ref(), window, cx),
             is_close_at_left,
-            _work: work,
+            _work: Self::work(url, close, settings, window, cx),
         }
     }
 
