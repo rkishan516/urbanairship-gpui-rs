@@ -23,7 +23,7 @@ use clock::Clock;
 pub(crate) use pager_gesture::{Press, Wheel};
 
 use crate::check::can_display;
-use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
+use crate::draw::{Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage};
 use crate::event::SceneViewEvent;
 use crate::presentation::{BannerMotion, exit_duration};
 use crate::services::SceneServices;
@@ -96,7 +96,7 @@ pub struct SceneView {
     pub(crate) is_press_taken: bool,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollHandle>,
-    pub(crate) radials: HashMap<(NodeId, usize), Radial>,
+    pub(crate) composites: HashMap<(NodeId, usize), Composite>,
     pub(crate) images: HashMap<(NodeId, usize), RetainedImage>,
     /// The media that the page waits for.
     pub(crate) held_media: HashSet<NodeId>,
@@ -155,7 +155,6 @@ impl SceneView {
             }),
             cx.on_focus_lost(window, Self::keep_focus),
             cx.on_release_in(window, |this, window, cx| {
-                this.free_gradients(window);
                 this.restore_focus(window, cx);
             }),
         ];
@@ -176,7 +175,7 @@ impl SceneView {
             banner: BannerMotion::default(),
             is_press_taken: false,
             scrolls: HashMap::new(),
-            radials: HashMap::new(),
+            composites: HashMap::new(),
             images: HashMap::new(),
             held_media: HashSet::new(),
             media_timeouts: HashMap::new(),

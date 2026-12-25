@@ -137,6 +137,15 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - `airship_ui::round_clip(div)` does this. Its own round outline cuts the wrapped boxes, buttons
   and `RemoteImage`s inside it, and the outlines around it cut it. Text is not cut. A gradient, a
   border and a shadow follow the corners only while the box lies wholly inside the outline's bounds.
+- `airship_ui::paint_picture(..)` paints an image from a canvas and cuts it like a `RemoteImage`.
+
+## Gradients
+
+- `linear_gradient(..)` takes two stops, and there is no radial one. (S)
+- At an angle that is no multiple of 90 degrees it draws other colours than CSS. (S, W)
+- It mixes colours without regard to their alpha. Half way from red to clear black is a dark red,
+  where CSS has a clear red. (S, W)
+- `airship-scene-view` therefore paints each gradient into an image as large as its layer.
 
 ## Extra windows
 
@@ -202,7 +211,8 @@ img("https://example.com/red.png")     // through the app's http client
   paints the smallest that is large enough. (T)
 - `window.paint_image(..)` is an error for an image with a side that is too long for the graphics
   card, 16384 pixels with Direct3D 11. (S)
-- Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
+- GPUI frees an image on the graphics card when its last `Arc` is gone and no frame shows it. (S)
+  `cx.drop_image(image, Some(window))` does that at once. `RemoteImage` uses it.
 - A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
   the texture atlas. GPUI's `img` has the same fringe. (W)
 

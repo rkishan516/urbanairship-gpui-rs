@@ -12,7 +12,7 @@ airship-layout.workspace = true
 airship-ui.workspace = true
 futures.workspace = true
 gpui.workspace = true
-# The version of GPUI, for the pixels of a radial gradient.
+# The version of GPUI, for the pixels of a gradient.
 image = { version = "0.25", default-features = false }
 serde_json.workspace = true
 

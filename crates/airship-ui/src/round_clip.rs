@@ -7,12 +7,13 @@
 
 use std::cell::RefCell;
 use std::panic::Location;
+use std::sync::Arc;
 
 use gpui::{
     A11ySubtreeBuilder, AnyElement, App, Bounds, ContentMask, Corners, CornersRefinement, Element,
     ElementId, Fill, GlobalElementId, InspectorElementId, InteractiveElement, Interactivity,
-    LayoutId, ParentElement, Pixels, Refineable, Size, StatefulInteractiveElement, Style,
-    StyleRefinement, Styled, Window,
+    LayoutId, ParentElement, Pixels, Refineable, RenderImage, Size, StatefulInteractiveElement,
+    Style, StyleRefinement, Styled, Window,
     accesskit::{Node, Role},
     px,
 };
@@ -144,6 +145,18 @@ fn cut(rect: RoundedRect) -> Option<Cut> {
 /// outlines around what is painted now.
 pub(crate) fn picture(frame: RoundedRect, placed: Bounds<Pixels>) -> Option<RoundedRect> {
     OUTLINES.with_borrow(|outlines| frame.picture_in(placed, outlines))
+}
+
+/// Paints `image` as large as `bounds`, cut by the [`round_clip`] elements around
+/// it. It is for a canvas in one of them, because GPUI cuts to rectangles only.
+pub fn paint_picture(image: Arc<RenderImage>, bounds: Bounds<Pixels>, window: &mut Window) {
+    let frame = RoundedRect::new(bounds, Corners::default());
+    if let Some(part) = picture(frame, bounds) {
+        // Fails if the graphics card takes no texture of this size.
+        window
+            .paint_image(part.bounds, bounds, part.radii, image, 0, false)
+            .ok();
+    }
 }
 
 /// Ends when it is dropped, so also when painting panics.
