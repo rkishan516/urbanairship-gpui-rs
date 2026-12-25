@@ -11,13 +11,14 @@ Every run is done twice, by drive.mjs in the browser and by scene_shot in a wind
 a mock server of its own. The in-app events that reached the two servers are compared: how many
 there are, their order, all their fields with their types, and when they came. Ids that are new in
 every run count as equal when both sides have one and repeat it in the same places. What comes after
-the last step is left out, because the window closes then and the page does not. A run without any
-event on both sides compares nothing and did not work. DIR/events.json holds the events and what
-differs.
+the last step on both sides, or there on one side and never on the other, is left out, because the
+window closes then and the page does not. A run without any event on both sides compares nothing and
+did not work. DIR/events.json holds the events and what differs.
 
 A time counts from the step of the flow that came before, because the two runners need different
-times to find a button. The events at the opening count from the first of them. A time that an
-event names in its body may in addition differ by as much as the runners have moved apart.
+times to find a button. The events at the opening count from the first of them. An event within the
+tolerance of an input may be older or younger than it, so both steps are tried. A time that an event
+names in its body may in addition differ by as much as the runners have moved apart.
 A case waits for more than a second between typing and a button of the form, because the Web SDK
 counts that second from the last key, and the runners need different times to get to the button.
 
@@ -97,8 +98,9 @@ def recorded(path):
 
 
 def timed(events, trigger, steps):
-    """The events until the last step, each with the number of the input before it and the time
-    since."""
+    """The events, each with the number of the input before it and the time since. `also` has the
+    other steps to which an event near an input may belong, and `late` marks what came after the last
+    step."""
     inputs, now = [], None
     for step in steps:
         if step["op"] == "event":
@@ -107,14 +109,19 @@ def timed(events, trigger, steps):
             now += step["ms"]
             if step["op"] in INPUTS:
                 inputs.append(now)
-    events = [event for event in events if event["ms"] <= now]
     opened = events[0]["ms"] if events else 0
     for event in events:
+        at = event["ms"]
         # A step ends a moment after its last input, and the event may be older than that.
-        before = [at for at in inputs if at <= event["ms"] + TOLERANCE_MS]
-        event["step"] = len(before)
-        event["after_ms"] = round(event["ms"] - (before[-1] if before else opened))
-        event["ms"] = round(event["ms"] - opened)
+        *also, (event["step"], event["after_ms"]) = [
+            (step, round(at - since)) for step, since in enumerate([opened, *inputs])
+            if (step == 0 or since <= at + TOLERANCE_MS)
+            and (step == len(inputs) or at <= inputs[step] + TOLERANCE_MS)]
+        if also:
+            event["also"] = also
+        if at > now:
+            event["late"] = True
+        event["ms"] = round(at - opened)
     return events
 
 
@@ -180,6 +187,9 @@ def fields_that_differ(web, here, allowed_ms, ids):
 
 def compared(web, here, tolerance_ms=TOLERANCE_MS):
     """What differs between two lists of events from `timed`, as sentences."""
+    # The runners end at different times, so an event may be late on one side only.
+    in_time = max(sum("late" not in event for event in side) for side in (web, here))
+    web, here = web[:in_time], here[:in_time]
     if not web and not here:
         raise Refusal("there is nothing to compare, because neither side reports an event")
     order = [[event["type"] for event in side] for side in (web, here)]
@@ -189,11 +199,14 @@ def compared(web, here, tolerance_ms=TOLERANCE_MS):
     told, apart, ids = [], [0], SameIds()
     for index, (theirs, ours) in enumerate(zip(web, here)):
         name = f"{index + 1} {theirs['type']}"
-        if theirs["step"] != ours["step"]:
+        after = [{**dict(event.get("also", [])), event["step"]: event["after_ms"]}
+                 for event in (theirs, ours)]
+        both = [(after[0][step], after[1][step]) for step in after[0].keys() & after[1].keys()]
+        if not both:
             told.append(f"{name}: follows input {theirs['step']} on web and {ours['step']} here")
-        elif abs(theirs["after_ms"] - ours["after_ms"]) > tolerance_ms:
-            told.append(f"{name}: comes after {theirs['after_ms']} ms on web "
-                        f"and after {ours['after_ms']} ms here")
+        elif all(abs(on_web - in_ours) > tolerance_ms for on_web, in_ours in both):
+            on_web, in_ours = min(both, key=lambda it: abs(it[0] - it[1]))
+            told.append(f"{name}: comes after {on_web} ms on web and after {in_ours} ms here")
         apart.append(ours["ms"] - theirs["ms"])
         allowed = tolerance_ms + max(apart) - min(apart)
         told += [f"{name}: {what}"
@@ -344,7 +357,8 @@ def main(argv=None):
         if entry["error"]:
             print(f"{entry['name']}: did not run, {entry['error']}")
         else:
-            print(f"{entry['name']}: {len(entry['here'])} events, "
+            in_time = sum("late" not in event for event in entry["here"])
+            print(f"{entry['name']}: {in_time} events, "
                   f"{len(entry['differs']) or 'no'} differences"
                   + (f" in attempt {entry['attempts']}" if entry["attempts"] > 1 else ""))
         for what in entry["differs"]:

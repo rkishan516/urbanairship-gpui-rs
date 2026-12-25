@@ -62,7 +62,49 @@ class Events(unittest.TestCase):
 
     def test_what_comes_when_the_window_closes_is_left_out(self):
         side = self.side(display_and_end(200, 2100, "1.9"), flow(1000, 10))
-        self.assertEqual([it["type"] for it in side], ["in_app_display"])
+        without = self.side(display_and_end(200, 2100, "1.9")[:1], flow(1000, 10))
+        self.assertEqual(events.compared(side, without), [])
+        self.assertEqual(events.compared(without, side), [])
+
+    def test_an_event_at_the_end_counts_unless_both_sides_have_it_after_the_end(self):
+        def ends(at, kind="in_app_page_view"):
+            return self.side([("in_app_display", 200, {}), (kind, at, {})], flow(1000, 10))
+
+        alone = self.side([("in_app_display", 200, {})], flow(1000, 10))
+        # The last step ends 2015 ms after the trigger.
+        early, late = ends(1995), ends(2035)
+        self.assertEqual(events.compared(early, late), [])
+        self.assertEqual(events.compared(late, early), [])
+        self.assertEqual(events.compared(late, ends(2900, "in_app_resolution")), [])
+        self.assertIn("comes after", events.compared(ends(1800), late)[0])
+        for other in [alone, ends(2035, "in_app_resolution")]:
+            self.assertIn("in_app_page_view; here come in_app_display",
+                          events.compared(early, other)[0])
+
+    def test_two_sides_with_events_after_the_end_only_are_not_equal(self):
+        late = self.side([("in_app_display", 2100, {})], flow(1000, 10))
+        with self.assertRaisesRegex(events.Refusal, "nothing to compare"):
+            events.compared(late, late)
+
+    def test_an_event_close_to_an_input_may_be_before_it_or_after_it(self):
+        def view(at, click_ms=45):
+            return self.side([("in_app_display", 100, {}), ("in_app_page_view", at, {})],
+                             flow(1000, click_ms))
+
+        # The click ends 1050 ms after the trigger.
+        for web, here in [(960, 940), (1130, 1160), (1000, 1080)]:
+            with self.subTest(web=web, here=here):
+                self.assertEqual(events.compared(view(web), view(here)), [])
+                self.assertEqual(events.compared(view(here), view(web)), [])
+        with self.subTest("a timer, and a runner that needs longer to click"):
+            self.assertEqual(events.compared(view(1080), view(1070, click_ms=400)), [])
+        for web, here, said in [(1080, 900, "comes after"), (1160, 940, "follows input"),
+                                (1200, 1060, "comes after")]:
+            with self.subTest(web=web, here=here):
+                self.assertIn(said, events.compared(view(web), view(here))[0])
+        with self.subTest("the answer to a later click"):
+            self.assertIn("follows input 1 on web and 0 here",
+                          events.compared(view(1160), view(1160, click_ms=400))[0])
 
     def test_a_refused_batch_does_not_count(self):
         record = self.folder / "mock.jsonl"
