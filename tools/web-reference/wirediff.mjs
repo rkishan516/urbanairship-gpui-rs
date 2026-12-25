@@ -189,7 +189,7 @@ const RULES = {
   local_addresses: 'The port of an address on 127.0.0.1 or localhost becomes <port>',
   as_it_stands: AS_IT_STANDS,
   headers_not_compared: HEADERS_NOT_COMPARED,
-  not_compared: ['the host of a request', 'the headers and the body of an answer', 'how many requests an endpoint that carries a batch got'],
+  not_compared: ['the host of a request', 'the headers and the body of an answer', 'into how many requests the entries of a batch were split'],
 };
 
 const PARTS = ['request', 'status', 'query', 'headers', 'body'];
@@ -291,12 +291,17 @@ function unitsOf(lines, side) {
     const seq = String(line.seq ?? index + 1);
     let endpoint = `${line.method} ${pattern}`;
     const batch = BATCHES.find((candidate) => candidate.endpoint === endpoint);
-    const items = batch?.items(line.body);
-    if (items) {
-      units.push({ endpoint, seq, line, body: batch.rest(line.body), batch: true });
+    const items = batch?.items(line.body) ?? [];
+    if (items.length > 0) {
+      const upload = { endpoint, seq, line, body: batch.rest(line.body), batch: true };
+      units.push(upload);
       for (const [at, item] of items.entries()) {
-        units.push({ endpoint: `${endpoint} > ${batch.key(item)}`, seq: `${seq}[${at}]`, body: item, stream: endpoint });
+        units.push({ endpoint: `${endpoint} > ${batch.key(item)}`, seq: `${seq}[${at}]`, body: item, stream: endpoint, upload });
       }
+      continue;
+    }
+    if (batch) {
+      units.push({ endpoint: `${endpoint} [empty]`, seq, line, body: line.body });
       continue;
     }
     const variant = VARIANTS.find((candidate) => candidate.endpoint.test(endpoint))?.key(line);
@@ -308,6 +313,23 @@ function unitsOf(lines, side) {
   });
   const recorders = [...new Set(lines.map((line) => line.recorder).filter(Boolean))];
   return { units, summary: { recorder: recorders.join(' and ') || null, lines: lines.length, compared, left_out: leftOut } };
+}
+
+/**
+ * Pairs the uploads of one endpoint. An upload belongs to the one that carried the counterpart of
+ * an entry it carried, so each is in at least one pair, however the two sides split the entries.
+ */
+function pairUploads(uploads, entryPairs) {
+  if (uploads.left.length === 0 || uploads.right.length === 0) return [];
+  const pairs = [];
+  for (const [side, other] of [['right', 'left'], ['left', 'right']]) {
+    for (const [index, upload] of uploads[side].entries()) {
+      if (pairs.some((pair) => pair[side] === upload)) continue;
+      const partner = entryPairs.find((pair) => pair[side].upload === upload)?.[other].upload ?? uploads[other][Math.min(index, uploads[other].length - 1)];
+      pairs.push({ [side]: upload, [other]: partner });
+    }
+  }
+  return pairs.sort((a, b) => a.right.position - b.right.position);
 }
 
 /** The pairs that are not part of the longest run both sides have in the same order. */
@@ -386,11 +408,21 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     if (right) entry.right_seq.push(right.seq);
   };
 
+  const pairsOf = new Map();
+  const entryPairs = [];
+  for (const [endpoint, units] of byEndpoint) {
+    if ([...units.left, ...units.right].some((unit) => unit.batch)) continue;
+    const pairs = units.left.slice(0, units.right.length).map((left, index) => ({ left, right: units.right[index] }));
+    pairsOf.set(endpoint, pairs);
+    if (units.left[0]?.upload) entryPairs.push(...pairs);
+  }
+  for (const [endpoint, units] of byEndpoint) {
+    if (!pairsOf.has(endpoint)) pairsOf.set(endpoint, pairUploads(units, entryPairs));
+  }
+
   const streams = new Map();
   for (const [endpoint, units] of byEndpoint) {
-    const paired = Math.min(units.left.length, units.right.length);
-    for (let index = 0; index < paired; index += 1) {
-      const [left, right] = [units.left[index], units.right[index]];
+    for (const [index, { left, right }] of pairsOf.get(endpoint).entries()) {
       const where = { pair: index + 1, left, right };
       if (left.line) {
         if (left.line.status !== right.line.status) add(endpoint, 'status', { kind: 'value', path: '', left: left.line.status ?? null, right: right.line.status ?? null }, where);
@@ -408,8 +440,9 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
         streams.get(left.stream).push({ endpoint, ...where });
       }
     }
-    // How many requests carry a batch depends on a timer, so a surplus of them says nothing.
-    if (units.left[0]?.batch || units.right[0]?.batch) continue;
+    // How many requests carry a batch depends on a timer, so their number says nothing.
+    if ([...units.left, ...units.right].some((unit) => unit.batch)) continue;
+    const paired = Math.min(units.left.length, units.right.length);
     for (const left of units.left.slice(paired)) add(endpoint, 'request', { kind: 'only_left', path: '' }, { left });
     for (const right of units.right.slice(paired)) add(endpoint, 'request', { kind: 'only_right', path: '' }, { right });
   }
@@ -540,6 +573,7 @@ export function renderText(report) {
     ...rules.paired_by.map((rule) => `    ${rule.endpoint} by ${rule.by}`),
     '  These carry batches and are compared entry by entry, however the entries were split into requests:',
     ...rules.batches.map((rule) => `    ${rule.endpoint}: ${rule.compared}`),
+    '  Each of their requests is compared with the one that carried the same entries. One without an entry is [empty].',
     '  Values replaced before comparing, by the name of the member, header or query parameter:',
     ...rules.values.map((rule) => `    ${rule.name.padEnd(13)} ${rule.keys.join(', ')}\n    ${''.padEnd(13)} becomes ${rule.becomes}`),
     `  ${rules.local_addresses}.`,

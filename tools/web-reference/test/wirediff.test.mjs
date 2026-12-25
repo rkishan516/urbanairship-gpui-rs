@@ -241,6 +241,50 @@ test('events are paired however each side split them into batches', () => {
   ]);
 });
 
+/** Two events in one upload on the left and in two on the right, the second one with `second`. */
+function splitUpload(second) {
+  const headers = { 'x-ua-appkey': APP_KEY, 'x-ua-channel-id': uuid(1) };
+  const [opened, viewed] = [event('enhanced_custom_event', { event_name: 'app_opened' }), event('screen_tracking', { screen: 'home' }, 2)];
+  return [
+    recording('web', [['POST', '/warp9/', { headers, body: [opened, viewed] }]]),
+    recording('gpui', [['POST', '/warp9/', { headers, body: [opened] }], ['POST', '/warp9/', { headers, body: [viewed], ...second }]]),
+  ];
+}
+
+test('every upload of a side that split its events further is compared with the one that carried the same events', () => {
+  assert.deepEqual(compare(...splitUpload({})).differences, []);
+
+  const bare = compare(...splitUpload({ headers: {} }));
+  assert.deepEqual(found(bare, { endpoint: 'POST /warp9/', part: 'headers', kind: 'missing' }).map(({ path, right_seq }) => [path, right_seq]), [
+    ['x-ua-appkey', ['2']],
+    ['x-ua-channel-id', ['2']],
+  ]);
+  assert.equal(bare.open, 2);
+
+  const refused = one(compare(...splitUpload({ status: 400 })), {});
+  assert.deepEqual([refused.part, refused.left, refused.right, refused.left_seq, refused.right_seq], ['status', 200, 400, ['1'], ['2']]);
+
+  const [left, right] = splitUpload({ status: 400 });
+  const turned = one(compare(right, left), {});
+  assert.deepEqual([turned.left, turned.right, turned.left_seq, turned.right_seq], [400, 200, ['2'], ['1']]);
+});
+
+test('uploads are compared by the events they carried and not by their number', () => {
+  const upload = (contact, ...events) => ['POST', '/warp9/', { headers: { 'x-ua-audience': contact }, body: events }];
+  const view = (n) => event('screen_tracking', { screen: `page ${n}` }, n);
+  const left = recording('web', [upload('before', view(1), view(2)), upload('after', view(3))]);
+  const right = recording('gpui', [upload('before', view(1)), upload('before', view(2)), upload('after', view(3))]);
+  assert.deepEqual(compare(left, right).differences, []);
+});
+
+test('an upload without an event is reported', () => {
+  const [left] = splitUpload({});
+  const empty = ['POST', '/warp9/', { body: [] }];
+  const more = one(compare(left, [...left, ...recording('gpui', [empty, empty])]), {});
+  assert.deepEqual([more.endpoint, more.kind, more.right_seq.length], ['POST /warp9/ [empty]', 'only_right', 2]);
+  assert.equal(one(compare([...left, ...recording('web', [empty])], left), {}).kind, 'only_left');
+});
+
 test('a difference inside an event names the kind of event and the path in it', () => {
   const left = recording('web', [['POST', '/warp9/', { body: [event('in_app_resolution', { resolution: { type: 'user_dismissed', display_time: '4.632' } })] }]]);
   const right = recording('gpui', [['POST', '/warp9/', { body: [event('in_app_resolution', { resolution: { type: 'button_click', display_time: '5.100', button_id: 'send' } })] }]]);

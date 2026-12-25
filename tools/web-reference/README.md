@@ -185,10 +185,10 @@ LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wired
 - Requests are paired by method and path. A UUID, the app key and a number in a path become placeholders.
 - Page, script, preflight, blocked, allowed and internal lines and every `OPTIONS` request are left out.
 - Requests to the contact identify endpoint are paired by the type of their action, and push service messages by direction and message type.
-- `POST /warp9/`, `POST /api/web-events` and `POST /api/metered-usage` carry batches. Their entries are compared one by one, however they were split into requests. The Web SDK itself splits them differently from run to run.
+- `POST /warp9/`, `POST /api/web-events` and `POST /api/metered-usage` carry batches. Their entries are compared one by one, however they were split into requests. The Web SDK itself splits them differently from run to run. Each request is compared with the one that carried the same entries, for its headers and its status. A request without an entry is an endpoint of its own, such as `POST /warp9/ [empty]`.
 - Per endpoint the report lists requests only one side made, order differences, header names only one side sent, header values that differ, and body differences as JSON paths with the kinds `missing`, `extra`, `type` and `value`.
 - Values that always differ are normalised first. These are ids, times, time spans, the random value of a remote-data query, the SDK version, the user agent, the authorization value and the port of a local address. The report prints the whole table of rules.
-- Not compared are the host of a request, the headers and the body of an answer, and how many requests a batch endpoint got.
+- Not compared are the host of a request, the headers and the body of an answer, and into how many requests the entries of a batch were split.
 
 An allow list is a JSON file. Each entry needs a reason and at least one of the other members, which narrow what it covers. A `*` in a member stands for any text.
 
