@@ -1,0 +1,1276 @@
+//! `tree-<name>.json`: where the parts of the scene are, in pixels of the viewport.
+//!
+//! Three sources are joined here. The accessibility tree of the window gives the nodes, their
+//! text and their rectangles. The rectangles the window painted give backgrounds and corner
+//! radii. The scene file gives the text styles it declares.
+//!
+//! What counts as a node follows the tree that the web reference tool writes, so that the two
+//! can be compared: the label of a button is part of the button, and a node that only holds
+//! others is in the tree when it paints something.
+
+use serde::{Deserialize, Serialize};
+
+use crate::args::Viewport;
+
+/// The name of the node that marks the viewport in the accessibility tree.
+pub const ANCHOR: &str = "scene_shot viewport";
+
+/// What `tools/scene-parity/uia_tree.ps1` prints.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct UiaDump {
+    pub ready: bool,
+    /// Nodes that left the tree while it was read.
+    pub unreadable: u32,
+    pub nodes: Vec<UiaNode>,
+}
+
+/// One node, with its rectangle in pixels of the screen.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct UiaNode {
+    pub depth: usize,
+    #[serde(rename = "type")]
+    pub control: String,
+    pub name: Option<String>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub w: Option<f64>,
+    pub h: Option<f64>,
+    #[serde(default)]
+    pub enabled: bool,
+    pub value: Option<String>,
+    pub toggle: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Rect {
+    pub fn center(self) -> (f64, f64) {
+        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+
+    fn is_about(self, other: Self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= 1.0;
+        near(self.x, other.x)
+            && near(self.y, other.y)
+            && near(self.x + self.w, other.x + other.w)
+            && near(self.y + self.h, other.y + other.h)
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.common(other).is_some()
+    }
+
+    /// What both cover.
+    fn common(self, other: Self) -> Option<Self> {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let w = (self.x + self.w).min(other.x + other.w) - x;
+        let h = (self.y + self.h).min(other.y + other.h) - y;
+        (w > 0.0 && h > 0.0).then_some(Self { x, y, w, h })
+    }
+
+    /// Whether both cover some of the same pixels. Parts that only touch may overlap by a
+    /// rounding error.
+    fn covers_some_of(self, other: Self) -> bool {
+        self.common(other)
+            .is_some_and(|both| both.w > 0.01 && both.h > 0.01)
+    }
+
+    fn area(self) -> f64 {
+        self.w * self.h
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Container,
+    Label,
+    Button,
+    Image,
+    Input,
+    Toggle,
+    Checkbox,
+    Radio,
+    Dropdown,
+    Shade,
+    Other,
+}
+
+impl Kind {
+    /// Whether a click on it does something by itself.
+    fn is_control(self) -> bool {
+        matches!(
+            self,
+            Self::Button
+                | Self::Input
+                | Self::Toggle
+                | Self::Checkbox
+                | Self::Radio
+                | Self::Dropdown
+        )
+    }
+}
+
+/// A node of the accessibility tree, placed in the viewport.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Located {
+    /// The position among the children of each node above it, from the window down.
+    pub path: String,
+    pub kind: Kind,
+    pub text: String,
+    pub rect: Option<Rect>,
+    /// Whether the middle of the rectangle lies in the viewport.
+    pub is_inside: bool,
+    pub enabled: bool,
+    /// What a text input holds, which is its placeholder while it is empty.
+    pub value: Option<String>,
+}
+
+/// A rectangle as the renderer got it, in pixels of the viewport. GPUI hands over a rectangle
+/// that has a border or round corners in parts: its middle and four strips around it. Each part
+/// has the bounds of the whole and may paint in its own corner of them only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuadPart {
+    pub rect: Rect,
+    /// Red, green, blue, alpha. `None` when it is not one flat colour.
+    pub background: Option<[u8; 4]>,
+    pub radius: f64,
+    /// Whether it has a border of some width that can be seen.
+    pub bordered: bool,
+    /// Where it may paint.
+    pub mask: Rect,
+}
+
+/// A rectangle the window painted, in pixels of the viewport.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaintedQuad {
+    pub rect: Rect,
+    /// The flat colour that fills it. `None` when a gradient fills it, and when it is a border
+    /// around nothing.
+    pub background: Option<[u8; 4]>,
+    pub radius: f64,
+    pub bordered: bool,
+}
+
+impl PaintedQuad {
+    /// Puts the parts of each rectangle together again, and a border onto the rectangle it
+    /// runs around.
+    pub fn from_parts(parts: &[QuadPart]) -> Vec<Self> {
+        let mut gathered: Vec<Gathered> = Vec::new();
+        for part in parts {
+            let Some(shown) = part.rect.common(part.mask) else {
+                continue;
+            };
+            // The parts of one rectangle lie side by side. What lies on top of a part is
+            // another rectangle of the same place and colour.
+            let same = gathered.iter_mut().find(|it| {
+                it.rect == part.rect
+                    && it.background == part.background
+                    && !it.shown.iter().any(|other| other.covers_some_of(shown))
+            });
+            match same {
+                Some(it) => {
+                    it.radius = it.radius.max(part.radius);
+                    it.has_width |= part.bordered;
+                    it.shown.push(shown);
+                }
+                None => gathered.push(Gathered {
+                    rect: part.rect,
+                    background: part.background,
+                    radius: part.radius,
+                    has_width: part.bordered,
+                    shown: vec![shown],
+                }),
+            }
+        }
+
+        let mut painted: Vec<Self> = Vec::new();
+        for it in gathered {
+            if it.is_filled() && !it.is_ring() {
+                painted.push(Self {
+                    rect: it.rect,
+                    background: it.background,
+                    radius: it.radius,
+                    bordered: it.has_width,
+                });
+                continue;
+            }
+            let around = painted
+                .iter_mut()
+                .rev()
+                .find(|quad| quad.rect == it.rect && !quad.bordered);
+            match around {
+                Some(quad) => {
+                    quad.radius = quad.radius.max(it.radius);
+                    quad.bordered = true;
+                }
+                None => painted.push(Self {
+                    rect: it.rect,
+                    background: None,
+                    radius: it.radius,
+                    bordered: true,
+                }),
+            }
+        }
+        painted
+    }
+}
+
+/// The parts of one rectangle, as far as they have come.
+struct Gathered {
+    rect: Rect,
+    background: Option<[u8; 4]>,
+    radius: f64,
+    has_width: bool,
+    /// Where each part painted.
+    shown: Vec<Rect>,
+}
+
+impl Gathered {
+    fn is_filled(&self) -> bool {
+        self.background.is_none_or(|[.., alpha]| alpha > 0)
+    }
+
+    /// Whether these are the four strips of a border without round corners. GPUI paints them
+    /// as rectangles of the colour of the border, so only the hole in their middle tells them
+    /// from a filled rectangle.
+    fn is_ring(&self) -> bool {
+        let [first, rest @ ..] = self.shown.as_slice() else {
+            return false;
+        };
+        let around = rest.iter().fold(*first, |around, part| {
+            let x = around.x.min(part.x);
+            let y = around.y.min(part.y);
+            Rect {
+                x,
+                y,
+                w: (around.x + around.w).max(part.x + part.w) - x,
+                h: (around.y + around.h).max(part.y + part.h) - y,
+            }
+        });
+        let covered: f64 = self.shown.iter().map(|part| part.area()).sum();
+        !self.has_width && !rest.is_empty() && covered < around.area() - 0.5
+    }
+}
+
+/// What the scene file says about one piece of text.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TextStyle {
+    pub text: String,
+    pub color: Option<[u8; 4]>,
+    pub font_family: Option<String>,
+    pub font_size: Option<f64>,
+    pub font_weight: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Tree {
+    pub viewport: Viewport,
+    /// Where each member comes from, for the reader of a difference.
+    pub sources: Sources,
+    pub nodes: Vec<Node>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sources {
+    pub nodes: &'static str,
+    pub background_and_radius: &'static str,
+    pub text_style: &'static str,
+    pub opacity: &'static str,
+    pub visible: &'static str,
+    pub order: &'static str,
+    /// Nodes that left the accessibility tree while it was read.
+    pub unreadable_nodes: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Node {
+    pub path: String,
+    pub kind: Kind,
+    pub text: Option<String>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub w: Option<f64>,
+    pub h: Option<f64>,
+    pub color: Option<String>,
+    pub background: Option<String>,
+    pub font_family: Option<String>,
+    pub font_size: Option<f64>,
+    pub font_weight: Option<u32>,
+    pub radius: Option<f64>,
+    pub opacity: Option<f64>,
+    pub visible: bool,
+}
+
+/// Places the nodes of `dump` in the viewport. The window itself and the anchor are left out.
+pub fn locate(dump: &UiaDump, viewport: Viewport) -> Result<Vec<Located>, String> {
+    if !dump.ready {
+        return Err(format!(
+            "the accessibility tree was not ready: no node named \"{ANCHOR}\" appeared in time"
+        ));
+    }
+    let is_anchor = |node: &UiaNode| node.name.as_deref() == Some(ANCHOR);
+    let anchor = dump
+        .nodes
+        .iter()
+        .find(|node| is_anchor(node))
+        .and_then(screen_rect)
+        .filter(|rect| rect.w > 0.0 && rect.h > 0.0)
+        .ok_or_else(|| {
+            format!("the accessibility tree has no node named \"{ANCHOR}\" with a rectangle")
+        })?;
+    let scale = f64::from(viewport.w) / anchor.w;
+    let inside = |rect: Rect| {
+        let (x, y) = rect.center();
+        (0.0..f64::from(viewport.w)).contains(&x) && (0.0..f64::from(viewport.h)).contains(&y)
+    };
+
+    let mut located = Vec::new();
+    let mut path: Vec<usize> = Vec::new();
+    // For each depth above the current node, how many children were seen there.
+    let mut seen = vec![0];
+    for node in &dump.nodes {
+        if node.depth == 0 {
+            path.clear();
+            seen = vec![0];
+            continue;
+        }
+        seen.resize(node.depth, 0);
+        path.resize(node.depth - 1, 0);
+        path.push(seen[node.depth - 1]);
+        seen[node.depth - 1] += 1;
+        seen.push(0);
+        if is_anchor(node) {
+            continue;
+        }
+        let rect = screen_rect(node).map(|rect| Rect {
+            x: round((rect.x - anchor.x) * scale),
+            y: round((rect.y - anchor.y) * scale),
+            w: round(rect.w * scale),
+            h: round(rect.h * scale),
+        });
+        located.push(Located {
+            path: path
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join("/"),
+            kind: kind_of(node),
+            text: node.name.clone().unwrap_or_default(),
+            rect,
+            is_inside: rect.is_some_and(inside),
+            enabled: node.enabled,
+            value: node.value.clone(),
+        });
+    }
+    Ok(located)
+}
+
+fn screen_rect(node: &UiaNode) -> Option<Rect> {
+    Some(Rect {
+        x: node.x?,
+        y: node.y?,
+        w: node.w?,
+        h: node.h?,
+    })
+}
+
+fn round(pixels: f64) -> f64 {
+    (pixels * 100.0).round() / 100.0
+}
+
+fn kind_of(node: &UiaNode) -> Kind {
+    match node.control.as_str() {
+        "Text" => Kind::Label,
+        "Button" | "SplitButton" if node.toggle.is_some() => Kind::Toggle,
+        "Button" | "SplitButton" | "Hyperlink" => Kind::Button,
+        "Edit" => Kind::Input,
+        "CheckBox" => Kind::Checkbox,
+        "RadioButton" => Kind::Radio,
+        "ComboBox" => Kind::Dropdown,
+        "Image" => Kind::Image,
+        "Window" | "Group" | "Pane" | "List" | "ListItem" | "Document" | "Tab" | "TabItem" => {
+            Kind::Container
+        }
+        _ => Kind::Other,
+    }
+}
+
+/// The node a `click` with this text goes to. Controls come before plain text, and plain text
+/// before the containers that are only named after it. `index` counts within the first of
+/// these groups that has the text, and only what lies inside the window.
+pub fn click_target<'a>(
+    nodes: &'a [Located],
+    text: &str,
+    index: usize,
+) -> Result<&'a Located, String> {
+    let wanted = text.trim();
+    let lower = wanted.to_lowercase();
+    let whole: Vec<&Located> = nodes
+        .iter()
+        .filter(|node| node.text.trim() == wanted)
+        .collect();
+    let matching = if whole.is_empty() {
+        nodes
+            .iter()
+            .filter(|node| !lower.is_empty() && node.text.to_lowercase().contains(&lower))
+            .collect()
+    } else {
+        whole
+    };
+    if matching.is_empty() {
+        return Err(format!(
+            "nothing has the text \"{wanted}\"; there is: {}",
+            texts(nodes.iter().filter(|node| node.kind != Kind::Container))
+        ));
+    }
+    let groups: [&dyn Fn(&Located) -> bool; 3] = [
+        &|node| node.kind.is_control(),
+        &|node| node.kind != Kind::Container,
+        &|_| true,
+    ];
+    let group: Vec<&Located> = groups
+        .iter()
+        .map(|belongs| {
+            matching
+                .iter()
+                .copied()
+                .filter(|node| belongs(node))
+                .collect::<Vec<_>>()
+        })
+        .find(|group| !group.is_empty())
+        .unwrap_or_default();
+    let inside: Vec<&Located> = group
+        .iter()
+        .copied()
+        .filter(|node| node.is_inside)
+        .collect();
+    if inside.is_empty() {
+        return Err(format!(
+            "\"{wanted}\" is in the tree, but has no rectangle inside the window"
+        ));
+    }
+    inside.get(index).copied().ok_or_else(|| {
+        format!(
+            "\"{wanted}\" is there {} time(s), so there is no index {index}",
+            inside.len()
+        )
+    })
+}
+
+/// The text input a `type` with this label goes to: the one with that name or placeholder, or
+/// the only one there is.
+pub fn input_target<'a>(nodes: &'a [Located], label: &str) -> Result<&'a Located, String> {
+    let wanted = label.trim();
+    let inputs: Vec<&Located> = nodes
+        .iter()
+        .filter(|node| node.kind == Kind::Input && node.is_inside)
+        .collect();
+    let named = inputs.iter().copied().find(|node| {
+        node.text.trim() == wanted || node.value.as_deref().map(str::trim) == Some(wanted)
+    });
+    match (named, inputs.as_slice()) {
+        (Some(input), _) => Ok(input),
+        (None, [only]) => Ok(only),
+        (None, []) => Err(format!(
+            "there is no text input inside the window to type \"{wanted}\" into"
+        )),
+        (None, _) => Err(format!(
+            "no text input is named \"{wanted}\"; there is: {}",
+            texts(inputs.iter().copied())
+        )),
+    }
+}
+
+fn texts<'a>(nodes: impl Iterator<Item = &'a Located>) -> String {
+    let mut texts: Vec<String> = Vec::new();
+    for node in nodes {
+        let text = match (node.text.trim(), node.value.as_deref()) {
+            ("", Some(value)) => value.trim(),
+            (text, _) => text,
+        };
+        let short: String = text.chars().take(40).collect();
+        if !short.is_empty() && !texts.contains(&short) {
+            texts.push(short);
+        }
+    }
+    if texts.is_empty() {
+        "nothing with a text".into()
+    } else {
+        format!("\"{}\"", texts.join("\", \""))
+    }
+}
+
+fn hex(color: [u8; 4]) -> String {
+    let [red, green, blue, alpha] = color;
+    format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}")
+}
+
+impl Tree {
+    /// `stage` is the colour behind the scene. The rectangle that paints it is not a node.
+    pub fn build(
+        viewport: Viewport,
+        dump: &UiaDump,
+        quads: &[PaintedQuad],
+        styles: &[TextStyle],
+        stage: [u8; 3],
+    ) -> Result<Self, String> {
+        let located = locate(dump, viewport)?;
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: f64::from(viewport.w),
+            h: f64::from(viewport.h),
+        };
+        let [red, green, blue] = stage;
+        let mut taken = vec![false; quads.len()];
+        if let Some(stage) = quads.iter().position(|quad| {
+            quad.rect.is_about(whole) && quad.background == Some([red, green, blue, 255])
+        }) {
+            taken[stage] = true;
+        }
+        let mut style_taken = vec![false; styles.len()];
+        let kind_when_painted = |quad: &PaintedQuad| {
+            let is_translucent = quad.background.is_some_and(|[.., alpha]| alpha < 255);
+            if quad.rect.is_about(whole) && is_translucent {
+                Kind::Shade
+            } else {
+                Kind::Container
+            }
+        };
+        let buttons: Vec<&str> = located
+            .iter()
+            .filter(|node| node.kind == Kind::Button)
+            .map(|node| node.path.as_str())
+            .collect();
+        let is_in_button = |path: &str| {
+            path.match_indices('/')
+                .any(|(end, _)| buttons.contains(&&path[..end]))
+        };
+
+        // The place in the order of painting, then the node.
+        let mut placed: Vec<(usize, Node)> = Vec::new();
+        let mut place = 0;
+        for node in &located {
+            if node.kind == Kind::Label && is_in_button(&node.path) {
+                continue;
+            }
+            let quad = node.rect.and_then(|rect| {
+                (0..quads.len()).find(|&index| !taken[index] && quads[index].rect.is_about(rect))
+            });
+            if let Some(quad) = quad {
+                taken[quad] = true;
+                place = quad + 1;
+            }
+            let quad = quad.map(|index| &quads[index]);
+            let kind = match (node.kind, quad) {
+                (Kind::Container, None) => continue,
+                (Kind::Container, Some(quad)) => kind_when_painted(quad),
+                (kind, _) => kind,
+            };
+            let style = (0..styles.len())
+                .filter(|_| matches!(kind, Kind::Label | Kind::Button))
+                .find(|&index| {
+                    !style_taken[index] && styles[index].text.trim() == node.text.trim()
+                });
+            if let Some(style) = style {
+                style_taken[style] = true;
+            }
+            let style = style.map(|index| &styles[index]);
+            let has_text = !matches!(kind, Kind::Container | Kind::Shade) && !node.text.is_empty();
+            placed.push((
+                place,
+                Node {
+                    path: node.path.clone(),
+                    kind,
+                    text: has_text.then(|| node.text.clone()),
+                    x: node.rect.map(|rect| rect.x),
+                    y: node.rect.map(|rect| rect.y),
+                    w: node.rect.map(|rect| rect.w),
+                    h: node.rect.map(|rect| rect.h),
+                    color: style.and_then(|style| style.color).map(hex),
+                    background: quad.and_then(|quad| quad.background).map(hex),
+                    font_family: style.and_then(|style| style.font_family.clone()),
+                    font_size: style.and_then(|style| style.font_size),
+                    font_weight: style.and_then(|style| style.font_weight),
+                    radius: quad.map(|quad| round(quad.radius)),
+                    opacity: None,
+                    visible: node.rect.is_some_and(|rect| rect.overlaps(whole)),
+                },
+            ));
+        }
+        for (index, quad) in quads.iter().enumerate() {
+            let is_seen = quad.bordered || quad.background.is_none_or(|[.., alpha]| alpha > 0);
+            if taken[index] || !is_seen {
+                continue;
+            }
+            placed.push((
+                index + 1,
+                Node {
+                    path: format!("q{index}"),
+                    kind: kind_when_painted(quad),
+                    text: None,
+                    x: Some(round(quad.rect.x)),
+                    y: Some(round(quad.rect.y)),
+                    w: Some(round(quad.rect.w)),
+                    h: Some(round(quad.rect.h)),
+                    color: None,
+                    background: quad.background.map(hex),
+                    font_family: None,
+                    font_size: None,
+                    font_weight: None,
+                    radius: Some(round(quad.radius)),
+                    opacity: None,
+                    visible: quad.rect.overlaps(whole),
+                },
+            ));
+        }
+        placed.sort_by_key(|(place, _)| *place);
+
+        Ok(Self {
+            viewport,
+            sources: Sources {
+                nodes: "the accessibility tree of the window, read through UI Automation: kind, \
+                        text and rectangle as measured. The label of a button is left out, and so \
+                        is a node that only holds others and paints nothing. Path q<n> is the \
+                        n-th painted rectangle, which has no node in that tree",
+                background_and_radius: "the rectangle the window painted at the place of the \
+                                        node, as measured; null when it painted none there",
+                text_style: "color, font_family, font_size and font_weight are what the scene \
+                             file declares for the label with this text, not what was measured. \
+                             Where the file says nothing they are what the scene view draws \
+                             then: black, 14 pixels, weight 400, and no font_family. The font \
+                             that is drawn is the first declared one that is installed, which \
+                             the tree does not tell. A node with no label of its text in the \
+                             file has null for all four",
+                opacity: "cannot be read, always null",
+                visible: "whether the rectangle reaches into the viewport. What a parent cuts \
+                          off, as a scrolling one does, still counts as visible",
+                order: "painted rectangles in the order of painting; a node without one comes \
+                        after the last node before it that has one",
+                unreadable_nodes: dump.unreadable,
+            },
+            nodes: placed.into_iter().map(|(_, node)| node).collect(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const VIEWPORT: Viewport = Viewport { w: 480, h: 640 };
+    const STAGE: [u8; 3] = [0x1f, 0x23, 0x29];
+
+    fn node(depth: usize, control: &str, name: &str, rect: [f64; 4]) -> UiaNode {
+        UiaNode {
+            depth,
+            control: control.into(),
+            name: Some(name.into()),
+            x: Some(rect[0]),
+            y: Some(rect[1]),
+            w: Some(rect[2]),
+            h: Some(rect[3]),
+            enabled: true,
+            ..UiaNode::default()
+        }
+    }
+
+    /// The modal of the layout tests as the helper reports it on a display of scale 2, with
+    /// the window at the bottom right of the screen.
+    fn modal() -> UiaDump {
+        UiaDump {
+            ready: true,
+            unreadable: 0,
+            nodes: vec![
+                node(0, "Window", "", [2451., 820., 986., 1293.]),
+                node(1, "Group", ANCHOR, [2464., 820., 480., 640.]),
+                node(1, "Window", "World Wide Web", [2524., 948., 360., 384.]),
+                node(2, "Text", "World Wide Web", [2535., 959., 182., 30.]),
+                node(
+                    2,
+                    "Text",
+                    "The World Wide Web (WWW)",
+                    [2535., 997., 338., 300.],
+                ),
+                node(2, "Button", "Dial Modem", [2527., 1287., 354., 42.]),
+                node(3, "Text", "Dial Modem", [2527., 1299., 76., 18.]),
+            ],
+        }
+    }
+
+    fn quad(rect: [f64; 4], background: [u8; 4], radius: f64) -> PaintedQuad {
+        PaintedQuad {
+            rect: Rect {
+                x: rect[0],
+                y: rect[1],
+                w: rect[2],
+                h: rect[3],
+            },
+            background: Some(background),
+            radius,
+            bordered: false,
+        }
+    }
+
+    const WHOLE: [f64; 4] = [0., 0., 480., 640.];
+
+    fn part(rect: [f64; 4], background: [u8; 4], radius: f64, mask: [f64; 4]) -> QuadPart {
+        let rect_of = |[x, y, w, h]: [f64; 4]| Rect { x, y, w, h };
+        QuadPart {
+            rect: rect_of(rect),
+            background: Some(background),
+            radius,
+            bordered: false,
+            mask: rect_of(mask),
+        }
+    }
+
+    /// The four strips GPUI cuts a border of this width into.
+    fn strips(rect: [f64; 4], width: f64) -> [[f64; 4]; 4] {
+        let [x, y, w, h] = rect;
+        [
+            [x, y, w, width],
+            [x, y + h - width, w, width],
+            [x, y + width, width, h - 2. * width],
+            [x + w - width, y + width, width, h - 2. * width],
+        ]
+    }
+
+    fn build(dump: &UiaDump, quads: &[PaintedQuad], styles: &[TextStyle]) -> Value {
+        let tree = Tree::build(VIEWPORT, dump, quads, styles, STAGE).unwrap();
+        serde_json::to_value(tree).unwrap()
+    }
+
+    fn by_path<'a>(tree: &'a Value, path: &str) -> &'a Value {
+        tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["path"] == path)
+            .unwrap_or_else(|| panic!("no node {path} in {tree}"))
+    }
+
+    #[test]
+    fn rectangles_are_measured_from_the_top_left_of_the_viewport() {
+        let tree = build(&modal(), &[], &[]);
+
+        assert_eq!(tree["viewport"], json!({"w": 480, "h": 640}));
+        assert_eq!(
+            *by_path(&tree, "1/0"),
+            json!({
+                "path": "1/0", "kind": "label", "text": "World Wide Web",
+                "x": 71.0, "y": 139.0, "w": 182.0, "h": 30.0,
+                "color": null, "background": null, "font_family": null, "font_size": null,
+                "font_weight": null, "radius": null, "opacity": null, "visible": true
+            })
+        );
+        let paths: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(paths, ["1/0", "1/1", "1/2"], "no window, no anchor");
+    }
+
+    #[test]
+    fn a_window_drawn_larger_than_the_viewport_is_scaled_back() {
+        let dump = UiaDump {
+            ready: true,
+            unreadable: 0,
+            nodes: vec![
+                node(0, "Window", "", [90., 100., 980., 1290.]),
+                node(1, "Group", ANCHOR, [100., 100., 960., 1280.]),
+                node(1, "Text", "Hello", [300., 500., 200., 101.]),
+            ],
+        };
+        let tree = build(&dump, &[], &[]);
+
+        let label = by_path(&tree, "1");
+        assert_eq!(
+            [&label["x"], &label["y"], &label["w"], &label["h"]],
+            [&json!(100.0), &json!(200.0), &json!(100.0), &json!(50.5)]
+        );
+    }
+
+    #[test]
+    fn the_kind_follows_the_control() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        for control in [
+            "Text",
+            "Button",
+            "Edit",
+            "CheckBox",
+            "RadioButton",
+            "ComboBox",
+            "Image",
+            "Group",
+            "Slider",
+        ] {
+            dump.nodes
+                .push(node(1, control, control, [2464., 820., 10., 10.]));
+        }
+        let mut switch = node(1, "Button", "Switch", [2464., 820., 10., 10.]);
+        switch.toggle = Some("On".into());
+        dump.nodes.push(switch);
+        let tree = build(&dump, &[], &[]);
+
+        let kinds: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "label", "button", "input", "checkbox", "radio", "dropdown", "image", "other",
+                "toggle"
+            ],
+            "the group painted nothing, so it is no node"
+        );
+    }
+
+    #[test]
+    fn a_painted_rectangle_gives_its_node_background_and_radius() {
+        let quads = [
+            quad([0., 0., 480., 640.], [0x1f, 0x23, 0x29, 255], 0.),
+            quad([60.4, 128., 359.6, 384.], [255, 255, 255, 255], 12.),
+            quad([63., 467., 354., 42.], [0, 128, 0, 255], 0.),
+        ];
+        let tree = build(&modal(), &quads, &[]);
+
+        let dialog = by_path(&tree, "1");
+        assert_eq!(dialog["kind"], "container");
+        assert_eq!(
+            dialog["text"],
+            Value::Null,
+            "what only holds others has no text"
+        );
+        assert_eq!(dialog["background"], "#ffffffff");
+        assert_eq!(dialog["radius"], 12.0);
+        let button = by_path(&tree, "1/2");
+        assert_eq!(button["background"], "#008000ff");
+        assert_eq!(button["radius"], 0.0);
+        assert_eq!(by_path(&tree, "1/0")["background"], Value::Null);
+        assert_eq!(tree["nodes"].as_array().unwrap().len(), 4, "{tree}");
+    }
+
+    #[test]
+    fn painted_rectangles_without_a_node_are_the_shade_and_containers() {
+        let quads = [
+            quad([0., 0., 480., 640.], [0x1f, 0x23, 0x29, 255], 0.),
+            quad([0., 0., 480., 640.], [0, 0, 0, 153], 0.),
+            quad([60., 128., 360., 384.], [255, 255, 255, 255], 12.),
+            quad([70., 300., 100., 2.], [200, 200, 200, 255], 1.),
+            quad([70., 310., 100., 2.], [0, 0, 0, 0], 0.),
+        ];
+        let tree = build(&modal(), &quads, &[]);
+
+        let shade = by_path(&tree, "q1");
+        assert_eq!(shade["kind"], "shade");
+        assert_eq!(shade["background"], "#00000099");
+        assert_eq!(
+            [&shade["x"], &shade["y"], &shade["w"], &shade["h"]],
+            [&json!(0.0), &json!(0.0), &json!(480.0), &json!(640.0)]
+        );
+        let line = by_path(&tree, "q3");
+        assert_eq!(line["kind"], "container");
+        assert_eq!(line["text"], Value::Null);
+        assert_eq!(line["radius"], 1.0);
+
+        let paths: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            ["q1", "1", "1/0", "1/1", "1/2", "q3"],
+            "painted rectangles in their order, each node after the last rectangle of a node above it; \
+             the colour behind the scene and what cannot be seen are left out"
+        );
+    }
+
+    #[test]
+    fn the_styles_of_the_scene_file_go_to_the_labels_with_their_text() {
+        let mut dump = modal();
+        dump.nodes
+            .push(node(2, "Text", "World Wide Web", [2535., 1340., 100., 20.]));
+        let styles = [
+            TextStyle {
+                text: "World Wide Web".into(),
+                color: Some([0, 0, 0, 255]),
+                font_family: Some("Arial".into()),
+                font_size: Some(24.),
+                font_weight: Some(700),
+            },
+            TextStyle {
+                text: "Dial Modem".into(),
+                color: Some([255, 255, 255, 128]),
+                font_size: Some(14.),
+                font_weight: Some(400),
+                ..TextStyle::default()
+            },
+            TextStyle {
+                text: "World Wide Web".into(),
+                font_size: Some(10.),
+                ..TextStyle::default()
+            },
+        ];
+        let tree = build(&dump, &[], &styles);
+
+        let title = by_path(&tree, "1/0");
+        assert_eq!(title["color"], "#000000ff");
+        assert_eq!(title["font_family"], "Arial");
+        assert_eq!(title["font_size"], 24.0);
+        assert_eq!(title["font_weight"], 700);
+        let again = by_path(&tree, "1/3");
+        assert_eq!(
+            again["font_size"], 10.0,
+            "the second of two equal texts takes the second style"
+        );
+        assert_eq!(again["color"], Value::Null);
+        let button = by_path(&tree, "1/2");
+        assert_eq!(
+            button["color"], "#ffffff80",
+            "a button has the style of its label"
+        );
+        assert_eq!(button["font_size"], 14.0);
+        assert_eq!(button["font_weight"], 400);
+        assert_eq!(button["font_family"], Value::Null);
+        assert_eq!(
+            by_path(&tree, "1/1")["font_size"],
+            Value::Null,
+            "no style for this text"
+        );
+    }
+
+    #[test]
+    fn the_label_of_a_button_is_part_of_the_button() {
+        let tree = build(&modal(), &[], &[]);
+
+        let nodes = tree["nodes"].as_array().unwrap();
+        assert!(nodes.iter().all(|node| node["path"] != "1/2/0"), "{tree}");
+        let button = by_path(&tree, "1/2");
+        assert_eq!(button["kind"], "button");
+        assert_eq!(button["text"], "Dial Modem");
+    }
+
+    #[test]
+    fn what_lies_outside_the_window_is_not_visible() {
+        let mut dump = modal();
+        dump.nodes
+            .push(node(2, "Text", "Below", [2535., 1500., 100., 20.]));
+        dump.nodes
+            .push(node(2, "Text", "Half in", [2400., 900., 100., 20.]));
+        dump.nodes.push(UiaNode {
+            depth: 2,
+            control: "Text".into(),
+            name: Some("Nowhere".into()),
+            ..UiaNode::default()
+        });
+        let quads = [
+            quad([0., 0., 480., 640.], [0x1f, 0x23, 0x29, 255], 0.),
+            quad([500., 10., 20., 20.], [9, 9, 9, 255], 0.),
+        ];
+        let tree = build(&dump, &quads, &[]);
+
+        assert_eq!(by_path(&tree, "1/0")["visible"], true);
+        assert_eq!(by_path(&tree, "1/3")["visible"], false, "below the window");
+        assert_eq!(by_path(&tree, "1/4")["visible"], true, "partly inside");
+        assert_eq!(by_path(&tree, "1/5")["visible"], false, "no rectangle");
+        assert_eq!(
+            by_path(&tree, "q1")["visible"],
+            false,
+            "painted beside the window"
+        );
+    }
+
+    #[test]
+    fn a_rectangle_with_round_corners_comes_in_parts_and_is_one_rectangle() {
+        const CARD: [f64; 4] = [60., 128., 360., 384.];
+        const WHITE: [u8; 4] = [255, 255, 255, 255];
+        let mut parts = vec![part(CARD, WHITE, 0., [72., 140., 336., 360.])];
+        parts.extend(strips(CARD, 12.).map(|strip| part(CARD, WHITE, 12., strip)));
+
+        let painted = PaintedQuad::from_parts(&parts);
+
+        assert_eq!(painted, [quad(CARD, WHITE, 12.)]);
+    }
+
+    #[test]
+    fn a_border_belongs_to_the_rectangle_it_runs_around() {
+        const CARD: [f64; 4] = [60., 128., 360., 384.];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+        let mut parts = vec![
+            part(WHOLE, [0x1f, 0x23, 0x29, 255], 0., WHOLE),
+            part(CARD, [0, 0, 0, 255], 0., WHOLE),
+            part([63., 467., 354., 42.], GREEN, 0., WHOLE),
+        ];
+        // GPUI paints a border without round corners as four rectangles of its colour.
+        parts.extend(strips(CARD, 3.).map(|strip| part(CARD, GREEN, 0., strip)));
+
+        let painted = PaintedQuad::from_parts(&parts);
+
+        let mut card = quad(CARD, [0, 0, 0, 255], 0.);
+        card.bordered = true;
+        assert_eq!(
+            painted,
+            [
+                quad(WHOLE, [0x1f, 0x23, 0x29, 255], 0.),
+                card,
+                quad([63., 467., 354., 42.], GREEN, 0.),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_border_around_nothing_is_a_rectangle_without_a_fill() {
+        const RING: [f64; 4] = [100., 100., 80., 40.];
+        let plain: Vec<QuadPart> = strips(RING, 2.)
+            .map(|strip| part(RING, [200, 0, 0, 255], 0., strip))
+            .into();
+        let round: Vec<QuadPart> = strips(RING, 8.)
+            .map(|strip| {
+                let mut part = part(RING, [200, 0, 0, 0], 8., strip);
+                part.bordered = true;
+                part
+            })
+            .into();
+
+        for (parts, radius) in [(plain, 0.), (round, 8.)] {
+            let painted = PaintedQuad::from_parts(&parts);
+
+            let ring = PaintedQuad {
+                background: None,
+                bordered: true,
+                ..quad(RING, [0; 4], radius)
+            };
+            assert_eq!(painted, [ring]);
+        }
+    }
+
+    #[test]
+    fn two_rectangles_at_one_place_stay_two() {
+        const PLACE: [f64; 4] = [10., 10., 100., 50.];
+        let parts = [
+            part(PLACE, [255, 255, 255, 255], 0., WHOLE),
+            part(PLACE, [0, 0, 255, 128], 0., WHOLE),
+        ];
+
+        let painted = PaintedQuad::from_parts(&parts);
+
+        assert_eq!(
+            painted,
+            [
+                quad(PLACE, [255, 255, 255, 255], 0.),
+                quad(PLACE, [0, 0, 255, 128], 0.)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rectangle_that_its_parent_cuts_in_half_is_still_a_filled_one() {
+        const ROW: [f64; 4] = [60., 400., 360., 200.];
+        let parts = [
+            part(ROW, [9, 9, 9, 255], 0., [60., 128., 360., 384.]),
+            part(
+                [60., 600., 360., 30.],
+                [7, 7, 7, 255],
+                0.,
+                [60., 128., 360., 384.],
+            ),
+        ];
+
+        let painted = PaintedQuad::from_parts(&parts);
+
+        assert_eq!(
+            painted,
+            [quad(ROW, [9, 9, 9, 255], 0.)],
+            "what is cut off whole painted nothing"
+        );
+    }
+
+    #[test]
+    fn two_rectangles_of_one_colour_at_one_place_stay_two() {
+        const CARD: [f64; 4] = [60., 128., 360., 384.];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+        let mut parts = vec![part(CARD, GREEN, 0., WHOLE), part(CARD, GREEN, 0., WHOLE)];
+        parts.extend(strips(CARD, 3.).map(|strip| part(CARD, GREEN, 0., strip)));
+
+        let painted = PaintedQuad::from_parts(&parts);
+
+        let mut second = quad(CARD, GREEN, 0.);
+        second.bordered = true;
+        assert_eq!(
+            painted,
+            [quad(CARD, GREEN, 0.), second],
+            "the border is on the later one"
+        );
+    }
+
+    #[test]
+    fn the_tree_says_where_its_members_come_from() {
+        let mut dump = modal();
+        dump.unreadable = 2;
+        let tree = build(&dump, &[], &[]);
+
+        assert_eq!(tree["sources"]["unreadable_nodes"], 2);
+        for member in [
+            "nodes",
+            "background_and_radius",
+            "text_style",
+            "opacity",
+            "visible",
+            "order",
+        ] {
+            assert!(tree["sources"][member].is_string(), "{member}");
+        }
+    }
+
+    #[test]
+    fn without_the_anchor_there_is_no_tree() {
+        let mut dump = modal();
+        dump.nodes.remove(1);
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], STAGE).unwrap_err();
+        assert!(error.contains(ANCHOR), "{error}");
+
+        let mut dump = modal();
+        dump.ready = false;
+        let error = Tree::build(VIEWPORT, &dump, &[], &[], STAGE).unwrap_err();
+        assert!(error.contains("not ready"), "{error}");
+    }
+
+    #[test]
+    fn a_node_without_a_rectangle_has_none() {
+        let mut dump = modal();
+        dump.nodes[3] = UiaNode {
+            depth: 2,
+            control: "Text".into(),
+            name: Some("Hidden".into()),
+            ..UiaNode::default()
+        };
+        let tree = build(&dump, &[], &[]);
+
+        let hidden = by_path(&tree, "1/0");
+        assert_eq!(hidden["text"], "Hidden");
+        assert_eq!([&hidden["x"], &hidden["w"]], [&Value::Null, &Value::Null]);
+    }
+
+    #[test]
+    fn a_click_goes_to_the_control_and_not_to_its_label() {
+        let nodes = locate(&modal(), VIEWPORT).unwrap();
+
+        let target = click_target(&nodes, "Dial Modem", 0).unwrap();
+        assert_eq!(target.kind, Kind::Button);
+        assert_eq!(target.rect.unwrap().center(), (240.0, 488.0));
+
+        let error = click_target(&nodes, "Dial Modem", 1).unwrap_err();
+        assert!(error.contains("index 1"), "{error}");
+    }
+
+    #[test]
+    fn a_click_on_text_that_is_no_control_goes_to_the_text() {
+        let nodes = locate(&modal(), VIEWPORT).unwrap();
+
+        let target = click_target(&nodes, "World Wide Web", 0).unwrap();
+        assert_eq!(
+            target.path, "1/0",
+            "the text, not the dialog that is named after it"
+        );
+    }
+
+    #[test]
+    fn index_picks_among_controls_with_the_same_text() {
+        let mut dump = modal();
+        dump.nodes
+            .push(node(2, "Button", "Dial Modem", [2527., 1400., 354., 42.]));
+        let nodes = locate(&dump, VIEWPORT).unwrap();
+
+        assert_eq!(click_target(&nodes, "Dial Modem", 0).unwrap().path, "1/2");
+        assert_eq!(click_target(&nodes, "Dial Modem", 1).unwrap().path, "1/3");
+    }
+
+    #[test]
+    fn part_of_the_text_is_enough_when_nothing_has_all_of_it() {
+        let nodes = locate(&modal(), VIEWPORT).unwrap();
+
+        assert_eq!(click_target(&nodes, "dial", 0).unwrap().path, "1/2");
+        assert_eq!(click_target(&nodes, " Dial Modem ", 0).unwrap().path, "1/2");
+    }
+
+    #[test]
+    fn a_text_that_is_not_there_names_what_is() {
+        let nodes = locate(&modal(), VIEWPORT).unwrap();
+
+        let error = click_target(&nodes, "Hang up", 0).unwrap_err();
+        assert!(
+            error.contains("Hang up") && error.contains("Dial Modem"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_control_without_a_rectangle_cannot_be_clicked() {
+        let mut dump = modal();
+        dump.nodes[5].x = None;
+        let nodes = locate(&dump, VIEWPORT).unwrap();
+
+        let error = click_target(&nodes, "Dial Modem", 0).unwrap_err();
+        assert!(error.contains("rectangle"), "{error}");
+    }
+
+    #[test]
+    fn text_goes_to_the_input_with_the_label_or_the_placeholder() {
+        let mut dump = modal();
+        dump.nodes
+            .push(node(2, "Edit", "Email", [2535., 1200., 300., 40.]));
+        let mut placeholder = node(2, "Edit", "", [2535., 1250., 300., 40.]);
+        placeholder.value = Some("Your name".into());
+        dump.nodes.push(placeholder);
+        let nodes = locate(&dump, VIEWPORT).unwrap();
+
+        assert_eq!(input_target(&nodes, "Email").unwrap().path, "1/3");
+        assert_eq!(input_target(&nodes, "Your name").unwrap().path, "1/4");
+        let error = input_target(&nodes, "Phone").unwrap_err();
+        assert!(
+            error.contains("Phone") && error.contains("Email"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_only_input_takes_text_for_any_label() {
+        let mut dump = modal();
+        dump.nodes
+            .push(node(2, "Edit", "", [2535., 1200., 300., 40.]));
+        let nodes = locate(&dump, VIEWPORT).unwrap();
+
+        assert_eq!(input_target(&nodes, "Email").unwrap().path, "1/3");
+    }
+
+    #[test]
+    fn the_output_of_the_helper_is_read() {
+        let text = r#"{"ready":true,"unreadable":0,"nodes":[{"depth":0,"type":"Window","name":"","x":2451.0,"y":820.0,"w":986.0,"h":1293.0,"enabled":true,"offscreen":false,"focused":false,"value":null,"toggle":null,"selected":null},{"depth":1,"type":"Group","name":"scene_shot viewport","x":2464.0,"y":820.0,"w":480.0,"h":640.0,"enabled":true,"offscreen":false,"focused":false,"value":null,"toggle":null,"selected":null}]}"#;
+        let dump: UiaDump = serde_json::from_str(text).unwrap();
+
+        assert_eq!(
+            dump.nodes[1],
+            node(1, "Group", ANCHOR, [2464., 820., 480., 640.])
+        );
+        assert!(locate(&dump, VIEWPORT).unwrap().is_empty());
+    }
+}

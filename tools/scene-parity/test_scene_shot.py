@@ -1,0 +1,262 @@
+"""Runs the real scene_shot on scenes of the layout tests and looks at what it wrote.
+
+    python -I -m unittest discover -s tools/scene-parity -p "test_scene_shot.py"
+
+Each test opens a small window at the bottom right of the screen for a few seconds. The
+window does not take the keyboard and the pointer is not moved. SCENE_SHOT_BIN names a built
+scene_shot to use. Without it the example is built with cargo first, into CARGO_TARGET_DIR.
+"""
+
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+REPO = Path(__file__).resolve().parents[2]
+SCENES = REPO / "crates" / "airship-layout" / "tests" / "fixtures" / "scenes"
+MODAL = SCENES / "modal.json"
+STAGE = (0x1F, 0x23, 0x29)
+
+_binary = None
+
+
+def binary():
+    global _binary
+    if _binary is None:
+        _binary = os.environ.get("SCENE_SHOT_BIN") or build()
+    return _binary
+
+
+def build():
+    built = subprocess.run(
+        ["cargo", "build", "-j", "4", "-p", "airship-gpui", "--example", "scene_shot",
+         "--message-format=json"],
+        cwd=REPO, capture_output=True, text=True, encoding="utf-8", timeout=1800,
+    )
+    if built.returncode != 0:
+        raise RuntimeError("scene_shot does not build:\n" + built.stderr[-4000:])
+    for line in built.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        target = message.get("target", {})
+        if (message.get("reason") == "compiler-artifact" and target.get("name") == "scene_shot"
+                and message.get("executable")):
+            return message["executable"]
+    raise RuntimeError("cargo built no scene_shot executable")
+
+
+def start(*arguments):
+    return subprocess.Popen(
+        [binary(), *map(str, arguments)], cwd=REPO, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, encoding="utf-8",
+    )
+
+
+def finish(process):
+    try:
+        out, err = process.communicate(timeout=120)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        out, err = process.communicate()
+        raise AssertionError("scene_shot did not end:\n" + err[-2000:])
+    return process.returncode, out, err
+
+
+def run(*arguments):
+    return finish(start(*arguments))
+
+
+def colours(picture):
+    return {colour for _count, colour in picture.convert("RGB").getcolors(maxcolors=1 << 24)}
+
+
+class SceneShot(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="scene-shot-test-")
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name)
+
+    def result(self, out=None):
+        return json.loads(((out or self.out) / "result.json").read_text(encoding="utf-8"))
+
+    def flow(self, *steps):
+        path = self.out / "flow.json"
+        path.write_text(json.dumps({"name": "test", "steps": list(steps)}), encoding="utf-8")
+        return path
+
+    def test_a_modal_is_drawn_at_the_size_of_the_viewport(self):
+        code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        with Image.open(self.out / "run" / "open.png") as picture:
+            self.assertEqual(picture.size, (480, 640))
+            seen = colours(picture)
+            self.assertGreater(len(seen), 1, "the picture is one flat colour")
+            self.assertEqual(picture.convert("RGB").getpixel((2, 2)), STAGE,
+                             "the colour behind the scene")
+            self.assertIn((0, 255, 0), seen, "the green border of this modal")
+        result = self.result(self.out / "run")
+        self.assertEqual(result["runner"], "gpui-window")
+        self.assertEqual([step["op"] for step in result["steps"]], ["wait_for", "wait", "shot"])
+        self.assertTrue(all(step["ok"] for step in result["steps"]), result["steps"])
+        self.assertEqual(result["scale"]["picture"], 1)
+
+    def test_the_tree_places_the_parts_of_the_scene(self):
+        code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        tree = json.loads((self.out / "run" / "tree-open.json").read_text(encoding="utf-8"))
+        self.assertEqual(tree["viewport"], {"w": 480, "h": 640})
+        button = next(node for node in tree["nodes"]
+                      if node["kind"] == "button" and node["text"] == "Dial Modem")
+        # 75% by 60% of the viewport, centred, with the button along its lower edge.
+        self.assertTrue(60 <= button["x"] <= 70 and button["x"] + button["w"] <= 420, button)
+        self.assertTrue(400 <= button["y"] and button["y"] + button["h"] <= 512, button)
+        title = next(node for node in tree["nodes"]
+                     if node["kind"] == "label" and node["text"] == "World Wide Web")
+        self.assertLess(title["y"], button["y"])
+        self.assertIsNotNone(title["font_size"])
+
+    def test_a_border_is_part_of_the_node_it_runs_around(self):
+        code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        tree = json.loads((self.out / "run" / "tree-open.json").read_text(encoding="utf-8"))
+        at_the_modal = [node for node in tree["nodes"]
+                        if (node["x"], node["y"], node["w"], node["h"]) == (60, 128, 360, 384)]
+        self.assertEqual([(node["kind"], node["background"]) for node in at_the_modal],
+                         [("container", "#000000ff")],
+                         "the black modal, and no node for its green border")
+
+    def test_the_tree_keeps_text_that_is_not_ascii(self):
+        code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        tree = json.loads((self.out / "run" / "tree-open.json").read_text(encoding="utf-8"))
+        texts = [node["text"] for node in tree["nodes"] if node["text"]]
+        # This paragraph of the scene has an en dash in it.
+        paragraph = next((node for node in tree["nodes"]
+                          if "1993\u20134" in (node["text"] or "")), None)
+        self.assertIsNotNone(paragraph, texts)
+        self.assertEqual(paragraph["color"], "#00ff00ff", "the style the scene declares for it")
+        self.assertEqual(paragraph["font_size"], 16)
+
+    def test_the_viewport_can_have_another_size(self):
+        code, _out, err = run("--scene", MODAL, "--out", self.out / "run", "--viewport", "360x500",
+                              "--background", "#804020")
+
+        self.assertEqual(code, 0, err)
+        with Image.open(self.out / "run" / "open.png") as picture:
+            self.assertEqual(picture.size, (360, 500))
+            self.assertEqual(picture.convert("RGB").getpixel((2, 2)), (0x80, 0x40, 0x20))
+        tree = json.loads((self.out / "run" / "tree-open.json").read_text(encoding="utf-8"))
+        self.assertEqual(tree["viewport"], {"w": 360, "h": 500})
+
+    def test_a_click_on_the_button_closes_the_scene(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene", "timeout_ms": 10000},
+            {"op": "wait", "ms": 800},
+            {"op": "click", "text": "Dial Modem"},
+            {"op": "wait_for", "what": "no_scene", "timeout_ms": 5000},
+            {"op": "wait", "ms": 800},
+            {"op": "shot", "name": "closed"},
+        )
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        result = self.result(self.out / "run")
+        self.assertEqual(code, 0, err + json.dumps(result["steps"], indent=1))
+        with Image.open(self.out / "run" / "closed.png") as picture:
+            self.assertEqual(colours(picture), {STAGE}, "only the colour behind the scene is left")
+        events = [event["event"] for event in result["scene_events"]]
+        self.assertEqual(events[0], "displayed")
+        self.assertEqual(events[-1], "dismissed")
+
+    def test_escape_closes_the_scene(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait", "ms": 800},
+            {"op": "key", "key": "Escape"},
+            {"op": "wait_for", "what": "no_scene", "timeout_ms": 5000},
+        )
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        result = self.result(self.out / "run")
+        self.assertEqual(code, 0, err + json.dumps(result["steps"], indent=1))
+
+    def test_a_step_that_fails_is_reported_and_the_run_goes_on(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "click", "text": "No such button"},
+            {"op": "create"},
+            {"op": "shot", "name": "after"},
+        )
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        self.assertEqual(code, 1, err)
+        steps = self.result(self.out / "run")["steps"]
+        self.assertEqual([step["ok"] for step in steps], [True, False, True, True])
+        self.assertIn("No such button", steps[1]["error"])
+        self.assertTrue(steps[2]["skipped"], "a scene file is drawn without the SDK")
+        self.assertTrue((self.out / "run" / "after.png").exists())
+
+    def test_a_required_step_that_fails_stops_the_run(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait_for", "what": "no_scene", "timeout_ms": 300, "required": True},
+            {"op": "shot", "name": "never"},
+        )
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        self.assertEqual(code, 1, err)
+        result = self.result(self.out / "run")
+        self.assertEqual([step["ok"] for step in result["steps"]], [True, False])
+        self.assertIn("still on screen", result["steps"][1]["error"])
+        self.assertIn("step 1", result["stopped"])
+        self.assertFalse((self.out / "run" / "never.png").exists())
+
+    def test_an_unknown_op_stops_the_run_before_it_starts(self):
+        flow = self.flow({"op": "wait", "ms": 10}, {"op": "fly", "to": "the moon"})
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        self.assertEqual(code, 2)
+        self.assertIn('unknown op "fly"', err)
+        self.assertFalse((self.out / "run" / "result.json").exists())
+
+    def test_a_file_that_is_no_scene_is_refused(self):
+        not_a_scene = self.out / "nothing.json"
+        not_a_scene.write_text('{"name": "nothing"}', encoding="utf-8")
+        code, _out, err = run("--scene", not_a_scene, "--out", self.out / "run")
+
+        self.assertEqual(code, 2)
+        self.assertIn("display_type", err)
+
+    def test_two_at_once_draw_what_each_draws_alone(self):
+        banner = SCENES / "banner.json"
+        alone = {}
+        for scene in (MODAL, banner):
+            code, _out, err = run("--scene", scene, "--out", self.out / f"alone-{scene.stem}")
+            self.assertEqual(code, 0, err)
+            with Image.open(self.out / f"alone-{scene.stem}" / "open.png") as picture:
+                alone[scene.stem] = picture.convert("RGB").tobytes()
+        self.assertNotEqual(alone["modal"], alone["banner"])
+
+        both = [start("--scene", scene, "--out", self.out / f"both-{scene.stem}")
+                for scene in (MODAL, banner)]
+        for process, scene in zip(both, (MODAL, banner)):
+            code, _out, err = finish(process)
+            self.assertEqual(code, 0, err)
+            with Image.open(self.out / f"both-{scene.stem}" / "open.png") as picture:
+                self.assertEqual(picture.convert("RGB").tobytes(), alone[scene.stem],
+                                 f"{scene.stem} differs when another window is open")
+            trees = [json.loads((self.out / f"{run}-{scene.stem}" / "tree-open.json")
+                                .read_text(encoding="utf-8"))["nodes"] for run in ("alone", "both")]
+            self.assertEqual(trees[0], trees[1])
+
+
+if __name__ == "__main__":
+    unittest.main()
