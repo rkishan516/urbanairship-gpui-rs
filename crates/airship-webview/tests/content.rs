@@ -1,16 +1,90 @@
 //! What a scene gets from the app that adds `WebContent`.
 
-use airship_gpui::{SceneExtensions, layout::model::MediaType, scene_view::HostNeed};
+use std::process::Command;
+
+use airship_gpui::{
+    SceneExtensions,
+    layout::model::{AiInference, MediaType},
+    scene_view::HostNeed,
+};
 use airship_webview::WebContent;
+use futures::{FutureExt, future::BoxFuture};
 use gpui::TestAppContext;
+use serde_json::{Value, json};
+
+const VIDEOS: [MediaType; 3] = [MediaType::Video, MediaType::Youtube, MediaType::Vimeo];
+
+/// An app with a web view, a video player and a text model of its own.
+struct Own;
+
+impl SceneExtensions for Own {
+    fn provides(&self, _: HostNeed<'_>) -> bool {
+        true
+    }
+
+    fn text_model(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    fn infer_from_text(&self, text: String, _: AiInference) -> BoxFuture<'static, Option<Value>> {
+        async move { Some(json!(text)) }.boxed()
+    }
+}
 
 #[gpui::test]
 fn videos_play_wherever_pages_show(cx: &mut TestAppContext) {
     let content = cx.update(WebContent::new);
     let shows_pages = content.provides(HostNeed::WebView);
     assert_eq!(shows_pages, content.is_available());
-    for media_type in [MediaType::Video, MediaType::Youtube, MediaType::Vimeo] {
+    for media_type in VIDEOS {
         let plays = content.provides(HostNeed::Video(media_type));
         assert_eq!(plays, shows_pages, "{media_type:?}");
     }
+}
+
+#[gpui::test]
+fn the_text_model_of_the_app_stays_in_use(cx: &mut TestAppContext) {
+    let content = cx.update(WebContent::new).extensions(Own);
+    let inference = serde_json::from_value(json!({
+        "prompt": "Sort it.",
+        "output_schema": { "type": "string" },
+    }));
+
+    assert_eq!(content.text_model(), Some(true));
+    let answer = content.infer_from_text("late".into(), inference.expect("an inference"));
+    assert_eq!(answer.now_or_never().flatten(), Some(json!("late")));
+}
+
+/// Its name is the argument with which the next test starts this program again.
+const WITHOUT_RUNTIME: &str = "without_a_runtime";
+
+#[gpui::test]
+#[ignore = "runs inside `the_views_of_the_app_show_without_a_runtime`"]
+fn without_a_runtime(cx: &mut TestAppContext) {
+    let content = cx.update(WebContent::new);
+    assert!(!content.is_available());
+    assert!(!content.provides(HostNeed::WebView));
+
+    let content = content.extensions(Own);
+    assert!(content.provides(HostNeed::WebView));
+    for media_type in VIDEOS {
+        assert!(
+            content.provides(HostNeed::Video(media_type)),
+            "{media_type:?}"
+        );
+    }
+}
+
+#[test]
+fn the_views_of_the_app_show_without_a_runtime() {
+    let program = std::env::current_exe().expect("the test program");
+    let output = Command::new(program)
+        .args(["--exact", WITHOUT_RUNTIME, "--ignored"])
+        // The loader of WebView2 looks here instead of for the installed runtime.
+        .env("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "C:/no/such/folder")
+        .output()
+        .expect("the test program runs");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "{said}");
 }
