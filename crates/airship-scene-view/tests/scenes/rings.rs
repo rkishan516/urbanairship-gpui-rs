@@ -1,6 +1,6 @@
 //! What shows where the keyboard is. The numbers are those of a browser.
 
-use gpui::{Rgba, TestAppContext, point, px};
+use gpui::{TestAppContext, point, px};
 use serde_json::json;
 
 use crate::banner::message;
@@ -58,28 +58,30 @@ fn every_kind_of_choice_has_the_ring(cx: &mut TestAppContext) {
     assert_eq!(scene.lines_around("news"), BROWSER_RING);
 }
 
+/// It lies over the background and the scroll bar of the area, and below what is in the area.
 #[gpui::test]
 fn a_scroll_area_has_a_blue_line_inside_its_edge(cx: &mut TestAppContext) {
+    let items = vec![
+        sized(json!("100%"), json!(100), empty("#336699")),
+        sized(json!("100%"), json!(3000), label("Text")),
+    ];
     let scroll = json!({
         "type": "scroll_layout", "direction": "vertical",
-        "view": column(vec![sized_box(3000)]),
+        "background_color": hex("#EEEEEE"),
+        "view": list("vertical", items),
     });
     let mut scene = Scene::settled(cx, full(scroll));
-    let edge = scene.at("scroll").origin;
-    let fill = |scene: &mut Scene, inside: f32| {
-        let fill = scene.fill_at(edge + point(px(inside), px(100.)));
-        fill.and_then(|fill| fill.as_solid())
-            .map(|color| u32::from(Rgba::from(color)) >> 8)
-    };
-    assert_eq!(fill(&mut scene, 1.), Some(0xeeeeee));
+    let left = scene.at("scroll").origin;
+    let right = scene.at("scrollbar").top_right();
+    let on_the_box = left + point(px(1.), px(50.));
+    let below_the_box = left + point(px(1.), px(200.));
+    let beside_the_line = left + point(px(3.), px(200.));
+    let on_the_bar = right + point(px(-1.), px(200.));
+    let places = [on_the_box, below_the_box, beside_the_line, on_the_bar];
+    let colors = |scene: &mut Scene| places.map(|place| scene.color_at(place));
+    assert_eq!(colors(&mut scene), [0x336699, 0xeeeeee, 0xeeeeee, 0xfcfcfc]);
     scene.press("tab");
-    assert_eq!(fill(&mut scene, 1.), Some(BLUE));
-    assert_eq!(fill(&mut scene, 3.), Some(0xeeeeee));
-}
-
-fn sized_box(height: u32) -> serde_json::Value {
-    let view = sized(json!("100%"), json!(height), empty("#EEEEEE"));
-    list("vertical", vec![view])
+    assert_eq!(colors(&mut scene), [0x336699, BLUE, 0xeeeeee, BLUE]);
 }
 
 #[gpui::test]

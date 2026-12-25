@@ -193,7 +193,7 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 | What has the focus | Its mark |
 | --- | --- |
 | button, link, checkbox, radio button, toggle, score, a banner that is one button | the ring of the browser |
-| `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above the content |
+| `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above its background and its scroll bar, below what is in it |
 | `pager`, `pager_controller` | the ring of the browser, below what is in it |
 | a page of a pager | none |
 | `text_input`, `dropdown_input` | no ring. The border has 0.7 of its opacity |
