@@ -76,11 +76,29 @@ test('the allow list covers a sign-out only as far as it is described', () => {
   assert.equal(open(batch({}, 400), batch({ set: { device: [] } }, 200)), 0);
   assert.equal(open(batch({}, 200), batch({ set: { device: [] } }, 400)), 1, 'ours is refused');
   assert.equal(open(batch({ set: { device: ['a'] } }, 200), batch({ set: { device: ['a'] } }, 400)), 1, 'ours is refused');
+  assert.equal(open(batch({}, 400), batch({ set: { device: ['a'] } }, 200)), 1, 'ours sets a tag');
+
+  const check = line('POST', '/audience-check', {});
+  assert.equal(open(run(check), run(check, check)), 0);
+  assert.equal(open(run(check), run(check, check, check)), 1, 'ours asks once more');
 });
 
-test('the allow list covers no refusal of a listing in the flow that changes the user', () => {
+test('the allow list covers an unconditional listing only for the user who returns', () => {
   const allow = allowListFrom(readJson('../allow.json'), flows)('user-change');
-  const listing = (status) => [{ method: 'GET', path: '/api/remote-data-contact/web/00000000-0000-4000-8000-000000000001', headers: {}, query: {}, body: null, status }];
-  assert.equal(compare(listing(304), listing(200), { allow }).open, 0);
-  assert.equal(compare(listing(200), listing(401), { allow }).open, 1);
+  const [channel, user, next] = [1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+  const registration = { method: 'PUT', path: `/api/web-channels/${channel}`, headers: {}, query: {}, body: null, status: 200 };
+  const run = (...asked) => [registration, ...asked.map(([contact, status, since]) => ({
+    method: 'GET',
+    path: `/api/remote-data-contact/web/${contact}`,
+    headers: since ? { 'if-modified-since': 'Fri, 25 Dec 2026 04:12:10 GMT' } : {},
+    query: {},
+    body: null,
+    status,
+  }))];
+  const start = [[user, 200], [next, 200]];
+  const open = (left, right) => compare(run(...start, ...left), run(...start, ...right), { allow }).open;
+  assert.equal(open([[user, 304, true]], [[user, 200]]), 0);
+  assert.notEqual(open([[user, 304, true]], [[user, 401]]), 0, 'a refusal');
+  assert.notEqual(open([[next, 304, true]], [[next, 200]]), 0, 'the user who is there');
+  assert.notEqual(open([[user, 304, true], [user, 304, true]], [[user, 200], [user, 200]]), 0, 'the user who has returned');
 });

@@ -57,7 +57,7 @@ This SDK checks an email address 1.5 seconds after the last key, and a button th
 
 ## The allow list
 
-`allow.json` holds the differences that stay. `allow` counts in every flow, `without_window` in the flows that `live_check` runs, `flows.<name>` in one. An entry of `allow` does not count in the flows that its member `except` lists. The page address that the Web SDK sends with an event is accepted this way, except in `event-fields`, where the app sets the interaction itself. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text, and `left`, `right`, `body` for the one case it is about) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons. An entry about the order of two requests can accept nothing in a single run, because their order depends on the pace.
+`allow.json` holds the differences that stay. `allow` counts in every flow, `without_window` in the flows that `live_check` runs, `flows.<name>` in one. An entry of `allow` does not count in the flows that its member `except` lists. The page address that the Web SDK sends with an event is accepted this way, except in `event-fields`, where the app sets the interaction itself. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text, and `left`, `right`, `body`, `about`, `times` for the one case it is for) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons. An entry about the order of two requests can accept nothing in a single run, because their order depends on the pace.
 
 ## Notes
 

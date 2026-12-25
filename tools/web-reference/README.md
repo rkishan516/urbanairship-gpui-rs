@@ -211,7 +211,7 @@ An allow list is a JSON file. Each entry needs a reason and at least one of `end
 
 `part` is one of `request`, `status`, `query`, `headers`, `body`. `kind` is one of `only_left`, `only_right`, `order`, `missing`, `extra`, `type`, `value`. `path` is a JSON path into the body, or the name of a header or of a query parameter.
 
-Three more members narrow an entry to the one case it is for. `left` and `right` are values as the report shows them, for example `"left": 400, "right": 200` for a status. `body` is a part of the body that each request or event with this difference has to have. A list in it has to be as long as the list in the body. When some requests with a difference are covered and others are not, the report lists the two groups apart.
+Five more members narrow an entry to the one case it is for. `left` and `right` are values as the report shows them, for example `"left": 400, "right": 200` for a status or `"right": {"device": []}` for a member of a body. `about` is an id that the path of the requests has to have, by the number the report gives it, for example `<uuid 2>`. The numbers follow the order in which the left recording names the ids. `times` is how many such differences are accepted. One more is open. `body` is a part of the body that each request or event with this difference has to have. A list in it has to be as long as the list in the body. When some requests with a difference are covered and others are not, the report lists the two groups apart.
 
 An entry that matched nothing is listed in the report.
 

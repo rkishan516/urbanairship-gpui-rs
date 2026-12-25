@@ -615,6 +615,26 @@ test('an entry of the allow list can name the values and the body that it is for
   assert.equal(one(report, { part: 'status' }).allowed, null, 'both sides have to have the body');
 });
 
+test('an entry of the allow list can name a whole value, how often it counts and the id it is about', () => {
+  const [ann, ben] = [uuid(1), uuid(2)];
+  const listing = (contact, headers = {}) => ['GET', `/api/remote-data-contact/web/${contact}`, { headers }];
+  const since = { 'if-modified-since': 'Fri, 25 Dec 2026 04:12:10 GMT' };
+  const left = recording('web', [listing(ann), listing(ben, since), listing(ann, since), listing(ann, since)]);
+  const right = recording('gpui', [listing(uuid(8)), listing(uuid(9)), listing(uuid(8)), listing(uuid(8))]);
+  const openPairs = (left, right, entry) => found(compare(left, right, { allow: [{ reason: 'Known', ...entry }] }), { allowed: null }).flatMap((difference) => difference.pairs);
+  const missing = { part: 'headers', kind: 'missing', path: 'if-modified-since' };
+  assert.deepEqual(openPairs(left, right, missing), []);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 1>' }), [2]);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 2>' }), [3, 4]);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 1>', times: 1 }), [2, 4]);
+  assert.deepEqual(openPairs(left, right, { ...missing, about: '<uuid 3>' }), [2, 3, 4]);
+
+  const tags = (set) => recording('web', [['PUT', '/api/channels', { body: { tags: set === undefined ? {} : { set } } }]]);
+  const emptied = { part: 'body', path: '$.tags.set', right: { device: [] } };
+  assert.deepEqual(openPairs(tags(), tags({ device: [] }), emptied), []);
+  for (const other of [{ device: ['a'] }, { device: [], plan: [] }, { plan: [] }, {}]) assert.deepEqual(openPairs(tags(), tags(other), emptied), [1], JSON.stringify(other));
+});
+
 test('the text report prints the differences and the rules that hid the rest', () => {
   const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-appkey': APP_KEY }, body: { channel: { device_type: 'web' } } }]]);
   const right = recording('gpui', [['POST', '/api/web-channels', { body: { channel: { device_type: 'desktop' } } }]]);
@@ -698,6 +718,11 @@ test('the tool refuses an allow list it cannot trust', () => {
   assert.match(unknown.stderr, /"header"/);
   for (const vague of [{ left: 400 }, { body: { tags: {} } }]) assert.equal(runTool(lines, lines, { allow: { allow: [{ ...vague, reason: 'Names no place' }] } }).code, 2);
   assert.equal(runTool(lines, lines, { allow: { allow: [{ part: 'status', body: 'tags', reason: 'A body is not text' }] } }).code, 2);
+  for (const [unusable, said] of [[{ times: 0 }, /times/], [{ times: '1' }, /times/], [{ about: 'user' }, /about/]]) {
+    const refused = runTool(lines, lines, { allow: { allow: [{ part: 'headers', ...unusable, reason: 'States what cannot be checked' }] } });
+    assert.equal(refused.code, 2);
+    assert.match(refused.stderr, said);
+  }
   const everything = runTool(lines, lines, { allow: { allow: [{ reason: 'Covers all there is' }] } });
   assert.equal(everything.code, 2);
   const notJson = runTool(lines, lines, { allow: 'allow everything' });

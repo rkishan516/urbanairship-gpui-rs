@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { readRecording } from './lib/recording.mjs';
 import { APART, fromEvent, fromRequest, gapsDisagree, matchIds, secondsOf, SPAN_PLAY, spansDisagree, startOf, TIME_PLAY, timesDisagree } from './lib/relations.mjs';
 
@@ -298,8 +299,9 @@ function kindsOfIds(lines) {
 }
 
 /**
- * The places where the ids, times and spans of the pairs do not relate to each other as they do
- * in the other recording, though each looks right by itself.
+ * `broken`: the places where the ids, times and spans of the pairs do not relate to each other as
+ * they do in the other recording, though each looks right by itself. `matched`: which ids belong
+ * together, as `matchIds` tells.
  */
 function brokenRelations(pairs, sides) {
   const ids = [];
@@ -377,7 +379,7 @@ function brokenRelations(pairs, sides) {
   for (const { pair, part, path, left, right } of spans) {
     if (spansDisagree(Number(left), Number(right), moments)) report(pair, part, path, left, right);
   }
-  return broken;
+  return { broken, matched };
 }
 
 const notCompared = (header) =>
@@ -497,16 +499,39 @@ function holds(body, wanted) {
 const PLACES = ['endpoint', 'part', 'kind', 'path'];
 const SHOWN = ['left', 'right'];
 
-const covers = (entry, difference, units) =>
+/** Whether the path of a request has the id that the report calls `name`. */
+const isAbout = (unit, name, nameOf) => (unit.line?.path ?? '').split('/').some((segment) => isId(segment) && nameOf(segment.toLowerCase()) === name);
+
+const covers = (entry, difference, units, names) =>
   PLACES.every((member) => entry[member] === undefined || glob(entry[member]).test(difference[member])) &&
-  SHOWN.every((side) => entry[side] === undefined || entry[side] === difference[side]) &&
-  (entry.body === undefined || units.every((unit) => holds(unit.body, entry.body)));
+  SHOWN.every((side) => entry[side] === undefined || isDeepStrictEqual(entry[side], difference[side])) &&
+  (entry.about === undefined || SHOWN.every((side) => !units[side] || isAbout(units[side], entry.about, names[side]))) &&
+  (entry.body === undefined || SHOWN.every((side) => !units[side] || holds(units[side].body, entry.body)));
+
+/** Hands out the reasons of an allow list. An entry with `times` accepts no more than that many. */
+class Acceptance {
+  constructor(allow, names) {
+    this.allow = allow;
+    this.names = names;
+    this.used = new Set();
+    this.remaining = new Map(allow.map((entry) => [entry, entry.times ?? Infinity]));
+  }
+
+  reasonFor(difference, units) {
+    const covering = this.allow.filter((entry) => this.remaining.get(entry) > 0 && covers(entry, difference, units, this.names));
+    if (covering.length === 0) return null;
+    covering.forEach((entry) => this.used.add(entry));
+    this.remaining.set(covering[0], this.remaining.get(covering[0]) - 1);
+    return covering[0].reason;
+  }
+}
 
 /**
  * Checks an allow list and returns its entries. Each entry names differences by `endpoint`,
  * `part`, `kind` and `path`, where `*` stands for any text and a member left out for anything, and
  * says in `reason` why they are accepted. `left` and `right` narrow it to a value as the report
- * shows it, `body` to requests or events that have what it has.
+ * shows it, `body` to requests or events that have what it has, `about` to requests with that id in
+ * their path, such as `<uuid 2>`, and `times` to so many differences.
  */
 export function allowEntries(parsed) {
   if (!Array.isArray(parsed?.allow)) throw new UsageError('an allow list is an object with a list named "allow"');
@@ -518,13 +543,15 @@ export function allowEntries(parsed) {
         if (value === null || typeof value !== 'object') throw new UsageError(`${where}: "body" is not an object or a list`);
         continue;
       }
-      if (SHOWN.includes(member)) {
-        if (value !== null && typeof value === 'object') throw new UsageError(`${where}: "${member}" is not a single value`);
+      if (SHOWN.includes(member)) continue;
+      if (member === 'times') {
+        if (!Number.isInteger(value) || value < 1) throw new UsageError(`${where}: "times" is not a whole number from 1`);
         continue;
       }
-      if (![...PLACES, 'reason'].includes(member)) throw new UsageError(`${where} has the unknown member "${member}"`);
+      if (![...PLACES, 'about', 'reason'].includes(member)) throw new UsageError(`${where} has the unknown member "${member}"`);
       if (typeof value !== 'string') throw new UsageError(`${where}: "${member}" is not text`);
     }
+    if (entry.about !== undefined && !/^<uuid \d+>$/.test(entry.about)) throw new UsageError(`${where}: "about" is not an id like <uuid 2>`);
     if (!entry.reason?.trim()) throw new UsageError(`${where} gives no reason`);
     if (PLACES.every((member) => entry[member] === undefined)) {
       throw new UsageError(`${where} names no place, so it would cover every difference`);
@@ -552,22 +579,8 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     }
   }
 
-  const used = new Set();
-  const reasonFor = (difference, units) => {
-    const covering = allow.filter((entry) => covers(entry, difference, units));
-    covering.forEach((entry) => used.add(entry));
-    return covering[0]?.reason ?? null;
-  };
-  const merged = new Map();
-  const add = (endpoint, part, difference, { pair, left, right }) => {
-    const allowed = reasonFor({ endpoint, part, ...difference }, [left, right].filter(Boolean));
-    const key = JSON.stringify([endpoint, part, difference.kind, difference.path, difference.left, difference.right, difference.left_type, allowed]);
-    if (!merged.has(key)) merged.set(key, { endpoint, part, ...difference, pairs: [], left_seq: [], right_seq: [], allowed });
-    const entry = merged.get(key);
-    if (pair !== undefined) entry.pairs.push(pair);
-    if (left) entry.left_seq.push(left.seq);
-    if (right) entry.right_seq.push(right.seq);
-  };
+  const noted = [];
+  const add = (endpoint, part, difference, where) => noted.push({ endpoint, part, difference, where });
 
   const pairsOf = new Map();
   const entryPairs = [];
@@ -617,7 +630,8 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     for (const right of units.right.slice(paired)) add(endpoint, 'request', { kind: 'only_right', path: '' }, { right });
   }
 
-  for (const { pair, part, difference } of brokenRelations(compared, sides)) add(pair.endpoint, part, difference, pair.where);
+  const { broken, matched } = brokenRelations(compared, sides);
+  for (const { pair, part, difference } of broken) add(pair.endpoint, part, difference, pair.where);
 
   for (const pairs of streams.values()) {
     const place = (moved, side) => {
@@ -629,6 +643,18 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     for (const moved of outOfOrder(pairs)) {
       add(moved.endpoint, 'request', { kind: 'order', path: '', left: place(moved, 'left'), right: place(moved, 'right') }, moved);
     }
+  }
+
+  const acceptance = new Acceptance(allow, matched);
+  const merged = new Map();
+  for (const { endpoint, part, difference, where: { pair, left, right } } of noted) {
+    const allowed = acceptance.reasonFor({ endpoint, part, ...difference }, { left, right });
+    const key = JSON.stringify([endpoint, part, difference.kind, difference.path, difference.left, difference.right, difference.left_type, allowed]);
+    if (!merged.has(key)) merged.set(key, { endpoint, part, ...difference, pairs: [], left_seq: [], right_seq: [], allowed });
+    const entry = merged.get(key);
+    if (pair !== undefined) entry.pairs.push(pair);
+    if (left) entry.left_seq.push(left.seq);
+    if (right) entry.right_seq.push(right.seq);
   }
 
   const differences = [...merged.values()];
@@ -646,7 +672,7 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
       covered: differences.filter((difference) => difference.endpoint === endpoint && difference.allowed !== null).length,
     })),
     differences,
-    unused_allow: allow.filter((entry) => !used.has(entry)),
+    unused_allow: allow.filter((entry) => !acceptance.used.has(entry)),
     rules: RULES,
   };
 }
