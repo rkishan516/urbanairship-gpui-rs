@@ -1,12 +1,15 @@
 //! An app with the SDK, the server it talks to, and somebody in front of it.
 
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use airship_core::{
-    ReqwestTransport,
+    HttpRequest, HttpResponse, ReqwestTransport, Transport,
     testing::{TEST_EPOCH_MS, TestClock},
 };
 use airship_gpui::{
@@ -27,11 +30,36 @@ const SDK_TICK: Duration = Duration::from_millis(100);
 const GPUI_TICK: Duration = Duration::from_millis(10);
 const PATIENCE: Duration = Duration::from_secs(90);
 
+/// Counts the requests that wait for an answer. The server needs real time for one, in which a
+/// busy machine lets the SDK's clock run past every time limit of the SDK.
+struct CountedTransport {
+    inner: ReqwestTransport,
+    waiting: Arc<AtomicUsize>,
+}
+
+struct Waiting(Arc<AtomicUsize>);
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait::async_trait]
+impl Transport for CountedTransport {
+    async fn send(&self, request: HttpRequest) -> airship_core::Result<HttpResponse> {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let _waiting = Waiting(self.waiting.clone());
+        self.inner.send(request).await
+    }
+}
+
 pub struct World {
     pub server: MockServer,
     pub clock: TestClock,
     storage: MemoryStorage,
     runtime: Runtime,
+    pub requests: Arc<AtomicUsize>,
 }
 
 impl World {
@@ -42,6 +70,7 @@ impl World {
             server: futures::executor::block_on(start).unwrap(),
             clock: TestClock::new(TEST_EPOCH_MS),
             storage: MemoryStorage::default(),
+            requests: Arc::default(),
             runtime,
         }
     }
@@ -72,7 +101,10 @@ impl World {
             self.runtime.clone(),
             Arc::new(self.clock.clone()),
             Arc::new(self.storage.clone()),
-            Arc::new(ReqwestTransport::new().unwrap()),
+            Arc::new(CountedTransport {
+                inner: ReqwestTransport::new().unwrap(),
+                waiting: self.requests.clone(),
+            }),
             "en-US".parse().unwrap(),
         );
         Options::with_core(core.unwrap()).push_server(self.server.push_url().parse().unwrap())
@@ -92,6 +124,7 @@ impl World {
             airship,
             server: self.server,
             clock: self.clock,
+            requests: self.requests,
             page,
             window,
         };
@@ -112,6 +145,7 @@ pub struct App {
     pub airship: Airship,
     pub server: MockServer,
     pub clock: TestClock,
+    pub requests: Arc<AtomicUsize>,
     pub page: Entity<Page>,
     pub window: VisualTestContext,
 }
@@ -154,7 +188,9 @@ impl App {
     /// Lets a little time pass for everybody.
     fn tick(&mut self) {
         std::thread::sleep(Duration::from_millis(1));
-        self.clock.advance(SDK_TICK);
+        if self.requests.load(Ordering::SeqCst) == 0 {
+            self.clock.advance(SDK_TICK);
+        }
         self.window.executor().advance_clock(GPUI_TICK);
         // Animations go on with the next frame, which nobody else asks for.
         for window in self.window.windows() {
@@ -218,8 +254,11 @@ impl App {
 
     pub fn opt_in(&mut self) {
         let airship = self.airship.clone();
-        self.wait_for(async move { airship.push().register().await })
-            .unwrap();
+        let registered = self
+            .window
+            .spawn(async move |_| airship.push().register().await);
+        self.until_opted_in();
+        self.wait_for(registered).unwrap();
         self.until("subscription at the server", |app| {
             let channel = app.server.channel(&app.channel_id())?;
             (channel.registration["opt_in"] == true).then_some(())
