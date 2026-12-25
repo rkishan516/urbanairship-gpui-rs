@@ -64,6 +64,24 @@ fn a_container_cuts_a_child_that_is_too_large(cx: &mut TestAppContext) {
     assert_eq!(blue, [[0., 10., 50., 20.]], "it is in the middle");
 }
 
+/// As in a browser. Two pixels of the screen are one point here.
+#[gpui::test]
+fn an_edge_halfway_between_two_pixels_goes_right_and_down(cx: &mut TestAppContext) {
+    let small = stack(vec![red(json!(15.5), json!(15.5))]);
+    let [red_boxes, _] = seen(cx, placed(json!(100), json!(100), small));
+    assert_eq!(red_boxes, [[42.5, 42.5, 15.5, 15.5]]);
+
+    let size = json!({ "width": 299.5, "height": 199.5 });
+    let mut scene = modal(json!({ "size": size }), json!({}), empty("#FF0000"));
+    scene["presentation"]["default_placement"]["shade_color"] = hex("#0000FF");
+    let mut scene = Scene::settled(cx, layout(&scene));
+    scene.resize_window(1000., 800.);
+    assert_eq!(scene.at("panel").origin, point(px(350.5), px(300.5)));
+    let shade = scene.at("shade");
+    assert_eq!(shade.origin, point(px(0.), px(0.)));
+    assert_eq!(shade.size, gpui::size(px(1000.), px(800.)));
+}
+
 #[gpui::test]
 fn a_row_or_column_cuts_what_does_not_fit(cx: &mut TestAppContext) {
     let row = list(

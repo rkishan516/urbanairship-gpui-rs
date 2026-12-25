@@ -121,6 +121,18 @@ deferred(
 
 If the host renders nothing of the SDK, open a window of your own instead.
 
+## Whole pixels
+
+- GPUI rounds the lengths of a style to whole device pixels before the layout, and the edges of each
+  box after it. Percentages, flex shares and what is centred keep their fractions in between. (S)
+- A half goes to the left and up. In a browser it goes to the right and down. A box of 33 px in the
+  middle of one of 60 px starts at 13 px in GPUI and at 14 px in a browser. (S, W)
+- `airship-scene-view` therefore moves a modal or a banner by 1/256 of a device pixel. An embedded
+  scene stays, because the app's boxes around it round as GPUI does. A line of one pixel could show
+  between them and a moved scene.
+- Boxes in a row end elsewhere than in a browser where a length is no whole number of device pixels.
+  With the display at 125 %, 20 boxes of 5 px take 120 device pixels here and 125 there. (S)
+
 ## Round corners
 
 - A content mask is a rectangle. `overflow_hidden` on a div with round corners cuts its children
