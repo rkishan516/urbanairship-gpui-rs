@@ -428,7 +428,7 @@ async fn happen(device: &Device, trigger: &str) {
         "url_match" => {
             device
                 .automation
-                .set_url(&"app://main/shop".parse().unwrap());
+                .set_url(&"app://main/shop".parse().expect("a URL"));
             settle().await;
         }
         _ => {
