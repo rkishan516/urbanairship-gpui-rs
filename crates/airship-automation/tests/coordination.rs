@@ -131,6 +131,22 @@ async fn the_host_decides_when() {
 }
 
 #[tokio::test]
+async fn a_message_the_host_held_back_is_offered_again_after_a_pause() {
+    let device = Device::with(json!([modal("m", json!({}))])).await;
+    let host = Arc::new(Host::default());
+    device.automation.set_display_delegate(Some(host.clone()));
+    device.custom_event("go").await;
+    assert_eq!(host.calls(), ["ready? m"]);
+    device.automation.pause();
+    settle().await;
+    host.is_ready.store(true, Ordering::Relaxed);
+    device.automation.resume();
+    settle().await;
+    assert_eq!(host.calls(), ["ready? m", "will m"]);
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
 async fn a_refused_message_lets_others_pass() {
     struct Picky;
     #[async_trait]

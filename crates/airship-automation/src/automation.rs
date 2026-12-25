@@ -111,8 +111,10 @@ impl InAppAutomation {
         self.change(|settings| settings.is_paused = true);
     }
 
+    /// Lets messages show again. The display delegate is asked again about those it held back.
     pub fn resume(&self) {
         self.change(|settings| settings.is_paused = false);
+        self.notify_display_conditions_changed();
     }
 
     pub fn is_paused(&self) -> bool {
