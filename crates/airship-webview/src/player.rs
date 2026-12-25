@@ -267,6 +267,8 @@ const players = {
     video.muted = config.muted;
     video.loop = config.loop;
     video.style.objectFit = config.fit;
+    // Without a filter the browser hands the playing video to Windows, with black bars beside it.
+    video.style.filter = "brightness(1)";
     video.addEventListener("canplay", () => ready(!video.paused, video.muted), { once: true });
     video.addEventListener("play", () => playing.hear(true));
     video.addEventListener("pause", () => {

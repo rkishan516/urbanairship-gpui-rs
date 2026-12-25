@@ -142,7 +142,8 @@ fn a_video_file_is_shown_with_the_settings_of_the_scene() {
         settings(),
         "report({ shown: shown === video, src: video.src, controls: video.controls, \
          autoplay: video.autoplay, muted: video.muted, loop: video.loop, \
-         inline: video.playsInline, fit: video.style.objectFit });",
+         inline: video.playsInline, fit: video.style.objectFit, \
+         filter: video.style.filter });",
     ) else {
         return;
     };
@@ -152,6 +153,7 @@ fn a_video_file_is_shown_with_the_settings_of_the_scene() {
         json!({
             "shown": true, "src": "https://example.com/a.mp4", "controls": true,
             "autoplay": true, "muted": true, "loop": true, "inline": true, "fit": "contain",
+            "filter": "brightness(1)",
         })
     );
 }
