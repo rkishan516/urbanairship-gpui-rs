@@ -46,7 +46,7 @@ pub enum BarPress {
     Up(Point<Pixels>),
 }
 
-type BarHandler = Rc<dyn Fn(&BarPress, &mut Window, &mut App)>;
+pub(crate) type BarHandler = Rc<dyn Fn(&BarPress, &mut Window, &mut App)>;
 
 /// An area that scrolls along one axis.
 pub struct ScrollArea {

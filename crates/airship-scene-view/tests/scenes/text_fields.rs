@@ -121,6 +121,13 @@ fn a_text_area_without_a_size_grows_inside_its_container(cx: &mut TestAppContext
         let is_full = widest - 48. < size.width.as_f32() && size.width.as_f32() <= widest + 0.26;
         assert!(is_full, "{size:?} of {widest}");
         assert!(size.height > px(60.), "{size:?}");
+        // A word that is wider than the row breaks too.
+        scene.fill("notes", &"m".repeat(60));
+        let size = scene.at("notes").size;
+        assert!(
+            size.width.as_f32() <= widest + 0.26 && size.height > px(40.),
+            "{size:?}"
+        );
     }
 }
 

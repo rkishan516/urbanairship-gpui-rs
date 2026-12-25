@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::bar::{Palette, Sizes};
-use super::{Bar, Inner, ScrollState, listen_to_wheel};
+use super::{Bar, BarHandler, Inner, ScrollState, listen_to_wheel};
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 
 /// How the bar of a field looks and where it is.
@@ -129,7 +129,13 @@ impl ScrollState {
         listen_to_wheel(Axis::Vertical, &self.0, hitbox, first, window);
     }
 
-    pub(crate) fn paint_bar(&self, laid: &mut LaidBar, window: &mut Window, cx: &mut App) {
+    pub(crate) fn paint_bar(
+        &self,
+        laid: &mut LaidBar,
+        on_bar: Option<BarHandler>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let LaidBar {
             plate,
             bar,
@@ -138,6 +144,6 @@ impl ScrollState {
         plate.paint(window, cx);
         let active = bar.active(Axis::Vertical, &self.0, window);
         bar.paint(Axis::Vertical, *palette, active, window);
-        bar.listen_to_pointer(Axis::Vertical, &self.0, active, None, window);
+        bar.listen_to_pointer(Axis::Vertical, &self.0, active, on_bar, window);
     }
 }

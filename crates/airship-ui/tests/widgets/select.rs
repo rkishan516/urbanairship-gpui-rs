@@ -166,6 +166,75 @@ fn keys_highlight_in_the_open_options_until_they_close(cx: &mut TestAppContext) 
 
 /// The mouse shows an option, and only a click on it chooses.
 #[gpui::test]
+fn shift_and_control_change_what_some_keys_do(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    press(cx, "tab");
+    let mut after = |keys: &'static str| {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        select.update(cx, |select, cx| select.set_selected(Some("india"), cx));
+        let seen = after_each(&select, keys, cx);
+        press(cx, "escape");
+        seen
+    };
+    for (keys, chosen) in [
+        ("f4 up enter", "germany*"),
+        ("f4 shift-up enter", "germany*"),
+        ("f4 ctrl-up enter", "germany*"),
+        ("f4 shift-down enter", "indonesia*"),
+        ("f4 ctrl-down enter", "indonesia*"),
+        ("f4 shift-home enter", "åland*"),
+        ("f4 ctrl-home enter", "åland*"),
+        ("f4 shift-end enter", "nepal*"),
+        ("f4 ctrl-end enter", "nepal*"),
+        ("f4 shift-pageup enter", "åland*"),
+        ("f4 ctrl-pageup enter", "åland*"),
+        ("f4 shift-pagedown enter", "nepal*"),
+        ("f4 ctrl-pagedown enter", "nepal*"),
+        ("f4 up shift-enter", "germany*"),
+        ("f4 up ctrl-enter", "germany*"),
+        ("f4 up alt-enter", "germany*"),
+        ("f4 up shift-escape", "germany*"),
+        ("f4 shift-f4 enter", "india"),
+        ("f4 shift-right enter", "india"),
+        ("f4 ctrl-right enter", "india"),
+        ("f4 shift-space enter", "india"),
+        ("f4 ctrl-space enter", "india"),
+    ] {
+        let seen = after(keys);
+        assert!(seen[1].ends_with(" open"), "{seen:?}");
+        assert!(seen[2].ends_with(&format!(": {chosen}")), "{seen:?}");
+    }
+    for (key, now) in [
+        ("shift-enter", "india open"),
+        ("shift-space", "india open"),
+        ("shift-f4", "india open"),
+        ("ctrl-enter", "india"),
+        ("ctrl-space", "india"),
+        ("ctrl-f4", "india"),
+        ("alt-enter", "india"),
+        ("down", "indonesia*"),
+        ("shift-down", "india"),
+        ("ctrl-down", "india"),
+        ("up", "germany*"),
+        ("shift-up", "india"),
+        ("ctrl-up", "india"),
+        ("home", "åland*"),
+        ("shift-home", "india"),
+        ("ctrl-home", "india"),
+        ("end", "nepal*"),
+        ("shift-end", "india"),
+        ("pagedown", "nepal*"),
+        ("shift-pagedown", "india"),
+        ("ctrl-pagedown", "india"),
+        ("pageup", "åland*"),
+        ("shift-pageup", "india"),
+        ("ctrl-pageup", "india"),
+    ] {
+        assert_eq!(after(key), [format!("{key}: {now}")]);
+    }
+}
+
+#[gpui::test]
 fn the_option_under_the_mouse_is_not_chosen_by_escape(cx: &mut TestAppContext) {
     let (select, _, cx) = host(cx);
     press(cx, "tab enter down");
@@ -312,6 +381,66 @@ fn a_disabled_select_does_not_open(cx: &mut TestAppContext) {
     click(cx, "select");
     press(cx, "tab enter");
     assert!(!is_open(&select, cx));
+}
+
+#[gpui::test]
+fn a_select_that_is_disabled_while_open_chooses_what_the_keys_led_to(cx: &mut TestAppContext) {
+    for (keys, chosen) in [("tab f4 down down", Some("germany")), ("tab f4", None)] {
+        let mut cx = cx.clone();
+        let (select, _, cx) = host(&mut cx);
+        press(cx, keys);
+        let mut events = cx.events(&select);
+        select.update(cx, |select, cx| select.set_disabled(true, cx));
+        cx.run_until_parked();
+        assert!(!is_open(&select, cx));
+        assert_eq!(selected(&select, cx).as_deref(), chosen);
+        let changes = std::iter::from_fn(|| events.try_recv().ok()).count();
+        assert_eq!(changes, usize::from(chosen.is_some()));
+        press(cx, "down");
+        select.update(cx, |select, cx| select.set_disabled(false, cx));
+        cx.run_until_parked();
+        assert!(!is_open(&select, cx));
+        assert_eq!(selected(&select, cx).as_deref(), chosen);
+    }
+}
+
+#[gpui::test]
+fn new_options_leave_the_list_open_at_the_same_option(cx: &mut TestAppContext) {
+    let country = |name: &str| SelectOption::new(name.to_lowercase(), name.to_owned());
+    // The keys have led to India by then.
+    for (now, key, chosen) in [
+        (
+            &["Germany", "India", "Nepal", "Oman"][..],
+            "escape",
+            "india*",
+        ),
+        (&["Germany", "India", "Nepal"], "escape", "india*"),
+        (&["Åland", "Chad", "Germany", "India"], "escape", "india*"),
+        (&["India", "Nepal"], "enter", "india*"),
+        // India is gone, so the list is as if it had just been opened.
+        (&["Germany", "Nepal"], "escape", "germany"),
+        (&["Germany", "Nepal"], "enter", "germany"),
+        (&["Germany", "Nepal"], "down", "germany open"),
+        (&["Chad"], "enter", "none"),
+    ] {
+        let mut cx = cx.clone();
+        let (select, _, cx) = host(&mut cx);
+        select.update(cx, |select, cx| {
+            select.set_options(["Germany", "India", "Nepal"].map(country).into(), cx);
+            select.set_selected(Some("germany"), cx);
+        });
+        press(cx, "tab f4 down");
+        select.update(cx, |select, cx| {
+            select.set_options(now.iter().map(|name| country(name)).collect(), cx)
+        });
+        cx.run_until_parked();
+        assert!(is_open(&select, cx), "{now:?}");
+        assert_eq!(
+            after_each(&select, key, cx),
+            [format!("{key}: {chosen}")],
+            "{now:?}"
+        );
+    }
 }
 
 /// A select with a choice that the user can take back.
@@ -488,6 +617,7 @@ fn the_options_leave_the_control_in_sight(cx: &mut TestAppContext) {
         let list = list.expect("the options are drawn").bounds;
         let edges = [list.top(), list.bottom()].map(|it| it.as_f32() / quads.1);
         assert_eq!(edges, [from, to], "{count} options at {top}");
+        press(cx, "escape");
     }
 }
 
@@ -564,6 +694,7 @@ fn the_options_are_as_wide_as_their_longest_name(cx: &mut TestAppContext) {
         let quads = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
         let list = quads.0.iter().find(|quad| quad.border_color == border);
         let list = list.expect("the options are drawn").bounds;
+        press(cx, "escape");
         let width = list.size.width.as_f32() / quads.1;
         (width, list.size.height.as_f32() / quads.1, texts)
     };

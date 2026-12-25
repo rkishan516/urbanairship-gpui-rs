@@ -11,6 +11,9 @@
 //! | Space | opens, or belongs to what is typed | nothing, or belongs to what is typed |
 //! | F4 | opens | nothing |
 //! | Alt with Up or Down | opens | chooses and closes |
+//! | Shift with Enter, Space, F4 or Escape | as without it | as without it |
+//! | Control or Alt with Enter | nothing | chooses and closes |
+//! | Shift or Control with a key that steps up or down | nothing | as without it |
 //! | Escape, Tab | as anywhere else | chooses and closes |
 //!
 //! Closed, each step is a choice of its own. Open, a step only highlights, and closing chooses.

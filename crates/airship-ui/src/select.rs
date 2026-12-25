@@ -43,8 +43,9 @@ struct Ignore;
 const CONTEXT: &str = "AirshipSelect";
 
 pub(crate) fn bind_keys(cx: &mut App) {
-    let both: [(&str, Box<dyn Action>); 7] = [
+    let both: [(&str, Box<dyn Action>); 8] = [
         ("space", Box::new(TypeSpace)),
+        ("shift-space", Box::new(TypeSpace)),
         ("down", Box::new(StepOption(Step::Next))),
         ("up", Box::new(StepOption(Step::Previous))),
         ("pagedown", Box::new(StepOption(Step::PageDown))),
@@ -53,18 +54,36 @@ pub(crate) fn bind_keys(cx: &mut App) {
         ("end", Box::new(StepOption(Step::Last))),
     ];
     bind(CONTEXT, both, cx);
-    let closed: [(&str, Box<dyn Action>); 6] = [
+    let closed: [(&str, Box<dyn Action>); 8] = [
         ("enter", Box::new(OpenOptions)),
+        ("shift-enter", Box::new(OpenOptions)),
         ("f4", Box::new(OpenOptions)),
+        ("shift-f4", Box::new(OpenOptions)),
         ("alt-down", Box::new(OpenOptions)),
         ("alt-up", Box::new(OpenOptions)),
         ("right", Box::new(StepOption(Step::Next))),
         ("left", Box::new(StepOption(Step::Previous))),
     ];
     bind(&format!("{CONTEXT} && options == closed"), closed, cx);
-    let open: [(&str, Box<dyn Action>); 8] = [
+    let open: [(&str, Box<dyn Action>); 24] = [
+        ("shift-down", Box::new(StepOption(Step::Next))),
+        ("ctrl-down", Box::new(StepOption(Step::Next))),
+        ("shift-up", Box::new(StepOption(Step::Previous))),
+        ("ctrl-up", Box::new(StepOption(Step::Previous))),
+        ("shift-pagedown", Box::new(StepOption(Step::PageDown))),
+        ("ctrl-pagedown", Box::new(StepOption(Step::PageDown))),
+        ("shift-pageup", Box::new(StepOption(Step::PageUp))),
+        ("ctrl-pageup", Box::new(StepOption(Step::PageUp))),
+        ("shift-home", Box::new(StepOption(Step::First))),
+        ("ctrl-home", Box::new(StepOption(Step::First))),
+        ("shift-end", Box::new(StepOption(Step::Last))),
+        ("ctrl-end", Box::new(StepOption(Step::Last))),
         ("enter", Box::new(ChooseOption)),
+        ("shift-enter", Box::new(ChooseOption)),
+        ("ctrl-enter", Box::new(ChooseOption)),
+        ("alt-enter", Box::new(ChooseOption)),
         ("escape", Box::new(CloseOptions)),
+        ("shift-escape", Box::new(CloseOptions)),
         ("tab", Box::new(CloseOptions)),
         ("shift-tab", Box::new(CloseOptions)),
         ("alt-down", Box::new(CloseOptions)),
@@ -221,20 +240,19 @@ impl Select {
     /// Selects the option with this value, or none if there is no such option.
     /// Emits no event.
     pub fn set_selected(&mut self, value: Option<&str>, cx: &mut Context<Self>) {
-        self.selected = value.and_then(|value| {
-            self.options
-                .iter()
-                .position(|option| option.value.as_ref() == value)
-        });
+        self.selected = value.and_then(|value| self.option_with(value));
         cx.notify();
     }
 
-    /// Replaces the options and keeps the selected value if it is still there.
+    /// Replaces the options and keeps the selected value if it is still there. An open list stays
+    /// open at the same option.
     pub fn set_options(&mut self, options: Vec<SelectOption>, cx: &mut Context<Self>) {
-        let selected = self.selected().map(|option| option.value.clone());
-        self.options = options;
-        self.open = None;
-        self.set_selected(selected.as_deref(), cx);
+        self.change_rows(|select| {
+            let selected = select.selected().map(|option| option.value.clone());
+            select.options = options;
+            select.selected = selected.and_then(|value| select.option_with(&value));
+        });
+        cx.notify();
     }
 
     /// What the control shows while nothing is selected.
@@ -249,9 +267,12 @@ impl Select {
         cx.notify();
     }
 
+    /// Disabling closes the options and chooses the one that the keys led to, as in a browser.
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
-        self.open = None;
+        if disabled {
+            self.close(cx);
+        }
         cx.notify();
     }
 
@@ -265,8 +286,7 @@ impl Select {
     /// the choice back and emits [`SelectEvent::Changed`] like any other
     /// change, after which [`Select::selected`] is `None`.
     pub fn set_clearable(&mut self, clearable: bool, cx: &mut Context<Self>) {
-        self.clearable = clearable;
-        self.open = None;
+        self.change_rows(|select| select.clearable = clearable);
         cx.notify();
     }
 
@@ -327,6 +347,36 @@ impl Select {
     fn close(&mut self, cx: &mut Context<Self>) {
         let reached = self.open.as_ref().and_then(|open| open.reached);
         self.choose(reached, cx);
+    }
+
+    fn option_with(&self, value: &str) -> Option<usize> {
+        let mut options = self.options.iter();
+        options.position(|option| option.value.as_ref() == value)
+    }
+
+    /// Lets an open list follow its options to their new rows. Without the option that the keys
+    /// led to, it starts again at the choice.
+    fn change_rows(&mut self, change: impl FnOnce(&mut Self)) {
+        let value_of = |row: usize| {
+            let option = row.checked_sub(self.rows_above());
+            option.map(|option| self.options[option].value.clone())
+        };
+        let open = self.open.as_ref();
+        let before = open.map(|open| [open.highlighted, open.reached].map(|row| row.map(value_of)));
+        change(self);
+        let Some(before) = before else { return };
+        let [highlighted, reached] = before.map(|value| match value? {
+            Some(value) => Some(self.row_of(self.option_with(&value)?)),
+            None => self.clearable.then_some(0),
+        });
+        let highlighted = highlighted.or(reached).or(self.chosen_row());
+        if let Some(open) = &mut self.open {
+            open.highlighted = highlighted;
+            open.reached = reached;
+            if let Some(row) = highlighted {
+                open.scroll.scroll_to_item(row);
+            }
+        }
     }
 
     /// How many rows stand above the options.

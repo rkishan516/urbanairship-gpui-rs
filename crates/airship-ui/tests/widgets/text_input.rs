@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use airship_ui::{FocusScope, InputColors, ScrollArea, ScrollState, TextInput, TextInputEvent};
 use gpui::{
@@ -319,6 +319,66 @@ fn a_long_line_shows_its_start_while_nobody_edits_it(cx: &mut TestAppContext) {
     assert_eq!(place(0, cx), start);
 }
 
+/// Edge selects the text of a field only when tab moves the focus there.
+#[gpui::test]
+fn a_tab_that_moves_no_focus_selects_nothing_later(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
+    cx.simulate_input("one two");
+    for keys in ["tab", "shift-tab", "ctrl-tab"] {
+        cx.simulate_keystrokes(keys);
+        cx.simulate_keystrokes("end");
+        cx.run_until_parked();
+        cx.deactivate_window();
+        cx.run_until_parked();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(
+            selection(&input, cx),
+            [7, 7],
+            "{keys}, and the window is back"
+        );
+
+        cx.simulate_keystrokes(keys);
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        let inside = boundary(&input, 3, cx);
+        cx.simulate_click(inside, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(selection(&input, cx), [3, 3], "{keys}, then a click");
+
+        cx.simulate_keystrokes(keys);
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        crate::focus(cx, &focus);
+        assert_eq!(selection(&input, cx), [3, 3], "{keys}, then the app");
+    }
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(selection(&input, cx), [0, 7], "this tab moves the focus");
+}
+
+/// The app can take the focus away before the field hears of it.
+#[gpui::test]
+fn a_press_counts_as_a_press_after_a_tab_that_the_app_undid(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one two");
+    cx.run_until_parked();
+    let inside = boundary(&input, 3, cx);
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("a key"), cx);
+        window.defer(cx, |window, cx| window.blur(cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_click(inside, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selection(&input, cx), [3, 3]);
+}
+
 #[gpui::test]
 fn a_selection_shows_only_with_the_focus(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, false);
@@ -632,6 +692,132 @@ fn a_full_field_has_a_bar_and_its_text_wraps_beside_it(cx: &mut TestAppContext) 
     assert_eq!(bar.size, size(px(15.), px(60.)));
     let widest = widest(&long, cx);
     assert!(widest > px(160.) && widest <= px(176.), "{widest:?}");
+}
+
+/// The quickest of a few frames, and how many highlights each paints.
+fn frame(cx: &mut VisualTestContext) -> (Duration, usize) {
+    let draw = |_| {
+        cx.update(|window, cx| {
+            window.refresh();
+            let start = Instant::now();
+            window.draw(cx).clear(cx);
+            start.elapsed()
+        })
+    };
+    let quickest = (0..5).map(draw).min().expect("five frames");
+    let quads = cx.update(|window, _| window.painted_quads());
+    let color = InputColors::default().selection.into();
+    let highlights = quads.iter().filter(|it| it.background == color).count();
+    (quickest, highlights)
+}
+
+/// Every frame used to paint the whole text three times for each selected row. At 100 kB
+/// that took 20 GB.
+#[gpui::test]
+fn a_frame_costs_the_same_with_all_of_a_long_text_selected(cx: &mut TestAppContext) {
+    for (name, words) in [
+        ("lines", "quiet boats\n"),
+        ("wrapped rows", "quiet boats and lanterns "),
+        ("right to left", "שלום עולם ספר ים בית "),
+    ] {
+        let mut cx = cx.clone();
+        let (_, input, cx) = form(&mut cx, true);
+        input.update(cx, |input, cx| {
+            input.set_style(|style| style.h(px(60.)).p(px(5.)), cx);
+            input.set_selected_text(Some(gpui::white()), cx);
+            input.set_text(&words.repeat(6000 / words.len()), cx);
+        });
+        for scroll_to in ["ctrl-home", "ctrl-end"] {
+            cx.simulate_keystrokes(scroll_to);
+            cx.run_until_parked();
+            let (plain, highlights) = frame(cx);
+            assert_eq!(highlights, 0, "{name}");
+            cx.simulate_keystrokes("ctrl-a");
+            cx.run_until_parked();
+            let (selected, highlights) = frame(cx);
+            assert!((2..=5).contains(&highlights), "{name}: {highlights}");
+            let limit = plain * 4;
+            assert!(selected < limit, "{name}: {plain:?}, then {selected:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn the_line_under_a_text_stays_under_its_letters(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    let text = "quiet boats and lanterns quiet boats and lanterns";
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).underline().text_center(), cx);
+        input.set_selected_text(Some(gpui::white()), cx);
+        input.set_text(text, cx);
+    });
+    for keys in ["ctrl-home", "shift-right shift-right shift-right", "ctrl-a"] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let places: Vec<_> = (0..text.len()).map(|at| boundary(&input, at, cx)).collect();
+        let lines = cx.update(|window, _| window.painted_underlines());
+        for row in 0..2 {
+            let is_in_row = |y: f32| (y / LINE) as usize == row;
+            let letters = places.iter().filter(|at| is_in_row(at.y.as_f32()));
+            let left = letters
+                .map(|at| at.x.as_f32() - 1.)
+                .fold(f32::MAX, f32::min);
+            let lines = lines.iter().filter(|it| is_in_row(it.bounds.top().0 / 2.));
+            let shown = lines.map(|it| {
+                let mask = it.content_mask.bounds;
+                let left = it.bounds.left().0.max(mask.left().0) / 2.;
+                (left, it.bounds.right().0.min(mask.right().0) / 2.)
+            });
+            let (from, to) = shown.fold((f32::MAX, 0_f32), |(from, to), (a, b)| {
+                (from.min(a), to.max(b))
+            });
+            assert!((from - left).abs() < 1., "{keys} {row}: {from}, not {left}");
+            // The text is in the middle.
+            assert!(
+                (to - (200. - left)).abs() < 1.,
+                "{keys} {row}: ends at {to}"
+            );
+        }
+    }
+}
+
+/// A click in such a text used to panic, and its first row showed its last words.
+#[cfg(windows)]
+#[test]
+fn wrapped_text_from_right_to_left_keeps_its_order_and_takes_clicks() {
+    let words = "שלום עולם ספר ים בית ".repeat(4);
+    for (spacing, before) in [(0., ""), (1.5, ""), (0., "one two ")] {
+        let mut cx = crate::kerning::directwrite();
+        let (_, input, cx) = form(&mut cx, true);
+        let text = format!("{before}{}", words.trim_end());
+        input.update(cx, |input, cx| {
+            input.set_style(|style| style.h(px(100.)).p(px(5.)).font_family("Arial"), cx);
+            input.set_letter_spacing(px(spacing), cx);
+            input.set_text(&text, cx);
+        });
+        cx.simulate_keystrokes("ctrl-a");
+        cx.run_until_parked();
+        let color = InputColors::default().selection.into();
+        let quads = cx.update(|window, _| window.painted_quads());
+        let rows = quads.iter().filter(|it| it.background == color);
+        let rows: Vec<_> = rows.map(|it| it.bounds.size.width.0 / 2.).collect();
+        assert!(rows.len() > 1, "{rows:?}");
+        let (last, full) = rows.split_last().expect("rows");
+        assert!(full.iter().all(|width| *width > 140.), "{rows:?}");
+        assert!(*last > 10. && *last < 190., "{rows:?}");
+
+        let mut starts = Vec::new();
+        for row in 0..rows.len() {
+            for x in [6., 60., 120., 180.] {
+                let y = 5. + LINE * (row as f32 + 0.5);
+                cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+                cx.run_until_parked();
+                starts.push((row, selection(&input, cx)[0]));
+            }
+        }
+        let sorted = starts.is_sorted_by(|a, b| a.0 == b.0 || a.1 < b.1);
+        assert!(sorted, "a row below holds later text: {starts:?}");
+    }
 }
 
 #[gpui::test]
