@@ -168,8 +168,8 @@ Beside its own keys, a predicate sees:
 | Path | Holds |
 | --- | --- |
 | `$forms.current.status.type` | `valid`, `invalid`, `pending_validation`, `validating`, `error`, `submitted` |
-| `$forms.current.data.type` | `form` or `nps`, then with `score_id` |
-| `$forms.current.data.children.<id>` | `{type, value, status: {type, result?}}`. An untouched text is `""` (null on Android). |
+| `$forms.current.data.type` | `form` or `nps`, then with `score_id`, as on Android. Web has neither. |
+| `$forms.current.data.children.<id>` | `{type, value, status: {type}}`, without `value` while nothing is chosen. An untouched text is `""` (null on Android). A submitted child form is a `form` or `nps_form` with `{children}` as its value. |
 | `$pagers.current.paused` | boolean |
 | `$video.current` | `playing`, `muted`. Both true without a controller, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
@@ -234,19 +234,30 @@ other as `user_dismissed`. Form outcomes outside a button do nothing.
 | --- | --- |
 | `identifier`, `response_type`, `nps_identifier` | copied into reports; the last names the score input |
 | `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. |
-| `validation_mode.type` | `immediate` (default) checks after every change, `on_demand` when a button asks |
+| `validation_mode.type` | `immediate` (default) or `on_demand`, see below |
 | `form_enabled` | what the inputs need to stay usable |
 
 Fields have `required`, `on_edit`, `on_valid`, `on_error`, and mostly `attribute_name {channel, contact}`
-with an `attribute_value`. Text is trimmed. An empty field that is not required is valid and left out
-of the result. Text inputs run `on_edit`, `on_valid` and `on_error` in both modes, others only on
-demand.
+with an `attribute_value`. A form and each of its fields have a status, as in Web SDK 2.25.2:
 
-Email and SMS need a check by the host (`ValidateInput`). It is asked for 1.5 s (email) or 1 s (SMS)
-after the last keystroke, or at once when a button waits for it. On `Unavailable` the scene asks again
-after 3 s, doubling up to 15 s. A verdict on older text is dropped. SMS inputs check the digit counts
-of `locales[].validation_hints` first. Digits of every script count, and the host gets the number as
-it was typed.
+- A choice is `valid` or `invalid` at once. A text is `validating` for 1 s after the last keystroke, an
+  email address or a phone number until the host has answered too. A text that was emptied is settled at
+  once. An untouched field is `pending_validation` if it is required. A radio, score, dropdown or SMS
+  input is so even if it is not.
+- A form starts as `pending_validation`. A button that validates or submits makes it `validating`. The
+  verdict comes 1 s later, or 1 s after the last text is settled, and only then the button goes on. It
+  is `valid`, `invalid`, or `error` when a check could not be carried out.
+- With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
+  `pending_validation`, and a button that was waiting does nothing more.
+- `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
+  A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`.
+- `form_validation` turns a view off while an `on_demand` form is `validating` or `invalid`, and while
+  an `immediate` form lacks an answer that it requires. After the submission it stays off.
+
+Email and SMS need a check by the host (`ValidateInput`), which is asked for 1 s after the last
+keystroke. On `Unavailable` the field has an `error`. The next press of a button asks again, and an
+`immediate` form asks by itself after 3 s, doubling up to 15 s. A verdict on older text is dropped.
+The host gets the number as it was typed.
 
 In a pager without `branching`, the fields of every page up to the current one count, also of pages that
 a jump left out. With `branching` only the pages on the way taken count.
@@ -255,8 +266,10 @@ Two fields of a form should not share an identifier. If they do, one that the us
 and one that was left alone does not replace it.
 
 Submitting emits, in this order where present, the form result report, `SetAttributes` and
-`RegisterChannels`. `email_registration` and `locales[].registration` say how to register;
-`registration_overrides.email[]` can change that by state. A valid form without any answer is submitted too, with empty `children`.
+`RegisterChannels`. The report has the `valid` fields. One that was left empty is in it as `""` or
+`[]`, but an email address or a phone number is left out. `email_registration` and
+`locales[].registration` say how to register; `registration_overrides.email[]` can change that by state.
+A valid form without any answer is submitted too, one without any field is not.
 
 A `dropdown_input` holds one choice. Its `options` are a list, the name of a preset,
 `{"type": "preset", "preset"}`, or `{"options"}` with or without a `type`. `selection_mode` is not
@@ -288,12 +301,13 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
-| `in_app_form_display` | `form_identifier`, `form_type`, `form_response_type` |
-| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "r", "children": {}}}}` |
+| `in_app_form_display` | `form_identifier`, `form_type` (always `form`, as on web), `form_response_type` |
+| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}`, whatever type and `response_type` the layout has, as on web |
 
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
-form. With `redact_input` it is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
+form with the `response_type` of its layout, and is of the type `nps` with a `score_id` if it has a score.
+A text with `redact_input` is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
 An email or SMS child whose address the form registers also has `registration`. It holds the options
 that go into `RegisterChannels`, which are the `email_registration` after the overrides of the form
 or the `registration` of the chosen country. Web 2.25.2 and Android add it too. Web leaves it out for
@@ -368,17 +382,16 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 - A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
   as a view this version cannot show, so that no layout can use up the stack. The deepest sample
   has 18 views on top of each other. The views around an async view count for its content too.
-- In immediate mode a field whose check failed keeps its error until the next try, and does not go
-  back to pending.
+- Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one. Here `max_selection`
+  is a limit, a phone number is checked in an `immediate` form too, a check that failed is repeated, an
+  email address counts without the blanks around it, fields beside a pager count, and a submitted child
+  form keeps its answers when the user goes back. The attribute of an answer that was taken back is not
+  set.
 - Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 
 Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
 whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
-`AsyncViewError` handling of redirects; whether web reports a dropdown that was set back to its
-first entry as `single_choice` with the value `""` or leaves it out; whether web reports every
-submitted form whose `response_type` is not `nps` as `{"type": "form", "response_type":
-"user_feedback"}`, whatever its view type and `response_type` are (here the type follows the view
-type and the `response_type` of the layout goes out, as on Android); whether Airship keeps a form
-result with `ai_inference` that comes from a web channel (the Android SDK sends the key, Web SDK
-2.25.2 never does, and the mock server of this workspace refuses it).
+`AsyncViewError` handling of redirects; whether Airship keeps a form result with `ai_inference` that
+comes from a web channel (the Android SDK sends the key, Web SDK 2.25.2 never does, and the mock server
+of this workspace refuses it).
