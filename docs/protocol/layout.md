@@ -209,9 +209,11 @@ Beside its own keys, a predicate sees:
 | `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
 
 State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
-`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` once when
-`trigger_when_state_matches` starts to match, and again only after `reset_when_state_matches`.
-It is looked at only when the state has changed, as on mobile.
+`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` each time the state
+comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never
+fires, and after that it fires at the next change also if the state matched all along. What one tap sets
+and changes again does not count. Triggers that set each other off never end on web. Here each fires at
+most 8 times per event from outside.
 
 ## Outcomes
 

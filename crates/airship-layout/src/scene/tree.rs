@@ -105,6 +105,7 @@ impl SceneState {
         self.triggers.extend(triggers.map(|index| Trigger {
             node: view.id,
             index,
+            firings: 0,
             has_fired: false,
             seen_revision: 0,
         }));

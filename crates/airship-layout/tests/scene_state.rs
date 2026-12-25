@@ -142,76 +142,128 @@ fn an_override_replaces_a_property_while_it_matches() {
     );
 }
 
-#[test]
-fn a_trigger_fires_once_until_its_reset_matches() {
-    let mut stage = Stage::new(json!({
-        "type": "state_controller",
-        "view": {
-            "type": "container",
-            "state_triggers": [{
-                "identifier": "count",
-                "trigger_when_state_matches": key_equals("step", json!("go")),
-                "reset_when_state_matches": key_equals("step", json!("rearm")),
-                "on_trigger": { "outcomes": [
-                    { "type": "airship_action", "actions": { "fired": true } }
-                ] },
-            }],
-            "items": [{
-                "position": { "horizontal": "center", "vertical": "center" },
-                "size": { "width": "100%", "height": "100%" },
-                "view": column(vec![
-                    setter("go", "step", json!("go")),
-                    setter("pause", "step", json!("pause")),
-                    setter("rearm", "step", json!("rearm")),
-                ]),
-            }],
-        },
-    }));
-    stage.tap("go");
-    assert_eq!(stage.take_actions().len(), 1);
-    stage.tap("pause");
-    stage.tap("go");
-    assert_eq!(stage.take_actions().len(), 0, "still disarmed");
-    stage.tap("rearm");
-    stage.tap("go");
-    assert_eq!(stage.take_actions().len(), 1);
-}
-
-#[test]
-fn a_trigger_is_looked_at_only_when_the_state_changes() {
-    let mut go = setter("go", "step", json!("go"));
-    go["state_triggers"] = json!([{
-        "identifier": "both",
-        "trigger_when_state_matches": key_equals("step", json!("go")),
-        "reset_when_state_matches": key_equals("step", json!("go")),
+/// Buttons that set `x` or `z`, and a trigger that waits for `x` to be 1.
+fn waiting_for_one(reset: Option<Value>) -> Stage {
+    let set = |key: &str, value: i32| json!({ "type": "set", "key": key, "value": value });
+    let sets = |name: &str, actions: Value| button(name, json!({ "state_actions": actions }));
+    let mut views = column(vec![
+        sets("x=1", json!([set("x", 1)])),
+        sets("x=2", json!([set("x", 2)])),
+        sets("x=3", json!([set("x", 3)])),
+        sets("z=1", json!([set("z", 1)])),
+        sets("z=2", json!([set("z", 2)])),
+        sets("x=1, x=2", json!([set("x", 1), set("x", 2)])),
+        sets("x=2, x=1", json!([set("x", 2), set("x", 1)])),
+    ]);
+    views["state_triggers"] = json!([{
+        "identifier": "one",
+        "trigger_when_state_matches": key_equals("x", json!(1)),
+        "reset_when_state_matches": reset,
         "on_trigger": { "outcomes": [
             { "type": "airship_action", "actions": { "fired": true } }
         ] },
     }]);
-    let mut stage = Stage::new(with_state(go));
-    stage.tap("go");
-    assert_eq!(stage.take_actions().len(), 1);
-    stage.wait(1.0);
-    stage.tap("go");
-    assert_eq!(stage.take_actions().len(), 0, "the state is the same");
+    Stage::new(with_state(views))
+}
+
+/// Played on Web SDK 2.25.2 with the same taps.
+#[test]
+fn a_trigger_fires_whenever_the_state_comes_to_match() {
+    let on = |key: &str, value: i32| Some(key_equals(key, json!(value)));
+    let cases: [(Option<Value>, &[(&str, usize)]); 5] = [
+        (
+            None,
+            &[("x=1", 1), ("x=1", 0), ("z=1", 0), ("x=2", 0), ("x=1", 1)],
+        ),
+        (
+            None,
+            &[("x=1, x=2", 0), ("x=1", 1), ("x=2, x=1", 0), ("z=1", 0)],
+        ),
+        (
+            on("x", 3),
+            &[("x=1", 1), ("x=2", 0), ("x=1", 1), ("x=3", 0), ("x=1", 1)],
+        ),
+        // The reset lets it fire again although `x` never changed, but only
+        // once the reset is over.
+        (
+            on("z", 1),
+            &[("x=1", 1), ("z=1", 0), ("z=2", 1), ("z=1", 0), ("x=2", 0)],
+        ),
+        (
+            on("z", 1),
+            &[("z=1", 0), ("x=1", 0), ("x=2", 0), ("x=1", 0), ("z=2", 1)],
+        ),
+    ];
+    for (reset, taps) in cases {
+        let mut stage = waiting_for_one(reset.clone());
+        for (index, (name, fired)) in taps.iter().enumerate() {
+            stage.tap(name);
+            let count = stage.take_actions().len();
+            assert_eq!(count, *fired, "reset {reset:?}, tap {index} on {name}");
+        }
+    }
 }
 
 #[test]
+fn a_tap_that_closes_the_scene_still_fires_its_triggers() {
+    let mut bye = button(
+        "bye",
+        json!({
+            "button_click": ["dismiss"],
+            "state_actions": [{ "type": "set", "key": "x", "value": 1 }],
+        }),
+    );
+    bye["state_triggers"] = json!([{
+        "identifier": "one",
+        "trigger_when_state_matches": key_equals("x", json!(1)),
+        "on_trigger": { "outcomes": [
+            { "type": "airship_action", "actions": { "fired": true } }
+        ] },
+    }]);
+    let mut stage = Stage::new(with_state(bye));
+    stage.tap("bye");
+    assert_eq!(stage.take_actions().len(), 1);
+}
+
+/// Each step of a circle works out the whole form again. With 500 fields a
+/// thousand steps held the thread for 50 s.
+#[test]
 fn triggers_that_cause_each_other_come_to_rest() {
-    let flip = |from: bool| {
+    let flip = |from: i32, to: i32| {
         json!({
             "identifier": format!("from {from}"),
             "trigger_when_state_matches": key_equals("side", json!(from)),
-            "reset_when_state_matches": key_equals("side", json!(!from)),
-            "on_trigger": { "state_actions": [{ "type": "set", "key": "side", "value": !from }] },
+            "reset_when_state_matches": key_equals("side", json!(to)),
+            "on_trigger": { "outcomes": [
+                { "type": "airship_action", "actions": { "flipped": true } },
+                { "type": "state_action", "action": { "type": "set", "key": "side", "value": to } },
+            ] },
         })
     };
-    let mut start = setter("start", "side", json!(true));
-    start["state_triggers"] = json!([flip(true), flip(false)]);
+    let mut start = setter("start", "side", json!(1));
+    start["state_triggers"] = json!([flip(1, 2), flip(2, 1)]);
     let mut stage = Stage::new(with_state(start));
     stage.tap("start");
-    // Still answers, and that is all there is to ask of such a layout.
-    assert!(stage.scene.is_open());
+    assert_eq!(stage.take_actions().len(), 16, "eight for each trigger");
+    stage.wait(1.0);
+    assert_eq!(stage.take_actions().len(), 0, "time does not wake them");
+}
+
+#[test]
+fn a_long_chain_of_triggers_runs_to_its_end() {
+    let mut start = setter("start", "step", json!(0));
+    let link = |it: i32| {
+        json!({
+            "identifier": format!("link {it}"),
+            "trigger_when_state_matches": key_equals("step", json!(it)),
+            "on_trigger": { "state_actions": [{ "type": "set", "key": "step", "value": it + 1 }] },
+        })
+    };
+    start["state_triggers"] = (0..400).map(link).collect();
+    let end = label("end", visible_when("step", json!(400)));
+    let mut stage = Stage::new(with_state(column(vec![start, end])));
+    stage.tap("start");
+    assert!(stage.is_visible("end"));
 }
 
 #[test]
