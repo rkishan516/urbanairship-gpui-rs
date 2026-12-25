@@ -12,7 +12,7 @@ use airship_layout::model::{AiInference, AirshipLayout, ViewKind};
 use airship_layout::scene::{InferenceRequestId, SceneEffect, SceneEvent, SceneState};
 use serde_json::{Value, json};
 use support::form::{form, form_result, sms, submit, text};
-use support::stage::{Stage, label};
+use support::stage::{Stage, button, column, label};
 
 /// A label that shows while the scene knows that the model cannot be used.
 fn no_model_hint() -> Value {
@@ -695,4 +695,32 @@ fn the_sample_scene_stays_on_its_first_page_in_an_app_without_a_model() {
     assert!(shows(&stage, "How was your experience?"));
     let pager = stage.scene.pager(stage.id("pager")).unwrap();
     assert!(!pager.can_go_next);
+}
+
+/// As on Android, where `ai_inference` is a key of the event alone.
+#[test]
+fn a_parent_form_shows_a_child_form_in_its_state_without_what_the_model_made() {
+    let schema = json!({ "type": "string", "x-ua-report-property": true });
+    let child = json!({
+        "type": "form_controller",
+        "identifier": "child",
+        "view": column(vec![
+            asking_for(schema),
+            button("save", json!({ "button_click": ["form_submit"] })),
+        ]),
+    });
+    let mut stage = with_model(form("immediate", vec![child, submit()]), true);
+    stage.type_text("feedback", "the parcel came a week late");
+    stage.tap("save");
+    infer(&mut stage, Some(json!("late parcel")));
+    let answer = json!({ "type": "text_input", "value": "the parcel came a week late" });
+    let shown = &stage.state("send")["$forms"]["current"]["data"]["children"]["child"];
+    assert_eq!(shown["children"], json!({ "feedback": answer }));
+
+    stage.tap("send");
+    let reported = form_result(&mut stage)["forms"]["survey"]["children"]["child"].clone();
+    assert_eq!(
+        reported["children"]["feedback"]["ai_inference"],
+        json!({ "result": "success", "output": "late parcel" })
+    );
 }
