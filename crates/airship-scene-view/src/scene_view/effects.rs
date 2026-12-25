@@ -6,7 +6,7 @@ use std::time::Duration;
 use airship_layout::scene::{AsyncViewError, InputVerdict, SceneEffect, SceneEvent};
 use futures::future::{Either, select};
 use futures::pin_mut;
-use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
+use gpui::{AsyncApp, Context, WeakEntity, Window};
 
 use super::SceneView;
 use crate::event::SceneViewEvent;
@@ -60,7 +60,7 @@ impl SceneView {
                         };
                         SceneEvent::InputValidated { request, verdict }
                     };
-                    self.wait_for(answer, window, cx);
+                    self.wait_for(answer, cx);
                 }
                 SceneEffect::LoadAsyncView {
                     controller,
@@ -83,7 +83,7 @@ impl SceneView {
                             Err(error) => SceneEvent::AsyncViewFailed { controller, error },
                         }
                     };
-                    self.wait_for(answer, window, cx);
+                    self.wait_for(answer, cx);
                 }
                 SceneEffect::Dismiss { cancel } => dismissal = Some(cancel),
                 SceneEffect::InferFromText {
@@ -92,7 +92,7 @@ impl SceneView {
                     inference,
                 } => {
                     let answer = self.infer_from_text(request, text, inference, cx);
-                    self.wait_for(answer, window, cx);
+                    self.wait_for(answer, cx);
                 }
                 effect => {
                     if let Some(event) = told(effect) {
@@ -110,12 +110,11 @@ impl SceneView {
     fn wait_for(
         &mut self,
         event: impl Future<Output = SceneEvent> + 'static,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let id = self.next_job;
         self.next_job += 1;
-        let job = cx.spawn_in(window, async move |this, cx| {
+        let job = cx.spawn(async move |this, cx| {
             let event = event.await;
             this.update(cx, |this, _| this.jobs.remove(&id)).ok();
             Self::arrive(&this, event, cx);
@@ -125,9 +124,9 @@ impl SceneView {
 
     /// Applies what the scene waited for. A scene that the app keeps between two windows hears
     /// of it in the next one.
-    pub(super) fn arrive(this: &WeakEntity<Self>, event: SceneEvent, cx: &mut AsyncWindowContext) {
+    pub(super) fn arrive(this: &WeakEntity<Self>, event: SceneEvent, cx: &mut AsyncApp) {
         let mut event = Some(event);
-        this.update_in(cx, |this, window, cx| {
+        Self::in_window(this, cx, |this, window, cx| {
             if let Some(event) = event.take() {
                 this.apply(event, window, cx);
             }

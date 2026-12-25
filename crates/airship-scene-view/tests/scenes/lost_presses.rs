@@ -1,6 +1,6 @@
 //! A press on a page that something ends before the button comes up.
 
-use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, WindowVisibility, point, px};
 use serde_json::{Value, json};
 
 use crate::pagers::{every_gesture, left_of, measured, reported, shown, three};
@@ -196,4 +196,28 @@ fn the_right_button_does_not_end_a_drag(cx: &mut TestAppContext) {
     scene.release(at);
     scene.wait(0.6);
     assert_eq!(shown(&mut scene), ["two text"]);
+}
+
+/// The button can come up while nobody draws the window, and nothing tells of that. In the Web SDK
+/// such a hold goes on, and a story can stand still for ever.
+#[gpui::test]
+fn a_hold_ends_when_the_window_does_not_show(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, measured(story()));
+    let middle = scene.at("pages").center();
+    scene.pull(middle, &[]);
+    scene.wait(1.);
+    assert_eq!(reported(&mut scene), [] as [&str; 0]);
+    scene
+        .cx
+        .simulate_visibility_change(WindowVisibility::Hidden);
+    assert_eq!(reported(&mut scene), ["hold"]);
+    scene.wait(5.);
+    scene
+        .cx
+        .simulate_visibility_change(WindowVisibility::Visible);
+    assert_eq!(shown(&mut scene), ["one text"]);
+    scene.wait(1.5);
+    assert_eq!(shown(&mut scene), ["two text"]);
+    scene.release(middle);
+    assert_eq!(reported(&mut scene), [] as [&str; 0]);
 }

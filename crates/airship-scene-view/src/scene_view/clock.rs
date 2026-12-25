@@ -48,7 +48,7 @@ impl SceneView {
         let now = cx.background_executor().now();
         if runs {
             self.clock.told.get_or_insert(now);
-            self.plan_tick(window, cx);
+            self.plan_tick(cx);
         } else if self.clock.told.is_some() {
             let effects = self.catch_up(now);
             self.clock = Clock::default();
@@ -60,23 +60,71 @@ impl SceneView {
     pub(crate) fn apply(&mut self, event: SceneEvent, window: &mut Window, cx: &mut Context<Self>) {
         let mut effects = self.catch_up(cx.background_executor().now());
         match event {
-            SceneEvent::MediaLoading(media) => self.limit_wait_for(media, window, cx),
+            SceneEvent::MediaLoading(media) => self.limit_wait_for(media, cx),
             SceneEvent::MediaReady(media) => {
                 self.media_timeouts.remove(&media);
             }
             _ => {}
         }
         effects.extend(self.state.apply(event));
+        self.follow_state(effects, window, cx);
+    }
+
+    /// Applies what one release or its loss is to several pagers, the inner ones first. In the Web
+    /// SDK all of them act on it, also when one closes the scene. A closed [`SceneState`] takes no
+    /// more events, so the first that closes it comes last, and the others that do go to a copy.
+    pub(super) fn apply_together(
+        &mut self,
+        events: Vec<SceneEvent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if events.is_empty() {
+            return;
+        }
+        let mut effects = self.catch_up(cx.background_executor().now());
+        let is_dismissal = |it: &SceneEffect| matches!(it, SceneEffect::Dismiss { .. });
+        let closes = |event: &SceneEvent| {
+            let mut copy = self.state.clone();
+            copy.apply(event.clone()).iter().any(is_dismissal)
+        };
+        let closing: Vec<_> = events.iter().map(closes).collect();
+        let closer = closing.iter().position(|it| *it);
+        let mut parts = vec![Vec::new(); events.len()];
+        for (index, event) in events.iter().enumerate() {
+            if !closing[index] {
+                parts[index] = self.state.apply(event.clone());
+            }
+        }
+        for (index, event) in events.iter().enumerate() {
+            if closing[index] && closer != Some(index) {
+                parts[index] = self.state.clone().apply(event.clone());
+                parts[index].retain(|it| !is_dismissal(it));
+            }
+        }
+        if let Some(index) = closer {
+            parts[index] = self.state.apply(events[index].clone());
+        }
+        effects.extend(parts.into_iter().flatten());
+        self.follow_state(effects, window, cx);
+    }
+
+    /// Carries out `effects` after the state has changed.
+    pub(super) fn follow_state(
+        &mut self,
+        effects: Vec<SceneEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.perform(effects, window, cx);
         self.end_lost_presses(window, cx);
-        self.plan_tick(window, cx);
+        self.plan_tick(cx);
         cx.notify();
     }
 
-    fn limit_wait_for(&mut self, media: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        let timeout = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(MEDIA_TIMEOUT).await;
-            Self::arrive(&this, SceneEvent::MediaReady(media), cx);
+    fn limit_wait_for(&mut self, media: NodeId, cx: &mut Context<Self>) {
+        let timeout = Self::after(MEDIA_TIMEOUT, cx, move |this, cx| {
+            Self::arrive(this, SceneEvent::MediaReady(media), cx);
         });
         self.media_timeouts.insert(media, timeout);
     }
@@ -90,7 +138,7 @@ impl SceneView {
         self.state.apply(SceneEvent::Tick(passed))
     }
 
-    pub(super) fn plan_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn plan_tick(&mut self, cx: &mut Context<Self>) {
         let wakes_at = self.next_tick();
         if wakes_at == self.clock.wakes_at {
             return;
@@ -98,11 +146,10 @@ impl SceneView {
         self.clock.wakes_at = wakes_at;
         self.clock.timer = wakes_at.map(|at| {
             let wait = at.duration_since(cx.background_executor().now());
-            cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(wait).await;
+            Self::after(wait, cx, |this, cx| {
                 this.update(cx, |this, _| this.clock.wakes_at = None).ok();
                 // Fails while no window draws the scene. The next one that does plans again.
-                this.update_in(cx, |this, window, cx| {
+                Self::in_window(this, cx, |this, window, cx| {
                     this.apply(SceneEvent::Tick(Duration::ZERO), window, cx);
                 })
                 .ok();

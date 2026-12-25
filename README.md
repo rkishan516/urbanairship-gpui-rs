@@ -698,6 +698,7 @@ Events of scenes:
 - The first page event has no form context. The view of the last page comes after the completion of the pager.
 - The result of a form comes before the button tap, and includes untouched texts and checkboxes. Texts are not trimmed, and spaces satisfy a required text.
 - A form without a submit button reports too. A submitted form reports the type that its layout names, and an NPS form without a score reports no result.
+- If a press closes a scene, the gestures of all pagers under the pointer are reported before the resolution.
 
 What users see:
 
@@ -712,7 +713,7 @@ What users see:
 - A tap on a page ends within 0.4 seconds, a hold begins then, and a swipe up or down takes 250 pixels.
 - A scene with a pager on a page of another pager gives a tap, a hold and a swipe up or down to both.
 - A link on a page that can be dragged opens if the mouse moved less than 8 pixels, elsewhere up to 3.
-- A banner with several pages can be dragged away by its pages, and a press on a scroll bar counts for the page too.
+- A banner with several pages can be dragged away by its pages, and a press on a scroll bar counts for the page too. A drag of 8 pixels up or down moves the banner alone: its pages report no tap, hold or swipe, and its links do not open.
 - A scene with several pages takes the keyboard focus when it opens and with each new page, also as a banner or an embedded view. Any other dialog opens with the focus on its first control, and shows the ring if nobody has clicked in the window yet. Your app gets the focus back when the scene closes.
 - The longer side of the window decides which design of a scene shows.
 - An open scene keeps its colors when the window turns light or dark.

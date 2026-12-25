@@ -414,7 +414,7 @@ impl Bar {
         match state.press.get() {
             Some(Press::Drag { .. }) => Some((Part::Thumb, true)),
             Some(Press::Held { part, .. }) => hovered.map(|it| (it, it == part)),
-            None => hovered.map(|it| (it, false)),
+            Some(Press::Idle) | None => hovered.map(|it| (it, false)),
         }
     }
 

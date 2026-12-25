@@ -139,8 +139,8 @@ impl SceneView {
             pages
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.press_pager(node, event.position, window, cx);
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.press_pager(node, event.position, cx);
                     }),
                 )
                 .on_mouse_up(

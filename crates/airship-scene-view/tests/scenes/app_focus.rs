@@ -7,8 +7,8 @@ use airship_layout::report::Resolution;
 use airship_scene_view::{SceneOptions, SceneView};
 use airship_ui::Button;
 use gpui::{
-    Context, Entity, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window,
-    div, prelude::*, px,
+    Context, Entity, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
+    VisualTestContext, Window, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -19,10 +19,15 @@ use crate::support::{Host, focused_name, layout};
 struct App {
     has_field: bool,
     scenes: Vec<Entity<SceneView>>,
+    /// A scene of another window that this one tells about.
+    watched: Option<Entity<SceneView>>,
 }
 
 impl Render for App {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(scene) = &self.watched {
+            scene.read(cx);
+        }
         let own = |name: &'static str| {
             Button::new(name)
                 .aria_label(name)
@@ -57,6 +62,7 @@ impl<'a> Desk<'a> {
             App {
                 has_field: true,
                 scenes: vec![],
+                watched: None,
             }
         });
         let mut desk = Self { app, cx };
@@ -96,6 +102,27 @@ impl<'a> Desk<'a> {
         drop(scene);
         self.app.update(self.cx, |app, cx| {
             app.scenes.retain(|it| it.entity_id() != id);
+            cx.notify();
+        });
+        self.wait();
+    }
+
+    /// The app closes these in one go, without a frame in between.
+    fn dismiss(&mut self, scenes: &[Entity<SceneView>]) {
+        self.cx.update(|window, cx| {
+            for scene in scenes {
+                scene.update(cx, |scene, cx| {
+                    scene.dismiss(Resolution::UserDismissed, window, cx);
+                });
+            }
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// The app takes all scenes away at once.
+    fn remove_all(&mut self) {
+        self.app.update(self.cx, |app, cx| {
+            app.scenes.clear();
             cx.notify();
         });
         self.wait();
@@ -231,6 +258,140 @@ fn a_scene_that_closes_leaves_the_user_where_they_are(cx: &mut TestAppContext) {
         for scene in scenes {
             desk.close(scene);
             assert_eq!(desk.stop(), "Home", "{what}");
+        }
+    }
+}
+
+/// The app closes all scenes in one go, or takes them away.
+fn close_at_once(first: usize, cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    let kinds: [(&str, Present); 3] = [("story", slot), ("dialog", dialog), ("banner", low)];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let (a, first) = kinds[first];
+    for (b, second) in kinds {
+        for (c, third) in kinds {
+            for has_field in [true, false] {
+                for order in orders.map(Some).into_iter().chain([None]) {
+                    let mut cx = cx.clone();
+                    let mut desk = Desk::new(&mut cx);
+                    let scenes = [first(story("a")), second(story("b")), third(story("c"))]
+                        .map(|it| desk.open(&it));
+                    if !has_field {
+                        desk.app.update(desk.cx, |app, cx| {
+                            app.has_field = false;
+                            cx.notify();
+                        });
+                        desk.wait();
+                    }
+                    if let Some(order) = order {
+                        desk.dismiss(&order.map(|it| scenes[it].clone()));
+                        desk.wait();
+                    }
+                    drop(scenes);
+                    desk.remove_all();
+                    let stop = desk.stop();
+                    let is_right = match has_field {
+                        true => stop == "Field",
+                        false => ["Home", "Send", "Last"].contains(&stop.as_str()),
+                    };
+                    if !is_right {
+                        wrong.push(format!("{a}, {b}, {c}, {order:?}, {has_field}: {stop}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_story_and_others_go_at_once(cx: &mut TestAppContext) {
+    close_at_once(0, cx);
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_dialog_and_others_go_at_once(cx: &mut TestAppContext) {
+    close_at_once(1, cx);
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_banner_and_others_go_at_once(cx: &mut TestAppContext) {
+    close_at_once(2, cx);
+}
+
+#[gpui::test]
+fn the_app_has_the_focus_when_a_scene_closes_while_another_leaves(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (what, first, second) in PAIRS {
+        for closes_first in [0, 1] {
+            for gap in [50, 150, 250, 450] {
+                let mut cx = cx.clone();
+                let mut desk = Desk::new(&mut cx);
+                let mut scenes = [first(story("a")), second(story("b"))].map(|it| desk.open(&it));
+                scenes.rotate_left(closes_first);
+                for scene in scenes {
+                    desk.dismiss(&[scene]);
+                    desk.cx.executor().advance_clock(Duration::from_millis(gap));
+                    desk.cx.update(|window, cx| window.simulate_next_frame(cx));
+                    desk.cx.run_until_parked();
+                }
+                desk.remove_all();
+                let stop = desk.stop();
+                if stop != "Field" {
+                    wrong.push(format!("{what}, {closes_first} first, {gap} ms: {stop}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The scene closes itself, by its clock or by a hold, while the user is in another window.
+#[gpui::test]
+fn a_scene_stays_with_its_window(cx: &mut TestAppContext) {
+    let dismiss = json!({ "behaviors": ["dismiss"] });
+    let holds = json!([{ "type": "hold", "identifier": "hold", "press_behavior": dismiss }]);
+    let ending = tour(json!({}), vec![page("a", lasts(3.))], vec![]);
+    let held = tour(
+        json!({ "gestures": holds }),
+        vec![page("a", json!({}))],
+        vec![],
+    );
+    for (what, view) in [("clock", ending), ("hold", held)] {
+        for is_watched in [false, true] {
+            let (mut first, mut second) = (cx.clone(), cx.clone());
+            let mut one = Desk::new(&mut first);
+            let mut two = Desk::new(&mut second);
+            let scene = one.open(&slot(view.clone()));
+            if what == "hold" {
+                let at = one.cx.debug_bounds("Last").unwrap().center() - point(px(0.), px(60.));
+                let (left, none) = (MouseButton::Left, Modifiers::none());
+                one.cx.simulate_mouse_down(at, left, none);
+            }
+            if is_watched {
+                two.app.update(two.cx, |app, cx| {
+                    app.watched = Some(scene.clone());
+                    cx.notify();
+                });
+                two.cx.run_until_parked();
+            } else {
+                two.open(&slot(story("b")));
+            }
+            for _ in 0..40 {
+                one.cx.executor().advance_clock(Duration::from_millis(100));
+                one.cx.run_until_parked();
+            }
+            two.app.update(two.cx, |app, _| app.watched = None);
+            drop(scene);
+            one.remove_all();
+            assert_eq!(one.stop(), "Field", "{what}, watched: {is_watched}");
         }
     }
 }
