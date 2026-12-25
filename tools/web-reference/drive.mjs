@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { launchEdge } from './lib/cdp.mjs';
 import { loadFlow, sdkOptions } from './lib/flow.mjs';
-import { harnessPage, pageLibrary, SDK_OPS } from './lib/page.mjs';
+import { harnessPage, pageLibrary, readStylesheet, SDK_OPS } from './lib/page.mjs';
 import { dragEvents, wheelEvent } from './lib/pointer.mjs';
 import { Recorder, redactor } from './lib/recording.mjs';
 
@@ -24,6 +24,8 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --origin URL         the origin of the page (default http://localhost:8080); a path, a query
                        and a fragment in it are where the page is loaded
   --background COLOR   the page background (default #1f2329)
+  --host-css FILE      a stylesheet for the page, as an app that hosts the SDK has one
+  --html-attr NAME=V   an attribute for the page's html element (may be repeated)
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
@@ -88,6 +90,7 @@ export function parseArguments(argv) {
     origin: 'http://localhost:8080',
     page: '/',
     background: '#1f2329',
+    htmlAttributes: {},
     viewport: { width: 480, height: 640 },
     colorScheme: 'light',
     allowHosts: [],
@@ -127,6 +130,15 @@ export function parseArguments(argv) {
       case '--background':
         options.background = value();
         break;
+      case '--host-css':
+        options.hostCss = value();
+        break;
+      case '--html-attr': {
+        const match = value().match(/^([a-z][\w:.-]*)=(.*)$/is);
+        if (!match) throw new UsageError('--html-attr looks like NAME=VALUE');
+        options.htmlAttributes[match[1].toLowerCase()] = match[2];
+        break;
+      }
       case '--viewport': {
         const match = value().match(/^(\d+)x(\d+)$/);
         if (!match) throw new UsageError('--viewport looks like 480x640');
@@ -293,6 +305,7 @@ function firstLine(text) {
 async function run(options) {
   const env = process.env;
   const flow = loadFlow(options.flow, env);
+  const hostCss = options.hostCss === undefined ? '' : readStylesheet(options.hostCss);
   const targets = { ...chooseTargets(options, flow.config), origin: options.origin, allowHosts: options.allowHosts };
   targets.scriptHost = SCRIPT_HOSTS[targets.site];
   const scriptUrl = `https://${targets.scriptHost}${SCRIPT_PATH}`;
@@ -319,6 +332,8 @@ async function run(options) {
     page: options.page,
     viewport: { w: width, h: height },
     background: options.background,
+    host_css: options.hostCss ?? null,
+    html_attributes: options.htmlAttributes,
     color_scheme: options.colorScheme,
     sdk_options: sdkOptions(flow.config, options.sdkOptions),
     blocked: [],
@@ -340,7 +355,8 @@ async function run(options) {
   writeFileSync(traceFile, '');
   const trace = (text) => appendFileSync(traceFile, `${redact.text(`${String(since()).padStart(6)} ${text}`)}\n`);
 
-  const page = harnessPage({ scriptUrl, options: report.sdk_options, background: options.background });
+  const { background, htmlAttributes } = options;
+  const page = harnessPage({ scriptUrl, options: report.sdk_options, background, hostCss, htmlAttributes });
   // Each run gets a profile of its own name: the one of the run before may still be held.
   await removeOldProfiles(out);
   const profileDir = resolve(options.profile ?? join(out, `${PROFILE_PREFIX}${process.pid}-${startedAt}`));

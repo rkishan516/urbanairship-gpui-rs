@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { API_HOSTS, chooseTargets, parseArguments, routeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
+import { harnessPage, readStylesheet } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -142,6 +143,45 @@ test('the page is loaded at the path, the query and the fragment that the origin
   assert.equal(parseArguments(['--flow', 'f', '--out', 'o', '--mock', `${MOCK}/some/path?x=1`]).mock, MOCK);
 });
 
+/** The harness page as text, as a run without options for the page gets it. */
+function pageWith(given) {
+  const scriptUrl = `https://${SCRIPT_HOSTS.eu}/notify/v2/ua-sdk.min.js`;
+  return harnessPage({ scriptUrl, options: {}, background: '#1f2329', hostCss: '', htmlAttributes: {}, ...given });
+}
+
+test('the stylesheet of a host app stands after the page\'s own styles and before the script that starts the SDK', () => {
+  const { hostCss } = parseArguments(['--flow', 'f', '--out', 'o', '--host-css', 'app.css']);
+  assert.equal(hostCss, 'app.css');
+  const page = pageWith({ hostCss: 'body { color: #0a4d8c }' });
+  const [own, host, start] = ['background: #1f2329', 'body { color: #0a4d8c }', '<script'].map((text) => page.indexOf(text));
+  assert.ok(own !== -1 && own < host && host < start, page);
+});
+
+test('a stylesheet that holds a closing style tag does not end early and keeps its text', () => {
+  const page = pageWith({ hostCss: 'a::after { content: "</style>" } b::after { content: "</STYLE>" }' });
+  // CSS reads a backslash and a slash as a slash.
+  assert.ok(page.includes(String.raw`<style>a::after { content: "<\/style>" } b::after { content: "<\/STYLE>" }</style>`), page);
+});
+
+test('a byte order mark does not cost a stylesheet its first rule', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'app.css');
+    writeFileSync(file, '\ufeffbody { color: #0a4d8c }');
+    assert.equal(readStylesheet(file), 'body { color: #0a4d8c }');
+  });
+});
+
+test('the html element has the attributes that the arguments give it, in place of its own where they share a name', () => {
+  const tag = (...attributes) => {
+    const { htmlAttributes } = parseArguments(['--flow', 'f', '--out', 'o', ...attributes.flatMap((given) => ['--html-attr', given])]);
+    return pageWith({ htmlAttributes }).match(/<html.*>/)[0];
+  };
+  assert.equal(tag(), '<html lang="en">');
+  assert.equal(tag('data-theme=dark', 'class=app wide', 'hidden='), '<html lang="en" data-theme="dark" class="app wide" hidden="">');
+  assert.equal(tag('LANG=fr'), '<html lang="fr">');
+  assert.equal(tag('style=--mark: "=&"'), '<html lang="en" style="--mark: &quot;=&amp;&quot;">');
+});
+
 test('arguments that cannot be run are refused with the reason', () => {
   const refused = (argv, reason) => assert.throws(() => parseArguments(argv), reason, argv.join(' '));
   refused(['--out', 'o', '--live'], /--flow is missing/);
@@ -154,13 +194,16 @@ test('arguments that cannot be run are refused with the reason', () => {
   refused(['--flow', 'f', '--out', 'o', '--origin', 'nowhere'], /--origin is not a URL/);
   refused(['--flow', 'f', '--out', 'o', '--sdk-options', '{'], /--sdk-options is not JSON/);
   refused(['--flow', 'f', '--out'], /--out needs a value/);
+  refused(['--flow', 'f', '--out', 'o', '--html-attr', 'hidden'], /--html-attr looks like NAME=VALUE/);
+  refused(['--flow', 'f', '--out', 'o', '--html-attr', '=dark'], /--html-attr looks like NAME=VALUE/);
+  refused(['--flow', 'f', '--out', 'o', '--html-attr', 'a><b=dark'], /--html-attr looks like NAME=VALUE/);
   refused(['--flow', 'f', '--out', 'o', '--fast'], /unknown argument --fast/);
 });
 
 test('the usage names every argument the tool reads', () => {
   const flags = [
     '--flow', '--out', '--mock', '--live', '--site', '--origin', '--background', '--viewport', '--color-scheme',
-    '--allow-host', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--strict',
+    '--host-css', '--html-attr', '--allow-host', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--strict',
   ];
   for (const flag of flags) assert.ok(USAGE.includes(flag), flag);
   assert.equal(parseArguments(['--help']).help, true);

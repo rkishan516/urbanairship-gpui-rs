@@ -1,6 +1,11 @@
 // The harness page, and the functions that run inside it.
 
+import { readFileSync } from 'node:fs';
+
 const COLOR = /^[#A-Za-z0-9(),.%\s-]+$/;
+
+/** The text of a stylesheet file. A byte order mark would be read as a part of the first selector. */
+export const readStylesheet = (file) => new TextDecoder().decode(readFileSync(file));
 
 /**
  * The page that loads the SDK. The loader does what Airship's documented snippet does: it puts a
@@ -8,16 +13,19 @@ const COLOR = /^[#A-Za-z0-9(),.%\s-]+$/;
  * the head. The SDK script calls `_async_setup` with a function that takes the options and gives
  * back the SDK, and the promise resolves to it.
  */
-export function harnessPage({ scriptUrl, options, background }) {
+export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttributes }) {
   if (!COLOR.test(background)) throw new Error(`"${background}" is not a colour this page accepts`);
   const json = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
+  const attributes = Object.entries({ lang: 'en', ...htmlAttributes })
+    .map(([name, value]) => ` ${name}="${value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`);
   return `<!doctype html>
-<html lang="en">
+<html${attributes.join('')}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Web SDK reference</title>
 <style>html, body { margin: 0; height: 100%; background: ${background}; }</style>
+<style>${hostCss.replace(/<\/(?=style)/gi, '<\\/')}</style>
 </head>
 <body>
 <script data-harness>
