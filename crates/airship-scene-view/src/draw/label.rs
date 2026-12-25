@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use super::{Frame, Name, graphic, hugs, part_id};
+use crate::fonts::{self, System};
 use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
@@ -329,23 +330,15 @@ const HIGHLIGHT: Hsla = Hsla {
     a: 0.3,
 };
 
-/// The first font of the list that this computer has. Generic names stand for
-/// fonts that come with the common systems.
+/// The first font of the list that this computer has.
 fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedString> {
     let text_system = cx.text_system();
-    families.iter().find_map(|family| {
-        let candidates: &[&str] = match family.as_str() {
-            "serif" => &["Georgia", "Times New Roman", "DejaVu Serif"],
-            "monospace" => &["Consolas", "Menlo", "DejaVu Sans Mono"],
-            "cursive" => &["Segoe Script", "Snell Roundhand"],
-            other => &[other],
-        };
-        candidates.iter().find_map(|name| {
-            let wanted = font(SharedString::from(name.to_string()));
-            let found = text_system.get_font_for_id(text_system.resolve_font(&wanted))?;
-            (found.family == wanted.family).then_some(found.family)
-        })
-    })
+    let is_installed = |name: &str| {
+        let wanted = font(SharedString::from(name.to_owned()));
+        let found = text_system.get_font_for_id(text_system.resolve_font(&wanted));
+        found.is_some_and(|found| found.family == wanted.family)
+    };
+    fonts::first_installed(families, System::HERE, is_installed).map(Into::into)
 }
 
 /// How high a row is in parts of the font size.

@@ -19,6 +19,7 @@
 mod check;
 mod draw;
 mod event;
+mod fonts;
 mod presentation;
 mod scene_view;
 mod services;
