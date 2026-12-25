@@ -1,5 +1,5 @@
-//! Runs the script of a player page in Node, with a video element or a YouTube player that only
-//! records what is done to it. Without Node on the path the tests say so and pass.
+//! Runs the script of a player page in Node, with a stand-in for the video element, for YouTube's
+//! player or for Vimeo's, which records what is done to it. Without Node on the path the tests say so and pass.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -12,6 +12,10 @@ globalThis.window = globalThis;
 globalThis.posted = [];
 globalThis.ipc = { postMessage: (message) => posted.push(message) };
 globalThis.setInterval = (tick) => { globalThis.tick = tick; };
+const timers = new Map();
+globalThis.setTimeout = (act) => { timers.set(timers.size + 1, act); return timers.size; };
+globalThis.clearTimeout = (timer) => { if (timers.has(timer)) timers.set(timer, () => {}); };
+const later = () => { for (const [timer, act] of timers) { timers.set(timer, () => {}); act(); } };
 const listeners = {};
 const fire = (type) => (listeners[type] || []).forEach((listener) => listener());
 const video = {
@@ -34,11 +38,27 @@ globalThis.YT = {
   PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2 },
   Player: function (place, options) { globalThis.asked = { place, ...options }; return youtube; },
 };
+const heardByVimeo = {};
+const vimeo = {
+  paused: true, muted: false, calls: [],
+  on(type, listener) { heardByVimeo[type] = listener; },
+  ready: () => Promise.resolve(),
+  getPaused() { return Promise.resolve(this.paused); },
+  getMuted() { return Promise.resolve(this.muted); },
+  setMuted(muted) {
+    this.calls.push(muted ? "mute" : "unmute");
+    this.muted = muted;
+    // Vimeo tells every change of the sound, also one that the page asked for.
+    heardByVimeo.volumechange({ volume: 1, muted });
+    return Promise.resolve(muted);
+  },
+};
+globalThis.Vimeo = { Player: function () { return vimeo; } };
 const loaded = [];
 globalThis.document = {
   createElement: (name) => (name === "video" ? video : { name }),
   body: { appendChild: (element) => { globalThis.shown = element; } },
-  head: { appendChild: (element) => loaded.push(element.src) },
+  head: { appendChild: (element) => { loaded.push(element.src); globalThis.script = element; } },
 };
 const report = (value) => console.log(JSON.stringify(value));
 "#;
@@ -62,6 +82,12 @@ fn file() -> Player {
 fn youtube() -> Player {
     Player::Youtube {
         video_id: "l9bXcLw2u44".into(),
+    }
+}
+
+fn vimeo() -> Player {
+    Player::Vimeo {
+        url: "https://player.vimeo.com/video/1".into(),
     }
 }
 
@@ -352,4 +378,101 @@ fn the_commands_of_the_app_reach_a_youtube_video_once_it_is_ready() {
         page,
         json!({ "early": [], "ready": ["play", "pause", "mute", "unmute", "seek 0"] })
     );
+}
+
+#[test]
+fn vimeo_says_that_the_user_turned_the_sound_on_or_off() {
+    let calls = format!(
+        r#"
+        script.onload();
+        setImmediate(() => {{
+          heardByVimeo.volumechange({{ volume: 1, muted: true }});
+          heardByVimeo.volumechange({{ volume: 0.5, muted: true }});
+          {unmute}
+          later();
+          heardByVimeo.volumechange({{ volume: 1, muted: true }});
+          report(posted);
+        }});
+        "#,
+        unmute = PlayerCommand::SetMuted(false).script(),
+    );
+
+    let Some(page) = run("vimeo_sound", &vimeo(), PlayerSettings::default(), &calls) else {
+        return;
+    };
+
+    assert_eq!(
+        events(&page),
+        vec![
+            PlayerEvent::Ready {
+                is_playing: false,
+                is_muted: false
+            },
+            PlayerEvent::Muted(true),
+            PlayerEvent::Muted(true),
+        ]
+    );
+}
+
+#[test]
+fn a_player_that_lags_behind_two_quick_presses_does_not_speak_for_the_user() {
+    let calls = format!(
+        r#"
+        onYouTubeIframeAPIReady();
+        asked.events.onReady();
+        {presses}
+        youtube.muted = true;
+        tick();
+        youtube.muted = false;
+        tick();
+        asked.events.onStateChange({{ data: YT.PlayerState.PLAYING }});
+        asked.events.onStateChange({{ data: YT.PlayerState.PAUSED }});
+        later();
+        report(posted);
+        "#,
+        presses = asks(&[
+            PlayerCommand::SetMuted(true),
+            PlayerCommand::SetMuted(false),
+            PlayerCommand::Play,
+            PlayerCommand::Pause,
+        ]),
+    );
+
+    let Some(page) = run(
+        "youtube_lags",
+        &youtube(),
+        PlayerSettings::default(),
+        &calls,
+    ) else {
+        return;
+    };
+
+    assert_eq!(
+        events(&page),
+        vec![PlayerEvent::Ready {
+            is_playing: false,
+            is_muted: false
+        }]
+    );
+}
+
+#[test]
+fn a_press_in_the_player_right_after_a_command_is_told_a_moment_later() {
+    let calls = format!(
+        r#"
+        fire("canplay");
+        {play}
+        video.pause();
+        const early = posted.length;
+        later();
+        report([early, ...posted.slice(early)]);
+        "#,
+        play = PlayerCommand::Play.script(),
+    );
+
+    let Some(page) = run("file_late", &file(), PlayerSettings::default(), &calls) else {
+        return;
+    };
+
+    assert_eq!(page, json!([1, r#"{"player":"paused"}"#]));
 }

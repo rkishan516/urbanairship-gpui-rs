@@ -211,10 +211,50 @@ const load = (address, loaded) => {
   document.head.appendChild(script);
 };
 
+const settling = 1000;
+// One switch of a player. What the player says shortly after the app set the switch is no news,
+// except where it ends up.
+const switchOf = (say) => {
+  let known = null;
+  let latest = null;
+  let timer = null;
+  const hear = (value) => {
+    latest = value;
+    if (timer === null && known !== null && latest !== known) {
+      known = latest;
+      say(known);
+    }
+  };
+  return {
+    hear,
+    note: (value) => {
+      known = latest = value;
+    },
+    ask: (value) => {
+      known = latest = value;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        hear(latest);
+      }, settling);
+    },
+  };
+};
+const playing = switchOf((it) => tell({ player: it ? "playing" : "paused" }));
+const muted = switchOf((it) => tell({ player: "muted", muted: it }));
+const ready = (isPlaying, isMuted) => {
+  playing.note(isPlaying);
+  muted.note(isMuted);
+  tell({ player: "ready", playing: isPlaying, muted: isMuted });
+};
+const ended = () => {
+  playing.note(false);
+  tell({ player: "ended" });
+};
+
 const players = {
   file() {
     const video = document.createElement("video");
-    let muted = config.muted;
     video.playsInline = true;
     video.preload = "auto";
     video.controls = config.controls;
@@ -222,24 +262,15 @@ const players = {
     video.muted = config.muted;
     video.loop = config.loop;
     video.style.objectFit = config.fit;
-    video.addEventListener(
-      "canplay",
-      () => tell({ player: "ready", playing: !video.paused, muted: video.muted }),
-      { once: true }
-    );
-    video.addEventListener("play", () => tell({ player: "playing" }));
+    video.addEventListener("canplay", () => ready(!video.paused, video.muted), { once: true });
+    video.addEventListener("play", () => playing.hear(true));
     video.addEventListener("pause", () => {
       if (!video.ended) {
-        tell({ player: "paused" });
+        playing.hear(false);
       }
     });
-    video.addEventListener("ended", () => tell({ player: "ended" }));
-    video.addEventListener("volumechange", () => {
-      if (video.muted !== muted) {
-        muted = video.muted;
-        tell({ player: "muted", muted });
-      }
-    });
+    video.addEventListener("ended", ended);
+    video.addEventListener("volumechange", () => muted.hear(video.muted));
     video.addEventListener("error", () => {
       fail(video.error && video.error.message ? video.error.message : "the video did not load");
     });
@@ -264,7 +295,6 @@ const players = {
     place.id = "player";
     document.body.appendChild(place);
     let player = null;
-    let muted = config.muted;
     const whenReady = (act) => {
       if (player !== null) {
         act(player);
@@ -288,21 +318,15 @@ const players = {
         events: {
           onReady: () => {
             player = made;
-            muted = made.isMuted();
-            tell({
-              player: "ready",
-              playing: made.getPlayerState() === YT.PlayerState.PLAYING,
-              muted,
-            });
+            ready(made.getPlayerState() === YT.PlayerState.PLAYING, made.isMuted());
           },
           onStateChange: (event) => {
-            const names = {
-              [YT.PlayerState.PLAYING]: "playing",
-              [YT.PlayerState.PAUSED]: "paused",
-              [YT.PlayerState.ENDED]: "ended",
-            };
-            if (names[event.data] !== undefined) {
-              tell({ player: names[event.data] });
+            if (event.data === YT.PlayerState.PLAYING) {
+              playing.hear(true);
+            } else if (event.data === YT.PlayerState.PAUSED) {
+              playing.hear(false);
+            } else if (event.data === YT.PlayerState.ENDED) {
+              ended();
             }
           },
           onError: (event) => fail("YouTube error " + event.data),
@@ -311,14 +335,7 @@ const players = {
     };
     load("https://www.youtube.com/iframe_api", () => {});
     // YouTube's player has no event for its own mute button.
-    setInterval(() => {
-      whenReady((it) => {
-        if (it.isMuted() !== muted) {
-          muted = it.isMuted();
-          tell({ player: "muted", muted });
-        }
-      });
-    }, 500);
+    setInterval(() => whenReady((it) => muted.hear(it.isMuted())), 500);
     return {
       play: () => whenReady((it) => it.playVideo()),
       pause: () => whenReady((it) => it.pauseVideo()),
@@ -340,15 +357,16 @@ const players = {
     };
     load("https://player.vimeo.com/api/player.js", () => {
       const made = new Vimeo.Player(frame);
-      made.on("play", () => tell({ player: "playing" }));
-      made.on("pause", () => tell({ player: "paused" }));
-      made.on("ended", () => tell({ player: "ended" }));
+      made.on("play", () => playing.hear(true));
+      made.on("pause", () => playing.hear(false));
+      made.on("ended", ended);
+      made.on("volumechange", (volume) => muted.hear(volume.muted));
       made
         .ready()
         .then(() => Promise.all([made.getPaused(), made.getMuted()]))
-        .then(([paused, muted]) => {
+        .then(([isPaused, isMuted]) => {
           player = made;
-          tell({ player: "ready", playing: !paused, muted });
+          ready(!isPaused, isMuted);
         })
         .catch(fail);
     });
@@ -361,7 +379,22 @@ const players = {
   },
 };
 
-window.airshipPlayer = players[config.kind]();"##;
+const player = players[config.kind]();
+window.airshipPlayer = {
+  play: () => {
+    playing.ask(true);
+    player.play();
+  },
+  pause: () => {
+    playing.ask(false);
+    player.pause();
+  },
+  setMuted: (value) => {
+    muted.ask(value);
+    player.setMuted(value);
+  },
+  restart: player.restart,
+};"##;
 
 /// One video while a scene shows it: what its player last said, and what follows from it.
 ///
@@ -374,15 +407,16 @@ pub struct Screening {
     /// Whether the user can stop the video in the player itself.
     is_stoppable: bool,
     /// `None` until the player is ready.
-    heard: Option<Heard>,
+    state: Option<State>,
     is_shown: bool,
     /// What the user last did with the player itself.
     chosen: Option<bool>,
 }
 
-/// What the player last said of itself.
+/// What the player last said of itself, or was asked for since. A second press on a button of the
+/// scene may come before the player has said that it did what the first one asked.
 #[derive(Debug, Clone, Copy)]
-struct Heard {
+struct State {
     is_playing: bool,
     is_muted: bool,
 }
@@ -405,7 +439,7 @@ impl Screening {
         Self {
             settings,
             is_stoppable: player.takes_mouse(settings),
-            heard: None,
+            state: None,
             is_shown: false,
             chosen: None,
         }
@@ -419,7 +453,7 @@ impl Screening {
                 is_playing,
                 is_muted,
             } => {
-                self.heard = Some(Heard {
+                self.state = Some(State {
                     is_playing,
                     is_muted,
                 });
@@ -436,10 +470,10 @@ impl Screening {
             }
             PlayerEvent::Playing | PlayerEvent::Paused => {
                 let is_playing = matches!(event, PlayerEvent::Playing);
-                let Some(heard) = &mut self.heard else {
+                let Some(state) = &mut self.state else {
                     return steps;
                 };
-                heard.is_playing = is_playing;
+                state.is_playing = is_playing;
                 if !self.is_shown {
                     self.settle(wish, &mut steps);
                 } else if is_playing == self.plays(wish) {
@@ -453,11 +487,11 @@ impl Screening {
                 }
             }
             PlayerEvent::Ended => {
-                let Some(heard) = &mut self.heard else {
+                let Some(state) = &mut self.state else {
                     return steps;
                 };
                 if !self.settings.loops {
-                    heard.is_playing = false;
+                    state.is_playing = false;
                     self.chosen = Some(false);
                     if wish.is_playing != Some(false) {
                         steps.push(Step::TellPlaying(false));
@@ -465,10 +499,10 @@ impl Screening {
                 }
             }
             PlayerEvent::Muted(is_muted) => {
-                let Some(heard) = &mut self.heard else {
+                let Some(state) = &mut self.state else {
                     return steps;
                 };
-                heard.is_muted = is_muted;
+                state.is_muted = is_muted;
                 if wish.is_muted != Some(is_muted) {
                     steps.push(Step::TellMuted(is_muted));
                 }
@@ -492,7 +526,7 @@ impl Screening {
         let mut steps = Vec::new();
         if self.is_shown != is_shown {
             self.is_shown = is_shown;
-            if !is_shown && self.heard.is_some() && self.settings.restarts {
+            if !is_shown && self.state.is_some() && self.settings.restarts {
                 steps.push(Step::Ask(PlayerCommand::Restart));
             }
             self.settle(wish, &mut steps);
@@ -500,35 +534,31 @@ impl Screening {
         steps
     }
 
-    /// Whether the video is to play while it is on the screen.
+    /// Whether the video is to play now.
     fn plays(&self, wish: VideoPlayback) -> bool {
         let wanted = wish.is_playing.or(self.chosen);
-        wanted.unwrap_or(self.settings.autoplay)
+        self.is_shown && wanted.unwrap_or(self.settings.autoplay)
     }
 
     /// Asks the player for what it does not do yet.
-    fn settle(&self, wish: VideoPlayback, steps: &mut Vec<Step>) {
-        let Some(heard) = self.heard else {
+    fn settle(&mut self, wish: VideoPlayback, steps: &mut Vec<Step>) {
+        let plays = self.plays(wish);
+        let Some(state) = &mut self.state else {
             return;
         };
-        if !self.is_shown {
-            if heard.is_playing {
-                steps.push(Step::Ask(PlayerCommand::Pause));
-            }
-            return;
-        }
-        let plays = self.plays(wish);
-        if heard.is_playing != plays {
-            let command = if plays {
+        if state.is_playing != plays {
+            state.is_playing = plays;
+            steps.push(Step::Ask(if plays {
                 PlayerCommand::Play
             } else {
                 PlayerCommand::Pause
-            };
-            steps.push(Step::Ask(command));
+            }));
         }
-        if let Some(is_muted) = wish.is_muted
-            && heard.is_muted != is_muted
+        if self.is_shown
+            && let Some(is_muted) = wish.is_muted
+            && state.is_muted != is_muted
         {
+            state.is_muted = is_muted;
             steps.push(Step::Ask(PlayerCommand::SetMuted(is_muted)));
         }
     }

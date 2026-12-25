@@ -174,6 +174,26 @@ fn a_button_of_the_scene_turns_the_sound_on_and_off() {
 }
 
 #[test]
+fn a_second_press_counts_before_the_player_has_answered_the_first() {
+    let mut screening = ready(&youtube(), PLAYS_BY_ITSELF, switches(true, false));
+
+    assert_eq!(
+        screening.asked(switches(false, true)),
+        [
+            Step::Ask(PlayerCommand::Pause),
+            Step::Ask(PlayerCommand::SetMuted(true))
+        ]
+    );
+    assert_eq!(
+        screening.asked(switches(true, false)),
+        [
+            Step::Ask(PlayerCommand::Play),
+            Step::Ask(PlayerCommand::SetMuted(false))
+        ]
+    );
+}
+
+#[test]
 fn nothing_is_asked_of_a_video_that_does_what_the_scene_wants() {
     let wish = switches(true, false);
     let mut screening = ready(&file(), PLAYS_BY_ITSELF, wish);
