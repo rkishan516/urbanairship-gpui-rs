@@ -387,6 +387,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "airship-core",
+ "airship-mock-server",
  "async-trait",
  "base64 0.22.1",
  "futures",
@@ -395,6 +396,7 @@ dependencies = [
  "p256",
  "parking_lot",
  "rand 0.9.5",
+ "reqwest",
  "rustls",
  "serde",
  "serde_json",
