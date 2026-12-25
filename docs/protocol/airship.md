@@ -46,7 +46,9 @@ centers carry one. All actions of a map run, whatever the others do, and in no o
   also without consent, until the app schedules the same id again (ours).
 
 This SDK hands only `http`, `https`, `mailto`, `tel` and `sms` URLs to the system. Any other scheme
-needs a navigation handler, because it could start whatever program the user has installed.
+needs a navigation handler, because it could start whatever program the user has installed. A
+relative URL starts from the page on web. Here it starts from the base that the navigation handler
+names, and fails without one.
 
 ## A click on a notification
 
@@ -113,9 +115,10 @@ The scene counts its own pages, forms and time. Bodies are in `layout.md`, the e
 | `enabledFeatures` | `enabled_features`: what is on for a new user |
 | `disableAnalytics` | `disable_analytics`: analytics stays off, and turning it on fails |
 
-Web refuses the first two together. Here both may be set: consent decides whether anything is on,
-the features decide what (ours). While nothing is on, no request is made and no record about the
-user is stored.
+Web refuses the first two together, and so does the builder. In opt-in mode the first start stores
+that everything is off, as the first visit does on web. A user who never answered then stays off in a
+later version of the app without the option. While nothing is on, no request is made and no record
+about the user is stored.
 
 `shutdown` stops taking pushes first, then sends pending channel and contact edits and pending
 events, those of an open message included, within the limit the app gives. Offline it fails at once.

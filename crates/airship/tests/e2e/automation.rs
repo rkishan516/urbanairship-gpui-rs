@@ -596,8 +596,6 @@ async fn messages_come_back_for_the_user_who_signs_in_next() {
 }
 
 #[tokio::test]
-#[ignore = "airship-core keeps set_data_collection_enabled(false) as a switch of its own, which \
-    PrivacyManager::enable does not lift. The Web SDK documents the call as disable('all')"]
 async fn the_old_data_collection_call_at_sign_out_does_not_lock_the_next_user_out() {
     let world = World::new().await;
     let app = App::started_paused(&world).await;

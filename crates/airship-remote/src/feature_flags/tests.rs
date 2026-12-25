@@ -569,7 +569,7 @@ async fn disabled_features_stop_evaluation_and_reports() {
     privacy.disable([Feature::Analytics]).unwrap();
     assert_eq!(
         fixture.flags.track_interaction(&flag).await,
-        Err(Error::FeatureDisabled(Feature::Analytics))
+        Err(Error::AnalyticsDisabled)
     );
     privacy.disable([Feature::FeatureFlags]).unwrap();
     let disabled = Error::FeatureDisabled(Feature::FeatureFlags);

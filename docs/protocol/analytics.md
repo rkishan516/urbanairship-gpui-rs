@@ -93,7 +93,7 @@ example when a message was shown to an earlier contact. The headers then name th
 | `event_name` | 1 to 255 characters |
 | `event_value` | value times 1,000,000, whole. Left out when there is no value |
 | `properties` | object, at most 32768 characters of JSON |
-| `interaction_id`, `interaction_type` | web defaults to the page URL and `url`. Absent here |
+| `interaction_id`, `interaction_type` | web defaults to the page URL when the event is made, and `url`. Here the URL is the last one that the app gave before `track()`, and without one there is no default |
 | `transaction_id` | up to 255 characters |
 | `conversion_send_id` | the push that started the session |
 | `conversion_metadata` | see push reports |

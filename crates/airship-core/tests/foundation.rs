@@ -123,7 +123,7 @@ async fn privacy_choices_survive_a_restart() {
     let restarted = harness_with(test_config(), h.storage.clone());
     assert_eq!(
         restarted.context.privacy.require(Feature::Analytics),
-        Err(Error::FeatureDisabled(Feature::Analytics))
+        Err(Error::AnalyticsDisabled)
     );
     assert_eq!(restarted.context.privacy.require(Feature::Push), Ok(()));
 }
@@ -177,20 +177,12 @@ async fn an_observer_tells_an_opt_out_from_a_remote_switch() {
 }
 
 #[test]
-fn a_damaged_privacy_choice_counts_as_an_opt_out() {
+fn a_privacy_choice_in_an_unknown_form_counts_as_an_opt_out() {
     for (document, expected) in [
-        (
-            r#"{"enabled":["push","telepathy"],"data_collection":true}"#,
-            vec![Feature::Push],
-        ),
-        (
-            r#"{"enabled":null,"data_collection":null}"#,
-            Feature::ALL.to_vec(),
-        ),
-        (r#"{"enabled":7}"#, vec![]),
-        (r#"{"data_collection":"no"}"#, vec![]),
         (r#"{"features":["push","telepathy"]}"#, vec![Feature::Push]),
         (r#"{"features":7}"#, vec![]),
+        // The form from before the first release.
+        (r#"{"enabled":["push"],"data_collection":true}"#, vec![]),
         ("", vec![]),
         ("[]", vec![]),
     ] {
@@ -509,7 +501,7 @@ fn one_check_covers_every_error_for_disabled_reporting() {
         assert!(error.is_reporting_disabled(), "{error:?}");
     }
     let others = [
-        Error::FeatureDisabled(Feature::Analytics),
+        Error::FeatureDisabled(Feature::Push),
         Error::MissingChannel,
         Error::Validation("too long".into()),
         Error::UserDeniedPermission,
@@ -622,40 +614,4 @@ async fn the_data_collection_switch_stands_for_all_features() {
     privacy.set_data_collection_enabled(true).unwrap();
     let restarted = harness_with(test_config(), h.storage.clone());
     assert_eq!(restarted.context.privacy.enabled(), Feature::ALL.into());
-}
-
-#[test]
-fn a_choice_stored_by_an_earlier_version_means_what_it_meant_then() {
-    let opt_in = || test_config().data_collection_opt_in(true);
-    let all = Feature::ALL.to_vec();
-    for (document, config, expected) in [
-        (
-            r#"{"enabled":["push"],"data_collection":false}"#,
-            test_config(),
-            vec![],
-        ),
-        (
-            r#"{"enabled":["push"],"data_collection":null}"#,
-            opt_in(),
-            vec![],
-        ),
-        (r#"{"enabled":null,"data_collection":true}"#, opt_in(), all),
-        (
-            r#"{"enabled":["push"],"data_collection":true}"#,
-            opt_in(),
-            vec![Feature::Push],
-        ),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("privacy.json"), document).unwrap();
-        let storage = Arc::new(FileStorage::open(dir.path()).unwrap());
-        let privacy = PrivacyManager::new(storage, &config.build().unwrap()).unwrap();
-        let enabled: Vec<_> = privacy.enabled().into_iter().collect();
-        assert_eq!(enabled, expected, "{document}");
-
-        // What was listed while nothing was in effect does not come back with the next choice.
-        privacy.disable(Feature::ALL).unwrap();
-        privacy.enable([Feature::Contacts]).unwrap();
-        assert_eq!(privacy.enabled(), [Feature::Contacts].into(), "{document}");
-    }
 }

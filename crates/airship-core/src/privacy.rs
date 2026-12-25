@@ -64,48 +64,26 @@ struct Document<'a> {
     features: &'a FeatureSet,
 }
 
-/// Reads the stored choice. `None` when nothing was chosen yet.
-///
-/// Names from a newer version are skipped. Anything else unreadable counts as switched off,
-/// because the lost choice may have been an opt-out.
-fn parse(document: &Value, config: &Config) -> Option<FeatureSet> {
-    let Some(document) = document.as_object() else {
-        return Some(FeatureSet::new());
-    };
-    let choice = |name| document.get(name).filter(|value| !value.is_null());
-    let features = |names: &Value| -> FeatureSet {
-        let names = names.as_array().into_iter().flatten();
-        names
-            .filter_map(|name| Feature::deserialize(name).ok())
-            .collect()
-    };
-    if let Some(names) = choice("features") {
-        return Some(features(names));
-    }
-    // Earlier versions kept a switch for data collection beside the list. While it was off,
-    // nothing on the list was in effect, and in opt-in mode it was off until the user agreed.
-    let listed = choice("enabled").map(features);
-    let switch = choice("data_collection").map(|choice| choice.as_bool().unwrap_or(false));
-    let opt_in = config.data_collection_opt_in;
-    match (switch.unwrap_or(!opt_in), listed) {
-        (true, Some(listed)) => Some(listed),
-        (true, None) if switch.is_some() && opt_in => Some(config.enabled_features.clone()),
-        (true, None) => None,
-        (false, None) if switch.is_none() => None,
-        (false, _) => Some(FeatureSet::new()),
-    }
+/// Reads the stored choice. Names from a newer version are skipped. Anything else unreadable
+/// counts as switched off, because the lost choice may have been an opt-out.
+fn parse(document: &Value) -> FeatureSet {
+    let names = document["features"].as_array().into_iter().flatten();
+    names
+        .filter_map(|name| Feature::deserialize(name).ok())
+        .collect()
 }
 
 #[derive(Clone)]
 struct State {
-    /// `None` until the app or the user chooses. The default counts until then.
+    /// `None` until the app or the user chooses. The default counts until then. Opt-in mode
+    /// starts with the choice of nothing.
     stored: Option<FeatureSet>,
     remotely_disabled: FeatureSet,
 }
 
 struct Inner {
     storage: Arc<dyn Storage>,
-    /// What is on while nothing is stored: nothing in opt-in mode.
+    /// What is on while nothing is stored.
     default_enabled: FeatureSet,
     analytics_allowed: bool,
     state: RwLock<State>,
@@ -141,16 +119,22 @@ pub struct PrivacyManager(Arc<Inner>);
 
 impl PrivacyManager {
     pub fn new(storage: Arc<dyn Storage>, config: &Config) -> Result<Self> {
-        let stored = storage.get(KEY)?;
-        let stored = stored.as_ref().and_then(|document| parse(document, config));
-        let default_enabled = if config.data_collection_opt_in {
-            FeatureSet::new()
-        } else {
-            config.enabled_features.clone()
+        let stored = match storage.get(KEY)? {
+            Some(document) => Some(parse(&document)),
+            // A later version of the app may leave opt-in mode. Who was never asked did not agree.
+            None if config.data_collection_opt_in => {
+                let features = FeatureSet::new();
+                let document = Document {
+                    features: &features,
+                };
+                storage.write(KEY, &document)?;
+                Some(features)
+            }
+            None => None,
         };
         Ok(Self(Arc::new(Inner {
             storage,
-            default_enabled,
+            default_enabled: config.enabled_features.clone(),
             analytics_allowed: !config.disable_analytics,
             state: RwLock::new(State {
                 stored,
@@ -181,13 +165,16 @@ impl PrivacyManager {
         self.enabled().contains(&feature)
     }
 
-    /// Fails with `DataCollectionDisabled` while no feature at all is chosen, and with
-    /// `FeatureDisabled` while others are but this one is not in effect.
+    /// Fails with `DataCollectionDisabled` while no feature at all is chosen. While others are but
+    /// this one is not in effect, fails with `AnalyticsDisabled` for analytics and with
+    /// `FeatureDisabled` for any other feature.
     pub fn require(&self, feature: Feature) -> Result<()> {
         if self.is_enabled(feature) {
             Ok(())
         } else if self.chosen().is_empty() {
             Err(Error::DataCollectionDisabled)
+        } else if feature == Feature::Analytics {
+            Err(Error::AnalyticsDisabled)
         } else {
             Err(Error::FeatureDisabled(feature))
         }

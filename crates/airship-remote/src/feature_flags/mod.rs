@@ -94,7 +94,7 @@ impl FeatureFlags {
     }
 
     /// Reports that the user interacted with the feature. Does nothing for a flag that does not
-    /// exist.
+    /// exist. Fails with [`Error::AnalyticsDisabled`] while only analytics are off.
     pub async fn track_interaction(&self, flag: &FeatureFlag) -> Result<()> {
         let privacy = &self.0.core.privacy;
         privacy.require(Feature::FeatureFlags)?;

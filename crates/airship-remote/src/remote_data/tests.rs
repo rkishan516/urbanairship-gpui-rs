@@ -683,7 +683,7 @@ impl Wake for Unpark {
 }
 
 #[tokio::test]
-async fn nothing_is_stored_before_the_user_allows_a_request() {
+async fn no_remote_data_is_stored_before_the_user_allows_a_request() {
     let harness = harness_with(
         test_config().data_collection_opt_in(true),
         MemoryStorage::default(),
@@ -691,7 +691,7 @@ async fn nothing_is_stored_before_the_user_allows_a_request() {
     serve(&harness, "feature_flags", json!({}));
     let remote = remote_data(&harness);
     assert!(remote.latest().await.is_err());
-    assert!(harness.storage.documents().is_empty());
+    assert!(harness.storage.documents().into_keys().eq(["privacy"]));
 
     let privacy = &harness.context.privacy;
     privacy.set_data_collection_enabled(true).unwrap();

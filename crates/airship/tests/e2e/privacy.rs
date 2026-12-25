@@ -140,21 +140,35 @@ async fn without_data_collection_there_is_no_channel() {
 }
 
 #[tokio::test]
-async fn nothing_is_stored_before_the_user_consents() {
+async fn before_the_user_consents_only_the_off_state_is_stored() {
     let world = World::new().await;
     let app = world.launch_with(|config| config.data_collection_opt_in(true).app_version("1.2.3"));
     app.airship.locale().set("fr-FR".parse().unwrap()).unwrap();
     app.airship.in_app().pause();
     app.settle().await;
     assert_eq!(world.server.requests(), []);
-    let documents = world.storage.documents();
-    assert!(documents.is_empty(), "{documents:#?}");
+    let off = ("privacy".to_owned(), json!({ "features": [] }));
+    assert_eq!(world.storage.documents(), [off].into());
 
     app.airship.set_data_collection_enabled(true).unwrap();
     let id = app.create_channel().await;
     app.finish().await;
     let next = world.launch_with(|config| config.data_collection_opt_in(true));
     assert_eq!(next.create_channel().await, id);
+    next.finish().await;
+}
+
+#[tokio::test]
+async fn a_user_who_never_consented_stays_off_when_the_app_leaves_opt_in_mode() {
+    let world = World::new().await;
+    let asking = world.launch_with(|config| config.data_collection_opt_in(true));
+    asking.settle().await;
+    asking.finish().await;
+
+    let next = world.launch();
+    next.settle().await;
+    assert!(!next.airship.is_data_collection_enabled());
+    assert_eq!(world.server.requests(), []);
     next.finish().await;
 }
 
