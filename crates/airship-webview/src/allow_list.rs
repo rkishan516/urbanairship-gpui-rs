@@ -43,7 +43,18 @@ impl std::error::Error for InvalidPattern {}
 /// `.` and `..` segments resolved. Scheme and host are compared without regard to case.
 ///
 /// The default is what Airship's mobile SDKs start with: every address may be loaded, and pages
-/// of Airship's own hosts may use the bridge.
+/// of Airship's own hosts may use the bridge. So naming an address there does not keep others
+/// out. A list for that starts empty:
+///
+/// ```
+/// use airship_webview::{Scope, UrlAllowList};
+///
+/// let ours = UrlAllowList::empty()
+///     .allow("https://*.shop.example/*")?
+///     .allow_open_url("https://player.vimeo.com/*")?;
+/// assert!(!ours.is_allowed("https://other.example/", Scope::OpenUrl));
+/// # Ok::<(), airship_webview::InvalidPattern>(())
+/// ```
 #[derive(Debug, Clone)]
 pub struct UrlAllowList {
     entries: Vec<Entry>,
