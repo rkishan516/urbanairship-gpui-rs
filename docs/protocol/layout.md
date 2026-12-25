@@ -453,11 +453,20 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 - A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
   as a view this version cannot show, so that no layout can use up the stack. The deepest sample
   has 18 views on top of each other. The views around an async view count for its content too.
-- Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one. Here `max_selection`
-  is a limit, a phone number is checked in an `immediate` form too, a check that failed is repeated, an
-  email address counts without the blanks around it, fields beside a pager count, and a submitted child
-  form keeps its answers when the user goes back. The attribute of an answer that was taken back is not
-  set. A form goes out once, also when two different buttons submit it.
+- Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one:
+  - A form goes out once, also when two different buttons submit it while it is being checked. Web
+    sends the same result twice.
+  - The attribute of an answer that was taken back is not set.
+  - A phone number is checked in an `immediate` form too, and a wrong one holds the form back. Web asks
+    for no check there and sends the number as typed. The checked number is the one that is reported.
+  - A check that failed is repeated: by itself in an `immediate` form, at the next press on the button
+    in an `on_demand` form. On web such a form can no longer be sent.
+  - An email address is reported without the blanks around it. Web takes one with blanks as valid and
+    leaves it out of the result.
+  - Fields beside a pager, in a second pager and in a pager inside a page count, each once every pager
+    around it has reached its page. Web counts only those directly on the pages of the outermost first
+    pager, and leaves the others out of the result.
+  - A submitted child form keeps its answers when the user goes back.
 - Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 
