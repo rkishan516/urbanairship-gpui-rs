@@ -58,10 +58,10 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
     scene.press("tab");
     scene.cx.simulate_input("London");
     scene.press("tab enter");
+    scene.wait(2.);
     assert_eq!(
         scene.reports(),
         [
-            json!(["in_app_button_tap", { "button_identifier": "send" }]),
             json!(["in_app_form_result", { "forms": { "survey": {
                 "type": "form", "response_type": "user_feedback",
                 "children": {
@@ -69,11 +69,12 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
                     "city": { "type": "text_input", "value": "London" },
                 },
             } } }]),
+            json!(["in_app_button_tap", { "button_identifier": "send" }]),
         ]
     );
     assert!(scene.has("Thank you"));
     scene.fill("name", "Bob");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.reports(), [] as [Value; 0], "it is handed in once");
 }
 
@@ -90,7 +91,6 @@ fn an_address_is_checked_by_the_host(cx: &mut TestAppContext) {
     scene.wait(2.);
     let (input, answer) = scene.host.inputs.borrow_mut().pop().unwrap();
     assert_eq!(input, InputToValidate::Email("ada@example.com".into()));
-    assert!(!is_enabled(&mut scene, "send label"));
 
     answer
         .send(InputVerdict::Valid("ada@example.com".into()))
@@ -162,12 +162,12 @@ fn a_button_that_validates_leaves_the_field(cx: &mut TestAppContext) {
     form["validation_mode"] = json!({ "type": "on_demand" });
     let mut scene = Scene::open(cx, full(with_state(form)));
     scene.click("name");
-    scene.click("send");
+    scene.hand_in();
     assert!(scene.has("Tell us your name"));
     scene.reports();
     scene.press("tab");
     scene.cx.simulate_input("Ada");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "name": "Ada" }));
 }
 
@@ -217,9 +217,9 @@ fn a_score_is_handed_in_as_an_nps_form(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(view));
     scene.click("score-9");
     scene.reports();
-    scene.click("send");
+    scene.hand_in();
     let reports = scene.reports();
-    let survey = &reports[1][1]["forms"]["survey"];
+    let survey = &reports[0][1]["forms"]["survey"];
     assert_eq!(survey["type"], "nps");
     assert_eq!(survey["score_id"], "rating");
     assert_eq!(survey["children"]["rating"]["value"], 9);
@@ -273,7 +273,7 @@ fn a_field_that_is_wrong_says_so_until_it_is_right(cx: &mut TestAppContext) {
     form["validation_mode"] = json!({ "type": "on_demand" });
     let mut scene = Scene::open(cx, full(form));
     assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.names_of("Alert"), ["Invalid input"]);
     scene.fill("name", "Ada");
     assert_eq!(scene.names_of("Alert"), [] as [&str; 0]);

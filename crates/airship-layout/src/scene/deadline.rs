@@ -28,10 +28,15 @@ impl SceneState {
         let variables = self.variables.iter().filter_map(|it| it.next_expiry());
         let requests = self.async_views.iter().filter_map(|it| it.retry_at);
         let checks = (0..self.forms.len()).flat_map(|it| self.planned_checks(it));
+        let validations = self
+            .forms
+            .iter()
+            .filter_map(|it| it.validation_end(self.clock));
         let inferences = self.fields.iter().filter_map(Field::next_inference);
         let moments = variables
             .chain(requests)
             .chain(checks)
+            .chain(validations)
             .chain(inferences)
             .chain(self.banner_timeout())
             .map(|at| at.saturating_sub(self.clock));
@@ -67,6 +72,8 @@ impl SceneState {
         };
         fields
             .iter()
-            .filter_map(|field| self.fields[*field].next_check())
+            .map(|field| &self.fields[*field])
+            .filter(move |field| tries_again || field.verdict().is_none())
+            .filter_map(Field::next_check)
     }
 }

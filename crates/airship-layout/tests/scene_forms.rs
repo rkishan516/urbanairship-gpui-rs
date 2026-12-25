@@ -10,6 +10,70 @@ use serde_json::{Value, json};
 use support::form::{checkbox, form, form_result, radio, score, submit, text, toggle};
 use support::stage::{Stage, button, column, label, with_state};
 
+fn status(stage: &Stage) -> FormStatus {
+    stage.scene.form_status(stage.id("send")).unwrap()
+}
+
+#[test]
+fn the_first_page_is_reported_before_the_form_around_it_is_known() {
+    let pages = json!({
+        "type": "pager_controller",
+        "identifier": "tour",
+        "view": { "type": "pager", "items": [
+            { "identifier": "one", "view": label("One", json!({})) },
+            { "identifier": "two", "view": label("Two", json!({})) },
+        ] },
+    });
+    let mut stage = Stage::waiting(form("on_demand", vec![pages]));
+    stage.send(SceneEvent::Displayed);
+    let reports: Vec<_> = stage
+        .take()
+        .into_iter()
+        .filter_map(|it| match it {
+            SceneEffect::Report { report, context } => {
+                Some((report.event_type(), context.form.is_some()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            ("in_app_page_view", false),
+            ("in_app_form_display", true),
+            ("in_app_display", true),
+        ]
+    );
+}
+
+#[test]
+fn a_tap_that_needs_the_form_is_reported_without_its_metadata() {
+    let with_metadata = |name: &str, clicks: Value| {
+        button(
+            name,
+            json!({ "button_click": clicks, "reporting_metadata": { "place": "footer" } }),
+        )
+    };
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![
+            text("name", "text", false),
+            with_metadata("plain", json!([])),
+            with_metadata("check", json!(["form_validate"])),
+            with_metadata("send", json!(["form_submit"])),
+        ],
+    ));
+    let mut metadata_of = |name: &str| {
+        stage.tap_and_validate(name);
+        let reports = stage.take_reports();
+        let tap = reports.iter().find(|it| it[0] == "in_app_button_tap");
+        tap.unwrap()[1].get("reporting_metadata").cloned()
+    };
+    assert_eq!(metadata_of("plain"), Some(json!({ "place": "footer" })));
+    assert_eq!(metadata_of("check"), None);
+    assert_eq!(metadata_of("send"), None);
+}
+
 #[test]
 fn an_immediate_form_enables_submit_once_it_is_valid() {
     let mut stage = Stage::new(form(
@@ -17,30 +81,29 @@ fn an_immediate_form_enables_submit_once_it_is_valid() {
         vec![text("name", "text", true), submit()],
     ));
     assert!(!stage.is_enabled("send"));
-    stage.type_text("name", "  ");
-    assert!(!stage.is_enabled("send"));
     stage.type_text("name", " Ada ");
     assert!(stage.is_enabled("send"));
-    assert_eq!(
-        stage.scene.form_status(stage.id("send")),
-        Some(FormStatus::Valid)
-    );
+    assert_eq!(status(&stage), FormStatus::Validating);
+    stage.wait(0.99);
+    assert_eq!(status(&stage), FormStatus::Validating);
+    stage.wait(0.01);
+    assert_eq!(status(&stage), FormStatus::Valid);
     stage.take();
 
     stage.tap("send");
     assert_eq!(
         stage.take_reports(),
         [
-            json!(["in_app_button_tap", { "button_identifier": "send" }]),
             json!(["in_app_form_result", { "forms": { "survey": {
                 "type": "form",
                 "response_type": "user_feedback",
-                "children": { "name": { "type": "text_input", "value": "Ada" } },
+                "children": { "name": { "type": "text_input", "value": " Ada " } },
             } } }]),
+            json!(["in_app_button_tap", { "button_identifier": "send" }]),
         ]
     );
     assert!(!stage.is_enabled("name"), "a submitted form takes no input");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(stage.take(), [], "and is handed in once");
 }
 
@@ -78,7 +141,7 @@ fn an_on_demand_form_checks_when_the_button_asks() {
     assert!(stage.is_enabled("send"), "nothing is known to be wrong yet");
     assert_eq!(stage.state("name")["error"], Value::Null);
 
-    stage.tap("next");
+    stage.tap_and_validate("next");
     assert_eq!(stage.state("name")["error"], json!(true));
     assert_eq!(
         stage.scene.field_status(stage.id("name")),
@@ -94,9 +157,9 @@ fn an_on_demand_form_checks_when_the_button_asks() {
 
     stage.type_text("name", "Ada");
     assert_eq!(stage.state("name")["error"], json!(false));
-    stage.tap("next");
+    stage.tap_and_validate("next");
     assert_eq!(stage.take_actions().len(), 1);
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"]["name"]["value"],
         "Ada"
@@ -161,7 +224,7 @@ fn every_kind_of_input_reports_its_own_type() {
         index: 1,
     });
     assert_eq!(stage.scene.selected_option(size), Some(1));
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert!(
         stage
             .effects
@@ -181,6 +244,7 @@ fn every_kind_of_input_reports_its_own_type() {
             "news": { "type": "toggle", "value": true },
             "rating": { "type": "score", "value": 9 },
             "secret": { "type": "text_input", "value": "REDACTED", "is_redacted": true },
+            "empty": { "type": "text_input", "value": "" },
             "size": { "type": "single_choice", "value": "l" },
         })
     );
@@ -211,7 +275,7 @@ fn an_nps_form_names_its_score() {
     stage.tap("score 8");
     stage.tap("score 10");
     assert!(!stage.scene.is_selected(stage.id("score 8")));
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage),
         json!({ "forms": { "nps": {
@@ -254,7 +318,7 @@ fn a_result_says_user_feedback_unless_the_layout_says_nps() {
 
         stage.type_text("name", "Ada");
         stage.take();
-        stage.tap("send");
+        stage.tap_and_validate("send");
         let reports = stage.take_reports();
         let result = reports.iter().find(|it| it[0] == "in_app_form_result");
         assert_eq!(
@@ -283,7 +347,7 @@ fn a_child_form_travels_inside_its_parent() {
     stage.type_text("name", "Ada");
     stage.type_text("street", "Main");
     stage.take();
-    stage.tap("save");
+    stage.tap_and_validate("save");
     assert_eq!(
         stage.take_report_types(),
         ["in_app_button_tap"],
@@ -291,7 +355,7 @@ fn a_child_form_travels_inside_its_parent() {
     );
     assert!(!stage.is_enabled("street"));
     assert!(stage.is_enabled("name"));
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"],
         json!({
@@ -317,7 +381,7 @@ fn a_child_form_that_was_not_submitted_is_left_out() {
     ));
     stage.type_text("name", "Ada");
     stage.type_text("street", "Main");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"],
         json!({ "name": { "type": "text_input", "value": "Ada" } })
@@ -342,14 +406,15 @@ fn predicates_read_answers_and_status() {
             "data": {
                 "type": "form",
                 "children": { "name": {
-                    "type": "text_input", "value": "", "status": { "type": "invalid" }
+                    "type": "text_input", "value": "", "status": { "type": "pending" }
                 } },
             },
-            "status": { "type": "invalid" },
+            "status": { "type": "pending_validation" },
         })
     );
     stage.type_text("name", "Ada");
     assert!(stage.is_visible("hello Ada"));
+    stage.wait(1.0);
     assert_eq!(
         stage.state("name")["$forms"]["current"]["data"]["children"]["name"],
         json!({
@@ -417,7 +482,7 @@ fn a_submitted_form_closes_its_views_and_shows_in_the_state() {
     stage.type_text("name", "Ada");
     assert!(stage.is_enabled("edit"));
     assert!(!stage.is_visible("thanks"));
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert!(!stage.is_enabled("edit"));
     assert!(stage.is_visible("thanks"));
 }
@@ -433,14 +498,93 @@ fn a_form_of_optional_fields_can_be_handed_in_empty() {
         vec![text("comment", "text", false), done],
     ));
     assert!(stage.is_enabled("done"));
-    stage.tap("done");
+    stage.tap_and_validate("done");
     assert_eq!(
         stage.take_report_types(),
         [
-            "in_app_button_tap",
             "in_app_form_result",
+            "in_app_button_tap",
             "in_app_resolution"
         ]
+    );
+}
+
+/// What Web SDK 2.25.2 sends for a form that nobody filled in.
+#[test]
+fn inputs_that_nobody_touched_are_reported_where_the_web_sdk_does() {
+    let mut secret = text("secret", "text", false);
+    secret["redact_input"] = true.into();
+    let mut rate = score("rate");
+    rate["required"] = false.into();
+    let boxes = json!({
+        "type": "checkbox_controller", "identifier": "boxes", "required": false,
+        "view": checkbox("one"),
+    });
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![
+            text("note", "text", false),
+            text("amount", "number", false),
+            text("letter", "text_multiline", false),
+            text("mail", "email", false),
+            rate,
+            toggle("news", false),
+            secret,
+            boxes,
+            submit(),
+        ],
+    ));
+    stage.take();
+    stage.tap_and_validate("send");
+    let empty = json!({ "type": "text_input", "value": "" });
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"],
+        json!({
+            "note": empty,
+            "amount": empty,
+            "letter": empty,
+            "news": { "type": "toggle", "value": false },
+            "secret": { "type": "text_input", "value": "REDACTED", "is_redacted": true },
+            "boxes": { "type": "multiple_choice", "value": [] },
+        })
+    );
+}
+
+/// As on web, where spaces are an answer.
+#[test]
+fn a_text_goes_out_as_it_was_typed() {
+    let mut note = text("note", "text", true);
+    note["attribute_name"] = json!({ "channel": "note" });
+    let mut stage = Stage::new(form("immediate", vec![note, submit()]));
+    assert!(!stage.is_enabled("send"));
+    stage.type_text("note", "  ");
+    assert!(stage.is_enabled("send"));
+    stage.take();
+    stage.tap_and_validate("send");
+    let sent = stage.take();
+    let note = sent.iter().find_map(|it| match it {
+        SceneEffect::SetAttributes(changes) => Some(changes[0].value.clone()),
+        _ => None,
+    });
+    assert_eq!(note, Some(AttributeValue::Text("  ".into())));
+}
+
+#[test]
+fn a_form_that_does_not_say_submit_reports_like_any_other() {
+    let mut layout = form("immediate", vec![text("name", "text", true), submit()]);
+    layout.as_object_mut().unwrap().remove("submit");
+    let mut stage = Stage::waiting(layout);
+    stage.send(SceneEvent::Displayed);
+    assert_eq!(
+        stage.take_report_types(),
+        ["in_app_form_display", "in_app_display"]
+    );
+    stage.type_text("name", "Ada");
+    stage.take();
+    stage.tap_and_validate("send");
+    assert_eq!(
+        stage.take_report_types(),
+        ["in_app_form_result", "in_app_button_tap"]
     );
 }
 
@@ -453,7 +597,7 @@ fn an_answer_wins_over_an_untouched_input_of_the_same_name() {
     stage.type_text("q", "hello");
     let data = &stage.state("q")["$forms"]["current"]["data"];
     assert_eq!(data["children"]["q"]["value"], "hello");
-    stage.tap("send");
+    stage.tap_and_validate("send");
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"]["q"],
         json!({ "type": "text_input", "value": "hello" })
@@ -467,10 +611,11 @@ fn an_input_that_nobody_touched_is_not_called_wrong() {
         vec![text("name", "text", true), submit()],
     ));
     let name = stage.id("name");
-    assert_eq!(stage.scene.field_status(name), Some(FieldStatus::Invalid));
+    assert_eq!(stage.scene.field_status(name), Some(FieldStatus::Pending));
     assert!(!stage.scene.shows_error(name));
     stage.type_text("name", "Ada");
     stage.type_text("name", "");
+    stage.wait(1.0);
     assert!(stage.scene.shows_error(name));
 }
 
@@ -492,7 +637,7 @@ fn survey_on_pages() -> Stage {
 
 fn sent_answers(stage: &mut Stage) -> Vec<String> {
     stage.take();
-    stage.tap("send");
+    stage.tap_and_validate("send");
     let result = form_result(stage);
     let answers = result["forms"]["survey"]["children"].as_object().unwrap();
     answers.keys().cloned().collect()
@@ -503,7 +648,7 @@ fn answers_count_up_to_the_page_that_the_user_is_on() {
     let mut stage = survey_on_pages();
     for page in ["one", "two", "three"] {
         stage.type_text(page, page);
-        stage.tap("next");
+        stage.tap_and_validate("next");
     }
     stage.tap("start");
     stage.tap("end");
@@ -511,8 +656,172 @@ fn answers_count_up_to_the_page_that_the_user_is_on() {
 
     let mut stage = survey_on_pages();
     stage.type_text("one", "one");
-    stage.tap("next");
+    stage.tap_and_validate("next");
     stage.type_text("two", "two");
     stage.tap("start");
     assert_eq!(sent_answers(&mut stage), ["one"]);
+}
+
+/// Measured with Web SDK 2.25.2: 1.0 s after the press, and a text has to be
+/// left alone for a second before that.
+#[test]
+fn a_form_is_validated_for_a_second_before_it_is_handed_in() {
+    // Seconds between the edit and the press, and then until the result.
+    for (pause, expected) in [(0.05, 1.95), (0.3, 1.7), (0.6, 1.4), (0.9, 1.1), (1.2, 1.0)] {
+        let mut stage = Stage::new(form(
+            "on_demand",
+            vec![text("name", "text", true), submit()],
+        ));
+        stage.type_text("name", "Ada");
+        stage.wait(pause);
+        stage.take();
+        stage.tap("send");
+        stage.wait(expected - 0.001);
+        assert!(stage.take_reports().is_empty(), "{pause}");
+        assert!(stage.is_enabled("name"), "the text can still be changed");
+        stage.wait(0.002);
+        assert_eq!(
+            stage.take_report_types(),
+            ["in_app_form_result", "in_app_button_tap"],
+            "{pause}"
+        );
+    }
+}
+
+#[test]
+fn a_choice_is_not_validated_until_a_button_asks() {
+    for mode in ["immediate", "on_demand"] {
+        let mut stage = Stage::new(form(mode, vec![toggle("news", true), submit()]));
+        let news = stage.id("news");
+        stage.send(SceneEvent::Tapped(news));
+        stage.wait(5.0);
+        assert_eq!(status(&stage), FormStatus::PendingValidation, "{mode}");
+        assert!(stage.is_enabled("send"), "{mode}");
+        stage.take();
+        stage.tap("send");
+        stage.wait(0.999);
+        assert!(stage.take_reports().is_empty(), "{mode}");
+        stage.wait(0.002);
+        assert_eq!(
+            stage.take_report_types(),
+            ["in_app_form_result", "in_app_button_tap"],
+            "{mode}"
+        );
+    }
+}
+
+/// A button without `enabled` can be pressed all the time.
+fn plain(identifier: &str, clicks: Value) -> Value {
+    button(identifier, json!({ "button_click": clicks }))
+}
+
+#[test]
+fn a_form_that_is_wrong_ignores_its_buttons_until_an_input_changes() {
+    let views = vec![
+        text("name", "text", true),
+        plain("send", json!(["form_submit"])),
+    ];
+    let mut stage = Stage::new(form("on_demand", views));
+    stage.take();
+    for _ in 0..2 {
+        stage.tap_and_validate("send");
+        assert_eq!(status(&stage), FormStatus::Invalid);
+        assert!(stage.take_reports().is_empty());
+    }
+    stage.type_text("name", "Ada");
+    assert_eq!(status(&stage), FormStatus::PendingValidation);
+    stage.take();
+    stage.tap_and_validate("send");
+    assert_eq!(status(&stage), FormStatus::Submitted);
+}
+
+#[test]
+fn buttons_that_wait_for_one_validation_end_together() {
+    for order in [["send", "check"], ["check", "send"]] {
+        let mut stage = Stage::new(form(
+            "on_demand",
+            vec![
+                toggle("news", false),
+                plain("check", json!(["form_validate"])),
+                plain("send", json!(["form_submit"])),
+            ],
+        ));
+        stage.take();
+        stage.tap(order[0]);
+        stage.wait(0.4);
+        stage.tap(order[1]);
+        stage.tap(order[0]);
+        stage.wait(0.599);
+        assert!(stage.take_reports().is_empty(), "{order:?}");
+        stage.wait(0.002);
+        let reports = stage.take_reports();
+        let names: Vec<_> = reports
+            .iter()
+            .map(|it| it[1]["button_identifier"].as_str().unwrap_or("result"))
+            .collect();
+        assert_eq!(names, ["check", "result", "send"], "{order:?}");
+    }
+}
+
+#[test]
+fn a_change_during_the_validation_takes_the_press_back() {
+    for mode in ["immediate", "on_demand"] {
+        let mut stage = Stage::new(form(
+            mode,
+            vec![
+                text("name", "text", true),
+                plain("send", json!(["form_submit"])),
+            ],
+        ));
+        stage.type_text("name", "Ada");
+        stage.tap("send");
+        stage.wait(0.5);
+        stage.type_text("name", "Bob");
+        stage.take();
+        stage.wait(5.0);
+        assert!(stage.take_reports().is_empty(), "{mode}");
+        assert_ne!(status(&stage), FormStatus::Submitted, "{mode}");
+    }
+}
+
+#[test]
+fn a_scene_that_closes_during_the_validation_hands_in_nothing() {
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![
+            toggle("news", false),
+            submit(),
+            plain("no", json!(["dismiss"])),
+        ],
+    ));
+    stage.take();
+    stage.tap("send");
+    stage.wait(0.3);
+    stage.tap("no");
+    stage.wait(5.0);
+    assert_eq!(
+        stage.take_report_types(),
+        ["in_app_button_tap", "in_app_resolution"]
+    );
+}
+
+#[test]
+fn a_button_that_needs_a_valid_form_follows_its_mode() {
+    let stage = |mode: &str| Stage::new(form(mode, vec![text("name", "text", true), submit()]));
+
+    let mut immediate = stage("immediate");
+    assert!(!immediate.is_enabled("send"), "a required text is missing");
+    immediate.type_text("name", "Ada");
+    assert!(immediate.is_enabled("send"), "while it is validated");
+    immediate.type_text("name", "");
+    assert!(!immediate.is_enabled("send"));
+
+    let mut on_demand = stage("on_demand");
+    assert!(on_demand.is_enabled("send"), "nobody has checked it");
+    on_demand.tap("send");
+    assert!(!on_demand.is_enabled("send"), "while it is validated");
+    on_demand.wait(1.0);
+    assert!(!on_demand.is_enabled("send"), "it is wrong");
+    on_demand.type_text("name", "Ada");
+    assert!(on_demand.is_enabled("send"));
 }

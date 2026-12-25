@@ -527,3 +527,12 @@ fn is_inside(quad: &Quad, at: Point<ScaledPixels>) -> bool {
             x >= 0. || y >= 0. || x * x + y * y <= radius * radius
         })
 }
+
+impl Scene<'_> {
+    /// Presses the button "send" and waits until the form is validated, also
+    /// when a text was typed just before.
+    pub fn hand_in(&mut self) {
+        self.click("send");
+        self.wait(2.);
+    }
+}

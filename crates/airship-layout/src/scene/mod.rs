@@ -29,7 +29,7 @@ use std::time::Duration;
 use crate::environment::Environment;
 use crate::model::{AirshipLayout, EventKind, NodeId, Outcome, Palette, ViewKind};
 use crate::predicate::Predicate;
-use crate::report::{Cause, LayoutContext, Report, Resolution};
+use crate::report::{Cause, LayoutContext, PageView, Report, Resolution};
 
 pub use appearance::{Description, LabelContent};
 pub use async_view::AsyncViewPhase;
@@ -92,6 +92,9 @@ pub struct SceneState {
     text_inference: Option<bool>,
 
     queue: VecDeque<Work>,
+    /// Views of pages that completed their pager. The web SDK reports them
+    /// after everything else that happens right now.
+    completing_views: Vec<(PageView, Origin)>,
     effects: Vec<SceneEffect>,
 }
 
@@ -148,6 +151,7 @@ impl SceneState {
             latest_form: None,
             text_inference: None,
             queue: VecDeque::new(),
+            completing_views: Vec::new(),
             effects: Vec::new(),
             layout,
         };
@@ -165,6 +169,9 @@ impl SceneState {
                 self.cause = event.cause();
                 self.handle(event);
                 self.run_to_rest();
+                for (view, origin) in std::mem::take(&mut self.completing_views) {
+                    self.report(Report::PageViewed(view), &origin);
+                }
             }
             (Life::Leaving(_), SceneEvent::Tick(elapsed)) => {
                 self.clock = self.clock.saturating_add(elapsed);
@@ -189,6 +196,7 @@ impl SceneState {
                 // before the scene itself.
                 if is_first {
                     self.refresh_shown();
+                    self.run_to_rest();
                 }
                 self.report(Report::Displayed, &Origin::default());
             }
@@ -341,6 +349,10 @@ impl SceneState {
             }
         }
         for form in 0..self.forms.len() {
+            // The pages around a form are reported before it.
+            if !self.queue.is_empty() {
+                break;
+            }
             let it = &self.forms[form];
             if !it.is_child && !it.is_display_reported && self.is_shown(it.node) {
                 self.report_form_display(form);
@@ -398,7 +410,10 @@ impl SceneState {
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {
         let pager = origin.scope.pager.or(self.latest_pager);
-        let form = origin.scope.form.or(self.latest_form);
+        // Web SDK 2.25.2 announces the first page before the form around it.
+        let is_announced =
+            |it: &usize| self.forms[*it].is_child || self.forms[*it].is_display_reported;
+        let form = origin.scope.form.filter(is_announced).or(self.latest_form);
         LayoutContext {
             cause: self.cause,
             pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),

@@ -641,15 +641,20 @@ impl Run {
     ) -> Result<Option<String>, String> {
         let located = self.locate(cx).await?;
         let at = middle(tree::input_target(&located, label)?)?;
-        let keys: Vec<Keystroke> = text.chars().map(keystroke_of).collect();
-        let lost = self.in_window(cx, move |window, cx| {
+        self.in_window(cx, move |window, cx| {
             press(window, cx, at);
             // The input takes text from the frame that is drawn after it got the focus.
             shot::draw_at_scale_one(window, cx);
-            keys.into_iter()
-                .filter(|key| !window.dispatch_keystroke(key.clone(), cx))
-                .count()
         })?;
+        let mut lost = 0;
+        for key in text.chars().map(keystroke_of) {
+            // An update of its own for each key: the scene hears of a change
+            // only after the update, and a frame drawn before that puts the
+            // text of the scene back.
+            let is_taken =
+                self.in_window(cx, move |window, cx| window.dispatch_keystroke(key, cx))?;
+            lost += usize::from(!is_taken);
+        }
         match lost {
             0 => Ok(None),
             lost => Err(format!(

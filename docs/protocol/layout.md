@@ -210,7 +210,9 @@ not in list order, then actions. In `actions`, `platform_action_overrides.web` r
 null removes one.
 
 A button tap clears the focus, validates the form if any outcome needs it and stops when that fails,
-reports the tap, submits, and runs the rest. Form outcomes outside a button do nothing.
+submits, reports the tap, and runs the rest. So the result of a form comes before the tap that handed
+it in, as on web. Web also reports the tap of a button with a form outcome without its
+`reporting_metadata`, and so does this. Form outcomes outside a button do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 
@@ -239,14 +241,30 @@ reports the tap, submits, and runs the rest. Form outcomes outside a button do n
 | `identifier` | the name of the form in reports |
 | `response_type` | `nps` makes a report say `nps`, anything else or nothing `form`, whatever the type of the view is |
 | `nps_identifier` | the score input, as `score_id` in the result of an `nps` form |
-| `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. |
+| `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. With no form around it, it reports as well. |
 | `validation_mode.type` | `immediate` (default) checks after every change, `on_demand` when a button asks |
 | `form_enabled` | what the inputs need to stay usable |
 
 Fields have `required`, `on_edit`, `on_valid`, `on_error`, and mostly `attribute_name {channel, contact}`
-with an `attribute_value`. Text is trimmed. An empty field that is not required is valid and left out
-of the result. Text inputs run `on_edit`, `on_valid` and `on_error` in both modes, others only on
-demand.
+with an `attribute_value`. An empty field that is not required is valid. In the result an empty text is
+`""`, or `REDACTED` with `redact_input`, checkboxes without a mark are `[]`, and the other inputs are
+left out. A text goes out as it was typed, also as an attribute, and spaces alone count as an answer.
+An email address and a phone number are trimmed, which Web 2.25.2 does not do. Text inputs run
+`on_edit`, `on_valid` and `on_error` in both modes, others only on demand.
+
+A form starts as `pending_validation` in both modes. A validation takes one second, as on web, and the
+form is `validating` meanwhile. Then it is `valid` or `invalid`, and any change makes it
+`pending_validation` again.
+
+- With `immediate`, a text that is left alone for a second starts a validation. Other inputs do not.
+  Buttons with `form_validation` are enabled while the fields are valid by themselves.
+- With `on_demand` only a button starts one. Buttons with `form_validation` are disabled while it runs
+  and when the form is invalid.
+- A button with a form outcome waits for the validation, and until the last edited text was left alone
+  for a second before that. If the form is valid already it goes on at once. If it is invalid the
+  button does nothing until an input changes.
+- Buttons that wait for one validation go on together, the one that submits last. A change of any input
+  takes all of them back.
 
 Email and SMS need a check by the host (`ValidateInput`). It is asked for 1.5 s (email) or 1 s (SMS)
 after the last keystroke, or at once when a button waits for it. On `Unavailable` the scene asks again
@@ -289,7 +307,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | --- | --- |
 | `in_app_display` | `{}` |
 | `in_app_resolution` | `{"resolution": {"type": "user_dismissed", "display_time": "1.200"}}`. Older messages also have `button_click` with a `button_id`, `message_click` and `timed_out` |
-| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata` |
+| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata`. The tap of a button with a form outcome has none |
 | `in_app_page_view` | `pager_identifier`, `page_identifier`, `page_index`, `page_count`, `viewed_count`, `completed`, `page_history[]` with the pages before this one, as in `viewed_pages` |
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
@@ -312,10 +330,12 @@ form with `nps` but without an `nps_identifier` is submitted without a result. W
 of this. A nested form follows the same rule, which was not measured.
 
 The first reports of a scene come in a fixed order, and all of them know the pager. With several
-pages: the page view, the display of the form, the display of the scene. With one page: the completion
+pages: the page view, which does not know the form yet, page actions without a delay, the display of
+the form, the display of the scene. Web 2.25.2 now and then swaps the last two. With one page: the completion
 of the pager, the display of the form, the display of the scene, the page view. Whenever a page view
 completes a pager, the completion goes out first and the view after everything else of that moment.
-Web 2.25.2 does the same.
+This also holds when the page's own state actions satisfy `pager_completions[]`. Web 2.25.2 does the
+same.
 
 However a scene ends, by a button that
 dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it

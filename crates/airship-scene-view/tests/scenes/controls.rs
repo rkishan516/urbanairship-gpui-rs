@@ -98,10 +98,10 @@ fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
     let name = text_input("name", "text", json!({ "required": true }));
     let mut scene = Scene::open(cx, asked(name));
     scene.reports();
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.reports(), [] as [Value; 0]);
     scene.fill("name", "Ada");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "name": "Ada" }));
 }
 
@@ -144,7 +144,7 @@ fn checkboxes_choose_several_up_to_a_limit(cx: &mut TestAppContext) {
     scene.click("beans");
     scene.click("fish");
     scene.click("beans");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "foods": ["rice", "beans"] }));
 }
 
@@ -159,7 +159,7 @@ fn radio_buttons_choose_one(cx: &mut TestAppContext) {
     );
     scene.click("red");
     scene.press("tab space");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "color": "blue" }));
 }
 
@@ -182,7 +182,7 @@ fn a_switch_turns_on_and_off(cx: &mut TestAppContext) {
     scene.click("news");
     assert_eq!(is_on(&mut scene), off);
     scene.click("news");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "news": true }));
 }
 
@@ -205,7 +205,7 @@ fn toggle_layouts_choose_with_a_view_of_their_own(cx: &mut TestAppContext) {
     scene.click("News, please");
     scene.click("basic");
     scene.click("pro");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "news": true, "plan": "pro" }));
 }
 
@@ -226,7 +226,7 @@ fn a_score_is_a_row_of_numbers(cx: &mut TestAppContext) {
     assert_eq!(last.right(), scene.at("panel").right());
     scene.click("score-3");
     scene.click("score-9");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "rating": 9 }));
 }
 
@@ -255,7 +255,7 @@ fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
         "the list is open"
     );
     scene.press("down down enter");
-    scene.click("send");
+    scene.hand_in();
     let answer = scene.answers();
     assert!(
         ["m", "l"].contains(&answer["size"].as_str().unwrap()),
@@ -276,7 +276,7 @@ fn the_first_entry_of_a_dropdown_takes_the_answer_back(cx: &mut TestAppContext) 
     scene.click("size");
     scene.press("home enter");
     assert_eq!(scene.named("Size")["value"], Value::Null);
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers(), json!({ "size": "" }));
 }
 
@@ -308,7 +308,7 @@ fn text_inputs_take_text_of_every_kind(cx: &mut TestAppContext) {
     scene.fill("story", "Once");
     scene.press("enter");
     scene.cx.simulate_input("upon");
-    scene.click("send");
+    scene.hand_in();
     let answers = scene.answers();
     assert_eq!(answers["name"], "Ada");
     assert_eq!(answers["story"], "Once\nupon");
@@ -370,7 +370,7 @@ fn a_line_of_scores_has_a_limited_number_of_places(cx: &mut TestAppContext) {
     });
     let mut scene = Scene::open(cx, asked(rating));
     scene.click("score-7");
-    scene.click("send");
+    scene.hand_in();
     assert_eq!(scene.answers()["rating"], 7);
 }
 

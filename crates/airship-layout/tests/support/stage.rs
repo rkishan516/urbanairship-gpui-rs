@@ -100,6 +100,13 @@ impl Stage {
         self.send(SceneEvent::Tapped(self.id(name)));
     }
 
+    /// Taps a button that validates its form, and waits until that is over,
+    /// also when a text was typed just before.
+    pub fn tap_and_validate(&mut self, name: &str) {
+        self.tap(name);
+        self.wait(2.0);
+    }
+
     pub fn type_text(&mut self, name: &str, text: &str) {
         self.send(SceneEvent::TextChanged {
             input: self.id(name),

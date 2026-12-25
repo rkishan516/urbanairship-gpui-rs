@@ -293,7 +293,8 @@ histories are folded, oldest first.
 ```
 
 Members of `context` without a value are left out. `page_history` holds the pages before the
-current one. The members below are added next to `id`.
+current one. `reporting_metadata` is missing on the tap of a button that validates or submits a
+form. The members below are added next to `id`.
 
 | Event | Members |
 | --- | --- |

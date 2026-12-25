@@ -120,7 +120,6 @@ impl SceneState {
             return false;
         }
         match &it.view.kind {
-            ViewKind::Button(_) => !self.forms.iter().any(|it| it.is_waiting_for(node)),
             kind if is_input(kind) => {
                 let has_room = match (option_of(&it.view), it.field.map(|it| &self.fields[it])) {
                     (Some(_), Some(field)) => match &field.input {
