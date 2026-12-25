@@ -24,7 +24,12 @@ usage: live_check --flow FILE --out DIR [--storage DIR]
   --storage DIR   where the SDK keeps its state between runs. Without it each run is a fresh
                   install.
 
-exit code: 0 when every step worked, 1 when a step failed, 2 when the flow could not be run";
+exit code:
+  0  every step worked, every request got an answer with a status below 400, and the SDK
+     shut down in order
+  1  a step failed, a request was refused or got no answer, or the SDK did not shut down
+     in order
+  2  the flow could not be run";
 
 /// Runs the tool and returns its exit code. `env` is the environment that the flow reads its
 /// `${NAME}` values from.
@@ -44,7 +49,7 @@ pub async fn cli(
     }
 }
 
-/// Says whether every step worked.
+/// Says whether nothing went wrong in the run.
 async fn check(
     args: impl IntoIterator<Item = String>,
     env: &dyn Fn(&str) -> Option<String>,
@@ -74,7 +79,7 @@ async fn check(
     let report = run::run(&flow, args.storage.as_deref(), &output).await?;
     report::write(&report, &output)?;
     report::print(&report, &output, console);
-    Ok(report.failed == 0)
+    Ok(report.is_ok())
 }
 
 struct Args {

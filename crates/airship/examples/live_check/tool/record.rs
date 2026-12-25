@@ -23,6 +23,7 @@ use super::{
 pub const FILE: &str = "requests.jsonl";
 const RECORDER: &str = "gpui";
 const REDACTED: &str = "<redacted>";
+const STILL_OPEN: &str = "no answer by the end of the run";
 /// Where the server lists what the project has set up.
 const REMOTE_DATA: &str = "/api/remote-data";
 
@@ -171,8 +172,12 @@ impl Recorder {
     pub fn finish(&self) -> Result<(), String> {
         let mut state = self.0.state.lock();
         if let Some(mut file) = state.file.take() {
-            let rest = std::mem::take(&mut state.waiting);
-            for entry in rest.into_values() {
+            for (seq, entry) in std::mem::take(&mut state.waiting) {
+                if !entry.is_answered
+                    && let Some(exchange) = state.exchange(seq)
+                {
+                    exchange.error = Some(STILL_OPEN.to_owned());
+                }
                 if let Err(error) = file.push(&entry.line) {
                     state.failure.get_or_insert(error);
                 }
@@ -256,27 +261,28 @@ impl Recorder {
         let state = &mut *guard;
         state.in_flight = state.in_flight.saturating_sub(1);
         state.last_activity = Instant::now();
-        let index = usize::try_from(seq).unwrap_or(usize::MAX).wrapping_sub(1);
-        if let Some(exchange) = state.exchanges.get_mut(index) {
-            exchange.status = status;
-            exchange.error = answer.as_ref().err().cloned();
-            if let (Some(200), Ok(response)) = (status, &answer)
-                && exchange.path.starts_with(REMOTE_DATA)
-            {
-                state.listings.push(Listing {
-                    seq,
-                    path: exchange.path.clone(),
-                    body: response.body.clone(),
-                });
-            }
+        // Closed before the answer came: the recording has this request as one without an answer.
+        let Some(entry) = state.waiting.get_mut(&seq) else {
+            return;
+        };
+        entry.is_answered = true;
+        entry.line.status = status;
+        if let Some((headers, body)) = answered {
+            entry.line.response_headers = headers;
+            entry.line.response_body = body;
         }
-        if let Some(entry) = state.waiting.get_mut(&seq) {
-            entry.is_answered = true;
-            entry.line.status = status;
-            if let Some((headers, body)) = answered {
-                entry.line.response_headers = headers;
-                entry.line.response_body = body;
-            }
+        if let (Some(200), Ok(response)) = (status, &answer)
+            && entry.line.path.starts_with(REMOTE_DATA)
+        {
+            state.listings.push(Listing {
+                seq,
+                path: entry.line.path.clone(),
+                body: response.body.clone(),
+            });
+        }
+        if let Some(exchange) = state.exchange(seq) {
+            exchange.status = status;
+            exchange.error = answer.err();
         }
         state.write_answered();
     }
@@ -309,6 +315,11 @@ impl Recorder {
 }
 
 impl State {
+    fn exchange(&mut self, seq: u64) -> Option<&mut Exchange> {
+        let index = usize::try_from(seq).ok()?.checked_sub(1)?;
+        self.exchanges.get_mut(index)
+    }
+
     /// Writes the lines at the front that have their answer.
     fn write_answered(&mut self) {
         while let Some(first) = self.waiting.first_entry() {
@@ -634,6 +645,9 @@ mod tests {
         open.abort();
         let _ = open.await;
         assert_eq!(bench.lines().len(), 1);
+        let exchanges = bench.recorder.exchanges();
+        let why = "no answer by the end of the run";
+        assert_eq!(exchanges[0].error.as_deref(), Some(why));
     }
 
     #[tokio::test]

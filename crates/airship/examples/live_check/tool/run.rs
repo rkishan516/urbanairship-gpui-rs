@@ -26,6 +26,9 @@ use super::{
 };
 
 pub const RESULT: &str = "result.json";
+/// What the result calls the times before the first step and after the last one.
+pub const START: &str = "(start)";
+pub const END: &str = "(end)";
 const RUNNER: &str = "gpui-headless";
 /// How long one call into the SDK may take.
 const CALL_LIMIT: Duration = Duration::from_secs(60);
@@ -61,6 +64,9 @@ pub struct Report {
     pub failed: usize,
     /// A required step failed, and the steps after it did not run.
     pub stopped: bool,
+    /// What went wrong out of sight of the steps. Most calls only queue what the SDK sends
+    /// later, so the step works although the server refuses the request.
+    pub problems: Vec<Problem>,
     /// The messages that the SDK handed over for display, which is where a window would have
     /// drawn them.
     pub ready_to_display: Vec<Arrival>,
@@ -91,6 +97,20 @@ pub struct StepReport {
     pub t_ms: u64,
     /// The requests that started from the start of this step to the start of the next one.
     pub requests: Vec<Exchange>,
+}
+
+/// A request that was refused or got no answer, or a shutdown that did not work.
+#[derive(Serialize)]
+pub struct Problem {
+    /// The step during which it happened. Absent at the start and at the end.
+    pub step: Option<usize>,
+    pub op: String,
+    /// The request in the recording. Absent for the shutdown, as are its method and path.
+    pub seq: Option<u64>,
+    pub method: Option<&'static str>,
+    pub path: Option<String>,
+    pub status: Option<u16>,
+    pub error: Option<String>,
 }
 
 /// A message that the SDK put into an embedded view.
@@ -164,6 +184,41 @@ pub struct Unshown {
     pub id: String,
     pub name: Option<String>,
     pub why: String,
+}
+
+impl Report {
+    /// Whether nothing went wrong, which is what the exit code tells.
+    pub fn is_ok(&self) -> bool {
+        self.failed == 0 && self.problems.is_empty()
+    }
+}
+
+impl Problem {
+    fn of_requests(step: Option<usize>, op: &str, requests: &[Exchange]) -> Vec<Self> {
+        let is_bad = |it: &&Exchange| it.status.is_none_or(|status| status >= 400);
+        let bad = requests.iter().filter(is_bad).map(|it| Self {
+            step,
+            op: op.to_owned(),
+            seq: Some(it.seq),
+            method: Some(it.method),
+            path: Some(it.path.clone()),
+            status: it.status,
+            error: it.error.clone(),
+        });
+        bad.collect()
+    }
+
+    fn of_shutdown(error: String) -> Self {
+        Self {
+            step: None,
+            op: END.to_owned(),
+            seq: None,
+            method: None,
+            path: None,
+            status: None,
+            error: Some(error),
+        }
+    }
 }
 
 /// Runs the flow. An error means that the tool could not run it or could not write what it
@@ -285,16 +340,22 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         ms: millis(begun.elapsed()),
         error: shut.err().map(|error| error.to_string()),
     };
-    let mut notes = flow.notes.clone();
+    let mut unclean = Vec::new();
+    if let Some(error) = &shutdown.error {
+        unclean.push(Problem::of_shutdown(format!(
+            "the SDK did not shut down in order after {} ms: {error}",
+            shutdown.ms
+        )));
+    }
     // The answers that are on their way belong into the recording, and the storage has to be
     // free for the next run on it. Both take until the tasks of the SDK have ended.
     let has_landed = until(LANDING_LIMIT, || recorder.in_flight() == 0).await;
     let is_released = || Arc::strong_count(&files) == 1 && recorder.holders() == 1;
     if !(has_landed && until(RELEASE_LIMIT, is_released).await) {
-        notes.push(format!(
+        unclean.push(Problem::of_shutdown(format!(
             "parts of the SDK were still at work {} s after it shut down",
             (LANDING_LIMIT + RELEASE_LIMIT).as_secs()
-        ));
+        )));
     }
     recorder.finish()?;
     drop(files);
@@ -310,11 +371,21 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         let to = starts.get(index + 1).copied().unwrap_or(ended);
         step.requests = between(starts[index], to);
     }
+    let before_first_step = between(0, starts.first().copied().unwrap_or(ended));
+    let after_last_step = between(ended, u64::MAX);
+    let mut problems = Problem::of_requests(None, START, &before_first_step);
+    for step in &steps {
+        let index = Some(step.index);
+        problems.extend(Problem::of_requests(index, &step.op, &step.requests));
+    }
+    problems.extend(Problem::of_requests(None, END, &after_last_step));
+    problems.extend(unclean);
     let mut project = project::read(&recorder.listings());
     project.mark_accepted(&listed);
     let mut written = vec![super::record::FILE.to_owned()];
     written.extend(project.write(output)?);
     written.push(RESULT.to_owned());
+    let mut notes = flow.notes.clone();
     let refused = recorder.refused();
     if refused > 0 {
         notes.push(format!(
@@ -328,14 +399,15 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         site: flow.settings.site_label.clone(),
         failed: steps.iter().filter(|it| !it.ok && !it.skipped).count(),
         stopped: stopped_at.is_some(),
+        problems,
         steps,
         saved,
         delegate_calls: stage.delegate_calls(),
         ready_to_display: stage.arrivals(),
         embedded,
         schedules,
-        before_first_step: between(0, starts.first().copied().unwrap_or(ended)),
-        after_last_step: between(ended, u64::MAX),
+        before_first_step,
+        after_last_step,
         shutdown,
         storage: home.close().await,
         requests: Counts {

@@ -33,9 +33,11 @@ The tool never prints the app token and never writes it to a file. [What the too
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Every step worked. A step that needs a window is skipped, and does not count as failed |
-| 1 | A step failed |
+| 0 | Every step worked, every request got an answer with a status below 400, and the SDK shut down in order. A step that needs a window is skipped, and does not count as failed |
+| 1 | A step failed, a request was refused with status 400 or above or got no answer, or the SDK did not shut down in order |
 | 2 | The tool could not run the flow. The arguments are wrong, a file cannot be read or written, the flow is not valid, a variable is missing, or the SDK refuses the configuration |
+
+A refused request counts even when the SDK recovers from it, as it does when the token of the contact has expired and it asks for a new one.
 
 ## Run it against the mock server
 
@@ -113,10 +115,15 @@ The rows `(start)` and `(end)` hold the requests that the SDK sends on its own b
 The lines below the table hold these facts:
 
 - Which steps failed, and why.
+- Each request that was refused or got no answer, with the step during which it started, and the error of a shutdown that did not work.
 - Which in-app messages the SDK handed over for display, and which ones it put into an embedded view.
 - How often the SDK called each callback of the display delegate.
 - In which states the schedules of the SDK's engine are after the last step.
 - What the project serves, and which messages this SDK cannot display.
+
+### A step can be `ok` although the server refused its request
+
+Most calls into the SDK only queue a change. The SDK sends it later, and the call does not return what the server says. The step is `ok` when the call worked. If the server then refuses the request, the tool names the request below the table and exits with code 1.
 
 ### A request belongs to the step during which it started
 
@@ -253,6 +260,7 @@ These rules apply to the recording, to every other file, and to everything that 
 | `delegate_calls`, `ready_to_display`, `embedded` | See [the section about messages](#see-which-messages-would-be-on-screen) |
 | `failed` | The number of steps that ran and failed |
 | `stopped` | `true` when a required step failed |
+| `problems` | One object for each request that was refused or got no answer, and for a shutdown that did not work, with `step`, `op`, `seq`, `method`, `path`, `status`, and `error`. Outside of the steps, `step` is `null` and `op` is `(start)` or `(end)`. For the shutdown, only `op` and `error` have a value |
 | `schedules` | The schedules of the SDK's engine, with `id`, `name`, `group`, `state`, `states_seen`, `execution_count`, `priority`, `is_listed`, and `is_in_engine`. The tool reads them after each step, so `states_seen` misses a state that came and went within one step |
 | `before_first_step`, `after_last_step` | The requests of the rows `(start)` and `(end)` |
 | `shutdown` | How long the SDK took to shut down, and the error if the shutdown failed. The tool gives the SDK 10 seconds |

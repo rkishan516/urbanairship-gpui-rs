@@ -25,6 +25,8 @@ fn flow_file(name: &str) -> PathBuf {
         .join(name)
 }
 
+type Env = BTreeMap<&'static str, String>;
+
 /// A server, and a place for what the runs against it write.
 struct Bench {
     server: MockServer,
@@ -46,11 +48,16 @@ impl Bench {
     }
 
     async fn run(&self, flow: &Path, extra: &[&str]) -> Outcome {
-        self.run_without(flow, extra, &[]).await
+        self.run_with(flow, extra, |_| {}).await
     }
 
-    /// Runs the tool with every variable the flows name, except those in `unset`.
-    async fn run_without(&self, flow: &Path, extra: &[&str], unset: &[&str]) -> Outcome {
+    /// Runs the tool with the variables that the flows name, as `change` leaves them.
+    async fn run_with(
+        &self,
+        flow: &Path,
+        extra: &[&str],
+        change: impl FnOnce(&mut Env),
+    ) -> Outcome {
         let dir = tempfile::tempdir_in(self.work.path()).unwrap();
         let mut env = BTreeMap::from([
             ("AIRSHIP_APP_KEY", self.server.app_key().to_owned()),
@@ -58,7 +65,7 @@ impl Bench {
             ("AIRSHIP_SITE", self.server.url().to_owned()),
             ("TEST_USER", USER.to_owned()),
         ]);
-        env.retain(|name, _| !unset.contains(name));
+        change(&mut env);
         let mut args = vec![
             "--flow".to_owned(),
             flow.display().to_string(),
@@ -152,6 +159,13 @@ impl Outcome {
             .collect();
         recorded.sort();
         recorded
+    }
+
+    /// What the run holds against the requests of the SDK and its shutdown.
+    fn problems(&self) -> Vec<Value> {
+        let result = self.result();
+        let problems = result["problems"].as_array();
+        problems.expect("a list of problems").clone()
     }
 
     fn requests(&self, method: &str, path: &str) -> Vec<Value> {
@@ -379,6 +393,8 @@ async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
     assert_eq!(steps[23]["requests"], json!([]));
     assert_eq!(result["after_last_step"], json!([]));
 
+    assert_eq!(result["problems"], json!([]));
+
     // The recording tells what the server saw.
     assert_eq!(run.recorded(), bench.seen());
     for (index, line) in recording.iter().enumerate() {
@@ -482,11 +498,10 @@ async fn it_refuses_to_start_without_a_variable_the_flow_names() {
     let bench = Bench::new().await;
 
     let run = bench
-        .run_without(
-            &flow_file("desktop-flow.json"),
-            &[],
-            &["TEST_USER", "AIRSHIP_TOKEN"],
-        )
+        .run_with(&flow_file("desktop-flow.json"), &[], |env| {
+            env.remove("TEST_USER");
+            env.remove("AIRSHIP_TOKEN");
+        })
         .await;
 
     assert_eq!(run.code, 2, "{}", run.printed);
@@ -567,6 +582,178 @@ async fn a_disabled_feature_sends_nothing_and_its_steps_fail_the_run() {
 
 fn result_failed(run: &Outcome) -> u64 {
     run.result()["failed"].as_u64().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_request_fails_the_run_though_every_step_worked() {
+    let bench = Bench::new().await;
+    let refused = [
+        (
+            "GET",
+            "/api/remote-data/app/",
+            "/api/remote-data/app/*/web/",
+            500,
+        ),
+        ("POST", "/api/contacts/", "/api/contacts/*", 403),
+        ("PUT", "/api/web-channels/", "/api/web-channels/*", 403),
+        (
+            "PUT",
+            "/api/channels/sdk/batch/",
+            "/api/channels/sdk/batch/*",
+            403,
+        ),
+        ("POST", "/warp9/", "/warp9/", 403),
+    ];
+    for (_, _, route, status) in refused {
+        bench.server.fail_next(route, 1, status);
+    }
+    let flow = bench.flow(
+        "refused",
+        json!([
+            "contacts",
+            "tags_and_attributes",
+            "analytics",
+            "in_app_automation"
+        ]),
+        json!([
+            {"op": "create"},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
+            {"op": "locale.set", "language": "en", "country": "GB"},
+            {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+            {"op": "event", "name": "app_opened", "properties": {}},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    // Each step hands its change to the SDK, which sends it in the background.
+    let steps = run.steps();
+    assert!(steps.iter().all(|it| it["ok"] == true), "{}", run.printed);
+    assert_eq!(run.code, 1, "{}", run.printed);
+    let problems = run.problems();
+    assert_eq!(problems.len(), refused.len(), "{problems:?}");
+    for (method, path, _, status) in refused {
+        let mut matching = problems.iter().filter(|it| {
+            let is_there = it["path"].as_str().is_some_and(|it| it.starts_with(path));
+            it["method"] == method && is_there
+        });
+        let problem = matching
+            .next()
+            .unwrap_or_else(|| panic!("no {method} {path} in {problems:?}"));
+        assert_eq!(problem["status"], status, "{problem}");
+        // It is named with the step that set it off.
+        let step = run.step_of(&problem["seq"]);
+        assert_eq!(problem["step"], json!(step), "{problem}");
+        let op = step.map_or(json!("(start)"), |step| steps[step]["op"].clone());
+        assert_eq!(problem["op"], op, "{problem}");
+        let place = step.map_or(String::new(), |step| format!("{step} "));
+        let told = format!(
+            "  {place}{}: {method} {}: status {status}\n",
+            problem["op"].as_str().unwrap(),
+            problem["path"].as_str().unwrap()
+        );
+        assert!(run.printed.contains(&told), "{told}{}", run.printed);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_request_counts_though_the_sdk_recovers_from_it() {
+    let bench = Bench::new().await;
+    let listing = "/api/remote-data-contact/web/";
+    // The SDK takes this for a token that ran out. It asks for a new one and tries again.
+    bench
+        .server
+        .fail_next("/api/remote-data-contact/web/*", 1, 401);
+    let flow = bench.flow(
+        "recovers",
+        json!(["contacts", "in_app_automation"]),
+        json!([{"op": "create"}, {"op": "wait_for", "what": "idle", "timeout_ms": 15000}]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    let answers: Vec<u64> = run
+        .recorded()
+        .into_iter()
+        .filter(|(_, path, _)| path.starts_with(listing))
+        .map(|(_, _, status)| status)
+        .collect();
+    assert_eq!(answers, [200, 401], "{}", run.printed);
+    assert_eq!(run.code, 1, "{}", run.printed);
+    let problems = run.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0]["status"], 401);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_without_an_answer_fails_the_run() {
+    let bench = Bench::new().await;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await;
+    let listener = listener.unwrap();
+    let hangs_up = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let flow = bench.flow(
+        "hangs-up",
+        json!(["in_app_automation"]),
+        json!([{"op": "wait", "ms": 10}]),
+    );
+
+    let run = bench
+        .run_with(&flow, &[], |env| {
+            env.insert("AIRSHIP_SITE", hangs_up);
+        })
+        .await;
+    server.abort();
+
+    assert_eq!(run.steps()[0]["ok"], true, "{}", run.printed);
+    assert_eq!(run.code, 1, "{}", run.printed);
+    let problems = run.problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let problem = &problems[0];
+    assert_eq!(problem["step"], Value::Null, "{problem}");
+    assert_eq!(problem["op"], "(start)", "{problem}");
+    assert_eq!(problem["method"], "GET", "{problem}");
+    assert_eq!(problem["status"], Value::Null, "{problem}");
+    let told = format!(
+        "  (start): GET {}: {}\n",
+        problem["path"].as_str().unwrap(),
+        problem["error"].as_str().unwrap()
+    );
+    assert!(run.printed.contains(&told), "{told}{}", run.printed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shutdown_that_loses_a_change_fails_the_run() {
+    let bench = Bench::new().await;
+    // The SDK keeps the change for later, and it is still there when the run ends.
+    bench.server.fail_next("/api/contacts/*", 9, 500);
+    let flow = bench.flow(
+        "unsent",
+        json!(["contacts", "tags_and_attributes"]),
+        json!([
+            {"op": "create"},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    let steps = run.steps();
+    assert!(steps.iter().all(|it| it["ok"] == true), "{}", run.printed);
+    assert!(run.result()["shutdown"]["error"].is_string());
+    assert_eq!(run.code, 1, "{}", run.printed);
+    let problems = run.problems();
+    let last = problems.last().unwrap();
+    assert_eq!(last["step"], Value::Null, "{last}");
+    assert_eq!(last["op"], "(end)", "{last}");
+    assert_eq!(last["method"], Value::Null, "{last}");
+    let why = last["error"].as_str().unwrap();
+    assert!(why.contains("did not shut down in order"), "{why}");
+    let told = format!("  (end): {why}\n");
+    assert!(run.printed.contains(&told), "{told}{}", run.printed);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
