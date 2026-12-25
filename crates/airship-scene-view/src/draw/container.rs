@@ -260,12 +260,13 @@ impl SceneView {
             }
             .corners(content.corners);
         }
-        let child = self.draw(&scroll.view, content, window, cx);
         let (axis, way) = if is_vertical {
             (Axis::Vertical, Way::Down)
         } else {
             (Axis::Horizontal, Way::Right)
         };
+        self.add_scroll_area(axis, &state);
+        let child = self.draw(&scroll.view, content, window, cx);
         let region = ScrollArea::new(part_id(view.id, "scroll"), axis, &state, window, cx)
             .fill_height(inside.height.is_known())
             .rtl(self.is_rtl())

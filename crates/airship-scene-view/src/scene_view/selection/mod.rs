@@ -6,15 +6,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use airship_layout::model::NodeId;
-use airship_ui::{DrawnText, TextSelection};
+use airship_ui::{DrawnText, ScrollState, TextSelection};
 use gpui::{
-    AnyElement, AnyWindowHandle, Bounds, ClipboardItem, Context, DispatchPhase, Hsla,
+    Along, AnyElement, AnyWindowHandle, Axis, Bounds, ClipboardItem, Context, DispatchPhase, Hsla,
     KeystrokeEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     Point, SharedString, Window, canvas, prelude::*, px, rgb,
 };
 
 use super::SceneView;
-use rules::{Part, PartKind, Place, Selection, Spot, Unit};
+use rules::{Part, PartKind, Place, Selection, Spot, Unit, pull};
 
 /// What browsers on Windows put behind selected text, in the light and in the dark scheme.
 const BEHIND: u32 = 0x0041c6;
@@ -28,10 +28,15 @@ pub(crate) struct Texts {
     shown: Vec<Shown>,
     /// The parts of the frame that is being drawn. Drawing the words only borrows the scene.
     drawing: RefCell<Vec<Shown>>,
+    areas: Vec<(Axis, ScrollState)>,
+    /// The scroll areas of the frame that is being drawn.
+    drawing_areas: Vec<(Axis, ScrollState)>,
     selection: Option<Selection>,
     /// The window that the user selects in. Keys are heard from every window of the app.
     window: Option<AnyWindowHandle>,
     drag: Option<Drag>,
+    /// Whether the next frame scrolls on for the drag.
+    scrolls_on: bool,
     pub(crate) press: PressOn,
     /// Whether the view that is being drawn is inside something that takes clicks.
     pub(crate) is_in_control: bool,
@@ -50,7 +55,12 @@ pub(crate) enum PressOn {
 
 enum Drag {
     /// The end of the selection follows the pointer.
-    Extends { start: Point<Pixels> },
+    Extends {
+        start: Point<Pixels>,
+        pointer: Point<Pixels>,
+        /// The scroll areas that the drag began in.
+        areas: Vec<(Axis, ScrollState)>,
+    },
     /// The press was inside the selection. Without a drag it ends the selection.
     Inside { start: Point<Pixels> },
 }
@@ -229,10 +239,16 @@ impl SceneView {
         can_select
     }
 
+    /// Adds an area that scrolls when a drag which began in it is held near its edge.
+    pub(crate) fn add_scroll_area(&mut self, axis: Axis, area: &ScrollState) {
+        self.texts.drawing_areas.push((axis, area.clone()));
+    }
+
     /// Takes over the texts of the frame that was just drawn. A selection ends with its text.
     pub(super) fn keep_texts(&mut self, cx: &mut Context<Self>) {
         let old = self.texts.parts();
         self.texts.shown = self.texts.drawing.take();
+        self.texts.areas = std::mem::take(&mut self.texts.drawing_areas);
         let Some(selection) = &self.texts.selection else {
             return;
         };
@@ -311,7 +327,13 @@ impl SceneView {
             let unit = Unit::of_clicks(event.click_count);
             texts.selection = Some(Selection::new(unit, spot));
         }
-        texts.drag = can_drag.then_some(Drag::Extends { start });
+        let mut areas = texts.areas.clone();
+        areas.retain(|(_, area)| area.handle().bounds().contains(&start));
+        texts.drag = can_drag.then_some(Drag::Extends {
+            start,
+            pointer: start,
+            areas,
+        });
     }
 
     /// Whether the pointer selects text, so that nothing else follows it.
@@ -319,19 +341,52 @@ impl SceneView {
         self.texts.drag.is_some()
     }
 
-    fn drag_text(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn drag_text(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let position = event.position;
-        match &self.texts.drag {
+        match &mut self.texts.drag {
             Some(_) if event.pressed_button != Some(MouseButton::Left) => self.texts.drag = None,
-            Some(Drag::Extends { start }) if position != *start => {
-                let spot = self.texts.spot_at(position);
-                if let (Some(selection), Some(spot)) = (&mut self.texts.selection, spot) {
-                    selection.extend_to(spot);
-                    cx.notify();
-                }
+            Some(Drag::Extends { start, pointer, .. }) if position != *start => {
+                *pointer = position;
+                self.extend_text_to(position, cx);
+                self.scroll_on(window, cx);
             }
             _ => {}
         }
+    }
+
+    fn extend_text_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let spot = self.texts.spot_at(position);
+        if let (Some(selection), Some(spot)) = (&mut self.texts.selection, spot) {
+            selection.extend_to(spot);
+            cx.notify();
+        }
+    }
+
+    /// Scrolls with every frame while a drag is held near an edge, as a browser does.
+    fn scroll_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.texts.scrolls_on {
+            return;
+        }
+        self.texts.scrolls_on = true;
+        cx.on_next_frame(window, |this, window, cx| {
+            this.texts.scrolls_on = false;
+            let Some(Drag::Extends { pointer, areas, .. }) = &this.texts.drag else {
+                return;
+            };
+            let pointer = *pointer;
+            let mut has_moved = false;
+            for (axis, area) in areas {
+                let bounds = area.handle().bounds();
+                let along = |at: Point<Pixels>| f32::from(at.along(*axis));
+                let ends = along(bounds.origin)..along(bounds.bottom_right());
+                has_moved |= area.scroll_by(*axis, pull(along(pointer), ends), window);
+            }
+            // What the last frame scrolled is on screen now.
+            this.extend_text_to(pointer, cx);
+            if has_moved {
+                this.scroll_on(window, cx);
+            }
+        });
     }
 
     fn release_text(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
@@ -365,9 +420,12 @@ impl SceneView {
                 }
             });
             let moved = scene.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
-                    moved.update(cx, |this, cx| this.drag_text(event, cx)).ok();
+                    let drag = |this: &mut Self, cx: &mut Context<Self>| {
+                        this.drag_text(event, window, cx);
+                    };
+                    moved.update(cx, drag).ok();
                 }
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {

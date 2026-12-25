@@ -359,3 +359,118 @@ fn texts_side_by_side_are_selected_in_order(cx: &mut TestAppContext) {
     let selected = select(&mut scene, ("Left one", 5), ("Right one", 5));
     assert_eq!(selected, "one\nRight");
 }
+
+/// 40 lines in an area of 200 by 120 points, with a text above and one below.
+fn scrolling(direction: &str) -> AirshipLayout {
+    let rows = (0..40).map(|row| format!("Line {row:02}"));
+    let break_or_space = if direction == "vertical" { "\n" } else { " " };
+    let lines = rows.collect::<Vec<_>>().join(break_or_space);
+    let width = if direction == "vertical" {
+        "100%"
+    } else {
+        "auto"
+    };
+    let lines = vec![sized(json!(width), json!("auto"), label(&lines))];
+    let lines = merged(list(direction, lines), json!({ "identifier": "lines" }));
+    let area = json!({ "type": "scroll_layout", "direction": direction, "view": lines });
+    let items = vec![
+        sized(json!(200), json!(100), label("Above")),
+        sized(json!(200), json!(120), area),
+        sized(json!(200), json!(100), label("Below")),
+    ];
+    full(list("vertical", items))
+}
+
+/// How far the lines are scrolled away, to the left and up.
+fn gone(scene: &mut Scene<'_>) -> [f32; 2] {
+    let by = scene.at("scroll").origin - scene.at("lines").origin;
+    [by.x.into(), by.y.into()]
+}
+
+/// One frame of [`Scene::wait`], in seconds.
+const FRAME: f64 = 0.1;
+
+#[gpui::test]
+fn a_drag_held_near_an_edge_scrolls_by_how_near_it_is(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, scrolling("vertical"));
+    let area = scene.at("scroll");
+    let from = area.origin + point(px(5.), px(50.));
+    // How far below the edge the pointer is, and the way of each frame on the web.
+    for (below, way) in [(-25., 0.), (-10., 11.), (-2., 19.), (2., 23.), (20., 41.)] {
+        let to = point(from.x, area.bottom() + px(below));
+        let elsewhere = before(&mut scene, "Below", 1);
+        scene.click_times(elsewhere, 1, Modifiers::none());
+        scene.start_drag(from, to - from);
+        let start = gone(&mut scene)[1];
+        scene.wait(3. * FRAME);
+        assert_eq!(gone(&mut scene)[1] - start, 3. * way, "{below} below");
+        scene.release(to);
+        let end = gone(&mut scene)[1];
+        scene.wait(3. * FRAME);
+        assert_eq!(gone(&mut scene)[1], end, "{below} below, after the release");
+    }
+    for (above, way) in [(-25., 0.), (-10., 10.), (2., 22.), (40., 60.)] {
+        let to = point(from.x, area.top() - px(above));
+        let elsewhere = before(&mut scene, "Below", 1);
+        scene.click_times(elsewhere, 1, Modifiers::none());
+        scene.start_drag(from, to - from);
+        let start = gone(&mut scene)[1];
+        scene.wait(FRAME);
+        assert_eq!(start - gone(&mut scene)[1], way, "{above} above");
+        scene.release(to);
+    }
+}
+
+#[gpui::test]
+fn a_drag_that_scrolls_selects_what_comes_under_the_pointer(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, scrolling("vertical"));
+    let area = scene.at("scroll");
+    let from = area.origin + point(px(1.), px(5.));
+    let to = point(area.left() + px(LETTER * 7. + 1.), area.bottom() - px(1.));
+    scene.start_drag(from, to - from);
+    scene.wait(100. * FRAME);
+    let copied = scene.copied();
+    assert!(copied.starts_with("Line 00\nLine 01\n"), "{copied}");
+    assert!(copied.ends_with("Line 38\nLine 39"), "{copied}");
+}
+
+#[gpui::test]
+fn a_drag_scrolls_sideways_too(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, scrolling("horizontal"));
+    let area = scene.at("scroll");
+    let from = area.origin + point(px(50.), px(8.));
+    scene.start_drag(from, point(px(145.), px(0.)));
+    scene.wait(2. * FRAME);
+    assert_eq!(gone(&mut scene), [32., 0.]);
+    scene.start_drag(from, point(px(-35.), px(0.)));
+    scene.wait(FRAME);
+    assert_eq!(gone(&mut scene), [27., 0.]);
+}
+
+#[gpui::test]
+fn a_drag_that_begins_beside_a_scroll_area_does_not_scroll_it(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, scrolling("vertical"));
+    let from = before(&mut scene, "Above", 1);
+    let to = scene.at("scroll").bottom() - px(2.);
+    scene.start_drag(from, point(px(0.), to - from.y));
+    scene.wait(3. * FRAME);
+    assert_eq!(gone(&mut scene), [0., 0.]);
+}
+
+#[gpui::test]
+fn a_drag_scrolls_the_area_and_what_it_is_in(cx: &mut TestAppContext) {
+    let rows = vec!["row"; 80].join("\n");
+    let inner = json!({ "type": "scroll_layout", "direction": "vertical", "view": label(&rows) });
+    let content = vec![
+        sized(json!("100%"), json!(150), inner),
+        sized(json!("100%"), json!(400), label("After it")),
+    ];
+    let content = merged(list("vertical", content), json!({ "identifier": "lines" }));
+    let outer = json!({ "type": "scroll_layout", "direction": "vertical", "view": content });
+    let items = vec![sized(json!(200), json!(150), outer)];
+    let mut scene = Scene::settled(cx, full(list("vertical", items)));
+    let from = point(px(900.), px(50.));
+    scene.start_drag(from, point(px(0.), px(90.)));
+    scene.wait(FRAME);
+    assert_eq!(f32::from(scene.at("lines").top()), -11.);
+}
