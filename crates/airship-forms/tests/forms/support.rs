@@ -146,6 +146,19 @@ pub fn says(cx: &mut VisualTestContext, text: &str) -> bool {
     format!("{tree:?}").contains(text)
 }
 
+/// What assistive technology calls the parts with this role, such as `Form` or `Status`.
+pub fn names(cx: &mut VisualTestContext, role: &str) -> Vec<String> {
+    settle(cx);
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree: serde_json::Value =
+        serde_json::from_str(&tree.unwrap_or_default()).unwrap_or_default();
+    let nodes = tree["nodes"].as_object().into_iter().flatten();
+    nodes
+        .filter(|(_, node)| node["aria"]["role"] == role)
+        .filter_map(|(_, node)| node["aria"]["label"].as_str().map(String::from))
+        .collect()
+}
+
 /// An email or SMS registration that reached the server.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sent {

@@ -48,7 +48,7 @@ impl Render for SubscriptionForm {
         div()
             .id("subscription-form")
             .role(Role::Form)
-            .aria_label(self.heading())
+            .aria_label(self.name())
             .track_focus(&self.focus)
             .focus_scope()
             .flex()
@@ -71,12 +71,17 @@ impl Render for SubscriptionForm {
 }
 
 impl SubscriptionForm {
-    /// The heading as assistive technology reads it.
-    pub(crate) fn heading(&self) -> SharedString {
-        markup::plain(&self.heading_markup())
+    /// What assistive technology calls the form: its heading, or its button if it has none.
+    pub(crate) fn name(&self) -> SharedString {
+        let heading = markup::plain(&self.heading());
+        if heading.is_empty() {
+            markup::plain(&self.strings.get(FormString::Submit))
+        } else {
+            heading
+        }
     }
 
-    fn heading_markup(&self) -> SharedString {
+    fn heading(&self) -> SharedString {
         self.strings.get(if self.is_complete() {
             FormString::SuccessHeading
         } else {
@@ -92,14 +97,19 @@ impl SubscriptionForm {
         self.palette
     }
 
-    fn title(&self, look: Look) -> Stateful<Div> {
-        div()
-            .id("heading")
-            .role(Role::Heading)
-            .aria_label(self.heading())
-            .text_xl()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child(self.html("heading-text", &self.heading_markup(), &look.heading))
+    /// Nothing for a heading without words, as the web leaves out a heading it was not given.
+    fn title(&self, look: Look) -> Option<Stateful<Div>> {
+        let heading = self.heading();
+        let name = markup::plain(&heading);
+        (!name.is_empty()).then(|| {
+            div()
+                .id("heading")
+                .role(Role::Heading)
+                .aria_label(name)
+                .text_xl()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(self.html("heading-text", &heading, &look.heading))
+        })
     }
 
     fn success(&self, look: Look) -> impl IntoElement {
@@ -109,26 +119,28 @@ impl SubscriptionForm {
             };
             field.registered && channel.is_double_opt_in()
         });
-        let message = self.strings.get(if confirms {
-            FormString::ConfirmMessage
-        } else {
-            FormString::SuccessMessage
-        });
+        let given = |string| Some(self.strings.get(string)).filter(|text| !text.is_empty());
+        let message = given(FormString::ConfirmMessage)
+            .filter(|_| confirms)
+            .or_else(|| given(FormString::SuccessMessage));
+        let said = message.as_deref().map(markup::plain);
         div()
             .id("success")
             .debug_selector(|| "success".into())
             .role(Role::Status)
             .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
-            .aria_label(markup::plain(&message))
+            .aria_label(said.unwrap_or_else(|| self.name()))
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.title(look))
-            .child(div().text_color(look.palette.muted).child(self.html(
-                "success-text",
-                &message,
-                &look.text,
-            )))
+            .children(self.title(look))
+            .children(message.map(|message| {
+                div().text_color(look.palette.muted).child(self.html(
+                    "success-text",
+                    &message,
+                    &look.text,
+                ))
+            }))
     }
 
     fn questions(&self, look: Look, cx: &mut Context<Self>) -> impl IntoElement {
@@ -152,7 +164,7 @@ impl SubscriptionForm {
             .flex()
             .flex_col()
             .gap_3()
-            .child(self.title(look))
+            .children(self.title(look))
             .children(fields)
             .child(self.terms(look, cx))
             .children(

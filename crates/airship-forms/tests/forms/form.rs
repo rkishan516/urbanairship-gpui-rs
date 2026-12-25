@@ -11,7 +11,7 @@ use futures::FutureExt;
 use gpui::{AppContext, Entity, Pixels, TestAppContext, VisualTestContext, px};
 use serde_json::json;
 
-use crate::support::{Computer, Sent, Server, click, fill, press, quit, says, settle, show};
+use crate::support::{Computer, Sent, Server, click, fill, names, press, quit, says, settle, show};
 
 const INVALID_EMAIL: &str = "Enter an email address like";
 const INVALID_PHONE: &str = "Enter a complete phone number";
@@ -215,7 +215,7 @@ fn a_confirmation_email_gets_its_properties(cx: &mut TestAppContext) {
         page.server.sent(),
         [Sent::Email("ann@shop.example".into(), consent)]
     );
-    assert!(says(page.cx, "to confirm your address"));
+    assert!(says(page.cx, "You are signed up"));
 }
 
 #[gpui::test]
@@ -387,14 +387,106 @@ fn texts_follow_the_locale_one_by_one(cx: &mut TestAppContext) {
     let page = open_in(cx, options, "fr-CA");
     assert!(says(page.cx, "J'accepte les conditions."));
     assert!(says(page.cx, "Je m'abonne"));
-    assert!(says(page.cx, "Restons en contact"), "built in");
+    assert!(says(page.cx, "Adresse e-mail"), "built in");
 }
 
 #[gpui::test]
 fn an_unknown_language_gets_the_default_texts(cx: &mut TestAppContext) {
     let page = open_in(cx, options(email()), "de-DE");
     assert!(says(page.cx, "I accept the terms."));
-    assert!(says(page.cx, "Stay in touch"));
+    assert!(says(page.cx, "Email address"));
+}
+
+fn with_text(channels: FormChannels, text: FormText) -> SubscriptionOptions {
+    let mut options = options(channels);
+    options.text = Translations::new("en", text);
+    options
+}
+
+fn register(page: &mut Page<'_>) {
+    fill(page.cx, "email", "ann@shop.example");
+    click(page.cx, "terms");
+    click(page.cx, "submit");
+    assert_eq!(page.server.sent().len(), 1);
+}
+
+#[gpui::test]
+fn a_heading_shows_only_when_the_app_gives_one(cx: &mut TestAppContext) {
+    let mut bare = options(email());
+    bare.size = FormSize::Large;
+    let page = open(cx, bare);
+    assert!(
+        page.cx.debug_bounds("heading-text-0").is_none(),
+        "none given"
+    );
+    // Only the padding of the form stands above its first field.
+    let host = page.cx.debug_bounds("host").unwrap();
+    let field = page.cx.debug_bounds("email").unwrap();
+    assert_eq!(field.top() - host.bottom(), px(24.));
+    assert_eq!(
+        names(page.cx, "Form"),
+        ["Sign up"],
+        "named after its button"
+    );
+
+    let text = FormText::new("Terms.").set(FormString::Heading, "Ten percent off");
+    let page = open(cx, with_text(email(), text));
+    assert!(page.cx.debug_bounds("heading-text-0").is_some());
+    assert_eq!(names(page.cx, "Form"), ["Ten percent off"]);
+}
+
+#[gpui::test]
+fn a_success_message_shows_only_when_the_app_gives_one(cx: &mut TestAppContext) {
+    let mut page = open(cx, options(email()));
+    register(&mut page);
+    assert!(says(page.cx, "You are signed up"));
+    assert!(
+        page.cx.debug_bounds("success-text-0").is_none(),
+        "none given"
+    );
+    assert_eq!(names(page.cx, "Status"), ["You are signed up"]);
+
+    let text = FormText::new("Terms.").set(FormString::SuccessMessage, "See you soon.");
+    let mut page = open(cx, with_text(email(), text));
+    register(&mut page);
+    assert!(page.cx.debug_bounds("success-text-0").is_some());
+    assert_eq!(names(page.cx, "Status"), ["See you soon."]);
+}
+
+#[gpui::test]
+fn an_address_to_confirm_has_a_message_of_its_own_only_when_the_app_gives_one(
+    cx: &mut TestAppContext,
+) {
+    let double = || {
+        FormChannels::Email(EmailChannel {
+            commercial: CommercialOptIn::Double { properties: None },
+            ..EmailChannel::default()
+        })
+    };
+    let mut page = open(cx, options(double()));
+    register(&mut page);
+    assert!(
+        page.cx.debug_bounds("success-text-0").is_none(),
+        "none given"
+    );
+
+    // The Web SDK has one message for every kind of opt-in.
+    let text = FormText::new("Terms.").set(FormString::SuccessMessage, "See you soon.");
+    let mut page = open(cx, with_text(double(), text.clone()));
+    register(&mut page);
+    assert!(says(page.cx, "See you soon."));
+
+    let text = text.set(FormString::ConfirmMessage, "Look into your inbox.");
+    let mut page = open(cx, with_text(double(), text.clone()));
+    register(&mut page);
+    assert!(says(page.cx, "Look into your inbox.") && !says(page.cx, "See you soon."));
+
+    let mut page = open(cx, with_text(email(), text));
+    register(&mut page);
+    assert!(
+        says(page.cx, "See you soon."),
+        "nothing to confirm after a single opt-in"
+    );
 }
 
 #[gpui::test]

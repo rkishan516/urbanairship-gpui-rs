@@ -321,7 +321,7 @@ impl Render for SubscriptionModal {
         }
         let form = self.form.read(cx);
         Modal::new("subscription-modal")
-            .label(form.heading())
+            .label(form.name())
             .scrim(black().opacity(0.6))
             .initial_focus(&form.focus_handle(cx))
             .on_dismiss(cx.listener(|modal, _, _, cx| {
