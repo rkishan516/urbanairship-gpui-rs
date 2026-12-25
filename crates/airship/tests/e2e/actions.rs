@@ -294,3 +294,57 @@ async fn a_landing_page_does_not_need_remote_data() {
         .await;
     app.next_display().await.close(DisplayOutcome::Finished);
 }
+
+/// The router of an app that lives below `https://tidewater.example/app`.
+fn router(went: Arc<parking_lot::Mutex<Vec<String>>>) -> Arc<dyn airship::NavigationHandler> {
+    let base = "https://tidewater.example/app".parse().unwrap();
+    Arc::new(airship::RouterNavigation::new(base, move |path: String| {
+        let went = went.clone();
+        async move {
+            // A router that asks its guards before it answers.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if path.starts_with("/gone") {
+                return Err("no such page");
+            }
+            went.lock().push(path);
+            Ok(())
+        }
+    }))
+}
+
+#[tokio::test]
+async fn a_router_gets_the_paths_below_its_base_and_the_sdk_waits_for_it() {
+    let app = App::registered().await;
+    let went = Arc::default();
+    app.airship
+        .set_navigation_handler(Some(router(Arc::clone(&went))));
+    app.click(
+        json!({ "open_external_url_action": "https://tidewater.example/app/deals?id=1#top" }),
+    )
+    .await;
+    assert_eq!(*went.lock(), ["/deals?id=1#top"]);
+    app.click(json!({ "deep_link_action": "https://tidewater.example/elsewhere" }))
+        .await;
+    assert_eq!(went.lock().len(), 1);
+    assert_eq!(
+        app.host.did(),
+        ["opened https://tidewater.example/elsewhere"]
+    );
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_path_the_router_refuses_is_opened_by_the_sdk() {
+    let app = App::registered().await;
+    let went = Arc::default();
+    app.airship
+        .set_navigation_handler(Some(router(Arc::clone(&went))));
+    app.click(json!({ "open_external_url_action": "https://tidewater.example/app/gone?id=1" }))
+        .await;
+    assert!(went.lock().is_empty());
+    assert_eq!(
+        app.host.did(),
+        ["opened https://tidewater.example/app/gone?id=1"]
+    );
+    app.finish().await;
+}

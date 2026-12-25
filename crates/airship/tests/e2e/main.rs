@@ -7,6 +7,7 @@ mod automation;
 mod identity;
 mod lifecycle;
 mod privacy;
+mod proxy;
 mod push;
 mod remote;
 mod reporting;

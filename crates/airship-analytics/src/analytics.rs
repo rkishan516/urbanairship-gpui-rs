@@ -113,6 +113,11 @@ impl Analytics {
     }
 
     /// Validates the event and queues it.
+    ///
+    /// Fails with [`Error::MissingChannel`] while there is no channel, as the Web SDK refuses a
+    /// custom event while no channel is registered. With
+    /// [`custom_events_wait_for_channel`](airship_core::ConfigBuilder::custom_events_wait_for_channel)
+    /// the event is kept instead, and sent once there is a channel.
     pub async fn track(&self, event: CustomEvent) -> Result<Tracked> {
         let now = self.moment();
         self.run(move |recorder| recorder.track(&event, &now)).await
@@ -134,6 +139,13 @@ impl Analytics {
 
     pub fn current_screen(&self) -> Option<String> {
         self.recorder.presence.lock().screen.name().map(Into::into)
+    }
+
+    /// Where the user is, as an address. A custom event that names no interaction id reports
+    /// the last address given here, as the Web SDK reports the address of the page. Kept for
+    /// this run only, whatever the privacy choices are.
+    pub fn set_url(&self, url: impl Into<String>) {
+        self.recorder.presence.lock().url = Some(url.into());
     }
 
     pub fn session_id(&self) -> Option<String> {
@@ -248,6 +260,8 @@ struct Presence {
     /// Whether analytics are not in effect.
     is_paused: bool,
     screen: Screen,
+    /// The address the application reported last.
+    url: Option<String>,
 }
 
 /// Turns what happened into queued reports and app events.
@@ -331,7 +345,12 @@ impl Recorder {
     fn track(&self, event: &CustomEvent, now: &Moment) -> Result<Tracked> {
         let _recording = self.require_enabled()?;
         event.validate()?;
-        let mut data = event.data();
+        let waits = self.core.config.custom_events_wait_for_channel;
+        if !waits && self.identity.current_channel_id().is_none() {
+            return Err(Error::MissingChannel);
+        }
+        let url = self.presence.lock().url.clone();
+        let mut data = event.data(url.as_deref());
         if let Some(send_id) = self.session(now).send_id {
             data.insert("conversion_send_id".into(), send_id.into());
         }

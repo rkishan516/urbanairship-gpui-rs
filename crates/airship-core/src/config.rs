@@ -13,7 +13,10 @@ pub enum Site {
     #[default]
     Us,
     Eu,
-    /// Any other host, such as a mock server.
+    /// One origin that stands for every host of Airship, with the paths as they are. It is what
+    /// `apiUrl` is to the Web SDK: the custom domain whose reverse proxy passes all of its
+    /// traffic on to Airship. A mock server is one too. [`ConfigBuilder::build`] refuses a URL
+    /// with a path, because Airship does not support a proxy that only has part of a domain.
     Custom(Url),
 }
 
@@ -29,6 +32,22 @@ impl Site {
     /// Whether `url` is a host that may receive the app credential.
     pub fn trusts(&self, url: &Url) -> bool {
         self.api_url().origin() == url.origin()
+    }
+
+    /// A request path replaces the path of this URL, so a prefix would be dropped without a
+    /// word and the requests would go to the root of the host.
+    fn check(&self) -> Result<()> {
+        let Self::Custom(url) = self else {
+            return Ok(());
+        };
+        let origin = url.origin().ascii_serialization();
+        let is_origin = url.as_str().strip_suffix('/') == Some(origin.as_str());
+        if is_origin && matches!(url.scheme(), "http" | "https") {
+            return Ok(());
+        }
+        Err(Error::InvalidConfiguration(
+            "a custom site is a protocol and a host, like https://airship.example.com".into(),
+        ))
     }
 }
 
@@ -70,8 +89,11 @@ pub struct Config {
     /// Directory for SDK state. `None` keeps state in memory only.
     pub storage_dir: Option<PathBuf>,
     pub notification_defaults: NotificationDefaults,
-    /// When true, nothing is collected, sent or stored until `set_data_collection_enabled(true)`.
-    /// `enabled_features` then says what the user's consent turns on.
+    /// When true, every feature is off at the first start. Nothing is collected, sent or stored
+    /// until the app turns features on: all of them with `set_data_collection_enabled(true)`, or
+    /// single ones through the privacy manager.
+    /// It cannot be combined with a list of `enabled_features`. Both say what is on at the
+    /// first start, and the Web SDK refuses to start when it is given both.
     pub data_collection_opt_in: bool,
     /// Features that are on before the user changes anything.
     pub enabled_features: FeatureSet,
@@ -89,6 +111,10 @@ pub struct Config {
     pub audience_check_ttl: Duration,
     pub feature_flag_deferred_ttl: Duration,
     pub request_timeout: Duration,
+    /// When true, a custom event that is tracked while there is no channel waits for one and is
+    /// sent then. When false, tracking it fails with `Error::MissingChannel`, as the Web SDK
+    /// refuses a custom event while no channel is registered.
+    pub custom_events_wait_for_channel: bool,
 }
 
 impl Config {
@@ -117,7 +143,9 @@ impl Config {
                 audience_check_ttl: Duration::from_secs(10 * 60),
                 feature_flag_deferred_ttl: Duration::from_secs(10 * 60),
                 request_timeout: Duration::from_secs(60),
+                custom_events_wait_for_channel: false,
             },
+            enabled_features_given: false,
         }
     }
 }
@@ -134,6 +162,7 @@ macro_rules! setters {
 #[derive(Debug, Clone)]
 pub struct ConfigBuilder {
     config: Config,
+    enabled_features_given: bool,
 }
 
 impl ConfigBuilder {
@@ -141,7 +170,6 @@ impl ConfigBuilder {
         site: Site,
         notification_defaults: NotificationDefaults,
         data_collection_opt_in: bool,
-        enabled_features: FeatureSet,
         disable_analytics: bool,
         in_app_automation_enabled: bool,
         start_in_paused_state: bool,
@@ -151,6 +179,9 @@ impl ConfigBuilder {
         subscription_list_ttl: Duration,
         remote_data_refresh_interval: Duration,
         request_timeout: Duration,
+        /// Lets a custom event that is tracked while there is no channel wait for one. Without
+        /// it the event is refused with `Error::MissingChannel`, as on the web.
+        custom_events_wait_for_channel: bool,
     }
 
     pub fn vapid_public_key(mut self, key: impl Into<String>) -> Self {
@@ -168,8 +199,22 @@ impl ConfigBuilder {
         self
     }
 
+    /// The features that are on before the user changes anything. `build` refuses a list
+    /// together with `data_collection_opt_in(true)`, whatever the list holds.
+    pub fn enabled_features(mut self, features: FeatureSet) -> Self {
+        self.config.enabled_features = features;
+        self.enabled_features_given = true;
+        self
+    }
+
     pub fn build(self) -> Result<Config> {
+        if self.enabled_features_given && self.config.data_collection_opt_in {
+            return Err(Error::InvalidConfiguration(
+                "enabled_features and data_collection_opt_in cannot be set together".into(),
+            ));
+        }
         let config = self.config;
+        config.site.check()?;
         if config.app_key.trim().is_empty() {
             return Err(Error::InvalidConfiguration("app key is empty".into()));
         }

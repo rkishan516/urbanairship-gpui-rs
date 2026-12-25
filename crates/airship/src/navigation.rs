@@ -1,6 +1,6 @@
 //! Where URLs go, and what else the SDK asks of the desktop.
 
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use airship_core::{Error, Result};
 use async_trait::async_trait;
@@ -57,13 +57,37 @@ impl AppHost for NoHost {}
 ///
 /// The router gets the path relative to the base, with query and fragment: below
 /// `https://example.com/app`, the URL `https://example.com/app/cart?id=1` becomes `/cart?id=1`.
+///
+/// The SDK waits for `navigate`. When it fails, the SDK opens the URL as it opens one outside
+/// the base. This is what the Web SDK's `createRouterNavigationHandler` does, with the base URL
+/// in place of the page's origin and `basePath`.
+///
+/// ```
+/// use airship::{NavigationHandler, RouterNavigation};
+///
+/// fn handler(base: url::Url) -> impl NavigationHandler {
+///     RouterNavigation::new(base, |path: String| async move {
+///         if path.starts_with("/cart") {
+///             // Tell the window to show the page, and wait for its answer here.
+///             return Ok(());
+///         }
+///         Err(format!("no page at {path}"))
+///     })
+/// }
+/// ```
 pub struct RouterNavigation<F> {
     base: Url,
     navigate: F,
 }
 
-impl<F: Fn(String) + Send + Sync + 'static> RouterNavigation<F> {
-    /// `navigate` gets the path. It runs on the SDK's runtime, not on the UI thread.
+impl<F, R, E> RouterNavigation<F>
+where
+    F: Fn(String) -> R + Send + Sync + 'static,
+    R: Future<Output = Result<(), E>> + Send,
+    E: fmt::Display,
+{
+    /// `navigate` gets the path, and fails when the router has no place for it. It runs on the
+    /// SDK's runtime, not on the UI thread.
     pub fn new(base: Url, navigate: F) -> Self {
         Self { base, navigate }
     }
@@ -91,12 +115,23 @@ impl<F: Fn(String) + Send + Sync + 'static> RouterNavigation<F> {
 }
 
 #[async_trait]
-impl<F: Fn(String) + Send + Sync + 'static> NavigationHandler for RouterNavigation<F> {
+impl<F, R, E> NavigationHandler for RouterNavigation<F>
+where
+    F: Fn(String) -> R + Send + Sync + 'static,
+    R: Future<Output = Result<(), E>> + Send,
+    E: fmt::Display,
+{
     async fn open_url(&self, url: &str, _is_user_interaction: bool) -> bool {
-        let route = self.route(url);
-        let is_handled = route.is_some();
-        route.into_iter().for_each(&self.navigate);
-        is_handled
+        let Some(route) = self.route(url) else {
+            return false;
+        };
+        match (self.navigate)(route).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, url, "the router refused a path, so the URL opens outside");
+                false
+            }
+        }
     }
 }
 
@@ -153,7 +188,8 @@ mod tests {
     use super::*;
 
     fn route(base: &str, url: &str) -> Option<String> {
-        RouterNavigation::new(Url::parse(base).expect("base url"), |_| ()).route(url)
+        let navigate = |_| async { Ok::<(), Error>(()) };
+        RouterNavigation::new(Url::parse(base).expect("base url"), navigate).route(url)
     }
 
     #[test]

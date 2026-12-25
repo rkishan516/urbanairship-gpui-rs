@@ -437,3 +437,76 @@ async fn a_clock_that_was_set_back_neither_prolongs_a_session_nor_credits_a_push
     let last = events.last().unwrap();
     assert_eq!(last["data"].get("conversion_send_id"), None);
 }
+
+/// The `interaction_type` and `interaction_id` of every custom event sent so far, by event name.
+fn interactions(f: &Fixture) -> Vec<(String, Option<String>, Option<String>)> {
+    let text = |data: &Value, key: &str| data.get(key).map(|value| value.to_string());
+    let sent = f.sent(WARP9);
+    let events = sent.iter().map(|event| &event["data"]);
+    let events = events.filter_map(|data| {
+        let name = data["event_name"].as_str()?.to_owned();
+        Some((
+            name,
+            text(data, "interaction_type"),
+            text(data, "interaction_id"),
+        ))
+    });
+    events.collect()
+}
+
+#[tokio::test]
+async fn a_custom_event_names_the_last_reported_url_as_its_interaction() {
+    let f = Fixture::new();
+    let track = async |event: CustomEvent| f.analytics.track(event).await.unwrap();
+    track(CustomEvent::new("nowhere")).await;
+    f.analytics.set_url("app://shop/home");
+    f.analytics.set_url("app://shop/cart?step=2#pay");
+    track(CustomEvent::new("in_cart")).await;
+    track(CustomEvent::new("own").interaction("promo", "spring")).await;
+    track(CustomEvent::new("own_id").interaction_id("spring")).await;
+    track(CustomEvent::new("own_type").interaction_type("promo")).await;
+    f.deliver().await;
+
+    let quoted = |text: &str| Some(format!("\"{text}\""));
+    let cart = "app://shop/cart?step=2#pay";
+    assert_eq!(
+        interactions(&f),
+        [
+            ("nowhere".to_owned(), None, None),
+            ("in_cart".to_owned(), quoted("url"), quoted(cart)),
+            ("own".to_owned(), quoted("promo"), quoted("spring")),
+            ("own_id".to_owned(), quoted("url"), quoted("spring")),
+            ("own_type".to_owned(), quoted("promo"), quoted(cart)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_interaction_type_alone_is_sent_alone_while_no_url_was_reported() {
+    let f = Fixture::new();
+    let event = CustomEvent::new("typed").interaction_type("promo");
+    f.analytics.track(event).await.unwrap();
+    f.deliver().await;
+    assert_eq!(
+        interactions(&f),
+        [("typed".to_owned(), Some("\"promo\"".to_owned()), None)]
+    );
+}
+
+#[tokio::test]
+async fn a_reported_url_over_the_limit_is_shortened_like_an_interaction_id() {
+    let f = Fixture::new();
+    let url = format!("app://shop/{}", "a".repeat(300));
+    f.analytics.set_url(url.clone());
+    f.analytics.track(CustomEvent::new("deep")).await.unwrap();
+    let own = CustomEvent::new("own").interaction("url", url.clone());
+    f.analytics.track(own).await.unwrap();
+    f.deliver().await;
+
+    let sent = interactions(&f);
+    let id = sent[0].2.clone().unwrap();
+    // 230 characters of the address, three dots, 20 hex digits and the two quotes of JSON.
+    assert_eq!(id.len(), 230 + 3 + 20 + 2);
+    assert!(id.starts_with(&format!("\"{}...", &url[..230])), "{id}");
+    assert_eq!(sent[1].2, sent[0].2);
+}

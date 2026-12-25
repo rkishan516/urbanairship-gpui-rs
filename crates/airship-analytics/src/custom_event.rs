@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 pub(crate) const EVENT_TYPE: &str = "enhanced_custom_event";
 
 const MAX_LENGTH: usize = 255;
+const DEFAULT_INTERACTION_TYPE: &str = "url";
 const MAX_PROPERTIES_LENGTH: usize = 32_768;
 const MICROS: f64 = 1_000_000.0;
 
@@ -29,14 +30,9 @@ pub struct CustomEvent {
     value: Option<f64>,
     properties: Map<String, Value>,
     transaction_id: Option<String>,
-    interaction: Option<Interaction>,
+    interaction_type: Option<String>,
+    interaction_id: Option<String>,
     template: Option<Template>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct Interaction {
-    kind: String,
-    id: String,
 }
 
 /// Rules an event picks up from the template that made it.
@@ -55,7 +51,8 @@ impl CustomEvent {
             value: None,
             properties: Map::new(),
             transaction_id: None,
-            interaction: None,
+            interaction_type: None,
+            interaction_id: None,
             template: None,
         }
     }
@@ -118,14 +115,26 @@ impl CustomEvent {
         self
     }
 
-    /// What the user was interacting with, such as `("url", "myapp://cart")`.
+    /// What the user was interacting with, such as `("url", "myapp://cart")`. Sets both
+    /// [`interaction_type`](Self::interaction_type) and [`interaction_id`](Self::interaction_id).
+    pub fn interaction(self, kind: impl Into<String>, id: impl Into<String>) -> Self {
+        self.interaction_type(kind).interaction_id(id)
+    }
+
+    /// The kind of thing the user was interacting with. Without one, an event that has an
+    /// interaction id reports `url`.
+    pub fn interaction_type(mut self, kind: impl Into<String>) -> Self {
+        self.interaction_type = Some(kind.into());
+        self
+    }
+
+    /// The thing the user was interacting with. Without one, the event reports the address the
+    /// application last gave to [`Analytics::set_url`](crate::Analytics::set_url), as the Web SDK
+    /// reports the address of the page.
     ///
     /// Ids over 255 characters are shortened and suffixed with a hash.
-    pub fn interaction(mut self, kind: impl Into<String>, id: impl Into<String>) -> Self {
-        self.interaction = Some(Interaction {
-            kind: kind.into(),
-            id: shorten(id.into()),
-        });
+    pub fn interaction_id(mut self, id: impl Into<String>) -> Self {
+        self.interaction_id = Some(shorten(id.into()));
         self
     }
 
@@ -142,8 +151,8 @@ impl CustomEvent {
         if let Some(id) = &self.transaction_id {
             check_length("transaction id", id)?;
         }
-        if let Some(interaction) = &self.interaction {
-            check_length("interaction type", &interaction.kind)?;
+        if let Some(kind) = &self.interaction_type {
+            check_length("interaction type", kind)?;
         }
         if self.value.is_some_and(|value| !value.is_finite()) {
             return Err(Error::Validation(
@@ -179,8 +188,9 @@ impl CustomEvent {
         properties
     }
 
-    /// The fields of the report that come from the event itself.
-    pub(crate) fn data(&self) -> Map<String, Value> {
+    /// The fields of the report that come from the event itself. `url` is where the user is, if
+    /// the application said so.
+    pub(crate) fn data(&self, url: Option<&str>) -> Map<String, Value> {
         let mut data = Map::new();
         data.insert("event_name".into(), self.name.clone().into());
         if let Some(value) = self.value {
@@ -190,9 +200,15 @@ impl CustomEvent {
             );
         }
         data.insert("properties".into(), self.resolved_properties().into());
-        if let Some(interaction) = &self.interaction {
-            data.insert("interaction_id".into(), interaction.id.clone().into());
-            data.insert("interaction_type".into(), interaction.kind.clone().into());
+        let id = self.interaction_id.clone();
+        let id = id.or_else(|| url.map(|url| shorten(url.to_owned())));
+        let kind = self.interaction_type.clone();
+        let kind = kind.or_else(|| id.is_some().then(|| DEFAULT_INTERACTION_TYPE.to_owned()));
+        if let Some(id) = id {
+            data.insert("interaction_id".into(), id.into());
+        }
+        if let Some(kind) = kind {
+            data.insert("interaction_type".into(), kind.into());
         }
         if let Some(id) = &self.transaction_id {
             data.insert("transaction_id".into(), id.clone().into());
@@ -309,7 +325,7 @@ mod tests {
     fn data_carries_micros_and_only_the_fields_that_were_set() {
         let event = CustomEvent::new("ate_food").value(99.99);
         assert_eq!(
-            Value::Object(event.data()),
+            Value::Object(event.data(None)),
             json!({"event_name": "ate_food", "event_value": 99_990_000, "properties": {}})
         );
         let event = CustomEvent::new("ate_food")
@@ -319,7 +335,7 @@ mod tests {
             .transaction_id("t-1")
             .interaction("url", "myapp://cart");
         assert_eq!(
-            Value::Object(event.data()),
+            Value::Object(event.data(None)),
             json!({
                 "event_name": "ate_food",
                 "event_value": -1_500_000,
@@ -396,7 +412,7 @@ mod tests {
         let id = "a".repeat(300);
         let event = CustomEvent::new("e").interaction("url", id);
         assert!(event.validate().is_ok());
-        let data = event.data();
+        let data = event.data(None);
         let short = data["interaction_id"].as_str().unwrap();
         // sha256 of 300 times "a", computed with coreutils.
         assert_eq!(short, format!("{}...{}", "a".repeat(230), HASH_OF_300_A));

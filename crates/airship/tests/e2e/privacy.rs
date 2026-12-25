@@ -28,7 +28,7 @@ async fn an_app_that_starts_with_everything_off_stays_silent_until_it_is_allowed
 #[tokio::test]
 async fn an_event_made_while_contacts_were_off_is_not_tied_to_a_later_user() {
     let world = World::new().await;
-    let app = world.launch();
+    let app = world.launch_with(|config| config.custom_events_wait_for_channel(true));
     let privacy = app.airship.privacy();
     privacy.disable([Feature::Contacts]).unwrap();
     app.wait_for(app.airship.analytics().track(CustomEvent::new("private")))
@@ -77,7 +77,10 @@ async fn switching_off_drops_what_was_not_sent() {
     );
     let flag = app.airship.feature_flags().get("quick_rebook");
     let error = app.wait_for(flag).await;
-    assert!(matches!(error, Err(Error::FeatureDisabled(_))), "{error:?}");
+    assert!(
+        matches!(error, Err(Error::DataCollectionDisabled)),
+        "{error:?}"
+    );
     app.settle().await;
     let before = app.server.requests().len();
     app.clock.advance(Duration::from_secs(3600));
@@ -351,5 +354,34 @@ async fn schedules_do_not_outlive_the_consent_to_them() {
     }
     assert!(!app.has_display().await);
     assert!(!app.channel().tags.contains_key("seen"));
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn one_feature_is_enough_to_leave_opt_in_mode() {
+    let world = World::new().await;
+    let app = world.launch_with(|config| config.data_collection_opt_in(true));
+    assert!(!app.airship.is_data_collection_enabled());
+    let refused = app.wait_for(app.airship.create()).await;
+    assert!(
+        matches!(refused, Err(Error::DataCollectionDisabled)),
+        "{refused:?}"
+    );
+
+    let privacy = app.airship.privacy();
+    privacy.enable([Feature::TagsAndAttributes]).unwrap();
+    assert!(app.airship.is_data_collection_enabled());
+    app.create_channel().await;
+    let tracked = app.airship.analytics().track(CustomEvent::new("early"));
+    assert_eq!(
+        app.wait_for(tracked).await.unwrap_err(),
+        Error::AnalyticsDisabled
+    );
+
+    app.airship.set_data_collection_enabled(true).unwrap();
+    assert_eq!(privacy.enabled(), Feature::ALL.into());
+    let tracked = app.airship.analytics().track(CustomEvent::new("agreed"));
+    app.wait_for(tracked).await.unwrap();
+    app.until_events("enhanced_custom_event", 1).await;
     app.finish().await;
 }
