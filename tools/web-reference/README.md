@@ -218,6 +218,7 @@ What the tools add to that:
 - `drive.mjs` adds `kind` (the table above) and `resource` (what the browser asked for) to each line.
 - `drive.mjs` writes `{"omitted": "sdk script", "bytes", "sha256"}` in place of the SDK script, `{"omitted": "harness page"}` in place of its own page, and `{"omitted": "large body", "bytes", "sha256"}` for a body above 256 KiB.
 - `drive.mjs` also keeps out a token that a server issues. A top-level text member `token` of an answer, 16 characters or longer, becomes `"<issued token>"` everywhere from then on. This is how the contact token stays out of a web recording.
+- `drive.mjs` writes `<contact-1>`, `<contact-2>` and so on for the ids of contacts, in all its outputs, as `live_check` does. It learns an id of 16 characters or more from the path of a request about a contact, from the header `x-ua-contact-id` and from every member `contact_id` of a body. A page that names an id before the first request with it is not covered.
 - The mock adds `direction` to `WS` lines and `violations` to a line whose request broke the protocol. The mock's recording still holds the contact token the mock itself made up. It is not a secret.
 
 A recording holds the time zone and the locale of the machine the browser ran on, since the SDK reports both. Replace them before you publish a recording.

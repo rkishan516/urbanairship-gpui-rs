@@ -705,6 +705,35 @@ test('a token that the server issues is not written either, where it is issued o
   });
 });
 
+test('no output tells the id of a contact, wherever the id was first seen', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'requests.jsonl');
+    const redact = redactor('made-up-token');
+    const recorder = new Recorder({ file, recorder: 'web', redact, startedAt: Date.now() });
+    const send = (path, { headers = {}, body = null, answer = null } = {}) => {
+      const bytes = (value) => (value ? Buffer.from(JSON.stringify(value)) : null);
+      const seq = recorder.begin({ method: 'POST', url: `https://api.test${path}`, headers, body: bytes(body) });
+      recorder.finish(seq, { status: 200, body: bytes(answer) });
+    };
+    send('/api/contacts/identify/v2_web', { answer: { contact: { contact_id: 'id-in-the-answer-1' } } });
+    send('/api/contacts/id-in-the-path-0001');
+    send('/api/remote-data-contact/web/id-in-the-path-0002');
+    send('/warp9/', { headers: { 'X-UA-Contact-ID': 'id-in-the-header-1' } });
+    send('/audience-check', { body: { by: [{ contact_id: 'id-in-the-body-001' }], again: 'id-in-the-answer-1' } });
+    recorder.close();
+
+    const lines = readRecording(file);
+    assert.equal(lines[0].response_body.contact.contact_id, '<contact-1>');
+    assert.equal(lines[0].path, '/api/contacts/identify/v2_web');
+    assert.equal(lines[1].path, '/api/contacts/<contact-2>');
+    assert.equal(lines[2].path, '/api/remote-data-contact/web/<contact-3>');
+    assert.equal(lines[3].headers['x-ua-contact-id'], '<contact-4>');
+    assert.deepEqual(lines[4].body, { by: [{ contact_id: '<contact-5>' }], again: '<contact-1>' });
+    assert.ok(!readFileSync(file, 'utf8').includes('id-in-the'));
+    assert.equal(redact.text('POST /api/contacts/id-in-the-path-0001'), 'POST /api/contacts/<contact-2>');
+  });
+});
+
 test('a redactor that the harness shares with its recorder hides an issued token in the other outputs too', () => {
   withDirectory((directory) => {
     const redact = redactor('made-up-token');

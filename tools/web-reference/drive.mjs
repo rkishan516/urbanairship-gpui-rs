@@ -521,9 +521,10 @@ async function run(options) {
     }
     const { request } = params;
     const kind = routeOf(request, targets);
-    trace(`${kind} ${request.method} ${request.url}`);
+    const noted = () => trace(`${kind} ${request.method} ${request.url}`);
     const reply = (method, extra = {}) => cdp.send(method, { requestId: params.requestId, ...extra }, sessionId);
     if (kind === 'internal') {
+      noted();
       await reply('Fetch.continueRequest');
       return;
     }
@@ -533,6 +534,8 @@ async function run(options) {
       { method: request.method, url: request.url, headers: request.headers, body },
       { kind, resource: params.resourceType ?? null },
     );
+    // The recorder has now seen the ids of contacts in the request, which the log must not tell.
+    noted();
     inFlight.set(key, { seq, kind, started: Date.now() });
     const settle = (answer) => {
       recorder.finish(seq, answer);
