@@ -5,9 +5,9 @@ use std::time::Duration;
 use airship_layout::model::{Binding, CornerRadius, Icon, Shape, ShapeKind};
 use airship_layout::scene::SceneState;
 use gpui::{
-    Animation, AnimationExt, AnyElement, BorderStyle, Bounds, Corners, ElementId, Hsla,
-    IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window, canvas, div, point, px, quad,
-    size, transparent_black,
+    Animation, AnimationExt, AnyElement, BorderStyle, Bounds, ContentMask, Corners, ElementId,
+    Hsla, IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window, canvas, div, point, px,
+    quad, size, transparent_black,
 };
 
 use super::icon::Glyph;
@@ -29,7 +29,7 @@ pub(super) enum Layer {
         outline: Option<Outline>,
         corners: CornerRadius,
         scale: f32,
-        aspect_ratio: Option<f32>,
+        aspect_ratio: f32,
     },
     Glyph(Glyph),
 }
@@ -54,7 +54,7 @@ pub(super) fn shape(shape: &Shape, state: &SceneState) -> Layer {
         outline,
         corners: border.map(|border| border.corners()).unwrap_or_default(),
         scale: scale(shape.scale),
-        aspect_ratio: shape.aspect_ratio.map(|ratio| ratio as f32),
+        aspect_ratio: shape.aspect_ratio.map_or(1., |ratio| ratio as f32),
     }
 }
 
@@ -114,14 +114,10 @@ pub(super) fn stack(id: impl Into<ElementId>, layers: Vec<Layer>) -> AnyElement 
     }
 }
 
-/// The largest box with these proportions in the middle of `area`.
-fn fit(area: Bounds<Pixels>, aspect_ratio: Option<f32>, scale: f32) -> Bounds<Pixels> {
-    let mut size = area.size;
-    if let Some(ratio) = aspect_ratio.filter(|ratio| *ratio > 0.) {
-        size.width = area.size.width.min(area.size.height * ratio);
-        size.height = size.width / ratio;
-    }
-    let size = size.map(|side| side * scale);
+/// The largest box with these proportions in the square in the middle of `area`.
+fn fit(area: Bounds<Pixels>, aspect_ratio: f32, scale: f32) -> Bounds<Pixels> {
+    let side = area.size.width.min(area.size.height) * scale;
+    let size = size(side * aspect_ratio.min(1.), side / aspect_ratio.max(1.));
     Bounds::centered_at(area.center(), size)
 }
 
@@ -129,6 +125,7 @@ impl Layer {
     fn paint(&self, area: Bounds<Pixels>, turn: f32, window: &mut Window) {
         match self {
             Self::Glyph(glyph) => glyph.paint(area, turn, window),
+            // The Web SDK cuts a shape to its box, but not an icon.
             Self::Shape {
                 kind,
                 fill,
@@ -136,7 +133,7 @@ impl Layer {
                 corners,
                 scale,
                 aspect_ratio,
-            } => {
+            } => window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
                 let area = fit(area, *aspect_ratio, *scale);
                 let short = area.size.width.min(area.size.height);
                 if short <= px(0.) {
@@ -162,7 +159,7 @@ impl Layer {
                     outline.map_or(transparent_black(), |outline| outline.color),
                     BorderStyle::Solid,
                 ));
-            }
+            }),
         }
     }
 }
@@ -210,26 +207,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    fn area(width: f32, height: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(10.), px(10.)), size(px(width), px(height)))
-    }
-
-    #[test]
-    fn a_shape_with_proportions_fits_inside_its_box() {
-        let square = fit(area(100., 40.), Some(1.), 0.5);
-        assert_eq!(
-            square,
-            Bounds::new(point(px(50.), px(20.)), size(px(20.), px(20.)))
-        );
-        let wide = fit(area(100., 100.), Some(2.), 1.);
-        assert_eq!(wide.size, size(px(100.), px(50.)));
-    }
-
-    #[test]
-    fn a_shape_without_proportions_fills_its_box() {
-        assert_eq!(fit(area(100., 40.), None, 1.), area(100., 40.));
-    }
 
     #[test]
     fn an_icon_beside_words_is_as_large_as_they_are_whatever_its_scale() {

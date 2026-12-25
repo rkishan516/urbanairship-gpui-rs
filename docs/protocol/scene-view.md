@@ -51,7 +51,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
 | `label` | airship-ui `RichText`, between its icons if it has any. Such an icon is as large as the font size, whatever scale it states, as on the web. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
-| `stack_image_view` | images, icons and shapes over each other |
+| `stack_image_view` | images, icons and shapes over each other. A shape takes the square in the middle of its box, or what its `aspect_ratio` leaves of that square, and is cut to the box, as on the web. The shapes of a control do the same. |
 | `icon_view` | paths drawn in `draw/icon.rs`, our own drawings, as large and as heavy as the icons of the Web SDK |
 | `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. |
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |

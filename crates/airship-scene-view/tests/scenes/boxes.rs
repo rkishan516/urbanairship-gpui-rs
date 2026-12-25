@@ -168,3 +168,35 @@ fn a_negative_margin_pulls_a_view_over_the_one_before(cx: &mut TestAppContext) {
     assert_eq!(boxes("horizontal")[2], [[12., 0., 20., 8.]]);
     assert_eq!(boxes("vertical")[0], [[0., 0., 20., 16.]]);
 }
+
+/// The places are the ones that the Web SDK gives to the same shapes.
+#[gpui::test]
+fn a_shape_lies_in_the_square_of_the_shorter_side(cx: &mut TestAppContext) {
+    let mut drawn = |width: i32, height: i32, extra: Value| {
+        let shape = json!({ "type": "rectangle", "color": hex("#FF0000") });
+        let item = json!({ "type": "shape", "shape": merged(shape, extra) });
+        let picture = json!({ "type": "stack_image_view", "items": [item] });
+        let [red, _] = seen(cx, placed(json!(width), json!(height), picture));
+        red
+    };
+    assert_eq!(drawn(60, 40, json!({})), [[10., 0., 40., 40.]]);
+    assert_eq!(drawn(40, 60, json!({})), [[0., 10., 40., 40.]]);
+    assert_eq!(
+        drawn(60, 40, json!({ "aspect_ratio": 2 })),
+        [[10., 10., 40., 20.]]
+    );
+    assert_eq!(
+        drawn(60, 40, json!({ "aspect_ratio": 0.5 })),
+        [[20., 0., 20., 40.]]
+    );
+    assert_eq!(
+        drawn(60, 40, json!({ "scale": 0.5 })),
+        [[20., 10., 20., 20.]]
+    );
+    assert_eq!(
+        drawn(60, 40, json!({ "scale": 1.5 })),
+        [[0., 0., 60., 40.]],
+        "what sticks out of the box is cut off"
+    );
+    assert!(drawn(60, 40, json!({ "aspect_ratio": 0 })).is_empty());
+}
