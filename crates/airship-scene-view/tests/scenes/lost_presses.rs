@@ -1,6 +1,6 @@
 //! A press on a page that something ends before the button comes up.
 
-use gpui::{TestAppContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::pagers::{every_gesture, left_of, measured, reported, shown, three};
@@ -147,4 +147,53 @@ fn a_scene_that_closes_reports_nothing_of_a_press(cx: &mut TestAppContext) {
         scene.release(middle);
         assert_eq!(reported(&mut scene), [] as [&str; 0], "{seconds} s");
     }
+}
+
+/// Left of the window and above it. A drag goes on there, and a hold ends.
+#[gpui::test]
+fn a_release_outside_the_window_counts(cx: &mut TestAppContext) {
+    let beside: &[(f32, f32, u64)] = &[(-20., 0., 60), (-200., 0., 60), (-2000., 0., 60)];
+    let above: &[(f32, f32, u64)] = &[(0., 0., 900), (0., -2000., 60)];
+    for (way, page, expected) in [(beside, "two text", "page"), (above, "one text", "hold")] {
+        let mut cx = cx.clone();
+        let pager = tour(json!({ "gestures": every_gesture() }), three(), vec![]);
+        let mut scene = Scene::settled(&mut cx, measured(pager));
+        let middle = scene.at("pages").center();
+        let end = scene.pull(middle, way);
+        scene.release(end);
+        scene.wait(0.6);
+        assert_eq!(shown(&mut scene), [page]);
+        assert_eq!(reported(&mut scene), [expected]);
+    }
+}
+
+#[gpui::test]
+fn a_press_goes_on_when_the_window_loses_the_focus(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, measured(story()));
+    let middle = scene.at("pages").center();
+    scene.pull(middle, &[]);
+    scene.wait(1.);
+    scene.cx.deactivate_window();
+    scene.wait(3.);
+    assert_eq!(shown(&mut scene), ["one text"]);
+    assert_eq!(reported(&mut scene), [] as [&str; 0]);
+    scene.release(middle);
+    assert_eq!(reported(&mut scene), ["hold"]);
+    scene.wait(2.);
+    assert_eq!(shown(&mut scene), ["two text"]);
+}
+
+#[gpui::test]
+fn the_right_button_does_not_end_a_drag(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, measured(tour(json!({}), three(), vec![])));
+    let middle = scene.at("pages").center();
+    let at = scene.pull(middle, &[(-20., 0., 50), (-150., 0., 50)]);
+    let none = Modifiers::none();
+    scene.cx.simulate_mouse_down(at, MouseButton::Right, none);
+    scene.cx.simulate_mouse_up(at, MouseButton::Right, none);
+    let at = scene.pull_on(middle, &[(-160., 0., 100)]);
+    assert_eq!(left_of(&mut scene, "one text"), -160.);
+    scene.release(at);
+    scene.wait(0.6);
+    assert_eq!(shown(&mut scene), ["two text"]);
 }
