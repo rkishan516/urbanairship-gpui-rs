@@ -24,8 +24,11 @@ out `SceneEffect`s.
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 
 A modal and a banner are laid out in the window, wherever the host renders the entity. One with an `auto`
-height grows to the window or to its `max_height`. Then a vertical `scroll_layout` in it gives way, so that
-what stands above and below it stays in view.
+height and a vertical `scroll_layout` in it grows to the window or to its `max_height`. Then the scroll
+layout gives way, so that what stands above and below it stays in view. One with an `auto` height that has
+nothing to scroll is as high as its content or its `max_height`, even in a lower window: its `position`
+says which end is cut off, and in the center both are. The Web SDK does the same. It also lets one that
+scrolls grow past the window to a `max_height` in points, which hides what stands below. Here it does not.
 
 They come and go like in the Web SDK, on the CSS curves `ease-in` and `ease-out`:
 
@@ -50,10 +53,11 @@ inactive.
 A scene does not wait forever for the host. A page goes on without an image or a video after 30 s. A
 check of an address and an async view are given up after 60 s.
 
-A modal or banner is never larger than the window without its margin, whatever `min_width` and
-`min_height` say. A percentage of the window is what the box takes of it with its margin, as for an item
-of a container: `width: 50%` with margins of 10 and 30 in a window 1000 wide is 460 wide. The same goes
-for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS SDKs count the same way.
+Apart from such an `auto` height, a modal or banner is never larger than the window without its margin,
+whatever `min_width` and `min_height` say. A percentage of the window is what the box takes of it with
+its margin, as for an item of a container: `width: 50%` with margins of 10 and 30 in a window 1000 wide
+is 460 wide. The same goes for `min_width`, `max_width`, `min_height` and `max_height`. The Android and
+iOS SDKs count the same way.
 
 ## View types
 

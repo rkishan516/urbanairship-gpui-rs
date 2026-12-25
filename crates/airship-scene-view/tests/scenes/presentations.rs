@@ -391,3 +391,48 @@ fn a_modal_as_high_as_its_content_scrolls_in_a_small_window(cx: &mut TestAppCont
         scene.cx.update(|window, _| window.remove_window());
     }
 }
+
+/// Read in Chromium in a window of 320 by 480, from scenes with 600 points of content.
+#[gpui::test]
+fn a_scene_larger_than_the_window_is_cut_where_the_web_sdk_cuts_it(cx: &mut TestAppContext) {
+    let auto = |more: Value| merged(json!({ "width": 200, "height": "auto" }), more);
+    let fixed = json!({ "width": 200, "height": 600 });
+    let (none, some) = (json!({}), json!({ "top": 20, "bottom": 40 }));
+    let hugs = auto(json!({}));
+    let within = auto(json!({ "max_height": "100%" }));
+    let lower = auto(json!({ "max_height": 560 }));
+    let rows = [
+        ("modal", &hugs, "center", &none, [-60., 600.]),
+        ("modal", &hugs, "top", &none, [0., 600.]),
+        ("modal", &hugs, "bottom", &none, [-120., 600.]),
+        ("modal", &within, "center", &none, [0., 480.]),
+        ("modal", &lower, "center", &none, [-40., 560.]),
+        ("modal", &hugs, "center", &some, [-70., 600.]),
+        ("modal", &fixed, "center", &none, [0., 480.]),
+        ("modal", &fixed, "center", &some, [20., 420.]),
+        ("banner", &hugs, "bottom", &none, [-120., 600.]),
+        ("banner", &fixed, "bottom", &none, [0., 480.]),
+        ("banner", &fixed, "bottom", &some, [20., 420.]),
+    ];
+    for (kind, size, vertical, margin, expected) in rows {
+        let mut cx = cx.clone();
+        let content = list(
+            "vertical",
+            vec![sized(json!("100%"), json!(600), empty("#336699"))],
+        );
+        let placement = json!({
+            "size": size,
+            "position": { "horizontal": "center", "vertical": vertical },
+            "margin": margin,
+        });
+        let presentation = json!({ "type": kind, "default_placement": placement });
+        let scene = json!({ "version": 1, "presentation": presentation, "view": content });
+        let mut scene = Scene::open(&mut cx, layout(&scene));
+        scene.resize_window(320., 480.);
+        scene.wait(1.);
+        let panel = scene.at("panel");
+        let is = [f32::from(panel.top()), f32::from(panel.size.height)];
+        assert_eq!(is, expected, "{kind} {vertical} {placement}");
+        scene.cx.update(|window, _| window.remove_window());
+    }
+}
