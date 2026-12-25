@@ -512,6 +512,36 @@ fn a_button_that_closes_the_scene_holds_the_answers_back() {
     }
 }
 
+/// In the order of the layout, whichever was pressed first, and one inside
+/// another before that one.
+#[test]
+fn forms_that_are_due_together_are_handed_in_as_the_layout_has_them() {
+    let named = |name: &str, more: Vec<Value>| {
+        let mut views = vec![text(name, "text", false)];
+        views.extend(more);
+        let send = json!({ "button_click": ["form_submit"] });
+        views.push(button(&format!("send {name}"), send));
+        with(form("on_demand", views), json!({ "identifier": name }))
+    };
+    let order = ["a", "b in", "b", "c"];
+    for pressed in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
+        let views = vec![
+            named("a", vec![]),
+            named("b", vec![named("b in", vec![])]),
+            named("c", vec![]),
+        ];
+        let mut stage = Stage::new(column(views));
+        for index in pressed {
+            stage.wait(0.1);
+            stage.tap(&format!("send {}", order[index]));
+        }
+        stage.wait(1.0);
+        let told = told(&mut stage).into_iter().map(|it| it.0);
+        let sent: Vec<_> = told.filter(|it| it != "in_app_form_result").collect();
+        assert_eq!(sent, order.map(|it| format!("send {it}")), "{pressed:?}");
+    }
+}
+
 #[test]
 fn a_button_that_needs_the_form_is_reported_without_its_metadata() {
     let metadata = json!({ "reporting_metadata": { "place": "footer" } });

@@ -215,8 +215,7 @@ impl SceneState {
             self.fields[field].has_joined |= self.is_field_built(field);
         }
         let mut has_changed = false;
-        // Children come after their parents in the list.
-        for form in (0..self.forms.len()).rev() {
+        for form in self.forms_from_the_inside() {
             // What a child form handed in is part of its parent's answers, so
             // it stays when the user turns the page.
             if !self.forms[form].is_child || !self.is_submitted(form) {
@@ -235,6 +234,19 @@ impl SceneState {
             }
         }
         has_changed
+    }
+
+    /// The forms in the order of the layout, but each after those inside it.
+    fn forms_from_the_inside(&self) -> Vec<usize> {
+        fn add(forms: &[Form], parent: Option<usize>, order: &mut Vec<usize>) {
+            for (index, _) in forms.iter().enumerate().filter(|it| it.1.parent == parent) {
+                add(forms, Some(index), order);
+                order.push(index);
+            }
+        }
+        let mut order = Vec::with_capacity(self.forms.len());
+        add(&self.forms, None, &mut order);
+        order
     }
 
     /// Works out which fields count. One that joins a form after its

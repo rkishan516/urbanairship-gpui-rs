@@ -358,6 +358,9 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   nothing does not count, such as another press of the same button, and neither do Escape, a press
   outside and a view that only dismisses. So a button that closes the scene within the second holds
   the answers back, unless the exit takes longer than the second.
+- Forms whose second ends at the same moment go out in the order of the layout, whichever button was
+  pressed first, and a form inside another one before that one. The answers of such a form are then
+  part of those of the form around it. Web 2.25.2 loses them if both end at once.
 - With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
   `pending_validation`, and a button that was waiting does nothing more.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
