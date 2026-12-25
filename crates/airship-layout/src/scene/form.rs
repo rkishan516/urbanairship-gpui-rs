@@ -573,10 +573,13 @@ impl SceneState {
             }
             field.enter(&mut children, payload);
         }
-        let mut data = json!({ "type": form.kind.as_str(), "children": children });
+        let mut data = json!({ "type": form.kind.as_str() });
+        data["children"] = children.into_iter().collect();
         if let Some(score_id) = form.kind.score_id() {
             data["score_id"] = score_id.into();
         }
-        json!({ "data": data, "status": { "type": self.forms[index].status.as_str() } })
+        let mut payload = json!({ "status": { "type": self.forms[index].status.as_str() } });
+        payload["data"] = data;
+        payload
     }
 }

@@ -222,7 +222,7 @@ comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_
 fires, and after that it fires at the next change also if the state matched all along. What one tap sets
 and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
 in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
-chain stops after 1000 rounds of triggers for one event from outside.
+chain stops after 100 rounds of triggers for one event from outside.
 
 ## Outcomes
 

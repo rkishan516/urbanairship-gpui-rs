@@ -54,7 +54,8 @@ impl SceneState {
     fn compute_context(&self, scope: Scope) -> Value {
         let mut context = self.variables[scope.variables].current();
         let mut put = |key: &str, current: Value| {
-            context.insert(key.into(), json!({ "current": current }));
+            let current = Map::from_iter([("current".into(), current)]);
+            context.insert(key.into(), current.into());
         };
         put("$forms", self.form_payload(scope.form));
         let pager = self.pagers.get(scope.pager.unwrap_or(0));
