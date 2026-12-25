@@ -1,6 +1,6 @@
 //! What a screen reader says by itself, without the user going there.
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -92,6 +92,18 @@ fn announcing(marks: Value) -> Value {
     merged(marks, actions)
 }
 
+/// Turns the page by a drag, so that the focus is on the old one before.
+fn turn_by_a_drag(scene: &mut Scene<'_>, by: f32) {
+    let start = scene.at("pages").center();
+    scene.drag(start, point(px(by), px(0.)));
+    scene.wait(0.4);
+}
+
+/// Lets one frame go by.
+fn next_frame(scene: &mut Scene<'_>) {
+    scene.wait(0.1);
+}
+
 /// The page that a scene opens with is not news. Its dialog has a name.
 #[gpui::test]
 fn a_new_page_is_read_out_in_one_piece(cx: &mut TestAppContext) {
@@ -107,30 +119,68 @@ fn a_new_page_is_read_out_in_one_piece(cx: &mut TestAppContext) {
     assert_eq!(scene.names_of("Status"), ["one text"]);
 }
 
+/// A screen reader cuts them off when the focus moves. It hears of that one frame after the turn.
+#[gpui::test]
+fn the_words_of_a_new_page_come_after_the_focus(cx: &mut TestAppContext) {
+    for has_motion in [true, false] {
+        let mut cx = cx.clone();
+        cx.update(|cx| cx.set_reduce_motion(!has_motion));
+        let mut scene = Scene::open(&mut cx, full(two_pages(dots())));
+        scene.click("next");
+        next_frame(&mut scene);
+        assert_eq!(scene.stop(), "page: Your name");
+        assert_eq!(scene.names_of("Status"), [] as [&str; 0]);
+        next_frame(&mut scene);
+        assert_eq!(scene.names_of("Status"), ["Your name send label"]);
+    }
+}
+
+/// A key that is held down can turn a page in each frame.
+#[gpui::test]
+fn the_words_wait_for_the_last_of_several_quick_turns(cx: &mut TestAppContext) {
+    let pages = ["one", "two", "three"].map(|name| page(name, json!({})));
+    let next = button("next", json!({ "button_click": ["pager_next"] }));
+    let mut scene = Scene::open(cx, full(tour(json!({}), pages.to_vec(), vec![next])));
+    scene.click("next");
+    next_frame(&mut scene);
+    scene.click("next");
+    next_frame(&mut scene);
+    assert_eq!(scene.names_of("Status"), [] as [&str; 0]);
+    next_frame(&mut scene);
+    assert_eq!(scene.names_of("Status"), ["three text"]);
+}
+
 #[gpui::test]
 fn the_number_of_a_new_page_is_read_out_where_the_dots_ask_for_it(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(two_pages(announcing(dots()))));
     assert_eq!(scene.names_of("Status"), [] as [&str; 0]);
 
-    scene.click("next");
-    scene.wait(0.4);
+    turn_by_a_drag(&mut scene, -600.);
     assert_eq!(scene.names_of("Status"), ["2 / 2. Your name send label"]);
 
-    scene.click("back");
-    scene.wait(0.4);
+    turn_by_a_drag(&mut scene, 600.);
     assert_eq!(scene.names_of("Status"), ["1 / 2. one text"]);
 }
 
 #[gpui::test]
 fn the_number_of_a_new_page_is_read_out_where_the_bars_ask_for_it(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(two_pages(announcing(bars()))));
-    scene.click("next");
-    scene.wait(0.4);
+    turn_by_a_drag(&mut scene, -600.);
     assert_eq!(scene.names_of("Status"), ["2 / 2. Your name send label"]);
 
     let mut scene = Scene::open(cx, full(two_pages(bars())));
+    turn_by_a_drag(&mut scene, -600.);
+    assert_eq!(scene.names_of("Status"), ["Your name send label"]);
+}
+
+/// It is also the name of the pager, and that is read when the focus comes from outside.
+#[gpui::test]
+fn the_number_of_a_new_page_is_not_read_out_twice(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, full(two_pages(announcing(dots()))));
     scene.click("next");
     scene.wait(0.4);
+    let groups = scene.names_of("Group");
+    assert!(groups.contains(&"2 / 2".to_owned()), "{groups:?}");
     assert_eq!(scene.names_of("Status"), ["Your name send label"]);
 }
 

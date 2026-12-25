@@ -17,6 +17,7 @@ mod input;
 mod label;
 mod list;
 mod pager;
+mod pager_controller;
 mod rows;
 mod squares;
 
@@ -41,11 +42,11 @@ pub(crate) use host::Hosted;
 pub(crate) use image::RetainedImage;
 pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
-pub(crate) use pager::{PagerMotion, SLIDE, Slide};
+pub(crate) use pager::PagerMotion;
 
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};
-use crate::scene_view::SceneView;
+use crate::scene_view::{SceneView, Under, note_front};
 use crate::style::{self, Extent, Slot};
 
 /// The parts of one view that keep state need ids of their own.
@@ -144,7 +145,10 @@ impl SceneView {
             ViewKind::Pager(it) => self.draw_pager(view, it, slot, window, cx),
             ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, cx),
             ViewKind::StoryIndicator(it) => self.draw_story_indicator(view, it, slot, cx),
-            ViewKind::PagerController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
+            ViewKind::PagerController(it) => {
+                let content = self.draw_wrapped(view, &it.view, slot, window, cx)?;
+                self.over_focus_box(view, content, window, cx)
+            }
             ViewKind::FormController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
             ViewKind::StateController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
             ViewKind::VideoController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
@@ -315,7 +319,7 @@ impl SceneView {
         if let Some(color) = &mut element.style().border_color {
             *color = color.opacity(frame.border_opacity);
         }
-        let element = element
+        let element = note_front(element, view.id, Under::of(view), cx)
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
@@ -350,11 +354,11 @@ impl SceneView {
         })
     }
 
-    /// A button that taps `view`. The press stays with it, so that the pager
-    /// behind does not take it for a gesture.
+    /// A button that taps `view`. A press on it does not drag the banner behind it.
     fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
-        Button::new(part_id(node, "view"))
+        let button = Button::new(part_id(node, "view"));
+        note_front(button, node, Under::of(view), cx)
             .role(if role == Role::Group {
                 Role::Button
             } else {
@@ -485,7 +489,7 @@ fn selector(view: &View) -> String {
 }
 
 /// Whether the view takes clicks by its nature, and looks disabled if it cannot.
-fn is_control(view: &View) -> bool {
+pub(crate) fn is_control(view: &View) -> bool {
     matches!(
         view.kind,
         ViewKind::Button(_)
@@ -503,6 +507,7 @@ fn is_stop(view: &View) -> bool {
         | ViewKind::TextInput(_)
         | ViewKind::Dropdown(_)
         | ViewKind::Pager(_)
+        | ViewKind::PagerController(_)
         | ViewKind::ScrollLayout(_)
         | ViewKind::WebView(_)
         | ViewKind::CustomView(_) => true,

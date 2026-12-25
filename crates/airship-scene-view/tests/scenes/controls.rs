@@ -53,7 +53,7 @@ fn a_button_works_with_the_keyboard(cx: &mut TestAppContext) {
         visible_when(label("Second"), "chosen", json!(2)),
     ]));
     let mut scene = Scene::open(cx, full(view));
-    scene.press("tab tab enter");
+    scene.press("tab enter");
     assert!(scene.has("Second"));
 }
 
@@ -129,7 +129,7 @@ fn the_keyboard_reaches_a_disabled_button(cx: &mut TestAppContext) {
     let name = text_input("name", "text", json!({ "required": true }));
     let mut scene = Scene::settled(cx, asked(name));
     scene.reports();
-    scene.press("tab tab");
+    scene.press("tab");
     assert_eq!(scene.focused(), "send label");
     assert_eq!(scene.lines_around("send"), BROWSER_RING);
     scene.press("enter space");

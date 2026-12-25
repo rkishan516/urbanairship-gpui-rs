@@ -1,0 +1,340 @@
+//! What a press on a page is for: the page, the thing under the pointer, or both.
+
+use airship_layout::model::AirshipLayout;
+use gpui::{
+    AnyView, Context, IntoElement, MouseButton, Pixels, Point, Render, TestAppContext, Window, div,
+    point, prelude::*, px,
+};
+use serde_json::{Value, json};
+
+use crate::pagers::{every_gesture, left_of, measured, reported, shown, three, turner};
+use crate::sample::*;
+use crate::support::{Host, Scene};
+
+/// Three pages. The first has `thing` in its lower 100 px.
+fn pages_with(thing: Value) -> Vec<Value> {
+    let rows = vec![
+        sized(json!("100%"), json!(348), label("one text")),
+        sized(json!("100%"), json!(100), thing),
+    ];
+    let mut pages = three();
+    pages[0] = json!({ "identifier": "one", "view": list("vertical", rows) });
+    pages
+}
+
+/// A form of pages that wait for every gesture.
+fn form_of(pages: Vec<Value>) -> AirshipLayout {
+    let pager = json!({ "gestures": every_gesture() });
+    measured(json!({
+        "type": "form_controller", "identifier": "survey", "submit": "submit_event",
+        "view": tour(pager, pages, vec![]),
+    }))
+}
+
+/// What moves before the button comes up: each time the place from the press on, and the
+/// milliseconds that it takes to get there.
+type Way = &'static [(f32, f32, u64)];
+
+const SHORT: Way = &[(0., 0., 100)];
+const LONG: Way = &[(0., 0., 500)];
+const UP: Way = &[(0., -300., 100)];
+/// The page follows it and goes back.
+const SLOW_DRAG: Way = &[(-10., 0., 100), (-60., 0., 900)];
+
+/// Presses on what is `aside` from the middle of `selector`, goes `way` and lets go. Returns how
+/// far the first page was from its place by then, and what was reported.
+fn press_on(
+    scene: &mut Scene<'_>,
+    (selector, aside): (&'static str, f32),
+    way: Way,
+) -> (f32, String) {
+    let start = scene.at(selector).center() + point(px(aside), px(0.));
+    press_at(scene, start, way)
+}
+
+fn press_at(scene: &mut Scene<'_>, start: Point<Pixels>, way: Way) -> (f32, String) {
+    scene.take_events();
+    let end = scene.pull(start, way);
+    let by = left_of(scene, "one text");
+    scene.release(end);
+    (by, reported(scene).join(" "))
+}
+
+fn number_score() -> Value {
+    json!({
+        "type": "score", "identifier": "rating",
+        "style": {
+            "type": "number_range", "start": 0, "end": 2, "spacing": 60, "bindings": bindings(),
+        },
+    })
+}
+
+fn switch() -> Value {
+    json!({
+        "type": "toggle", "identifier": "news", "content_description": "News",
+        "style": {
+            "type": "switch", "toggle_colors": { "on": hex("#00AA00"), "off": hex("#AAAAAA") },
+        },
+    })
+}
+
+fn player(kind: &str) -> Value {
+    json!({
+        "type": "media", "media_type": kind, "media_fit": "center_inside", "identifier": "clip",
+        "url": "https://example.com/clip",
+    })
+}
+
+#[gpui::test]
+fn a_press_is_for_the_page_or_for_what_is_under_the_pointer(cx: &mut TestAppContext) {
+    let set = json!({ "type": "set", "key": "a", "value": true });
+    let handler = json!({ "event_handlers": [{ "type": "tap", "state_actions": [set] }] });
+    let icon = json!({
+        "type": "image_button", "identifier": "ok",
+        "image": { "type": "icon", "icon": "close", "color": hex("#000000") },
+    });
+    let nested = json!({ "type": "button_layout", "identifier": "ok", "view": label("words") });
+    let news = json!({ "type": "basic_toggle_layout", "identifier": "news", "view": label("It") });
+    let sizes = json!({
+        "type": "dropdown_input", "identifier": "size",
+        "text_appearance": { "font_size": 14, "color": hex("#000000") },
+        "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
+    });
+    let page = json!({ "type": "web_view", "url": "https://example.com/page" });
+
+    // What comes of a short press, a long one, a swipe up and a slow drag to the left.
+    type Answers = [(f32, &'static str); 4];
+    const PAGE: Answers = [(0., "tap"), (0., "hold"), (0., "up"), (-60., "")];
+    const BUTTON: Answers = [(0., "ok"), (0., "hold ok"), (0., "up"), (-60., "")];
+    const CONTROL: Answers = [(0., ""), (0., "hold"), (0., "up"), (-60., "")];
+    const FIELD: Answers = [(0., ""), (0., "hold"), (0., "up"), (0., "hold")];
+    const NOTHING: Answers = [(0., ""); 4];
+
+    for (thing, place, answers) in [
+        (label("words"), ("words", 0.), PAGE),
+        (merged(label("words"), handler), ("words", 0.), PAGE),
+        (button("ok", json!({})), ("ok", 0.), BUTTON),
+        (icon, ("ok", 0.), BUTTON),
+        (nested, ("words", 0.), BUTTON),
+        // The first page has none before it, so this one is disabled.
+        (turner("back", "pager_previous"), ("back", 0.), CONTROL),
+        (switch(), ("news", 0.), CONTROL),
+        (news, ("It", 0.), CONTROL),
+        (number_score(), ("score-1", 0.), CONTROL),
+        // Between two numbers.
+        (number_score(), ("score-1", 52.), PAGE),
+        (text_input("name", "text", json!({})), ("name", 0.), FIELD),
+        (sizes, ("size", 0.), FIELD),
+        // Beside the button that opens the video or the page in the browser.
+        (player("video"), ("clip", 150.), PAGE),
+        (player("youtube"), ("clip", 150.), NOTHING),
+        (page, ("web_view", 150.), NOTHING),
+    ] {
+        let layout = form_of(pages_with(with_state(thing.clone())));
+        for (way, answer) in [SHORT, LONG, UP, SLOW_DRAG].into_iter().zip(answers) {
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, layout.clone());
+            let (by, reports) = press_on(&mut scene, place, way);
+            assert_eq!((by, &*reports), answer, "{way:?} {thing}");
+            assert_eq!(shown(&mut scene), ["one text"], "{way:?} {thing}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_button_is_pressed_unless_the_press_turns_into_a_drag_of_the_page(cx: &mut TestAppContext) {
+    let ways: [(Way, (f32, &str)); 6] = [
+        (&[(3., 0., 100)], (0., "ok")),
+        (&[(-7., 0., 100)], (0., "ok")),
+        (&[(0., 25., 100)], (0., "ok")),
+        (&[(-8., 0., 100)], (-8., "")),
+        (&[(-8., 0., 100), (-2., 0., 300)], (-2., "")),
+        (&[(-150., 0., 300)], (-150., "page")),
+    ];
+    for (way, answer) in ways {
+        let mut cx = cx.clone();
+        let layout = form_of(pages_with(button("ok", json!({}))));
+        let mut scene = Scene::settled(&mut cx, layout);
+        let (by, reports) = press_on(&mut scene, ("ok", 0.), way);
+        assert_eq!((by, &*reports), answer, "{way:?}");
+    }
+}
+
+#[gpui::test]
+fn a_button_keeps_a_drag_that_can_turn_no_page(cx: &mut TestAppContext) {
+    let pages = pages_with(button("ok", json!({})));
+    for pager in [
+        json!({ "type": "pager", "items": pages, "disable_swipe": true }),
+        json!({ "type": "pager", "items": [pages[0]] }),
+    ] {
+        let mut cx = cx.clone();
+        let view = json!({ "type": "pager_controller", "identifier": "tour", "view": pager });
+        let mut scene = Scene::settled(&mut cx, measured(view));
+        let (by, reports) = press_on(&mut scene, ("ok", 0.), &[(-60., 0., 300)]);
+        assert_eq!((by, &*reports), (0., "ok"));
+    }
+}
+
+#[gpui::test]
+fn a_drag_of_the_page_changes_no_answer(cx: &mut TestAppContext) {
+    let option = |kind: &str| {
+        json!({
+            "type": kind, "reporting_value": "a", "content_description": "News",
+            "style": box_style(),
+        })
+    };
+    let choices = json!({
+        "type": "checkbox_controller", "identifier": "foods", "view": option("checkbox"),
+    });
+    let color = json!({
+        "type": "radio_input_controller", "identifier": "color", "view": option("radio_input"),
+    });
+    for thing in [switch(), choices, color] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, form_of(pages_with(thing.clone())));
+        let is_on = |scene: &mut Scene<'_>| scene.named("News")["toggled"].clone();
+        let off = is_on(&mut scene);
+        let start = scene.at("pages").bottom_left() + point(px(216.), px(-50.));
+        let end = scene.pull(start, &[(-10., 0., 100)]);
+        assert_eq!(left_of(&mut scene, "one text"), -10., "{thing}");
+        scene.release(end);
+        assert_eq!(is_on(&mut scene), off, "{thing}");
+        scene.wait(0.6);
+        scene.click_at(start);
+        assert_ne!(is_on(&mut scene), off, "{thing}");
+    }
+}
+
+/// A view of the app that may keep a press to itself.
+struct Map {
+    keeps_presses: bool,
+}
+
+impl Render for Map {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let map = div().size_full();
+        map.when(self.keeps_presses, |map| {
+            map.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
+    }
+}
+
+#[gpui::test]
+fn a_view_of_the_app_can_keep_a_press_from_the_page(cx: &mut TestAppContext) {
+    for (keeps_presses, tap, drag) in [(false, "tap", -60.), (true, "", 0.)] {
+        let mut cx = cx.clone();
+        let host = Host {
+            custom_view: Some("map"),
+            host_view: Some(Box::new(move |_, _, cx| {
+                Some(AnyView::from(cx.new(|_| Map { keeps_presses })))
+            })),
+            ..Host::default()
+        };
+        let map = json!({ "type": "custom_view", "name": "map", "properties": {} });
+        let mut scene = Scene::with(&mut cx, form_of(pages_with(map)), host, |_| {});
+        scene.wait(0.5);
+        for (way, answer) in [(SHORT, (0., tap)), (SLOW_DRAG, (drag, ""))] {
+            let (by, reports) = press_on(&mut scene, ("map", 0.), way);
+            assert_eq!((by, &*reports), answer);
+        }
+    }
+}
+
+/// A tap is for what the button comes up on, as in a browser.
+#[gpui::test]
+fn a_tap_counts_where_it_ends(cx: &mut TestAppContext) {
+    // From 8 px beside the button to 8 px inside of it, and back.
+    let ways: [(f32, Way, &str); 2] = [
+        (-8., &[(0., 16., 100)], ""),
+        (8., &[(0., -16., 100)], "tap"),
+    ];
+    for (from, way, expected) in ways {
+        let mut cx = cx.clone();
+        let layout = form_of(pages_with(button("ok", json!({}))));
+        let mut scene = Scene::settled(&mut cx, layout);
+        let start = scene.at("ok").origin + point(px(100.), px(from));
+        assert_eq!(press_at(&mut scene, start, way).1, expected, "from {from}");
+    }
+}
+
+/// Three pages with `cover` over them, 60 px high and 40 px above their lower end.
+fn covered(cover: Value) -> AirshipLayout {
+    let pager = json!({ "type": "pager", "items": three(), "gestures": every_gesture() });
+    let item = |height: Value, bottom: f32, view: Value| {
+        json!({
+            "position": { "horizontal": "center", "vertical": "bottom" },
+            "size": { "width": "100%", "height": height }, "margin": { "bottom": bottom },
+            "view": view,
+        })
+    };
+    measured(json!({
+        "type": "pager_controller", "identifier": "tour",
+        "view": {
+            "type": "container",
+            "items": [item(json!("100%"), 0., pager), item(json!(60), 40., cover)],
+        },
+    }))
+}
+
+#[gpui::test]
+fn what_lies_over_the_pages_keeps_a_press_from_them(cx: &mut TestAppContext) {
+    let dots = json!({ "type": "pager_indicator", "spacing": 4, "bindings": bindings() });
+    let bars = json!({
+        "type": "story_indicator", "source": { "type": "pager" },
+        "style": {
+            "type": "linear_progress", "direction": "horizontal", "sizing": "equal", "spacing": 4,
+            "progress_color": hex("#000000"), "track_color": hex("#AAAAAA"),
+        },
+    });
+    let clear = json!({ "type": "empty_view" });
+    let nested = json!({ "type": "container", "items": [] });
+    let close = || button("close", json!({}));
+    const FAR_DRAG: Way = &[(-150., 0., 300)];
+    for (cover, press) in [
+        (dots, ""),
+        (bars, ""),
+        (label("words"), ""),
+        (clear, ""),
+        (nested, ""),
+        (close(), "close"),
+    ] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, covered(cover.clone()));
+        let middle = scene.at("pages").bottom_left() + point(px(216.), px(-70.));
+        for (way, expected) in [(SHORT, press), (LONG, press), (UP, ""), (FAR_DRAG, press)] {
+            let (by, reports) = press_at(&mut scene, middle, way);
+            assert_eq!((by, &*reports), (0., expected), "{way:?} {cover}");
+        }
+    }
+    // The page has the press beside the cover, and a drag goes on over it.
+    let ways: [(f32, Way, (f32, &str)); 5] = [
+        (-20., SHORT, (0., "tap")),
+        (-108., SHORT, (0., "tap")),
+        (-108., &[(0., 16., 100)], (0., "")),
+        (-92., &[(0., -16., 100)], (0., "")),
+        (-108., &[(-10., 0., 100), (-60., 16., 900)], (-60., "")),
+    ];
+    for (from, way, answer) in ways {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, covered(close()));
+        let start = scene.at("pages").bottom_left() + point(px(216.), px(from));
+        let (by, reports) = press_at(&mut scene, start, way);
+        assert_eq!((by, &*reports), answer, "{from} {way:?}");
+    }
+}
+
+#[gpui::test]
+fn a_drag_from_a_link_leaves_it_as_it_was(cx: &mut TestAppContext) {
+    const LINK: &str = "[terms](https://example.com/terms)";
+    let mut pages = three();
+    pages[0] = json!({ "identifier": "one", "view": column(vec![label(LINK), label("aside")]) });
+    let mut scene = Scene::settled(cx, form_of(pages));
+    let on_link = scene.at(LINK).origin + point(px(10.), px(8.));
+    let end = scene.pull(on_link, &[(10., 0., 100)]);
+    scene.release(end);
+    scene.wait(0.6);
+    let beside = scene.at("aside").origin + point(px(10.), px(8.));
+    scene.pull(beside, &[]);
+    scene.release(on_link);
+    assert_eq!(scene.urls(), [] as [&str; 0]);
+}

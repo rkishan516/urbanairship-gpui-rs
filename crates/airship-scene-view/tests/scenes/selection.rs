@@ -5,6 +5,7 @@ use airship_scene_view::HostStyle;
 use gpui::{Hsla, Modifiers, Pixels, Point, TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
+use crate::pagers::every_gesture;
 use crate::sample::{banner, button, column, label, list, merged, page, sized, text_input, tour};
 use crate::support::{Host, Scene, full, layout};
 
@@ -256,6 +257,21 @@ fn a_drag_on_a_single_page_selects(cx: &mut TestAppContext) {
     let mut scene = Scene::settled(cx, single);
     let selected = select(&mut scene, ("one text", 0), ("one text", 3));
     assert_eq!(selected, "one");
+}
+
+#[gpui::test]
+fn a_page_that_hears_of_gestures_keeps_every_drag(cx: &mut TestAppContext) {
+    let gestures = every_gesture().as_array().unwrap().clone();
+    let alone = gestures.into_iter().map(|it| json!([it]));
+    let cases = alone.map(|it| (it, "")).chain([(json!([]), "one")]);
+    for (gestures, selected) in cases {
+        let mut cx = cx.clone();
+        let pager = json!({ "disable_swipe": true, "gestures": gestures });
+        let pages = ["one", "two"].map(|it| page(it, json!({}))).to_vec();
+        let mut scene = Scene::settled(&mut cx, full(tour(pager, pages, vec![])));
+        let found = select(&mut scene, ("one text", 0), ("one text", 3));
+        assert_eq!(found, selected, "{gestures}");
+    }
 }
 
 #[gpui::test]
