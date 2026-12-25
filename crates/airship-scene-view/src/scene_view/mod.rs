@@ -89,7 +89,6 @@ pub struct SceneView {
     pub(crate) state: SceneState,
     pub(crate) services: Rc<dyn SceneServices>,
     /// The answer of the services for the frame that is being drawn.
-    #[allow(dead_code)] // The rings, scroll bars and texts that read it follow.
     pub(crate) host_style: HostStyle,
     pub(crate) phase: Phase,
     /// An embedded scene can be on a part of the app that does not show.

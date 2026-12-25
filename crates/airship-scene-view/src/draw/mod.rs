@@ -17,7 +17,9 @@ mod pager;
 
 use std::sync::Arc;
 
-use airship_layout::model::{MediaType, NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
+use airship_layout::model::{
+    ButtonContent, MediaType, NodeId, TapEffect, ToggleLayoutKind, View, ViewKind,
+};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing, round_clip};
 use gpui::{
@@ -283,7 +285,7 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
-            .focus_ring(FocusRing::Auto)
+            .focus_ring(self.ring_of(view))
             .when(gives_way, |button| {
                 button
                     .hover(|style| style.opacity(0.9))
@@ -293,6 +295,17 @@ impl SceneView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
             }))
+    }
+
+    /// A page can give what is a `<button>` in the Web SDK another ring.
+    fn ring_of(&self, view: &View) -> FocusRing {
+        match &view.kind {
+            ViewKind::Button(it) if !matches!(it.content, ButtonContent::Label { .. }) => {
+                self.host_style.button_focus_ring
+            }
+            ViewKind::ToggleLayout(_) => self.host_style.button_focus_ring,
+            _ => FocusRing::Auto,
+        }
     }
 
     /// What assistive technology calls `node`, unless the layout says nothing.
