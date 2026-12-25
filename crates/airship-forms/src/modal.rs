@@ -13,18 +13,21 @@ use gpui::{
 use crate::{
     Environment, FormString, SubscriptionEvent, SubscriptionForm, SubscriptionOptions,
     SubscriptionServices,
-    timing::{Schedule, Step, Timing},
+    timing::{Grain, Schedule, Stay, Step, Timing},
 };
 
 /// How a modal comes and goes.
 #[derive(Clone)]
 pub struct ModalOptions {
     /// What the modal is remembered as between runs. Modals with the same id count as one, so
-    /// the user is asked once for all of them. Lowercase letters, digits and `_.-` only.
+    /// the user is asked once for all of them. Every modal has the same id unless the app
+    /// names it, which is how the Web SDK remembers its modals. Lowercase letters, digits
+    /// and `_.-` only.
     pub id: String,
     /// Opens the modal without the app calling [`SubscriptionModal::open`].
     pub automatic: Option<Automatic>,
-    /// How long the success message stays before the modal closes. `None` keeps it open.
+    /// How long the success message stays before the modal closes. `None` keeps it open, and
+    /// so does zero, as on the web.
     pub dismiss_after_success: Option<Duration>,
 }
 
@@ -39,13 +42,20 @@ impl Default for ModalOptions {
 }
 
 /// Opens a modal once, some time after it was created.
+///
+/// The user counts as asked when the modal opens this way, and is left alone by every modal
+/// with the same id until more than [`Timing::ask_again_after`] has passed. Opening and
+/// closing by hand and registering do not count.
 #[derive(Clone)]
 pub struct Automatic {
     /// Typing, choosing or submitting something in the form keeps it from disappearing.
     pub timing: Timing,
-    /// Asked right before the modal opens. If it says no, the modal stays closed, and the
-    /// user does not count as asked.
+    /// Asked right before the modal opens, if it is not too soon anyway. If it says no, the
+    /// modal stays closed, and the user does not count as asked.
     pub predicate: Option<DisplayPredicate>,
+    /// Never opens for a user who registered through a modal with the same id. The Web SDK
+    /// asks such a user again, and so does this one unless this is set.
+    pub skip_registered: bool,
 }
 
 pub type DisplayPredicate = Rc<dyn Fn(&mut App) -> bool>;
@@ -55,6 +65,7 @@ impl Automatic {
         Self {
             timing,
             predicate: None,
+            skip_registered: false,
         }
     }
 }
@@ -73,8 +84,7 @@ impl Global for OpenModals {}
 
 /// A [`SubscriptionForm`] over the whole window.
 ///
-/// Render it anywhere in the window it was created for. It draws nothing until it is open. An automatic modal
-/// stays away from a user who registered through one with the same id.
+/// Render it anywhere in the window it was created for. It draws nothing until it is open.
 ///
 /// Events of the form come from [`SubscriptionModal::form`]. Closing keeps what was typed, and
 /// a registration under way goes on.
@@ -139,7 +149,10 @@ impl SubscriptionModal {
             cx.new(|cx| SubscriptionForm::new(form, services, environment.clone(), window, cx));
         let automatic = options.automatic.as_ref();
         let mut modal = Self {
-            schedule: Schedule::new(automatic.map(|a| a.timing).unwrap_or_default()),
+            schedule: Schedule::new(
+                automatic.map(|a| a.timing).unwrap_or_default(),
+                Stay::SinceShown,
+            ),
             _subscriptions: [
                 cx.subscribe(&form, Self::on_form_event),
                 cx.observe(&form, Self::on_form_change),
@@ -240,7 +253,10 @@ impl SubscriptionModal {
         };
         let now_ms = self.environment.clock.now_ms();
         let history = self.environment.history(&self.options.id);
-        history.may_ask(&automatic.timing, now_ms)
+        let is_spared = automatic.skip_registered && history.registered;
+        let wait = automatic.timing.ask_again_after;
+        !is_spared
+            && history.may_ask(wait, now_ms, Grain::Millisecond)
             && automatic.predicate.as_ref().is_none_or(|may| may(cx))
     }
 
@@ -261,6 +277,7 @@ impl SubscriptionModal {
         if !form.read(cx).is_complete() {
             self.farewell = None;
         } else if let Some(stay) = self.options.dismiss_after_success
+            && !stay.is_zero()
             && self.is_open
             && self.farewell.is_none()
         {

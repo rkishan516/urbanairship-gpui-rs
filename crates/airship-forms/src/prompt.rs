@@ -14,7 +14,7 @@ use gpui::{
 use crate::{
     Environment, OptInServices, OptInStatus, PromptString, PromptText, Theme, Timing,
     i18n::{Strings, Translations},
-    timing::{Schedule, Step},
+    timing::{Grain, Schedule, Stay, Step},
 };
 
 const TWO_WEEKS: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -145,7 +145,7 @@ impl OptInPrompt {
         let mut prompt = Self {
             strings,
             logo,
-            schedule: Schedule::new(options.timing),
+            schedule: Schedule::new(options.timing, Stay::SinceStart),
             options,
             services,
             environment,
@@ -228,7 +228,13 @@ impl OptInPrompt {
             OptInStatus::Undecided => {
                 let now_ms = self.environment.clock.now_ms();
                 let history = self.environment.history(&self.history_id());
-                if history.may_ask(&self.options.timing, now_ms) {
+                let wait = self.options.timing.ask_again_after;
+                if history.may_ask(wait, now_ms, Grain::Second) {
+                    // The Web SDK counts the user as asked from the call, seen or not.
+                    self.environment
+                        .change_history(&self.history_id(), |history| {
+                            history.asked_at_ms = Some(now_ms);
+                        });
                     self.schedule.start(now_ms);
                     let follow = self.environment.follow(
                         |prompt: &mut Self| &mut prompt.schedule,
@@ -256,11 +262,6 @@ impl OptInPrompt {
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
-        let now_ms = self.environment.clock.now_ms();
-        self.environment
-            .change_history(&self.history_id(), |history| {
-                history.asked_at_ms = Some(now_ms);
-            });
         let face = Face {
             kind: self.options.kind,
             theme: self.options.theme.clone(),

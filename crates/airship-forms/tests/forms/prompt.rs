@@ -177,13 +177,13 @@ fn asks_only_who_can_still_decide(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn appears_and_disappears_by_itself(cx: &mut TestAppContext) {
+fn appears_and_disappears_on_the_clock_of_the_call(cx: &mut TestAppContext) {
     let computer = Computer::new();
     let services = Notifications::new(OptInStatus::Undecided);
     let mut options = PromptOptions::alert();
     options.automatic = true;
     options.timing.appear_after = Duration::from_secs(5);
-    options.timing.disappear_after = Some(Duration::from_secs(10));
+    options.timing.disappear_after = Some(Duration::from_secs(15));
     let (prompt, cx) = start(cx, &computer, &services, options);
     let mut events = cx.events(&prompt);
     computer.wait_millis(4_999, cx);
@@ -194,13 +194,55 @@ fn appears_and_disappears_by_itself(cx: &mut TestAppContext) {
     assert!(is_shown(cx));
     computer.wait(1, cx);
     computer.wait(1, cx);
-    assert!(!is_shown(cx));
+    assert!(!is_shown(cx), "both delays count from the call");
     assert_eq!(events.try_recv().ok(), Some(PromptEvent::Shown));
     assert_eq!(events.try_recv().ok(), Some(PromptEvent::Hidden));
 }
 
+/// Asks with these delays. Returns what happened within a minute, and whether the prompt was
+/// on screen two seconds after it was due and at the end.
+fn timed(
+    appear_after: u64,
+    disappear_after: u64,
+    cx: &mut TestAppContext,
+) -> (Vec<PromptEvent>, [bool; 2]) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.timing.appear_after = Duration::from_secs(appear_after);
+    options.timing.disappear_after = Some(Duration::from_secs(disappear_after));
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let mut events = cx.events(&prompt);
+    prompt.update(cx, |prompt, cx| prompt.prompt(cx));
+    settle(cx);
+    computer.wait(appear_after, cx);
+    computer.wait(1, cx);
+    computer.wait(1, cx);
+    let soon = is_shown(cx);
+    computer.wait(60, cx);
+    let events = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    (events, [soon, is_shown(cx)])
+}
+
 #[gpui::test]
-fn a_prompt_can_be_called_off(cx: &mut TestAppContext) {
+fn a_prompt_that_would_leave_before_it_comes_stays(cx: &mut TestAppContext) {
+    assert_eq!(timed(5, 3, cx), (vec![PromptEvent::Shown], [true, true]));
+}
+
+#[gpui::test]
+fn a_prompt_that_leaves_as_it_comes_is_not_seen(cx: &mut TestAppContext) {
+    let seen_and_gone = vec![PromptEvent::Shown, PromptEvent::Hidden];
+    assert_eq!(timed(5, 5, cx), (seen_and_gone, [false, false]));
+}
+
+#[gpui::test]
+fn a_time_on_screen_of_zero_keeps_the_prompt(cx: &mut TestAppContext) {
+    assert_eq!(timed(0, 0, cx), (vec![PromptEvent::Shown], [true, true]));
+    assert_eq!(timed(5, 0, cx), (vec![PromptEvent::Shown], [true, true]));
+}
+
+#[gpui::test]
+fn a_prompt_counts_as_asked_when_it_is_called(cx: &mut TestAppContext) {
     let computer = Computer::new();
     let services = Notifications::new(OptInStatus::Undecided);
     let mut options = PromptOptions::alert();
@@ -211,9 +253,52 @@ fn a_prompt_can_be_called_off(cx: &mut TestAppContext) {
     computer.wait(60, cx);
     assert!(!is_shown(cx));
     let events = ask(&prompt, &computer, |_| {}, cx);
-    assert_eq!(events, [], "on its way again, because nobody saw it");
+    let asked = PromptEvent::Suppressed(Suppression::AskedRecently);
+    assert_eq!(events, [asked], "nobody saw it, and it counts all the same");
+
+    computer.wait(TWO_WEEKS, cx);
+    assert_eq!(ask(&prompt, &computer, |_| {}, cx), []);
     computer.wait(5, cx);
     assert!(is_shown(cx));
+}
+
+#[gpui::test]
+fn the_wait_until_the_next_time_counts_whole_seconds(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.timing.ask_again_after = Duration::ZERO;
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let mut events = cx.events(&prompt);
+    let mut asks_after = |millis| {
+        computer.wait_millis(millis, cx);
+        prompt.update(cx, |prompt, cx| prompt.prompt(cx));
+        settle(cx);
+        let outcome = events.try_recv().ok();
+        prompt.update(cx, |prompt, cx| prompt.hide(cx));
+        settle(cx);
+        while events.try_recv().is_ok() {}
+        outcome
+    };
+    let asked = PromptEvent::Suppressed(Suppression::AskedRecently);
+    assert_eq!(asks_after(100), Some(PromptEvent::Shown));
+    assert_eq!(asks_after(800), Some(asked), "in the same second");
+    assert_eq!(asks_after(150), Some(PromptEvent::Shown), "in the next one");
+}
+
+#[gpui::test]
+fn a_prompt_stays_away_while_the_last_time_lies_ahead(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.timing.ask_again_after = Duration::ZERO;
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let deny = |cx: &mut _| click(cx, "deny");
+    ask(&prompt, &computer, deny, cx);
+    computer.clock.set_back(Duration::from_secs(60));
+    let events = ask(&prompt, &computer, |_| {}, cx);
+    let asked = PromptEvent::Suppressed(Suppression::AskedRecently);
+    assert_eq!(events, [asked], "as on the web");
 }
 
 #[gpui::test]
