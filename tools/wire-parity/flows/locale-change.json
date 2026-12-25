@@ -19,6 +19,8 @@
     {"op": "wait", "ms": 2000},
     {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
     {"op": "locale.set", "language": "fr", "country": "CA"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
     {"op": "locale.set", "language": "pt", "country": "BR"},
     {"op": "wait", "ms": 2000},
     {"op": "wait_for", "what": "idle", "timeout_ms": 15000}

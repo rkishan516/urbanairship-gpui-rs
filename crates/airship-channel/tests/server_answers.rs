@@ -46,7 +46,7 @@ async fn session_with_a_deleted_channel() -> Session {
     let session = Session::with_channel().await;
     let editor = session.identity.channel.edit_tags();
     editor.add("device", ["vip"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     session.harness.transport.clear();
     session.answer_with(CREATE, |request| {
         if request.url.ends_with(CREATE) {
@@ -70,7 +70,7 @@ async fn a_channel_in_conflict_is_replaced_by_a_new_one() {
     assert_eq!(created.recv().await, Some("channel-2".into()));
 
     tag_channel(&session);
-    settle().await;
+    session.pass(1).await;
     let trace = session.trace();
     let conflict = ["PUT /api/web-channels/channel-1", "POST /api/web-channels"];
     assert_eq!(trace[..2], conflict);
@@ -142,6 +142,7 @@ async fn a_request_timeout_is_repeated() {
     session.answer(CHANNEL_EDITS, 408, json!({}));
     session.answer(IDENTIFY, 408, json!({}));
     tag_channel(&session);
+    session.pass(1).await;
     session.identity.contact.identify("ann").await.unwrap_err();
     session.recover();
     session.pass(5).await;
@@ -155,6 +156,7 @@ async fn the_server_decides_how_long_a_lane_pauses() {
     session.answer_with(CHANNEL_EDITS, |_| busy("120"));
     session.answer_with(IDENTIFY, |_| busy("2026-01-01T00:02:00Z"));
     tag_channel(&session);
+    session.pass_ms(500).await;
     session.identity.contact.identify("ann").await.unwrap_err();
     session.pass(119).await;
     assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
@@ -220,6 +222,7 @@ async fn an_absurd_pause_is_cut_to_a_day() {
     let session = Session::with_channel().await;
     session.answer_with(CHANNEL_EDITS, |_| busy("18446744073709551615"));
     tag_channel(&session);
+    session.pass(1).await;
     session.pass(24 * 3600 - 1).await;
     assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
     session.pass(1).await;
@@ -278,5 +281,5 @@ async fn contacts_turned_off_while_the_contact_is_resolved_are_reset() {
         session.trace(),
         ["POST /api/web-channels", "resolve", "reset"]
     );
-    assert_eq!(session.stored("channel.contact")["confirmed"], false);
+    assert_eq!(session.stored("channel.contact")["id"], "fresh");
 }

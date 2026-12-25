@@ -30,7 +30,7 @@ async fn edits_count_as_recent_until_the_server_has_had_time_to_apply_them() {
     let expected = json!({ "add": { "plan": ["pro"], "crm": ["gold"] } });
     assert_eq!(tags(&session), expected, "queued");
 
-    settle().await;
+    session.pass(1).await;
     let session = session.restart().await;
     assert_eq!(tags(&session), expected, "delivered, after a restart");
     let attributes = session.identity.audience_overrides().attributes;
@@ -45,7 +45,7 @@ async fn edits_count_as_recent_until_the_server_has_had_time_to_apply_them() {
 async fn the_edits_of_another_contact_are_not_mentioned() {
     let session = Session::with_channel().await;
     tag(&session, "gold");
-    settle().await;
+    session.pass(1).await;
     session.identity.contact.reset().await.unwrap();
     assert_eq!(tags(&session), json!({}));
 }
@@ -54,7 +54,7 @@ async fn the_edits_of_another_contact_are_not_mentioned() {
 async fn turning_tags_off_forgets_recent_edits() {
     let session = Session::with_channel().await;
     tag(&session, "gold");
-    settle().await;
+    session.pass(1).await;
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::TagsAndAttributes]).unwrap();
     settle().await;
@@ -82,7 +82,7 @@ async fn contact_changes_are_announced_once_each() {
 async fn the_edits_of_a_contact_that_is_being_replaced_are_not_mentioned() {
     let session = Session::with_channel().await;
     tag(&session, "gold");
-    settle().await;
+    session.pass(1).await;
     session.answer("/api/contacts/identify", 503, json!({}));
     let _ = session.identity.contact.identify("ann").await;
     tag(&session, "silver");

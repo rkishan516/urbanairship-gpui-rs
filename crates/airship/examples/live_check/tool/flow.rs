@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use airship::{AttributeValue, Feature, FeatureSet, Locale, Site};
+use airship::{AttributeValue, Feature, FeatureSet, Locale, Scope, Site};
 use serde_json::{Map, Value};
 use url::Url;
 
@@ -53,17 +53,16 @@ pub enum Action {
     Create,
     ContactReset,
     ContactIdentify(String),
-    ContactAttributes {
-        set: Vec<(String, AttributeValue)>,
-        remove: Vec<String>,
+    ContactTags(Vec<TagEdit>),
+    ContactAttributes(AttributeEdit),
+    ContactSubscriptions {
+        scope: Scope,
+        edit: ListEdit,
     },
     LocaleSet(Locale),
-    ChannelTags {
-        group: String,
-        set: Option<Vec<String>>,
-        add: Vec<String>,
-        remove: Vec<String>,
-    },
+    ChannelTags(Vec<TagEdit>),
+    ChannelAttributes(AttributeEdit),
+    ChannelSubscriptions(ListEdit),
     ChannelId {
         save_as: String,
     },
@@ -76,7 +75,18 @@ pub enum Action {
         name: String,
         value: Option<f64>,
         properties: Map<String, Value>,
+        transaction_id: Option<String>,
+        interaction_type: Option<String>,
+        interaction_id: Option<String>,
     },
+    Identifiers {
+        add: Vec<(String, String)>,
+        remove: Vec<String>,
+    },
+    FlagGet(String),
+    FlagInteraction(String),
+    PreferenceCenterList,
+    PreferenceCenterGet(String),
     Wait(Duration),
     WaitFor {
         what: Awaited,
@@ -84,6 +94,24 @@ pub enum Action {
     },
     /// Needs a window, which this tool does not have.
     Window,
+}
+
+/// The edit of one tag group.
+pub struct TagEdit {
+    pub group: String,
+    pub set: Option<Vec<String>>,
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+pub struct AttributeEdit {
+    pub set: Vec<(String, AttributeValue)>,
+    pub remove: Vec<String>,
+}
+
+pub struct ListEdit {
+    pub subscribe: Vec<String>,
+    pub unsubscribe: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,9 +322,14 @@ fn action(op: &str, step: &Members) -> Result<Action, String> {
         "create" => Action::Create,
         "contact.reset" => Action::ContactReset,
         "contact.identify" => Action::ContactIdentify(step.text("id")?),
-        "contact.attributes" => Action::ContactAttributes {
-            set: attributes(step)?,
-            remove: step.texts("remove")?.unwrap_or_default(),
+        "contact.tags" => Action::ContactTags(tag_edits(step)?),
+        "contact.attributes" => Action::ContactAttributes(attribute_edit(step)?),
+        "contact.subscriptions" => Action::ContactSubscriptions {
+            scope: step
+                .text("scope")?
+                .parse()
+                .map_err(|error: airship::Error| error.to_string())?,
+            edit: list_edit(step)?,
         },
         "locale.set" => {
             let language = step.text("language")?;
@@ -307,12 +340,9 @@ fn action(op: &str, step: &Members) -> Result<Action, String> {
             let locale = tag.parse().map_err(|error| format!("{error}"))?;
             Action::LocaleSet(locale)
         }
-        "channel.tags" => Action::ChannelTags {
-            group: step.text("group")?,
-            set: step.texts("set")?,
-            add: step.texts("add")?.unwrap_or_default(),
-            remove: step.texts("remove")?.unwrap_or_default(),
-        },
+        "channel.tags" => Action::ChannelTags(tag_edits(step)?),
+        "channel.attributes" => Action::ChannelAttributes(attribute_edit(step)?),
+        "channel.subscriptions" => Action::ChannelSubscriptions(list_edit(step)?),
         "channel.id" => Action::ChannelId {
             save_as: step
                 .optional_text("save_as")?
@@ -331,7 +361,26 @@ fn action(op: &str, step: &Members) -> Result<Action, String> {
                 Some(Value::Object(properties)) => properties.clone(),
                 Some(_) => return Err("`properties` must be an object".into()),
             },
+            transaction_id: step.optional_text("transaction_id")?,
+            interaction_type: step.optional_text("interaction_type")?,
+            interaction_id: step.optional_text("interaction_id")?,
         },
+        "identifiers" => Action::Identifiers {
+            add: match step.0.get("add") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Object(add)) => add
+                    .iter()
+                    .map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+                    .collect::<Option<_>>()
+                    .ok_or("`add` must hold texts")?,
+                Some(_) => return Err("`add` must be an object of keys and texts".into()),
+            },
+            remove: step.texts("remove")?.unwrap_or_default(),
+        },
+        "flag.get" => Action::FlagGet(step.text("name")?),
+        "flag.interaction" => Action::FlagInteraction(step.text("name")?),
+        "preference_center.list" => Action::PreferenceCenterList,
+        "preference_center.get" => Action::PreferenceCenterGet(step.text("id")?),
         "wait" => {
             let ms = step.number("ms")?.ok_or("`ms` is missing")?;
             Action::Wait(milliseconds(ms, "ms")?)
@@ -350,6 +399,45 @@ fn action(op: &str, step: &Members) -> Result<Action, String> {
         },
         "shot" | "click" | "type" | "key" | "drag" | "wheel" => Action::Window,
         unknown => return Err(format!("unknown op {unknown:?}")),
+    })
+}
+
+/// One group as members of the step, or several as `groups`.
+fn tag_edits(step: &Members) -> Result<Vec<TagEdit>, String> {
+    let edit = |group: String, members: &Members| {
+        Ok(TagEdit {
+            group,
+            set: members.texts("set")?,
+            add: members.texts("add")?.unwrap_or_default(),
+            remove: members.texts("remove")?.unwrap_or_default(),
+        })
+    };
+    match step.0.get("groups") {
+        None | Some(Value::Null) => Ok(vec![edit(step.text("group")?, step)?]),
+        Some(Value::Object(groups)) => groups
+            .iter()
+            .map(|(group, value)| {
+                let members = Members::of(value);
+                let members =
+                    members.ok_or_else(|| format!("group {group:?} must be an object"))?;
+                edit(group.clone(), &members)
+            })
+            .collect(),
+        Some(_) => Err("`groups` must be an object".into()),
+    }
+}
+
+fn attribute_edit(step: &Members) -> Result<AttributeEdit, String> {
+    Ok(AttributeEdit {
+        set: attributes(step)?,
+        remove: step.texts("remove")?.unwrap_or_default(),
+    })
+}
+
+fn list_edit(step: &Members) -> Result<ListEdit, String> {
+    Ok(ListEdit {
+        subscribe: step.texts("subscribe")?.unwrap_or_default(),
+        unsubscribe: step.texts("unsubscribe")?.unwrap_or_default(),
     })
 }
 
@@ -645,22 +733,39 @@ mod tests {
             {"op": "contact.attributes", "set": {"seats": 4, "name": "Ada"}, "remove": ["x"]},
             {"op": "channel.id"},
             {"op": "iaa.display_delegate"},
+            {"op": "contact.tags", "groups": {"crew": {"set": ["a"]}, "loyalty": {"add": ["b"]}}},
+            {"op": "contact.subscriptions", "scope": "email", "subscribe": ["news"]},
+            {"op": "identifiers", "add": {"crm": "42"}, "remove": ["old"]},
         ])))
         .unwrap();
 
-        let Action::ChannelTags {
-            group,
-            set,
-            add,
-            remove,
-        } = &flow.steps[0].action
-        else {
-            panic!("not a tag edit");
+        let tag_edits = |step: usize| match &flow.steps[step].action {
+            Action::ChannelTags(edits) | Action::ContactTags(edits) => edits,
+            _ => panic!("not a tag edit"),
+        };
+        let [edit] = &tag_edits(0)[..] else {
+            panic!("not one group");
         };
         assert_eq!(
-            (group.as_str(), set, add.len(), remove.len()),
+            (
+                &edit.group[..],
+                &edit.set,
+                edit.add.len(),
+                edit.remove.len()
+            ),
             ("device", &None, 1, 1)
         );
+        let groups: Vec<&str> = tag_edits(7).iter().map(|edit| &edit.group[..]).collect();
+        assert_eq!(groups, ["crew", "loyalty"]);
+        assert!(matches!(
+            &flow.steps[8].action,
+            Action::ContactSubscriptions { scope: Scope::Email, edit } if edit.subscribe == ["news"]
+        ));
+        assert!(matches!(
+            &flow.steps[9].action,
+            Action::Identifiers { add, remove }
+                if add == &[("crm".to_owned(), "42".to_owned())] && remove == &["old"]
+        ));
         assert!(
             matches!(&flow.steps[1].action, Action::LocaleSet(it) if it.to_string() == "en-GB")
         );
@@ -668,6 +773,7 @@ mod tests {
             name,
             value,
             properties,
+            ..
         } = &flow.steps[2].action
         else {
             panic!("not an event");
@@ -680,7 +786,7 @@ mod tests {
             panic!("not a wait");
         };
         assert_eq!((*what, *timeout), (Awaited::NoScene, DEFAULT_WAIT_FOR));
-        let Action::ContactAttributes { set, remove } = &flow.steps[4].action else {
+        let Action::ContactAttributes(AttributeEdit { set, remove }) = &flow.steps[4].action else {
             panic!("not an attribute edit");
         };
         assert_eq!(set[0], ("seats".to_owned(), AttributeValue::Number(4.0)));

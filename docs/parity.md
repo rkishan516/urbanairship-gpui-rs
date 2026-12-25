@@ -184,7 +184,7 @@ The Web SDK sends some events that `track` refuses here with `Error::Validation`
 | `FlagControlOptions`, `VariableControlOptions` | Evaluated inside the SDK | yes | An app cannot read them |
 | Automated rollouts, A/B tests | Evaluated inside the SDK | yes | The rules for the audience follow the mobile SDKs |
 
-Create the channel before you ask for a flag. The Web SDK has no flags without one. In this SDK, a flag that depends on neither the channel nor the contact works without a channel. Any other flag fails with `Error::MissingChannel`. While a channel is being created, `get` waits for it.
+Create the channel before you ask for a flag or a preference center. As in the Web SDK there are none without one, and nothing is fetched before the app asks for a channel. Until then both fail with `Error::MissingChannel`. While a channel is being created, `get` waits for it.
 
 ## In-app automation
 
@@ -261,7 +261,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | `Actions.enable_feature` | Action `enable_feature` | yes | |
 | Preference center page | `airship_gpui::preference_center`, `open_preference_center` | different | Drawn in the app. The Web SDK leaves this to a hosted page or to your site. An app can also take the data alone from `Airship::preference_centers` and draw its own page |
 
-On the web, a preference center needs a channel. Here `list` and `get` work without one. Saved choices are sent once there is a channel.
+A preference center needs a channel, as on the web. Until the app asks for one, `list` and `get` fail with `Error::MissingChannel`. Saved choices are sent once there is a channel.
 
 ## Navigation
 

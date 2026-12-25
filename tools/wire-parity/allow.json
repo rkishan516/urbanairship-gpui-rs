@@ -36,6 +36,139 @@
       "endpoint": "POST /api/metered-usage*",
       "kind": "only_left",
       "reason": "live_check has no window, so no message is shown and none is counted."
+    },
+    {
+      "endpoint": "POST /api/contacts/identify/v2_web [identify]",
+      "part": "request",
+      "kind": "order",
+      "reason": "live_check waits after each step until no request follows, drive.mjs goes straight on. So live_check has the listings of the first contact before the flow names a user."
+    },
+    {
+      "endpoint": "POST /api/contacts/identify/v2_web [reset]",
+      "part": "request",
+      "kind": "order",
+      "reason": "When data collection is switched off, the registration and the reset go out at the same moment. Neither needs the answer of the other."
+    },
+    {
+      "endpoint": "GET /api/remote-data-contact/web/{uuid}",
+      "part": "request",
+      "kind": "order",
+      "reason": "After a change of contact this SDK asks for both listings at the same moment, the Web SDK for the one of the app first. Neither needs the answer of the other."
     }
-  ]
+  ],
+  "flows": {
+    "sign-out": [
+      {
+        "endpoint": "POST /api/contacts/{uuid}",
+        "part": "request",
+        "kind": "order",
+        "reason": "The edits before the sign-out go out at the same moment for the channel and for the contact. The attribute that is removed right before contact.reset is removed from the user who signs out, so that request leaves before the reset. The Web SDK sends it afterwards, to the new contact."
+      },
+      {
+        "endpoint": "POST /api/contacts/{uuid}",
+        "part": "request",
+        "kind": "value",
+        "path": "path[3]",
+        "reason": "An attribute that the app removes right before contact.reset is removed from the user who signs out. The Web SDK removes it from the new contact, and the user keeps it."
+      },
+      {
+        "endpoint": "PUT /api/channels/sdk/batch/{uuid}",
+        "part": "body",
+        "kind": "extra",
+        "path": "$.tags.set",
+        "reason": "A tag group that is set to an empty list is emptied. The Web SDK sends {\"tags\":{}}, which names no group."
+      },
+      {
+        "endpoint": "PUT /api/channels/sdk/batch/{uuid}",
+        "part": "status",
+        "kind": "value",
+        "reason": "The mock server refuses the {\"tags\":{}} of the Web SDK."
+      },
+      {
+        "endpoint": "POST /audience-check",
+        "part": "request",
+        "kind": "only_right",
+        "reason": "This SDK checks a message that waits to be shown again for the contact who comes after the reset. The Web SDK does not ask again."
+      }
+    ],
+    "sign-out-everything": [
+      {
+        "endpoint": "POST /api/contacts/{uuid}",
+        "part": "request",
+        "kind": "order",
+        "reason": "The edits go out at the same moment for the channel and for the contact. Neither needs the answer of the other."
+      }
+    ],
+    "audience-edits": [
+      {
+        "endpoint": "POST /api/contacts/{uuid}",
+        "part": "request",
+        "kind": "order",
+        "reason": "The edits go out at the same moment for the channel and for the contact. Neither needs the answer of the other."
+      }
+    ],
+    "user-change": [
+      {
+        "endpoint": "GET /api/remote-data-contact/web/{uuid}",
+        "part": "headers",
+        "kind": "missing",
+        "path": "if-modified-since",
+        "reason": "This SDK keeps the listing of the current contact only, so that nothing about a user who left stays on the disk. The Web SDK keeps one for each contact."
+      },
+      {
+        "endpoint": "GET /api/remote-data-contact/web/{uuid}",
+        "part": "status",
+        "kind": "value",
+        "reason": "The listing comes in full for a user who returns, because the request has no If-Modified-Since."
+      }
+    ],
+    "channel-tags": [
+      {
+        "endpoint": "POST /api/contacts/identify/v2_web [resolve]",
+        "part": "request",
+        "kind": "only_left",
+        "reason": "This SDK asks for no contact while contacts are switched off. The Web SDK asks for one whatever is switched on."
+      }
+    ],
+    "locale-change": [
+      {
+        "endpoint": "POST /api/contacts/identify/v2_web [resolve]",
+        "part": "request",
+        "kind": "only_left",
+        "reason": "This SDK asks for no contact while contacts are switched off. The Web SDK asks for one whatever is switched on."
+      },
+      {
+        "endpoint": "GET /api/remote-data/app/{app_key}/web/",
+        "part": "request",
+        "kind": "order",
+        "reason": "The registration and the listing in the new language go out at the same moment. Neither needs the answer of the other."
+      }
+    ],
+    "desktop": [
+      {
+        "endpoint": "GET /api/remote-data/app/{app_key}/web/",
+        "part": "request",
+        "kind": "order",
+        "reason": "live_check waits after each step, so the listings after contact.reset are fetched before the flow names a user. drive.mjs goes straight on."
+      },
+      {
+        "endpoint": "POST /audience-check",
+        "part": "request",
+        "kind": "order",
+        "reason": "live_check waits after each step, so the edits are sent before the step that lets messages be shown."
+      },
+      {
+        "endpoint": "PUT /api/channels/sdk/batch/{uuid}",
+        "part": "request",
+        "kind": "order",
+        "reason": "The same as for the audience check. Which of the two the comparison names depends on the pace of the run."
+      },
+      {
+        "endpoint": "POST /api/contacts/{uuid}",
+        "part": "request",
+        "kind": "order",
+        "reason": "The edits go out at the same moment for the channel and for the contact. Neither needs the answer of the other."
+      }
+    ]
+  }
 }

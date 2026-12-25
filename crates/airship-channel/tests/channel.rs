@@ -497,7 +497,7 @@ async fn a_flush_tries_at_once_and_says_how_it_went() {
     session.answer(support::CHANNEL_EDITS, 503, Value::Null);
     let edit = session.identity.channel.edit_tags().add("trips", ["ferry"]);
     edit.apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     // The lane waits before its second attempt, and the flush does not wait with it.
     let failed = session.identity.flush().await.unwrap_err();
     assert_eq!(failed.status(), Some(503));
