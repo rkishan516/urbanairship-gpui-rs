@@ -1,15 +1,17 @@
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Container, Dimension, Direction, LinearItem, LinearLayout, Margin, ScrollLayout, View, ViewKind,
+    Container, ContainerItem, Dimension, Direction, LinearItem, LinearLayout, Margin, MediaType,
+    Position, ScrollLayout, VerticalPosition, View, ViewKind,
 };
-use airship_ui::{FocusRing, ScrollArea, ScrollState};
+use airship_ui::{FocusRing, Layers, ScrollArea, ScrollState};
 use gpui::{
-    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px,
-    relative, rgb,
+    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, prelude::*, px, relative,
+    rgb,
 };
 
 use super::backdrop::{self, Travel, Way};
+use super::nest::Nest;
 use super::{Frame, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Shrink, Sides, Slot};
@@ -38,7 +40,9 @@ impl SceneView {
             _ => None,
         };
         let mut children = self.draw_backdrops(view.id, &container.backgrounds, inside, cx);
+        let mut layers = Layers::default();
         for item in &container.items {
+            let (position, margin) = place_of(item, inside);
             // In a container that hugs its content, a part of the height means a
             // part of what the other items need.
             let follows = has_natural_height
@@ -51,8 +55,8 @@ impl SceneView {
             if !children.is_empty() {
                 parent.behind = None;
             }
-            let across = style::across(item.position.horizontal, is_rtl);
-            let down = style::down(item.position.vertical);
+            let across = style::across(position.horizontal, is_rtl);
+            let down = style::down(position.vertical);
             let mut slot = Slot::new(item.size, parent).in_corners_of(parent, across, down);
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
@@ -60,24 +64,34 @@ impl SceneView {
             if !slot.height.is_known() && can_scroll(&item.view) {
                 slot.shrink = Shrink::ToRoom;
             }
-            let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
-                continue;
-            };
-            let cell = style::place(div().flex(), item.position, is_rtl).child(child);
-            let cell = if follows {
-                cell.absolute().inset_0()
+            let mut open_edges = style::open_edges(item.size, margin, is_rtl);
+            let is_padded = can_pad(slot, margin, is_rtl) && !self.is_outgrown(&item.view, slot);
+            let child = if is_padded {
+                open_edges = style::less(open_edges, margin, is_rtl);
+                let sides = Sides::without_margin(margin, is_rtl);
+                let inside = slot.with_corners(sides.corners(slot.corners));
+                self.draw(&item.view, inside, window, cx).map(Nest::new)
             } else {
-                cell.col_start(1).row_start(1).min_w_0().min_h_0()
+                self.draw_item(&item.view, slot, margin, window, cx)
             };
-            let cell = match slot.width {
-                // A child that is too wide shows its start, wherever it is placed.
-                Extent::Points(width) if !is_rtl => {
-                    cell.min_w(px(width) + style::points(item.margin.start + item.margin.end))
-                }
-                _ => cell,
-            };
-            children.push(cell.into_any_element());
+            let Some(child) = child else { continue };
+            let layer = layers.layer(open_edges, !self.is_in_what_is_tapped());
+            let mut cell = cell_of(slot, position, margin, follows, is_rtl);
+            if is_padded {
+                cell = style::pad(cell, margin, is_rtl);
+            }
+            children.push(child.into_layer(layer).within(cell).finish());
         }
+        self.frame_of_container(view, slot, children, cx)
+    }
+
+    fn frame_of_container(
+        &mut self,
+        view: &View,
+        slot: Slot,
+        children: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut frame = Frame::column(children);
         frame.layout = style::clip(StyleRefinement::default().grid().grid_cols(1).grid_rows(1));
         self.frame(view, slot, frame, cx)
@@ -92,9 +106,9 @@ impl SceneView {
         margin: Margin,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !style::has_margin(margin) {
-            return self.draw(view, slot, window, cx);
+    ) -> Option<Nest> {
+        if !style::has_margin(margin) && !self.is_outgrown(view, slot) {
+            return self.draw(view, slot, window, cx).map(Nest::new);
         }
         let mut inside = slot.within_wrapper();
         inside.corners = Sides::without_margin(margin, self.is_rtl()).corners(slot.corners);
@@ -102,16 +116,17 @@ impl SceneView {
             inside.shrink = slot.shrink;
         }
         let child = self.draw(view, inside, window, cx)?;
-        let wrapper = slot.around(margin).apply(div().flex());
-        let wrapper = style::pull(wrapper, slot, margin, self.is_rtl());
         let is_field = matches!(view.kind, ViewKind::TextInput(_) | ViewKind::Dropdown(_));
         let shrinks = is_field && !slot.width.is_known();
-        let wrapper = wrapper.when(shrinks, |it| it.max_w_full());
-        Some(
-            style::pad(wrapper, margin, self.is_rtl())
-                .child(child)
-                .into_any_element(),
-        )
+        Some(with_margin(child, slot, margin, shrinks, self.is_rtl()))
+    }
+
+    /// Whether the border of `view` alone is larger than its place.
+    fn is_outgrown(&self, view: &View, slot: Slot) -> bool {
+        let border = self.line(view).and_then(|border| border.stroke_width);
+        let border = 2. * border.unwrap_or(0.);
+        let is_less = |extent| matches!(extent, Extent::Points(it) if f64::from(it) < border);
+        is_less(slot.width) || is_less(slot.height)
     }
 
     pub(super) fn draw_linear(
@@ -139,13 +154,7 @@ impl SceneView {
                 .iter()
                 .any(|index| matches!(linear.items[*index].size.height, Dimension::Percent(_)));
 
-        let shares_width = !is_vertical
-            && !linear.items.is_empty()
-            && linear
-                .items
-                .iter()
-                .all(|it| it.size.width == Dimension::Auto);
-
+        let shares_width = shares_width(linear);
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
@@ -180,19 +189,47 @@ impl SceneView {
             } else {
                 self.draw_item(&item.view, slot, item.margin, window, cx)
             };
-            items.extend(drawn);
+            let open_edges = style::open_edges(item.size, item.margin, is_rtl);
+            items.extend(drawn.map(|drawn| (drawn, open_edges)));
+        }
+        if shares_width && is_rtl {
+            items.reverse();
         }
 
+        let items = if linear.items.iter().any(|item| can_overlap(item.margin)) {
+            let mut layers = Layers::default();
+            let resets_cursor = !self.is_in_what_is_tapped();
+            let items = items.into_iter();
+            let items = items.map(|(item, open_edges)| {
+                item.into_layer(layers.layer(open_edges, resets_cursor))
+                    .finish()
+            });
+            items.collect()
+        } else {
+            items.into_iter().map(|(item, _)| item.finish()).collect()
+        };
+        self.frame_of_linear(view, linear, slot, items, cx)
+    }
+
+    fn frame_of_linear(
+        &mut self,
+        view: &View,
+        linear: &LinearLayout,
+        slot: Slot,
+        items: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_vertical = linear.direction == Direction::Vertical;
+        let is_rtl = self.is_rtl();
         let layout = style::clip(StyleRefinement::default().items_center());
         let spacing = style::points(linear.spacing.max(0.));
         let layout = if is_vertical {
             layout.flex().flex_col().gap_y(spacing)
-        } else if shares_width {
+        } else if shares_width(linear) {
             // Equal shares, of which a column takes no more than its content needs.
             let count = items.len() as u16;
             let layout = layout.grid().grid_cols_max_content(count).grid_rows(1);
             if is_rtl {
-                items.reverse();
                 layout.gap_x(spacing).justify_end()
             } else {
                 layout.gap_x(spacing)
@@ -202,6 +239,7 @@ impl SceneView {
         } else {
             layout.flex().flex_row().gap_x(spacing)
         };
+        let inside = self.inside(view, slot);
         let mut children = self.draw_backdrops(view.id, &linear.backgrounds, inside, cx);
         children.extend(items);
         let mut frame = Frame::column(children);
@@ -217,14 +255,14 @@ impl SceneView {
         slot: Slot,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Nest> {
         let mut inside = slot;
         inside.height = slot.height.within_wrapper();
         inside.shrink = Shrink::ToContent;
         inside.align = None;
         let child = self.draw_item(&item.view, inside, item.margin, window, cx)?;
-        let mut words = div().flex();
-        words.style().align_self = slot.align;
+        let mut words = StyleRefinement::default().flex();
+        words.align_self = slot.align;
         let words = match slot.height {
             Extent::Points(height) => words
                 .h(px(height)
@@ -232,7 +270,7 @@ impl SceneView {
             Extent::Part(part) => words.h(relative(part)),
             Extent::Hug => words,
         };
-        Some(words.child(child).into_any_element())
+        Some(child.within(words))
     }
 
     pub(super) fn draw_scroll(
@@ -276,7 +314,7 @@ impl SceneView {
             .rtl(self.is_rtl())
             .bar_width(self.host_style.scrollbar_width)
             .bar_colors(self.host_style.scrollbar_colors)
-            .focus_ring(scroll_ring())
+            .focus_ring(inner_ring())
             .on_bar(cx.listener(move |this, press, window, cx| {
                 this.press_bar(node, *press, window, cx);
             }))
@@ -301,8 +339,90 @@ impl SceneView {
     }
 }
 
-/// The ring that the Web SDK gives a scroll area. It covers the content.
-fn scroll_ring() -> FocusRing {
+/// Puts `margin` around a view that is drawn for the inside of `slot`.
+fn with_margin(child: AnyElement, slot: Slot, margin: Margin, shrinks: bool, is_rtl: bool) -> Nest {
+    let mut wrapper = slot.around(margin).apply(StyleRefinement::default().flex());
+    // A view that its border makes larger than its place goes past it on both sides.
+    if matches!(slot.width, Extent::Points(_)) {
+        wrapper = wrapper.justify_center();
+    }
+    if matches!(slot.height, Extent::Points(_)) {
+        wrapper = wrapper.items_center();
+    }
+    if shrinks {
+        wrapper = wrapper.max_w_full();
+    }
+    let wrapper = style::pull(wrapper, slot, margin, is_rtl);
+    Nest::new(child).within(style::pad(wrapper, margin, is_rtl))
+}
+
+/// Whether the margin of an item can be the padding of its cell. That saves the box that would
+/// otherwise carry the margin.
+fn can_pad(slot: Slot, margin: Margin, is_rtl: bool) -> bool {
+    let Margin {
+        top,
+        bottom,
+        start,
+        end,
+    } = margin;
+    let is_simple = |extent| match extent {
+        Extent::Hug => true,
+        Extent::Part(part) => part == 1.,
+        Extent::Points(_) => !is_rtl,
+    };
+    [top, bottom, start, end].iter().all(|side| *side >= 0.)
+        && is_simple(slot.width)
+        && is_simple(slot.height)
+}
+
+/// Where a container puts `item`, and the margin that counts there.
+///
+/// A picture of free height gets the height of a container that has one, on top of
+/// its margin, and is in the middle of that. So the margin at the side it is placed
+/// at moves it, and the other one goes past the edge of the container.
+fn place_of(item: &ContainerItem, inside: Slot) -> (Position, Margin) {
+    let (mut position, mut margin) = (item.position, item.margin);
+    let is_picture =
+        matches!(&item.view.kind, ViewKind::Media(media) if media.media_type == MediaType::Image);
+    if is_picture && item.size.height == Dimension::Auto && inside.height.is_known() {
+        match position.vertical {
+            VerticalPosition::Top => (margin.top, margin.bottom) = (2. * margin.top, 0.),
+            VerticalPosition::Bottom => (margin.top, margin.bottom) = (0., 2. * margin.bottom),
+            VerticalPosition::Center => {}
+        }
+        position.vertical = VerticalPosition::Center;
+    }
+    (position, margin)
+}
+
+/// The one cell of the grid that a container is, for one item. One that `follows` takes no part
+/// in the size of the cell.
+fn cell_of(
+    slot: Slot,
+    position: Position,
+    margin: Margin,
+    follows: bool,
+    is_rtl: bool,
+) -> StyleRefinement {
+    let cell = StyleRefinement::default().flex();
+    let cell = style::place(cell, position, is_rtl);
+    let cell = if follows {
+        cell.absolute().inset_0()
+    } else {
+        cell.col_start(1).row_start(1).min_w_0().min_h_0()
+    };
+    match slot.width {
+        // A child that is too wide shows its start, wherever it is placed.
+        Extent::Points(width) if !is_rtl => {
+            cell.min_w(px(width) + style::points(margin.start + margin.end))
+        }
+        _ => cell,
+    }
+}
+
+/// The ring that the Web SDK gives a scroll area, below the content, and a field without a
+/// colour for its border.
+pub(super) fn inner_ring() -> FocusRing {
     FocusRing::Solid {
         width: px(2.),
         color: rgb(0x0078d7).into(),
@@ -316,6 +436,27 @@ fn align(at: f32) -> AlignSelf {
         1. => AlignSelf::FlexEnd,
         _ => AlignSelf::Center,
     }
+}
+
+/// Whether the items of `linear` are columns beside each other that each want the same width.
+fn shares_width(linear: &LinearLayout) -> bool {
+    linear.direction != Direction::Vertical
+        && !linear.items.is_empty()
+        && linear
+            .items
+            .iter()
+            .all(|item| item.size.width == Dimension::Auto)
+}
+
+/// Whether an item with this margin can lie over the one beside it.
+fn can_overlap(margin: Margin) -> bool {
+    let Margin {
+        top,
+        bottom,
+        start,
+        end,
+    } = margin;
+    [top, bottom, start, end].iter().any(|side| *side < 0.)
 }
 
 /// How an item of a linear layout gives way.

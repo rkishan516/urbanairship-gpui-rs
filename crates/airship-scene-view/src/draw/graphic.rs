@@ -4,10 +4,11 @@ use std::time::Duration;
 
 use airship_layout::model::{Binding, CornerRadius, Icon, Shape, ShapeKind};
 use airship_layout::scene::SceneState;
+use airship_ui::paint_box;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, Div,
-    ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Styled,
-    Window, canvas, div, point, px, quad, relative, size, transparent_black,
+    Animation, AnimationExt, AnyElement, App, Bounds, ContentMask, Corners, Div, Edges, ElementId,
+    Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Styled, Window,
+    canvas, div, point, px, relative, size, transparent_black,
 };
 
 use super::icon::Glyph;
@@ -114,17 +115,18 @@ impl Layer {
     /// An element as large as the parent that starts where the layer does. In the layout that
     /// place is rounded to whole pixels, as in a browser.
     fn draw(self, turn: f32) -> Div {
-        let (name, start) = match self {
-            Self::Shape { .. } => ("shape", 0.),
-            Self::Glyph(glyph) => ("icon", (1. - glyph.scale) / 2.),
+        let (name, (across, down)) = match self {
+            Self::Shape { .. } => ("shape", (1., 1.)),
+            Self::Glyph(glyph) => ("icon", glyph.room()),
         };
+        let start = |part: f32| relative((1. - part) / 2.);
         let paint =
             move |area, (), window: &mut Window, _: &mut App| self.paint(area, turn, window);
         div()
             .debug_selector(|| name.into())
             .absolute()
-            .top(relative(start))
-            .left(relative(start))
+            .top(start(down))
+            .left(start(across))
             .size_full()
             .child(canvas(|_, _, _| {}, paint).size_full())
     }
@@ -132,7 +134,7 @@ impl Layer {
     fn paint(&self, area: Bounds<Pixels>, turn: f32, window: &mut Window) {
         match self {
             Self::Glyph(glyph) => glyph.paint(area, turn, window),
-            // The Web SDK cuts a shape to its box, but not an icon.
+            // The Web SDK cuts a shape to its box. An icon can be higher than its box.
             Self::Shape {
                 kind,
                 fill,
@@ -155,17 +157,16 @@ impl Layer {
                         top_right: points(corners.top_right),
                         bottom_left: points(corners.bottom_left),
                         bottom_right: points(corners.bottom_right),
-                    }
-                    .clamp_radii_for_quad_size(area.size),
+                    },
                 };
-                window.paint_quad(quad(
+                paint_box(
                     area,
                     corners,
                     fill.unwrap_or(transparent_black()),
-                    outline.map_or(px(0.), |outline| outline.width),
+                    Edges::all(outline.map_or(px(0.), |outline| outline.width)),
                     outline.map_or(transparent_black(), |outline| outline.color),
-                    BorderStyle::Solid,
-                ));
+                    window,
+                );
             }),
         }
     }

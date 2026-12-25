@@ -204,7 +204,7 @@ fn an_icon_starts_on_a_whole_pixel(cx: &mut TestAppContext) {
     assert_eq!(start(48., 0.4), [14.5; 2], "not 14.4");
     assert_eq!(start(49., 0.5), [12.5; 2], "not 12.25");
     assert_eq!(start(48., 0.5), [12.; 2]);
-    assert_eq!(start(40., 1.5), [-10.; 2]);
+    assert_eq!(start(40., 1.5), [0., -10.]);
 }
 
 /// The places are the ones that the Web SDK gives to the same shapes.
@@ -237,4 +237,44 @@ fn a_shape_lies_in_the_square_of_the_shorter_side(cx: &mut TestAppContext) {
         "what sticks out of the box is cut off"
     );
     assert!(drawn(60, 40, json!({ "aspect_ratio": 0 })).is_empty());
+}
+
+#[gpui::test]
+fn a_view_has_the_shadow_that_the_layout_names(cx: &mut TestAppContext) {
+    let shadow = json!({ "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#0000FF"), "radius": 3, "blur_radius": 10, "offset_x": 1, "offset_y": 2,
+    } } }] });
+    let card = merged(
+        empty("#FFFFFF"),
+        json!({ "shadow": shadow, "border": { "radius": 6 } }),
+    );
+    let mut scene = Scene::settled(cx, layout(&placed(json!(100), json!(40), card)));
+    let around = [-2., -1., 106., 46.];
+    let radius = 6. + 3.;
+    assert_eq!(scene.shadows("panel"), [(around, 5., radius, BLUE)]);
+}
+
+/// The places are the ones that the Web SDK gives to the same boxes.
+#[gpui::test]
+fn a_box_that_its_border_makes_larger_grows_to_all_sides(cx: &mut TestAppContext) {
+    let mut drawn = |width: i32, height: i32, stroke: i32| {
+        let border = json!({ "stroke_width": stroke, "stroke_color": hex("#000000") });
+        let card = |view: Value| merged(view, json!({ "border": border }));
+        let after = blue(json!(10), json!(10));
+        let column = list(
+            "vertical",
+            vec![
+                merged(
+                    sized(json!(width), json!(height), card(empty("#FF0000"))),
+                    json!({ "position": { "horizontal": "start" }, "margin": { "top": 50 } }),
+                ),
+                after,
+            ],
+        );
+        let [red, blue] = seen(cx, placed(json!(width), json!(200), column));
+        (red[0], blue[0][1])
+    };
+    assert_eq!(drawn(40, 30, 8), ([0., 50., 40., 30.], 80.));
+    assert_eq!(drawn(40, 30, 20), ([0., 45., 40., 40.], 80.));
+    assert_eq!(drawn(60, 30, 20), ([0., 45., 60., 40.], 80.));
 }

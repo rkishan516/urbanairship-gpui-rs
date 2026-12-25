@@ -18,7 +18,8 @@ serde_json.workspace = true
 unicode-segmentation = "1.10"
 
 [dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
+# `bench-support` lets the tests read the shadows that a window painted.
+gpui = { workspace = true, features = ["bench-support", "test-support"] }
 gpui_platform.workspace = true
 # As in `airship-ui`. It draws the built-in icons for a test.
 resvg = { version = "0.49", default-features = false }

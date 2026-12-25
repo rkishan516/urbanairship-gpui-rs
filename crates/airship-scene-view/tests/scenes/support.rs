@@ -17,16 +17,16 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
     AnyView, App, Background, BackgroundExecutor, Bounds, Entity, Focusable, KeyUpEvent, Keystroke,
-    Length, Modifiers, MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta,
-    ScrollEvent, SharedString, Size, TestAppContext, VisualTestContext, Window, WindowOptions, div,
-    point, prelude::*, px, rgb, size,
+    Length, Modifiers, MouseButton, PaintedPath, PathTile, Pixels, Point, Quad, Rgba, ScaledPixels,
+    ScrollDelta, ScrollEvent, SharedString, Size, TestAppContext, VisualTestContext, Window,
+    WindowOptions, div, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 
 const PIXEL: &[u8] = &[
     0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
     0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 13, b'I', b'D', b'A', b'T',
-    0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0, 5, 0, 1, 0xff, 0x56, 0xc7, 0x2f, 0x0d, 0, 0,
+    0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0, 5, 0, 1, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0, 0,
     0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
 ];
 
@@ -55,6 +55,8 @@ pub struct Host {
     pub host_style: Cell<HostStyle>,
     /// How often the scene asked for the style since the last time.
     pub style_questions: Cell<usize>,
+    /// Hears of each text that the scene asks the host for.
+    pub on_translate: Option<Box<dyn Fn()>>,
 }
 
 /// What the model of the app was asked, and the way to answer by hand.
@@ -100,6 +102,9 @@ impl SceneServices for Host {
     }
 
     fn translate(&self, key: &str) -> Option<SharedString> {
+        if let Some(hear) = &self.on_translate {
+            hear();
+        }
         self.words.get(key).copied().map(SharedString::from)
     }
 
@@ -846,5 +851,129 @@ impl Scene<'_> {
         events
             .iter()
             .any(|event| matches!(event, SceneViewEvent::OpenUrl(_)))
+    }
+}
+
+impl Scene<'_> {
+    /// The shadows, from the top left of `origin`: left, top, width and height without the blur,
+    /// the blur, the radius of the top left corner, and the colour.
+    pub fn shadows(&mut self, origin: &'static str) -> Vec<([f32; 4], f32, f32, u32)> {
+        let origin = self.at(origin).origin;
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let origin = origin.scale(scale);
+            let shadows = window.rendered_scene().shadows.iter().map(|shadow| {
+                let length = |it: ScaledPixels| it.as_f32() / scale;
+                let (at, size) = (
+                    shadow.shape_bounds.origin - origin,
+                    shadow.shape_bounds.size,
+                );
+                (
+                    [at.x, at.y, size.width, size.height].map(length),
+                    length(shadow.blur_radius),
+                    length(shadow.shape_corner_radii.top_left),
+                    u32::from(Rgba::from(shadow.color)) >> 8,
+                )
+            });
+            shadows.collect()
+        })
+    }
+}
+
+impl Scene<'_> {
+    /// The middle of each picture, also of one that is partly cut off, from the top left of `origin`.
+    pub fn picture_middles(&mut self, origin: &'static str) -> Vec<Point<Pixels>> {
+        let origin = self.at(origin).origin;
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let pictures = window.rendered_scene().polychrome_sprites.iter();
+            let middles = pictures.map(|it| it.bounds.center().map(|at| px(at.as_f32() / scale)));
+            middles.map(|at| at - origin).collect()
+        })
+    }
+}
+
+impl Scene<'_> {
+    /// The colours of the paths over this place, the lowest first. A box is a path if its corners
+    /// are too round for GPUI's boxes.
+    pub fn paths_at(&mut self, position: Point<Pixels>) -> Vec<u32> {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let paths = window.rendered_scene().paths.iter();
+            paths.filter_map(|path| color_of_path(path, at)).collect()
+        })
+    }
+
+    /// The colours of the boxes and paths over this place. A plain box is a box of GPUI.
+    pub fn colors_at(&mut self, position: Point<Pixels>) -> Vec<u32> {
+        let fill = self.fill_at(position).and_then(|fill| fill.as_solid());
+        let fill = fill.map(|fill| u32::from(Rgba::from(fill)) >> 8);
+        let paths = self.paths_at(position).into_iter();
+        fill.into_iter().chain(paths).collect()
+    }
+}
+
+/// Counts what the outline does left of the place, as GPUI's shader for paths.
+fn color_of_path(path: &PaintedPath, at: Point<ScaledPixels>) -> Option<u32> {
+    let (mut paints, mut curves, mut tiles) = (Vec::new(), Vec::new(), Vec::new());
+    path.append_to(&mut paints, &mut curves, &mut tiles);
+    let (x, y) = (at.x.as_f32(), at.y.as_f32());
+    let is_in = |tile: &&PathTile| {
+        (tile.top_left.x..tile.bottom_right.x).contains(&x)
+            && (tile.top_left.y..tile.bottom_right.y).contains(&y)
+    };
+    let tile = tiles.iter().find(is_in)?;
+    let paint = &paints[tile.paint as usize];
+    let from = tile.curve_start as usize;
+    let mut winding = tile.backdrop as f32;
+    for curve in &curves[from..from + tile.curve_count as usize] {
+        if (curve.p0.y..curve.p1.y).contains(&y) {
+            let part = |t: f32| (curve.a.y * t + curve.b.y) * t + curve.p0.y;
+            let (mut low, mut high) = (0., 1.);
+            for _ in 0..24 {
+                let middle = (low + high) / 2.;
+                *(if part(middle) < y {
+                    &mut low
+                } else {
+                    &mut high
+                }) = middle;
+            }
+            if (curve.a.x * low + curve.b.x) * low + curve.p0.x <= x {
+                winding += curve.sign;
+            }
+        }
+        for (end, step) in [(curve.p0, curve.sign), (curve.p1, -curve.sign)] {
+            if end.x <= tile.reference.x {
+                let is_above = |line: f32| f32::from(u8::from(end.y <= line));
+                winding -= step * (is_above(y) - is_above(tile.reference.y));
+            }
+        }
+    }
+    let is_inside = winding.rem_euclid(2.) >= 0.5 && paint.content_mask.bounds.contains(&at);
+    let color = paint.color.as_solid().expect("a plain colour");
+    is_inside.then(|| u32::from(Rgba::from(color)) >> 8)
+}
+
+impl Scene<'_> {
+    /// Whether a picture covers this place and no round corner of it is there.
+    pub fn shows_picture_at(&mut self, position: Point<Pixels>) -> bool {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let mut pictures = window.rendered_scene().polychrome_sprites.iter();
+            pictures.any(|it| {
+                let radius = it.corner_radii.map(|radius| radius.as_f32());
+                let (near, far) = (at - it.bounds.origin, it.bounds.bottom_right() - at);
+                let is_in = |radius: f32, across: ScaledPixels, down: ScaledPixels| {
+                    let rest = |length: ScaledPixels| (radius - length.as_f32()).max(0.);
+                    rest(across).hypot(rest(down)) <= radius
+                };
+                it.bounds.contains(&at)
+                    && it.content_mask.bounds.contains(&at)
+                    && is_in(radius.top_left, near.x, near.y)
+                    && is_in(radius.top_right, far.x, near.y)
+                    && is_in(radius.bottom_right, far.x, far.y)
+                    && is_in(radius.bottom_left, near.x, far.y)
+            })
+        })
     }
 }

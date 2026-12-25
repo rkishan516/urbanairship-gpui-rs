@@ -1,6 +1,6 @@
 //! The pictures of a message are there before the message is.
 
-use std::time::Duration;
+use std::{io::Cursor, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui::TestAppContext;
@@ -88,6 +88,36 @@ fn a_picture_is_asked_for_once(cx: &mut TestAppContext) {
     assert_eq!(asked(&app, HARBOR), 1);
 }
 
+/// Not only when the next message comes, which may be days later.
+#[gpui::test]
+fn a_large_picture_takes_the_room_of_older_ones_once_it_is_there(cx: &mut TestAppContext) {
+    let mut large = Cursor::new(Vec::new());
+    let pixels = image::GrayImage::new(3600, 3600);
+    pixels
+        .write_to(&mut large, image::ImageFormat::Png)
+        .unwrap();
+    let large = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(large.into_inner())
+    );
+    let world = World::new();
+    let harbor = at(&world, HARBOR);
+    world.set_messages(json!([
+        scene_on_screen("deals", story(&[picture(&harbor)])),
+        scene_on_screen("tour", story(&[picture(&large)])),
+    ]));
+    let mut app = world.launch(cx);
+
+    for screen in ["deals", "tour", "deals"] {
+        app.open_screen(screen);
+        app.until_seen("see_deals");
+        app.click("see_deals");
+        app.until_gone("see_deals");
+        app.until_it_can_show_again();
+    }
+    assert_eq!(asked(&app, HARBOR), 2);
+}
+
 #[gpui::test]
 fn a_message_with_a_lost_picture_never_shows(cx: &mut TestAppContext) {
     let world = World::new();
@@ -148,6 +178,7 @@ fn what_the_layout_says_about_a_picture_decides(cx: &mut TestAppContext) {
     let harbor = at(&world, HARBOR);
     let lost = at(&world, LOST);
     let png = app_icon();
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'></svg>";
     let mut other_scheme = picture(&harbor);
     other_scheme["url_selectors"] =
         json!([{ "platform": "web", "dark_mode": true, "url": lost.clone() }]);
@@ -171,6 +202,11 @@ fn what_the_layout_says_about_a_picture_decides(cx: &mut TestAppContext) {
         (
             "broken_inline",
             picture("data:image/png;base64,AAAA"),
+            false,
+        ),
+        (
+            "text_inline",
+            picture(&format!("data:text/plain,{svg}")),
             false,
         ),
     ];

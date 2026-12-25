@@ -14,6 +14,8 @@ use crate::{scene, sdk::Sdk};
 
 /// What the pictures of earlier messages may take in memory.
 const MOST_BYTES: usize = 64 * 1024 * 1024;
+/// What the addresses of lost pictures may take. An inline picture is its own address.
+const MOST_LOST_BYTES: usize = 4 * 1024 * 1024;
 
 /// The pictures of messages, by address. Each is asked for once: one that several messages
 /// share, and one that cannot be loaded, which the web SDK does not try again in a page either.
@@ -45,20 +47,27 @@ impl Pictures {
         }
     }
 
-    /// Forgets what was wanted longest ago, until the rest takes no more than `most` bytes.
-    /// The latest message keeps all of its pictures.
-    fn trim(&mut self, most: usize) {
-        let mut pictures: Vec<_> = self
-            .known
-            .iter()
-            .filter_map(|(url, known)| match known.load.peek()? {
-                Loaded::Picture(image) => Some((known.wanted_by, url.clone(), image.bytes())),
-                Loaded::NotDrawable | Loaded::Lost(_) => None,
-            })
-            .collect();
-        pictures.sort_unstable();
-        let mut taken: usize = pictures.iter().map(|(.., bytes)| bytes).sum();
-        for (wanted_by, url, bytes) in pictures {
+    /// Forgets what was wanted longest ago, until the pictures take no more than `most` bytes and
+    /// the addresses of the lost ones no more than `most_lost`. The latest message keeps all of
+    /// its own.
+    fn trim(&mut self, most: usize, most_lost: usize) {
+        let (mut pictures, mut lost) = (Vec::new(), Vec::new());
+        for (url, known) in &self.known {
+            let (group, bytes) = match known.load.peek() {
+                Some(Loaded::Picture(image)) => (&mut pictures, image.bytes()),
+                Some(Loaded::NotDrawable | Loaded::Lost(_)) => (&mut lost, 0),
+                None => continue,
+            };
+            group.push((known.wanted_by, url.clone(), url.len() + bytes));
+        }
+        self.trim_group(pictures, most);
+        self.trim_group(lost, most_lost);
+    }
+
+    fn trim_group(&mut self, mut group: Vec<(u64, String, usize)>, most: usize) {
+        group.sort_unstable();
+        let mut taken: usize = group.iter().map(|(.., bytes)| bytes).sum();
+        for (wanted_by, url, bytes) in group {
             if taken <= most || wanted_by == self.messages {
                 return;
             }
@@ -81,26 +90,28 @@ pub(crate) fn load(
         let (pictures, loader) = (&mut sdk.pictures, &sdk.images);
         pictures.messages += 1;
         let message = pictures.messages;
-        let loads: Vec<_> = wanted
-            .into_iter()
-            .map(|url| {
-                let known = pictures.known.entry(url.to_owned());
-                let known = known.or_insert_with(|| Known {
-                    load: executor
-                        .spawn(fetch(url.to_owned(), loader))
-                        .boxed()
-                        .shared(),
-                    wanted_by: message,
-                });
-                known.wanted_by = message;
-                known.load.clone()
-            })
-            .collect();
-        pictures.trim(MOST_BYTES);
-        loads
+        let loads = wanted.into_iter().map(|url| {
+            let known = pictures.known.entry(url.to_owned());
+            let known = known.or_insert_with(|| Known {
+                load: executor
+                    .spawn(fetch(url.to_owned(), loader))
+                    .boxed()
+                    .shared(),
+                wanted_by: message,
+            });
+            known.wanted_by = message;
+            known.load.clone()
+        });
+        join_all(loads).shared()
     });
+    let all_there = loads.clone();
+    cx.spawn(async move |cx| {
+        all_there.await;
+        cx.update_global(|sdk: &mut Sdk, _| sdk.pictures.trim(MOST_BYTES, MOST_LOST_BYTES))
+    })
+    .detach();
     async move {
-        for loaded in join_all(loads).await {
+        for loaded in loads.await {
             if let Loaded::Lost(reason) = loaded {
                 return Err(Error::Network(reason));
             }
@@ -161,7 +172,7 @@ mod tests {
     fn old_pictures_make_room_and_lost_ones_stay_known() {
         let red = include_bytes!("../../airship-ui/tests/fixtures/red.png");
         let red = LoadedImage::decode(red.to_vec()).unwrap();
-        let bytes = red.bytes();
+        let bytes = red.bytes() + "newest".len();
         let mut pictures = Pictures {
             messages: 4,
             ..Pictures::default()
@@ -179,13 +190,45 @@ mod tests {
             urls.sort();
             urls
         };
-        pictures.trim(3 * bytes);
+        pictures.trim(3 * bytes, MOST_LOST_BYTES);
         assert_eq!(left(&pictures), ["lost", "new", "newest", "old"]);
-        pictures.trim(2 * bytes);
+        pictures.trim(2 * bytes, MOST_LOST_BYTES);
         assert_eq!(left(&pictures), ["lost", "new", "newest"]);
         assert!(pictures.get("new").is_some());
         assert!(pictures.get("lost").is_none());
-        pictures.trim(0);
+        pictures.trim(0, MOST_LOST_BYTES);
         assert_eq!(left(&pictures), ["lost", "newest"]);
+    }
+
+    /// The address of an inline picture is the whole picture.
+    #[test]
+    fn lost_pictures_with_long_addresses_are_forgotten_too() {
+        let mut pictures = Pictures {
+            messages: 3,
+            ..Pictures::default()
+        };
+        for (letter, loaded, wanted_by) in [
+            ("a", Loaded::Lost(String::new()), 1),
+            ("b", Loaded::NotDrawable, 2),
+            ("c", Loaded::Lost(String::new()), 3),
+        ] {
+            let url = letter.repeat(1000);
+            pictures.known.insert(url, known(loaded, wanted_by));
+        }
+        let left = |pictures: &Pictures| {
+            let mut letters: Vec<_> = pictures
+                .known
+                .keys()
+                .map(|url| url[..1].to_owned())
+                .collect();
+            letters.sort();
+            letters.concat()
+        };
+        pictures.trim(MOST_BYTES, 3000);
+        assert_eq!(left(&pictures), "abc");
+        pictures.trim(MOST_BYTES, 2999);
+        assert_eq!(left(&pictures), "bc");
+        pictures.trim(MOST_BYTES, 0);
+        assert_eq!(left(&pictures), "c", "the latest message keeps its own");
     }
 }

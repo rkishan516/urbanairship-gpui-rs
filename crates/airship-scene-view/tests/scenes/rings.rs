@@ -190,3 +190,54 @@ fn modal_of(view: serde_json::Value) -> airship_layout::model::AirshipLayout {
     });
     layout(&modal(placement, json!({}), view))
 }
+
+/// A border with a colour gets paler instead, however thin it is.
+#[gpui::test]
+fn a_focused_field_has_a_blue_line_unless_its_border_has_a_colour(cx: &mut TestAppContext) {
+    const WHITE: u32 = 0xffffff;
+    const BLACK: u32 = 0;
+    let color = hex("#336699");
+    // The colours 1 px and 2.5 px inside the edge, without and with the focus.
+    let cases = [
+        (json!({}), [WHITE, WHITE], [BLUE, WHITE]),
+        (json!({ "radius": 12 }), [WHITE, WHITE], [BLUE, WHITE]),
+        (json!({ "stroke_width": 3 }), [BLACK, BLACK], [BLUE, BLACK]),
+        (
+            json!({ "stroke_color": color }),
+            [WHITE, WHITE],
+            [WHITE, WHITE],
+        ),
+        (
+            json!({ "stroke_color": color, "stroke_width": 3 }),
+            [0x336699, 0x336699],
+            [0x7094b8, 0x7094b8],
+        ),
+    ];
+    for (border, without, with) in cases {
+        let look = json!({ "border": border });
+        let dropdown = json!({
+            "type": "dropdown_input", "identifier": "size",
+            "text_appearance": { "font_size": 14, "color": hex("#000000") },
+            "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
+        });
+        let views = [
+            text_input("one", "text", look.clone()),
+            text_input("many", "text_multiline", look.clone()),
+            merged(dropdown, look),
+        ];
+        let fields = views.map(|view| sized(json!(200), json!(50), view));
+        let view = form(vec![list("vertical", fields.into())]);
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, full(view));
+        let names = ["one", "many", "size"];
+        for focused in names {
+            for name in names {
+                let edge = scene.at(name).origin + point(px(0.), px(25.));
+                let colors = [1., 2.5].map(|x| scene.color_at(edge + point(px(x), px(0.))));
+                let expected = if name == focused { with } else { without };
+                assert_eq!(colors, expected, "{name} at {focused}, {border}");
+            }
+            scene.press("tab");
+        }
+    }
+}

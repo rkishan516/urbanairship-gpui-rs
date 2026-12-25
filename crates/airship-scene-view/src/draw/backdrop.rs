@@ -136,7 +136,7 @@ impl SceneView {
         let mark = if drawn.iter().any(|(_, it)| self.is_opaque(it)) {
             Some(Mark::Cover)
         } else {
-            self.mix_colors(&drawn).and_then(mark_of)
+            self.mix_colors(&drawn).map(mark_of)
         };
         layers.extend(mark.and_then(|mark| self.cover_marker(mark, slot.corners, 0.)));
         if !mixed.is_empty() {
@@ -230,7 +230,7 @@ impl SceneView {
 
     fn background_picture(&self, node: NodeId, media: &BackgroundMedia) -> Picture {
         let url = self.state.background_url(node, media).to_owned();
-        Picture::new(url, media.media_fit, media.position, self.is_rtl())
+        Picture::behind(url, media.media_fit, media.position, self.is_rtl())
     }
 
     fn draw_gradient(&mut self, key: (NodeId, usize), gradient: &Gradient) -> AnyElement {

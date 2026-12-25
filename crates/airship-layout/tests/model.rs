@@ -416,6 +416,29 @@ fn a_view_that_is_too_deep_is_left_out() {
 }
 
 #[test]
+fn decoding_a_deep_scene_takes_little_of_the_stack() {
+    let grid = |view: Value| {
+        let size = json!({ "width": "100%", "height": "100%" });
+        json!({
+            "type": "grid_layout", "identifier": "cards",
+            "config": { "columns": { "type": "fixed", "count": 1 } },
+            "items": [{ "size": size, "view": view }],
+        })
+    };
+    let deepest = (1..View::MAX_DEPTH).fold(label("deep", json!({})), |view, _| grid(view));
+    // Grids took 1 MB in a debug build, which is all that a main thread on Windows has.
+    let thread = std::thread::Builder::new().stack_size(512 * 1024);
+    let decode = move || AirshipLayout::from_value(document(deepest)).unwrap();
+    let layout = thread.spawn(decode).unwrap().join().unwrap();
+
+    let mut texts = 0;
+    layout.view.walk(&mut |view| {
+        texts += usize::from(matches!(view.kind, ViewKind::Label(_)));
+    });
+    assert_eq!(texts, 1);
+}
+
+#[test]
 fn no_known_layout_comes_near_the_deepest_view() {
     fn depth(view: &View) -> usize {
         let children = view.children().into_iter();

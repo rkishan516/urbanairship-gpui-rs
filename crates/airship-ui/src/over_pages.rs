@@ -17,6 +17,7 @@ use gpui::{
     Window, WindowId, accesskit::Node,
 };
 
+use crate::round_box::fit_radii;
 use crate::round_clip::radii_of;
 
 /// A rectangle with round corners in a window, and what is left of it there.
@@ -39,6 +40,12 @@ impl HostPatch {
             visible: bounds.intersect(&window.content_mask().bounds),
             corners,
         }
+    }
+
+    /// The corners as round as they fit in `bounds`.
+    #[doc(hidden)]
+    pub fn round_corners(&self) -> Corners<Pixels> {
+        fit_radii(self.corners, self.bounds.size)
     }
 
     /// Whether some of `other` shows where some of this shows.

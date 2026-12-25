@@ -56,7 +56,8 @@ impl HostPlace {
     }
 
     /// The plain colours over the view that let it shine through, the lowest first: half
-    /// transparent and clear backgrounds of the scene, and the shade behind a modal message.
+    /// transparent backgrounds of the scene, clear ones for its views without a background, and
+    /// the shade behind a modal message.
     /// They take the mouse from the view where they are, also when nothing of the colour shows.
     /// Read them when the frame is over, as the [`covers`](Self::covers).
     pub fn shades(&self) -> Vec<HostShade> {
@@ -99,14 +100,18 @@ pub(crate) enum Mark {
     Shade(Hsla),
 }
 
+impl Mark {
+    /// A view that shows nothing. It takes the mouse all the same, as in the Web SDK.
+    pub const CLEAR: Self = Self::Shade(gpui::transparent_black());
+}
+
 /// What `color` does to a view of the host under it.
-pub(crate) fn mark_of(color: Rgba) -> Option<Mark> {
-    // A clear colour is a mark too, as it takes the mouse.
-    Some(if color.alpha >= 1. {
+pub(crate) fn mark_of(color: Rgba) -> Mark {
+    if color.alpha >= 1. {
         Mark::Cover
     } else {
         Mark::Shade(style::hsla(color))
-    })
+    }
 }
 
 impl Painted {

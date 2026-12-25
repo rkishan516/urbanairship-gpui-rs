@@ -5,15 +5,15 @@ use airship_layout::model::{CustomView, Media, MediaType, View, WebView};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing};
 use gpui::{
-    AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, hsla,
-    prelude::*, px, white,
+    AnyElement, AnyView, Context, FontWeight, SharedString, Window, div, hsla, prelude::*, px,
+    white,
 };
 
 use super::image::Picture;
 use super::{Frame, Name, filling, hugs, part_id};
 use crate::event::SceneViewEvent;
 use crate::paint_order::{HostPlace, Mark};
-use crate::scene_view::{SceneView, Under, note_front};
+use crate::scene_view::{SceneView, Under, note_front_button};
 use crate::services::{HostNeed, HostView, VideoPlayer};
 use crate::style::Slot;
 
@@ -52,7 +52,7 @@ impl SceneView {
     ) -> AnyElement {
         let url = self.state.media_url(view.id, media).to_owned();
         if media.media_type == MediaType::Image {
-            let picture = Picture::new(url, media.media_fit, media.position, self.is_rtl());
+            let picture = Picture::new(url, media.media_fit, media.position);
             return self.draw_media_image(view, picture, slot, cx);
         }
         let options = media.video.clone().unwrap_or_default();
@@ -231,7 +231,7 @@ impl SceneView {
             None => words.clone(),
         };
         let button = Button::new(part_id(view.id, "way_out"));
-        let button = note_front(button, view.id, Under::Control, cx)
+        let button = note_front_button(button, view.id, Under::Control, cx)
             .debug_selector(|| "way_out".into())
             .aria_label(name)
             .focus_ring(FocusRing::Auto)
@@ -245,7 +245,7 @@ impl SceneView {
             .text_size(px(14. * self.text_scale() as f32))
             .font_weight(FontWeight::MEDIUM)
             .hover(|style| style.opacity(0.9))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_press(cx.listener(Self::take_press))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(SceneViewEvent::OpenUrl(url.clone()));
             }))

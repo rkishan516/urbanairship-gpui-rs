@@ -9,17 +9,16 @@ mod keys;
 mod motion;
 mod state;
 
-use std::cell::Cell;
 use std::panic::Location;
 use std::rc::Rc;
 
 use gpui::{
-    Along, AnyElement, App, AvailableSpace, Axis, Bounds, Corners, CursorStyle, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, InteractiveElement,
-    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, PathBuilder, Pixels, Point, Refineable, ScrollDelta, ScrollEvent,
-    StatefulInteractiveElement, Style, StyleRefinement, Styled, Window, div, fill, point,
-    prelude::FluentBuilder, px, size,
+    Along, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, Corners, CursorStyle,
+    Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    InteractiveElement, IntoElement, KeyContext, KeyDownEvent, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels, Point,
+    Refineable, ScrollDelta, ScrollEvent, StatefulInteractiveElement, Style, StyleRefinement,
+    Styled, Window, div, fill, point, prelude::FluentBuilder, px, size,
 };
 
 use crate::focus::shows_focus_ring;
@@ -111,7 +110,8 @@ impl ScrollArea {
         self
     }
 
-    /// Whether text runs from right to left, which puts the bar on the left.
+    /// Whether text runs from right to left. That puts a vertical bar on the left, and a row
+    /// starts at its right end.
     pub fn rtl(mut self, is_rtl: bool) -> Self {
         self.is_rtl = is_rtl;
         self
@@ -139,19 +139,52 @@ impl ScrollArea {
         self.axis == Axis::Vertical
     }
 
+    fn listen_to_keys(&self, window: &mut Window) {
+        if self.state.0.focus.is_focused(window) {
+            let mut context = KeyContext::default();
+            context.add(IDLE);
+            window.set_key_context(context);
+        }
+        let (state, axis) = (self.state.0.clone(), self.axis);
+        window.on_key_event(move |event: &KeyDownEvent, phase, window, cx| {
+            if !phase.bubble() {
+                return;
+            }
+            let key = &event.keystroke;
+            let step = Step::of_key(&key.key, key.modifiers, axis, focused(window));
+            if step.is_some_and(|step| state.step(axis, step, window, cx)) {
+                cx.stop_propagation();
+            }
+        });
+    }
+
     /// Lays out the content for painting, and brings a control in it into view that
     /// has just got the focus. The content moves with the next frame.
     fn place(
-        &self,
+        &mut self,
         region: &mut AnyElement,
         shown: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let state = &self.state.0;
         // One of an element before this area.
         let earlier = window.take_autoscroll();
+        let gone = self.state.0.gone(self.axis);
         region.prepaint(window, cx);
+        if self.is_rtl && !self.is_vertical() {
+            self.state.0.hold_end(self.axis, gone);
+        }
+        // From here on and not from the region, as the content is in this element.
+        window.set_focus_handle(&self.state.0.focus, cx);
+        let offset = self.state.0.handle.offset();
+        window.with_content_mask(self.mask(), |window| {
+            window.with_element_offset(offset, |window| {
+                if let Some(child) = &mut self.child {
+                    child.prepaint(window, cx);
+                }
+            });
+        });
+        let state = &self.state.0;
         let is_new = state.has_new_focus(window, cx);
         if let Some(mut control) = window.take_autoscroll() {
             let along = |at: Point<Pixels>| f32::from((at - shown.origin).along(self.axis));
@@ -169,6 +202,12 @@ impl ScrollArea {
         } else if let Some(earlier) = earlier {
             window.request_autoscroll(earlier);
         }
+    }
+
+    /// The place of the region as it is painted.
+    fn mask(&self) -> Option<ContentMask<Pixels>> {
+        let bounds = self.state.0.handle.bounds();
+        Some(ContentMask { bounds })
     }
 
     /// The part of the area that shows content, and the bar beside or below it.
@@ -197,8 +236,10 @@ impl ScrollArea {
 }
 
 pub struct Laid {
+    /// What scrolls, holds the focus and measures. The content is not in it, but drawn from the
+    /// area, as each `div` around it takes a debug build far down the stack.
     region: AnyElement,
-    content: Rc<Cell<Option<LayoutId>>>,
+    content: Option<LayoutId>,
 }
 
 pub struct Placed {
@@ -221,7 +262,7 @@ impl Element for ScrollArea {
     type PrepaintState = Placed;
 
     fn id(&self) -> Option<ElementId> {
-        None
+        Some(self.id.clone())
     }
 
     fn source_location(&self) -> Option<&'static Location<'static>> {
@@ -236,11 +277,8 @@ impl Element for ScrollArea {
         cx: &mut App,
     ) -> (LayoutId, Laid) {
         let is_vertical = self.is_vertical();
-        let content = Rc::new(Cell::new(None));
-        let child = self.child.take().map(|child| Content {
-            child,
-            id: content.clone(),
-        });
+        let child = self.child.as_mut();
+        let content = child.map(|child| child.request_layout(window, cx));
         let mut region = div()
             .id(self.id.clone())
             .flex()
@@ -263,20 +301,7 @@ impl Element for ScrollArea {
             .overflow_hidden()
             .track_scroll(&self.state.0.handle)
             .track_focus(&self.state.0.focus.clone().tab_stop(true))
-            .when(self.state.0.focus.is_focused(window), |region| {
-                region.key_context(IDLE)
-            })
-            .on_key_down({
-                let (state, axis) = (self.state.0.clone(), self.axis);
-                move |event, window, cx| {
-                    let key = &event.keystroke;
-                    let step = Step::of_key(&key.key, key.modifiers, axis, focused(window));
-                    if step.is_some_and(|step| state.step(axis, step, window, cx)) {
-                        cx.stop_propagation();
-                    }
-                }
-            })
-            .children(child)
+            .children(content.map(Room))
             .into_any_element();
         let region_id = region.request_layout(window, cx);
         // A bar below makes an area higher that is as high as its content.
@@ -313,11 +338,13 @@ impl Element for ScrollArea {
         // GPUI keeps layouts from frame to frame, so the last one can be for the room beside a bar.
         let room = bounds.size.map(AvailableSpace::Definite);
         laid.region.layout_as_root(room, window, cx);
-        let content = laid.content.get();
-        let content = content
+        let content = laid
+            .content
             .map(|id| window.layout_bounds(id).size)
             .unwrap_or_default();
-        let is_too_long = content.along(self.axis) > bounds.size.along(self.axis);
+        // A browser has nothing to scroll to in content without an area.
+        let is_too_long = content.along(self.axis) > bounds.size.along(self.axis)
+            && content.along(self.axis.invert()) > px(0.);
         let sizes = Sizes::of(self.width).filter(|_| is_too_long);
         if self.state.has_bar() != sizes.is_some() && !self.is_vertical() {
             window.request_animation_frame();
@@ -353,6 +380,7 @@ impl Element for ScrollArea {
     ) {
         // Before the content, so that an area inside this one hears of an event first.
         listen_to_wheel(self.axis, &self.state.0, &placed.whole, Vec::new(), window);
+        self.listen_to_keys(window);
         let bar = placed.bar.as_mut().map(|(track, bar)| {
             track.paint(window, cx);
             let active = bar.active(self.axis, &self.state.0, window);
@@ -363,11 +391,14 @@ impl Element for ScrollArea {
             self.ring
                 .paint(bounds, Corners::default(), false, 1., window);
         }
-        if self.goes_first {
-            in_field::paint_first(self.axis, &self.state.0, &mut laid.region, window, cx);
-        } else {
-            laid.region.paint(window, cx);
-        }
+        laid.region.paint(window, cx);
+        window.with_content_mask(self.mask(), |window| match &mut self.child {
+            Some(child) if self.goes_first => {
+                in_field::paint_first(self.axis, &self.state.0, child, window, cx);
+            }
+            Some(child) => child.paint(window, cx),
+            None => {}
+        });
         if let Some((bar, active)) = bar {
             let on_bar = self.on_bar.clone();
             bar.listen_to_pointer(self.axis, &self.state.0, active, on_bar, window);
@@ -625,13 +656,10 @@ impl Arrow {
     }
 }
 
-/// The content of an area, whose size the area reads after the layout.
-struct Content {
-    child: AnyElement,
-    id: Rc<Cell<Option<LayoutId>>>,
-}
+/// Takes the room of something that is laid out already and drawn elsewhere.
+struct Room(LayoutId);
 
-impl Element for Content {
+impl Element for Room {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -647,12 +675,10 @@ impl Element for Content {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
+        _: &mut Window,
+        _: &mut App,
     ) -> (LayoutId, ()) {
-        let id = self.child.request_layout(window, cx);
-        self.id.set(Some(id));
-        (id, ())
+        (self.0, ())
     }
 
     fn prepaint(
@@ -661,10 +687,9 @@ impl Element for Content {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
+        _: &mut Window,
+        _: &mut App,
     ) {
-        self.child.prepaint(window, cx);
     }
 
     fn paint(
@@ -674,9 +699,8 @@ impl Element for Content {
         _: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
+        _: &mut Window,
+        _: &mut App,
     ) {
-        self.child.paint(window, cx);
     }
 }

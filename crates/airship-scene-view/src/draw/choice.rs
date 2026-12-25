@@ -5,14 +5,14 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing, text_baseline};
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Canvas, Context, Corners, Edges, ElementId, Hsla,
-    MouseButton, Pixels, Point, Role, SharedString, TextAlign, Toggled, Window, canvas, div, fill,
-    point, prelude::*, px, quad, size, transparent_black,
+    AnyElement, App, BorderStyle, Bounds, Canvas, Context, Corners, Edges, ElementId, Hsla, Pixels,
+    Point, Role, SharedString, TextAlign, Toggled, Window, canvas, div, fill, point, prelude::*,
+    px, quad, size, transparent_black,
 };
 
 use super::squares::{Arrangement, Squares};
 use super::{Frame, Name, filling, graphic, hugs, identifier, part_id};
-use crate::scene_view::{SceneView, Under, note_front};
+use crate::scene_view::{SceneView, Under, note_front_button};
 use crate::style::{self, Extent, Slot};
 
 impl SceneView {
@@ -195,7 +195,7 @@ impl SceneView {
         id: ElementId,
         cx: &mut Context<Self>,
     ) -> Button {
-        note_front(Button::new(id), node, Under::Control, cx)
+        note_front_button(Button::new(id), node, Under::Control, cx)
             .role(Role::RadioButton)
             .aria_label(score.to_string())
             .debug_selector(|| format!("score-{score}"))
@@ -203,7 +203,7 @@ impl SceneView {
             // The score is dimmed as a whole.
             .opacity(1.)
             .focus_ring(FocusRing::Auto)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_press(cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let event = SceneEvent::ScoreSelected { input: node, score };
                 this.apply(event, window, cx);

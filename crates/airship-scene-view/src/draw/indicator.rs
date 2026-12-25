@@ -1,8 +1,9 @@
 use airship_layout::model::{PagerIndicator, StoryIndicator, StorySource, StoryStyle, View};
-use gpui::{AnyElement, Context, div, prelude::*, px, relative};
+use airship_ui::{FocusRing, focus_ring_layer};
+use gpui::{AnyElement, Context, Corners, ElementId, Window, div, prelude::*, px, relative};
 
 use super::{Frame, Name, graphic, hugs, part_id};
-use crate::scene_view::SceneView;
+use crate::scene_view::{SceneView, Under, note_front};
 use crate::style::{self, Slot};
 
 /// A dot is as high as its view, but never higher than this.
@@ -16,6 +17,7 @@ impl SceneView {
         view: &View,
         indicator: &PagerIndicator,
         slot: Slot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let position = self.state.pager(view.id);
@@ -29,33 +31,67 @@ impl SceneView {
                 &indicator.bindings.unselected
             };
             let layers = graphic::binding(binding, &self.state);
-            let id = (part_id(view.id, "dot"), dot.to_string());
+            let id: ElementId = (part_id(view.id, "dot"), dot.to_string()).into();
+            // A click puts the focus here, but the tab key does not. The ring shows either way.
+            let key = (id.clone(), "focus");
+            let focus = window.use_keyed_state(key, cx, |_, cx| cx.focus_handle());
+            let focus = focus.read(cx).clone();
+            let is_marked = focus.is_focused(window);
+            let ring =
+                is_marked.then(|| focus_ring_layer(FocusRing::Auto, Corners::default(), px(0.)));
             div()
+                .track_focus(&focus)
+                .debug_selector(|| format!("dot {dot}"))
                 .relative()
                 .min_w_0()
                 .map(|area| {
                     if has_height {
-                        area.h_full().max_h(px(LARGEST_DOT)).aspect_ratio(1.)
+                        area.h_full()
+                            .max_h(px(LARGEST_DOT))
+                            .max_w(px(LARGEST_DOT))
+                            .aspect_ratio(1.)
                     } else {
                         area.size(px(LARGEST_DOT))
                     }
                 })
                 .child(graphic::stack(id, layers))
+                .children(ring)
                 .into_any_element()
         });
-        let mut frame = Frame::column(dots.collect());
-        let layout = frame
-            .layout
+        let dots: Vec<AnyElement> = dots.collect();
+        let border = self.state.border(view.id);
+        let corners = border.map_or(style::SQUARE, |it| it.corners());
+        let line = border.and_then(|it| it.stroke_width).unwrap_or(0.);
+        // The dots give way to what is around them, but the gaps do not.
+        let least = spacing * (count + 1) as f32 + style::points(line * 2.);
+        let around = div()
+            .id(part_id(view.id, "dots"))
+            .debug_selector(|| "dots".into())
+            .focusable()
+            .tab_stop(false)
+            .relative()
+            .flex()
+            .map(|dots| {
+                if self.is_rtl() {
+                    dots.flex_row_reverse()
+                } else {
+                    dots.flex_row()
+                }
+            })
             .items_start()
-            .justify_center()
+            .min_w(least)
+            .when(has_height, |dots| dots.h_full())
             .gap_x(spacing)
             .px(spacing);
-        frame.layout = if self.is_rtl() {
-            layout.flex_row_reverse()
-        } else {
-            layout.flex_row()
-        };
+        let around = note_front(around, view.id, Under::of(view), cx);
+        let around = self
+            .with_look(around, view, corners)
+            .children(self.cover(view, slot.with_corners(style::SQUARE)))
+            .children(dots);
+        let mut frame = Frame::column(vec![around.into_any_element()]);
+        frame.layout = frame.layout.flex_row().justify_center().items_start();
         frame.name = Name::Inside;
+        frame.is_bare = true;
         self.frame(view, slot, frame, cx)
     }
 

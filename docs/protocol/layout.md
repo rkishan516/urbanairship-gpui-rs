@@ -175,7 +175,8 @@ Items with `randomize_children` are shuffled, then sorted by `config.order` (abs
 result from `item_order`.
 
 The columns of a grid are `{type: "fixed", count}` or `{type: "fit", min_width, max_width, max}`, which is
-as many as fit. `column_spacing` and `row_spacing` are `{type: "fixed", space}` or
+as many as fit. Web SDK 2.25.2 shows none of the items when `max` is missing, here there is then no limit.
+`column_spacing` and `row_spacing` are `{type: "fixed", space}` or
 `{type: "spread", min_space, max_space}`, which takes up the space that the cells leave. A plain number is
 ignored, as on web. An item covers `config.column_span` columns from `config.column_start` on, counted
 from 0. `partial_row_position` places the rows that are not full. `content_position {horizontal, vertical}`

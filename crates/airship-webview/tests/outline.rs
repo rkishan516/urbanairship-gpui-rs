@@ -113,6 +113,32 @@ fn a_radius_larger_than_the_frame_gives_a_disc() {
     assert!(outline.shows_at(0, 15));
 }
 
+/// The arc of 40 points passes 11.7 points from a corner.
+#[test]
+fn corners_at_one_side_can_be_rounder_than_half_of_the_frame() {
+    let corners = Corners {
+        top_left: px(40.),
+        bottom_right: px(40.),
+        ..Corners::default()
+    };
+    let bounds = place(0., 0., 300., 46.);
+    let web = HostPatch {
+        corners,
+        ..patch(bounds)
+    };
+    let outline = Outline::of(&web, &[], 1.).unwrap();
+    for (x, y, shows) in [
+        (10, 10, false),
+        (12, 12, true),
+        (289, 35, false),
+        (287, 33, true),
+        (299, 0, true),
+        (0, 45, true),
+    ] {
+        assert_eq!(outline.shows_at(x, y), shows, "{x}, {y}");
+    }
+}
+
 #[test]
 fn a_web_view_that_is_scrolled_half_out_shows_its_other_half() {
     let web = HostPatch {

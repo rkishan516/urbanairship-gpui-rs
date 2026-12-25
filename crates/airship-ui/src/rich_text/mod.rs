@@ -18,6 +18,7 @@ use gpui::{
 
 use crate::focus::{clickable, control_focus, shows_focus_ring};
 use crate::focus_ring::FocusRing;
+use crate::layers::is_covered;
 use crate::scroll_area::IDLE;
 pub(crate) use element::Anchor;
 pub use element::{DrawnText, TextSelection};
@@ -345,6 +346,9 @@ impl RenderOnce for RichText {
                 let under = drawn.clone();
                 let has_fixed_links = self.has_fixed_links;
                 base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    if is_covered() {
+                        return;
+                    }
                     let press = under.link_at(event.position).map(|link| LinkPress {
                         link,
                         start: event.position,

@@ -1,9 +1,11 @@
 use gpui::{
-    BorderStyle, Bounds, Corners, Hsla, IntoElement, Pixels, Styled, Window, canvas, point, px,
-    quad, rgb, transparent_black, white,
+    Bounds, Corners, Edges, Hsla, IntoElement, Pixels, Styled, Window, canvas, point, px, rgb,
+    transparent_black, white,
 };
 
 use crate::outline;
+use crate::round_box::paint_box;
+use crate::round_clip::{outlines, paint_inside};
 
 /// What shows that a control has the keyboard focus, like `outline` in CSS.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -91,8 +93,23 @@ impl FocusRing {
         reaches.fold(px(0.), Pixels::max)
     }
 
-    /// Paints the ring of a box, whose `bounds` include its border.
+    /// Paints the ring of a box, whose `bounds` include its border. The round corners around the
+    /// box cut it.
     pub(crate) fn paint(
+        self,
+        bounds: Bounds<Pixels>,
+        radii: Corners<Pixels>,
+        has_border: bool,
+        opacity: f32,
+        window: &mut Window,
+    ) {
+        let area = bounds.dilate(self.reach());
+        paint_inside(&outlines(), area, window, &mut |window| {
+            self.paint_whole(bounds, radii, has_border, opacity, window);
+        });
+    }
+
+    fn paint_whole(
         self,
         bounds: Bounds<Pixels>,
         radii: Corners<Pixels>,
@@ -109,14 +126,8 @@ impl FocusRing {
         for line in self.lines() {
             let bounds = line.around(bounds.dilate(-inset));
             let radii = radii.map(|radius| self.outer_radius(line, *radius));
-            window.paint_quad(quad(
-                bounds,
-                radii.clamp_radii_for_quad_size(bounds.size),
-                transparent_black(),
-                line.width,
-                line.color.opacity(opacity),
-                BorderStyle::Solid,
-            ));
+            let (width, color) = (Edges::all(line.width), line.color.opacity(opacity));
+            paint_box(bounds, radii, transparent_black(), width, color, window);
         }
     }
 
@@ -156,7 +167,20 @@ pub fn focus_ring_layer(
 ) -> impl IntoElement {
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| ring.paint(bounds, radii, border > px(0.), 1., window),
+        move |bounds, _, window, _| {
+            let has_border = border > px(0.);
+            if radii == Corners::default() {
+                return ring.paint(bounds, radii, has_border, 1., window);
+            }
+            // The last outline is that of the box itself. What it would cut off here, nobody
+            // else paints.
+            let mut around = outlines();
+            around.pop();
+            let area = bounds.dilate(ring.reach());
+            paint_inside(&around, area, window, &mut |window| {
+                ring.paint_whole(bounds, radii, has_border, 1., window);
+            });
+        },
     )
     .absolute()
     .inset(-border)

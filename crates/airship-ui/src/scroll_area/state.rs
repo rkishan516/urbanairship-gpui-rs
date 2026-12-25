@@ -29,6 +29,8 @@ pub(super) struct Inner {
     /// The length of the area and how far its content can be scrolled, where
     /// that is not for GPUI's handle to know.
     pub extent: Cell<Option<(f32, f32)>>,
+    /// How far the content could be scrolled when the area was drawn the last time.
+    last_range: Cell<f32>,
     /// What had the focus when the area was drawn the last time.
     last_focus: RefCell<Option<FocusHandle>>,
 }
@@ -80,6 +82,7 @@ impl Inner {
             press: Cell::default(),
             motion: Cell::default(),
             extent: Cell::default(),
+            last_range: Cell::default(),
             last_focus: RefCell::default(),
         }
     }
@@ -112,6 +115,17 @@ impl Inner {
         let offset = self.handle.offset();
         self.handle
             .set_offset(offset.apply_along(axis, |_| px(-gone)));
+    }
+
+    /// Keeps what is shown at the same distance from the end of the content, once that is laid
+    /// out. Before, the content was scrolled by `gone`. So the area opens at the end.
+    pub fn hold_end(&self, axis: Axis, gone: f32) {
+        let range = self.range(axis);
+        let grown = range - self.last_range.replace(range);
+        if grown != 0. {
+            self.motion.take();
+            self.go_to(axis, gone + grown);
+        }
     }
 
     /// Moves the content to where it is at this time.

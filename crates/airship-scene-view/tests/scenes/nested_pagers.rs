@@ -259,14 +259,18 @@ fn from_right_to_left_it_keeps_the_other_way(cx: &mut TestAppContext) {
     assert_eq!(drag(&mut scene, LEFT), ["zero text"]);
 }
 
-#[gpui::test]
-fn a_row_that_scrolls_keeps_the_way_on_which_it_still_can(cx: &mut TestAppContext) {
+/// A row of six cells, longer than the page.
+fn cells() -> Value {
     let cells = (1..=6).map(|it| sized(json!(200), json!(300), label(&format!("cell {it}"))));
-    let row = json!({
+    json!({
         "type": "scroll_layout", "direction": "horizontal",
         "view": list("horizontal", cells.collect()),
-    });
-    let mut scene = Scene::settled(cx, measured(between(row)));
+    })
+}
+
+#[gpui::test]
+fn a_row_that_scrolls_keeps_the_way_on_which_it_still_can(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, measured(between(cells())));
     drag(&mut scene, LEFT);
     assert!(scene.has("cell 1"));
     drag(&mut scene, LEFT);
@@ -411,4 +415,24 @@ fn a_trigger_runs_once_when_two_gestures_close_the_scene(cx: &mut TestAppContext
         happened.collect::<Vec<_>>(),
         ["i-tap", "o-tap", "trigger", "end"]
     );
+}
+
+/// The row starts at its right end there.
+#[gpui::test]
+fn from_right_to_left_a_row_that_scrolls_keeps_the_other_way(cx: &mut TestAppContext) {
+    let layout = measured(between(cells()));
+    let mut scene = Scene::with(cx, layout, Host::default(), |options| {
+        options.environment.direction = LayoutDirection::RightToLeft;
+    });
+    scene.wait(0.6);
+    drag(&mut scene, RIGHT);
+    let row = scene.at("pages");
+    assert_eq!(scene.at("cell 1").right(), row.right());
+    drag(&mut scene, RIGHT);
+    assert!(!scene.has("two text"), "the row can still go to the right");
+    assert_eq!(drag(&mut scene, LEFT), ["zero text"]);
+    drag(&mut scene, RIGHT);
+    let middle = blank(&mut scene);
+    scene.wheel(middle, point(px(2000.), px(0.)));
+    assert_eq!(drag(&mut scene, RIGHT), ["two text"]);
 }

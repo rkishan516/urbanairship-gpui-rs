@@ -113,7 +113,7 @@ fn to_screen(at: Pixels, scale: f32) -> i32 {
     (f32::from(at) * scale).round() as i32
 }
 
-/// A rectangle for the middle of `patch`, and one for each step of its round corners.
+/// A rectangle for the middle of what shows of `patch`, and one for each step of its round corners.
 fn areas(patch: &HostPatch, from: [i32; 2], scale: f32) -> Vec<Area> {
     let on_screen = |bounds: Bounds<Pixels>| {
         let area = Area::on_screen(bounds, scale);
@@ -132,49 +132,24 @@ fn areas(patch: &HostPatch, from: [i32; 2], scale: f32) -> Vec<Area> {
         bottom_right,
         bottom_left,
     } = patch
-        .corners
-        .clamp_radii_for_quad_size(patch.bounds.size)
+        .round_corners()
         .map(|radius| f32::from(*radius) * scale);
-    let top = top_left.max(top_right).ceil() as i32;
-    let bottom = bottom_left.max(bottom_right).ceil() as i32;
 
     let mut steps: Vec<Area> = Vec::new();
-    let mut add = |area: Area| {
-        if area.is_empty() {
-            return;
-        }
+    for y in whole.top.max(visible.top)..whole.bottom.min(visible.bottom) {
+        let (above, below) = (y - whole.top, whole.bottom - 1 - y);
+        let row = Area {
+            left: whole.left + inset(top_left, above).max(inset(bottom_left, below)),
+            top: y,
+            right: whole.right - inset(top_right, above).max(inset(bottom_right, below)),
+            bottom: y + 1,
+        };
         match steps.last_mut() {
-            Some(last) if last.left == area.left && last.right == area.right => {
-                last.bottom = area.bottom;
+            Some(last) if last.left == row.left && last.right == row.right => {
+                last.bottom = row.bottom;
             }
-            _ => steps.push(area),
+            _ => steps.push(row),
         }
-    };
-    let row = |y: i32, left: i32, right: i32| Area {
-        left: whole.left + left,
-        top: y,
-        right: whole.right - right,
-        bottom: y + 1,
-    };
-    // Two corners above each other can share a row when their radii are rounded up.
-    let middle = (whole.top + top).min(whole.bottom);
-    let end = (whole.bottom - bottom).max(middle);
-    for y in whole.top..middle {
-        let depth = y - whole.top;
-        add(row(y, inset(top_left, depth), inset(top_right, depth)));
-    }
-    add(Area {
-        top: middle,
-        bottom: end,
-        ..whole
-    });
-    for y in end..whole.bottom {
-        let depth = whole.bottom - 1 - y;
-        add(row(
-            y,
-            inset(bottom_left, depth),
-            inset(bottom_right, depth),
-        ));
     }
     steps
         .into_iter()

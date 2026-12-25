@@ -1,14 +1,16 @@
 use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, Interactivity, IntoElement,
-    ParentElement, RenderOnce, Role, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div, hsla, prelude::FluentBuilder,
+    MouseButton, MouseDownEvent, ParentElement, RenderOnce, Role, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
 };
 
 use crate::focus::{clickable, control_focus, disable, shown_on_focus, shows_focus_ring};
 use crate::focus_ring::FocusRing;
-use crate::round_clip::round_clip;
+use crate::layers::is_covered;
+use crate::round_clip::{Reach, round_clip};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 type Restyle = Box<dyn FnOnce(StyleRefinement) -> StyleRefinement>;
 
 /// An unstyled push button.
@@ -30,6 +32,8 @@ pub struct Button {
     hover: Option<Restyle>,
     pressed: Option<Restyle>,
     on_click: Option<ClickHandler>,
+    on_press: Option<PressHandler>,
+    reach: Reach,
 }
 
 impl Button {
@@ -45,6 +49,8 @@ impl Button {
             hover: None,
             pressed: None,
             on_click: None,
+            on_press: None,
+            reach: Reach::default(),
         }
     }
 
@@ -99,6 +105,23 @@ impl Button {
         self.on_click = Some(Box::new(handler));
         self
     }
+
+    /// Hears of each press with the left mouse button that is for this button, also while it is
+    /// disabled: not of one in a corner that is cut off, or on something that lies over it.
+    #[doc(hidden)]
+    pub fn on_press(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_press = Some(Box::new(handler));
+        self
+    }
+
+    /// Where the button can be pressed, once it is painted.
+    #[doc(hidden)]
+    pub fn reach(&self) -> Reach {
+        self.reach.clone()
+    }
 }
 
 impl Styled for Button {
@@ -128,20 +151,45 @@ impl RenderOnce for Button {
         let is_marked = is_stop && shows_focus_ring(&self.id, &focus, window, cx);
         let ring = is_marked.then_some(self.focus_ring);
         let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
-        let mut base = self.base.children(shown);
+        let reach = self.reach;
+        let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {
+            let reach = reach.clone();
+            let on_press = self.on_press;
+            move |event, window, cx| {
+                if is_covered() || !reach.contains(event.position) {
+                    // The focus stays where it is.
+                    window.prevent_default();
+                } else if let Some(on_press) = &on_press {
+                    on_press(event, window, cx);
+                }
+            }
+        });
         if self.disabled {
             if base.style().opacity.is_none() {
                 base = base.opacity(0.5);
             }
             let base = disable(base, &focus, window).when(is_stop, |base| base.track_focus(&focus));
-            return round_clip(base).focus_ring(ring);
+            return round_clip(base).focus_ring(ring).reach(reach);
         }
         let base = base
             .track_focus(&focus)
             .cursor_pointer()
             .when_some(self.hover, |base, style| base.hover(style))
             .when_some(self.pressed, |base, style| base.active(style))
-            .when_some(self.on_click, |base, handler| clickable(base, handler));
-        round_clip(base).focus_ring(ring)
+            .when_some(self.on_click, |base, handler| {
+                let reach = reach.clone();
+                clickable(base, move |event, window, cx| {
+                    let is_for_this = match event {
+                        ClickEvent::Mouse(click) => {
+                            reach.contains(click.down.position) && reach.contains(click.up.position)
+                        }
+                        _ => true,
+                    };
+                    if is_for_this {
+                        handler(event, window, cx);
+                    }
+                })
+            });
+        round_clip(base).focus_ring(ring).reach(reach)
     }
 }

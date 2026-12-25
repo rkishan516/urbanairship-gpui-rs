@@ -16,6 +16,7 @@ mod indicator;
 mod input;
 mod label;
 mod list;
+mod nest;
 mod pager;
 mod pager_controller;
 mod rows;
@@ -32,7 +33,7 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, DrawnText, FocusRing, round_clip};
 use gpui::{
-    AnyElement, Context, ElementId, Hsla, IntoElement, MouseButton, Refineable, Role, SharedString,
+    AnyElement, Context, ElementId, Hsla, IntoElement, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
@@ -46,7 +47,7 @@ pub(crate) use pager::PagerMotion;
 
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};
-use crate::scene_view::{SceneView, Under, note_front, note_link};
+use crate::scene_view::{SceneView, Under, note_front, note_front_button, note_link};
 use crate::style::{self, Extent, Slot};
 
 /// The parts of one view that keep state need ids of their own.
@@ -67,6 +68,9 @@ struct Frame {
     toggled: Option<bool>,
     /// Makes the border paler than the layout has it.
     border_opacity: f32,
+    ring: Option<FocusRing>,
+    /// Whether a part of the content has the look of the view and takes the pointer in its place.
+    is_bare: bool,
     /// The words with the links that a press can end on.
     words: Option<DrawnText>,
     children: Vec<AnyElement>,
@@ -93,6 +97,8 @@ impl Frame {
             count: None,
             toggled: None,
             border_opacity: 1.,
+            ring: None,
+            is_bare: false,
             words: None,
             children,
         }
@@ -147,9 +153,9 @@ impl SceneView {
             ViewKind::IconView(_) => self.draw_icon(view, slot, cx),
             ViewKind::WebView(it) => self.draw_web_view(view, it, slot, window, cx),
             ViewKind::CustomView(it) => self.draw_custom_view(view, it, slot, window, cx),
-            ViewKind::Empty => self.frame(view, slot, Frame::column(Vec::new()), cx),
+            ViewKind::Empty => self.frame_around(view, slot, None, cx),
             ViewKind::Pager(it) => self.draw_pager(view, it, slot, window, cx),
-            ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, cx),
+            ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, window, cx),
             ViewKind::StoryIndicator(it) => self.draw_story_indicator(view, it, slot, cx),
             ViewKind::PagerController(it) => {
                 let content = self.draw_wrapped(view, &it.view, slot, window, cx)?;
@@ -176,7 +182,7 @@ impl SceneView {
             ViewKind::Score(it) => self.draw_score(view, it, slot, cx),
             ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
             ViewKind::Dropdown(it) => self.draw_dropdown(view, it, slot, window, cx),
-            ViewKind::Unsupported(_) => slot.apply(div()).into_any_element(),
+            ViewKind::Unsupported(_) => empty(slot),
         };
         Some(self.as_list_item(view, element))
     }
@@ -202,7 +208,18 @@ impl SceneView {
         }
         let inside = self.inside(view, slot);
         let child = self.draw(child, inside, window, cx);
-        Some(self.frame(view, slot, Frame::column(child.into_iter().collect()), cx))
+        Some(self.frame_around(view, slot, child, cx))
+    }
+
+    /// Its caller draws `child`, and a [`Frame`] there would be on the stack below each view.
+    fn frame_around(
+        &mut self,
+        view: &View,
+        slot: Slot,
+        child: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.frame(view, slot, Frame::column(child.into_iter().collect()), cx)
     }
 
     /// The slot of a child that fills the frame of `view`.
@@ -236,7 +253,7 @@ impl SceneView {
 
     /// The border to draw around `view`. As in the Web SDK, a picture takes only
     /// its corners from it, and a toggle layout nothing.
-    fn line(&self, view: &View) -> Option<&Border> {
+    pub(super) fn line(&self, view: &View) -> Option<&Border> {
         use ButtonContent::{Image, Stack};
         let is_picture = matches!(view.kind, ViewKind::Media(_))
             || matches!(button_content(view), Some(Image { .. } | Stack { .. }));
@@ -270,7 +287,12 @@ impl SceneView {
 
     /// Gives `element` the size, border, background and shadow of `view`.
     fn dress<E: Styled>(&self, element: E, view: &View, slot: Slot) -> E {
-        let mut element = style::round(slot.apply(element), self.corners(view, slot));
+        self.with_look(slot.apply(element), view, self.corners(view, slot))
+    }
+
+    /// Gives `element` the border, background and shadow of `view`.
+    fn with_look<E: Styled>(&self, element: E, view: &View, corners: CornerRadius) -> E {
+        let mut element = style::round(element, corners);
         if let Some(color) = self.fill(view) {
             element = element.bg(color);
         }
@@ -285,6 +307,14 @@ impl SceneView {
         element
     }
 
+    fn dress_frame<E: Styled>(&self, element: E, view: &View, slot: Slot, is_bare: bool) -> E {
+        if is_bare {
+            slot.apply(element)
+        } else {
+            self.dress(element, view, slot)
+        }
+    }
+
     /// The outer element of a view: its look, its name for assistive
     /// technology, and its click if it has one.
     fn frame(
@@ -295,7 +325,8 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selector = selector(view);
-        let cover = self.cover(view, slot);
+        let is_bare = frame.is_bare;
+        let cover = self.cover(view, slot).filter(|_| !is_bare);
         let name = match frame.name {
             Name::Inside => None,
             Name::Description => self.description(view.id),
@@ -313,7 +344,7 @@ impl SceneView {
                 })
                 .map(|mut button| {
                     button.style().refine(&frame.layout);
-                    self.dress(button.relative(), view, slot)
+                    self.dress_frame(button.relative(), view, slot, is_bare)
                 })
                 .children(cover)
                 .children(frame.children)
@@ -325,11 +356,14 @@ impl SceneView {
             .debug_selector(|| selector)
             .relative();
         element.style().refine(&frame.layout);
-        let mut element = self.dress(element, view, slot);
+        let mut element = self.dress_frame(element, view, slot, is_bare);
         if let Some(color) = &mut element.style().border_color {
             *color = color.opacity(frame.border_opacity);
         }
-        let element = note_front(element, view.id, Under::of(view), cx)
+        let element = element
+            .when(!is_bare, |element| {
+                note_front(element, view.id, Under::of(view), cx)
+            })
             .when_some(frame.words, |element, words| {
                 note_link(element, view.id, words, cx)
             })
@@ -344,7 +378,9 @@ impl SceneView {
             .when_some(frame.level, |element, level| element.aria_level(level))
             .children(cover)
             .children(frame.children);
-        round_clip(element).into_any_element()
+        round_clip(element)
+            .focus_ring(frame.ring)
+            .into_any_element()
     }
 
     /// What notes that `view` hides or shades the views of the host under it, if it does.
@@ -353,13 +389,13 @@ impl SceneView {
         let background = self.state.background_color(view.id);
         let background = background.filter(|_| !is_toggle_layout(view));
         let mark = if shows_itself(view) {
-            Some(Mark::Cover)
+            Mark::Cover
         } else {
-            background.and_then(mark_of)
+            background.map_or(Mark::CLEAR, mark_of)
         };
         let border = self.line(view);
         let border = border.and_then(|it| it.stroke_width).unwrap_or(0.);
-        self.cover_marker(mark?, self.corners(view, slot), border)
+        self.cover_marker(mark, self.corners(view, slot), border)
     }
 
     /// Nothing while the scene has no view of the host that it could cover.
@@ -375,7 +411,7 @@ impl SceneView {
     fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
         let button = Button::new(part_id(node, "view"));
-        note_front(button, node, Under::of(view), cx)
+        note_front_button(button, node, Under::of(view), cx)
             .role(if role == Role::Group {
                 Role::Button
             } else {
@@ -387,14 +423,11 @@ impl SceneView {
                 Button::stop_when_disabled,
             )
             .focus_ring(self.ring_of(view))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(if is_control(view) {
-                    Self::take_press
-                } else {
-                    Self::take_tap
-                }),
-            )
+            .on_press(cx.listener(if is_control(view) {
+                Self::take_press
+            } else {
+                Self::take_tap
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
             }))
@@ -441,6 +474,10 @@ impl SceneView {
     fn text_scale(&self) -> f64 {
         self.state.environment().text_scale
     }
+}
+
+fn empty(slot: Slot) -> AnyElement {
+    slot.apply(div()).into_any_element()
 }
 
 fn button_content(view: &View) -> Option<&ButtonContent> {

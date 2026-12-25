@@ -7,7 +7,7 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::{
     InputColors, ScrollbarColors, ScrollbarWidth, Select, SelectColors, SelectEvent, SelectOption,
-    TextInput, TextInputEvent, font_features,
+    TextInput, TextInputEvent, font_features, is_covered,
 };
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
@@ -16,6 +16,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::container::inner_ring;
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
 use crate::fonts;
 use crate::scene_view::{BEHIND, BEHIND_OPACITY, PressOn, SceneView};
@@ -323,6 +324,9 @@ impl SceneView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {
+                    if is_covered() {
+                        return;
+                    }
                     this.note_press(PressOn::Field);
                     this.take_press(event, window, cx);
                 }),
@@ -339,8 +343,12 @@ impl SceneView {
         }
         frame.name = Name::Inside;
         if is_focused {
-            // The Web SDK takes the ring off fields and shows the focus like this.
-            frame.border_opacity = 0.7;
+            let border = self.state.border(view.id);
+            if border.is_some_and(|it| it.stroke_color.is_some()) {
+                frame.border_opacity = 0.7;
+            } else {
+                frame.ring = Some(inner_ring());
+            }
         }
         self.frame(view, slot, frame, cx)
     }

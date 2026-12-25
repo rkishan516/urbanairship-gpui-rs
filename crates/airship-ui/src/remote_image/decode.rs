@@ -7,12 +7,13 @@ use std::{
 
 use gpui::{ImageFormat, Pixels, RenderImage, Size, px, size};
 use image::{
-    AnimationDecoder, DynamicImage, Frame, Frames, ImageDecoder, ImageReader, Limits, RgbaImage,
+    AnimationDecoder, ColorType, DynamicImage, Frame, Frames, ImageDecoder, ImageReader,
+    ImageResult, Limits, Rgba, RgbaImage,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
     metadata::Orientation,
 };
 
-use super::{copies::Copies, frames, svg};
+use super::{copies::Copies, frames, header, svg};
 
 /// What the pixels of one image may take in memory, over all its frames. The
 /// smaller copies come on top, a third of that at most.
@@ -40,14 +41,16 @@ impl LoadedImage {
     /// Reads the file of an image, as [`RemoteImage`](super::RemoteImage) does. It takes long
     /// for a large image, so do it in the background.
     pub fn decode(bytes: Vec<u8>) -> Result<Self, ImageError> {
-        let is_foreign = is_foreign(&bytes);
-        let is_known = sniff(&bytes).is_some();
+        let may_show = match sniff(&bytes) {
+            Some(format) => header::is_enough(format, &bytes),
+            None => is_foreign(&bytes),
+        };
+        if !may_show {
+            return Err(ImageError::NotAnImage);
+        }
         decode(bytes).map_err(|error| {
-            if is_foreign || is_known {
-                ImageError::NotDrawable(format!("{error:#}"))
-            } else {
-                ImageError::NotAnImage
-            }
+            let reason = format!("{error:#}");
+            error.downcast().unwrap_or(ImageError::NotDrawable(reason))
         })
     }
 
@@ -75,15 +78,15 @@ impl LoadedImage {
 pub enum ImageError {
     /// No browser would show it either.
     NotAnImage,
-    /// It starts like an image, but it is damaged, too large or of a kind that is not drawn
-    /// here, such as AVIF. A browser may show it.
+    /// It is too large, too damaged or of a kind that is not drawn here, such as AVIF. A browser
+    /// may show it.
     NotDrawable(String),
 }
 
 impl fmt::Display for ImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotAnImage => f.write_str("the file is not an image"),
+            Self::NotAnImage => f.write_str("the file is not an image that a browser shows"),
             Self::NotDrawable(reason) => write!(f, "the image cannot be drawn: {reason}"),
         }
     }
@@ -92,7 +95,8 @@ impl fmt::Display for ImageError {
 impl std::error::Error for ImageError {}
 
 /// A photo that is too large is kept smaller, and an animation that is too long keeps
-/// the frames that fit. An image that is far too large is an error.
+/// the frames that fit. A damaged image keeps the part before the damage. An image that is
+/// far too large is an error.
 pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<LoadedImage> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(failure("the image file is too large").into());
@@ -114,7 +118,10 @@ pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<LoadedImage> {
                 left.is_some()
             });
             let count = fitting.count();
-            animation(gif.into_frames().take(count))?
+            match animation(gif.into_frames().take(count)) {
+                Err(_) if count > 0 => still(&bytes, || GifDecoder::new(Cursor::new(&bytes)))?,
+                frames => frames?,
+            }
         }
         ImageFormat::Webp => {
             let webp = WebPDecoder::new(Cursor::new(&bytes))?;
@@ -123,13 +130,13 @@ pub(super) fn decode(bytes: Vec<u8>) -> gpui::Result<LoadedImage> {
                 let count = most.min(frames::sound_webp_frames(&bytes));
                 animation(webp.into_frames().take(count))?
             } else {
-                still(webp)?
+                still(&bytes, || WebPDecoder::new(Cursor::new(&bytes)))?
             }
         }
-        _ => {
-            let reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
-            still(reader.into_decoder()?)?
-        }
+        _ => still(&bytes, || {
+            let reader = ImageReader::new(Cursor::new(&bytes));
+            reader.with_guessed_format()?.into_decoder()
+        })?,
     };
     let (width, height) = frames[0].buffer().dimensions();
     if width == 0 || height == 0 {
@@ -152,7 +159,11 @@ fn frames_that_fit((width, height): (u32, u32)) -> gpui::Result<usize> {
     }
 }
 
-fn still(mut decoder: impl ImageDecoder) -> gpui::Result<Vec<Frame>> {
+fn still<D: ImageDecoder>(
+    bytes: &[u8],
+    open: impl Fn() -> ImageResult<D>,
+) -> gpui::Result<Vec<Frame>> {
+    let mut decoder = open()?;
     let (width, height) = decoder.dimensions();
     let as_kept = u64::from(width) * u64::from(height) * 4;
     if decoder.total_bytes().max(as_kept) > MAX_STILL_BYTES {
@@ -160,11 +171,79 @@ fn still(mut decoder: impl ImageDecoder) -> gpui::Result<Vec<Frame>> {
     }
     // Cameras save a photo as the sensor saw it, and note which side is up.
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let mut image = DynamicImage::from_decoder(decoder)?;
+    let mut image = match DynamicImage::from_decoder(decoder) {
+        Ok(image) if header::ends_early(bytes) => without_gray_end(image),
+        Ok(image) => image,
+        // Chromium shows nothing of a WebP that ends early.
+        Err(error) if sniff(bytes) == Some(ImageFormat::Webp) => return Err(error.into()),
+        Err(_) => beginning(open)?,
+    };
     image.apply_orientation(orientation);
     let mut pixels = image.into_rgba8();
     blue_first(&mut pixels);
     Ok(vec![Frame::new(pixels)])
+}
+
+/// The decoder of JPEG draws the rows that did not come in this gray. Browsers leave them clear.
+fn without_gray_end(image: DynamicImage) -> DynamicImage {
+    let mut pixels = image.into_rgba8();
+    let missing = pixels.pixels().rev();
+    let missing = missing.take_while(|pixel| **pixel == Rgba([128, 128, 128, 255]));
+    let missing = missing.count() / pixels.width().max(1) as usize;
+    let first = pixels.height() - missing as u32;
+    for row in pixels.rows_mut().skip(first as usize) {
+        row.for_each(|pixel| *pixel = Rgba([0; 4]));
+    }
+    pixels.into()
+}
+
+/// What can be decoded of a damaged image. The rest is transparent, as in a browser.
+fn beginning<D: ImageDecoder>(open: impl Fn() -> ImageResult<D>) -> gpui::Result<DynamicImage> {
+    let over = |ground| {
+        let decoder = open()?;
+        DynamicImage::from_decoder(Tolerant { decoder, ground }).map(DynamicImage::into_rgba8)
+    };
+    // The decoders do not tell how far they came. What they leave alone keeps the ground.
+    let (mut pixels, other) = (over(0)?, over(u8::MAX)?);
+    for (pixel, other) in pixels.pixels_mut().zip(other.pixels()) {
+        if pixel != other {
+            *pixel = Rgba([0; 4]);
+        }
+    }
+    Ok(pixels.into())
+}
+
+/// Decodes over a ground of equal bytes, and takes an error for the end of the image.
+struct Tolerant<D> {
+    decoder: D,
+    ground: u8,
+}
+
+impl<D: ImageDecoder> ImageDecoder for Tolerant<D> {
+    fn dimensions(&self) -> (u32, u32) {
+        self.decoder.dimensions()
+    }
+
+    fn color_type(&self) -> ColorType {
+        self.decoder.color_type()
+    }
+
+    fn read_image(self, pixels: &mut [u8]) -> ImageResult<()> {
+        pixels.fill(self.ground);
+        let color = self.color_type();
+        let is_deep = color.bytes_per_pixel() / color.channel_count() == 2;
+        if self.decoder.read_image(pixels).is_err() && is_deep {
+            // Only the decoder of PNG has such colours. It turns the bytes round at the end.
+            for level in pixels.as_chunks_mut::<2>().0 {
+                *level = u16::from_be_bytes(*level).to_ne_bytes();
+            }
+        }
+        Ok(())
+    }
+
+    fn read_image_boxed(self: Box<Self>, pixels: &mut [u8]) -> ImageResult<()> {
+        (*self).read_image(pixels)
+    }
 }
 
 fn animation(frames: Take<Frames<'_>>) -> gpui::Result<Vec<Frame>> {
@@ -239,12 +318,21 @@ mod tests {
         let error = |bytes: &[u8]| LoadedImage::decode(bytes.to_vec()).err();
         let drawable = include_bytes!("../../tests/fixtures/red.png");
         assert_eq!(error(drawable), None);
-        for bytes in [&b""[..], b"\0\0\0", b"<!DOCTYPE html><html></html>"] {
+        let (cut, unnamed) = (
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"><g>"#,
+            br#"<svg width="5" height="5"/>"#,
+        );
+        for bytes in [
+            &b""[..],
+            b"\0\0\0",
+            b"<!DOCTYPE html><html></html>",
+            cut,
+            unnamed,
+        ] {
             assert_eq!(error(bytes), Some(ImageError::NotAnImage));
         }
         for bytes in [
-            &drawable[..40],
-            b"\0\0\0\x20ftypavif\0\0\0\0",
+            &b"\0\0\0\x20ftypavif\0\0\0\0"[..],
             b"BM\x46\0\0\0",
             b"\0\0\x01\0\x01\0",
         ] {
@@ -253,6 +341,40 @@ mod tests {
                 matches!(error, Some(ImageError::NotDrawable(_))),
                 "{error:?}"
             );
+        }
+    }
+
+    fn file(format: image::ImageFormat, picture: impl Into<DynamicImage>) -> Vec<u8> {
+        let mut file = Vec::new();
+        let picture: DynamicImage = picture.into();
+        picture
+            .write_to(&mut Cursor::new(&mut file), format)
+            .unwrap();
+        file
+    }
+
+    #[test]
+    fn a_picture_that_ends_early_shows_the_part_that_came() {
+        // Noise, so that no format packs it to nothing.
+        let level = |x: u32, y: u32| 100 + (x * 37 + y * 101 + x * y * 53) as u8 % 128;
+        let rgb = image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([level(x, y); 3]));
+        let deep = DynamicImage::ImageRgb8(rgb.clone()).into_rgb16();
+        for (name, file) in [
+            ("png", file(image::ImageFormat::Png, rgb.clone())),
+            ("deep png", file(image::ImageFormat::Png, deep)),
+            ("jpeg", file(image::ImageFormat::Jpeg, rgb.clone())),
+            ("gif", file(image::ImageFormat::Gif, rgb.clone())),
+        ] {
+            let half = file[..file.len() * 6 / 10].to_vec();
+            let loaded = decode(half).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(loaded.natural_size, size(px(64.), px(64.)), "{name}");
+            let pixels = loaded.copies.largest().as_bytes(0).unwrap();
+            // The copy has an edge of one pixel.
+            let pixel = |x: usize, y: usize| &pixels[((y + 1) * 66 + x + 1) * 4..][..4];
+            let first = i32::from(pixel(20, 2)[1]) - i32::from(level(20, 2));
+            assert!(first.abs() < 30, "{name}: {first}");
+            assert_eq!(pixel(20, 2)[3], 255, "{name}");
+            assert_eq!(pixel(20, 62), [0; 4], "{name}");
         }
     }
 

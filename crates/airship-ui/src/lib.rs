@@ -11,6 +11,7 @@ mod focus;
 mod focus_ring;
 mod font_features;
 mod keys;
+mod layers;
 mod modal;
 mod outline;
 mod over_pages;
@@ -19,6 +20,7 @@ mod presses;
 mod probe;
 mod remote_image;
 mod rich_text;
+mod round_box;
 mod round_clip;
 mod scroll_area;
 mod scroll_style;
@@ -36,6 +38,8 @@ pub use focus_ring::FocusRing;
 #[doc(hidden)]
 pub use focus_ring::focus_ring_layer;
 pub use font_features::font_features;
+#[doc(hidden)]
+pub use layers::{Layer, Layers, is_covered};
 pub use modal::{DismissReason, Modal};
 pub use over_pages::{HostPatch, HostShade, OverPages, over_pages};
 #[doc(hidden)]
@@ -49,7 +53,9 @@ pub use remote_image::{
 #[doc(hidden)]
 pub use rich_text::text_baseline;
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
-pub use round_clip::{RoundClip, paint_picture, round_clip};
+#[doc(hidden)]
+pub use round_box::{fit_radii, paint_box};
+pub use round_clip::{Reach, RoundClip, paint_picture, round_clip};
 pub use scroll_area::{BarPress, ScrollArea, ScrollState};
 pub use scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub use select::{Select, SelectColors, SelectEvent, SelectOption};

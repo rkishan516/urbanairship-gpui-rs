@@ -128,6 +128,7 @@ mod foreground;
 mod forms_wiring;
 mod host;
 mod images;
+mod inline_image;
 mod layer;
 mod lifecycle;
 mod notifications;

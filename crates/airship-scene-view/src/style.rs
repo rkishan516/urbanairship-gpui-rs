@@ -6,8 +6,8 @@ use airship_layout::model::{
 };
 use airship_layout::scene::SceneState;
 use gpui::{
-    AlignSelf, BoxShadow, Hsla, Overflow, Pixels, StyleRefinement, Styled, Window, point, px,
-    relative,
+    AlignSelf, BoxShadow, Edges, Hsla, Overflow, Pixels, StyleRefinement, Styled, Window, point,
+    px, relative,
 };
 
 pub(crate) fn hsla(color: Rgba) -> Hsla {
@@ -281,6 +281,33 @@ pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
         .pb(points(margin.bottom.max(0.)))
         .pl(points(left.max(0.)))
         .pr(points(right.max(0.)))
+}
+
+/// The part of `margin` in which the views behind still take presses. As on the web, a margin
+/// belongs to the view along the axes on which its size is a part of the parent.
+pub(crate) fn open_edges(size: Size, margin: Margin, is_rtl: bool) -> Edges<Pixels> {
+    let (left, right) = left_and_right(margin, is_rtl);
+    let open = |dimension, margin: f64| match dimension {
+        Dimension::Percent(_) => px(0.),
+        Dimension::Points(_) | Dimension::Auto => points(margin.max(0.)),
+    };
+    Edges {
+        top: open(size.height, margin.top),
+        bottom: open(size.height, margin.bottom),
+        left: open(size.width, left),
+        right: open(size.width, right),
+    }
+}
+
+/// These edges of a view with its margin, counted from the view without it.
+pub(crate) fn less(edges: Edges<Pixels>, margin: Margin, is_rtl: bool) -> Edges<Pixels> {
+    let (left, right) = left_and_right(margin, is_rtl);
+    Edges {
+        top: edges.top - points(margin.top),
+        bottom: edges.bottom - points(margin.bottom),
+        left: edges.left - points(left),
+        right: edges.right - points(right),
+    }
 }
 
 /// Pulls the wrapper of a view over its surroundings where `margin` is negative.
