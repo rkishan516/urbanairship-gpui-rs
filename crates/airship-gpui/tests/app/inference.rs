@@ -89,8 +89,8 @@ fn survey() -> Value {
 
 impl App {
     /// The answer to `feedback` in the form result that the app sends. This reads the requests
-    /// and not what the server kept, because the server of the tests knows only what the Web
-    /// SDK sends, and that never has an `ai_inference`.
+    /// and not what the server kept, because the server of the tests knows only what Web SDK
+    /// 2.25.2 sends, and that has no `ai_inference`.
     fn sends_with_the_form(&mut self) -> Value {
         self.click("send");
         let result = self.until("form result", |app| {

@@ -117,7 +117,7 @@ pub trait SceneExtensions: 'static {
     /// text input, as in the Web SDK. Asked when a message opens.
     ///
     /// With a model, the result of a form says what the model made of a text, as the Android
-    /// SDK reports it. The Web SDK never sends that.
+    /// SDK reports it. Web SDK 2.25.2 sends no such thing.
     fn text_model(&self) -> Option<bool> {
         None
     }
