@@ -856,7 +856,9 @@ async fn a_refused_request_counts_though_the_sdk_recovers_from_it() {
         .filter(|(_, path, _)| path.starts_with(listing))
         .map(|(_, _, status)| status)
         .collect();
-    assert_eq!(answers, [200, 401], "{}", run.printed);
+    // A second refresh can follow, answered with 304, depending on how fast the answers come.
+    let count = |status| answers.iter().filter(|it| **it == status).count();
+    assert_eq!((count(200), count(401)), (1, 1), "{}", run.printed);
     assert_eq!(run.code, 1, "{}", run.printed);
     let problems = run.problems();
     assert_eq!(problems.len(), 1, "{problems:?}");

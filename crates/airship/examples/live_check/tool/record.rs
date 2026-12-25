@@ -25,7 +25,7 @@ const RECORDER: &str = "gpui";
 const REDACTED: &str = "<redacted>";
 const STILL_OPEN: &str = "no answer by the end of the run";
 /// Where the server lists what the project has set up.
-const REMOTE_DATA: &str = "/api/remote-data";
+const LISTINGS: [&str; 2] = ["/api/remote-data/app/", "/api/remote-data-contact/"];
 /// The paths that end with the id of a contact, up to that id.
 const ABOUT_A_CONTACT: [&str; 5] = [
     "/api/contacts/",
@@ -285,7 +285,7 @@ impl Recorder {
             entry.line.response_body = body;
         }
         if let (Some(200), Ok(response)) = (status, &answer)
-            && entry.line.path.starts_with(REMOTE_DATA)
+            && LISTINGS.iter().any(|it| entry.line.path.starts_with(it))
         {
             state.listings.push(Listing {
                 seq,
@@ -769,6 +769,10 @@ mod tests {
             .await
             .unwrap();
         bench.get("/api/other").await.unwrap();
+        bench
+            .get("/api/remote-data/deferred/key/web/one-message")
+            .await
+            .unwrap();
 
         let listings = bench.recorder.listings();
         assert_eq!(listings.len(), 1);
