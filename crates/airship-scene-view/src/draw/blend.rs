@@ -19,7 +19,8 @@ pub(super) fn paint(color: Rgba, opacity: f32) -> Paint {
 }
 
 pub(super) fn color([red, green, blue, alpha]: Paint) -> Rgba {
-    let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+    // The cast stops at 0 and 255.
+    let channel = |value: f32| (value * 255. + 0.5) as u8;
     Rgba {
         red: channel(red),
         green: channel(green),
@@ -98,10 +99,10 @@ pub(super) fn over(mode: BlendMode) -> impl Fn(Paint, Paint) -> Paint {
     let mix = mix(mode);
     move |below, above| {
         let (under, cover) = (below[3], above[3]);
-        let alpha = cover + under * (1. - cover);
-        if alpha <= 0. {
-            return CLEAR;
+        if under <= 0. {
+            return above;
         }
+        let alpha = cover + under * (1. - cover);
         let channel = |index: usize| {
             let (below, above) = (below[index], above[index]);
             let mixed = (1. - under) * above + under * mix(below, above);
@@ -167,8 +168,18 @@ mod tests {
     }
 
     #[test]
+    fn two_partly_clear_layers_are_more_solid_together() {
+        let shown = over(BlendMode::Multiply)(paint(BLUE, 0.5), paint(RED, 0.5));
+        let expected = Rgba {
+            alpha: 0.75,
+            ..Rgba::opaque(113, 94, 92)
+        };
+        assert_eq!(color(shown), expected);
+    }
+
+    #[test]
     fn two_clear_layers_make_nothing() {
         let clear = paint(RED, 0.);
-        assert_eq!(over(BlendMode::Screen)(clear, clear), CLEAR);
+        assert_eq!(over(BlendMode::Screen)(clear, clear), clear);
     }
 }
