@@ -5,7 +5,9 @@ use std::{
 };
 
 use airship_core::{
-    Feature, HttpRequest, HttpResponse, MemoryStorage, PARITY_VERSION, Storage, SystemClock,
+    Config, Feature, HttpRequest, HttpResponse, MemoryStorage, PARITY_VERSION, Storage,
+    SystemClock,
+    config::Credential,
     seams::AppEvent,
     testing::{TEST_EPOCH_MS, TestHarness, harness, harness_with, json_response, test_config},
 };
@@ -743,6 +745,32 @@ async fn airship_can_switch_features_off_and_on_again() {
     assert_eq!(second.context.privacy.enabled().len(), Feature::ALL.len());
     assert!(config.has_changed().unwrap());
     assert!(config.borrow_and_update().disabled_features.is_empty());
+}
+
+#[tokio::test]
+async fn the_stored_app_listing_counts_only_for_its_own_app_key() {
+    let first = harness();
+    serve(
+        &first,
+        "app_config",
+        json!({ "disabled_features": ["push"] }),
+    );
+    remote_data(&first).refresh().await.unwrap();
+
+    let other_app = Config::builder("other-app-key", Credential::Token("test-token".into()));
+    for (config, shown, is_push_on) in [
+        (test_config(), &["app_config"][..], false),
+        (other_app, &[][..], true),
+    ] {
+        let next = harness_with(config, first.storage.clone());
+        let privacy = &next.context.privacy;
+        restore_remote_switches(&next.context);
+        assert_eq!(privacy.is_enabled(Feature::Push), is_push_on);
+        let remote = remote_data(&next);
+        assert_eq!(types(&remote), shown);
+        assert_eq!(remote.watch().borrow().is_loaded, !is_push_on);
+        assert_eq!(privacy.is_enabled(Feature::Push), is_push_on);
+    }
 }
 
 #[tokio::test]
