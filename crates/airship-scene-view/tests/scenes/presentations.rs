@@ -305,3 +305,24 @@ fn escape_in_a_banner_dismisses_it(cx: &mut TestAppContext) {
     scene.wait(0.5);
     assert!(scene.is_dismissed());
 }
+
+/// The longer side of the window says which size class it has.
+#[gpui::test]
+fn a_tall_window_is_not_small(cx: &mut TestAppContext) {
+    let place = |width: u32| json!({ "size": { "width": width, "height": 100 } });
+    let selectors = json!({ "placement_selectors": [
+        { "window_size": "small", "placement": place(100) },
+        { "window_size": "medium", "placement": place(200) },
+        { "window_size": "large", "placement": place(300) },
+    ] });
+    let view = modal(place(50), selectors, empty("#FFFFFF"));
+    let mut scene = Scene::open(cx, layout(&view));
+    for (window, expected) in [
+        ([600., 1023.], 100.),
+        ([600., 1024.], 200.),
+        ([900., 1920.], 300.),
+    ] {
+        scene.resize_window(window[0], window[1]);
+        assert_eq!(scene.at("panel").size.width, px(expected), "{window:?}");
+    }
+}

@@ -104,7 +104,8 @@ A page that hosts embedded scenes names a place and an embedded id; the scene wi
 A selector may test `platform`, `dark_mode`, `window_size` (`small`, `medium`, `large`),
 `orientation` and `environment_conditions` (name to value). All stated tests must pass.
 
-On web a window is medium from 1024 and large from 1920 points of width. The application can set
+On web a window is medium from 1024 and large from 1920 points of its longer side, whichever that is. A
+square window is portrait. The application can set
 other limits, here `Environment::breakpoints`. Web can also switch off dark mode matching, which is
 `dark_mode: false`, and skips the orientation test while the orientation is locked, which does not
 occur on a desktop. The scene platform defaults to `web`.
