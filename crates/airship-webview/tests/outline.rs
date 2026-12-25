@@ -132,3 +132,35 @@ fn a_web_view_that_is_scrolled_away_shows_nothing() {
     };
     assert_eq!(Outline::of(&web, &[], 1.), Some(Outline::default()));
 }
+
+#[test]
+fn the_mouse_is_kept_from_what_lies_under_a_faint_layer() {
+    let web = round(place(100., 50., 300., 200.), 20.);
+    let layer = |left, top, width, height| patch(place(left, top, width, height));
+    // Half of it lies beside the web view, and only 100 of its height shows.
+    let mut right = layer(250., 0., 300., 300.);
+    right.visible = place(250., 100., 300., 100.);
+    let low = layer(100., 240., 50., 50.);
+    let button = layer(300., 120., 40., 20.);
+    let kept = |shades: &[HostPatch], scale| Outline::shaded(&web, shades, &[button], scale);
+    let outline = kept(&[right, low], 1.).unwrap();
+    for (what, x, y, is_kept) in [
+        ("the layer", 160, 60, true),
+        ("its edge", 150, 50, true),
+        ("left of it", 149, 60, false),
+        ("above what shows of it", 160, 49, false),
+        ("below what shows of it", 160, 150, false),
+        ("a solid button on it", 210, 80, false),
+        ("beside the button", 199, 80, true),
+        ("a second layer", 40, 195, true),
+        ("where the web view is round", 0, 199, false),
+        ("beside the web view", 300, 60, false),
+    ] {
+        assert_eq!(outline.shows_at(x, y), is_kept, "{what}");
+    }
+    let outline = kept(&[right], 1.5).unwrap();
+    assert!(outline.shows_at(225, 75) && !outline.shows_at(224, 75));
+
+    assert_eq!(kept(&[], 1.), None);
+    assert_eq!(kept(&[layer(0., 0., 100., 300.)], 1.), None);
+}

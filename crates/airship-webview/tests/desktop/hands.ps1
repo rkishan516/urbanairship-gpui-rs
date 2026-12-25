@@ -1,5 +1,5 @@
 # Presses and looks as a user would, in the window with the given title on the desktop of this process.
-# Reads one command a line, "press <x> <y>" or "color <x> <y>" with pixels of the window's inside, and answers with one line.
+# Reads one command a line, "press <x> <y>", "wheel <x> <y>" or "color <x> <y>" with pixels of the window's inside, and answers with one line.
 param([string]$Title)
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
@@ -25,24 +25,37 @@ public static class Hands {
         return window;
     }
 
-    // The message goes to the window that lies there, which is where the mouse would send it.
-    public static void Press(string title, int x, int y) {
+    // The window that lies there, which is where the mouse would send its messages.
+    static IntPtr Under(string title, int x, int y, out At screen, out At own) {
         IntPtr under = Window(title);
-        At screen = new At { X = x, Y = y };
+        screen = new At { X = x, Y = y };
         ClientToScreen(under, ref screen);
-        At own;
         while (true) {
             own = screen;
             ScreenToClient(under, ref own);
             IntPtr child = ChildWindowFromPointEx(under, own, 1 | 2 | 4);
-            if (child == IntPtr.Zero || child == under) break;
+            if (child == IntPtr.Zero || child == under) return under;
             under = child;
         }
-        IntPtr place = (IntPtr)((own.Y << 16) | (own.X & 0xFFFF));
+    }
+
+    static IntPtr Pair(int low, int high) { return (IntPtr)((high << 16) | (low & 0xFFFF)); }
+
+    public static void Press(string title, int x, int y) {
+        At screen, own;
+        IntPtr under = Under(title, x, y, out screen, out own);
+        IntPtr place = Pair(own.X, own.Y);
         PostMessageW(under, 0x0200, IntPtr.Zero, place);
         PostMessageW(under, 0x0201, (IntPtr)1, place);
         Thread.Sleep(20);
         PostMessageW(under, 0x0202, IntPtr.Zero, place);
+    }
+
+    // One notch down.
+    public static void Wheel(string title, int x, int y) {
+        At screen, own;
+        IntPtr under = Under(title, x, y, out screen, out own);
+        PostMessageW(under, 0x020A, Pair(0, -120), Pair(screen.X, screen.Y));
     }
 
     public static string Color(string title, int x, int y) {
@@ -65,6 +78,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $verb, $x, $y = $line.Split(' ')
     try {
         if ($verb -eq 'press') { [Hands]::Press($Title, $x, $y); $answer = 'done' }
+        elseif ($verb -eq 'wheel') { [Hands]::Wheel($Title, $x, $y); $answer = 'done' }
         else { $answer = [Hands]::Color($Title, $x, $y) }
     } catch { $answer = 'failed: ' + $_.Exception.GetBaseException().Message }
     [Console]::Out.WriteLine($answer)

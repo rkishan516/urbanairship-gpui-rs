@@ -144,6 +144,12 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
         &mut run, &hands, ours
     ));
     case!(hosted::a_page_shows_through_faint_colours_that_take_the_mouse(&mut run, &hands, ours));
+    case!(hosted::a_faint_layer_takes_the_mouse_where_it_lies(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::a_faint_layer_takes_the_mouse_where_it_moved(
+        &mut run, &hands, ours
+    ));
     case!(hosted::the_disc_of_a_close_button_shows_once_over_its_page(
         &mut run, &hands, ours
     ));
@@ -350,7 +356,10 @@ fn web_views() -> Vec<w::HWND> {
     let _ = w::EnumThreadWindows(w::GetCurrentThreadId(), |top: w::HWND| {
         if top.GetWindowText().is_ok_and(|title| title == TITLE) {
             top.EnumChildWindows(|child: w::HWND| {
-                if child.GetParent().is_ok_and(|parent| parent == top) {
+                let is_curtain = child
+                    .GetClassName()
+                    .is_ok_and(|class| class == "AirshipCurtain");
+                if !is_curtain && child.GetParent().is_ok_and(|parent| parent == top) {
                     found.push(child);
                 }
                 true

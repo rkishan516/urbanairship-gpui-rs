@@ -2,7 +2,7 @@
 //! what the scene paints over it.
 
 use airship_gpui::scene_view::HostPatch;
-use gpui::{Corners, Pixels};
+use gpui::{Bounds, Corners, Pixels};
 
 /// Pixels of the screen, counted from the corner of the web view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +14,15 @@ pub struct Area {
 }
 
 impl Area {
+    pub(crate) fn on_screen(bounds: Bounds<Pixels>, scale: f32) -> Self {
+        Self {
+            left: to_screen(bounds.left(), scale),
+            top: to_screen(bounds.top(), scale),
+            right: to_screen(bounds.right(), scale),
+            bottom: to_screen(bounds.bottom(), scale),
+        }
+    }
+
     fn is_empty(self) -> bool {
         self.left >= self.right || self.top >= self.bottom
     }
@@ -60,6 +69,28 @@ impl Outline {
         Some(Self { shows, holes })
     }
 
+    /// The part of what shows that lies under `shades`. `None` when they leave all of it free.
+    pub fn shaded(
+        web: &HostPatch,
+        shades: &[HostPatch],
+        covers: &[HostPatch],
+        scale: f32,
+    ) -> Option<Self> {
+        let from = [web.bounds.left(), web.bounds.top()].map(|at| to_screen(at, scale));
+        let seen = areas(web, from, scale);
+        let shows: Vec<_> = shades
+            .iter()
+            .flat_map(|shade| areas(shade, from, scale))
+            .flat_map(|area| seen.iter().map(move |part| part.intersect(area)))
+            .filter(|area| !area.is_empty())
+            .collect();
+        let holes = covers.iter().flat_map(|cover| areas(cover, from, scale));
+        (!shows.is_empty()).then(|| Self {
+            shows,
+            holes: holes.collect(),
+        })
+    }
+
     pub fn shows_at(&self, x: i32, y: i32) -> bool {
         let is_in = |areas: &[Area]| areas.iter().any(|area| area.contains(x, y));
         is_in(&self.shows) && !is_in(&self.holes)
@@ -72,13 +103,13 @@ fn to_screen(at: Pixels, scale: f32) -> i32 {
 
 /// A rectangle for the middle of `patch`, and one for each step of its round corners.
 fn areas(patch: &HostPatch, from: [i32; 2], scale: f32) -> Vec<Area> {
-    let on_screen = |bounds: gpui::Bounds<Pixels>| {
-        let (left, top) = (bounds.left(), bounds.top());
+    let on_screen = |bounds: Bounds<Pixels>| {
+        let area = Area::on_screen(bounds, scale);
         Area {
-            left: to_screen(left, scale) - from[0],
-            top: to_screen(top, scale) - from[1],
-            right: to_screen(bounds.right(), scale) - from[0],
-            bottom: to_screen(bounds.bottom(), scale) - from[1],
+            left: area.left - from[0],
+            top: area.top - from[1],
+            right: area.right - from[0],
+            bottom: area.bottom - from[1],
         }
     };
     let whole = on_screen(patch.bounds);

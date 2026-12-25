@@ -11,7 +11,7 @@ use std::{
 };
 
 use airship_webview::WebContent;
-use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px, size};
 use serde_json::{Value, json};
 use winsafe::{self as w, co};
 
@@ -282,6 +282,195 @@ async fn a_page_below_veils_takes_no_press(
         .await
 }
 
+/// A page that says when it is pressed, and that opens a window as soon as it may.
+fn page_that_feels(ours: &Server, name: &str) -> Value {
+    web(&ours.page(
+        name,
+        &format!(
+            "document.documentElement.style.background = '#00ff00'; \
+             document.addEventListener('mousedown', () => say('{name} pressed')); \
+             setInterval(() => window.open('https://example.com/{name}'), 100); \
+             say('{name} up');"
+        ),
+    ))
+}
+
+/// Red that lets through what is under it. A tap on it shows the flag of [`with_flag`].
+fn veil(kind: &str, alpha: f32) -> Value {
+    let mut red = color("#FF0000");
+    red["default"]["alpha"] = json!(alpha);
+    let raise = json!({ "type": "set", "key": "raised", "value": true });
+    let mut veil = json!({
+        "type": kind, "background_color": red,
+        "event_handlers": [{ "type": "tap", "state_actions": [raise] }],
+    });
+    match kind {
+        "container" => veil["items"] = json!([]),
+        "button_layout" => {
+            veil["identifier"] = json!("veil");
+            veil["view"] = json!({ "type": "empty_view" });
+        }
+        _ => {}
+    }
+    veil
+}
+
+fn at(horizontal: &str, width: &str, view: Value) -> Value {
+    json!({
+        "position": { "horizontal": horizontal, "vertical": "center" },
+        "size": { "width": width, "height": "100%" },
+        "view": view,
+    })
+}
+
+/// A blue square at the top left of the scene, once something under a veil was tapped.
+fn with_flag(view: Value) -> Value {
+    json!({ "type": "state_controller", "view": { "type": "container", "items": [
+        at("center", "100%", view),
+        {
+            "position": { "horizontal": "start", "vertical": "top" },
+            "size": { "width": 20, "height": 20 },
+            "view": {
+                "type": "empty_view", "background_color": color("#0000FF"),
+                "visibility": { "default": false, "invert_when_state_matches": {
+                    "scope": ["raised"], "value": { "equals": true },
+                } },
+            },
+        },
+    ] } })
+}
+
+const FLAG: (f32, f32) = (70., 70.);
+const BLUE: [u8; 3] = [0, 0, 255];
+
+/// Presses the scene over a page, where the page is to hear nothing of it, and then `free`,
+/// where nothing lies over the page.
+async fn only_the_scene_is_pressed(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+    name: &str,
+    veiled: (f32, f32),
+    free: Option<(f32, f32)>,
+) -> Outcome {
+    let (x, y) = run.pixels(veiled.0, veiled.1)?;
+    hands.press(x, y).await?;
+    until_shows(run, hands, FLAG, BLUE)
+        .await
+        .map_err(|error| format!("the scene heard no tap: {error}"))?;
+    run.wait(Duration::from_millis(200)).await;
+    let pressed = format!("{name}%20pressed");
+    let window = format!("https://example.com/{name}");
+    check("the page was not pressed", !ours.heard(&pressed))?;
+    check("the page may open no window", !run.told(&window))?;
+    let Some((x, y)) = free else {
+        return Ok(());
+    };
+    let (x, y) = run.pixels(x, y)?;
+    hands.press(x, y).await?;
+    run.until("the free part of the page is pressed", |run| {
+        ours.heard(&pressed) && run.told(&window)
+    })
+    .await
+}
+
+pub async fn a_faint_layer_takes_the_mouse_where_it_lies(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    let half = |kind, alpha| vec![at("end", "50%", veil(kind, alpha))];
+    let plain = |alpha| {
+        let mut plain = veil("container", alpha);
+        plain["event_handlers"].take();
+        plain
+    };
+    let cases = [
+        ("clear", half("container", 0.), true),
+        ("faint", half("container", 0.5), true),
+        ("solid", half("container", 1.), true),
+        ("clearbutton", half("button_layout", 0.), true),
+        ("faintbutton", half("button_layout", 0.5), true),
+        (
+            "several",
+            vec![
+                at("end", "75%", plain(0.5)),
+                at("end", "50%", veil("container", 0.)),
+            ],
+            true,
+        ),
+        (
+            "clearwhole",
+            vec![at("center", "100%", veil("container", 0.))],
+            false,
+        ),
+    ];
+    for (name, veils, has_free_part) in cases {
+        let page = at("center", "100%", page_that_feels(ours, name));
+        let items: Vec<_> = [page].into_iter().chain(veils).collect();
+        run.open(scene(with_flag(
+            json!({ "type": "container", "items": items }),
+        )))?;
+        run.until("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+            .await?;
+        let free = has_free_part.then_some((100., 210.));
+        only_the_scene_is_pressed(run, hands, ours, name, (280., 210.), free)
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+    }
+    Ok(())
+}
+
+pub async fn a_faint_layer_takes_the_mouse_where_it_moved(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    // The veil lies 200 to 300 below the top of a page of 500, in a scene of 300.
+    let below = json!({
+        "position": { "horizontal": "center", "vertical": "top" },
+        "margin": { "top": 200 },
+        "size": { "width": "100%", "height": 100 },
+        "view": veil("container", 0.5),
+    });
+    let page = at("center", "100%", page_that_feels(ours, "moved"));
+    let content = json!({ "type": "linear_layout", "direction": "vertical", "items": [{
+        "size": { "width": "100%", "height": 500 },
+        "view": { "type": "container", "items": [page, below] },
+    }] });
+    run.open(scene(with_flag(json!({
+        "type": "scroll_layout", "direction": "vertical", "view": content,
+    }))))?;
+    run.until("the page loaded", |_| ours.heard("moved%20up"))
+        .await?;
+    let green = [0, 255, 0];
+    let veiled = [128, 128, 0];
+    until_shows(run, hands, (280., 170.), green).await?;
+    until_shows(run, hands, (280., 310.), veiled).await?;
+    let (x, y) = run.pixels(280., 310.)?;
+    hands.wheel(x, y).await?;
+    until_shows(run, hands, (280., 170.), veiled).await?;
+    run.stage(|_, window, _| window.resize(size(px(520.), px(420.))))?;
+    // The scene is in the middle of the window, so it went 50 to the right.
+    until_shows(run, hands, (120., 170.), veiled).await?;
+    let flag = (FLAG.0 + 50., FLAG.1);
+    let outcome = async {
+        let (x, y) = run.pixels(120., 170.)?;
+        hands.press(x, y).await?;
+        until_shows(run, hands, (flag.0, flag.1), BLUE).await?;
+        check("the page was not pressed", !ours.heard("moved%20pressed"))?;
+        let (x, y) = run.pixels(120., 300.)?;
+        hands.press(x, y).await?;
+        run.until("the page is pressed where the layer was", |_| {
+            ours.heard("moved%20pressed")
+        })
+        .await
+    }
+    .await;
+    run.stage(|_, window, _| window.resize(size(px(420.), px(420.))))?;
+    outcome
+}
+
 pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
     run: &mut Run<'_>,
     hands: &Hands,
@@ -294,6 +483,12 @@ pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
     // On the white disc of 70 %, above the cross.
     let at = run.pixels(336., 74.)?;
     until_color(run, hands, at, [179, 255, 179]).await
+}
+
+/// The same with a place in the coordinates of the window.
+async fn until_shows(run: &mut Run<'_>, hands: &Hands, at: (f32, f32), wanted: [u8; 3]) -> Outcome {
+    let at = run.pixels(at.0, at.1)?;
+    until_color(run, hands, at, wanted).await
 }
 
 async fn until_color(run: &Run<'_>, hands: &Hands, (x, y): (i32, i32), wanted: [u8; 3]) -> Outcome {

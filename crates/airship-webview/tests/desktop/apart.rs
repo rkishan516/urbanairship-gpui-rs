@@ -138,7 +138,16 @@ impl Hands {
     }
 
     pub async fn press(&self, x: i32, y: i32) -> Result<(), String> {
-        match self.ask(format!("press {x} {y}")).await.as_str() {
+        self.act(format!("press {x} {y}")).await
+    }
+
+    /// Turns the mouse wheel down by one notch.
+    pub async fn wheel(&self, x: i32, y: i32) -> Result<(), String> {
+        self.act(format!("wheel {x} {y}")).await
+    }
+
+    async fn act(&self, words: String) -> Result<(), String> {
+        match self.ask(words).await.as_str() {
             "done" => Ok(()),
             other => Err(other.to_owned()),
         }

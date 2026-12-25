@@ -902,8 +902,8 @@ fn a_host_view_hears_which_colours_let_it_through(cx: &mut TestAppContext) {
     };
     let mut lower = empty("#000000");
     lower["background_color"] = faint("#000000", 0.5);
-    let mut unseen = lower.clone();
-    unseen["background_color"] = faint("#000000", 0.);
+    let mut clear = lower.clone();
+    clear["background_color"] = faint("#000000", 0.);
     let upper = json!({ "type": "container", "items": [], "backgrounds": [
         { "type": "color", "color": faint("#FF0000", 0.25) },
     ] });
@@ -911,7 +911,7 @@ fn a_host_view_hears_which_colours_let_it_through(cx: &mut TestAppContext) {
         whole(lower.clone()),
         whole(web_page()),
         (json!(50), json!(40), lower),
-        whole(unseen),
+        (json!(40), json!(30), clear),
         (json!(30), json!(20), upper),
     ]);
     let scene = Scene::with(cx, layout, pages(&place), |_| {});
@@ -920,9 +920,14 @@ fn a_host_view_hears_which_colours_let_it_through(cx: &mut TestAppContext) {
     assert_eq!(place.covers(), []);
     let shades = place.shades();
     let sizes: Vec<_> = shades.iter().map(|it| it.patch.visible.size).collect();
-    assert_eq!(sizes, [size(px(50.), px(40.)), size(px(30.), px(20.))]);
+    assert_eq!(
+        sizes,
+        [(50., 40.), (40., 30.), (30., 20.)].map(|(width, height)| size(px(width), px(height)))
+    );
     assert_eq!(shades[0].color, gpui::black().opacity(0.5));
-    let upper = shades[1].color;
+    // It takes the mouse, though nobody sees it.
+    assert_eq!(shades[1].color.a, 0.);
+    let upper = shades[2].color;
     assert!((upper.a - 0.25).abs() < 0.01 && upper.s > 0.99, "{upper:?}");
     drop(scene);
 }

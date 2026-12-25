@@ -46,7 +46,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 tracing = "0.1"
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
-winsafe = { version = "0.0.29", features = ["gdi"] }
+winsafe = { version = "0.0.29", features = ["gdi", "gui"] }
 wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 
 [workspace.lints.rust]

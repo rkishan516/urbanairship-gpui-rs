@@ -362,7 +362,8 @@ The page is left out where the layer is, so a layer that lets the app shine thro
 
 A plain colour that lets a page through, such as the shade behind a message or a half-transparent background in a scene, is drawn by the page itself. This has limits:
 
-- The page takes no clicks where the colour is.
+- The colour takes the mouse, not the page: a tap on it runs what the scene has there, and the wheel does not scroll the page. A colour with an alpha of 0 does the same. A part of a scene without any background leaves the mouse to the page, where the Web SDK takes it.
+- Over a colour that covers a part of a page, the mouse pointer keeps the shape that it had.
 - Text or a button on top of the colour stands in a rectangle without the page.
 - Where the page itself is transparent, and in the bars beside a video, the colour shows twice.
 - A page that is still loading gets the colour when it has loaded.
@@ -720,6 +721,7 @@ Web pages and videos, with the crate `airship-webview`:
 
 - Buttons and texts that a scene puts over a page or a video show. So does what the SDK itself draws over the window. Your own layers need `airship_gpui::over_pages` for that.
 - The shade of a modal message also darkens the page of an embedded one.
+- A button or a tappable box with a see-through background works over a page, and the page hears nothing of the tap.
 - Pages and videos have the round corners of their frame, and tab reaches them.
 - A video in a video controller starts by itself and without sound, whatever its own options say.
 - A video without controls leaves the mouse to the scene. A video stands still while its story is paused.
