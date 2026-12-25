@@ -85,11 +85,14 @@ impl Field {
         }
     }
 
-    /// The code in front of the field when there is only one country.
+    /// The code in front of the field when there is only one country. The United States and
+    /// Canada get none, as in the Web SDK.
     pub fn calling_code(&self) -> Option<SharedString> {
         match &self.kind {
             FieldKind::Phone { channel, .. } => match channel.countries.as_slice() {
-                [country] => Some(format!("+{}", country.calling_code).into()),
+                [country] if !country.is_north_american() => {
+                    Some(format!("+{}", country.calling_code).into())
+                }
                 _ => None,
             },
             FieldKind::Email(_) => None,

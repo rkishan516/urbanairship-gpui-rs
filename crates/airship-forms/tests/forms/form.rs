@@ -14,6 +14,7 @@ use serde_json::json;
 use crate::support::{Computer, Sent, Server, click, fill, press, quit, says, settle, show};
 
 const INVALID_EMAIL: &str = "Enter an email address like";
+const INVALID_PHONE: &str = "Enter a complete phone number";
 const TERMS_REQUIRED: &str = "Accept the terms";
 
 fn options(channels: FormChannels) -> SubscriptionOptions {
@@ -246,11 +247,74 @@ fn phone_numbers_follow_the_chosen_country(cx: &mut TestAppContext) {
     fill(page.cx, "phone", "020 7946 0958");
     click(page.cx, "terms");
     click(page.cx, "submit");
-    assert!(says(page.cx, "Enter a complete phone number"));
+    assert!(says(page.cx, INVALID_PHONE));
 
     click(page.cx, "country");
     press(page.cx, "down enter");
-    assert!(!says(page.cx, "Enter a complete phone number"));
+    assert!(!says(page.cx, INVALID_PHONE));
+    click(page.cx, "submit");
+    assert_eq!(
+        page.server.sent(),
+        [Sent::Sms("442079460958".into(), "15035550100".into())]
+    );
+}
+
+fn sms_only(countries: impl IntoIterator<Item = Country>) -> SubscriptionOptions {
+    let channel = SmsChannel::new("15035550100");
+    let channel = countries.into_iter().fold(channel, SmsChannel::country);
+    options(FormChannels::Sms(channel))
+}
+
+#[gpui::test]
+fn a_north_american_number_is_checked_as_on_the_web(cx: &mut TestAppContext) {
+    for country in [Country::united_states(), Country::canada()] {
+        let page = open(cx, sms_only([country]));
+        assert!(
+            !says(page.cx, "+1"),
+            "the web shows no code beside the field"
+        );
+        click(page.cx, "terms");
+
+        fill(page.cx, "phone", "503/555/0142");
+        click(page.cx, "submit");
+        assert!(says(page.cx, INVALID_PHONE));
+        assert_eq!(page.server.sent(), []);
+
+        fill(page.cx, "phone", "+1 (503) 555-0142");
+        click(page.cx, "submit");
+        assert_eq!(
+            page.server.sent(),
+            [Sent::Sms("15035550142".into(), "15035550100".into())]
+        );
+    }
+}
+
+#[gpui::test]
+fn a_form_without_a_country_takes_a_number_in_full(cx: &mut TestAppContext) {
+    let page = open(cx, sms_only([]));
+    click(page.cx, "terms");
+    // The web takes neither the zeros that stand for a plus sign nor a national number.
+    for national in ["0044 20 7946 0958", "020 7946 0958"] {
+        fill(page.cx, "phone", national);
+        click(page.cx, "submit");
+        assert!(says(page.cx, INVALID_PHONE), "{national}");
+    }
+    assert_eq!(page.server.sent(), []);
+
+    fill(page.cx, "phone", "+44 20 7946 0958");
+    click(page.cx, "submit");
+    assert_eq!(
+        page.server.sent(),
+        [Sent::Sms("442079460958".into(), "15035550100".into())]
+    );
+}
+
+#[gpui::test]
+fn another_country_shows_its_code_and_takes_a_national_number(cx: &mut TestAppContext) {
+    let page = open(cx, sms_only([Country::new("GB", "United Kingdom", "44")]));
+    assert!(says(page.cx, "+44"));
+    fill(page.cx, "phone", "020 7946 0958");
+    click(page.cx, "terms");
     click(page.cx, "submit");
     assert_eq!(
         page.server.sent(),
