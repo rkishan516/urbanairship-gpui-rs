@@ -1,6 +1,7 @@
 //! Messages that show when something happens.
 
 use std::{
+    fmt::Debug,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +11,7 @@ use std::{
 
 use airship::{
     CustomEvent, DisplayDelegate, DisplayOutcome, Feature, MessageDetails, Resolution,
-    ScheduleState,
+    ScheduleState, ScheduleStatus,
     layout::scene::{SceneEvent, Swipe},
 };
 use async_trait::async_trait;
@@ -40,18 +41,33 @@ impl App {
 
     /// Waits until the schedule of the message with this name is in `state`.
     async fn until_state(&self, name: &str, state: ScheduleState) {
+        self.until_schedule_status(name, |it| it.state, state).await;
+    }
+
+    /// Waits until the schedule of the message with this name has run `count` times.
+    async fn until_executions(&self, name: &str, count: u64) {
+        self.until_schedule_status(name, |it| it.execution_count, count)
+            .await;
+    }
+
+    async fn until_schedule_status<T: PartialEq + Debug>(
+        &self,
+        name: &str,
+        read: impl Fn(&ScheduleStatus) -> T,
+        wanted: T,
+    ) {
         let mut last = None;
         for _ in 0..100 {
             let schedules = self.airship.in_app().schedules();
             let schedules = self.wait_for(schedules).await.unwrap();
             let schedule = schedules.iter().find(|it| it.name.as_deref() == Some(name));
-            last = schedule.map(|it| it.state);
-            if last == Some(state) {
+            last = schedule.map(&read);
+            if last.as_ref() == Some(&wanted) {
                 return;
             }
             self.settle().await;
         }
-        panic!("{name} is {last:?}, not {state:?}");
+        panic!("{name} is {last:?}, not {wanted:?}");
     }
 
     /// Starts as an app does that decides later when messages may show and what is collected.
@@ -500,6 +516,42 @@ async fn what_the_device_has_shown_counts_for_the_user_who_comes_next() {
     app.open_screen("timetable").await;
     let display = app.next_display().await;
     assert_eq!(display.message.message.name, "timetable");
+    display.close(DisplayOutcome::Finished);
+    app.finish().await;
+}
+
+/// Pins what happens today. The Android SDK judges the audience only once a pause has ended, and
+/// the documentation of the Web SDK does not say when it does.
+#[tokio::test]
+async fn who_may_see_a_message_is_decided_when_it_is_triggered_not_when_it_shows() {
+    let world = World::new().await;
+    let label = json!({ "type": "label", "text": "Fog", "text_appearance": { "font_size": 16 } });
+    let mut for_crew = scene_on_screen("roster", label);
+    for_crew["audience"] = json!({ "tags": { "tag": "crew" } });
+    let messages = json!({ "in_app_messages": [for_crew] });
+    world
+        .server
+        .set_remote_data_payload("in_app_messages", messages);
+    let app = world.launch();
+    app.create_channel().await;
+    let in_app = app.airship.in_app();
+    let tags = || app.airship.channel().edit_tags();
+
+    in_app.pause();
+    app.open_screen("roster").await;
+    app.until_executions("roster", 1).await;
+    tags().add("device", ["crew"]).apply().unwrap();
+    in_app.resume();
+    assert!(!app.has_display().await, "a later tag let it through");
+
+    in_app.pause();
+    app.open_screen("home").await;
+    app.open_screen("roster").await;
+    app.until_state("roster", ScheduleState::Prepared).await;
+    tags().remove("device", ["crew"]).apply().unwrap();
+    in_app.resume();
+    let display = app.next_display().await;
+    assert_eq!(display.message.message.name, "roster");
     display.close(DisplayOutcome::Finished);
     app.finish().await;
 }
