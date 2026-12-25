@@ -65,7 +65,7 @@ impl SceneView {
                 slot.shrink = Shrink::ToRoom;
             }
             let mut open_edges = style::open_edges(item.size, margin, is_rtl);
-            let is_padded = can_pad(slot, margin, is_rtl);
+            let is_padded = can_pad(slot, margin, is_rtl) && !self.is_outgrown(&item.view, slot);
             let child = if is_padded {
                 open_edges = style::less(open_edges, margin, is_rtl);
                 let sides = Sides::without_margin(margin, is_rtl);
@@ -107,7 +107,7 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Nest> {
-        if !style::has_margin(margin) {
+        if !style::has_margin(margin) && !self.is_outgrown(view, slot) {
             return self.draw(view, slot, window, cx).map(Nest::new);
         }
         let mut inside = slot.within_wrapper();
@@ -117,6 +117,14 @@ impl SceneView {
         }
         let child = self.draw(view, inside, window, cx)?;
         Some(with_margin(child, slot, margin, self.is_rtl()))
+    }
+
+    /// Whether the border of `view` alone is larger than its place.
+    fn is_outgrown(&self, view: &View, slot: Slot) -> bool {
+        let border = self.line(view).and_then(|border| border.stroke_width);
+        let border = 2. * border.unwrap_or(0.);
+        let is_less = |extent| matches!(extent, Extent::Points(it) if f64::from(it) < border);
+        is_less(slot.width) || is_less(slot.height)
     }
 
     pub(super) fn draw_linear(
@@ -330,7 +338,14 @@ impl SceneView {
 
 /// Puts `margin` around a view that is drawn for the inside of `slot`.
 fn with_margin(child: AnyElement, slot: Slot, margin: Margin, is_rtl: bool) -> Nest {
-    let wrapper = slot.around(margin).apply(StyleRefinement::default().flex());
+    let mut wrapper = slot.around(margin).apply(StyleRefinement::default().flex());
+    // A view that its border makes larger than its place goes past it on both sides.
+    if matches!(slot.width, Extent::Points(_)) {
+        wrapper = wrapper.justify_center();
+    }
+    if matches!(slot.height, Extent::Points(_)) {
+        wrapper = wrapper.items_center();
+    }
     let wrapper = style::pull(wrapper, slot, margin, is_rtl);
     Nest::new(child).within(style::pad(wrapper, margin, is_rtl))
 }

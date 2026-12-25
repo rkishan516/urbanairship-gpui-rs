@@ -251,7 +251,7 @@ impl SceneView {
 
     /// The border to draw around `view`. As in the Web SDK, a picture takes only
     /// its corners from it, and a toggle layout nothing.
-    fn line(&self, view: &View) -> Option<&Border> {
+    pub(super) fn line(&self, view: &View) -> Option<&Border> {
         use ButtonContent::{Image, Stack};
         let is_picture = matches!(view.kind, ViewKind::Media(_))
             || matches!(button_content(view), Some(Image { .. } | Stack { .. }));

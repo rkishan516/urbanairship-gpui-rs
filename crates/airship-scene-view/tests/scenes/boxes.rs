@@ -253,3 +253,28 @@ fn a_view_has_the_shadow_that_the_layout_names(cx: &mut TestAppContext) {
     let radius = 6. + 3.;
     assert_eq!(scene.shadows("panel"), [(around, 5., radius, BLUE)]);
 }
+
+/// The places are the ones that the Web SDK gives to the same boxes.
+#[gpui::test]
+fn a_box_that_its_border_makes_larger_grows_to_all_sides(cx: &mut TestAppContext) {
+    let mut drawn = |width: i32, height: i32, stroke: i32| {
+        let border = json!({ "stroke_width": stroke, "stroke_color": hex("#000000") });
+        let card = |view: Value| merged(view, json!({ "border": border }));
+        let after = blue(json!(10), json!(10));
+        let column = list(
+            "vertical",
+            vec![
+                merged(
+                    sized(json!(width), json!(height), card(empty("#FF0000"))),
+                    json!({ "position": { "horizontal": "start" }, "margin": { "top": 50 } }),
+                ),
+                after,
+            ],
+        );
+        let [red, blue] = seen(cx, placed(json!(width), json!(200), column));
+        (red[0], blue[0][1])
+    };
+    assert_eq!(drawn(40, 30, 8), ([0., 50., 40., 30.], 80.));
+    assert_eq!(drawn(40, 30, 20), ([0., 45., 40., 40.], 80.));
+    assert_eq!(drawn(60, 30, 20), ([0., 45., 60., 40.], 80.));
+}
