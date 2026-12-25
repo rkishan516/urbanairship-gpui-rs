@@ -585,7 +585,7 @@ fn shape_segment(
         .text_system()
         .shape_line(text, run.font_size, styles, None);
     if run.letter_spacing != px(0.) {
-        *line = Arc::new(spaced(&line, run.letter_spacing));
+        *line = Arc::new(spaced(&line, &line.text, run.letter_spacing));
     }
     Segment {
         x,
@@ -599,8 +599,8 @@ fn shape_segment(
 
 /// GPUI has no letter spacing, so the glyphs are moved after they are shaped. Those
 /// of one character, such as a letter and its accent, stay together.
-fn spaced(line: &ShapedLine, spacing: Pixels) -> LineLayout {
-    let starts: Vec<usize> = line.text.grapheme_indices(true).map(|it| it.0).collect();
+pub(crate) fn spaced(line: &LineLayout, text: &str, spacing: Pixels) -> LineLayout {
+    let starts: Vec<usize> = text.grapheme_indices(true).map(|it| it.0).collect();
     let character = |glyph: &ShapedGlyph| starts.partition_point(|it| *it <= glyph.index);
     let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
     let mut places: Vec<_> = glyphs.map(|it| (it.position.x, character(it))).collect();
@@ -648,7 +648,7 @@ fn overlap(a: &Range<usize>, b: &Range<usize>) -> Option<Range<usize>> {
 
 /// The offsets inside `line` where a new row may start: after spaces and hyphens,
 /// and between the characters of scripts written without spaces.
-fn break_points(line: &str) -> impl Iterator<Item = usize> {
+pub(crate) fn break_points(line: &str) -> impl Iterator<Item = usize> {
     let mut previous: Option<char> = None;
     line.split_word_bound_indices()
         .filter_map(move |(ix, word)| {

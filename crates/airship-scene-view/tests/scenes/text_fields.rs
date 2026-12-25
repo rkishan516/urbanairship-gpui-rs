@@ -1,6 +1,6 @@
 //! How large text fields and dropdowns are, and where they draw their text.
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -72,6 +72,94 @@ fn a_field_with_a_width_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(width(&mut scene, "name"), 300.);
 }
 
+/// How far the caret is from the top left corner of the text in a field.
+fn caret(scene: &mut Scene<'_>, field: &'static str) -> [f32; 2] {
+    let corner = scene.at(field).origin + point(px(5.), px(5.));
+    let carets = scene.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let quads = window.painted_quads().into_iter();
+        let is_caret = |quad: &gpui::Quad| quad.bounds.size.width.as_f32() == 2. * scale;
+        let place = |quad: gpui::Quad| {
+            let place = quad.bounds.origin;
+            [
+                place.x.as_f32() / scale - corner.x.as_f32(),
+                place.y.as_f32() / scale - corner.y.as_f32(),
+            ]
+        };
+        quads.filter(is_caret).map(place).collect::<Vec<_>>()
+    });
+    assert_eq!(carets.len(), 1, "{carets:?}");
+    carets[0]
+}
+
+/// Letters are 9.6 px wide at this size in the font of the tests.
+fn kerned(kerning: f32) -> Value {
+    json!({ "text_appearance": {
+        "color": hex("#000000"), "font_size": 16, "kerning": kerning,
+    } })
+}
+
+#[gpui::test]
+fn letters_in_a_field_are_apart_by_the_kerning(cx: &mut TestAppContext) {
+    for (kind, kerning, wanted) in [
+        ("text", 0., 48.),
+        ("text", 3., 63.),
+        ("text", -1., 43.),
+        ("text_multiline", 3., 63.),
+    ] {
+        let name = text_input("name", kind, kerned(kerning));
+        let views = vec![sized(json!(300), json!(60), name)];
+        let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
+        scene.wait(0.5);
+        scene.fill("name", "Words");
+        let [x, _] = caret(&mut scene, "name");
+        assert!((x - wanted).abs() < 0.51, "{kind} {kerning}: {x}");
+        // The end of the second letter.
+        let second = scene.at("name").origin + point(px(5. + wanted * 0.4), px(12.));
+        if kind == "text_multiline" {
+            scene.click_at(second);
+            let [x, _] = caret(&mut scene, "name");
+            assert!((x - wanted * 0.4).abs() < 0.51, "{kind} {kerning}: {x}");
+        }
+    }
+}
+
+/// A row has room for 11 letters of 12.6 px.
+#[gpui::test]
+fn rows_of_a_field_break_by_the_width_with_the_kerning(cx: &mut TestAppContext) {
+    for (text, wanted) in [
+        ("Eleven okay", [138.6, 0.]),
+        ("Eleven words", [63., 18.4]),
+        ("Two to one word", [50.4, 18.4]),
+        ("Abcdefghijklm", [25.2, 18.4]),
+        ("One\nEleven words", [63., 36.8]),
+    ] {
+        let name = text_input("name", "text_multiline", kerned(3.));
+        let views = vec![sized(json!(150), json!(100), name)];
+        let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
+        scene.wait(0.5);
+        scene.fill("name", text);
+        let place = caret(&mut scene, "name");
+        let is_near = |ix: usize| (place[ix] - wanted[ix]).abs() < 1.;
+        assert!(is_near(0) && is_near(1), "{text}: {place:?}");
+    }
+}
+
+/// Beside the letters and their kerning are 10 px of padding, a gap of 8 px and the arrow of 9 px.
+#[gpui::test]
+fn a_dropdown_without_a_width_has_room_for_its_kerning(cx: &mut TestAppContext) {
+    for (kerning, wanted) in [(0., 48.), (3., 63.), (-1., 43.)] {
+        let size = json!({
+            "type": "dropdown_input", "identifier": "size", "place_holder": "Words",
+            "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
+        });
+        let views = vec![auto(merged(size, kerned(kerning)))];
+        let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
+        let text = width(&mut scene, "size") - 27.;
+        assert!((text - wanted).abs() < 0.51, "{kerning}: {text}");
+    }
+}
+
 /// What the Web SDK draws 157.17 px wide in this font. Without pair kerning it is wider.
 #[cfg(windows)]
 const PAIRS: &str = "Ta Te VA To Ty AVATAR";
@@ -89,35 +177,19 @@ fn in_real_fonts(view: Value, check: impl FnOnce(&mut Scene<'_>)) {
     cx.quit();
 }
 
-/// How far the caret is from the left edge of the text in a field.
-#[cfg(windows)]
-fn caret(scene: &mut Scene<'_>, field: &'static str) -> f32 {
-    let left = scene.at(field).left().as_f32() + 5.;
-    let carets = scene.cx.update(|window, _| {
-        let scale = window.scale_factor();
-        let quads = window.painted_quads().into_iter();
-        let is_caret = |quad: &gpui::Quad| quad.bounds.size.width.as_f32() == 2. * scale;
-        let x = |quad: gpui::Quad| quad.bounds.origin.x.as_f32() / scale;
-        quads.filter(is_caret).map(x).collect::<Vec<_>>()
-    });
-    assert_eq!(carets.len(), 1, "{carets:?}");
-    carets[0] - left
-}
-
 #[cfg(windows)]
 #[test]
 fn pairs_of_letters_in_a_field_are_as_close_as_in_a_browser() {
-    let look = json!({ "text_appearance": { "color": hex("#000000"), "font_size": 16 } });
     for kind in ["text", "text_multiline"] {
         let field = sized(
             json!(400),
             json!("auto"),
-            text_input("name", kind, look.clone()),
+            text_input("name", kind, kerned(0.)),
         );
         in_real_fonts(field, |scene| {
             scene.wait(0.5);
             scene.fill("name", PAIRS);
-            let end = caret(scene, "name");
+            let [end, _] = caret(scene, "name");
             assert!((end - 157.17).abs() < 0.6, "{kind}: {end}");
         });
     }
@@ -132,7 +204,7 @@ fn pairs_of_letters_in_a_dropdown_are_as_close_as_in_a_browser() {
         "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
     });
     in_real_fonts(auto(dropdown), |scene| {
-        let text = width(scene, "size") - 28.;
+        let text = width(scene, "size") - 27.;
         assert!((text - 157.17).abs() < 1.1, "{text}");
     });
 }

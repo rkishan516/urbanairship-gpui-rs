@@ -49,6 +49,7 @@ struct Control<T> {
 #[derive(Debug, Clone, PartialEq)]
 struct Look {
     style: StyleRefinement,
+    letter_spacing: Pixels,
     focused: StyleRefinement,
     name: SharedString,
     placeholder: SharedString,
@@ -260,6 +261,7 @@ impl SceneView {
                 .text_size(size * self.text_scale() as f32)
                 .line_height(relative(LINE_HEIGHT))
                 .p(px(PADDING)),
+            letter_spacing: self.letter_spacing(appearance),
             focused: StyleRefinement::default().shadow(vec![ring]),
             name,
             placeholder,
@@ -328,6 +330,7 @@ impl SceneView {
                 if input.is_disabled() != look.is_disabled {
                     input.set_disabled(look.is_disabled, cx);
                 }
+                input.set_letter_spacing(look.letter_spacing, cx);
                 input.set_style(|_| look.style.clone(), cx);
                 input.set_focused_style(|_| look.focused.clone(), cx);
             });
@@ -390,6 +393,7 @@ impl SceneView {
                     },
                     cx,
                 );
+                select.set_letter_spacing(look.letter_spacing, cx);
                 select.set_style(|_| look.style.clone(), cx);
                 select.set_focused_style(|_| look.focused.clone(), cx);
             });

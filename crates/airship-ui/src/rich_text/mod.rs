@@ -17,6 +17,7 @@ use crate::focus::{clickable, control_focus};
 use element::RichTextElement;
 pub use element::{DrawnText, TextSelection};
 pub use layout::TextPlace;
+pub(crate) use layout::{break_points, spaced};
 
 /// How a [`TextSpan`] differs from the text style around the element.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -151,6 +152,25 @@ impl RichText {
     ) -> Self {
         self.on_link = Some(Rc::new(handler));
         self
+    }
+}
+
+/// Text in the style around it, without a node for assistive technology.
+pub(crate) fn plain_text(
+    text: SharedString,
+    letter_spacing: Pixels,
+    max_lines: Option<usize>,
+) -> impl IntoElement {
+    RichTextElement {
+        drawn: DrawnText::default(),
+        text: text.clone(),
+        spans: vec![(TextSpan::new(text, SpanStyle::default()), None)],
+        max_lines,
+        fills_height: false,
+        letter_spacing,
+        link_press: None,
+        selection: None,
+        focused_link: None,
     }
 }
 

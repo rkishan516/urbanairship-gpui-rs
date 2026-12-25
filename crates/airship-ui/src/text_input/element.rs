@@ -33,7 +33,7 @@ impl TextElement {
     fn shapes(&self, window: &Window, cx: &App) -> (TextShape, Option<TextShape>) {
         let input = self.0.read(cx);
         let mut style = window.text_style();
-        style.font_features = font_features(&style.font_features, px(0.));
+        style.font_features = font_features(&style.font_features, input.letter_spacing);
         let run = TextRun {
             len: 0,
             font: style.font(),
@@ -66,6 +66,7 @@ impl TextElement {
             runs,
             font_size,
             line_height,
+            letter_spacing: input.letter_spacing,
         };
         let placeholder = text.is_empty().then(|| TextShape {
             text: input.placeholder.clone(),
@@ -76,6 +77,7 @@ impl TextElement {
             }],
             font_size,
             line_height,
+            letter_spacing: input.letter_spacing,
         });
         (shape, placeholder)
     }
