@@ -13,11 +13,11 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 122 |
-| different | 37 |
-| no | 8 |
-| no, browser only | 9 |
-| All | 176 |
+| yes | 129 |
+| different | 45 |
+| no | 3 |
+| no, browser only | 7 |
+| All | 184 |
 <!-- /counts -->
 
 `python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
@@ -32,23 +32,23 @@ Airship's class reference also lists names from the inside of its SDK. They are 
 | --- | --- | --- | --- |
 | Snippet and script, `UA.then` | `airship_gpui::init`, or `Airship::builder` without GPUI | different | A Rust crate. No script is loaded |
 | `appKey`, `token` | `Config::builder`, `Credential::Token` | yes | `Credential::Secret` as well |
-| US or EU script | `ConfigBuilder::site` | yes | `Site::Custom` takes any address. The EU hosts are unconfirmed |
-| Custom domain proxy | `ConfigBuilder::site` with `Site::Custom` | different | One address stands for all hosts of Airship. Nobody has tried it with a real proxy |
+| US or EU script | `ConfigBuilder::site` | yes | `Site::Custom` takes any address, with a path if your proxy needs one. The EU hosts are unconfirmed |
+| Custom domain proxy | `ConfigBuilder::site` with `Site::Custom` | different | One address stands for all hosts of Airship. The SDK asks a URL from remote data only if it is on your own host or, over https, on one of Airship's API hosts. Any other host gets no request, because the request would carry the credential of the app. The Web SDK asks such a host. Tried with a mock server behind a proxy, not with a real custom domain |
 | `vapidPublicKey` | `ConfigBuilder::vapid_public_key` | yes | Push also needs a push server, see [Push](#push) |
-| Default title, action URL, and icon for pushes | `ConfigBuilder::notification_defaults` | different | GPUI draws no icon in a system notification |
+| Default title, action URL, and icon for pushes | `ConfigBuilder::notification_defaults` | yes | A push without a title, an action URL, or an icon gets the default. GPUI's own system notifications show no icon, see [Push](#push) |
 | `appVersion` | `ConfigBuilder::app_version` | yes | |
-| `dataCollectionOptInEnabled` | `ConfigBuilder::data_collection_opt_in` | yes | |
-| `enabledFeatures` | `ConfigBuilder::enabled_features` | different | The Web SDK refuses to start when this is set together with `dataCollectionOptInEnabled`. This SDK accepts both |
-| `disableAnalytics` | `ConfigBuilder::disable_analytics` | yes | Nothing can turn analytics on at runtime |
+| `dataCollectionOptInEnabled` | `ConfigBuilder::data_collection_opt_in` | yes | The first start stores that everything is off, as the first visit does on the web. A user who never answered stays off in a later version of the app that leaves the option out |
+| `enabledFeatures` | `ConfigBuilder::enabled_features` | yes | Cannot be combined with `data_collection_opt_in`. `build()` returns an error then, as the Web SDK refuses to start |
+| `disableAnalytics` | `ConfigBuilder::disable_analytics` | yes | A call that would turn analytics on fails and changes nothing, `set_data_collection_enabled(true)` included |
 | `workerUrl`, push worker | | no | Browser only |
 | Secure bridge, AMP, tag manager | | no | Browser only |
 | `components.inAppAutomation.enabled` | `ConfigBuilder::in_app_automation_enabled` | yes | |
 | `components.inAppAutomation.startInPausedState` | `ConfigBuilder::start_in_paused_state` | yes | |
 | `components.inAppAutomation.displayIntervalMs` | `ConfigBuilder::display_interval` | yes | A `Duration` |
-| `components.inAppAutomation.displayBreakpoints` | `Options::display_breakpoints` | yes | The defaults are the Web SDK's, 1024 and 1920 |
-| `components.inAppAutomation.matchBrowserDarkMode` | `Options::scheme` | different | Scenes follow the light or dark appearance of the window. `Scheme::Light` turns that off, and `Scheme::Dark` makes them dark everywhere |
+| `components.inAppAutomation.displayBreakpoints` | `Options::display_breakpoints` | yes | The defaults are the Web SDK's, 1024 and 1920, for the longer side of the window |
+| `components.inAppAutomation.matchBrowserDarkMode` | `Options::scheme` | different | A scene is light or dark as the window is when it opens, and keeps that. The next one follows the window again. `Scheme::Light` turns that off, and `Scheme::Dark` makes scenes dark everywhere. The option also applies to forms, prompts, and preference centers |
 | `components.inAppAutomation.openUrlsInSameContext` | | no | Browser only. `Options::on_open_url` decides where a URL opens |
-| `components.inAppAutomation.embeddedViews.selectors` | | no | Browser only |
+| `components.inAppAutomation.embeddedViews.selectors` | `Options::embedded_selectors` | different | A selector is the exact name of an `EmbeddedPlace` that the app draws, not a CSS selector |
 
 ## `UaSDK`
 
@@ -56,19 +56,19 @@ Airship's class reference also lists names from the inside of its SDK. They are 
 | --- | --- | --- | --- |
 | `isSupported` | | no | Browser only |
 | `isAllowedPushRegistrationContext` | | no | Browser only |
-| `isWebPushSupported` | `Push::is_supported` | different | True when the SDK has a push server and a VAPID key |
+| `isWebPushSupported` | `Push::is_supported` | different | True when the SDK has a push server and a VAPID key. The Web SDK says what the browser can do, so it is true there without a key |
 | `canRegister()` | `Airship::can_register` | yes | |
 | `create()` | `Airship::create` | yes | |
-| `register()` | `Airship::register` | yes | See [Push](#push) |
+| `register()` | `Airship::register` | different | Asks the delegate for `display_notifications`, with `false` for `is_user_interaction`. The Web SDK asks the browser itself. After a failure of the network, the opt-in stands here and is sent later, so `is_opted_in` can be true. On the web it is false. See [Push](#push) |
 | `ChannelRegistrationResult` | `ChannelId` | yes | |
-| `getNotificationPermission()` | `Push::permission` | different | `NotSupported` instead of `undefined` |
-| `isDataCollectionEnabled()` | `Airship::is_data_collection_enabled` | yes | |
+| `getNotificationPermission()` | `Push::notification_permission` | yes | `Granted`, `Denied`, or `Prompt`. `None` stands for `undefined` |
+| `isDataCollectionEnabled()` | `Airship::is_data_collection_enabled` | yes | Also false while remote data switches every feature off |
 | `setDataCollectionEnabled()` | `Airship::set_data_collection_enabled` | yes | |
 | Event `channel` | `Channel::id_changes` | yes | Yields the current id at once, then every change. `None` means there is no channel. `Channel::created` emits only the id of a new channel |
 | Event `push` | `Push::messages` | yes | `Push::events` also says when to show and close a notification |
 | `channel`, `contact`, `analytics`, `locale`, `permissions`, `components` | Methods of the same names on `Airship` | yes | |
 | `privacyManager` | `Airship::privacy` | yes | |
-| `handlers` | `Airship::set_navigation_handler` | yes | There is no object in between |
+| `handlers` | `Airship::set_navigation_handler` | yes | There is no object in between. See [Navigation](#navigation) |
 | `CustomEvent`, `errors` | `CustomEvent`, `Error` | yes | |
 | `plugins.get()`, `plugins.load()`, `Plugins` | | no | Browser only. The two plugins are part of `airship-gpui` |
 
@@ -84,7 +84,7 @@ Airship's class reference also lists names from the inside of its SDK. They are 
 | --- | --- | --- | --- |
 | `id()` | `Channel::id` | yes | `wait_for_id` waits for the first one |
 | `optedIn()` | `Channel::is_opted_in`, `Push::is_opted_in` | yes | False while the push feature is off, as on the web |
-| `optOut()` | `Push::opt_out` | different | Returns an error where the web returns false. It also drops the push subscription |
+| `optOut()` | `Push::opt_out` | different | Both fail when Airship cannot be told. Here the opt-out stands and is sent later. On the web the user stays opted in. It also drops the push subscription, which the Web SDK keeps |
 | `editTags()` | `Channel::edit_tags` | yes | |
 | `editAttributes()` | `Channel::edit_attributes` | yes | |
 | `subscriptions.list()`, `subscriptions.edit()` | `Channel::subscriptions` with `list` and `edit` | yes | |
@@ -93,7 +93,7 @@ Airship's class reference also lists names from the inside of its SDK. They are 
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `identify()`, `reset()` | `Contact::identify`, `Contact::reset` | yes | |
+| `identify()`, `reset()` | `Contact::identify`, `Contact::reset` | different | Without a channel, the Web SDK rejects the call and forgets it. Here it is kept and sent once there is a channel. After a failure that may pass, this SDK tries again and the Web SDK does not, so an error does not mean that the change will not happen |
 | `editTags()`, `editAttributes()` | `Contact::edit_tags`, `Contact::edit_attributes` | yes | |
 | `subscriptions.list()`, `subscriptions.edit()` | `Contact::subscriptions` with `list` and `edit` | yes | |
 | `associateChannel()` | `Contact::associate_channel` | yes | |
@@ -111,7 +111,7 @@ The rest of `Contact` has no public counterpart in the Web SDK:
 
 ## Editors
 
-In all of them, `apply` stores the change and returns. Delivery happens in the background. The Web SDK's `apply()` returns a promise.
+In all of them, `apply` stores the change and returns, as on the web when there is a channel. Delivery happens in the background. Without a channel, the Web SDK rejects the change and loses it. Here it is kept and sent once there is a channel. After a server error or without a connection, the Web SDK waits for the next edit or the next visit, and a 429 throws the change away. This SDK keeps the change in all of these cases and tries again by itself.
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
@@ -139,22 +139,29 @@ In all of them, `apply` stores the change and returns. Delivery happens in the b
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `isEnabled()`, `setEnabled()` | `Analytics::is_enabled`, `Analytics::set_enabled` | yes | Deprecated on the web in favour of the privacy manager |
+| `isEnabled()`, `setEnabled()` | `Analytics::is_enabled`, `Analytics::set_enabled` | yes | `is_enabled` is false without a channel, as on the web. Deprecated there in favor of the privacy manager |
 | `trackScreen()` | `Analytics::track_screen`, `Airship::track_screen` | yes | `clear_screen` ends a screen without a new one |
 | `associatedIdentifiers` | `Analytics::associated_identifiers` | yes | |
+
+Sessions differ in two ways:
+
+- The half hour after which a new session begins counts from the last time the user came to the app or left it. On the web it counts from the last load of a page. An app that stays open keeps its session, as an open page does.
+- A click on a push begins a new session that is credited to the push if the user comes to the app within 20 seconds. It is enough that a running app comes to the front. On the web it takes the load of a page.
 
 ## `CustomEvent`
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `new CustomEvent(name, value, properties, transactionId)` | `CustomEvent::new` with `value`, `property`, `properties`, `transaction_id` | yes | |
-| `interactionId`, `interactionType` | `CustomEvent::interaction` | different | The Web SDK fills in the page URL when they are absent. This SDK leaves them out |
-| `track()` | `Analytics::track` | different | On the web it rejects while there is no channel. Here the event waits in the queue, and the SDK sends it once there is one. It returns the operation id. With analytics or data collection off, both refuse the event |
+| `interactionId`, `interactionType` | `CustomEvent::interaction`, `interaction_id`, `interaction_type` | different | Without an id, the event carries the address that the app gave to `Airship::set_url`. The Web SDK reads the address of the page when the event is made, and this SDK reads it when the app calls `track` |
+| `track()` | `Analytics::track` | different | Checks the event, the channel, and privacy, in this order as on the web, and fails with the first that applies. Without a channel that is `Error::MissingChannel`. `ConfigBuilder::custom_events_wait_for_channel` keeps the events until there is one. Events also wait while a channel that Airship lost is replaced. Returns the operation id. It refuses some events that the Web SDK sends, see below |
 | `templates.account.RegisterEvent` | `templates::account::registered` | yes | |
 | `templates.media` `BrowsedContentEvent`, `ConsumedContentEvent`, `StarredContentEvent`, `SharedContentEvent`, `MediaEvent` | `templates::media` `browsed`, `consumed`, `starred`, `shared`, `Content` | yes | |
 | `templates.retail` `BrowsedEvent`, `AddedToCartEvent`, `PurchasedEvent`, `StarredProductEvent`, `SharedProductEvent`, `RetailEvent` | `templates::retail` `browsed`, `added_to_cart`, `purchased`, `starred`, `shared`, `Product` | yes | |
 
 The name, the interaction type, the transaction id, and each text property can have 255 characters. `track` returns `Error::Validation` for a longer one. An interaction id that is too long is cut and gets a hash at its end, as on the web. All properties of an event together can have 32,768 characters as JSON.
+
+The Web SDK sends some events that `track` refuses here with `Error::Validation`: a text property of more than 255 characters, a property that is `null` or an object, and a value that is `NaN` or infinite, which arrives as `null`. A value is rounded to six decimal places here, and the Web SDK sends a very small one such as `0.0000004` unrounded.
 
 ## `ComponentManager`
 
@@ -185,12 +192,12 @@ The Web SDK calls this part `InAppAutomationManager`.
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `isPaused()`, `setPaused()` | `InAppAutomation::is_paused`, `pause`, `resume` | yes | |
+| `isPaused()`, `setPaused()` | `InAppAutomation::is_paused`, `pause`, `resume` | different | After a pause, all messages that waited show one after the other. The Web SDK shows one of them and leaves the others until something else moves its queue |
 | `getDisplayInterval()`, `setDisplayInterval()` | `InAppAutomation::display_interval`, `set_display_interval` | yes | A `Duration` |
-| `setDisplayDelegate()` | `InAppAutomation::set_display_delegate` | yes | |
-| `InAppDisplayDelegate` `isMessageReadyToDisplay`, `messageWillDisplay`, `messageFinishedDisplaying` | `DisplayDelegate` `is_ready_to_display`, `will_display`, `finished_display` | yes | |
-| `InAppAutomationDetails`, `InAppCampaigns` | `MessageDetails` | yes | |
-| `setCustomViewDelegate()`, `InAppCustomViewDelegate.onCustomViewShown()` | `Options::scene_extensions`, `SceneExtensions::view` with `HostView::Custom` | different | Set once at the start. The app returns a GPUI view. A message with a custom view that the app does not provide is not shown |
+| `setDisplayDelegate()` | `InAppAutomation::set_display_delegate` | different | The delegate is asked again about a message that it held back. The Web SDK asks once. See the next row |
+| `InAppDisplayDelegate` `isMessageReadyToDisplay`, `messageWillDisplay`, `messageFinishedDisplaying` | `DisplayDelegate` `is_ready_to_display`, `will_display`, `finished_display` | different | The delegate is asked when it is the turn of the message. After a no it is asked again after 15 seconds, and at once when a pause ends, another message closes, the screen changes, the app comes to the front, or the app calls `InAppAutomation::notify_display_conditions_changed`. On the web a no stands until the page loads again |
+| `InAppAutomationDetails`, `InAppCampaigns` | `MessageDetails` | yes | `message_type` is an `Option`, and `None` when the schedule names no type |
+| `setCustomViewDelegate()`, `InAppCustomViewDelegate.onCustomViewShown()` | `airship_gpui::set_custom_view_delegate`, `CustomViewDelegate::custom_view_shown` | different | The app can set one delegate at a time, whenever it likes. It returns a GPUI view. A property that is no text comes as its JSON text, and the Web SDK gives the typed value. A custom view that nobody draws is an empty place in its message. `Options::require_custom_views` holds back such messages instead |
 | `InAppCustomViewHandler.destroy()` | Dropping the view | yes | |
 | `LedgerConfig`, `BaseLedgerEvent`, `ExecutionLedgerEvent`, `TriggeredLedgerEvent` | Evaluated inside the SDK | yes | An app cannot read them |
 | `ExclusionRule`, `ExclusionSet`, `SelfExclusionRule`, `SelfExclusionSet` | Evaluated inside the SDK | yes | The rules follow the mobile SDKs |
@@ -210,24 +217,32 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Videos in scenes | `SceneExtensions` with `HostView::Video` | different | Without a player, a button opens the video in the browser. A video in the background is left out |
 | Multi-select dropdowns | | no | The web guide does not mention them |
 | AI inference | | no | Such settings are ignored. The web guide does not mention it |
-| Region triggers | | no | They never fire, on the web either |
-| URL triggers | `Airship::set_url` | different | An app has no page URL, so it has to report where the user is. It can do so at any time. The Web SDK looks at the URL when the page loads |
+| Region triggers | | no | They never fire. The web guide does not list them as triggers either |
+| URL triggers | `Airship::set_url` | different | An app has no page URL, so it has to report where the user is. It can do so at any time, and each call counts as one visit, also with the same URL. The Web SDK looks at the URL when the page loads |
 | Scene chaining, frequency limits, display windows | Evaluated inside the SDK | yes | |
 | Actions in scenes | `Actions` | yes | Whatever the user does in a scene counts as an interaction, be it a click, a key, a gesture, or an answer. Only actions that run by themselves are passive. The SDK refuses to share or copy for those |
 | Copy to clipboard | Action `clipboard_action` | yes | |
-| Permission requests from scenes | Action `prompt_permission_action` | yes | Needs a delegate for each permission except notifications |
+| Permission requests from scenes | Action `prompt_permission_action` | different | Needs a delegate for each permission. `airship-gpui` sets the one for notifications, and on Windows the one for the location. On the web this action does nothing in a scene |
 | Email tracking consent in scenes | Sent with the registration | yes | |
 | Text input redaction | Applied to reports | yes | |
 | Live announcements for screen readers | Made by the SDK | different | Errors, notifications and new pages are live regions. Nobody has tried it with a screen reader |
+| Left-to-right and right-to-left scenes | `Options::layout_direction` | different | The Web SDK follows the `dir` of the page. Here the language decides, unless the app names the direction |
+| Focus rings and scroll bars from the CSS of the page | `Options::host_style`, `HostStyle` | different | A scene has the focus rings and scroll bars of a browser by default. `button_focus_ring`, `scrollbar_width`, and `scrollbar_colors` change them. No CSS is read |
+| Pages with `color-scheme: dark` | `HostStyle::scrollbar_colors` | different | Such a page also gives a scene dark inputs and another color for selected text. Here an app can change only the scroll bar |
+| Letter spacing, `kerning` | Drawn by the SDK | different | Labels and buttons have it. Text fields and dropdowns do not |
+| Transitions of banners and modals | Drawn by the SDK | different | They look and last as on the web. A time that a scene states is cut to three seconds |
+| The app beside a banner | Drawn by `AirshipLayer` | different | It takes clicks as usual. On the web, the element around a banner takes every click |
+| Timed actions of a page | Run by the SDK | different | A delay can have a fraction of a second. In tests of the Web SDK, an action with a delay of 1.5 seconds never ran, and one with 1 second did |
+| A button whose label names no `type` | Drawn by the SDK | different | The button shows its text here. On the web it is empty |
 
 ## Embedded views
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `EmbeddedViewManager.create()` | `airship_gpui::EmbeddedView::new` | different | A GPUI view, which the app renders where it wants |
-| `View.render()` | | no | The view draws itself again when its content changes |
+| `EmbeddedViewManager.create()` | `airship_gpui::EmbeddedView::new` | different | A GPUI view, which the app renders where it wants. Every view with one id shows its own copy of the message and sends a display, and only the first is an impression. Closing one copy closes all. If the parent is higher than a message with a height in pixels or `auto`, the app centers the view itself |
+| `View.render()` | `EmbeddedView::render_now` | yes | Puts the message that waits into the view at once, and returns its details. The view also follows its messages by itself |
 | `View.destroy()` | Dropping the view | yes | |
-| `EmbeddedSelectorManager` `set`, `setAll`, `remove`, `removeAll` | | no | Browser only |
+| `EmbeddedSelectorManager` `set`, `setAll`, `remove`, `removeAll` | `EmbeddedSelectors` `set`, `set_all`, `remove`, `remove_all`, with `EmbeddedPlace` | different | A selector is the exact name of a place that the app draws, not a CSS selector. Several places with one name show a copy each. They do not affect an `EmbeddedView` that the app made itself |
 
 `EmbeddedViews::messages` lists the messages for an id, for an app that draws them itself.
 
@@ -244,7 +259,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | `NotificationOptInCondition` | `preference_center::Condition` | yes | |
 | `Options.merge_channel_data_to_contact` | `preference_center::Options` | yes | The page and `PreferenceCenters::open` count the lists of the channel as lists of the contact too |
 | `Actions.enable_feature` | Action `enable_feature` | yes | |
-| Preference center page | `airship_gpui::preference_center`, `open_preference_center` | different | Drawn in the app. The Web SDK leaves this to a hosted page or to your site |
+| Preference center page | `airship_gpui::preference_center`, `open_preference_center` | different | Drawn in the app. The Web SDK leaves this to a hosted page or to your site. An app can also take the data alone from `Airship::preference_centers` and draw its own page |
 
 On the web, a preference center needs a channel. Here `list` and `get` work without one. Saved choices are sent once there is a channel.
 
@@ -252,11 +267,11 @@ On the web, a preference center needs a channel. Here `list` and `get` work with
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `HandlersManager.setNavigationHandler()` | `Options::on_open_url`, `Airship::set_navigation_handler` | yes | |
-| `HandlersManager.createRouterNavigationHandler()`, `RouterNavigationHandlerOptions` | `RouterNavigation::new` | different | One base URL stands for the origin and `basePath`. The Web SDK waits for `navigate`, and opens the URL itself if that fails. Here `navigate` returns nothing, so implement `NavigationHandler` if your router can refuse a path |
+| `HandlersManager.setNavigationHandler()` | `Options::on_open_url`, `Airship::set_navigation_handler` | yes | A relative URL arrives whole once the app has called `Airship::set_url` |
+| `HandlersManager.createRouterNavigationHandler()`, `RouterNavigationHandlerOptions` | `RouterNavigation::new` | yes | One base URL stands for the origin and `basePath`. `navigate` returns a future, and if it fails, the SDK opens the URL itself, as on the web |
 | `NavigationHandler.openUrl()` | `NavigationHandler::open_url` | different | Also gets the URL of a clicked push and links in the text of a scene, which the Web SDK does not pass on |
 
-A URL that no handler takes opens in the system's browser, if its scheme is `http`, `https`, `mailto`, `tel` or `sms`. The SDK refuses other schemes.
+A URL that no handler takes opens in the system's browser, if its scheme is `http`, `https`, `mailto`, `tel` or `sms`. The SDK refuses other schemes. A relative URL starts from the base of the handler, or else from the address of `Airship::set_url`. Without either, only a handler can open it.
 
 There is one handler at a time. `Options::on_open_url` sets it, and `Airship::set_navigation_handler` replaces it.
 
@@ -273,18 +288,18 @@ There is one handler at a time. `Options::on_open_url` sets it, and `Airship::se
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `checkPermissionStatus()` | `PermissionsManager::check` | yes | `NotSupported` without a delegate. `check_all` as well |
-| `requestPermission(permission, isUserInteraction, enableAirshipUsageOnGrant)` | `PermissionsManager::request` | different | There is no `isUserInteraction`. Browsers block prompts without a click, desktop systems do not |
+| `requestPermission(permission, isUserInteraction, enableAirshipUsageOnGrant)` | `PermissionsManager::request_permission` | yes | `request` is the short form, for a request that no user started |
 | `setDelegate()` | `PermissionsManager::set_delegate`, `remove_delegate` | yes | |
-| `PermissionDelegate` | `PermissionDelegate` | different | `request` does not learn whether the user interacted, for the same reason |
-| Built-in delegate for `display_notifications` | Set by `airship-gpui` | different | It remembers that the user agreed. GPUI cannot open a system dialog |
-| Built-in delegate for `location` | | no | The app supplies one |
+| `PermissionDelegate` | `PermissionDelegate` | yes | A delegate that wants to know whether the user started the request implements `request_permission` |
+| Built-in delegate for `display_notifications` | Set by `airship-gpui` | different | On Windows it reports what the system says. Elsewhere it remembers the answer to the SDK's own question, because GPUI cannot open a system dialog |
+| Built-in delegate for `location` | Set by `airship-gpui` on Windows | different | It reports the system's consent to the location, and asks the system for it. Elsewhere the app supplies a delegate |
 
 ## Errors
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `AnalyticsDisabledError`, `DataCollectionDisabledError`, `FeatureCannotEnableError`, `FeatureDisabledError`, `InvalidConfigurationError`, `InvalidValueError`, `UnsupportedContextError`, `UserDeniedPermissionError`, `ValidationError` | The variants of `Error` with the same names, without the ending | yes | |
-| `ReportingDisabledError` | `Error::AnalyticsDisabled`, `Error::DataCollectionDisabled` | different | The web SDK uses it as the parent class of these two. Match both |
+| `AnalyticsDisabledError`, `DataCollectionDisabledError`, `FeatureCannotEnableError`, `FeatureDisabledError`, `InvalidConfigurationError`, `InvalidValueError`, `UnsupportedContextError`, `UserDeniedPermissionError`, `ValidationError` | The variants of `Error` with the same names, without the ending | yes | Without a channel, `track` returns `Error::MissingChannel`, where the Web SDK has a `DataCollectionDisabledError`. No call returns `FeatureCannotEnable`. Turning analytics on against `disable_analytics` gives `AnalyticsDisabled` |
+| `ReportingDisabledError` | `Error::is_reporting_disabled`, `Error::is_data_collection_disabled` | different | Methods instead of parent classes. They answer as `instanceof` does on the web, also for `Error::MissingChannel` |
 
 `Error` has more variants, for network, storage and server failures.
 
@@ -294,15 +309,15 @@ The Web SDK documents these as features of the browser and its service worker.
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| The browser's push service | `Options::push_server`, `Options::push_transport` | different | The app chooses an autopush server. Delivery from Airship to it is unconfirmed |
-| Push while no page is open | | no | Pushes arrive only while the app runs |
-| The browser asks for permission | `airship_gpui::opt_in_prompt` | different | The question is drawn by the SDK. `register` opts in without asking |
-| The browser shows the notification | `Options::notifications` | different | Cards in the window by default, or system notifications |
-| A click opens the site if no tab is open | `Options::on_open_window` | different | The app opens its own window. Without the hook, only a URL opens |
+| The browser's push service | `Options::push_server`, `Options::push_transport` | different | The app chooses an autopush server, which keeps a push until the app takes it or its time to live is over. Delivery from Airship to it is unconfirmed |
+| Push while no page is open | `Options::push_server` | different | A push that is sent while the app does not run arrives at the next start, unless its time to live is over by then. A browser in the background shows it at once |
+| The browser asks for permission | `airship_gpui::opt_in_prompt` | different | Windows never asks, so the SDK draws the question. `register` opts in without one |
+| The browser shows the notification | `Options::notifications` | different | System notifications by default on Windows. Cards in the window elsewhere, or when the app asks for them |
+| A click opens the site if no tab is open | `Options::on_open_window` | different | The app opens its own window. Without the hook, only a URL opens. A click on a notification that an earlier run of the app left reaches nobody |
 | Title, text and buttons | Shown | yes | |
-| Icon and image | Shown in the cards | different | GPUI draws neither in a system notification |
-| Sound and badge | | no | GPUI has none for notifications |
-| Report of a dismissed notification | `Push::notification_dismissed` | different | Windows does not tell the app about it |
+| Icon and image | Shown in the cards and by Windows | yes | Windows leaves SVG and AVIF pictures out. GPUI's own system notifications show no pictures |
+| Sound and badge | Sound of the system | different | A notification in Windows makes the system's sound, and a card makes none. Airship's web pushes have no field for a sound or a badge |
+| Report of a dismissed notification | `Push::notification_dismissed` | yes | GPUI's own system notifications do not report it |
 | Actions on click, for URLs, tags, subscription lists, scenes and custom events | Run by the SDK | yes | |
 
 ## Forms plugin
@@ -320,14 +335,14 @@ The Web SDK loads `AirshipSubscriptionFormFactory` as a plugin. Its options `Ema
 | Event `registration` of the factory | `Options::on_registration` | yes | One callback for all forms and dialogs. Each also emits its own `SubscriptionEvent::Registered` |
 | `platform` | `FormChannels` | yes | Email, SMS or both |
 | `size` | `FormSize` | yes | |
-| `i18n`, `defaultTranslation`, `Translation`, `Translations` | `Translations`, `FormText`, `FormString` | different | The terms and the footer may contain links, bold, italic and underlined text and line breaks. Other HTML is not drawn |
+| `i18n`, `defaultTranslation`, `Translation`, `Translations` | `Translations`, `FormText`, `FormString` | different | Texts are read as HTML, with links, lists, headings, and inline styles. Images and CSS classes are not drawn, and tables become plain rows |
 | `dismissAfterSubmitDelay` | `ModalOptions::dismiss_after_success` | yes | |
-| `automatic`, `SubscriptionPluginModalTiming` `appearDelay`, `disappearDelay`, `askAgainDelay`, `displayPredicate` | `ModalOptions::automatic`, `Automatic`, `Timing` | different | The SDK never opens a modal for a user who registered through it. Each modal id has its own memory, and on the web all modals share one |
+| `automatic`, `SubscriptionPluginModalTiming` `appearDelay`, `disappearDelay`, `askAgainDelay`, `displayPredicate` | `ModalOptions::automatic`, `Automatic`, `Timing` | yes | All modals share one memory, unless the app gives them ids. `Automatic::skip_registered` spares users who registered already |
 | Email `doubleOptIn` | `EmailChannel::commercial`, `CommercialOptIn::Double` | yes | |
 | Email `getProperties` | `CommercialOptIn::Double` with `properties` | yes | The SDK asks for them right before it registers the address |
 | `senderId` | `SmsChannel::new` | yes | |
-| `country` | `SmsChannel::country` | different | Any calling code, and several countries to choose from. The Web SDK knows two countries |
-| HTML templates and CSS | | no | `Theme` sets colours, the font and the corner radius |
+| `country` | `SmsChannel::country`, `Country` | yes | The United States and Canada, as on the web. Other calling codes work too |
+| HTML templates and CSS | `Theme::style` with `Part`, `CustomView` in `SubscriptionOptions::view` | different | A style for each part of a form, or a view that the app draws itself. No HTML template and no CSS is read |
 
 Each field of `Translation` is a `FormString`, except `terms`:
 
@@ -341,20 +356,20 @@ Each field of `Translation` is a `FormString`, except `terms`:
 | `invalidEmail`, `invalidMsisdn` | `InvalidEmail`, `InvalidPhone` |
 | `genericError` | `Failed`. `Refused` and `Unreachable` say more about what went wrong |
 
-Texts that you leave out are in English or French. The Web SDK shows no success message when `successMessage` is missing. This SDK shows its own.
+Texts that you leave out are in English or French. The heading, the footer, the banner, and the success message show only if you give them, as on the web.
 
 ## HTML prompt plugin
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `type`, alert or bell | `PromptOptions::alert`, `PromptOptions::bell` | yes | |
-| `appearDelay`, `disappearDelay`, `askAgainDelay` | `PromptOptions::timing` | different | The prompt counts as asked when it appears |
+| `appearDelay`, `disappearDelay`, `askAgainDelay` | `PromptOptions::timing` | yes | All three count from the call of `prompt`, not from the display, as on the web |
 | `auto` | `PromptOptions::automatic` | yes | |
 | `position` | `PromptOptions::edge`, `PromptOptions::align` | yes | |
 | `i18n` | `PromptOptions::text` | yes | |
 | `logo` | `PromptOptions::logo` | yes | |
-| `stylesheet` | `PromptOptions::theme` | different | Colours, no CSS |
-| `prompt()` | `OptInPrompt::prompt` | different | Takes no options for one call |
+| `stylesheet` | `PromptOptions::theme` with `Theme::style`, `CustomView` in `PromptOptions::view` | different | A style for each part of the prompt, or a view that the app draws itself. No CSS is read |
+| `prompt()` | `OptInPrompt::prompt`, `prompt_with` | yes | `prompt_with` takes options for one call |
 | `UA`, the name of the global variable | | no | Browser only |
 
 Version 2.0 of the Web SDK removed the hosted registration page and other parts of version 1. They have no counterpart here.

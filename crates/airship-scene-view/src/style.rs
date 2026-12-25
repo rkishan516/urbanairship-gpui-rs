@@ -1,7 +1,7 @@
 //! Layout values as GPUI styles.
 
 use airship_layout::model::{
-    CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
+    Border, CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
     VerticalPosition,
 };
 use airship_layout::scene::SceneState;
@@ -92,6 +92,8 @@ pub(crate) struct Slot {
     pub shrink: Shrink,
     /// Where the view sits across the direction of its parent.
     pub align: Option<AlignSelf>,
+    /// The plain colour that the view lies on, where that is known.
+    pub behind: Option<Hsla>,
 }
 
 impl Slot {
@@ -102,6 +104,7 @@ impl Slot {
         corners: SQUARE,
         shrink: Shrink::ToContent,
         align: None,
+        behind: None,
     };
 
     pub fn new(size: Size, parent: Slot) -> Self {
@@ -110,6 +113,7 @@ impl Slot {
             width: Extent::new(size.width, true),
             height: Extent::new(size.height, parent.height.is_known()),
             aspect_ratio: size.aspect_ratio.map(|ratio| ratio as f32),
+            behind: parent.behind,
             ..Self::FILL
         }
     }
@@ -129,8 +133,8 @@ impl Slot {
 
     /// The slot of the wrapper that adds `margin` around a view.
     pub fn around(mut self, margin: Margin) -> Self {
-        self.width = self.width.plus(margin.start + margin.end);
-        self.height = self.height.plus(margin.top + margin.bottom);
+        self.width = self.width.plus(margin.start.max(0.) + margin.end.max(0.));
+        self.height = self.height.plus(margin.top.max(0.) + margin.bottom.max(0.));
         self.aspect_ratio = None;
         self
     }
@@ -218,7 +222,7 @@ impl Sides {
     }
 }
 
-fn left_and_right(margin: Margin, is_rtl: bool) -> (f64, f64) {
+pub(crate) fn left_and_right(margin: Margin, is_rtl: bool) -> (f64, f64) {
     if is_rtl {
         (margin.end, margin.start)
     } else {
@@ -261,6 +265,21 @@ pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
         .pr(points(right.max(0.)))
 }
 
+/// Pulls the wrapper of a view over its surroundings where `margin` is negative.
+/// A side that is a part of the parent stays as it is, as on the web.
+pub(crate) fn pull<E: Styled>(element: E, slot: Slot, margin: Margin, is_rtl: bool) -> E {
+    let (left, right) = left_and_right(margin, is_rtl);
+    let pulled = |extent, margin: f64| match extent {
+        Extent::Part(_) => px(0.),
+        Extent::Points(_) | Extent::Hug => points(margin.min(0.)),
+    };
+    element
+        .mt(pulled(slot.height, margin.top))
+        .mb(pulled(slot.height, margin.bottom))
+        .ml(pulled(slot.width, left))
+        .mr(pulled(slot.width, right))
+}
+
 /// Where along the window's horizontal axis, from 0 at the left to 1.
 pub(crate) fn across(position: HorizontalPosition, is_rtl: bool) -> f32 {
     match (position, is_rtl) {
@@ -297,6 +316,18 @@ pub(crate) fn clip(mut layout: StyleRefinement) -> StyleRefinement {
     layout.overflow.x = Some(Overflow::Clip);
     layout.overflow.y = Some(Overflow::Clip);
     layout
+}
+
+/// Draws the line of `border`. One that names no colour is black, as in the Web SDK.
+pub(crate) fn outline<E: Styled>(element: E, border: &Border, state: &SceneState) -> E {
+    let width = border.stroke_width.unwrap_or(0.);
+    if width <= 0. {
+        return element;
+    }
+    let color = border.stroke_color.as_ref();
+    element
+        .border(points(width))
+        .border_color(color.map_or(gpui::black(), |it| hsla(state.color(it))))
 }
 
 pub(crate) fn shadow(shadow: &Shadow, state: &SceneState) -> Option<BoxShadow> {

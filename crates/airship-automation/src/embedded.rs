@@ -3,6 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use parking_lot::Mutex;
+use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
 
 use crate::display::{DisplayOutcome, PreparedMessage};
@@ -38,8 +39,19 @@ pub(crate) enum EmbeddedCallKind {
 impl EmbeddedMessage {
     /// The message is in view. Reports the display and keeps the message first in line until
     /// it is dismissed.
+    ///
+    /// Each view that shows the message calls it once. Only the first display counts as an
+    /// impression.
     pub fn displayed(&self) {
         self.message.reporter.displayed();
+        self.call(EmbeddedCallKind::Displayed);
+    }
+
+    /// Like [`displayed`](Self::displayed), for a scene that keeps its own state. `layout` is
+    /// the same as in [`InAppReporter::scene_reported`](crate::InAppReporter::scene_reported).
+    pub fn scene_displayed(&self, layout: Map<String, Value>) {
+        let reporter = &self.message.reporter;
+        reporter.scene_reported("in_app_display", json!({}), layout);
         self.call(EmbeddedCallKind::Displayed);
     }
 

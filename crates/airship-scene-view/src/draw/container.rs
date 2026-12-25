@@ -47,6 +47,9 @@ impl SceneView {
             if follows {
                 parent.height = Extent::Part(1.);
             }
+            if !children.is_empty() {
+                parent.behind = None;
+            }
             let across = style::across(item.position.horizontal, is_rtl);
             let down = style::down(item.position.vertical);
             let mut slot = Slot::new(item.size, parent).in_corners_of(parent, across, down);
@@ -56,7 +59,6 @@ impl SceneView {
             if !slot.height.is_known() && can_scroll(&item.view) {
                 slot.shrink = Shrink::ToRoom;
             }
-            let outside = slot.around(item.margin).width;
             let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
                 continue;
             };
@@ -66,9 +68,11 @@ impl SceneView {
             } else {
                 cell.col_start(1).row_start(1).min_w_0().min_h_0()
             };
-            let cell = match outside {
+            let cell = match slot.width {
                 // A child that is too wide shows its start, wherever it is placed.
-                Extent::Points(width) if !is_rtl => cell.min_w(px(width)),
+                Extent::Points(width) if !is_rtl => {
+                    cell.min_w(px(width) + style::points(item.margin.start + item.margin.end))
+                }
                 _ => cell,
             };
             children.push(cell.into_any_element());
@@ -98,6 +102,7 @@ impl SceneView {
         }
         let child = self.draw(view, inside, window, cx)?;
         let wrapper = slot.around(margin).apply(div().flex());
+        let wrapper = style::pull(wrapper, slot, margin, self.is_rtl());
         Some(
             style::pad(wrapper, margin, self.is_rtl())
                 .child(child)

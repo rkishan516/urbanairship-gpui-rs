@@ -592,7 +592,7 @@ fn a_story_stands_still_while_nobody_can_see_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn dots_and_names_say_which_page_it_is(cx: &mut TestAppContext) {
+fn a_pager_says_which_page_it_is(cx: &mut TestAppContext) {
     let dots = json!({
         "type": "pager_indicator", "spacing": 4, "bindings": bindings(),
     });

@@ -247,21 +247,22 @@ fn a_message_counts_as_displayed_when_its_tab_opens(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn two_places_with_one_id_share_the_message(cx: &mut TestAppContext) {
+fn two_places_with_one_id_show_the_message(cx: &mut TestAppContext) {
     let mut app = world([for_the_tab("deals", way_out(json!({})))]).launch(cx);
     let first = app.add_folder(Tab::Open, Deals::new);
     let second = app.add_folder(Tab::Open, Deals::new);
     app.open_screen("deals");
     app.until_seen(OFFER);
-    assert!(app.has_message(&first) && !app.has_message(&second));
+    app.until_events("in_app_display", 2);
+    assert!(app.has_message(&first) && app.has_message(&second));
 
     app.turn(&first, Tab::Left);
-    assert!(!app.has_message(&first) && app.has_message(&second));
+    assert!(app.has_message(&first) && app.has_message(&second));
     app.click(OFFER);
     app.settle();
     let resolutions = app.until_events("in_app_resolution", 1);
     assert_eq!(resolution_types(&resolutions), ["button_click"]);
-    assert_eq!(app.count("in_app_display"), 1);
+    assert_eq!(app.count("in_app_display"), 2);
     for folder in [first, second] {
         assert_eq!(app.heard(&folder), ["deals", "nothing"]);
     }

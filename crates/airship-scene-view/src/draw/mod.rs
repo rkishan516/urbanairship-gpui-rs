@@ -13,6 +13,7 @@ mod image;
 mod indicator;
 mod input;
 mod label;
+mod list;
 mod pager;
 
 pub(crate) use container::can_scroll;
@@ -20,12 +21,12 @@ pub(crate) use container::can_scroll;
 use std::sync::Arc;
 
 use airship_layout::model::{
-    ButtonContent, MediaType, NodeId, TapEffect, ToggleLayoutKind, View, ViewKind,
+    Background, Border, ButtonContent, MediaType, NodeId, ToggleLayoutKind, View, ViewKind,
 };
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing, round_clip};
 use gpui::{
-    AnyElement, Context, ElementId, IntoElement, MouseButton, Refineable, Role, SharedString,
+    AnyElement, Context, ElementId, Hsla, IntoElement, MouseButton, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
@@ -37,6 +38,7 @@ pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
 pub(crate) use pager::PagerMotion;
 
+use self::list::as_list;
 use crate::scene_view::{SceneView, Under, note_front};
 use crate::style::{self, Extent, Slot};
 
@@ -65,7 +67,7 @@ enum Name {
     Description,
     /// This, unless the view has a description.
     Else(SharedString),
-    /// Nothing. Something inside has the name.
+    /// Nothing. Something inside has the name, or the view is only to be seen.
     Inside,
 }
 
@@ -104,7 +106,8 @@ impl SceneView {
         if is_stop(view) || self.state.is_tappable(view.id) {
             self.draws_stop.set(true);
         }
-        Some(match &view.kind {
+        self.number_items(view);
+        let element = match &view.kind {
             ViewKind::Container(it) => self.draw_container(view, it, slot, window, cx),
             ViewKind::LinearLayout(it) => self.draw_linear(view, it, slot, window, cx),
             ViewKind::Grid(it) => self.draw_grid(view, it, slot, window, cx),
@@ -149,7 +152,8 @@ impl SceneView {
             ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
             ViewKind::Dropdown(it) => self.draw_dropdown(view, it, slot, window, cx),
             ViewKind::Unsupported(_) => return None,
-        })
+        };
+        Some(self.as_list_item(view, element))
     }
 
     /// Draws the only child of a controller. A controller has no look of its
@@ -178,15 +182,48 @@ impl SceneView {
 
     /// The slot of a child that fills the frame of `view`.
     fn inside(&self, view: &View, slot: Slot) -> Slot {
-        slot.within_wrapper()
-            .with_corners(self.inner_corners(view, slot))
+        Slot {
+            behind: self.behind_content(view, slot),
+            ..slot
+                .within_wrapper()
+                .with_corners(self.inner_corners(view, slot))
+        }
+    }
+
+    /// The colour that the content of `view` lies on, if it is a plain one.
+    fn behind_content(&self, view: &View, slot: Slot) -> Option<Hsla> {
+        if !backgrounds(view).is_empty() {
+            return None;
+        }
+        match self.fill(view) {
+            Some(own) if own.is_opaque() => Some(own),
+            Some(own) => slot.behind.map(|below| below.blend(own)),
+            None => slot.behind,
+        }
     }
 
     /// The corners that the content of `view` has to keep clear of.
     fn inner_corners(&self, view: &View, slot: Slot) -> airship_layout::model::CornerRadius {
-        let border = self.state.border(view.id);
+        let border = self.line(view);
         let width = border.and_then(|it| it.stroke_width).unwrap_or(0.);
         style::inside_border(self.corners(view, slot), width)
+    }
+
+    /// The border to draw around `view`. As in the Web SDK, a picture takes only
+    /// its corners from it.
+    fn line(&self, view: &View) -> Option<&Border> {
+        use ButtonContent::{Image, Stack};
+        let is_picture = matches!(view.kind, ViewKind::Media(_))
+            || matches!(button_content(view), Some(Image { .. } | Stack { .. }));
+        self.state.border(view.id).filter(|_| !is_picture)
+    }
+
+    /// The colour to fill `view` with. The Web SDK leaves that of a stack in a
+    /// button out.
+    fn fill(&self, view: &View) -> Option<Hsla> {
+        let is_stack = matches!(button_content(view), Some(ButtonContent::Stack { .. }));
+        let color = self.state.background_color(view.id).filter(|_| !is_stack);
+        color.map(style::hsla)
     }
 
     fn corners(&self, view: &View, slot: Slot) -> airship_layout::model::CornerRadius {
@@ -205,16 +242,11 @@ impl SceneView {
     /// Gives `element` the size, border, background and shadow of `view`.
     fn dress<E: Styled>(&self, element: E, view: &View, slot: Slot) -> E {
         let mut element = style::round(slot.apply(element), self.corners(view, slot));
-        if let Some(color) = self.state.background_color(view.id) {
-            element = element.bg(style::hsla(color));
+        if let Some(color) = self.fill(view) {
+            element = element.bg(color);
         }
-        if let Some(border) = self.state.border(view.id)
-            && let (Some(width), Some(color)) = (border.stroke_width, &border.stroke_color)
-            && width > 0.
-        {
-            element = element
-                .border(style::points(width))
-                .border_color(style::hsla(self.state.color(color)));
+        if let Some(border) = self.line(view) {
+            element = style::outline(element, border, &self.state);
         }
         if let Some(shadow) = self.state.shadow(view.id)
             && let Some(shadow) = style::shadow(shadow, &self.state)
@@ -245,6 +277,7 @@ impl SceneView {
                 .when(is_required(view), require)
                 .debug_selector(|| selector)
                 .when_some(name, |button, name| button.aria_label(name))
+                .when_some(self.list_length(view), as_list)
                 .when_some(frame.toggled, |button, is_on| {
                     button.aria_toggled(Toggled::from(is_on))
                 })
@@ -253,6 +286,7 @@ impl SceneView {
                     self.dress(button.relative(), view, slot)
                 })
                 .children(frame.children)
+                .map(|button| self.fade_if_off(button, view, slot))
                 .into_any_element();
         }
         let mut element = div()
@@ -268,6 +302,7 @@ impl SceneView {
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
+            .when_some(self.list_length(view), as_list)
             .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
             .children(frame.children);
@@ -277,8 +312,6 @@ impl SceneView {
     /// A button that taps `view`. A press on it does not drag the banner behind it.
     fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
-        let gives_way =
-            matches!(&view.kind, ViewKind::Button(it) if it.tap_effect == TapEffect::Default);
         let button = Button::new(part_id(node, "view"));
         note_front(button, node, Under::of(view), cx)
             .role(if role == Role::Group {
@@ -292,11 +325,6 @@ impl SceneView {
                 Button::stop_when_disabled,
             )
             .focus_ring(self.ring_of(view))
-            .when(gives_way, |button| {
-                button
-                    .hover(|style| style.opacity(0.9))
-                    .active(|style| style.opacity(0.7))
-            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
@@ -334,6 +362,30 @@ impl SceneView {
 
     fn text_scale(&self) -> f64 {
         self.state.environment().text_scale
+    }
+}
+
+fn button_content(view: &View) -> Option<&ButtonContent> {
+    match &view.kind {
+        ViewKind::Button(it) => Some(&it.content),
+        _ => None,
+    }
+}
+
+/// The layers between the colour of the view and its content.
+fn backgrounds(view: &View) -> &[Background] {
+    match &view.kind {
+        ViewKind::Container(it) => &it.backgrounds,
+        ViewKind::LinearLayout(it) => &it.backgrounds,
+        ViewKind::Grid(it) => &it.backgrounds,
+        ViewKind::ScrollLayout(it) => &it.backgrounds,
+        ViewKind::Pager(it) => &it.backgrounds,
+        ViewKind::ToggleLayout(it) => &it.backgrounds,
+        ViewKind::Button(it) => match &it.content {
+            ButtonContent::Layout { backgrounds, .. } => backgrounds,
+            _ => &[],
+        },
+        _ => &[],
     }
 }
 

@@ -18,6 +18,19 @@ fn option(kind: &str, value: &str) -> Value {
     })
 }
 
+/// A button that only works where there is a next page.
+fn off(button: Value) -> Value {
+    merged(button, json!({ "enabled": ["pager_next"] }))
+}
+
+fn on_the_last_page(view: Value) -> airship_layout::model::AirshipLayout {
+    full(tour(
+        json!({}),
+        vec![page("last", json!({ "view": view }))],
+        vec![],
+    ))
+}
+
 #[gpui::test]
 fn a_button_sets_state_and_the_scene_follows(cx: &mut TestAppContext) {
     let view = with_state(column(vec![
@@ -115,6 +128,75 @@ fn the_keyboard_reaches_a_disabled_button(cx: &mut TestAppContext) {
     assert_eq!(scene.lines_around("send"), BROWSER_RING);
     scene.press("enter space");
     assert_eq!(scene.reports(), [] as [Value; 0]);
+}
+
+#[gpui::test]
+fn a_button_keeps_its_look_under_the_pointer(cx: &mut TestAppContext) {
+    let red = json!({ "background_color": hex("#FF0000") });
+    let mut scene = Scene::settled(cx, full(column(vec![button("go", red)])));
+    let at_rest = scene.background_of("go");
+    assert_eq!(at_rest, Some(gpui::rgb(0xFF0000).into()));
+    let middle = scene.at("go").center();
+    scene.hover(middle);
+    assert_eq!(scene.background_of("go"), at_rest);
+    scene.start_drag(middle, Default::default());
+    assert_eq!(scene.background_of("go"), at_rest, "while it is held");
+}
+
+/// The colours are the ones that the Web SDK shows on the same yellow page.
+#[gpui::test]
+fn a_button_that_is_off_is_pale_as_a_whole(cx: &mut TestAppContext) {
+    let grey = json!({ "background_color": hex("#CCCCCC") });
+    let icon = json!({ "type": "icon", "icon": "close", "color": hex("#000000") });
+    let blue = json!({ "type": "rectangle", "color": hex("#0000FF"), "aspect_ratio": 1 });
+    let red = sized(json!(50), json!(20), empty("#FF0000"));
+    let frame = json!({ "border": { "stroke_width": 4, "stroke_color": hex("#0000FF") } });
+    let buttons = [
+        button("label", grey.clone()),
+        button("bare", json!({})),
+        merged(
+            json!({ "type": "image_button", "identifier": "icon", "image": icon }),
+            grey,
+        ),
+        json!({ "type": "stack_image_button", "identifier": "stack", "items": [
+            { "type": "shape", "shape": blue },
+        ] }),
+        json!({
+            "type": "button_layout", "identifier": "nested", "background_color": hex("#00AA00"),
+            "view": { "type": "container", "items": [red] },
+        }),
+        button("framed", frame),
+    ];
+    let items = buttons.map(|button| sized(json!(100), json!(40), off(button)));
+    let yellow = json!({ "background_color": hex("#FFFF00") });
+    let view = merged(list("vertical", items.into()), yellow);
+    let mut scene = Scene::settled(cx, on_the_last_page(view));
+    let mut color = |button: &'static str, x: f32, y: f32| {
+        let corner = scene.at(button).origin;
+        scene.color_at(corner + point(px(x), px(y)))
+    };
+    assert_eq!(color("label", 2., 2.), 0xECEC4E);
+    assert_eq!(color("bare", 2., 2.), 0xFFFF61, "on white");
+    assert_eq!(color("icon", 2., 2.), 0xFFFF61, "white, not its colour");
+    assert_eq!(color("stack", 50., 20.), 0x9E9E61);
+    assert_eq!(
+        color("stack", 2., 2.),
+        0xFFFF00,
+        "nothing around the picture"
+    );
+    assert_eq!(color("nested", 2., 2.), 0x9EDF00);
+    assert_eq!(color("nested", 50., 20.), 0xFF9E00, "a box in a box");
+    assert_eq!(color("framed", 2., 2.), 0x9E9E61, "the border");
+}
+
+#[gpui::test]
+fn a_button_that_is_off_shows_what_lies_below_it(cx: &mut TestAppContext) {
+    let blue = sized(json!(100), json!(40), empty("#0000FF"));
+    let above = sized(json!(100), json!(40), off(button("go", json!({}))));
+    let view = json!({ "type": "container", "items": [blue, above] });
+    let mut scene = Scene::settled(cx, on_the_last_page(view));
+    let corner = scene.at("go").origin;
+    assert_eq!(scene.color_at(corner + point(px(2.), px(2.))), 0x6161FF);
 }
 
 #[gpui::test]

@@ -33,7 +33,7 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 | The host does | Then sends |
 | --- | --- |
-| shows the scene, or an embedded scene again | `Displayed` |
+| shows the scene | `Displayed`. Each view of an embedded scene has a `SceneState` of its own and sends it once. |
 | reaches `SceneState::next_deadline()`, or is about to send another event | `Tick(elapsed)`, the time on screen since the last one. To pause a scene, stop. |
 | draws the progress of a story | `Tick(elapsed)` about ten times a second |
 | sees the window, theme or frame change | `EnvironmentChanged` |
@@ -79,10 +79,20 @@ first match wins.
 | --- | --- | --- |
 | `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area`, `web.ignore_shade` (no shade, and the app around the modal stays usable) |
 | `banner` | `duration_seconds`, or `duration_milliseconds` in older layouts | as above without shade, with `swipe_to_dismiss` (default true) |
-| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, `transition` |
+| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, and `transition`, which is ignored as on the web |
 
 A page that hosts embedded scenes names a place and an embedded id; the scene with that
-`embedded_id` goes there.
+`embedded_id` goes there. Several places with one id show a copy each.
+
+The Web SDK places an embedded scene by these rules, measured in 2.25.2:
+
+- The place keeps the height that the page gives it. Without one it is as high as the scene with its
+  top and bottom margins, where a percentage counts as `auto`. A `min-height` is not a height.
+- A percentage is a part of the whole place, margins included. A percentage width ends at the
+  margins.
+- The scene with its margins is in the middle, across and down. One that is too large in points or
+  by its content begins at its start or top margin.
+- The place cuts off what is outside of it, and does not scroll.
 
 ### Values
 
@@ -119,8 +129,8 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 | Type | Own members |
 | --- | --- |
 | `container` | `items[] {position, size, margin, view}`, drawn on top of each other |
-| `linear_layout` | `direction`, `spacing`, `randomize_children`, `items[] {size, margin, position, config.order, view}` |
-| `grid_layout` | `config {columns, column_spacing, row_spacing, ..}`, `items`, `header`, `footer`, `grid_state` |
+| `linear_layout` | `direction`, `spacing`, `randomize_children`, `items[] {size, margin, position, config.order, accessibility_role, view}`, `accessibility_role` |
+| `grid_layout` | `config {columns, column_spacing, row_spacing, ..}`, `items`, `header`, `footer`, `grid_state`, `accessibility_role` |
 | `scroll_layout` | `direction`, `view` |
 | `label` | `text`, `ref`, `refs`, `text_appearance`, `markdown`, `icon_start`, `icon_end`, `accessibility_role`, `labels` |
 | `media` | `url`, `url_selectors`, `media_type` (`image`, `video`, `youtube`, `vimeo`), `media_fit`, `position`, `video` |
@@ -141,10 +151,15 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
 
-Media fits: `center_inside` shows all of it, `center_crop` fills and crops, `fit_crop` fills and crops
-around `position`, `center` keeps the natural size.
+The `accessibility_role` `{type: "list_view"}` makes a linear layout or a grid a list. The items of the
+list are the items with the role `list_item`, or all cells of the grid.
 
-`custom_view` properties reach a web app as strings; here they keep their JSON types.
+Media fits: `center_inside` shows all of it as large as its box allows, `center_crop` fills and crops,
+`fit_crop` fills and crops around `position`. `center` is the same as `center_inside` on web, and keeps
+the natural size on Android.
+
+`custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
+`CustomViewDelegate` as text, a value that is not text as its JSON.
 
 ## State and predicates
 

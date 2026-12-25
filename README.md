@@ -85,7 +85,7 @@ fn main() {
 What to know about these lines:
 
 - `init` starts the SDK. Call it once, before the app opens a window.
-- `create` registers the app as a channel. Airship counts a channel as a user, which may affect your bill, so you choose when to call it. Until then, the SDK keeps your changes and events, and sends none of them.
+- `create` registers the app as a channel. Airship counts a channel as a user, which may affect your bill, so you choose when to call it. Until then, the SDK keeps your changes and its own events, and sends none of them. A custom event is refused until there is a channel, see [Custom events and screens](#custom-events-and-screens).
 - `storage_dir` is where the SDK keeps the channel, queued events, and settings. Give it a directory that belongs to your app. Without one, everything is forgotten when the app quits, and each start creates a new channel.
 - For a project in Airship's EU data center, add `.site(Site::Eu)`.
 - `AirshipLayer` takes no room in the layout. It draws messages above everything else in the window, and tells the SDK at once when the user comes to the window. Render it for as long as the window is open: a layer that is not drawn gets no messages.
@@ -172,6 +172,12 @@ async fn bought(airship: Airship) -> airship_gpui::Result<()> {
 
 Events and screens also trigger in-app messages. The module `templates` has ready-made events for retail, media, and accounts.
 
+`track` returns `Error::MissingChannel` while there is no channel, and the event is not kept, as in the Web SDK. To keep such events and send them once there is a channel, add `.custom_events_wait_for_channel(true)` to the configuration. If Airship no longer knows your app's channel and the SDK replaces it, the events that you track meanwhile wait for the new one.
+
+An event without an interaction id reports the address that your app last gave to `Airship::set_url` before it called `track`, with the type `url`. The address goes to Airship with its query and fragment, so leave out what Airship must not see. An app that never calls `set_url` sends neither field. `CustomEvent::interaction` sets both, and `interaction_id` and `interaction_type` set one of them.
+
+`Error::is_reporting_disabled` stands for the Web SDK's `ReportingDisabledError`. It is true for every error that says that reporting is off, and also for `Error::MissingChannel`, as on the web.
+
 ## Feature flags
 
 ```rust
@@ -247,7 +253,7 @@ fn ask_for_notifications(cx: &mut App) -> Entity<OptInPrompt> {
 }
 ```
 
-Render the returned entity anywhere in the window. `airship.push().opt_out().await` turns notifications off again.
+Render the returned entity anywhere in the window. `prompt.prompt_with(options, cx)` asks this once with other options. `airship.push().opt_out().await` turns notifications off again.
 
 On Windows, `airship.push().notification_permission()` says whether the user turned your app's notifications off in the settings. The SDK also sets a delegate for `Permission::Location` there. It asks the system for consent when something requests the permission, for example a button in a scene. A delegate of your own takes its place.
 
@@ -309,9 +315,17 @@ fn with_store_map(options: Options) -> Options {
 }
 ```
 
-The same trait supplies a web view and a video player. This SDK has neither, so it shows no HTML and no video by itself.
+The place of a custom view that your app does not provide stays empty. With `Options::require_custom_views`, a message with such a view does not show at all.
 
-Scenes and preference centers are light or dark as the window is. If your app has a theme of its own, choose with `Options::scheme`. It applies to forms and prompts too.
+If you port an app from the Web SDK, `airship_gpui::set_custom_view_delegate` may be closer to what you have. It takes a `CustomViewDelegate` at any time, as `setCustomViewDelegate()` does.
+
+`SceneExtensions` also supplies a web view and a video player. This SDK has neither, so it shows no HTML and no video by itself.
+
+Scenes and preference centers are light or dark as the window is. A scene keeps the colors that it opened with, and the next one follows the window again. If your app has a theme of its own, choose with `Options::scheme`. It applies to forms and prompts too.
+
+The language decides whether a scene runs from left to right or from right to left. If your app knows better, say it with `Options::layout_direction`.
+
+Scenes have the focus rings and scroll bars of a browser. `Options::host_style` changes them, where a web page would use its style sheet.
 
 ## Embedded views
 
@@ -342,9 +356,13 @@ impl Render for Home {
 }
 ```
 
-The view is as wide as its parent. It is as high as the message, or as the parent if the message's height is a percentage.
+The view is as wide as its parent, and as high as the message with its margins. If the parent is higher and the message should be in its middle, center the view there, for example with `.flex().items_center()`. A message whose height is a percentage takes that share of the parent's height, so give the parent a height and no other children. Without a height, a percentage below 100 cuts the message off. Without a message, the view is as high as its placeholder.
 
-You can keep the view while another tab of your app is open. A message counts as displayed when the user first sees it, and a story in it stands still while the view is not drawn. If you create two views with the same id in a window, one of them shows the message.
+You can keep the view while another tab of your app is open. A message counts as displayed when the view is first drawn with it, and a story in it stands still while the view is not drawn. If you drop the view and make a new one, the message starts on its first page and counts as displayed again.
+
+If you create several views with the same id, each shows its own copy of the message and counts as displayed. Only the first display is an impression. When the user closes one copy, all of them close.
+
+To decide later which messages a place shows, draw an `EmbeddedPlace` with a name, and set the id for that name with `Options::embedded_selectors` or `EmbeddedSelectors::set`.
 
 ## Preference center
 
@@ -388,6 +406,24 @@ fn newsletter_form(window: &mut Window, cx: &mut App) -> Entity<SubscriptionForm
 
 `15035550100` stands for the number that your project sends messages from. `subscription_modal` shows the same form in a dialog, which can open by itself after a time that you set.
 
+Every text is read as HTML. Links, lists, headings, and inline styles show as on a web page. Images do not show, and tables become plain rows. A form has a heading, a footer, a banner, and a success message only if you set them.
+
+`Theme::style` changes how one part of a form, a dialog, or a prompt looks, as a rule in a style sheet does on a web page:
+
+```rust
+use airship_gpui::forms::{Part, SubscriptionOptions};
+use gpui::{Styled, px};
+
+fn restyle(options: &mut SubscriptionOptions) {
+    options.theme = std::mem::take(&mut options.theme)
+        .style(Part::Form, |form, _| form.p(px(16.)))
+        .style(Part::Submit, |button, _| button.rounded_full())
+        .style(Part::Footer, |footer, _| footer.hidden());
+}
+```
+
+To draw a form or a prompt yourself, set `SubscriptionOptions::view` or `PromptOptions::view` to a `CustomView`. The SDK still checks what the user types, sends it, keeps the timing, and reports the events. The documentation of both fields has an example.
+
 ## Privacy and consent
 
 By default all features are on. To collect nothing until the user agrees, start with everything off:
@@ -411,16 +447,49 @@ fn turn_off_analytics(airship: &Airship) -> airship_gpui::Result<()> {
 }
 ```
 
-The SDK remembers the choice for the next start. The features are `Push`, `InAppAutomation`, `TagsAndAttributes`, `Contacts`, `FeatureFlags`, and `Analytics`. Calls that need a disabled feature return an error.
+The SDK remembers the choice for the next start. An app that starts with everything off stores that at its first start. A user who never answered then stays off, also after an update of the app that leaves `data_collection_opt_in` out.
+
+The features are `Push`, `InAppAutomation`, `TagsAndAttributes`, `Contacts`, `FeatureFlags`, and `Analytics`. Calls that need a disabled feature return an error.
+
+`set_data_collection_enabled(true)` turns all features on, and `false` turns all of them off, as in the Web SDK. You can also turn on one feature alone:
+
+```rust
+use airship_gpui::{Airship, Feature};
+
+fn messages_allowed(airship: &Airship) -> airship_gpui::Result<()> {
+    airship.privacy().enable([Feature::InAppAutomation])
+}
+```
+
+`Config::builder(..).enabled_features(..)` chooses what is on for a new user. It cannot be combined with `data_collection_opt_in(true)`. `build()` then returns an error, as the Web SDK refuses to start.
 
 What happens to the data depends on who switches a feature off:
 
 - When your app switches a feature off, the SDK deletes what it stored for it: queued events and identifiers, unsent edits, and what it knows about the contact. Switching off `Contacts` also starts a new contact.
 - When someone switches a feature off for the whole project at Airship, the SDK stops using it and keeps the data. It goes on when the feature is back.
 
-For an app that must never send analytics, `Config::builder(..).disable_analytics(true)` turns them off for good.
+For an app that must never send analytics, `Config::builder(..).disable_analytics(true)` turns them off for good. A call that would turn them on returns `Error::AnalyticsDisabled` and changes nothing. `set_data_collection_enabled(true)` is such a call, so this app has to turn on the other features by name.
 
 Informing your users and collecting their consent is your responsibility.
+
+## Custom domain
+
+If your project has a custom domain, give its address as the site:
+
+```rust
+use airship_gpui::{Config, Credential, Site};
+
+fn config() -> airship_gpui::Result<Config> {
+    let domain = "https://airship.example.com".parse().expect("a valid address");
+    Config::builder("your app key", Credential::Token("your token".into()))
+        .site(Site::Custom(domain))
+        .build()
+}
+```
+
+The SDK then sends its requests to that address, with Airship's paths, as with `apiUrl` in the Web SDK. The address can have a path of its own.
+
+Airship's support has to set up the domain too. [Airship's guide](https://www.airship.com/docs/guides/getting-started/messaging/custom-domain-proxy/) says how to ask for it. Airship can name another address for a feature flag, for a message that it makes for each user, or for an audience check. The SDK asks it only if it is on your domain or, over https, on one of Airship's API hosts. It sends nothing to any other host, because the request would carry your app's credential. The flag then fails with an error, and the message does not show.
 
 ## Actions
 
@@ -453,7 +522,9 @@ fn with_cart(options: Options) -> Options {
 
 This one needs the crates `async-trait` and `serde_json`. If `before_start` returns an error, the SDK does not start, and `init` returns that error.
 
-An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel`, and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`.
+An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel`, and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`. A relative URL starts from the address that you gave to `Airship::set_url`. Without one, your handler gets it as it is, and the system cannot open it.
+
+For an app with its own routes there is `RouterNavigation::new(base, navigate)`. Install it with `airship.set_navigation_handler(Some(Arc::new(router)))`. It takes the place of `Options::on_open_url`, because there is one handler. `navigate` gets the path below `base` with its query and fragment, and returns a future of a `Result`. The SDK waits for it. When it fails, or when the URL is not below `base`, the SDK opens the URL in the system's browser. A relative URL starts from `base`. The SDK logs the error that `navigate` returns, so leave the query out of it.
 
 ## Run the demo
 
@@ -547,6 +618,37 @@ Limits that this SDK sets itself:
 - Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.
 
 [docs/parity.md](docs/parity.md) has the full list.
+
+## What an app may notice after an upgrade
+
+If your app used an earlier state of this SDK, these changes can show.
+
+Errors and data:
+
+- `track` fails with `Error::MissingChannel` while there is no channel. `custom_events_wait_for_channel` keeps the events instead.
+- `build()` fails if `data_collection_opt_in` and `enabled_features` are combined, and for a custom site with user info, a query, or a fragment.
+- With `disable_analytics`, `set_data_collection_enabled(true)` fails and turns nothing on.
+- `Analytics::is_enabled` is false until there is a channel.
+- After `Airship::set_url`, relative URLs reach your handler as whole URLs, and custom events without an interaction id carry that address.
+
+What users see:
+
+- On Windows, the system shows the notifications by default. `Options::notifications` brings the cards back.
+- Every `EmbeddedView` with one id shows a copy of the message, and closing one closes all.
+- A message shows even if your app does not draw its custom view, unless you set `Options::require_custom_views`.
+- Text in a scene without a size is 16 pixels high, `sans-serif` is Arial, and links are blue.
+- A scene that scrolls has a bar 15 pixels wide, and can be reached with tab.
+- The longer side of the window decides which design of a scene shows.
+- An open scene keeps its colors when the window turns light or dark.
+- Banners and modals come and go with the transitions of the Web SDK.
+- Forms have no heading and no success message of their own.
+- All subscription modals share one memory of when they were shown, unless you give them ids.
+
+Code that no longer compiles:
+
+- `SceneOptions::follows_appearance` is gone.
+- `SpanStyle` and `RunStyle` have new fields. Add `..Default::default()` where you build one.
+- `Transition::enter` and `Transition::exit` are an `Option<TransitionEffect>`, and `ModalPlacement` has the new field `web`.
 
 ## Tests
 

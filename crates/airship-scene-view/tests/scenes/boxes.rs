@@ -96,3 +96,107 @@ fn a_button_does_not_react_where_it_is_cut_off(cx: &mut TestAppContext) {
     scene.wait(1.);
     assert!(scene.is_dismissed());
 }
+
+#[gpui::test]
+fn a_border_that_names_no_colour_is_black(cx: &mut TestAppContext) {
+    let border = json!({ "stroke_width": 3 });
+    let view = merged(empty("#FF0000"), json!({ "border": border }));
+    let mut scene = placed(json!(40), json!(20), view);
+    scene["presentation"]["default_placement"]["border"] = border;
+    let mut scene = Scene::settled(cx, layout(&scene));
+    for name in ["panel", "view"] {
+        let on_the_line = scene.at(name).origin + point(px(1.5), px(1.5));
+        assert_eq!(scene.color_at(on_the_line), 0x000000, "{name}");
+    }
+    let middle = scene.at("view").center();
+    assert_eq!(scene.color_at(middle), RED);
+}
+
+/// The places are the ones that the Web SDK gives to the same boxes.
+#[gpui::test]
+fn a_negative_margin_pulls_a_view_over_the_edge(cx: &mut TestAppContext) {
+    let mut place = |size: [Value; 2], [horizontal, vertical]: [&str; 2], margin: Value| {
+        let [width, height] = size;
+        let position = json!({ "horizontal": horizontal, "vertical": vertical });
+        let item = merged(
+            red(width, height),
+            json!({ "position": position, "margin": margin }),
+        );
+        let [red, _] = seen(cx, placed(json!(100), json!(40), stack(vec![item])));
+        red
+    };
+    let fixed = || [json!(40), json!(20)];
+    let to_the_top_left = json!({ "top": -5, "start": -10 });
+    assert_eq!(
+        place(fixed(), ["start", "top"], to_the_top_left.clone()),
+        [[0., 0., 30., 15.]]
+    );
+    assert_eq!(
+        place(fixed(), ["center", "center"], to_the_top_left),
+        [[25., 7.5, 40., 20.]]
+    );
+    let to_the_bottom_right = json!({ "bottom": -5, "end": -10 });
+    assert_eq!(
+        place(fixed(), ["end", "bottom"], to_the_bottom_right),
+        [[70., 25., 30., 15.]]
+    );
+    let whole_width = [json!("100%"), json!(20)];
+    let around = json!({ "top": -5, "bottom": 0, "start": 10, "end": -10 });
+    assert_eq!(
+        place(whole_width, ["center", "center"], around),
+        [[10., 7.5, 90., 20.]],
+        "a side that is a part of the parent only takes margins above 0"
+    );
+}
+
+#[gpui::test]
+fn a_negative_margin_pulls_a_view_over_the_one_before(cx: &mut TestAppContext) {
+    const GREY: u32 = 0xCCCCCC;
+    let closer = merged(
+        blue(json!(20), json!(10)),
+        json!({ "margin": { "start": -8, "top": -4 } }),
+    );
+    let mut boxes = |direction: &str| {
+        let items = vec![red(json!(20), json!(10)), closer.clone()];
+        let grey = json!({ "background_color": hex("#CCCCCC") });
+        let both = merged(list(direction, items), grey);
+        let scene = layout(&placed(json!("auto"), json!("auto"), both));
+        let mut scene = Scene::settled(cx, scene);
+        [GREY, RED, BLUE].map(|color| scene.boxes("panel", color))
+    };
+    assert_eq!(boxes("horizontal")[0], [[0., 0., 32., 10.]]);
+    assert_eq!(boxes("horizontal")[2], [[12., 0., 20., 8.]]);
+    assert_eq!(boxes("vertical")[0], [[0., 0., 20., 16.]]);
+}
+
+/// The places are the ones that the Web SDK gives to the same shapes.
+#[gpui::test]
+fn a_shape_lies_in_the_square_of_the_shorter_side(cx: &mut TestAppContext) {
+    let mut drawn = |width: i32, height: i32, extra: Value| {
+        let shape = json!({ "type": "rectangle", "color": hex("#FF0000") });
+        let item = json!({ "type": "shape", "shape": merged(shape, extra) });
+        let picture = json!({ "type": "stack_image_view", "items": [item] });
+        let [red, _] = seen(cx, placed(json!(width), json!(height), picture));
+        red
+    };
+    assert_eq!(drawn(60, 40, json!({})), [[10., 0., 40., 40.]]);
+    assert_eq!(drawn(40, 60, json!({})), [[0., 10., 40., 40.]]);
+    assert_eq!(
+        drawn(60, 40, json!({ "aspect_ratio": 2 })),
+        [[10., 10., 40., 20.]]
+    );
+    assert_eq!(
+        drawn(60, 40, json!({ "aspect_ratio": 0.5 })),
+        [[20., 0., 20., 40.]]
+    );
+    assert_eq!(
+        drawn(60, 40, json!({ "scale": 0.5 })),
+        [[20., 10., 20., 20.]]
+    );
+    assert_eq!(
+        drawn(60, 40, json!({ "scale": 1.5 })),
+        [[0., 0., 60., 40.]],
+        "what sticks out of the box is cut off"
+    );
+    assert!(drawn(60, 40, json!({ "aspect_ratio": 0 })).is_empty());
+}

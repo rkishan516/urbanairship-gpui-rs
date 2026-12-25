@@ -15,7 +15,7 @@ use std::{
     thread,
 };
 
-use gpui::{ImageFormat, RenderImage, SMOOTH_SVG_SCALE_FACTOR, px, size};
+use gpui::{ImageFormat, SMOOTH_SVG_SCALE_FACTOR, px, size};
 use image::{Frame, ImageReader, RgbaImage};
 use resvg::{
     tiny_skia::{Pixmap, Transform},
@@ -27,6 +27,7 @@ use resvg::{
 };
 
 use super::{
+    copies::Copies,
     decode::{Decoded, MAX_DECODED_BYTES, failure, sniff},
     frames::{gif_frames, sound_webp_frames},
 };
@@ -101,12 +102,12 @@ fn draw(bytes: &[u8]) -> gpui::Result<Decoded> {
     let transform = Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     Ok(Decoded {
-        image: Arc::new(to_image(pixmap)?),
+        copies: Copies::new(vec![frame(pixmap)?]),
         natural_size: size(px(natural.width()), px(natural.height())),
     })
 }
 
-fn to_image(pixmap: Pixmap) -> gpui::Result<RenderImage> {
+fn frame(pixmap: Pixmap) -> gpui::Result<Frame> {
     let (width, height) = (pixmap.width(), pixmap.height());
     let mut pixels = pixmap.take();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -120,7 +121,7 @@ fn to_image(pixmap: Pixmap) -> gpui::Result<RenderImage> {
     }
     let pixels = RgbaImage::from_raw(width, height, pixels);
     let pixels = pixels.ok_or_else(|| failure("the SVG has no pixels"))?;
-    Ok(RenderImage::new(vec![Frame::new(pixels)]))
+    Ok(Frame::new(pixels))
 }
 
 /// Refuses everything outside the file. The defaults read any path that the file
