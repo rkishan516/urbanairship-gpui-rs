@@ -3,37 +3,113 @@
 //!
 //! A frame of the Web SDK is part of the page around it, so the browser does all this there. A
 //! web view is a window of its own, so a script in each of its documents does it here.
+//!
+//! The page shares its windows with the script and can replace nearly every function there. The
+//! script runs first in each window, so it takes the functions that it needs before the page can
+//! get at them. What it says in a frame still goes through the page. So nothing that it says
+//! holds the secret: each message has a number made from its words and the secret.
 
 use std::{
-    collections::hash_map::RandomState,
+    cell::RefCell,
+    collections::{HashMap, hash_map::RandomState},
     hash::BuildHasher,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde::Deserialize;
 
-use crate::script;
-
-/// Marks what the script says, because a page can post messages too.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GuestMark(String);
+/// Tells what the script says from what a page posts.
+#[derive(Debug)]
+pub struct GuestMark {
+    secret: [u64; 2],
+    /// For each document, the count and the time of the last message that was read.
+    heard: RefCell<HashMap<String, (u64, u64)>>,
+}
 
 impl GuestMark {
     /// One that no page can guess.
     pub fn random() -> Self {
         let part = || RandomState::new().hash_one(0_u8);
-        Self(format!("{:016x}{:016x}", part(), part()))
+        Self {
+            secret: [part(), part()],
+            heard: RefCell::default(),
+        }
     }
 
     /// The script for every document of the web view, before any script of a page.
     pub fn script(&self) -> String {
-        format!("({GUEST})({});", script::literal(&self.0.as_str().into()))
+        let [first, second] = self.secret;
+        format!("({GUEST})({first}n, {second}n);")
     }
 
-    /// Reads what the script posted. `None` for what a page posted.
+    /// Reads what the script posted. `None` for what a page posted, and for a message that was
+    /// read before or that somebody held back.
     pub fn read(&self, message: &str) -> Option<GuestEvent> {
-        serde_json::from_str(message.strip_prefix(self.0.as_str())?).ok()
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        self.read_at(message, now.unwrap_or_default())
     }
+
+    /// The same at another time, which counts from 1970.
+    pub fn read_at(&self, message: &str, now: Duration) -> Option<GuestEvent> {
+        let (seal, words) = message.split_once(' ')?;
+        if u64::from_str_radix(seal, 16).ok()? != sip_hash(self.secret, &format!("h{words}")) {
+            return None;
+        }
+        let mut words = words.splitn(4, ' ');
+        let document = words.next()?;
+        let count = words.next()?.parse::<u64>().ok()?;
+        let said_at = words.next()?.parse::<u64>().ok()?;
+        let is_fresh = |said_at| now.saturating_sub(Duration::from_millis(said_at)) <= LASTS;
+
+        let mut heard = self.heard.borrow_mut();
+        heard.retain(|_, (_, said_at)| is_fresh(*said_at));
+        let last = heard.get(document).map_or(0, |(count, _)| *count);
+        if count <= last || !is_fresh(said_at) {
+            return None;
+        }
+        heard.insert(document.to_owned(), (count, said_at));
+        serde_json::from_str(words.next()?).ok()
+    }
+}
+
+/// SipHash-2-4, which nobody can compute without the secret.
+fn sip_hash([first, second]: [u64; 2], text: &str) -> u64 {
+    fn mix(v: &mut [u64; 4]) {
+        v[0] = v[0].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(13) ^ v[0];
+        v[0] = v[0].rotate_left(32);
+        v[2] = v[2].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(16) ^ v[2];
+        v[0] = v[0].wrapping_add(v[3]);
+        v[3] = v[3].rotate_left(21) ^ v[0];
+        v[2] = v[2].wrapping_add(v[1]);
+        v[1] = v[1].rotate_left(17) ^ v[2];
+        v[2] = v[2].rotate_left(32);
+    }
+    let mut v = [
+        first ^ 0x736f_6d65_7073_6575,
+        second ^ 0x646f_7261_6e64_6f6d,
+        first ^ 0x6c79_6765_6e65_7261,
+        second ^ 0x7465_6462_7974_6573,
+    ];
+    let mut take = |word: u64| {
+        v[3] ^= word;
+        mix(&mut v);
+        mix(&mut v);
+        v[0] ^= word;
+    };
+    let (words, rest) = text.as_bytes().as_chunks::<8>();
+    for word in words {
+        take(u64::from_le_bytes(*word));
+    }
+    let rest = rest.iter().rev();
+    let rest = rest.fold(0, |word, byte| word << 8 | u64::from(*byte));
+    take((text.len() as u64) << 56 | rest);
+    v[2] ^= 0xff;
+    for _ in 0..4 {
+        mix(&mut v);
+    }
+    v[0] ^ v[1] ^ v[2] ^ v[3]
 }
 
 /// What the script tells.
@@ -128,13 +204,17 @@ impl Keyboard {
         is_window_active && self.left()
     }
 
+    pub fn is_inside(&self) -> bool {
+        self.is_inside
+    }
+
     /// The keyboard is to leave the page. Whether it was there.
     pub fn left(&mut self) -> bool {
         std::mem::take(&mut self.is_inside)
     }
 }
 
-const GUEST: &str = r##"function (mark) {
+const GUEST: &str = r##"function (first, second) {
   "use strict";
   var outer = window.parent;
   var isTop = outer === window;
@@ -144,16 +224,104 @@ const GUEST: &str = r##"function (mark) {
   }
   // A page can replace all of these later.
   var post = isTop ? webview.postMessage.bind(webview) : outer.postMessage.bind(outer);
-  var text = JSON.stringify;
   var later = window.setTimeout.bind(window);
+  var clock = performance.now.bind(performance);
+  var today = Date.now;
   var styleOf = window.getComputedStyle.bind(window);
   var apply = Reflect.apply;
-  var dataOf = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data").get;
-  var tell = function (said) {
+  var parse = JSON.parse;
+  var big = BigInt;
+  var codeAt = String.prototype.charCodeAt;
+  var indexOf = String.prototype.indexOf;
+  var slice = String.prototype.slice;
+  var hex = BigInt.prototype.toString;
+  var reader = function (kind, name) {
+    var get = Object.getOwnPropertyDescriptor(kind.prototype, name).get;
+    return function (event) { return apply(get, event, []); };
+  };
+  var dataOf = reader(MessageEvent, "data"), sourceOf = reader(MessageEvent, "source");
+  var keyOf = reader(KeyboardEvent, "key"), isHeld = reader(KeyboardEvent, "repeat");
+  var hasShift = reader(KeyboardEvent, "shiftKey"), hasControl = reader(MouseEvent, "ctrlKey");
+  var xOf = reader(MouseEvent, "clientX"), yOf = reader(MouseEvent, "clientY");
+  var acrossOf = reader(WheelEvent, "deltaX"), downOf = reader(WheelEvent, "deltaY");
+  var unitOf = reader(WheelEvent, "deltaMode");
+
+  // SipHash-2-4 of a text in ASCII. Any other text has none.
+  var ALL = 0xffffffffffffffffn;
+  var hash = function (text) {
+    var a = first ^ 0x736f6d6570736575n, b = second ^ 0x646f72616e646f6dn;
+    var c = first ^ 0x6c7967656e657261n, d = second ^ 0x7465646279746573n;
+    var turn = function (it, by) { return ((it << by) | (it >> (64n - by))) & ALL; };
+    var mix = function () {
+      a = (a + b) & ALL; b = turn(b, 13n) ^ a; a = turn(a, 32n);
+      c = (c + d) & ALL; d = turn(d, 16n) ^ c;
+      a = (a + d) & ALL; d = turn(d, 21n) ^ a;
+      c = (c + b) & ALL; b = turn(b, 17n) ^ c; c = turn(c, 32n);
+    };
+    var take = function (word) { d ^= word; mix(); mix(); a ^= word; };
+    var word = 0n, length = text.length;
+    for (var i = 0; i < length; i += 1) {
+      var code = apply(codeAt, text, [i]);
+      if (code > 127) {
+        return undefined;
+      }
+      word |= big(code) << big(8 * (i % 8));
+      if (i % 8 === 7) {
+        take(word);
+        word = 0n;
+      }
+    }
+    take(word | (big(length % 256) << 56n));
+    c ^= 0xffn;
+    mix(); mix(); mix(); mix();
+    return apply(hex, a ^ b ^ c ^ d, [16]);
+  };
+
+  // `said` is JSON that is put together by hand, because a page can change how the browser does
+  // it. The first letter keeps what goes through the page from what the app reads.
+  var send = function (id, said) {
+    var words = id + " " + said;
     if (isTop) {
-      post(mark + text(said));
+      post(hash("h" + words) + " " + words);
     } else {
-      post({ airship: mark, said: said }, "*");
+      post({ airship: hash("f" + words) + " " + words }, "*");
+    }
+  };
+  var name = apply(slice, "" + Math.random(), [2]) + "-" + today();
+  var count = 0;
+  var tell = function (said) {
+    count += 1;
+    send(name + " " + count + " " + today(), said);
+  };
+  var wheelOf = function (turn) {
+    return '{"kind":"wheel","dx":' + (+turn.dx) + ',"dy":' + (+turn.dy) +
+      ',"x":' + (+turn.x) + ',"y":' + (+turn.y) + "}";
+  };
+  var before = function (text) { return apply(slice, text, [0, apply(indexOf, text, [" "])]); };
+  var after = function (text) { return apply(slice, text, [apply(indexOf, text, [" "]) + 1]); };
+
+  // A page can move focus to an end of itself too, but the keyboard leaves for a tab of the user
+  // only. The tab may be told later, by a frame.
+  var LATE = 500;
+  var tabbed = -Infinity;
+  var asked = -Infinity, asksForward;
+  var leave = function (isForward) {
+    tabbed = asked = -Infinity;
+    tell('{"kind":"leave","forward":' + (isForward ? "true" : "false") + "}");
+  };
+  var askToLeave = function (isForward) {
+    if (clock() - tabbed <= LATE) {
+      leave(isForward);
+    } else {
+      asked = clock();
+      asksForward = isForward;
+    }
+  };
+  var feltTab = function () {
+    if (clock() - asked <= LATE) {
+      leave(asksForward);
+    } else {
+      tabbed = clock();
     }
   };
 
@@ -209,7 +377,7 @@ const GUEST: &str = r##"function (mark) {
   var focus = function (it, isForward) {
     it.focus({ focusVisible: true });
     if (it.localName === "iframe" && it.contentWindow) {
-      it.contentWindow.postMessage({ airship: mark, enter: isForward }, "*");
+      it.contentWindow.postMessage({ airshipEnter: isForward }, "*");
     }
   };
   var enter = function (isForward) {
@@ -238,14 +406,14 @@ const GUEST: &str = r##"function (mark) {
       focus(next, isForward);
     } else {
       edge.blur();
-      tell({ kind: "leave", forward: isForward });
+      askToLeave(isForward);
     }
   };
   ["focus", "focusin", "blur", "focusout"].forEach(function (type) {
     window.addEventListener(type, function (event) {
       if (edges.includes(event.target)) {
         event.stopImmediatePropagation();
-        if (type === "focus") {
+        if (type === "focus" && event.isTrusted) {
           reached(event.target, event.relatedTarget);
         }
       }
@@ -257,20 +425,26 @@ const GUEST: &str = r##"function (mark) {
     if (!event.isTrusted) {
       return;
     }
-    if (event.key === "Tab") {
+    if (keyOf(event) === "Tab") {
       fence();
-      forward = !event.shiftKey;
+      forward = !hasShift(event);
       later(function () { forward = undefined; }, 0);
+      if (isTop) {
+        feltTab();
+      } else {
+        tell('{"kind":"tab"}');
+      }
     }
-    if (event.key !== "Escape" && !event.repeat) {
-      tell({ kind: "gesture" });
+    if (keyOf(event) !== "Escape" && !isHeld(event)) {
+      tell('{"kind":"gesture"}');
     }
   }, true);
   [["mousedown", "press"], ["pointerup", "gesture"]].forEach(function (pair) {
+    var said = '{"kind":"' + pair[1] + '"}';
     window.addEventListener(pair[0], function (event) {
       if (event.isTrusted) {
         fence();
-        tell({ kind: pair[1] });
+        tell(said);
       }
     }, true);
   });
@@ -313,19 +487,18 @@ const GUEST: &str = r##"function (mark) {
     return isKept;
   };
   window.addEventListener("wheel", function (event) {
-    if (!event.isTrusted || event.ctrlKey) {
+    if (!event.isTrusted || hasControl(event)) {
       return;
     }
-    var unit = [1, 40, window.innerHeight][event.deltaMode];
+    var unit = [1, 40, window.innerHeight][unitOf(event)];
     var turn = {
-      kind: "wheel",
-      dx: event.deltaX * unit, dy: event.deltaY * unit, x: event.clientX, y: event.clientY,
+      dx: acrossOf(event) * unit, dy: downOf(event) * unit, x: xOf(event), y: yOf(event),
     };
-    if (!keeps(event.composedPath(), turn, performance.now())) {
+    if (!keeps(event.composedPath(), turn, clock())) {
       // Only after all listeners of the page is it known whether one of them used the turn.
       later(function () {
         if (!event.defaultPrevented) {
-          tell(turn);
+          tell(wheelOf(turn));
         }
       }, 0);
     }
@@ -333,36 +506,54 @@ const GUEST: &str = r##"function (mark) {
 
   // What the script says in a frame of the page.
   window.addEventListener("message", function (event) {
-    var data = apply(dataOf, event, []);
-    if (!data || data.airship !== mark) {
+    var data = event.isTrusted && dataOf(event);
+    if (!data) {
+      return;
+    }
+    if (typeof data.airshipEnter === "boolean") {
+      if (!isTop && sourceOf(event) === outer) {
+        event.stopImmediatePropagation();
+        enter(data.airshipEnter);
+      }
+      return;
+    }
+    var sealed = data.airship;
+    if (typeof sealed !== "string" || hash("f" + after(sealed)) !== before(sealed)) {
       return;
     }
     event.stopImmediatePropagation();
-    if (!data.said) {
-      enter(data.enter);
-      return;
+    var rest = after(sealed);
+    var id = "";
+    for (var i = 0; i < 3; i += 1) {
+      id += (i ? " " : "") + before(rest);
+      rest = after(rest);
     }
-    var said = data.said;
+    var said = parse(rest);
     if (said.kind === "wheel") {
       var frame = Array.from(document.querySelectorAll("iframe, frame")).find(function (it) {
-        return it.contentWindow === event.source;
+        return it.contentWindow === sourceOf(event);
       });
       var path = [document.scrollingElement];
       if (frame) {
         var place = frame.getBoundingClientRect();
-        said.x += place.left + frame.clientLeft;
-        said.y += place.top + frame.clientTop;
+        said.x += +place.left + +frame.clientLeft;
+        said.y += +place.top + +frame.clientTop;
         for (path = []; frame; frame = frame.parentElement) {
           path.push(frame);
         }
       }
-      if (keeps(path, said, performance.now())) {
+      if (keeps(path, said, clock())) {
         return;
       }
+      rest = wheelOf(said);
     } else {
       fence();
     }
-    tell(said);
+    if (isTop && said.kind === "tab") {
+      feltTab();
+    } else {
+      send(id, rest);
+    }
   }, true);
 
   if (isTop) {
@@ -371,3 +562,17 @@ const GUEST: &str = r##"function (mark) {
     window.close = function () {};
   }
 }"##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hash_is_the_published_one() {
+        let secret = [0x0706_0504_0302_0100, 0x0f0e_0d0c_0b0a_0908];
+        let text = (0..15).map(char::from).collect::<String>();
+
+        assert_eq!(sip_hash(secret, &text), 0xa129_ca61_49be_45e5);
+        assert_eq!(sip_hash(secret, ""), 0x726f_db47_dd0e_0e31);
+    }
+}

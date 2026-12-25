@@ -10,6 +10,7 @@ use gpui::{
 use crate::{
     focus::{MODAL_CONTEXT, step_unless_modal, trap},
     keys,
+    over_pages::over_pages,
 };
 
 actions!(
@@ -245,7 +246,7 @@ impl RenderOnce for Modal {
                         }
                     })
             });
-        let layer = trap(layer, &focus).with_animation(
+        let layer = over_pages("layer", trap(layer, &focus)).with_animation(
             (self.id, "fade"),
             Animation::new(FADE),
             |layer, shown| layer.opacity(shown),

@@ -4,7 +4,7 @@ use std::{
 };
 
 use airship_core::{
-    ContactId, CoreContext, Error, Feature, FeatureSet, Result, StorageExt,
+    ContactId, CoreContext, Error, EventStream, Feature, FeatureSet, Result, StorageExt,
     clock::{Clock, iso8601},
     privacy::PrivacyObservation,
     runtime::TaskGuard,
@@ -287,12 +287,17 @@ struct Presence {
 
 async fn report_session_with_channel(
     clock: Arc<dyn Clock>,
+    mut privacy_changes: EventStream<FeatureSet>,
     identity: Arc<dyn Identity>,
     recorder: Weak<Recorder>,
 ) {
     while let Err(error) = identity.channel_id().await {
         tracing::debug!(%error, "the session waits for a channel");
-        clock.sleep(LOOKUP_RETRY).await;
+        tokio::select! {
+            () = clock.sleep(LOOKUP_RETRY) => {}
+            // With every feature off nobody can wait for a channel. This ends that.
+            Some(_) = privacy_changes.recv() => {}
+        }
     }
     if let Some(recorder) = recorder.upgrade() {
         recorder.report_session(clock.now_ms());
@@ -487,6 +492,7 @@ impl Recorder {
         }
         let report = report_session_with_channel(
             self.core.clock.clone(),
+            self.core.privacy.changes(),
             self.identity.clone(),
             Arc::downgrade(self),
         );

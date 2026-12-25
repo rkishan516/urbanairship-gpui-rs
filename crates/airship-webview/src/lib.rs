@@ -13,6 +13,7 @@ pub mod outline;
 pub mod page;
 pub mod player;
 mod script;
+pub mod shade;
 
 pub use allow_list::{InvalidPattern, Scope, UrlAllowList};
 pub use close_button::{CloseButton, close_button};

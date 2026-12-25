@@ -12,7 +12,7 @@ use gpui::{
 use super::image::Picture;
 use super::{Frame, Name, filling, hugs, part_id};
 use crate::event::SceneViewEvent;
-use crate::paint_order::HostPlace;
+use crate::paint_order::{HostPlace, Mark};
 use crate::scene_view::{SceneView, Under, note_front};
 use crate::services::{HostNeed, HostView, VideoPlayer};
 use crate::style::Slot;
@@ -163,7 +163,7 @@ impl SceneView {
                 let corners = self.inner_corners(view, slot);
                 let place = div()
                     .size_full()
-                    .child(self.paint_order.marker(Some(node), corners, 0.))
+                    .child(self.paint_order.marker(Mark::Host(node), corners, 0.))
                     .child(hosted.clone());
                 return Some(place.into_any_element());
             }

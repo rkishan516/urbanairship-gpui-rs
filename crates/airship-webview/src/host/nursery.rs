@@ -13,7 +13,7 @@ use tao::{
     platform::windows::{EventLoopBuilderExtWindows, WindowBuilderExtWindows},
     window::{Window, WindowBuilder},
 };
-use winsafe::PostQuitMessage;
+use winsafe::{HWND, PostQuitMessage, co, prelude::Handle};
 use wry::{WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
 thread_local! {
@@ -60,13 +60,14 @@ pub(crate) fn make(
             .with_drag_and_drop(false)
             .with_inner_size(LogicalSize::new(100., 100.))
             .build(event_loop)?;
-        let mut context = WebContext::new(data_directory);
+        let mut context = WebContext::new(data_directory.clone());
         let made = configure(WebViewBuilder::new_with_web_context(&mut context))
             .with_focused(false)
             .with_visible(false)
             .build_as_child(&nursery);
         if let Err(wry::Error::WebView2Error(webview2_com::Error::TaskCanceled)) = &made {
             // The app quits. The wait for the browser took the message that says so.
+            let_browser_start(data_directory, &nursery);
             PostQuitMessage(0);
         }
         Ok(Hatchling {
@@ -74,6 +75,38 @@ pub(crate) fn make(
             _nursery: nursery,
         })
     })
+}
+
+/// How long an app that quits waits for a browser that it has started.
+const LAST_WAIT_MS: u32 = 10_000;
+
+/// Returns when the browser runs. The library starts it as a program that stands still at first,
+/// and nobody would wake or end that program after an app that quits in between.
+fn let_browser_start(data_directory: Option<PathBuf>, nursery: &Window) {
+    let limit = match HWND::NULL.SetTimer(0, LAST_WAIT_MS, Some(end_wait)) {
+        Ok(limit) => limit,
+        Err(error) => {
+            tracing::warn!(%error, "the app quits without a wait for the browser");
+            return;
+        }
+    };
+    // The web view that was to be made is lost with its wait, but the browser is the same.
+    let mut context = WebContext::new(data_directory);
+    let made = WebViewBuilder::new_with_web_context(&mut context)
+        .with_focused(false)
+        .with_visible(false)
+        .build_as_child(nursery);
+    if let Err(error) = made {
+        tracing::warn!(%error, "the app quits while its browser still starts");
+    }
+    if let Err(error) = HWND::NULL.KillTimer(limit) {
+        tracing::debug!(%error, "the limit of the wait for the browser was over");
+    }
+}
+
+/// A message that ends the app ends the wait for a web view too.
+extern "system" fn end_wait(_: HWND, _: co::WM, _: usize, _: u32) {
+    PostQuitMessage(0);
 }
 
 fn with_event_loop<T>(act: impl FnOnce(&EventLoop<()>) -> T) -> T {

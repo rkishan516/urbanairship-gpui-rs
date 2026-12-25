@@ -66,7 +66,7 @@ impl Engine {
             engine.app.state.lock().record = Some(record);
         }
         if engine.contact_source_enabled() {
-            let current = engine.identity.current_contact_id();
+            let current = engine.identity.reader_contact_id();
             let mut state = engine.contact.state.lock();
             state.record = stored(&engine.core, RemoteDataSource::Contact);
             state.contact_id = state

@@ -1,0 +1,416 @@
+//! What only shows with a real browser in a real window: who has the keyboard and the mouse, what
+//! of a page shows, and what happens when the browser is gone.
+
+use std::{rc::Rc, time::Duration};
+
+use airship_webview::WebContent;
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
+use serde_json::{Value, json};
+use winsafe as w;
+
+use crate::{
+    Outcome, Run, Server, Services, TITLE,
+    apart::{self, Hands},
+    check, color, scene, web, web_views,
+};
+
+pub async fn a_page_never_measures_another_size(run: &mut Run<'_>, ours: &Server) -> Outcome {
+    let page = ours.page("sizes", "say(`first ${innerWidth} ${innerHeight}`)");
+    run.open(json!({ "html": html(&page) }))?;
+    // The message leaves the window while its page is still being made.
+    run.stage(|_, window, cx| {
+        cx.on_next_frame(window, |_, window, cx| {
+            cx.on_next_frame(window, |stage, _, cx| {
+                stage.is_painted = false;
+                cx.notify();
+            });
+        });
+    })?;
+    run.until("the page is made", |_| !web_views().is_empty())
+        .await?;
+    run.wait(Duration::from_secs(2)).await;
+    check("it waits for its place", !ours.heard("first%20"))?;
+    run.paint(true)?;
+    run.until("the page measured itself", |_| ours.heard("first%20"))
+        .await?;
+    check("it has its size already", ours.heard("first%20300%20300"))
+}
+
+pub async fn the_keyboard_comes_to_a_page_and_back(run: &mut Run<'_>, ours: &Server) -> Outcome {
+    let script = "document.body.insertAdjacentHTML('beforeend', '<button id=one>One</button>'); \
+                  document.addEventListener('focusin', (event) => say('on ' + event.target.id)); \
+                  say('buttons');";
+    run.open(scene(web(&ours.page("keys", script))))?;
+    run.until("the page loaded", |_| ours.heard("buttons"))
+        .await?;
+    run.stage(|_, window, cx| {
+        window.activate_window();
+        window.focus_next(cx);
+    })?;
+    run.until("tab came to the first element of the page", |_| {
+        ours.heard("on%20one")
+    })
+    .await?;
+    check("the page has the keyboard", has_keyboard() == Some(false))?;
+
+    run.click(20., 20.)?;
+    check(
+        "a click beside it takes it back",
+        has_keyboard() == Some(true),
+    )?;
+
+    give_keyboard_again(run).await?;
+    run.paint(false)?;
+    run.until("the page hides", |_| {
+        web_views().iter().all(|view| !view.IsWindowVisible())
+    })
+    .await?;
+    check("the window has the keyboard", has_keyboard() == Some(true))?;
+
+    run.paint(true)?;
+    give_keyboard_again(run).await?;
+    run.close()?;
+    run.until("the page is gone", |_| web_views().is_empty())
+        .await?;
+    check(
+        "the window has it after a message too",
+        has_keyboard() == Some(true),
+    )
+}
+
+async fn give_keyboard_again(run: &mut Run<'_>) -> Outcome {
+    run.stage(|_, window, cx| window.blur(cx))?;
+    // GPUI tells of a change of focus only from one frame to the next.
+    run.wait(Duration::from_millis(200)).await;
+    run.stage(|_, window, cx| window.focus_next(cx))?;
+    run.until("the page has the keyboard again", |_| {
+        has_keyboard() == Some(false)
+    })
+    .await
+}
+
+/// Whether the window itself has the keyboard, and not a web view in it.
+fn has_keyboard() -> Option<bool> {
+    let focus = w::HWND::GetFocus()?;
+    Some(focus.GetWindowText().is_ok_and(|title| title == TITLE))
+}
+
+pub async fn a_video_stands_still_with_its_story(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    let clip = json!({
+        "type": "media", "media_type": "video", "media_fit": "center_inside",
+        "url": format!("{}/long.wav", ours.address),
+        "video": { "show_controls": false, "autoplay": true, "muted": true, "loop": false },
+    });
+    let button = |name: &str, does: &str| {
+        json!({ "size": { "width": "100%", "height": 50 }, "view": {
+            "type": "label_button", "identifier": name, "button_click": [does],
+            "label": { "type": "label", "text": name, "text_appearance": {
+                "font_size": 14, "color": color("#000000"), "alignment": "center",
+            } },
+        } })
+    };
+    let page = json!({ "type": "linear_layout", "direction": "vertical", "items": [
+        { "size": { "width": "100%", "height": 200 }, "view": {
+            "type": "video_controller", "identifier": "videos", "view": clip,
+        } },
+        button("halt", "pager_pause"),
+        button("resume", "pager_resume"),
+    ] });
+    let mut story = scene(json!({
+        "type": "pager_controller", "identifier": "story",
+        "view": { "type": "pager", "items": [{ "identifier": "one", "view": page }] },
+    }));
+    story["layout"]["presentation"]["default_placement"]["background_color"] = color("#00C000");
+    run.open(story)?;
+    run.until("the video has a place", |_| {
+        web_views().iter().any(|view| view.IsWindowVisible())
+    })
+    .await?;
+    // Pressed at once, so that the clip of two seconds has not ended.
+    run.click(210., 285.)?;
+    check(
+        "a video without controls leaves the mouse to the scene",
+        web_views().iter().all(|view| !view.IsWindowEnabled()),
+    )?;
+    run.wait(Duration::from_secs(4)).await;
+    check("the video waits with its story", run.is_playing())?;
+
+    let (x, y) = run.pixels(80., 80.)?;
+    let beside = hands.color(x, y).await?;
+    check(
+        &format!("the scene shows beside a video, not {beside:?}"),
+        is_near(beside, [0, 0xC0, 0]),
+    )?;
+
+    run.click(210., 335.)?;
+    run.until("the video went on to its end", |run| !run.is_playing())
+        .await
+}
+
+pub async fn a_page_has_the_corners_of_its_place(run: &mut Run<'_>, ours: &Server) -> Outcome {
+    let mut view = web(&ours.page("round", "say('round')"));
+    view["border"] = json!({ "radius": 60 });
+    run.open(scene(view))?;
+    run.until("the page loaded", |_| ours.heard("round"))
+        .await?;
+    run.until("its corners do not show and its edges do", |run| {
+        !run.is_page_at(64., 64.) && run.is_page_at(210., 62.) && run.is_page_at(62., 210.)
+    })
+    .await
+}
+
+pub async fn a_layer_of_the_app_is_over_a_page(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    let script = "document.addEventListener('mousedown', () => say('page pressed'));\
+                  say('below');";
+    run.open(json!({ "html": html(&ours.page("below", script)) }))?;
+    run.until("the page and its close button show", |run| {
+        ours.heard("below") && run.is_page_at(210., 210.) && run.is_page_at(336., 84.)
+    })
+    .await?;
+    run.stage(|stage, _, cx| {
+        stage.has_layer = true;
+        cx.notify();
+    })?;
+    run.until("neither lies over the layer", |run| {
+        !run.is_page_at(210., 210.) && !run.is_page_at(336., 84.) && run.is_page_at(80., 300.)
+    })
+    .await?;
+    let (x, y) = run.pixels(210., 210.)?;
+    hands.press(x, y).await?;
+    run.until("the layer is pressed", |run| run.told("layer pressed"))
+        .await?;
+    run.stage(|stage, _, cx| {
+        stage.has_layer = false;
+        cx.notify();
+    })?;
+    run.until("the page is whole again", |run| {
+        run.is_page_at(210., 210.) && run.is_page_at(336., 84.)
+    })
+    .await?;
+    check("the page was not pressed", !ours.heard("page%20pressed"))
+}
+
+pub async fn a_page_shows_through_a_faint_colour_that_takes_the_mouse(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    // The rules of the page forbid every style in its text, and a dialog is above all else in it.
+    let script = "const rules = document.createElement('meta'); \
+                  rules.httpEquiv = 'Content-Security-Policy'; rules.content = \"style-src 'none'\"; \
+                  document.head.append(rules); \
+                  const dialog = document.createElement('dialog'); \
+                  dialog.style.cssText = 'width: 100vw; height: 100vh; max-width: none; \
+                    max-height: none; margin: 0; padding: 0; border: 0; background: #00ff00'; \
+                  document.body.append(dialog); dialog.showModal(); \
+                  document.addEventListener('mousedown', () => say('veiled page pressed')); \
+                  say('veiled');";
+    let whole = json!({ "width": "100%", "height": "100%" });
+    let middle = json!({ "horizontal": "center", "vertical": "center" });
+    let mut red = color("#FF0000");
+    red["default"]["alpha"] = json!(0.5);
+    let lift = json!({ "type": "set", "key": "lifted", "value": true });
+    let veil = json!({
+        "type": "container", "items": [], "background_color": red,
+        "event_handlers": [{ "type": "tap", "state_actions": [lift] }],
+        "visibility": { "default": true, "invert_when_state_matches": {
+            "scope": ["lifted"], "value": { "equals": true },
+        } },
+    });
+    run.open(scene(json!({ "type": "state_controller", "view": {
+        "type": "container", "items": [
+            { "position": middle, "size": whole, "view": web(&ours.page("veil", script)) },
+            { "position": middle, "size": whole, "view": veil },
+        ],
+    } })))?;
+    run.until("the page loaded", |_| ours.heard("veiled"))
+        .await?;
+    let (x, y) = run.pixels(210., 210.)?;
+    until_color(run, hands, (x, y), [128, 128, 0]).await?;
+    hands.press(x, y).await?;
+    until_color(run, hands, (x, y), [0, 255, 0]).await?;
+    check(
+        "the page was not pressed",
+        !ours.heard("veiled%20page%20pressed"),
+    )?;
+    hands.press(x, y).await?;
+    run.until("the page is pressed again", |_| {
+        ours.heard("veiled%20page%20pressed")
+    })
+    .await
+}
+
+pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    let script = "document.documentElement.style.background = '#00ff00'; say('green');";
+    run.open(json!({ "html": html(&ours.page("green", script)) }))?;
+    run.until("the page loaded", |_| ours.heard("green"))
+        .await?;
+    // On the white disc of 70 %, above the cross.
+    let at = run.pixels(336., 74.)?;
+    until_color(run, hands, at, [179, 255, 179]).await
+}
+
+async fn until_color(run: &Run<'_>, hands: &Hands, (x, y): (i32, i32), wanted: [u8; 3]) -> Outcome {
+    let mut found = [0; 3];
+    for _ in 0..50 {
+        found = hands.color(x, y).await?;
+        if is_near(found, wanted) {
+            return Ok(());
+        }
+        run.wait(Duration::from_millis(200)).await;
+    }
+    Err(format!("the page is {found:?} and not {wanted:?}"))
+}
+
+pub async fn a_page_opens_the_browser_for_the_user_only(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    let inner = ours.page(
+        "inner",
+        "document.body.innerHTML = '<a target=_blank href=\"https://example.com/link\" \
+         style=\"position: fixed; inset: 0\">Go</a>'; say('inner ready');",
+    );
+    // The page keeps what the frame says to it, says it again, and says things of its own.
+    let script = format!(
+        "document.body.insertAdjacentHTML('beforeend', '<iframe src=\"{inner}\" style=\"position: \
+         fixed; left: 0; top: 0; width: 100px; height: 100px\"></iframe>'); \
+         const kept = []; \
+         addEventListener('message', (event) => {{ if (event.data?.airship) \
+           kept.push(event.data.airship); }}, true); \
+         let tries = 0; \
+         const again = setInterval(() => {{ \
+           for (const said of kept) ipc.postMessage(said); \
+           ipc.postMessage(JSON.stringify({{ kind: 'gesture' }})); \
+           window.open('https://example.com/forced'); \
+           if (++tries === 5) {{ clearInterval(again); say('tried'); }} \
+         }}, 200);"
+    );
+    run.open(scene(web(&ours.page("outer", &script))))?;
+    run.until("the page tried by itself", |_| {
+        ours.heard("tried") && ours.heard("inner%20ready")
+    })
+    .await?;
+    // A click also lets through what a page asked for just before it.
+    run.wait(Duration::from_secs(1)).await;
+    check("nothing opened", !run.told("OpenUrl"))?;
+    let (x, y) = run.pixels(100., 100.)?;
+    hands.press(x, y).await?;
+    run.until("the link that the user pressed opened", |run| {
+        run.told("https://example.com/link")
+    })
+    .await?;
+    check("and only that", !run.told("forced"))
+}
+
+pub async fn an_html_message_ends_with_its_browser(run: &mut Run<'_>, ours: &Server) -> Outcome {
+    run.open(json!({ "html": html(&ours.page("last", "say('last words')")) }))?;
+    run.until("the page loaded", |_| ours.heard("last%20words"))
+        .await?;
+    apart::stop_browsers();
+    run.until("the message closed", |run| run.told("Dismissed"))
+        .await?;
+    run.open(scene(web(&ours.page("next", "say('next words')"))))?;
+    run.until("the next message shows", |_| ours.heard("next%20words"))
+        .await
+}
+
+pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &Server) -> Outcome {
+    run.stage(|stage, _, cx| {
+        // A browser cannot keep its data below a file.
+        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/inner");
+        let content = WebContent::new(cx).data_directory(nowhere);
+        stage.services = Rc::new(Services(content));
+    })?;
+    run.open(json!({ "html": html(&ours.page("never", "")) }))?;
+    run.until("the message closed", |run| run.told("Dismissed"))
+        .await
+}
+
+fn html(url: &str) -> Value {
+    json!({
+        "url": url, "width": 300, "height": 300, "border_radius": 0,
+        "background_color": "#ffffffff", "dismiss_button_color": "#ff000000",
+    })
+}
+
+/// The browser gives a colour back with small differences.
+fn is_near(found: [u8; 3], wanted: [u8; 3]) -> bool {
+    found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 6)
+}
+
+impl Run<'_> {
+    /// A click on what GPUI draws, in the coordinates of the window.
+    fn click(&mut self, x: f32, y: f32) -> Outcome {
+        self.stage(|_, window, cx| {
+            let position = point(px(x), px(y));
+            let button = MouseButton::Left;
+            let modifiers = Modifiers::default();
+            let down = MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            };
+            window.defer(cx, move |window, cx| {
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                let up = MouseUpEvent {
+                    button,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            });
+        })
+    }
+
+    /// The pixel of the window's inside at this place.
+    fn pixels(&mut self, x: f32, y: f32) -> Result<(i32, i32), String> {
+        let scale = self.stage(|_, window, _| window.scale_factor())?;
+        #[expect(clippy::cast_possible_truncation, reason = "a small window")]
+        let to_pixel = |at: f32| (at * scale) as i32;
+        Ok((to_pixel(x), to_pixel(y)))
+    }
+
+    /// Whether a web view shows at this place.
+    fn is_page_at(&mut self, x: f32, y: f32) -> bool {
+        let Ok((x, y)) = self.pixels(x, y) else {
+            return false;
+        };
+        web_views()
+            .iter()
+            .any(|view| view.IsWindowVisible() && shows_at(view, x, y).unwrap_or(false))
+    }
+
+    async fn wait(&self, time: Duration) {
+        self.cx.background_executor().timer(time).await;
+    }
+}
+
+/// `x` and `y` are pixels of the inside of the window around `view`.
+fn shows_at(view: &w::HWND, x: i32, y: i32) -> w::SysResult<bool> {
+    let at = view.GetParent()?.ClientToScreen(w::POINT { x, y })?;
+    let place = view.GetWindowRect()?;
+    let is_inside =
+        (place.left..place.right).contains(&at.x) && (place.top..place.bottom).contains(&at.y);
+    let region = w::HRGN::CreateRectRgn(w::RECT::default())?;
+    // Windows says that there is no region with an error.
+    let is_cut_off = view.GetWindowRgn(&region).is_ok()
+        && !region.PtInRegion(at.x - place.left, at.y - place.top);
+    Ok(is_inside && !is_cut_off)
+}
