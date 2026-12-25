@@ -75,10 +75,7 @@ impl SceneView {
     fn limit_wait_for(&mut self, media: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         let timeout = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(MEDIA_TIMEOUT).await;
-            this.update_in(cx, |this, window, cx| {
-                this.apply(SceneEvent::MediaReady(media), window, cx);
-            })
-            .ok();
+            Self::arrive(&this, SceneEvent::MediaReady(media), cx);
         });
         self.media_timeouts.insert(media, timeout);
     }

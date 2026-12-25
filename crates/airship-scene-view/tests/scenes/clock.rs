@@ -213,3 +213,38 @@ fn time_without_a_window_does_not_count(cx: &mut TestAppContext) {
     };
     assert_eq!(report.body()["resolution"]["display_time"], "4.050");
 }
+
+#[gpui::test]
+async fn content_that_comes_between_two_windows_is_shown(cx: &mut TestAppContext) {
+    let view = json!({
+        "type": "async_view_controller",
+        "identifier": "later",
+        "placeholder": label("Loading"),
+        "request": { "type": "content", "url": "https://example.com" },
+    });
+    let mut scene = Scene::open(cx, full(view));
+    assert!(scene.has("Loading"));
+    let come = |scene: &mut Scene<'_>| {
+        let (_, answer) = scene.host.loads.borrow_mut().pop().unwrap();
+        answer.send(Ok(label("Here it is"))).ok();
+    };
+    scene.change_window(come).await;
+    assert!(scene.has("Here it is") && !scene.has("Loading"));
+}
+
+#[gpui::test]
+async fn a_check_that_ends_between_two_windows_counts(cx: &mut TestAppContext) {
+    let wrong = json!({ "state_actions": [{ "type": "set", "key": "wrong", "value": true }] });
+    let input = text_input("mail", "email", json!({ "required": true, "on_error": wrong }));
+    let error = visible_when(label("No such address"), "wrong", json!(true));
+    let view = with_state(form(vec![input, error, submit()]));
+    let mut scene = Scene::open(cx, full(view));
+    scene.fill("mail", "a@b.co");
+    scene.wait(2.);
+    let reject = |scene: &mut Scene<'_>| {
+        let (_, answer) = scene.host.inputs.borrow_mut().pop().unwrap();
+        answer.send(InputVerdict::Invalid).ok();
+    };
+    scene.change_window(reject).await;
+    assert!(scene.has("No such address"));
+}
