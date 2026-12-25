@@ -192,6 +192,9 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
     case!(hosted::a_page_opens_the_browser_for_the_user_only(
         &mut run, &hands, ours
     ));
+    case!(hosted::a_page_shows_where_nothing_may_be_deleted(
+        &mut run, ours
+    ));
     case!(hosted::an_html_message_ends_with_its_browser(
         &mut run, ours
     ));

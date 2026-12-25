@@ -30,7 +30,11 @@ pub(super) fn check(profile: &Path) -> io::Result<()> {
     fs::create_dir_all(profile)?;
     let attempt = profile.join(format!("airship-{}", process::id()));
     fs::write(&attempt, [])?;
-    fs::remove_file(attempt)
+    if let Err(error) = fs::remove_file(attempt) {
+        // Another program may hold it, such as one that looks for viruses.
+        tracing::debug!(%error, "an empty file stays in the directory of the browser");
+    }
+    Ok(())
 }
 
 /// While it lives, a browser of this app that starts and shows a box is ended. WebView2 then

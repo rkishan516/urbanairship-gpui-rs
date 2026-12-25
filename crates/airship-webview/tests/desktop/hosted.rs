@@ -2,7 +2,7 @@
 //! of a page shows, and what happens when the browser is gone.
 
 use std::{
-    fs,
+    fs, mem,
     os::windows::process::CommandExt,
     path::Path,
     process::Command,
@@ -566,27 +566,53 @@ pub async fn a_page_needs_no_directory_that_the_browser_does_not_use(
     shows_a_page_with(run, ours, &unusable).await
 }
 
+pub async fn a_page_shows_where_nothing_may_be_deleted(
+    run: &mut Run<'_>,
+    ours: &Server,
+) -> Outcome {
+    let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webview-kept");
+    fs::create_dir_all(&kept).map_err(|error| error.to_string())?;
+    rights(&kept, &["/deny", "*S-1-1-0:(OI)(CI)(DE,DC)"])?;
+    let outcome = shows_a_page_with(run, ours, &kept).await;
+    run.close()?;
+    all_browsers_end(run).await?;
+    rights(&kept, &["/remove:d", "*S-1-1-0"])?;
+    // A program that looks for viruses may still hold a file of it.
+    let _ = fs::remove_dir_all(kept);
+    outcome
+}
+
 async fn shows_a_page_with(run: &mut Run<'_>, ours: &Server, directory: &Path) -> Outcome {
-    run.stage(|stage, _, cx| {
+    let page = html(&ours.page("data", "say('data')"));
+    run.stage(|stage, window, cx| {
         let content = WebContent::new(cx).data_directory(directory);
-        stage.services = Rc::new(Services(content));
+        let before = mem::replace(&mut stage.services, Rc::new(Services(content)));
+        stage.open(json!({ "html": page }), window, cx);
+        stage.services = before;
     })?;
-    run.open(json!({ "html": html(&ours.page("data", "say('data')")) }))?;
     run.until("the page loaded", |_| ours.heard("say?data"))
         .await
 }
 
-/// Takes these rights to a directory from everybody.
-fn deny(directory: &Path, rights: &str) -> Outcome {
-    let is_denied = Command::new("icacls.exe")
+async fn all_browsers_end(run: &mut Run<'_>) -> Outcome {
+    apart::stop_browsers();
+    run.until("the browsers of before ended", |_| {
+        apart::browsers().is_empty()
+    })
+    .await
+}
+
+/// Changes who may do what with a directory.
+fn rights(directory: &Path, change: &[&str]) -> Outcome {
+    let is_changed = Command::new("icacls.exe")
         .arg(directory)
-        .args(["/deny", &format!("*S-1-1-0:(OI)(CI)({rights})")])
+        .args(change)
         .creation_flags(co::CREATE::NO_WINDOW.raw())
         .output()
         .is_ok_and(|output| output.status.success());
     check(
-        &format!("{rights} is denied in {}", directory.display()),
-        is_denied,
+        &format!("{change:?} of {}", directory.display()),
+        is_changed,
     )
 }
 
@@ -598,7 +624,7 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
     // Longer than a path of the browser may be.
     let long = nowhere.join("a".repeat(120)).join("b".repeat(120));
     fs::create_dir_all(&closed).map_err(|error| error.to_string())?;
-    deny(&closed, "W")?;
+    rights(&closed, &["/deny", "*S-1-1-0:(OI)(CI)(W)"])?;
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
 
     let short = Duration::from_secs(5);
@@ -610,11 +636,7 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
         ("closed", closed, short, false),
         ("too long", long, Duration::from_secs(15), true),
     ] {
-        apart::stop_browsers();
-        run.until("the browsers of before ended", |_| {
-            apart::browsers().is_empty()
-        })
-        .await?;
+        all_browsers_end(run).await?;
         run.stage(|stage, _, cx| {
             let content = WebContent::new(cx).data_directory(directory);
             stage.services = Rc::new(Services(content));
