@@ -66,12 +66,17 @@ impl Engine {
             engine.app.state.lock().record = Some(record);
         }
         if engine.contact_source_enabled() {
+            let current = engine.identity.current_contact_id();
             let mut state = engine.contact.state.lock();
             state.record = stored(&engine.core, RemoteDataSource::Contact);
             state.contact_id = state
                 .record
                 .as_ref()
                 .and_then(|record| record.info.contact_id.clone());
+            // The last run may have ended between a change of contact and the end of its listing.
+            if current.is_some() && state.contact_id != current {
+                engine.drop_contact_record(state);
+            }
         }
         engine.publish();
         Ok(engine)

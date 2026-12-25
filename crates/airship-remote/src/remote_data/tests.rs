@@ -644,6 +644,23 @@ async fn contact_content_is_deleted_during_the_opt_out() {
 }
 
 #[tokio::test]
+async fn a_stored_listing_is_shown_only_to_the_contact_it_is_for() {
+    for (contact, shown, is_kept) in [
+        ("contact-1", &["app_config", "for_contact_1"][..], true),
+        ("contact-2", &["app_config"][..], false),
+    ] {
+        let storage = storage_with_contact_content().await;
+        let next = harness_with(test_config(), storage.clone());
+        serve_with_contact(&next);
+        let identity = FakeIdentity::new();
+        *identity.contact_id.lock() = contact.into();
+        let remote = RemoteData::new(next.context.clone(), identity).unwrap();
+        assert_eq!(types(&remote), shown, "{contact}");
+        assert_eq!(is_contact_content_kept(&storage), is_kept, "{contact}");
+    }
+}
+
+#[tokio::test]
 async fn contact_content_left_by_an_earlier_run_is_deleted_without_contacts() {
     let storage = storage_with_contact_content().await;
     let others = Feature::ALL
