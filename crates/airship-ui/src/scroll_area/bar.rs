@@ -1,7 +1,8 @@
-//! The sizes and colours of a scroll bar, as a browser on Windows has them.
+//! The sizes, parts and colours of a scroll bar, as a browser on Windows has them.
 
 use gpui::{Hsla, Rgba};
 
+use super::keys::{Reach, Step};
 use crate::{ScrollbarColors, ScrollbarWidth};
 
 /// The sizes of a bar in pixels.
@@ -30,6 +31,30 @@ impl Sizes {
     }
 }
 
+/// What a pointer can press on a bar, from its start to its end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Part {
+    Back,
+    Before,
+    Thumb,
+    After,
+    Forward,
+}
+
+impl Part {
+    /// How the content scrolls when the part is pressed. The thumb is dragged.
+    pub fn step(self) -> Option<Step> {
+        let (reach, is_forward) = match self {
+            Self::Back => (Reach::Line, false),
+            Self::Before => (Reach::Page, false),
+            Self::Thumb => return None,
+            Self::After => (Reach::Page, true),
+            Self::Forward => (Reach::Line, true),
+        };
+        Some(Step { reach, is_forward })
+    }
+}
+
 /// Where the parts of a bar are, along it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Rail {
@@ -37,6 +62,9 @@ pub(super) struct Rail {
     pub button: f32,
     /// Start and length. Nothing if there is no room or nothing to scroll.
     pub thumb: Option<(f32, f32)>,
+    /// How far the content is scrolled, and how far it can be.
+    gone: f32,
+    range: f32,
 }
 
 impl Rail {
@@ -54,6 +82,51 @@ impl Rail {
             length,
             button,
             thumb,
+            gone,
+            range,
+        }
+    }
+
+    /// What a pointer meets `along` the bar. An arrow that has nothing left to
+    /// scroll does not react.
+    pub fn part_at(&self, along: f32) -> Option<Part> {
+        if along < self.button {
+            return (self.gone > 0.).then_some(Part::Back);
+        }
+        if along >= self.length - self.button {
+            return (self.gone < self.range).then_some(Part::Forward);
+        }
+        let (start, thumb) = self.thumb?;
+        Some(if along < start {
+            Part::Before
+        } else if along < start + thumb {
+            Part::Thumb
+        } else {
+            Part::After
+        })
+    }
+
+    /// How far the content goes when the thumb is dragged `way` along the bar.
+    pub fn dragged(&self, way: f32) -> f32 {
+        let thumb = self.thumb.map_or(0., |(_, thumb)| thumb);
+        let free = self.length - 2. * self.button - thumb;
+        if free > 0. {
+            way * self.range / free
+        } else {
+            0.
+        }
+    }
+
+    /// `distance`, or less if the thumb gets to the pointer before.
+    pub fn until_thumb(&self, part: Part, along: f32, distance: f32) -> f32 {
+        let Some((start, thumb)) = self.thumb else {
+            return 0.;
+        };
+        // One pixel further, so that the pointer is on the thumb and not beside it.
+        match part {
+            Part::Before => distance.max(self.dragged(along - 1. - start)),
+            Part::After => distance.min(self.dragged(along + 1. - start - thumb)),
+            _ => distance,
         }
     }
 }
@@ -176,6 +249,39 @@ mod tests {
             assert!(is_near, "{length} of {content} at {gone}: {thumb:?}");
         }
         assert_eq!(rail(AUTO, 30., 500., 0.).button, 15.);
+    }
+
+    #[test]
+    fn a_bar_has_five_parts() {
+        let parts = |gone| {
+            let rail = rail(AUTO, 293., 2000., gone);
+            [0., 17.9, 18., 60., 200., 274.9, 275., 293.].map(|along| rail.part_at(along))
+        };
+        let [back, forward] = [Some(Part::Back), Some(Part::Forward)];
+        let [before, thumb, after] = [Part::Before, Part::Thumb, Part::After].map(Some);
+        assert_eq!(
+            parts(0.),
+            [None, None, thumb, after, after, after, forward, forward]
+        );
+        assert_eq!(
+            parts(1707.),
+            [back, back, before, before, before, thumb, None, None]
+        );
+    }
+
+    #[test]
+    fn a_page_stops_when_the_thumb_is_under_the_pointer() {
+        let bar = rail(AUTO, 293., 2000., 0.);
+        assert_eq!(bar.until_thumb(Part::After, 200., 256.), 256.);
+        let reached = bar.until_thumb(Part::After, 200., 5000.);
+        let there = rail(AUTO, 293., 2000., reached);
+        assert_eq!(there.part_at(200.), Some(Part::Thumb));
+        assert_eq!(there.part_at(202.), Some(Part::After));
+
+        let reached = reached + there.until_thumb(Part::Before, 100., -5000.);
+        let there = rail(AUTO, 293., 2000., reached);
+        assert_eq!(there.part_at(100.), Some(Part::Thumb));
+        assert_eq!(there.part_at(98.), Some(Part::Before));
     }
 
     /// Thumb, track, and what a browser shows under the pointer.

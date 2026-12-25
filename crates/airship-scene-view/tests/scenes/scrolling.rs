@@ -250,3 +250,91 @@ fn a_notch_of_the_wheel_scrolls_three_lines(cx: &mut TestAppContext) {
     scene.wheel(middle, point(px(0.), px(-7.)));
     assert_eq!(gone(&mut scene), 59., "a trackpad counts in pixels");
 }
+
+/// A point on the bar, `along` pixels below its top.
+fn on_bar(scene: &mut Scene, along: f32) -> gpui::Point<gpui::Pixels> {
+    scene.at("scrollbar").origin + point(px(7.), px(along))
+}
+
+#[gpui::test]
+fn a_click_on_the_lower_arrow_scrolls_40_pixels(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal(2000.));
+    let lower = on_bar(&mut scene, 285.);
+    scene.click_at(lower);
+    scene.wait(0.15);
+    assert_eq!(gone(&mut scene), 40.);
+    let upper = on_bar(&mut scene, 5.);
+    scene.click_at(upper);
+    scene.wait(0.15);
+    assert_eq!(gone(&mut scene), 0.);
+    assert_eq!(gone_after(&mut scene, "space"), 256., "it has the focus");
+}
+
+#[gpui::test]
+fn a_button_that_is_held_scrolls_on(cx: &mut TestAppContext) {
+    let nowhere = point(px(0.), px(0.));
+    let mut scene = Scene::settled(cx, modal(2000.));
+    let lower = on_bar(&mut scene, 285.);
+    scene.start_drag(lower, nowhere);
+    scene.wait(0.2);
+    assert_eq!(gone(&mut scene), 40.);
+    scene.wait(0.55);
+    let held = gone(&mut scene);
+    assert!((440. ..=480.).contains(&held), "{held}");
+    scene.release(lower);
+    let released = gone(&mut scene);
+    scene.wait(0.3);
+    assert_eq!(gone(&mut scene), released);
+}
+
+#[gpui::test]
+fn a_click_on_the_track_scrolls_a_page(cx: &mut TestAppContext) {
+    let nowhere = point(px(0.), px(0.));
+    let mut scene = Scene::settled(cx, modal(2000.));
+    let track = on_bar(&mut scene, 200.);
+    scene.click_at(track);
+    scene.wait(0.15);
+    assert_eq!(gone(&mut scene), 256.);
+
+    scene.start_drag(track, nowhere);
+    scene.wait(2.);
+    let thumb = scene.boxes("scrollbar", 0x636363)[0];
+    let [_, top, _, height] = thumb;
+    assert!((top..=top + height).contains(&200.), "{thumb:?}");
+    assert!(gone(&mut scene) < 1707.);
+    scene.release(track);
+}
+
+#[gpui::test]
+fn the_thumb_follows_the_pointer(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal(2000.));
+    let thumb = on_bar(&mut scene, 30.);
+    scene.start_drag(thumb, point(px(0.), px(50.)));
+    // The track is 257 pixels long and the thumb 37.65.
+    let expected = f32::round(50. * 1707. / (257. - 257. * 293. / 2000.));
+    assert_eq!(gone(&mut scene).round(), expected);
+
+    let far = thumb + point(px(-200.), px(50.));
+    let left = Some(gpui::MouseButton::Left);
+    let none = gpui::Modifiers::none();
+    scene.cx.simulate_mouse_move(far, left, none);
+    assert_eq!(gone(&mut scene), 0., "far beside the bar");
+    let near = thumb + point(px(-100.), px(50.));
+    scene.cx.simulate_mouse_move(near, left, none);
+    assert_eq!(gone(&mut scene).round(), expected);
+    scene.release(near);
+    scene.hover(thumb);
+    assert_eq!(gone(&mut scene).round(), expected);
+}
+
+#[gpui::test]
+fn the_thumb_gets_darker_under_the_pointer(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal(2000.));
+    let thumb = on_bar(&mut scene, 30.);
+    scene.hover(thumb);
+    assert_eq!(scene.boxes("scrollbar", 0x636363).len(), 1);
+    assert_eq!(scene.boxes("scrollbar", 0x8b8b8b).len(), 0);
+    let track = on_bar(&mut scene, 200.);
+    scene.hover(track);
+    assert_eq!(scene.boxes("scrollbar", 0x636363).len(), 0);
+}
