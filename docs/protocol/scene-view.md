@@ -96,6 +96,10 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 - The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
   other have one line around all of them.
 - A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes.
+- A scene also opens with a ring if nobody has pressed a mouse button in the window yet. GPUI does not
+  tell, so `AirshipLayer` notes the first press. A browser even shows the ring if the last press was on an
+  empty place and either nothing had the focus or a key had brought it. Here such a press counts like any
+  other.
 - A box that cuts its content cuts the ring too.
 
 ## What GPUI cannot show

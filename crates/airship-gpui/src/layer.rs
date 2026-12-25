@@ -1,7 +1,9 @@
 use airship::DisplayOutcome;
 use airship_preference_view::PreferenceCenterView;
 use airship_scene_view::{SceneView, SceneViewEvent};
-use airship_ui::{Button, Modal, Scheme, Toast, ToastEdge, ToastEvent, ToastOptions};
+use airship_ui::{
+    Button, Modal, Scheme, Toast, ToastEdge, ToastEvent, ToastOptions, track_presses,
+};
 use futures::channel::oneshot;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, IntoElement, ParentElement, Render, SharedString,
@@ -323,6 +325,7 @@ impl Render for AirshipLayer {
         div()
             .absolute()
             .child(presence_marker(cx))
+            .child(track_presses())
             .children(below.into_iter().map(|scene| scene.view.clone()))
             .children(preference_center)
             .children(above.into_iter().map(|scene| scene.view.clone()))

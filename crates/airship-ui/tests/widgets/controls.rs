@@ -1,8 +1,8 @@
-use airship_ui::{Button, FocusScope, Select, TextInput, Toggle};
+use airship_ui::{Button, FocusScope, Select, TextInput, Toggle, track_presses};
 use gpui::{
-    AppContext, Entity, FocusHandle, Focusable, Global, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Styled, TestAppContext, VisualTestContext, actions, div,
-    prelude::FluentBuilder, px,
+    AnyElement, AppContext, Context, Div, Entity, FocusHandle, Focusable, Global,
+    InteractiveElement, IntoElement, KeyBinding, Modifiers, ParentElement, Styled, TestAppContext,
+    VisualTestContext, Window, actions, div, point, prelude::FluentBuilder, px,
 };
 
 use crate::{Stage, click, focus, press, stage};
@@ -271,4 +271,77 @@ fn a_key_chord_of_the_app_can_end_with_tab(cx: &mut TestAppContext) {
     press(cx, "ctrl-k tab");
     assert!(cx.update(|window, cx| window.focused(cx).is_none()));
     assert_eq!(cx.read_global(|keys: &OwnKeys, _| keys.0), 1);
+}
+
+type Step = fn(&mut VisualTestContext);
+
+/// Whether a button has its ring when the app gives it the focus after `before`. The window draws
+/// another button too.
+fn has_ring_after(
+    before: Step,
+    draw: fn(&mut FocusHandle, &mut Window, &mut Context<Stage<FocusHandle>>) -> AnyElement,
+    cx: &mut TestAppContext,
+) -> bool {
+    let (stage, cx) = stage(cx, |_, cx| cx.focus_handle(), draw);
+    cx.run_until_parked();
+    before(cx);
+    let handle = stage.read_with(cx, |stage, _| stage.state.clone());
+    focus(cx, &handle);
+    cx.update(|window, _| {
+        let quads = window.painted_quads();
+        quads.iter().any(|quad| quad.border_color.a > 0.)
+    })
+}
+
+fn two_buttons(handle: &FocusHandle) -> Div {
+    let button = |id: &'static str| Button::new(id).debug_selector(move || id.into()).size_8();
+    div()
+        .child(button("used"))
+        .child(button("focused").focus_handle(handle))
+}
+
+#[gpui::test]
+fn a_ring_shows_before_anybody_has_pressed_the_mouse(cx: &mut TestAppContext) {
+    // What happened in the window, and whether a browser shows the ring then.
+    let cases: [(&str, Step, bool); 5] = [
+        ("nothing", |_| (), true),
+        ("the mouse moved", move_mouse, true),
+        ("a click", |cx| click(cx, "used"), false),
+        ("a letter, then a click", letter_and_click, false),
+        ("a click, then a letter", click_and_letter, true),
+    ];
+    for (name, before, is_shown) in cases {
+        let shows = has_ring_after(
+            before,
+            |handle, _, _| {
+                let buttons = two_buttons(handle);
+                buttons.child(track_presses()).into_any_element()
+            },
+            cx,
+        );
+        assert_eq!(shows, is_shown, "after {name}");
+    }
+}
+
+/// GPUI does not tell whether the user has pressed the mouse before.
+#[gpui::test]
+fn a_window_that_does_not_track_presses_shows_no_ring_at_first(cx: &mut TestAppContext) {
+    let draw = |handle: &mut FocusHandle, _: &mut Window, _: &mut Context<Stage<FocusHandle>>| {
+        two_buttons(handle).into_any_element()
+    };
+    assert!(!has_ring_after(|_| (), draw, cx));
+}
+
+fn move_mouse(cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(point(px(5.), px(5.)), None, Modifiers::none());
+}
+
+fn letter_and_click(cx: &mut VisualTestContext) {
+    press(cx, "a");
+    click(cx, "used");
+}
+
+fn click_and_letter(cx: &mut VisualTestContext) {
+    click(cx, "used");
+    press(cx, "a");
 }

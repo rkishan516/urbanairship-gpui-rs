@@ -540,3 +540,31 @@ fn airship_does_not_start_if_the_app_could_not_prepare(cx: &mut TestAppContext) 
     window.update(|window, _| window.remove_window());
     world.launch(cx);
 }
+
+/// Whether a dialog with only a text has the focus ring around it when it opens.
+fn opens_with_ring(before: fn(&mut App), cx: &mut TestAppContext) -> bool {
+    let text = json!({ "type": "label", "text": "Hello", "text_appearance": { "font_size": 16 } });
+    let mut app = World::with_scene("deals", text).launch(cx);
+    before(&mut app);
+    app.open_screen("deals");
+    let panel = app.until_seen("panel");
+    app.settle();
+    app.window.update(|window, _| {
+        let panel = panel.scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let is_line = |it: &gpui::Quad| {
+            it.border_widths.top.as_f32() > 0. && it.bounds.origin.x < panel.origin.x
+        };
+        quads.iter().any(is_line)
+    })
+}
+
+#[gpui::test]
+fn a_message_opens_with_a_ring_before_anybody_has_used_the_window(cx: &mut TestAppContext) {
+    assert!(opens_with_ring(|_| (), cx));
+}
+
+#[gpui::test]
+fn a_message_opens_without_a_ring_after_a_click(cx: &mut TestAppContext) {
+    assert!(!opens_with_ring(|app| app.click("own-button"), cx));
+}
