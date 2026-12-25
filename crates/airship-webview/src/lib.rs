@@ -2,8 +2,10 @@
 
 mod allow_list;
 pub mod bridge;
+mod close_button;
 pub mod page;
 pub mod player;
 mod script;
 
 pub use allow_list::{InvalidPattern, Scope, UrlAllowList};
+pub use close_button::{CloseButton, close_button};
