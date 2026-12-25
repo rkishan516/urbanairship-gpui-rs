@@ -27,6 +27,8 @@ pub(super) struct TextShape {
     pub(super) runs: Vec<TextRun>,
     pub(super) font_size: Pixels,
     pub(super) line_height: Pixels,
+    /// How far below the top of a row the letters stand.
+    pub(super) baseline: Pixels,
     pub(super) letter_spacing: Pixels,
 }
 
@@ -36,6 +38,7 @@ pub(super) struct TextLayout {
     lines: Vec<(usize, WrappedLine)>,
     rows: Vec<Row>,
     line_height: Pixels,
+    baseline: Pixels,
     align: TextAlign,
     align_width: Option<Pixels>,
 }
@@ -72,6 +75,7 @@ impl TextLayout {
             lines,
             rows,
             line_height: shape.line_height,
+            baseline: shape.baseline,
             align: TextAlign::Left,
             align_width: wrap_width,
         }
@@ -200,6 +204,7 @@ impl TextLayout {
                 let indent = self.rows.get(row).map_or(px(0.), |row| row.indent);
                 (origin + point(indent, px(0.)), TextAlign::Left)
             };
+            let at = at + point(px(0.), self.below_gpui(line, window));
             let bounds = Bounds::new(at, size(width, self.line_height));
             // Only fails for a glyph that cannot be rasterised, which leaves a gap.
             line.paint(at, self.line_height, align, Some(bounds), window, cx)
@@ -208,6 +213,20 @@ impl TextLayout {
             origin.y += self.line_height * count as f32;
             row += count;
         }
+    }
+}
+
+impl TextLayout {
+    /// How much lower a line belongs than GPUI paints it. GPUI centres the letters of all fonts
+    /// in the line and rounds nothing.
+    fn below_gpui(&self, line: &WrappedLine, window: &Window) -> Pixels {
+        let LineLayout {
+            ascent, descent, ..
+        } = *line.unwrapped_layout;
+        let baseline = (self.line_height - ascent - descent) / 2. + ascent;
+        // GPUI rounds a glyph at half a pixel up on the screen, and a browser down.
+        let nudge = px(1. / 128. / window.scale_factor());
+        self.baseline - baseline + nudge
     }
 }
 

@@ -665,7 +665,7 @@ Limits that this SDK sets itself:
 - An image can take 128 MB of memory once it is decoded, and a third more for its smaller copies. A longer animation is cut to the frames that fit, and a larger photo or SVG is kept in a smaller size. A still image of more than 134 million pixels, and an animation with a single frame above the limit, are not shown.
 - A message shows once all its pictures are loaded. If a picture cannot be loaded, or does not arrive within 30 seconds, the message does not show until the app starts again.
 - An SVG image cannot read files or load anything from the network, so pictures and styles that it links to are missing.
-- Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.
+- Text in a scene is at most 500 pixels high, and a score has at most 500 numbers.
 
 [docs/parity.md](docs/parity.md) has the full list.
 

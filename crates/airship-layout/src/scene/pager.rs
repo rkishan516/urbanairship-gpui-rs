@@ -10,6 +10,7 @@ use super::SceneState;
 use super::deadline::seconds;
 use super::outcome::{Origin, Step, Work};
 use super::protocol::SceneEffect;
+use super::tree::Scope;
 use crate::model::{
     AtBoundary, AutomatedAction, NodeId, Outcome, PagerCompletion as CompletionRule,
     PagerController, PagerEnd, PagerItem, PagerPlayback, PagerStep,
@@ -24,6 +25,8 @@ pub(super) struct Pager {
     /// The pager, whose place in the layout decides what its outcomes act on.
     /// The controller until the pager is found.
     pub node: NodeId,
+    /// Where its controller is, with the page of the pager around it.
+    pub outer: Scope,
     identifier: String,
     /// Present when the path depends on the state.
     completions: Option<Vec<CompletionRule>>,
@@ -68,9 +71,10 @@ impl Visit {
 }
 
 impl Pager {
-    pub fn new(node: NodeId, controller: &PagerController) -> Self {
+    pub fn new(node: NodeId, controller: &PagerController, outer: Scope) -> Self {
         Self {
             node,
+            outer,
             identifier: controller.identifier.clone(),
             completions: controller
                 .branching

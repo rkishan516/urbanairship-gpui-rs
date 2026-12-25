@@ -11,7 +11,7 @@ use super::{
     layout::{TextLayout, TextShape},
 };
 
-use crate::font_features;
+use crate::{font_features, rich_text::text_baseline};
 
 const CARET_WIDTH: Pixels = px(2.);
 /// How far letters may reach out of the first and the last row, in parts of
@@ -27,6 +27,13 @@ pub(super) struct Prepaint {
     layout: Rc<TextLayout>,
     placeholder: Option<TextLayout>,
     scroll: Point<Pixels>,
+}
+
+/// GPUI's own `Window::line_height` is rounded, which adds up over the rows.
+fn row_height(window: &Window) -> Pixels {
+    let style = window.text_style();
+    let rem = window.rem_size();
+    style.line_height.to_pixels(style.font_size, rem)
 }
 
 impl TextElement {
@@ -60,12 +67,14 @@ impl TextElement {
         .map(|(len, run)| TextRun { len, ..run })
         .collect();
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let line_height = window.line_height();
+        let line_height = row_height(window);
+        let baseline = text_baseline(&run.font, font_size, line_height, window);
         let shape = TextShape {
             text: text.to_owned().into(),
             runs,
             font_size,
             line_height,
+            baseline,
             letter_spacing: input.letter_spacing,
         };
         let placeholder = text.is_empty().then(|| TextShape {
@@ -77,6 +86,7 @@ impl TextElement {
             }],
             font_size,
             line_height,
+            baseline,
             letter_spacing: input.letter_spacing,
         });
         (shape, placeholder)
@@ -106,7 +116,7 @@ impl Element for TextElement {
         style.size.width = relative(1.).into();
         if !self.0.read(cx).buffer.is_multi_line() {
             style.flex_shrink = 0.;
-            style.size.height = window.line_height().into();
+            style.size.height = row_height(window).into();
             return (window.request_layout(style, [], cx), ());
         }
         style.flex_grow = 1.;
@@ -148,7 +158,7 @@ impl Element for TextElement {
         };
         let layout = Rc::new(aligned(&text));
         let placeholder = placeholder.as_ref().map(aligned);
-        let line_height = window.line_height();
+        let line_height = row_height(window);
         let scroll = self.0.update(cx, |input, _| {
             let caret = layout.position(input.buffer.cursor());
             let content = layout.size();
@@ -210,7 +220,7 @@ impl Element for TextElement {
         }
 
         let origin = bounds.origin - prepaint.scroll;
-        let line_height = window.line_height();
+        let line_height = row_height(window);
         let mut shown = bounds;
         shown.origin.y -= line_height * OVERHANG;
         shown.size.height += line_height * (2. * OVERHANG);
