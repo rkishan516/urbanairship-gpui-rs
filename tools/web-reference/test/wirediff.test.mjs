@@ -315,13 +315,27 @@ test('requests made in another order are reported', () => {
 });
 
 test('events sent in another order are reported, and the split into batches is not', () => {
-  const left = recording('web', [['POST', '/warp9/', { body: [event('in_app_page_view'), event('in_app_form_display'), event('in_app_display')] }]]);
+  const [view, form, display] = [event('in_app_page_view'), event('in_app_form_display', {}, 2), event('in_app_display', {}, 3)];
+  const left = recording('web', [['POST', '/warp9/', { body: [view, form, display] }]]);
   const right = recording('gpui', [
-    ['POST', '/warp9/', { body: [event('in_app_display')] }],
-    ['POST', '/warp9/', { body: [event('in_app_page_view'), event('in_app_form_display')] }],
+    ['POST', '/warp9/', { body: [display] }],
+    ['POST', '/warp9/', { body: [view, form] }],
   ]);
   const order = one(compare(left, right), {});
   assert.deepEqual([order.kind, order.endpoint], ['order', 'POST /warp9/ > in_app_display']);
+});
+
+test('the order of what a scene reports in one moment is not judged', () => {
+  const sent = (...events) => recording('web', [['POST', '/warp9/', { body: events.map(([type, at]) => ({ type, time: (1798173230 + at).toFixed(3), data: { event_name: 'app_opened' } })) }]]);
+  const orders = (left, right) => found(compare(sent(...left), sent(...right)), { kind: 'order' }).length;
+  const [form, display, view] = [['in_app_form_display', 0], ['in_app_display', 0.006], ['in_app_page_view', 0.013]];
+  assert.equal(orders([form, display, view], [display, form, view]), 0);
+  assert.equal(orders([form, display, view], [view, display, form]), 0);
+  const later = ['in_app_page_view', 0.2];
+  assert.equal(orders([form, display, later], [later, form, display]), 1, 'apart on both sides');
+  assert.equal(orders([form, display, later], [view, form, display]), 1, 'apart on one side');
+  assert.equal(orders([form, ['in_app_page_view', 0.15], ['in_app_display', 0.16]], [['in_app_display', 0.16], form, ['in_app_page_view', 0.15]]), 1, 'past an event of another moment');
+  assert.equal(orders([['app_event', 0], display], [display, ['app_event', 0]]), 1, 'an event that no scene reports');
 });
 
 test('a time in another format stays a difference', () => {

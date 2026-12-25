@@ -86,6 +86,8 @@ const BATCHES = [
     items: (body) => (Array.isArray(body) ? body : null),
     rest: () => null,
     key: (item) => (item?.type === 'enhanced_custom_event' ? `${item.type} ${named(item.data?.event_name)}` : named(item?.type)),
+    // The Web SDK reports what happens to a scene in one moment in an order that changes from run to run.
+    momentOf: (item) => (/^in_app_/.test(item?.type) ? secondsOf(item.time) : null),
   },
   {
     endpoint: 'POST /api/web-events',
@@ -200,6 +202,7 @@ const RULES = {
     `an entry of a batch goes with ${SENT_FOR.join(' and ')} of the request that carried it, however the entries were split`,
     `a time is as far from its request on both sides, up to ${TIME_PLAY} seconds and its share of what one run took longer. Not checked for ${TIMES_OF_THE_SERVER.join(', ')}`,
     `an event is as far from the event before it on both sides, up to ${SPAN_PLAY} seconds and what their requests are further apart on one side. Events ${APART} seconds apart are not equal or reversed on the other side`,
+    `the order of neighbouring in_app_* events is not compared when they are less than ${APART} seconds apart on both sides`,
     `a span is as long on both sides, up to ${SPAN_PLAY} seconds, or as long as the time between the same two events, and none is 0 where the other is ${APART} or more`,
   ],
   local_addresses: 'The port of an address on 127.0.0.1 or localhost becomes <port>',
@@ -429,7 +432,7 @@ function unitsOf(lines, side) {
       const upload = { endpoint, seq, line, body: batch.rest(line.body), batch: true };
       units.push(upload);
       for (const [at, item] of items.entries()) {
-        units.push({ endpoint: `${endpoint} > ${batch.key(item)}`, seq: `${seq}[${at}]`, body: item, stream: endpoint, upload });
+        units.push({ endpoint: `${endpoint} > ${batch.key(item)}`, seq: `${seq}[${at}]`, body: item, stream: endpoint, moment: batch.momentOf?.(item) ?? null, upload });
       }
       continue;
     }
@@ -465,15 +468,29 @@ function pairUploads(uploads, entryPairs) {
   return pairs.sort((a, b) => a.right.position - b.right.position);
 }
 
+const isOneMoment = (a, b) => ['left', 'right'].every((side) => a[side].moment !== null && b[side].moment !== null && Math.abs(a[side].moment - b[side].moment) < APART);
+
+/** The pairs in the order of the right, but neighbours of one moment in the order of the left. */
+function inRightOrder(pairs) {
+  const ordered = [...pairs].sort((a, b) => a.right.position - b.right.position);
+  for (let at = 1; at < ordered.length; at += 1) {
+    for (let i = at; i > 0 && ordered[i].left.position < ordered[i - 1].left.position && isOneMoment(ordered[i], ordered[i - 1]); i -= 1) {
+      [ordered[i - 1], ordered[i]] = [ordered[i], ordered[i - 1]];
+    }
+  }
+  return ordered;
+}
+
 /** The pairs that are not part of the longest run both sides have in the same order. */
 function outOfOrder(pairs) {
+  const place = new Map(inRightOrder(pairs).map((pair, index) => [pair, index]));
   const ordered = [...pairs].sort((a, b) => a.left.position - b.left.position);
   const length = ordered.map(() => 1);
   const before = ordered.map(() => -1);
   let last = -1;
   for (let i = 0; i < ordered.length; i += 1) {
     for (let j = 0; j < i; j += 1) {
-      if (ordered[j].right.position < ordered[i].right.position && length[j] + 1 > length[i]) {
+      if (place.get(ordered[j]) < place.get(ordered[i]) && length[j] + 1 > length[i]) {
         length[i] = length[j] + 1;
         before[i] = j;
       }
