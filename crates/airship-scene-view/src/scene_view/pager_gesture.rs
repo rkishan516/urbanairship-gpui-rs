@@ -8,7 +8,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::report::Report;
-use airship_layout::scene::{SceneEffect, SceneEvent, SceneState, Swipe};
+use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{BarPress, DrawnText};
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
@@ -107,6 +107,29 @@ enum Hold {
     Waits { _until: Task<()> },
     /// The scene knows of it.
     Runs,
+}
+
+impl PagerPress {
+    /// A tap on the page, if the press was one and came up on nothing but the page.
+    fn tap(&self, under: Under, position: Point<Pixels>, now: Instant) -> Option<SceneEvent> {
+        if under != Under::Page || !self.drag.is_tap(pointer(position, self.area, now)) {
+            return None;
+        }
+        let at = position - self.area.origin;
+        Some(SceneEvent::PagerTapped {
+            pager: self.pager,
+            x: f64::from(at.x / self.area.size.width),
+            y: f64::from(at.y / self.area.size.height),
+        })
+    }
+}
+
+/// What the end of `hold` is to the scene.
+fn released(pager: NodeId, hold: &Hold) -> Option<SceneEvent> {
+    matches!(hold, Hold::Runs).then_some(SceneEvent::PagerHeld {
+        pager,
+        is_pressed: false,
+    })
 }
 
 /// GPUI's events do not say when they happened, so `time` is when they arrive.
@@ -259,22 +282,12 @@ impl SceneView {
     fn start_hold(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(press) = self.press_on(node) {
             press.hold = Hold::Runs;
-            self.hold_pager(node, true, window, cx);
+            let event = SceneEvent::PagerHeld {
+                pager: node,
+                is_pressed: true,
+            };
+            self.apply(event, window, cx);
         }
-    }
-
-    fn hold_pager(
-        &mut self,
-        node: NodeId,
-        is_pressed: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let event = SceneEvent::PagerHeld {
-            pager: node,
-            is_pressed,
-        };
-        self.apply(event, window, cx);
     }
 
     fn press_on(&mut self, node: NodeId) -> Option<&mut PagerPress> {
@@ -376,49 +389,33 @@ impl SceneView {
                 (press.pager, press.drag.turn(up), hold, press.drag.swipe(up))
             })
             .collect();
-        let mut taps = Vec::new();
+        // All of them can be true of one press. The Web SDK has this order.
+        let mut events = Vec::new();
+        for (pager, turn, hold, swipe) in ends {
+            let swiped = |swipe| SceneEvent::PagerSwiped { pager, swipe };
+            events.extend(turn.map(swiped));
+            events.extend(released(pager, &hold));
+            events.extend(swipe.map(swiped));
+        }
         let dragged = presses.iter().position(|it| it.drag.is_dragging());
         let is_drag = dragged.is_some();
         if let Some(dragged) = dragged {
             // Nothing on the page takes the end of a drag for a click, but the
             // pagers around it can still take it for a tap, and a banner can leave.
             cx.stop_propagation();
-            taps = presses.split_off(dragged + 1);
+            let around = presses.drain(dragged + 1..);
+            events.extend(around.filter_map(|it| it.tap(Under::Page, position, now)));
         } else {
             self.pager_presses = presses;
         }
-        // All of them can be true of one press. The Web SDK has this order.
-        for (pager, turn, hold, swipe) in ends {
-            if let Some(swipe) = turn {
-                self.swipe_pager(pager, swipe, window, cx);
-            }
-            if matches!(hold, Hold::Runs) {
-                self.hold_pager(pager, false, window, cx);
-            }
-            if let Some(swipe) = swipe {
-                self.swipe_pager(pager, swipe, window, cx);
-            }
-        }
-        for press in taps {
-            self.tap(&press, Under::Page, position, window, cx);
-        }
+        self.apply_together(events, window, cx);
         if is_drag {
             self.let_go_of_banner(false, window, cx);
         }
         cx.notify();
     }
 
-    fn swipe_pager(
-        &mut self,
-        node: NodeId,
-        swipe: Swipe,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.apply(SceneEvent::PagerSwiped { pager: node, swipe }, window, cx);
-    }
-
-    /// The button came up on the pager, and no link took that for itself.
+    /// The button came up on the pager, and with it on all around it. No link took that for itself.
     pub(crate) fn tap_pager(
         &mut self,
         node: NodeId,
@@ -428,31 +425,13 @@ impl SceneView {
     ) {
         let mut presses = self.pager_presses.iter();
         if let Some(index) = presses.position(|it| it.pager == node) {
-            let press = self.pager_presses.remove(index);
-            self.tap(&press, self.under_pointer(node), position, window, cx);
+            let now = cx.background_executor().now();
+            let presses = self.pager_presses.split_off(index);
+            let taps = presses
+                .iter()
+                .filter_map(|it| it.tap(self.under_pointer(it.pager), position, now));
+            self.apply_together(taps.collect(), window, cx);
         }
-    }
-
-    /// Taps the page if the press was a tap, and came up on nothing but the page.
-    fn tap(
-        &mut self,
-        press: &PagerPress,
-        under: Under,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let up = pointer(position, press.area, cx.background_executor().now());
-        if under != Under::Page || !press.drag.is_tap(up) {
-            return;
-        }
-        let at = position - press.area.origin;
-        let event = SceneEvent::PagerTapped {
-            pager: press.pager,
-            x: f64::from(at.x / press.area.size.width),
-            y: f64::from(at.y / press.area.size.height),
-        };
-        self.apply(event, window, cx);
     }
 
     /// Ends the presses, because their release does not come here.
@@ -475,10 +454,9 @@ impl SceneView {
         self.pager_presses = ended
             .extract_if(.., |it| !ends(&self.state, it.pager))
             .collect();
-        for press in ended {
-            if matches!(press.hold, Hold::Runs) {
-                self.hold_pager(press.pager, false, window, cx);
-            }
+        if !ended.is_empty() {
+            let events = ended.iter().filter_map(|it| released(it.pager, &it.hold));
+            self.apply_together(events.collect(), window, cx);
             cx.notify();
         }
     }
@@ -492,19 +470,17 @@ impl SceneView {
     /// story that the hold has paused still for ever.
     pub(crate) fn give_up_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for press in mem::take(&mut self.pager_presses) {
-            if !matches!(press.hold, Hold::Runs) || !self.resumes_on_release(press.pager) {
+            let end = released(press.pager, &press.hold);
+            let Some(end) = end.filter(|_| self.resumes_on_release(press.pager)) else {
                 continue;
-            }
+            };
             let mut effects = self.catch_up(cx.background_executor().now());
-            let released = self.state.apply(SceneEvent::PagerHeld {
-                pager: press.pager,
-                is_pressed: false,
-            });
             let is_gesture = |it: &SceneEffect| {
                 matches!(it, SceneEffect::Report { report, .. }
                     if matches!(report, Report::GesturePerformed(_)))
             };
-            effects.extend(released.into_iter().filter(|it| !is_gesture(it)));
+            let ended = self.state.apply(end).into_iter();
+            effects.extend(ended.filter(|it| !is_gesture(it)));
             self.follow_state(effects, window, cx);
         }
     }
@@ -523,11 +499,7 @@ impl SceneView {
     /// Forgets the presses. Returns what the scene has yet to hear of them.
     pub(super) fn drop_presses(&mut self) -> impl Iterator<Item = SceneEvent> + use<> {
         let presses = mem::take(&mut self.pager_presses).into_iter();
-        let held = presses.filter(|it| matches!(it.hold, Hold::Runs));
-        held.map(|it| SceneEvent::PagerHeld {
-            pager: it.pager,
-            is_pressed: false,
-        })
+        presses.filter_map(|it| released(it.pager, &it.hold))
     }
 
     /// Whether there is a page on the side that the pages leave free when they

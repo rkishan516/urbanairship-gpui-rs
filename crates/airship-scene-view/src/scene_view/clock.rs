@@ -70,6 +70,45 @@ impl SceneView {
         self.follow_state(effects, window, cx);
     }
 
+    /// Applies what one release or its loss is to several pagers, the inner ones first. In the Web
+    /// SDK all of them act on it, also when one closes the scene. A closed [`SceneState`] takes no
+    /// more events, so the first that closes it comes last, and the others that do go to a copy.
+    pub(super) fn apply_together(
+        &mut self,
+        events: Vec<SceneEvent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if events.is_empty() {
+            return;
+        }
+        let mut effects = self.catch_up(cx.background_executor().now());
+        let is_dismissal = |it: &SceneEffect| matches!(it, SceneEffect::Dismiss { .. });
+        let closes = |event: &SceneEvent| {
+            let mut copy = self.state.clone();
+            copy.apply(event.clone()).iter().any(is_dismissal)
+        };
+        let closing: Vec<_> = events.iter().map(closes).collect();
+        let closer = closing.iter().position(|it| *it);
+        let mut parts = vec![Vec::new(); events.len()];
+        for (index, event) in events.iter().enumerate() {
+            if !closing[index] {
+                parts[index] = self.state.apply(event.clone());
+            }
+        }
+        for (index, event) in events.iter().enumerate() {
+            if closing[index] && closer != Some(index) {
+                parts[index] = self.state.clone().apply(event.clone());
+                parts[index].retain(|it| !is_dismissal(it));
+            }
+        }
+        if let Some(index) = closer {
+            parts[index] = self.state.apply(events[index].clone());
+        }
+        effects.extend(parts.into_iter().flatten());
+        self.follow_state(effects, window, cx);
+    }
+
     /// Carries out `effects` after the state has changed.
     pub(super) fn follow_state(
         &mut self,

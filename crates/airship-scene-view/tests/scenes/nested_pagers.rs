@@ -276,3 +276,92 @@ fn a_row_that_scrolls_keeps_the_way_on_which_it_still_can(cx: &mut TestAppContex
     scene.wheel(middle, point(px(-2000.), px(0.)));
     assert_eq!(drag(&mut scene, LEFT), ["two text"]);
 }
+
+/// Every gesture of `pager`. The one that is called `gesture` does `behavior`, a hold when it ends.
+fn gestures_with(pager: &str, gesture: &str, behavior: &str) -> Value {
+    let mut pager = gestures_of(pager);
+    for it in pager["gestures"].as_array_mut().unwrap() {
+        if it["identifier"].as_str().unwrap().ends_with(gesture) {
+            let key = match gesture {
+                "hold" => "release_behavior",
+                _ => "behavior",
+            };
+            it[key] = json!({ "behaviors": [behavior] });
+        }
+    }
+    pager
+}
+
+/// What the pages report until the scene is gone, as in the Web SDK. A pager that closes the
+/// scene does not keep the press from the others.
+#[gpui::test]
+fn every_gesture_of_a_press_is_reported_when_one_closes_the_scene(cx: &mut TestAppContext) {
+    let nested = |inner, outer| {
+        let pages = pages(&["in1", "in2"]);
+        around(outer, tour(inner, pages, vec![]))
+    };
+    let closing = |pager, gesture| gestures_with(pager, gesture, "dismiss");
+    let one = tour(closing("o", "hold"), pages(&["one", "two"]), vec![]);
+    let turns = gestures_with("o", "tap", "pager_next");
+    let end = ["resolution:", "pager_summary:", "pager_summary:"];
+    let tap: &[_] = &[(0., 0., 100)];
+    let hold: &[_] = &[(0., 0., 600)];
+    for (view, way, expected, end) in [
+        (
+            nested(closing("i", "hold"), gestures_of("o")),
+            hold,
+            &["gesture:i-hold", "gesture:o-hold"][..],
+            &end[..],
+        ),
+        (
+            nested(closing("i", "tap"), turns),
+            tap,
+            &[
+                "gesture:i-tap",
+                "gesture:o-tap",
+                "pager_completed:two",
+                "page_view:two",
+            ],
+            &end,
+        ),
+        (
+            nested(closing("i", "tap"), closing("o", "tap")),
+            tap,
+            &["gesture:i-tap", "gesture:o-tap"],
+            &end,
+        ),
+        (
+            nested(gestures_of("i"), closing("o", "tap")),
+            tap,
+            &["gesture:i-tap", "gesture:o-tap"],
+            &end,
+        ),
+        (
+            one,
+            &[(0., 0., 600), (0., -300., 60)],
+            &["gesture:o-hold", "gesture:o-up"],
+            &end[..2],
+        ),
+    ] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, measured(view));
+        // Low enough for a swipe up that ends on the pager.
+        let start = blank(&mut scene) + point(px(0.), px(180.));
+        scene.take_events();
+        let at = scene.pull(start, way);
+        scene.release(at);
+        scene.wait(1.);
+        let names = scene.reports().into_iter().map(|report| {
+            let id = [
+                "gesture_identifier",
+                "to_page_identifier",
+                "page_identifier",
+            ]
+            .into_iter()
+            .find_map(|key| report[1][key].as_str());
+            let name = report[0].as_str().unwrap().trim_start_matches("in_app_");
+            format!("{name}:{}", id.unwrap_or_default())
+        });
+        assert_eq!(names.collect::<Vec<_>>(), [expected, end].concat());
+    }
+}
