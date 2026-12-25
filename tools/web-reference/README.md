@@ -21,7 +21,7 @@ node --test "tools/web-reference/test/*.test.mjs"
 cargo test -p airship-mock-server
 ```
 
-The Node tests need no browser and no network. They cover the arguments, the flow format, the routing of requests, the redaction, the tree of a screenshot and the comparison of recordings.
+The Node tests need no browser and no network. They cover the arguments, the flow format, the harness page, the pointer events, the start with a kept browser profile, the routing of requests, the redaction, the tree of a screenshot and the comparison of recordings. What the tool does inside the browser shows only in a run.
 
 ## Drive the Web SDK
 
@@ -317,7 +317,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - The SDK works against the mock. The desktop flow passes all 24 steps with no violation and nothing blocked.
 - Nothing is sent to an API host before `create`. `create` resolves to an object with the channel id.
 - The API host for site `eu` is `aswpapieu.com` and for site `us` `aswpapius.com`. The SDK ignores the API URLs that remote data names and keeps using that host. It does use the audience check URL from remote data as it stands.
-- Every API request comes with a preflight, since the calls are cross-origin and carry credentials.
+- The API requests are cross-origin and carry credentials, so the browser sends a preflight first. The tool's answer to it sets no lifetime. The browser keeps the answer for a few seconds, and a further request to the same address within that time has no preflight of its own. The longest such gap was 4.9 seconds.
 - With analytics off, a registration has `web_sdk_version` as the only member of `web` and no `app_version`. With analytics on at `create` it also has `app_version`, `user_agent_string`, `browser_name`, `browser_version` and `browser_type`, and the SDK sends a `session` web event. Enabling analytics later sent no registration update within 4 seconds.
 - Events are uploaded in batches, between half a second and a good second after they were recorded. A flow that turns data collection off sooner loses them. The desktop flow does that to the resolution of its scene.
 - Each time in-app automation goes from on to off, through the privacy manager or through data collection, the SDK logs one uncaught error that says so.
@@ -336,9 +336,9 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 
 ### In-app automation
 
-- Each of the three delegate callbacks gets one argument, the details of the message with `id` and `name` and, when the schedule has them, the campaigns, the message type and the extras. Readiness is asked first, the will-display callback follows within 3 ms, and the finished callback comes about 300 ms after the dismissal.
+- Each of the three delegate callbacks gets one argument, the details of the message with `id` and `name` and, when the schedule has them, the campaigns, the message type and the extras. Readiness is asked first, the will-display callback follows within 4 ms, and the finished callback comes about 300 ms after the dismissal.
 - A message whose readiness callback answered false is not asked again within the page load. Nothing tried brought it back: 70 seconds of waiting, another event, a screen view, focus changes, pausing and resuming, another message shown in between. After a reload the SDK reports it as `interrupted` with a display time of zero, and a new trigger event asks again.
-- A message triggered while automation is paused is kept. It is shown about 100 ms after `setPaused(false)`.
+- A message triggered while automation is paused is kept. `setPaused(false)` shows it, once after 102 ms and once after 11 ms.
 - The display interval is 0 by default. It counts from the end of the previous display.
 - A `url_match` trigger fires once per page load, from the address the page had when the SDK's script loaded. `history.pushState`, a hash change and `history.back()` do not fire it. Its predicate sees `source` (the whole address), `pathname`, `search` with its question mark, `hash` with its number sign, `search_params` as a list of values per name, and the groups that `path_groups` and `hash_groups` patterns such as `/shop/:item` capture. A `path_groups` pattern that does not fit the path keeps the trigger from firing.
 
@@ -363,8 +363,19 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - The rules of the page's stylesheet apply to a scene too. What the SDK sets itself stays: a stylesheet with rules for `button` and `input` changed neither the background nor the border of a scene's close button and text input. What the SDK does not set comes from the page. A letter spacing on the body spaced out every label of a scene but not its text input, and a rule for `*` changed the `box-sizing` of many of its elements.
 - A label's line is 1.2 times its font size high, whatever line height the page has. A text input and a dropdown take the family and the size of the page's font, not those of their own text appearance. Its colours they do use. Where a layout asked for 15 px they were 16 px on the harness page, and 13 px on a page set to 13 px.
 - A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.
-- The current page of a pager takes the focus when a modal opens. Tab stays inside the modal. Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so. The arrow keys do not change the page.
+- The current page of a pager takes the focus when a modal opens. Tab stays inside the modal. Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so.
 - Dark selectors of a layout follow the browser's colour scheme by default. `matchBrowserDarkMode: false` keeps the light colours.
+
+### Turning pages, the wheel and the keys
+
+- A person turns the page of a pager with a drag, or with a button that the layout provides for it. The arrow keys, the wheel and a click on a page dot do not turn it.
+- The page follows the pointer one to one from the first move. After the release it slides for 500 ms from where it is, to the next page or back. The slide starts fast and slows down. After half of that time it has covered more than three quarters of its way.
+- A slow drag turns the page from just under a quarter of the page's width on. With 20 moves of 20 ms and a rest of 400 ms, a page 400 pixels wide turned at 95 pixels and not at 90, and a page 200 pixels wide turned at 48 pixels and not at 40.
+- A quick drag that ends without a rest turns the page at a shorter distance. On the wide page 30 pixels in 48 ms turned it, and 30 pixels in 100 ms did not. With a rest of 400 ms before the release, 80 pixels in 64 ms did not turn it.
+- The distance counts from the press to the release. A drag that went 200 pixels and came back to 10 did not turn the page. A drag to the right on the second page turns back to the first.
+- The wheel scrolls the content of a page by its own number of pixels and stops at the end. Sideways it does nothing. A page that is lower than its content has the browser's own scroll bar at the right edge.
+- A click on a page dot gives the dot the focus and a focus ring. Enter, Space and the arrow keys do nothing there.
+- The focus has no outline when a scene opens. The first Tab draws an outline of 2 pixels around the current page. The next Tab goes to the page that is off screen. The pager does not follow, and no outline is visible.
 
 ### What a scene opens
 
