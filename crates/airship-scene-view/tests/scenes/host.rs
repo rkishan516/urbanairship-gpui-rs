@@ -8,9 +8,13 @@ use airship_layout::model::{AirshipLayout, View};
 use airship_layout::report::Resolution;
 use airship_layout::scene::AsyncViewError;
 use airship_scene_view::{
-    HostView, NotDisplayable, Obstacle, SceneViewEvent, VideoPlayer, can_display,
+    HostArea, HostAreaFollower, HostView, NotDisplayable, Obstacle, SceneViewEvent, VideoPlayer,
+    can_display,
 };
-use gpui::{AnyView, Context, IntoElement, Render, TestAppContext, Window, div, prelude::*};
+use gpui::{
+    AnyView, Bounds, Context, IntoElement, Pixels, Render, TestAppContext, Window, div, point,
+    prelude::*, px, size,
+};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -357,4 +361,184 @@ fn a_video_player_of_the_host_follows_the_scene(cx: &mut TestAppContext) {
         .update(|window, cx| player.set_playing(false, window, cx));
     scene.cx.run_until_parked();
     assert!(scene.has("Paused"));
+}
+
+/// What the host heard about the place of its view, in order.
+type Told = Rc<RefCell<Vec<Option<HostArea>>>>;
+
+/// A view of the host that lies over the window, as a native web view does.
+struct Overlay {
+    area: HostAreaFollower,
+}
+
+impl Render for Overlay {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .debug_selector(|| "overlay".into())
+            .child(self.area.marker())
+    }
+}
+
+fn overlay() -> Value {
+    json!({ "type": "custom_view", "name": "overlay", "properties": {} })
+}
+
+fn overlays(told: &Told) -> Host {
+    let told = told.clone();
+    Host {
+        custom_view: Some("overlay"),
+        host_view: Some(Box::new(move |_, _, cx| {
+            let told = told.clone();
+            let area = HostAreaFollower::new(move |area, _, _| told.borrow_mut().push(area));
+            Some(AnyView::from(cx.new(|_| Overlay { area })))
+        })),
+        ..Host::default()
+    }
+}
+
+fn last(told: &Told) -> Option<HostArea> {
+    let told = told.borrow();
+    *told.last().expect("the host heard nothing")
+}
+
+#[gpui::test]
+fn a_host_view_hears_where_it_is(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let mut scene = Scene::with(cx, tall(overlay()), overlays(&told), |_| {});
+    let place = scene.at("overlay");
+    let area = HostArea {
+        bounds: place,
+        visible: place,
+    };
+    assert_eq!(*told.borrow(), [Some(area)]);
+    scene.wait(1.);
+    assert_eq!(told.borrow().len(), 1, "it heard the same again");
+
+    scene.resize_window(500., 300.);
+    let place = scene.at("overlay");
+    assert_eq!(place.size.width, px(500.));
+    assert_eq!(last(&told).unwrap().bounds, place);
+}
+
+#[gpui::test]
+fn a_host_view_hears_what_is_cut_off(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let long = list(
+        "vertical",
+        vec![sized(json!("100%"), json!(3000), overlay())],
+    );
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": long });
+    let mut scene = Scene::with(cx, full(scroll), overlays(&told), |_| {});
+    let panel = scene.at("panel");
+    let area = last(&told).unwrap();
+    assert_eq!(area.bounds, scene.at("overlay"));
+    assert_eq!(area.bounds.size.height, px(3000.));
+    assert_eq!(area.visible, area.bounds.intersect(&panel));
+
+    scene.wheel(panel.center(), point(px(0.), px(-300.)));
+    let scrolled = last(&told).unwrap();
+    assert_eq!(scrolled.bounds.top(), area.bounds.top() - px(300.));
+    assert_eq!(scrolled.visible, scrolled.bounds.intersect(&panel));
+}
+
+#[gpui::test]
+fn a_host_view_hears_that_its_page_was_left(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let pages = vec![
+        json!({ "identifier": "one", "view": overlay() }),
+        page("two", json!({})),
+    ];
+    let buttons = vec![
+        button("next", json!({ "button_click": ["pager_next"] })),
+        button("back", json!({ "button_click": ["pager_previous"] })),
+    ];
+    let view = tour(json!({}), pages, buttons);
+    let mut scene = Scene::with(cx, full(view), overlays(&told), |_| {});
+    assert!(last(&told).is_some());
+    scene.click("next");
+    scene.wait(1.);
+    assert!(scene.has("two text") && !scene.has("overlay"));
+    assert_eq!(last(&told), None);
+
+    scene.click("back");
+    scene.wait(1.);
+    let place = scene.at("overlay");
+    assert_eq!(last(&told).unwrap().bounds, place);
+}
+
+#[gpui::test]
+fn a_host_view_hears_that_its_scene_closed(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let close = button("close", json!({ "button_click": ["dismiss"] }));
+    let view = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(200), overlay()),
+            sized(json!("100%"), json!(30), close),
+        ],
+    );
+    let mut scene = Scene::with(cx, full(view), overlays(&told), |_| {});
+    assert!(last(&told).is_some());
+    scene.click("close");
+    scene.wait(1.);
+    assert!(scene.is_dismissed());
+    assert_eq!(last(&told), None);
+}
+
+/// Draws one view of the host at the places that a test names, below each other.
+struct Shelf {
+    overlay: AnyView,
+    places: Vec<(&'static str, f32)>,
+}
+
+impl Render for Shelf {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let places = self.places.iter().map(|(name, height)| {
+            div()
+                .id(*name)
+                .w(px(100.))
+                .h(px(*height))
+                .child(self.overlay.clone())
+        });
+        div().size_full().children(places)
+    }
+}
+
+#[gpui::test]
+fn a_host_view_at_two_places_hears_of_one(cx: &mut TestAppContext) {
+    let told = Told::default();
+    let heard = told.clone();
+    let (shelf, cx) = cx.add_window_view(|_, cx| {
+        let area = HostAreaFollower::new(move |area, _, _| heard.borrow_mut().push(area));
+        Shelf {
+            overlay: cx.new(|_| Overlay { area }).into(),
+            places: vec![("upper", 50.), ("lower", 80.)],
+        }
+    });
+    cx.run_until_parked();
+    let area = |top: f32, height: f32| {
+        let bounds: Bounds<Pixels> =
+            Bounds::new(point(px(0.), px(top)), size(px(100.), px(height)));
+        Some(HostArea {
+            bounds,
+            visible: bounds,
+        })
+    };
+    assert_eq!(*told.borrow(), [area(0., 50.)]);
+
+    let mut show = |places: Vec<(&'static str, f32)>| {
+        shelf.update(cx, |shelf, cx| {
+            shelf.places = places;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        // A test window is drawn at the end of an update, and what its frame dropped is
+        // released in the next one.
+        cx.update(|_, _| {});
+        last(&told)
+    };
+    assert_eq!(show(vec![("lower", 80.)]), area(0., 80.));
+    assert_eq!(show(vec![]), None);
+    assert_eq!(show(vec![("upper", 50.)]), area(0., 50.));
 }

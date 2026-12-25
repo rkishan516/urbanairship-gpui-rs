@@ -1,3 +1,6 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use airship_layout::model::{AsyncViewAuth, MediaType, NodeId, VideoOptions};
 use airship_layout::scene::{
     AsyncViewError, InputToValidate, InputVerdict, SceneEvent, VideoPlayback,
@@ -5,7 +8,10 @@ use airship_layout::scene::{
 use airship_ui::ImageLoader;
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use gpui::{AnyView, App, SharedString, WeakEntity, Window};
+use gpui::{
+    AnyView, App, Bounds, EntityId, IntoElement, Pixels, SharedString, Styled, WeakEntity, Window,
+    canvas,
+};
 use serde_json::{Map, Value};
 
 use crate::scene_view::SceneView;
@@ -50,6 +56,9 @@ pub trait SceneServices: 'static {
     /// Builds what GPUI has no element for. Called once for each place in the
     /// scene, which keeps the view until it closes, or until the state of the
     /// scene puts a video with another address there.
+    ///
+    /// The view is dropped when the scene lets go of it. A [`HostAreaFollower`]
+    /// tells it where it is in `window`, and when it is out of sight.
     fn host_view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         let _ = (view, window, cx);
         None
@@ -150,5 +159,109 @@ impl VideoPlayer {
                 .update(cx, |scene, cx| scene.apply(event, window, cx))
                 .ok();
         });
+    }
+}
+
+/// Where a view of the host is in its window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HostArea {
+    /// The place of the view, in the coordinates of the window.
+    pub bounds: Bounds<Pixels>,
+    /// The part of it that shows. What is around the view cuts off the rest.
+    pub visible: Bounds<Pixels>,
+}
+
+/// Tells a view of the host where it is, for what lies over the window and is not drawn by
+/// GPUI, such as a native web view.
+///
+/// The view keeps the follower for as long as it lives, and draws its
+/// [`marker`](Self::marker).
+pub struct HostAreaFollower(Rc<Followed>);
+
+type AreaChanged = dyn Fn(Option<HostArea>, &mut Window, &mut App);
+
+struct Followed {
+    on_change: Box<AreaChanged>,
+    /// Where the marker is painted, each place for an unbroken run of frames. The first one
+    /// counts.
+    places: RefCell<Vec<(EntityId, HostArea)>>,
+    told: Cell<Option<HostArea>>,
+}
+
+/// Exists for as long as one frame after the other paints the marker at one place.
+struct Place;
+
+impl HostAreaFollower {
+    /// `on_change` is called after the first frame that shows the view, and after each frame
+    /// in which its area differs from the frame before. It is called with `None` after a
+    /// frame without the view, because its page is not the current one, or because its scene
+    /// is not drawn or has closed. It is not called when the window closes.
+    ///
+    /// A handle to the view in `on_change` must be a weak one, or the view is never dropped.
+    pub fn new(on_change: impl Fn(Option<HostArea>, &mut Window, &mut App) + 'static) -> Self {
+        Self(Rc::new(Followed {
+            on_change: Box::new(on_change),
+            places: RefCell::default(),
+            told: Cell::new(None),
+        }))
+    }
+
+    /// Draw it as a child of the element whose area counts. It takes no room and no clicks.
+    pub fn marker(&self) -> impl IntoElement + use<> {
+        let followed = self.0.clone();
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let area = HostArea {
+                    bounds,
+                    visible: bounds.intersect(&window.content_mask().bounds),
+                };
+                let place = window.use_keyed_state("airship-host-area", cx, |window, cx| {
+                    let followed = followed.clone();
+                    let place = cx.entity_id();
+                    cx.on_release_in(window, move |_, window, cx| {
+                        followed.places.borrow_mut().retain(|(it, _)| *it != place);
+                        followed.tell(window, cx);
+                    })
+                    .detach();
+                    Place
+                });
+                followed.note(place.entity_id(), area);
+                if followed.has_news() {
+                    // The host may change what GPUI is drawing right now.
+                    window.defer(cx, move |window, cx| followed.tell(window, cx));
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
+impl Followed {
+    /// Notes where a place is in this frame.
+    fn note(&self, place: EntityId, area: HostArea) {
+        let mut places = self.places.borrow_mut();
+        match places.iter_mut().find(|(it, _)| *it == place) {
+            Some((_, known)) => *known = area,
+            None => places.push((place, area)),
+        }
+    }
+
+    fn current(&self) -> Option<HostArea> {
+        self.places.borrow().first().map(|(_, area)| *area)
+    }
+
+    fn has_news(&self) -> bool {
+        self.current() != self.told.get()
+    }
+
+    fn tell(&self, window: &mut Window, cx: &mut App) {
+        if !self.has_news() {
+            return;
+        }
+        let area = self.current();
+        self.told.set(area);
+        (self.on_change)(area, window, cx);
     }
 }
