@@ -1,12 +1,19 @@
 //! What only shows with a real browser in a real window: who has the keyboard and the mouse, what
 //! of a page shows, and what happens when the browser is gone.
 
-use std::{rc::Rc, time::Duration};
+use std::{
+    fs,
+    os::windows::process::CommandExt,
+    path::Path,
+    process::Command,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use airship_webview::WebContent;
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
 use serde_json::{Value, json};
-use winsafe as w;
+use winsafe::{self as w, co};
 
 use crate::{
     Outcome, Run, Server, Services, TITLE,
@@ -328,16 +335,50 @@ pub async fn an_html_message_ends_with_its_browser(run: &mut Run<'_>, ours: &Ser
         .await
 }
 
+/// A browser that cannot use its directory asks the user about it, and WebView2 waits a minute
+/// for an answer.
 pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &Server) -> Outcome {
-    run.stage(|stage, _, cx| {
-        // A browser cannot keep its data below a file.
-        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/inner");
-        let content = WebContent::new(cx).data_directory(nowhere);
-        stage.services = Rc::new(Services(content));
-    })?;
-    run.open(json!({ "html": html(&ours.page("never", "")) }))?;
-    run.until("the message closed", |run| run.told("Dismissed"))
-        .await
+    let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webview-nowhere");
+    let closed = nowhere.join("closed");
+    // Longer than a path of the browser may be.
+    let long = nowhere.join("a".repeat(120)).join("b".repeat(120));
+    fs::create_dir_all(&closed).map_err(|error| error.to_string())?;
+    let is_closed = Command::new("icacls.exe")
+        .arg(&closed)
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(W)"])
+        .creation_flags(co::CREATE::NO_WINDOW.raw())
+        .output()
+        .is_ok_and(|output| output.status.success());
+    check("nobody may write to the closed directory", is_closed)?;
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+
+    let short = Duration::from_secs(5);
+    for (what, directory, limit) in [
+        ("a file", file.clone(), short),
+        ("below a file", file.join("inner"), short),
+        ("closed", closed, short),
+        ("too long", long, Duration::from_secs(15)),
+    ] {
+        apart::stop_browsers();
+        run.until("the browsers of before ended", |_| {
+            apart::browsers().is_empty()
+        })
+        .await?;
+        run.stage(|stage, _, cx| {
+            let content = WebContent::new(cx).data_directory(directory);
+            stage.services = Rc::new(Services(content));
+        })?;
+        run.open(json!({ "html": html(&ours.page("never", "")) }))?;
+        let began = Instant::now();
+        run.until("the message closed", |run| run.told("Dismissed"))
+            .await?;
+        let took = began.elapsed();
+        eprintln!("{what}: {took:?}");
+        check(&format!("{what}: closed after {took:?}"), took < limit)?;
+        let left = apart::browsers();
+        check(&format!("{what}: {left:?} stay"), left.is_empty())?;
+    }
+    Ok(())
 }
 
 fn html(url: &str) -> Value {

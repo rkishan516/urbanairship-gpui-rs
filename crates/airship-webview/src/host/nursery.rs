@@ -16,6 +16,8 @@ use tao::{
 use winsafe::{HWND, PostQuitMessage, co, prelude::Handle};
 use wry::{WebContext, WebView, WebViewBuilder, WebViewExtWindows};
 
+use super::start;
+
 thread_local! {
     static EVENT_LOOP: OnceCell<EventLoop<()>> = const { OnceCell::new() };
 }
@@ -52,6 +54,16 @@ pub(crate) fn make(
     data_directory: Option<PathBuf>,
     configure: impl for<'a> FnOnce(WebViewBuilder<'a>) -> WebViewBuilder<'a>,
 ) -> Result<Hatchling, Box<dyn Error>> {
+    if let Some(directory) = &data_directory {
+        start::check(directory).map_err(|error| {
+            format!(
+                "no browser can keep its data in {}: {error}",
+                directory.display()
+            )
+        })?;
+    }
+    let _watch = start::Watch::start()
+        .inspect_err(|error| tracing::debug!(%error, "no watch over the browser that starts"));
     with_event_loop(|event_loop| {
         let nursery = WindowBuilder::new()
             .with_visible(false)
