@@ -121,6 +121,27 @@ deferred(
 
 If the host renders nothing of the SDK, open a window of your own instead.
 
+## Whole pixels
+
+- GPUI rounds the lengths of a style to whole device pixels before the layout, and the edges of each
+  box after it. Percentages, flex shares and what is centred keep their fractions in between. (S)
+- A half goes to the left and up. In a browser it goes to the right and down. A box of 33 px in the
+  middle of one of 60 px starts at 13 px in GPUI and at 14 px in a browser. (S, W)
+- `airship-scene-view` therefore moves a modal or a banner by 1/256 of a device pixel. An embedded
+  scene stays, because the app's boxes around it round as GPUI does. A line of one pixel could show
+  between them and a moved scene.
+- A browser starts an inline `svg` on a whole pixel and draws it in its exact size. A path that is
+  painted on a canvas starts where the canvas starts, so an icon gets an element that begins where
+  the icon does. (W)
+- A browser rounds each edge of a fitted image, a half to the right and down, and stretches the
+  image to these pixels. `RemoteImage` does the same from the exact place of its box. In GPUI's
+  rounded box, a logo of 289.8 by 46.4 px would be 3 px narrower. (W)
+- The `bounds` that an element gets are rounded. A measured leaf as large as its parent is asked with
+  the exact size, and boxes of less than a pixel tell the exact place. `remote_image/exact.rs` has
+  a canvas that knows both, with a test.
+- Boxes in a row end elsewhere than in a browser where a length is no whole number of device pixels.
+  With the display at 125 %, 20 boxes of 5 px take 120 device pixels here and 125 there. (S)
+
 ## Round corners
 
 - A content mask is a rectangle. `overflow_hidden` on a div with round corners cuts its children
@@ -137,6 +158,15 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - `airship_ui::round_clip(div)` does this. Its own round outline cuts the wrapped boxes, buttons
   and `RemoteImage`s inside it, and the outlines around it cut it. Text is not cut. A gradient, a
   border and a shadow follow the corners only while the box lies wholly inside the outline's bounds.
+- `airship_ui::paint_picture(..)` paints an image from a canvas and cuts it like a `RemoteImage`.
+
+## Gradients
+
+- `linear_gradient(..)` takes two stops, and there is no radial one. (S)
+- At an angle that is no multiple of 90 degrees it draws other colours than CSS. (S, W)
+- It mixes colours without regard to their alpha. Half way from red to clear black is a dark red,
+  where CSS has a clear red. (S, W)
+- `airship-scene-view` therefore paints each gradient into an image as large as its layer.
 
 ## Extra windows
 
@@ -202,9 +232,15 @@ img("https://example.com/red.png")     // through the app's http client
   paints the smallest that is large enough. (T)
 - `window.paint_image(..)` is an error for an image with a side that is too long for the graphics
   card, 16384 pixels with Direct3D 11. (S)
-- Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
-- A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
-  the texture atlas. GPUI's `img` has the same fringe. (W)
+- GPUI frees an image on the graphics card when its last `Arc` is gone and no frame shows it. (S)
+  `cx.drop_image(image, Some(window))` does that at once. `RemoteImage` uses it.
+- GPUI packs images side by side into one texture and smooths each pixel with those next to it. An
+  image that is drawn larger than it is takes colours of other images at its edges, also with `img`.
+  (W) `RemoteImage` repeats the outermost pixels of each copy once around it. (T)
+- `window.paint_image(bounds, image_bounds, ..)` cuts an image between two of its own pixels, so the
+  rest is up to half a pixel of the image aside. `RemoteImage` paints the whole image under a content
+  mask, unless a corner is round. The edges of a mask go outwards to whole device pixels, and the
+  last digits of a whole one are enough for the next. (S, W)
 
 ## Animation
 

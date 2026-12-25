@@ -13,9 +13,9 @@
 #   front             whether the window has the keyboard
 #   sleep|<ms>        waits
 #   heard             the events since the last `heard`
+#   shot|<file.png>   a picture of the window, also when it is covered
 #
 # Every step and every event comes with the seconds since the process started.
-#   shot|<file.png>   a picture of the window, also when it is covered
 param([Parameter(Mandatory)][int]$Id, [string]$Steps = "tree", [int]$Patience = 20)
 
 $ErrorActionPreference = 'Stop'

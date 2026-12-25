@@ -64,6 +64,24 @@ fn a_container_cuts_a_child_that_is_too_large(cx: &mut TestAppContext) {
     assert_eq!(blue, [[0., 10., 50., 20.]], "it is in the middle");
 }
 
+/// As in a browser. Two pixels of the screen are one point here.
+#[gpui::test]
+fn an_edge_halfway_between_two_pixels_goes_right_and_down(cx: &mut TestAppContext) {
+    let small = stack(vec![red(json!(15.5), json!(15.5))]);
+    let [red_boxes, _] = seen(cx, placed(json!(100), json!(100), small));
+    assert_eq!(red_boxes, [[42.5, 42.5, 15.5, 15.5]]);
+
+    let size = json!({ "width": 299.5, "height": 199.5 });
+    let mut scene = modal(json!({ "size": size }), json!({}), empty("#FF0000"));
+    scene["presentation"]["default_placement"]["shade_color"] = hex("#0000FF");
+    let mut scene = Scene::settled(cx, layout(&scene));
+    scene.resize_window(1000., 800.);
+    assert_eq!(scene.at("panel").origin, point(px(350.5), px(300.5)));
+    let shade = scene.at("shade");
+    assert_eq!(shade.origin, point(px(0.), px(0.)));
+    assert_eq!(shade.size, gpui::size(px(1000.), px(800.)));
+}
+
 #[gpui::test]
 fn a_row_or_column_cuts_what_does_not_fit(cx: &mut TestAppContext) {
     let row = list(
@@ -167,6 +185,26 @@ fn a_negative_margin_pulls_a_view_over_the_one_before(cx: &mut TestAppContext) {
     assert_eq!(boxes("horizontal")[0], [[0., 0., 32., 10.]]);
     assert_eq!(boxes("horizontal")[2], [[12., 0., 20., 8.]]);
     assert_eq!(boxes("vertical")[0], [[0., 0., 20., 16.]]);
+}
+
+/// The Web SDK gives an icon a box of its own, which a browser starts on a whole pixel.
+#[gpui::test]
+fn an_icon_starts_on_a_whole_pixel(cx: &mut TestAppContext) {
+    let mut start = |side: f64, scale: f64| {
+        let color = hex("#FF0000");
+        let icon = json!({ "type": "icon", "icon": "close", "color": color, "scale": scale });
+        let item = json!({ "type": "icon", "icon": icon });
+        let picture = json!({ "type": "stack_image_view", "items": [item] });
+        let picture = placed(json!(side), json!(side), picture);
+        let mut scene = Scene::settled(cx, layout(&picture));
+        let start = scene.at("icon").origin - scene.at("panel").origin;
+        [start.x, start.y].map(f32::from)
+    };
+    // Two pixels of the screen are one point here.
+    assert_eq!(start(48., 0.4), [14.5; 2], "not 14.4");
+    assert_eq!(start(49., 0.5), [12.5; 2], "not 12.25");
+    assert_eq!(start(48., 0.5), [12.; 2]);
+    assert_eq!(start(40., 1.5), [-10.; 2]);
 }
 
 /// The places are the ones that the Web SDK gives to the same shapes.

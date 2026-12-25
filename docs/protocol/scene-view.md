@@ -107,6 +107,9 @@ What a screen reader is told by itself, as Windows UI Automation raises it for a
 | A label with `is_accessibility_alert` appears, or its text changes | its `content_description`, or else its text, at once |
 | A wrong input | "Invalid input", at once |
 
+In the web SDK a pager is a polite live region too. It ignores `is_accessibility_alert` and `announce`, which
+the Android SDK follows as is done here.
+
 The example `show` and the script `listen.ps1` beside it tell these for any layout file.
 
 ## Selecting text
@@ -180,12 +183,11 @@ the video.
 
 | Topic | Here |
 | --- | --- |
-| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A gradient, a border and a shadow are not cut while their box lies across the edge of the round container. A box that ends beside a corner gets a round corner of its own that fits inside. Text and the app's own views are not cut. |
+| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A border and a shadow are not cut while their box lies across the edge of the round container. A box that ends beside a corner gets a round corner of its own that fits inside. Text and the app's own views are not cut. |
 | Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
 | Pager with an `auto` height | as high as the current page |
 | Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |
 | Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
-| Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
 | Buttons that cannot be pressed | Over a plain colour the whole button fades as one picture, as on the web. Over an image, a gradient or another view each part of it fades for itself, so its words are fainter than on the web. |
 | Orientation lock | ignored, as on the web |

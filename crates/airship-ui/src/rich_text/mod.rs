@@ -17,6 +17,7 @@ use gpui::{
 use crate::focus::{clickable, control_focus, shows_focus_ring};
 use crate::focus_ring::FocusRing;
 use crate::scroll_area::IDLE;
+pub(crate) use element::Anchor;
 use element::RichTextElement;
 pub use element::{DrawnText, TextSelection};
 pub use layout::TextPlace;

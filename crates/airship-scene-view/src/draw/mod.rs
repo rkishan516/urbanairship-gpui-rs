@@ -4,7 +4,9 @@ mod backdrop;
 mod blend;
 mod button;
 mod choice;
+mod composite;
 mod container;
+mod gradient;
 mod graphic;
 mod grid;
 mod host;
@@ -31,7 +33,7 @@ use gpui::{
     StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
-pub(crate) use backdrop::Radial;
+pub(crate) use composite::Composite;
 pub(crate) use grid::GridWidths;
 pub(crate) use host::Hosted;
 pub(crate) use image::RetainedImage;

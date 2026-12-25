@@ -3,28 +3,23 @@
 
 use airship_layout::environment::LayoutDirection;
 use airship_layout::model::AirshipLayout;
-use gpui::{Background, TestAppContext, linear_color_stop, linear_gradient, point, px, rgb};
+use gpui::{Background, TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
 use crate::support::{Host, Scene, layout};
 
-const RED: &str = "#FF0000";
-const BLUE: &str = "#0000FF";
+fn color(value: &str, extra: Value) -> Value {
+    merged(json!({ "type": "color", "color": hex(value) }), extra)
+}
 
-/// From red to blue, with what else the layer says.
-fn gradient(angle: f32, extra: Value) -> Value {
-    let stop = |color: &str, at: f64| json!({ "color": hex(color), "position": at });
-    let gradient = json!({ "angle": angle, "stops": [stop(RED, 0.), stop(BLUE, 1.)] });
-    merged(json!({ "type": "gradient", "gradient": gradient }), extra)
+/// The layer that [`layer`] looks for.
+fn red(extra: Value) -> Value {
+    color("#FF0000", extra)
 }
 
 fn moving(factor: f64) -> Value {
     json!({ "parallax": { "factor": factor } })
-}
-
-fn color(value: &str, extra: Value) -> Value {
-    merged(json!({ "type": "color", "color": hex(value) }), extra)
 }
 
 /// A modal of 300 by 200 points.
@@ -52,17 +47,16 @@ fn paging(layers: Value) -> AirshipLayout {
     ))
 }
 
-/// Where the gradient is painted, from the top left of the panel: left, top,
+/// Where the red layer is painted, from the top left of the panel: left, top,
 /// width and height. Then the same for the part of the window it can show in.
-fn layer(scene: &mut Scene, angle: f32) -> ([f32; 4], [f32; 4]) {
+fn layer(scene: &mut Scene) -> ([f32; 4], [f32; 4]) {
     let panel = scene.at("panel");
-    let stop = |color: u32, at: f32| linear_color_stop(rgb(color), at);
-    let fill = linear_gradient(angle, stop(0xFF0000, 0.), stop(0x0000FF, 1.));
+    let fill = rgb(0xFF0000).into();
     scene.cx.update(|window, _| {
         let scale = window.scale_factor();
         let quads = window.painted_quads();
         let quad = quads.iter().find(|quad| quad.background == fill);
-        let quad = quad.expect("the gradient is painted");
+        let quad = quad.expect("the layer is painted");
         let from_panel = |bounds: gpui::Bounds<gpui::ScaledPixels>| {
             [
                 bounds.origin.x.as_f32() / scale - f32::from(panel.origin.x),
@@ -87,25 +81,25 @@ fn scroll_to(scene: &mut Scene, down: f32) {
 
 #[gpui::test]
 fn a_layer_stays_while_the_content_scrolls(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(cx, scrolling(json!([gradient(180., json!({}))])));
+    let mut scene = Scene::open(cx, scrolling(json!([red(json!({}))])));
     scene.wait(0.5);
-    assert_eq!(layer(&mut scene, 180.), (BOX, BOX));
+    assert_eq!(layer(&mut scene), (BOX, BOX));
     scroll_to(&mut scene, 50.);
-    assert_eq!(layer(&mut scene, 180.), (BOX, BOX));
+    assert_eq!(layer(&mut scene), (BOX, BOX));
 }
 
 #[gpui::test]
 fn a_layer_with_parallax_moves_by_its_part_of_the_scrolling(cx: &mut TestAppContext) {
-    let layers = json!([gradient(180., moving(0.5))]);
+    let layers = json!([red(moving(0.5))]);
     let mut scene = Scene::open(cx, scrolling(layers));
     scene.wait(0.5);
     // It goes half of the 400 points that the content goes, so it is 200 longer.
-    assert_eq!(layer(&mut scene, 180.), ([0., 0., 300., 400.], BOX));
+    assert_eq!(layer(&mut scene), ([0., 0., 300., 400.], BOX));
     scroll_to(&mut scene, 50.);
-    assert_eq!(layer(&mut scene, 180.), ([0., -25., 300., 400.], BOX));
+    assert_eq!(layer(&mut scene), ([0., -25., 300., 400.], BOX));
     scroll_to(&mut scene, 1000.);
     assert_eq!(
-        layer(&mut scene, 180.),
+        layer(&mut scene),
         ([0., -200., 300., 400.], BOX),
         "at the end"
     );
@@ -113,49 +107,49 @@ fn a_layer_with_parallax_moves_by_its_part_of_the_scrolling(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_factor_of_one_moves_a_layer_with_the_content(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(cx, scrolling(json!([gradient(180., moving(1.))])));
+    let mut scene = Scene::open(cx, scrolling(json!([red(moving(1.))])));
     scene.wait(0.5);
-    assert_eq!(layer(&mut scene, 180.), ([0., 0., 300., 600.], BOX));
+    assert_eq!(layer(&mut scene), ([0., 0., 300., 600.], BOX));
     scroll_to(&mut scene, 50.);
-    assert_eq!(layer(&mut scene, 180.), ([0., -50., 300., 600.], BOX));
+    assert_eq!(layer(&mut scene), ([0., -50., 300., 600.], BOX));
 }
 
 #[gpui::test]
 fn a_factor_of_zero_pins_a_layer(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(cx, scrolling(json!([gradient(180., moving(0.))])));
+    let mut scene = Scene::open(cx, scrolling(json!([red(moving(0.))])));
     scene.wait(0.5);
     scroll_to(&mut scene, 50.);
-    assert_eq!(layer(&mut scene, 180.), (BOX, BOX));
+    assert_eq!(layer(&mut scene), (BOX, BOX));
 }
 
 #[gpui::test]
 fn a_negative_factor_moves_a_layer_the_other_way(cx: &mut TestAppContext) {
-    let layers = json!([gradient(180., moving(-0.5))]);
+    let layers = json!([red(moving(-0.5))]);
     let mut scene = Scene::open(cx, scrolling(layers));
     scene.wait(0.5);
-    assert_eq!(layer(&mut scene, 180.), ([0., -200., 300., 400.], BOX));
+    assert_eq!(layer(&mut scene), ([0., -200., 300., 400.], BOX));
     scroll_to(&mut scene, 50.);
-    assert_eq!(layer(&mut scene, 180.), ([0., -175., 300., 400.], BOX));
+    assert_eq!(layer(&mut scene), ([0., -175., 300., 400.], BOX));
 }
 
 #[gpui::test]
 fn a_layer_of_a_pager_moves_with_its_pages(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(cx, paging(json!([gradient(90., moving(0.5))])));
+    let mut scene = Scene::open(cx, paging(json!([red(moving(0.5))])));
     scene.wait(0.5);
     // Half of the 600 points that the pages go.
-    assert_eq!(layer(&mut scene, 90.), ([0., 0., 600., 200.], BOX));
+    assert_eq!(layer(&mut scene), ([0., 0., 600., 200.], BOX));
 
     let middle = scene.at("panel").center();
     scene.start_drag(middle, point(px(-100.), px(0.)));
     assert_eq!(
-        layer(&mut scene, 90.),
+        layer(&mut scene),
         ([-50., 0., 600., 200.], BOX),
         "under the finger"
     );
     scene.release(middle + point(px(-100.), px(0.)));
     scene.wait(1.);
     assert_eq!(
-        layer(&mut scene, 90.),
+        layer(&mut scene),
         ([-150., 0., 600., 200.], BOX),
         "on the second page"
     );
@@ -163,16 +157,16 @@ fn a_layer_of_a_pager_moves_with_its_pages(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_layer_of_a_pager_moves_the_other_way_from_right_to_left(cx: &mut TestAppContext) {
-    let layers = json!([gradient(90., moving(0.5))]);
+    let layers = json!([red(moving(0.5))]);
     let mut scene = Scene::with(cx, paging(layers), Host::default(), |options| {
         options.environment.direction = LayoutDirection::RightToLeft;
     });
     scene.wait(0.5);
-    assert_eq!(layer(&mut scene, 90.), ([-300., 0., 600., 200.], BOX));
+    assert_eq!(layer(&mut scene), ([-300., 0., 600., 200.], BOX));
 
     let middle = scene.at("panel").center();
     scene.start_drag(middle, point(px(100.), px(0.)));
-    assert_eq!(layer(&mut scene, 90.), ([-250., 0., 600., 200.], BOX));
+    assert_eq!(layer(&mut scene), ([-250., 0., 600., 200.], BOX));
 }
 
 /// A scene in a place of the app, which is 600 by 400 points at first.
@@ -186,15 +180,15 @@ fn in_app(view: Value) -> AirshipLayout {
 #[gpui::test]
 fn a_layer_has_the_length_for_a_pager_that_got_narrower(cx: &mut TestAppContext) {
     let pages = ["one", "two", "three"].map(|name| page(name, json!({})));
-    let layers = json!([gradient(90., moving(0.5))]);
+    let layers = json!([red(moving(0.5))]);
     let pager = tour(json!({ "backgrounds": layers }), pages.to_vec(), vec![]);
     let mut scene = Scene::open(cx, in_app(pager));
     scene.wait(0.5);
-    assert_eq!(layer(&mut scene, 90.).0, [0., 0., 1200., 400.]);
+    assert_eq!(layer(&mut scene).0, [0., 0., 1200., 400.]);
 
     scene.resize_slot(400., 300.);
     scene.wait(0.1);
-    assert_eq!(layer(&mut scene, 90.).0, [0., 0., 800., 300.]);
+    assert_eq!(layer(&mut scene).0, [0., 0., 800., 300.]);
 }
 
 /// A button that makes `view` show.
@@ -212,16 +206,16 @@ fn a_layer_gets_longer_when_there_is_more_to_scroll(cx: &mut TestAppContext) {
     ];
     let view = json!({
         "type": "scroll_layout", "direction": "vertical", "view": list("vertical", items),
-        "backgrounds": [gradient(180., moving(0.5))],
+        "backgrounds": [red(moving(0.5))],
     });
     let mut scene = Scene::open(cx, small(with_state(view)));
     scene.wait(0.5);
-    assert_eq!(layer(&mut scene, 180.).0, BOX);
+    assert_eq!(layer(&mut scene).0, BOX);
 
     scene.click("grow");
     scene.wait(0.1);
     // Half of the 600 points that are out of sight now.
-    assert_eq!(layer(&mut scene, 180.).0, [0., 0., 300., 500.]);
+    assert_eq!(layer(&mut scene).0, [0., 0., 300., 500.]);
 }
 
 #[gpui::test]
@@ -229,7 +223,7 @@ fn a_layer_has_the_length_for_a_pager_that_lost_room_to_a_neighbour(cx: &mut Tes
     let (button, more) = shown_by_button(json!({ "type": "empty_view" }));
     let pages = ["one", "two", "three"].map(|name| page(name, json!({})));
     let pager = json!({
-        "type": "pager", "items": pages, "backgrounds": [gradient(90., moving(0.5))],
+        "type": "pager", "items": pages, "backgrounds": [red(moving(0.5))],
     });
     let row = list(
         "horizontal",
@@ -248,13 +242,13 @@ fn a_layer_has_the_length_for_a_pager_that_lost_room_to_a_neighbour(cx: &mut Tes
     let mut scene = Scene::open(cx, small(with_state(view)));
     scene.wait(0.5);
     assert_eq!(scene.at("pages").size.width, px(300.));
-    assert_eq!(layer(&mut scene, 90.).0[2], 600.);
+    assert_eq!(layer(&mut scene).0[2], 600.);
 
     scene.click("grow");
     scene.wait(0.1);
     let width = f32::from(scene.at("pages").size.width);
     assert!(width < 300., "the pager is narrower, at {width}");
-    assert_eq!(layer(&mut scene, 90.).0[2], width * 2.);
+    assert_eq!(layer(&mut scene).0[2], width * 2.);
 }
 
 /// The colour that shows in the middle of the panel, once it is there.
