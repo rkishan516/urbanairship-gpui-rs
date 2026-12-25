@@ -49,8 +49,9 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 A banner's own timeout is counted by `Tick` and needs nothing from the host.
 
-`SceneEffect::Dismiss` starts the exit animation. Effects after it, such as actions, still count. Until
-`Gone` the scene listens to `Tick` alone. `Gone` returns the resolution and the pager summaries, as the
+`SceneEffect::Dismiss` starts the exit animation. As on web, everything that waits at that moment still
+runs, with the triggers it sets off: actions, state, page turns. Lifetimes of the state and automated
+actions go on too. A second dismissal changes nothing. Until `Gone` the scene listens to `Tick` alone. `Gone` returns the resolution and the pager summaries, as the
 web SDK sends them: when the scene has left the screen, and with the time that the animation took in
 `display_time`. Send it at once if the window closes or the app quits before that.
 

@@ -54,7 +54,7 @@ use video::Videos;
 /// The state of one displayed layout.
 ///
 /// To continue a scene at its next display, for a layout with a `restore_id`,
-/// keep a clone from before the dismissal. A dismissed state takes no events.
+/// keep a clone from before the dismissal.
 #[derive(Debug, Clone)]
 pub struct SceneState {
     layout: Arc<AirshipLayout>,
@@ -102,7 +102,10 @@ pub struct SceneState {
 enum Life {
     Open,
     /// Dismissed, and the host has not said yet that it is off the screen.
-    Leaving(Resolution),
+    Leaving {
+        resolution: Resolution,
+        cause: Cause,
+    },
     Over,
 }
 
@@ -167,32 +170,28 @@ impl SceneState {
     }
 
     /// Moves the scene on. Between `SceneEffect::Dismiss` and
-    /// `SceneEvent::Gone` only time goes by, and after that nothing happens.
+    /// `SceneEvent::Gone` only time goes by, with all that follows from it, and
+    /// after that nothing happens.
     pub fn apply(&mut self, event: SceneEvent) -> Vec<SceneEffect> {
-        match (&self.life, event) {
-            (Life::Open, event) => {
-                self.cause = event.cause();
-                self.handle(event);
-                self.run_to_rest();
-                for (view, origin) in std::mem::take(&mut self.completing_views) {
-                    self.report(Report::PageViewed(view), &origin);
-                }
+        let is_heard = match &self.life {
+            Life::Open => true,
+            Life::Leaving { .. } => matches!(event, SceneEvent::Tick(_) | SceneEvent::Gone),
+            Life::Over => false,
+        };
+        if is_heard {
+            self.cause = event.cause();
+            self.handle(event);
+            self.run_to_rest();
+            for (view, origin) in std::mem::take(&mut self.completing_views) {
+                self.report(Report::PageViewed(view), &origin);
             }
-            (Life::Leaving(_), SceneEvent::Tick(elapsed)) => {
-                self.clock = self.clock.saturating_add(elapsed);
-            }
-            (Life::Leaving(resolution), SceneEvent::Gone) => {
-                let resolution = resolution.clone();
-                self.end(resolution);
-            }
-            (Life::Leaving(_) | Life::Over, _) => {}
         }
         std::mem::take(&mut self.effects)
     }
 
     fn handle(&mut self, event: SceneEvent) {
         match event {
-            SceneEvent::Gone => self.end(Resolution::UserDismissed),
+            SceneEvent::Gone => self.end(),
             SceneEvent::Displayed => {
                 let is_first = self.first_displayed_at.is_none();
                 self.first_displayed_at.get_or_insert(self.clock);
@@ -284,6 +283,9 @@ impl SceneState {
 
     /// Runs queued work, with derived state brought up to date in between.
     fn run_to_rest(&mut self) {
+        if matches!(self.life, Life::Over) {
+            return;
+        }
         for trigger in &mut self.triggers {
             trigger.firings = 0;
         }
@@ -307,9 +309,6 @@ impl SceneState {
     /// Brings everything that follows from something else up to date.
     fn settle(&mut self) {
         for _ in 0..MAX_PASSES {
-            if !self.is_open() {
-                return;
-            }
             let mut has_changed = self.refresh_contexts();
             has_changed |= self.refresh_pagers();
             has_changed |= self.refresh_checks();
@@ -381,14 +380,26 @@ impl SceneState {
         has_changed
     }
 
+    /// Only the first dismissal counts.
     fn dismiss(&mut self, resolution: Resolution, cancel: bool) {
-        self.life = Life::Leaving(resolution);
-        self.effects.push(SceneEffect::Dismiss { cancel });
+        if self.is_open() {
+            self.life = Life::Leaving {
+                resolution,
+                cause: self.cause,
+            };
+            self.effects.push(SceneEffect::Dismiss { cancel });
+        }
     }
 
     /// Reports the end of the scene. Nothing comes after it.
-    fn end(&mut self, resolution: Resolution) {
-        self.life = Life::Over;
+    fn end(&mut self) {
+        let resolution = match std::mem::replace(&mut self.life, Life::Over) {
+            Life::Leaving { resolution, cause } => {
+                self.cause = cause;
+                resolution
+            }
+            Life::Open | Life::Over => Resolution::UserDismissed,
+        };
         let origin = Origin {
             button: match &resolution {
                 Resolution::ButtonClick { button_identifier } => Some(button_identifier.clone()),

@@ -622,6 +622,44 @@ fn a_page_turned_by_the_button_that_dismisses_is_still_viewed() {
     }
 }
 
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_page_turned_after_the_dismissal_is_still_viewed() {
+    let mut pages = controller(
+        pager(vec![plain("one"), plain("two"), plain("three")]),
+        vec![setter("go", "x", json!(1))],
+    );
+    pages["state_triggers"] = json!([{
+        "identifier": "leave",
+        "trigger_when_state_matches": key_equals("x", json!(1)),
+        "on_trigger": { "outcomes": [
+            { "type": "dismiss" },
+            { "type": "pager_step_navigation", "direction": "next" },
+        ] },
+    }]);
+    let mut stage = Stage::new(with_state(pages));
+    stage.lingers = true;
+    stage.tap("go");
+    stage.send(SceneEvent::Gone);
+    let reports = stage.take_reports();
+    let types: Vec<_> = reports.iter().map(|it| it[0].as_str().unwrap()).collect();
+    assert_eq!(
+        types,
+        [
+            "in_app_button_tap",
+            "in_app_page_view",
+            "in_app_resolution",
+            "in_app_pager_summary",
+        ]
+    );
+    assert_eq!(reports[1][1]["page_identifier"], "two");
+    assert_eq!(
+        reports[3][1]["viewed_pages"].as_array().unwrap().len(),
+        2,
+        "both pages are in the summary"
+    );
+}
+
 #[test]
 fn an_indicator_reads_the_position_of_its_pager() {
     let mut view = controller(pager(vec![plain("one"), plain("two")]), vec![next()]);
