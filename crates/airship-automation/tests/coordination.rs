@@ -51,7 +51,9 @@ async fn one_at_a_time_by_priority_with_a_break_in_between() {
 }
 
 /// The guide on message priority: "If a user receives two messages with the same priority, the
-/// more recently updated message appears first."
+/// more recently updated message appears first." The Web SDK was measured to do something else. It
+/// goes by the order of the listing at the first visit and by the ids at the next. The rule of the
+/// guide gives one order at every start.
 #[tokio::test]
 async fn of_messages_with_one_priority_the_one_edited_last_shows_first() {
     let edited = |day: u8| json!({"last_updated": format!("2026-01-{day:02}T00:00:00")});
@@ -68,8 +70,8 @@ async fn of_messages_with_one_priority_the_one_edited_last_shows_first() {
     assert_eq!(device.screen.shown(), ["b", "c", "a"]);
 }
 
-/// Pins what happens today. The guide does not say whether a later edit also outranks an earlier
-/// trigger, and the Android SDK goes by the trigger.
+/// The guide does not say whether a later edit also outranks an earlier trigger. The Web SDK was
+/// measured to go by the trigger, and so does the Android SDK.
 #[tokio::test]
 async fn an_earlier_trigger_outranks_a_later_edit() {
     let on_return = json!([{"type": "custom_event_count", "goal": 1, "id": "b-return",
