@@ -105,6 +105,7 @@ test('the defaults are the window of the desktop app', () => {
   const options = parseArguments(['--flow', 'flow.json', '--out', 'out', '--mock', `${MOCK}/`]);
   assert.deepEqual(options.viewport, { width: 480, height: 640 });
   assert.equal(options.origin, 'http://localhost:8080');
+  assert.equal(options.page, '/');
   assert.equal(options.background, '#1f2329');
   assert.equal(options.colorScheme, 'light');
   assert.equal(options.mock, MOCK);
@@ -123,11 +124,20 @@ test('the arguments set the viewport, the origin, the colour scheme and the SDK 
   ]);
   assert.deepEqual(options.viewport, { width: 800, height: 600 });
   assert.equal(options.origin, 'http://tauri.localhost');
+  assert.equal(options.page, '/some/page');
   assert.equal(options.colorScheme, 'dark');
   assert.equal(options.background, '#ffffff');
   assert.deepEqual(options.allowHosts, ['video.example']);
   assert.deepEqual(options.sdkOptions, { components: { inAppAutomation: { matchBrowserDarkMode: false } } });
   assert.equal(options.live, true);
+});
+
+test('the page is loaded at the path, the query and the fragment that the origin carries', () => {
+  const options = parseArguments(['--flow', 'flow.json', '--out', 'out', '--mock', MOCK, '--origin', 'http://localhost:8080/shop/shoes?size=9#top']);
+  assert.equal(options.origin, 'http://localhost:8080');
+  assert.equal(options.page, '/shop/shoes?size=9#top');
+  // The mock is a server, not a page: only its origin counts.
+  assert.equal(parseArguments(['--flow', 'f', '--out', 'o', '--mock', `${MOCK}/some/path?x=1`]).mock, MOCK);
 });
 
 test('arguments that cannot be run are refused with the reason', () => {

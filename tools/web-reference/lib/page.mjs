@@ -242,16 +242,20 @@ export function pageLibrary() {
         el.hasAttribute('inert') ||
         (el.getAttribute('aria-hidden') === 'true' && el.getAttribute('aria-disabled') === 'true');
       // An ancestor that hides its overflow does not clip a fixed element.
-      const clip = style.position === 'fixed' ? context.viewport : context.clip;
+      const fixed = style.position === 'fixed';
+      const clip = fixed ? context.viewport : context.clip;
       const shown = intersect(rect, clip);
-      const here = { ...context, opacity, hidden, inert, clip };
+      const here = { ...context, opacity, hidden, inert, clip, rounded: fixed ? null : context.rounded };
       const descend = visit(el, style, rect, path, { ...here, shown });
       if (descend === false) return;
       const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
+      const corner = radiusOf(style, rect);
       const next = {
         ...here,
         inButton: context.inButton || descend === 'button',
         clip: clips ? (shown ?? { x: 0, y: 0, w: 0, h: 0 }) : clip,
+        // The SDK may round a dialog on an element that paints nothing and cuts what is inside.
+        rounded: clips && corner > 0 ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, radius: corner } : here.rounded,
       };
       let index = 0;
       if (el.shadowRoot) for (const child of el.shadowRoot.children) step(child, `${path}/${index++}`, next);
@@ -277,7 +281,7 @@ export function pageLibrary() {
     };
     const viewport = { x: 0, y: 0, w: innerWidth, h: innerHeight };
     roots().forEach((root, index) =>
-      step(root, String(index), { dx: 0, dy: 0, opacity: 1, hidden: false, inert: false, inButton: false, clip: viewport, viewport }),
+      step(root, String(index), { dx: 0, dy: 0, opacity: 1, hidden: false, inert: false, inButton: false, clip: viewport, viewport, rounded: null }),
     );
   };
 
@@ -295,6 +299,9 @@ export function pageLibrary() {
       const hasText = ['label', 'button', 'input', 'dropdown'].includes(kind);
       // A node that only holds others has no text of its own: its labels carry it.
       const unnamed = ['container', 'shade', 'pager', 'indicator', 'other'].includes(kind);
+      const cut = context.rounded;
+      const paints = background !== null || style.backgroundImage !== 'none' || ['image', 'video', 'web'].includes(kind);
+      const fills = cut !== null && ['x', 'y', 'w', 'h'].every((side) => Math.abs(rect[side] - cut[side]) < 0.5);
       const node = {
         path,
         kind,
@@ -318,7 +325,7 @@ export function pageLibrary() {
         font_family: hasText ? font.fontFamily : null,
         font_size: hasText ? round(parseFloat(font.fontSize)) : null,
         font_weight: hasText ? Number(font.fontWeight) || font.fontWeight : null,
-        radius: radiusOf(style, rect),
+        radius: paints && fills ? Math.max(radiusOf(style, rect), cut.radius) : radiusOf(style, rect),
         opacity: round(context.opacity),
         visible: !context.hidden && context.opacity > 0 && context.shown !== null,
         tag: el.tagName.toLowerCase(),

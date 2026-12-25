@@ -20,7 +20,8 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --mock URL           answer the SDK's API requests from the mock server at URL
   --live               let every request through and only record it
   --site eu|us         which SDK script to load when the flow's site is a mock URL (default eu)
-  --origin URL         the origin of the page (default http://localhost:8080)
+  --origin URL         the origin of the page (default http://localhost:8080); a path, a query
+                       and a fragment in it are where the page is loaded
   --background COLOR   the page background (default #1f2329)
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
@@ -84,6 +85,7 @@ export function parseArguments(argv) {
   const options = {
     site: undefined,
     origin: 'http://localhost:8080',
+    page: '/',
     background: '#1f2329',
     viewport: { width: 480, height: 640 },
     colorScheme: 'light',
@@ -180,6 +182,7 @@ export function parseArguments(argv) {
     }
     if (!['http:', 'https:'].includes(url.protocol)) throw new UsageError(`--${name} is not an http URL`);
     options[name] = url.origin;
+    if (name === 'origin') options.page = `${url.pathname}${url.search}${url.hash}`;
   }
   for (const host of options.allowHosts) {
     if (API_HOSTS.has(host)) throw new UsageError(`--allow-host ${host}: a mock run never reaches Airship's API`);
@@ -312,6 +315,7 @@ async function run(options) {
     script_url: scriptUrl,
     sdk_script: null,
     origin: options.origin,
+    page: options.page,
     viewport: { w: width, h: height },
     background: options.background,
     color_scheme: options.colorScheme,
@@ -457,7 +461,7 @@ async function run(options) {
     };
     switch (kind) {
       case 'page': {
-        const found = new URL(request.url).pathname === '/';
+        const found = new URL(request.url).pathname === new URL(options.page, options.origin).pathname;
         const headers = [{ name: 'content-type', value: 'text/html; charset=utf-8' }];
         await reply('Fetch.fulfillRequest', {
           responseCode: found ? 200 : 404,
@@ -837,7 +841,7 @@ async function run(options) {
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: options.colorScheme }] });
     // A headless page has no focus of its own, and a scene that takes the focus must be able to.
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    const navigated = await send('Page.navigate', { url: `${options.origin}/` });
+    const navigated = await send('Page.navigate', { url: `${options.origin}${options.page}` });
     if (navigated.errorText) throw new Error(`the harness page did not load: ${navigated.errorText}`);
     await evaluate('window.UA.then(() => true)', 30000).catch(async (error) => {
       const state = await evaluate('`${document.readyState}, ${window.__webref?.loader}, UA is ${typeof window.UA}, at ${location.href}`', 3000).catch((inner) => inner.message);
