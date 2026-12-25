@@ -9,7 +9,7 @@ use std::time::Duration;
 use airship_layout::model::{AirshipLayout, AsyncViewAuth};
 use airship_layout::scene::{AsyncViewError, InputToValidate, InputVerdict};
 use airship_scene_view::{
-    HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
+    HostNeed, HostStyle, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
 use airship_ui::{Button, FocusScope, ImageLoader};
 use futures::FutureExt;
@@ -50,6 +50,9 @@ pub struct Host {
     /// Whether the app has a model for typed text, and whether it can be used.
     pub text_model: Option<bool>,
     pub texts: RefCell<Vec<TextToInfer>>,
+    pub host_style: Cell<HostStyle>,
+    /// How often the scene asked for the style since the last time.
+    pub style_questions: Cell<usize>,
 }
 
 /// What the model of the app was asked, and the way to answer by hand.
@@ -71,6 +74,11 @@ impl SceneServices for Host {
         } else {
             Arc::new(|_| async { Ok(PIXEL.to_vec()) }.boxed())
         }
+    }
+
+    fn host_style(&self, _: &Window, _: &App) -> HostStyle {
+        self.style_questions.set(self.style_questions.get() + 1);
+        self.host_style.get()
     }
 
     fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {
@@ -132,12 +140,15 @@ pub struct Page {
     pub has_host: bool,
     /// Whether the tab key finds one more place after the button.
     pub has_second_stop: bool,
+    /// The size that the app gives to its own text.
+    pub text_size: Pixels,
 }
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .text_size(self.text_size)
             .focus_scope()
             .children(self.has_host.then(|| {
                 Button::new("host")
@@ -208,6 +219,7 @@ impl<'a> Scene<'a> {
                 clicks: 0,
                 has_host: true,
                 has_second_stop: false,
+                text_size: px(16.),
             }
         });
         // The user was busy with the app.
@@ -548,5 +560,15 @@ impl Scene<'_> {
         }
         self.cx.run_until_parked();
         at
+    }
+
+    /// Turns the wheel of a mouse, which counts in lines.
+    pub fn wheel_lines(&mut self, position: Point<Pixels>, by: Point<f32>) {
+        self.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(by),
+            ..Default::default()
+        });
+        self.cx.run_until_parked();
     }
 }

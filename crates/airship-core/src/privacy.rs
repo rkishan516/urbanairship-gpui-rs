@@ -165,29 +165,34 @@ impl PrivacyManager {
         self.enabled().contains(&feature)
     }
 
-    /// Fails with `DataCollectionDisabled` while no feature at all is chosen. While others are but
-    /// this one is not in effect, fails with `AnalyticsDisabled` for analytics and with
-    /// `FeatureDisabled` for any other feature.
+    /// Fails while the feature is not in effect, with the error of its area in the Web SDK:
+    /// `DataCollectionDisabled` for tags and attributes, `AnalyticsDisabled` for analytics unless
+    /// no feature at all is in effect, which is `DataCollectionDisabled`, and `FeatureDisabled`
+    /// for any other feature.
     pub fn require(&self, feature: Feature) -> Result<()> {
-        if self.is_enabled(feature) {
-            Ok(())
-        } else if self.chosen().is_empty() {
-            Err(Error::DataCollectionDisabled)
-        } else if feature == Feature::Analytics {
-            Err(Error::AnalyticsDisabled)
-        } else {
-            Err(Error::FeatureDisabled(feature))
+        let enabled = self.enabled();
+        if enabled.contains(&feature) {
+            return Ok(());
         }
+        Err(match feature {
+            Feature::TagsAndAttributes => Error::DataCollectionDisabled,
+            Feature::Analytics if enabled.is_empty() => Error::DataCollectionDisabled,
+            Feature::Analytics => Error::AnalyticsDisabled,
+            Feature::Push
+            | Feature::InAppAutomation
+            | Feature::Contacts
+            | Feature::FeatureFlags => Error::FeatureDisabled(feature),
+        })
     }
 
     /// A feature that is switched off remotely takes effect once that switch is lifted.
     ///
-    /// Fails with `FeatureCannotEnable`, and changes nothing, when `features` has analytics but the
+    /// Fails with `AnalyticsDisabled`, and changes nothing, when `features` has analytics but the
     /// configuration rules them out.
     pub fn enable(&self, features: impl IntoIterator<Item = Feature>) -> Result<()> {
         let features: FeatureSet = features.into_iter().collect();
         if !self.0.analytics_allowed && features.contains(&Feature::Analytics) {
-            return Err(Error::FeatureCannotEnable);
+            return Err(Error::AnalyticsDisabled);
         }
         self.update(|enabled| enabled.extend(features))
     }
@@ -197,22 +202,22 @@ impl PrivacyManager {
         self.update(|enabled| enabled.retain(|f| !features.contains(f)))
     }
 
-    /// Whether any feature is chosen. The Web SDK keeps no switch of its own for this either: its
+    /// Whether any feature is in effect. Also false while Airship has switched off remotely
+    /// whatever was [`chosen`](Self::chosen). The Web SDK keeps no switch of its own for this either: its
     /// `setDataCollectionEnabled` stands for all features at once.
     pub fn is_data_collection_enabled(&self) -> bool {
-        !self.chosen().is_empty()
+        !self.enabled().is_empty()
     }
 
-    /// Turns all features on, or all of them off, like `enable` and `disable` with
-    /// [`Feature::ALL`]. Analytics stay off where the configuration rules them out.
+    /// Turns all features on, or all of them off: [`enable`](Self::enable) and
+    /// [`disable`](Self::disable) with [`Feature::ALL`]. Where the configuration rules out
+    /// analytics, it therefore cannot turn anything on.
     pub fn set_data_collection_enabled(&self, enabled: bool) -> Result<()> {
-        self.update(|features| {
-            if enabled {
-                features.extend(Feature::ALL);
-            } else {
-                features.clear();
-            }
-        })
+        if enabled {
+            self.enable(Feature::ALL)
+        } else {
+            self.disable(Feature::ALL)
+        }
     }
 
     /// Applies the switches Airship sends in app config. They last until the next app config.

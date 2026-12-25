@@ -11,6 +11,7 @@ pub enum Error {
     DataCollectionDisabled,
     #[error("feature `{0}` is disabled")]
     FeatureDisabled(Feature),
+    /// The counterpart of the Web SDK's `FeatureCannotEnableError`. No call returns it.
     #[error("the configuration rules out enabling this feature")]
     FeatureCannotEnable,
     #[error("the user denied permission")]
@@ -60,22 +61,21 @@ impl Error {
         }
     }
 
-    /// Whether the call was refused because reporting is off, by a privacy choice or by the
-    /// configuration.
-    ///
-    /// The counterpart of the Web SDK's `ReportingDisabledError`, the parent class of
-    /// `AnalyticsDisabledError`, `DataCollectionDisabledError` and, through the latter,
-    /// `FeatureCannotEnableError`.
+    /// Whether the error is a `ReportingDisabledError` on the web: the parent class of
+    /// `AnalyticsDisabledError` and `DataCollectionDisabledError`.
     pub fn is_reporting_disabled(&self) -> bool {
         matches!(self, Self::AnalyticsDisabled) || self.is_data_collection_disabled()
     }
 
-    /// The counterpart of the Web SDK's `DataCollectionDisabledError`, which is also the
-    /// parent class of `FeatureCannotEnableError`.
+    /// Whether the error is a `DataCollectionDisabledError` on the web, which is also the parent
+    /// class of `FeatureCannotEnableError`.
+    ///
+    /// True for [`MissingChannel`](Self::MissingChannel) as well. The Web SDK collects nothing
+    /// before there is a channel, and reports that with the same class.
     pub fn is_data_collection_disabled(&self) -> bool {
         matches!(
             self,
-            Self::DataCollectionDisabled | Self::FeatureCannotEnable
+            Self::DataCollectionDisabled | Self::FeatureCannotEnable | Self::MissingChannel
         )
     }
 }

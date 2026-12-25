@@ -72,16 +72,19 @@ Both answer `{ "ok": true, "channel_id": "2f6f4a52-0000-4000-8000-000000000001" 
 | `defaultTranslation`, `i18n` | `Translations<FormText>` |
 | `onRegister`, `registration` event of a form | `SubscriptionEvent::Registered` |
 | `registration` event of the plugin | `airship_gpui::Options::on_registration`, for all forms at once, also after a form has left the screen |
-| form stylesheet | `Theme`, with fixed colours if `Theme::scheme` is set |
+| form stylesheet | `Theme`, with fixed colours if `Theme::scheme` is set. `Theme::style` changes one part, and a `CustomView` draws the whole form |
 
-Texts: only `terms` is required. It and `footer` may hold HTML. This SDK draws links, bold, italic,
-underline and line breaks, and keeps the text of other tags. `Environment::open_url` opens the links.
-In `airship-gpui` that is the open URL action, so `Options::on_open_url` hears of them first.
+Texts: only `terms` is required. The web form puts every text into the page as HTML, except the
+placeholders. This SDK draws links, paragraphs, headings, lists, quotations, code and inline styles.
+Images and class names have no effect, a table becomes plain rows, and a tag that is not known leaves
+its text. `Environment::open_url` opens the links. In `airship-gpui` that is the open URL action, so
+`Options::on_open_url` hears of them first.
 
 | Rule | Web | Here |
 | --- | --- | --- |
-| phone number, US and CA | punctuation dropped, `1` put before 10 digits, then 11 digits starting with 1 | same |
-| phone number, no country | 2 to 15 digits, no leading 0 | 7 to 15 digits, no leading 0 |
+| phone number, US and CA | spaces, brackets, hyphens, dots and plus signs dropped, `1` put in front unless the number starts with one, then 11 digits | same |
+| phone number, no country | the same characters dropped, then 2 to 15 digits, no leading 0 | same |
+| phone number, another country | not offered | 7 to 15 digits with the calling code, which goes in front of a national number |
 | when mistakes are shown | after the first submit, then while typing | same |
 | submit during a submit | ignored | same |
 | failure | one general message, what was typed stays | same, with a message per kind of failure |
@@ -96,6 +99,8 @@ In `airship-gpui` that is the open URL action, so `Options::on_open_url` hears o
 | `displayPredicate` | | yes | asked right before opening |
 | `dismissAfterSubmitDelay` | ms | 5000 | from success to closing, 0 keeps it open |
 
+- The documentation says that a user who touches the form stops `disappearDelay`. In the hosted plugin
+  2.25.2 nothing stopped it. This SDK follows the documentation.
 - It asks again only once more than the delay has passed.
 - Only an automatic opening is remembered. A predicate that says no is not.
 - Opening or closing by hand cancels the timers. Here an opening that is refused leaves them alone.
@@ -110,8 +115,8 @@ In `airship-gpui` that is the open URL action, so `Options::on_open_url` hears o
 | --- | --- | --- | --- |
 | `type` | | `alert` | `alert` is a box with two buttons. `bell` is a round button that accepts |
 | `position` | | `top`, `bottom-left` | `top` or `bottom` for an alert, one of four corners for a bell |
-| `appearDelay` | ms | 0 | |
-| `disappearDelay` | ms | 0 | 0 keeps it |
+| `appearDelay` | ms | 0 | from the call to the prompt |
+| `disappearDelay` | ms | 0 | also from the call. 0 keeps it, and so does a time that is over before it appears |
 | `askAgainDelay` | s | 1209600 | two weeks, counted per type |
 | `auto` | | `false` | asks on page load |
 
@@ -119,8 +124,12 @@ In `airship-gpui` that is the open URL action, so `Options::on_open_url` hears o
 | --- | --- |
 | opted in | nothing |
 | notifications denied or unsupported | nothing |
-| permission granted, not opted in | opts in without asking |
+| permission granted, opted out since | nothing |
+| permission granted, never opted in | nothing on the web. `airship-gpui` asks, because a desktop system often grants it unasked |
 | undecided | asks, unless it asked too recently |
+
+The user counts as asked from the call, not from the moment the prompt appears.
+`OptInStatus::Permitted` makes a prompt opt in without asking. `airship-gpui` never reports it.
 
 ## Stored records
 
@@ -137,9 +146,8 @@ One JSON record per modal id, and per prompt type.
 
 ## Differences from the web SDK
 
-- A user who registered through a modal is never asked by it again. The web SDK forgets this.
-- A prompt counts as asked when it appears, and its disappear delay starts then. The web SDK counts
-  both from the moment the prompt is scheduled.
+- `Automatic::skip_registered` spares a user who registered through a modal. The web SDK asks such a
+  user again, and so does this SDK by default.
 - Escape closes a modal.
 - Only the first answer to a prompt counts, also while it slides out. Then focus goes back to where it
   was, also when the prompt leaves by itself.
@@ -147,5 +155,8 @@ One JSON record per modal id, and per prompt type.
   modal remembers it.
 - A form for both kinds of address registers one after the other. If one fails, the next attempt
   sends only that one.
-- There are no per-call options for a prompt, no HTML templates and no "powered by" line.
+- `OptInPrompt::prompt_with` takes options for one call, as the guide describes. The hosted plugin
+  2.25.2 ignores them.
+- There are no HTML templates. `Theme::style` changes one part of a prompt, and a `CustomView` draws all
+  of it. There is no "powered by" line.
 - The opted-in event of a prompt carries no channel id. The app has it already.

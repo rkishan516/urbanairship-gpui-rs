@@ -1,0 +1,29 @@
+{
+  "name": "contact-attributes",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "enabled_features": ["contacts", "tags_and_attributes"],
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "contact.identify", "id": "${TEST_USER}"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "contact.attributes", "set": {"last_name": "Example", "first_name": "Someone", "visits": 12, "score": 0.5}},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "contact.attributes", "set": {"city": "Lisbon"}},
+    {"op": "contact.attributes", "set": {"city": "Porto"}},
+    {"op": "contact.attributes", "set": {"seat": "4A"}, "remove": ["score"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "contact.attributes", "set": {"meal": "vegan"}},
+    {"op": "contact.attributes", "remove": ["meal"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

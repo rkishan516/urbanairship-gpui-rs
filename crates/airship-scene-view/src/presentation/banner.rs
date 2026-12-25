@@ -62,13 +62,13 @@ impl SceneView {
                 VerticalPosition::Center | VerticalPosition::Bottom => VerticalPosition::Bottom,
             },
         };
-        let mut reach = self.banner.area.get().size;
-        if reach.height == px(0.) {
-            reach = viewport;
+        let mut size = self.banner.area.get().size;
+        if size.height == px(0.) {
+            // Nothing is known before the first frame, so that one is out of sight.
+            size = viewport;
         }
         let margin = placement.margin;
-        reach.height += style::points(margin.top.max(0.) + margin.bottom.max(0.));
-        let appearance = self.appearance(home, reach, window, cx);
+        let appearance = self.banner_appearance(home, size, window, cx);
         let drag = self.drag_offset(window, cx);
 
         let panel = Panel {
@@ -90,7 +90,7 @@ impl SceneView {
             .role(if is_tappable {
                 Role::Button
             } else {
-                Role::Group
+                Role::Region
             })
             .aria_label(self.title())
             .track_focus(&self.focus.clone().tab_stop(is_tappable))

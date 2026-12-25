@@ -76,11 +76,8 @@ async fn switching_off_drops_what_was_not_sent() {
         "{error:?}"
     );
     let flag = app.airship.feature_flags().get("quick_rebook");
-    let error = app.wait_for(flag).await;
-    assert!(
-        matches!(error, Err(Error::DataCollectionDisabled)),
-        "{error:?}"
-    );
+    let error = app.wait_for(flag).await.unwrap_err();
+    assert_eq!(error, Error::FeatureDisabled(Feature::FeatureFlags));
     app.settle().await;
     let before = app.server.requests().len();
     app.clock.advance(Duration::from_secs(3600));

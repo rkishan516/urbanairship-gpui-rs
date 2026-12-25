@@ -48,6 +48,10 @@ impl Identity for PromptIdentity {
         self.0.is_channel_expected()
     }
 
+    fn has_channel(&self) -> bool {
+        self.0.has_channel()
+    }
+
     fn current_channel_id(&self) -> Option<ChannelId> {
         self.0.current_channel_id()
     }

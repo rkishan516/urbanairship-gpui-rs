@@ -19,6 +19,8 @@
 mod check;
 mod draw;
 mod event;
+mod fonts;
+mod host_style;
 mod presentation;
 mod scene_view;
 mod services;
@@ -26,9 +28,12 @@ mod style;
 
 pub use check::{NotDisplayable, Obstacle, can_display};
 pub use event::SceneViewEvent;
+pub use host_style::HostStyle;
 pub use scene_view::{SceneOptions, SceneView};
 pub use services::{HostArea, HostAreaFollower};
 pub use services::{HostNeed, HostView, SceneServices, VideoPlayer};
+
+pub use airship_ui::{FocusRing, ScrollbarColors, ScrollbarWidth};
 
 /// Binds the keys of the controls. Call it once, before the first scene shows.
 pub fn init(cx: &mut gpui::App) {

@@ -15,10 +15,10 @@ use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEvent, SceneState};
-use airship_ui::Scheme;
+use airship_ui::{Scheme, ScrollState};
 use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, IntoElement, MouseDownEvent, Render,
-    ScrollHandle, Subscription, Task, Window, div,
+    Subscription, Task, Window, div,
 };
 
 use clock::Clock;
@@ -28,6 +28,7 @@ use pager_gesture::PagerPress;
 use crate::check::can_display;
 use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
 use crate::event::SceneViewEvent;
+use crate::host_style::HostStyle;
 use crate::presentation::{BannerMotion, exit_duration};
 use crate::services::SceneServices;
 
@@ -88,6 +89,9 @@ pub(crate) enum Phase {
 pub struct SceneView {
     pub(crate) state: SceneState,
     pub(crate) services: Rc<dyn SceneServices>,
+    /// The answer of the services for the frame that is being drawn.
+    #[allow(dead_code)] // The rings, scroll bars and texts that read it follow.
+    pub(crate) host_style: HostStyle,
     pub(crate) phase: Phase,
     /// An embedded scene can be on a part of the app that does not show.
     is_on_page: bool,
@@ -99,7 +103,7 @@ pub struct SceneView {
     pub(crate) is_press_taken: bool,
     pager_press: Option<PagerPress>,
 
-    pub(crate) scrolls: HashMap<NodeId, ScrollHandle>,
+    pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) radials: HashMap<(NodeId, usize), Radial>,
     pub(crate) images: HashMap<(NodeId, usize), RetainedImage>,
     /// The media that the page waits for.
@@ -170,6 +174,7 @@ impl SceneView {
         Self {
             state: SceneState::new(layout, options.environment, options.seed),
             services,
+            host_style: HostStyle::default(),
             phase,
             is_on_page: true,
             focus,
@@ -253,7 +258,7 @@ impl SceneView {
         };
         self.previous_focus = window.focused(cx);
         self.meet_text_model(window, cx);
-        let takes_focus = self.is_modal();
+        let takes_focus = self.takes_window();
         cx.defer_in(window, move |this, window, cx| {
             cx.emit(SceneViewEvent::Displayed);
             this.apply(SceneEvent::Displayed, window, cx);
@@ -295,7 +300,7 @@ impl SceneView {
 
     /// Takes focus back when the focused control inside the scene disappears.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.phase, Phase::Shown { .. }) || !self.is_modal() {
+        if !matches!(self.phase, Phase::Shown { .. }) || !self.takes_window() {
             return;
         }
         let target = window.focus_lost_restore_target(cx);
@@ -304,7 +309,7 @@ impl SceneView {
     }
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut App) {
-        if !self.is_modal() && !self.focus.contains_focused(window, cx) {
+        if !self.takes_window() && !self.focus.contains_focused(window, cx) {
             return;
         }
         let is_elsewhere = window.focused(cx).is_some_and(|focused| {
@@ -339,6 +344,7 @@ impl Render for SceneView {
             self.show(window, cx);
         }
         self.draws_progress = false;
+        self.host_style = self.services.host_style(window, cx);
         let scene: AnyElement = self.present(window, cx);
         self.plan_tick(window, cx);
         let later = std::mem::take(&mut self.later);

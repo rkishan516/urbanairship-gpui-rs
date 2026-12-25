@@ -653,7 +653,7 @@ impl Tree {
                 text_style: "color, font_family, font_size and font_weight are what the scene \
                              file declares for the label with this text, not what was measured. \
                              Where the file says nothing they are what the scene view draws \
-                             then: black, 14 pixels, weight 400, and no font_family. The font \
+                             then: black, 16 pixels, weight 400, and no font_family. The font \
                              that is drawn is the first declared one that is installed, which \
                              the tree does not tell. A node with no label of its text in the \
                              file has null for all four",

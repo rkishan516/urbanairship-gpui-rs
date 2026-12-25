@@ -20,6 +20,7 @@ mod themes;
 
 use std::error::Error;
 
+use airship_gpui::Notifications;
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 
 use backend::Backend;
@@ -31,10 +32,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     backend.options = backend
         .options
         .preference_center_theme(themes::preference_center());
-    if std::env::args().any(|it| it == "--system-notifications") {
-        let options = backend.options;
-        backend.options = options.system_notifications("example.tidewater.demo", "Tidewater");
-    }
+    backend.options = if std::env::args().any(|it| it == "--system-notifications") {
+        backend
+            .options
+            .system_notifications("example.tidewater.demo", "Tidewater")
+    } else {
+        backend.options.notifications(Notifications::InApp)
+    };
     gpui_platform::application().run(|cx: &mut App| {
         if let Err(error) = open(backend, cx) {
             eprintln!("Airship did not start: {error}");

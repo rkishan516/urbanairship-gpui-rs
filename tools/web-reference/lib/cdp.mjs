@@ -122,6 +122,9 @@ export async function launchEdge({ profileDir, width, height, resolverRules, ext
     `--user-data-dir=${profileDir}`,
     `--window-size=${width},${height}`,
     '--force-device-scale-factor=1',
+    // With its usual caches Edge leaves the SDK's scripts in the profile, as they came and compiled.
+    '--disk-cache-size=1',
+    '--v8-cache-options=none',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
@@ -158,9 +161,7 @@ export async function launchEdge({ profileDir, width, height, resolverRules, ext
         if (!(await gone(pid, 10000))) throw new Error(`Edge process ${pid} did not end`);
         return;
       }
-      // The process that was started is not the browser: on Windows it hands over to a second one
-      // and ends. So without a process id the browser is found by its profile, which nothing else uses.
-      for (const each of processesUsing(profileDir)) endTree(each);
+      endBrowserOf(profileDir);
     })();
     return stopping;
   };
@@ -220,6 +221,14 @@ function endTree(pid) {
   } catch {
     // It ended by itself in the meantime.
   }
+}
+
+/**
+ * Ends the browser that uses a profile, for a caller that has no process id. The process that
+ * `launchEdge` started is not the browser: on Windows it hands over to a second one and ends.
+ */
+export function endBrowserOf(profileDir) {
+  for (const each of processesUsing(profileDir)) endTree(each);
 }
 
 /** Process ids of the Edge processes whose command line names `profileDir`. */

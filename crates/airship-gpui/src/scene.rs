@@ -13,7 +13,7 @@ use airship::{
     },
 };
 use airship_scene_view::{
-    HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
+    HostNeed, HostStyle, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
 use airship_ui::{ImageLoader, Scheme};
 use futures::{FutureExt, future::BoxFuture};
@@ -203,6 +203,13 @@ struct Services {
 impl SceneServices for Services {
     fn image_loader(&self) -> ImageLoader {
         self.images.clone()
+    }
+
+    fn host_style(&self, window: &Window, cx: &App) -> HostStyle {
+        let hooks = &cx.global::<Sdk>().hooks;
+        let mut style = (hooks.host_style)(window, cx);
+        style.scheme = style.scheme.or(hooks.scheme);
+        style
     }
 
     fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {

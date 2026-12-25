@@ -119,6 +119,7 @@ impl PromptOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suppression {
     OptedIn,
+    OptedOut,
     /// Notifications are denied, unsupported or switched off.
     Unavailable,
     AskedRecently,
@@ -349,6 +350,7 @@ impl OptInPrompt {
     fn proceed(&mut self, status: OptInStatus, cx: &mut Context<Self>) {
         let suppressed = match status {
             OptInStatus::OptedIn => Suppression::OptedIn,
+            OptInStatus::OptedOut => Suppression::OptedOut,
             OptInStatus::Unavailable => Suppression::Unavailable,
             OptInStatus::Permitted => return self.start_opt_in(cx),
             OptInStatus::Undecided => {

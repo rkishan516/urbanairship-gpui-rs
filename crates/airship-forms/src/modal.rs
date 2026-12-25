@@ -6,8 +6,8 @@ use airship_ui::{Button, Modal};
 use async_trait::async_trait;
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, Fill, Focusable, Global, InteractiveElement,
-    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window, WindowId, black, div, px,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement, StyleRefinement, Styled,
+    Subscription, Task, Window, WindowId, black, div, px,
 };
 
 use crate::{
@@ -133,7 +133,7 @@ impl SubscriptionServices for Remembering {
 
 impl SubscriptionModal {
     pub fn new(
-        form: SubscriptionOptions,
+        mut form: SubscriptionOptions,
         options: ModalOptions,
         services: Arc<dyn SubscriptionServices>,
         environment: Environment,
@@ -145,6 +145,9 @@ impl SubscriptionModal {
             environment: environment.clone(),
             id: options.id.clone(),
         });
+        if form.view.is_none() {
+            form.theme = form.theme.for_modal();
+        }
         let form =
             cx.new(|cx| SubscriptionForm::new(form, services, environment.clone(), window, cx));
         let automatic = options.automatic.as_ref();
@@ -295,6 +298,7 @@ impl SubscriptionModal {
         let form = self.form.read(cx);
         let skin = form.skin();
         let palette = skin.palette();
+        let panel = skin.dress(Part::Panel, StyleRefinement::default());
         let button = Button::new("close")
             .debug_selector(|| "close".into())
             .aria_label(form.string(FormString::Close))
@@ -308,7 +312,7 @@ impl SubscriptionModal {
             .rounded_full()
             .text_lg()
             .text_color(palette.text)
-            .bg(palette.background)
+            .bg(panel.background.unwrap_or(palette.background.into()))
             .focus_ring(palette.accent)
             .hover(skin.hovered(Part::HoveredClose, 0.7));
         let button = skin.part(Part::Close, button)?;

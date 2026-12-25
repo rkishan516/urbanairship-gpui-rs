@@ -1,7 +1,6 @@
 use std::{collections::HashMap, rc::Rc};
 
 use airship::{EmbeddedMessage, MessageDetails};
-use airship_scene_view::SceneView;
 use gpui::{
     AnyElement, App, Context, ElementId, Empty, Entity, EventEmitter, Global, IntoElement,
     ParentElement, Render, RenderOnce, SharedString, Styled, Subscription, Window, div,
@@ -11,7 +10,7 @@ use gpui::{
 use crate::{
     presence::{Presence, Present, presence_marker},
     sdk::AirshipExt,
-    slot::{Slot, is_same, slot},
+    slot::{Content, DrawnOnce, Slot, after_frame, is_same, slot},
 };
 
 type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -26,16 +25,21 @@ fn placeholder<E: IntoElement>(draw: impl Fn(&mut Window, &mut App) -> E + 'stat
 /// shows stays until it is closed, also when a more important one comes.
 ///
 /// The view is as wide as its parent, and as high as the message. A message whose height is a
-/// percentage takes it of the parent, so give the parent a height. Without a message the view
-/// is as high as its placeholder.
+/// percentage takes it of the parent, so give the parent a height. Without one, a percentage
+/// below 100 can cut the message off. If the parent is in a flex column, for example, a message
+/// with a height of 80 % shows only the upper 80 % of its content, and nobody can click the
+/// rest. Without a message the view is as high as its placeholder.
 ///
 /// A message counts as displayed when the view is first drawn with it. While the app does not
 /// draw the view, for example because it is in a hidden tab, a story in it stands still.
 ///
 /// Of several views with the same id in a window, the one that was drawn first shows the
-/// message. When it leaves the page, the message moves on to the next, as it is. Two windows
-/// each show the message, and each of them counts as a display. A view belongs to the window it
-/// was made in, also after it moved to another one.
+/// message, and the others show their placeholder. When it leaves the page, the message moves
+/// on to the next, as it is, and does not count as displayed again. While the app draws none of
+/// them, the message waits for all of them.
+///
+/// Two windows each show the message, and each of them counts as a display. A view belongs to
+/// the window it was made in, also after it moved to another one.
 pub struct EmbeddedView {
     id: String,
     placeholder: Option<Placeholder>,
@@ -76,7 +80,7 @@ impl EmbeddedView {
             let view = cx.entity_id();
             let slot = slot.clone();
             subscriptions.push(cx.on_release_in(window, move |_, window, cx| {
-                slot.update(cx, |slot, cx| slot.forget(view, window, cx));
+                slot.update(cx, |slot, cx| slot.left_page(view, window, cx));
             }));
         }
         let mut this = Self {
@@ -108,7 +112,8 @@ impl EmbeddedView {
         &self.id
     }
 
-    /// The message in this view, also if the app does not draw the view yet.
+    /// The message in this view, also if the app does not draw the view yet. `None` while
+    /// another view with the same id shows the message.
     pub fn message(&self) -> Option<&MessageDetails> {
         Some(&self.message.as_ref()?.message.details)
     }
@@ -120,8 +125,7 @@ impl EmbeddedView {
     /// tasks again. Call this where the app cannot wait for that, for example to read
     /// [`message`](Self::message) right after what made a message come.
     ///
-    /// A message that shows already stays as it is. `None` also in a view that leaves the
-    /// message to another one with the same id.
+    /// A message that shows already stays as it is.
     pub fn render_now(
         &mut self,
         window: &mut Window,
@@ -153,30 +157,6 @@ impl EmbeddedView {
         }
         cx.notify();
     }
-
-    fn content(&self, cx: &Context<Self>) -> Content {
-        let view = cx.entity_id();
-        let slot = self.slot.as_ref().map(|slot| slot.read(cx));
-        let Some((slot, showing)) = slot.and_then(|slot| Some((slot, slot.showing_in(view)?)))
-        else {
-            return Content::Placeholder;
-        };
-        if showing.is_displayed || slot.is_on_page(view) {
-            Content::Scene(showing.view.clone())
-        } else {
-            Content::KeptBack
-        }
-    }
-}
-
-/// What the view draws in a frame.
-enum Content {
-    Scene(Entity<SceneView>),
-    /// A message counts as displayed when it is first rendered, so a view that the app renders
-    /// hidden keeps it back until it is on the page. The placeholder would say meanwhile that
-    /// there is no message.
-    KeptBack,
-    Placeholder,
 }
 
 impl Present for EmbeddedView {
@@ -207,11 +187,17 @@ impl Present for EmbeddedView {
 
 impl Render for EmbeddedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self.content(cx);
+        let view = cx.entity_id();
+        let content = match &self.slot {
+            Some(slot) => slot.read(cx).content_of(view),
+            None => Content::Placeholder,
+        };
         let takes_height =
             matches!(&content, Content::Scene(it) if it.read(cx).takes_height_from_host());
         let content = match content {
-            Content::Scene(scene) => Some(scene.into_any_element()),
+            Content::Scene(scene) => {
+                (self.slot.clone()).map(|slot| DrawnOnce::new(slot, view, scene).into_any_element())
+            }
             Content::KeptBack => None,
             Content::Placeholder => self.placeholder.as_ref().map(|draw| draw(window, cx)),
         };
@@ -300,7 +286,8 @@ impl EmbeddedSelectors {
 /// and counts as displayed again. Keep an `EmbeddedView` yourself where that matters, or to
 /// hear of its messages.
 ///
-/// The name is the element id of the place, so a view draws a place of one name only once.
+/// Several places can have the same name. One of them shows the message, and the others show
+/// their placeholder, as several views for one id do.
 ///
 /// ```no_run
 /// use airship_gpui::{EmbeddedPlace, EmbeddedSelectors, Options};
@@ -350,6 +337,22 @@ impl EmbeddedPlace {
     }
 }
 
+/// Numbers the places with one name that a view draws in a frame, so that each gets an
+/// [`EmbeddedView`] of its own. In two copies of one view the elements have the same ids, and
+/// a click on the second copy does nothing.
+#[derive(Default)]
+struct Places(usize);
+
+impl Places {
+    fn next_number(&mut self, cx: &mut Context<Self>) -> usize {
+        if self.0 == 0 {
+            after_frame(cx, |places| places.0 = 0);
+        }
+        self.0 += 1;
+        self.0
+    }
+}
+
 impl RenderOnce for EmbeddedPlace {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // A view that is made before Airship runs never gets a message, so the place waits.
@@ -361,9 +364,14 @@ impl RenderOnce for EmbeddedPlace {
                 None => Empty.into_any_element(),
             };
         };
+        let places = window.use_keyed_state(self.selector.clone(), cx, |_, _| Places::default());
+        let number = places.update(cx, Places::next_number);
         // The id is a part of the key, so that a name with another id gets another view, and
         // GPUI drops the view for the old id.
-        let key = (ElementId::from(self.selector), embedded_id.clone());
+        let key = (
+            ElementId::from((self.selector, number)),
+            embedded_id.clone(),
+        );
         let view = window.use_keyed_state(key, cx, |window, cx| {
             EmbeddedView::new(embedded_id, window, cx)
         });

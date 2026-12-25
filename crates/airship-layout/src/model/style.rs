@@ -279,7 +279,7 @@ pub struct TextAppearance {
 }
 
 impl TextAppearance {
-    pub const DEFAULT_FONT_SIZE: f64 = 14.0;
+    pub const DEFAULT_FONT_SIZE: f64 = 16.0;
 
     pub fn size(&self) -> f64 {
         self.font_size.unwrap_or(Self::DEFAULT_FONT_SIZE)

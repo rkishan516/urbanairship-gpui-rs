@@ -5,6 +5,7 @@ use std::{
     fs,
     future::Future,
     path::{Path, PathBuf},
+    pin::{Pin, pin},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -19,13 +20,16 @@ use serde_json::{Map, Value, json};
 
 use super::{
     flow::{Action, Awaited, Flow, Settings, Step},
-    out::Output,
+    out::{Output, create_dir},
     project::{self, Project},
     record::{Exchange, Recorder, Stopwatch},
     stage::{Arrival, DelegateCall, Stage},
 };
 
 pub const RESULT: &str = "result.json";
+/// What the result calls the times before the first step and after the last one.
+pub const START: &str = "(start)";
+pub const END: &str = "(end)";
 const RUNNER: &str = "gpui-headless";
 /// How long one call into the SDK may take.
 const CALL_LIMIT: Duration = Duration::from_secs(60);
@@ -61,6 +65,11 @@ pub struct Report {
     pub failed: usize,
     /// A required step failed, and the steps after it did not run.
     pub stopped: bool,
+    /// Where the run was interrupted. The steps after that did not run.
+    pub interrupted: Option<String>,
+    /// What went wrong out of sight of the steps. Most calls only queue what the SDK sends
+    /// later, so the step works although the server refuses the request.
+    pub problems: Vec<Problem>,
     /// The messages that the SDK handed over for display, which is where a window would have
     /// drawn them.
     pub ready_to_display: Vec<Arrival>,
@@ -91,6 +100,20 @@ pub struct StepReport {
     pub t_ms: u64,
     /// The requests that started from the start of this step to the start of the next one.
     pub requests: Vec<Exchange>,
+}
+
+/// A request that was refused or got no answer, or a shutdown that did not work.
+#[derive(Serialize)]
+pub struct Problem {
+    /// The step during which it happened. Absent at the start and at the end.
+    pub step: Option<usize>,
+    pub op: String,
+    /// The request in the recording. Absent for the shutdown, as are its method and path.
+    pub seq: Option<u64>,
+    pub method: Option<&'static str>,
+    pub path: Option<String>,
+    pub status: Option<u16>,
+    pub error: Option<String>,
 }
 
 /// A message that the SDK put into an embedded view.
@@ -166,9 +189,50 @@ pub struct Unshown {
     pub why: String,
 }
 
+impl Report {
+    /// Whether nothing went wrong, which is what the exit code tells.
+    pub fn is_ok(&self) -> bool {
+        self.failed == 0 && self.problems.is_empty() && self.interrupted.is_none()
+    }
+}
+
+impl Problem {
+    fn of_requests(step: Option<usize>, op: &str, requests: &[Exchange]) -> Vec<Self> {
+        let is_bad = |it: &&Exchange| it.status.is_none_or(|status| status >= 400);
+        let bad = requests.iter().filter(is_bad).map(|it| Self {
+            step,
+            op: op.to_owned(),
+            seq: Some(it.seq),
+            method: Some(it.method),
+            path: Some(it.path.clone()),
+            status: it.status,
+            error: it.error.clone(),
+        });
+        bad.collect()
+    }
+
+    fn of_shutdown(error: String) -> Self {
+        Self {
+            step: None,
+            op: END.to_owned(),
+            seq: None,
+            method: None,
+            path: None,
+            status: None,
+            error: Some(error),
+        }
+    }
+}
+
 /// Runs the flow. An error means that the tool could not run it or could not write what it
-/// found. A step that fails is not an error: the report tells of it.
-pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result<Report, String> {
+/// found. A step that fails is not an error: the report tells of it. When `stop` is over
+/// before the last step is, the steps that are left do not run, and the end is the same.
+pub async fn run(
+    flow: &Flow,
+    storage: Option<&Path>,
+    output: &Output,
+    stop: impl Future<Output = ()>,
+) -> Result<Report, String> {
     let home = Home::open(storage)?;
     let files = FileStorage::open(home.dir());
     let files = Arc::new(files.map_err(|error| format!("cannot open the storage: {error}"))?);
@@ -212,33 +276,46 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         embedded: Vec::new(),
         places: (0, BTreeSet::new()),
     };
+    let mut stop = pin!(stop);
+    let mut cut = None;
     // What the SDK sends on its own when it starts is not the doing of the first step.
-    run.follow().await;
+    if unless(stop.as_mut(), run.follow()).await.is_none() {
+        cut = Some(Cut::Interrupted("before the first step".to_owned()));
+    }
     let mut steps = Vec::new();
     // How many requests had started when each step began.
     let mut starts = Vec::new();
-    let mut stopped_at = None;
     for (index, step) in flow.steps.iter().enumerate() {
         starts.push(recorder.started());
         let t_ms = watch.ms();
         let begun = Instant::now();
-        let done = match stopped_at {
-            Some(at) => Done::not_run(at),
-            None => run.step(step).await,
+        let interrupted = || Cut::Interrupted(format!("during step {index}, {}", step.op));
+        let done = if let Some(cut) = &cut {
+            Done::not_run(cut)
+        } else if let Some(done) = unless(stop.as_mut(), run.step(step)).await {
+            done
+        } else {
+            cut = Some(interrupted());
+            Done::of(Err("interrupted".to_owned()))
         };
         let ms = millis(begun.elapsed());
-        if stopped_at.is_none() {
+        if cut.is_none() {
             let is_wait = matches!(
                 step.action,
                 Action::Wait(_) | Action::WaitFor { .. } | Action::Window
             );
-            if !is_wait {
-                run.follow().await;
+            let after = async {
+                if !is_wait {
+                    run.follow().await;
+                }
+                run.look().await;
+            };
+            if unless(stop.as_mut(), after).await.is_none() {
+                cut = Some(interrupted());
             }
-            run.look().await;
         }
         if !done.ok && step.is_required {
-            stopped_at.get_or_insert(index);
+            cut.get_or_insert(Cut::Failed(index));
         }
         steps.push(StepReport {
             index,
@@ -285,16 +362,22 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         ms: millis(begun.elapsed()),
         error: shut.err().map(|error| error.to_string()),
     };
-    let mut notes = flow.notes.clone();
+    let mut unclean = Vec::new();
+    if let Some(error) = &shutdown.error {
+        unclean.push(Problem::of_shutdown(format!(
+            "the SDK did not shut down in order after {} ms: {error}",
+            shutdown.ms
+        )));
+    }
     // The answers that are on their way belong into the recording, and the storage has to be
     // free for the next run on it. Both take until the tasks of the SDK have ended.
     let has_landed = until(LANDING_LIMIT, || recorder.in_flight() == 0).await;
     let is_released = || Arc::strong_count(&files) == 1 && recorder.holders() == 1;
     if !(has_landed && until(RELEASE_LIMIT, is_released).await) {
-        notes.push(format!(
+        unclean.push(Problem::of_shutdown(format!(
             "parts of the SDK were still at work {} s after it shut down",
             (LANDING_LIMIT + RELEASE_LIMIT).as_secs()
-        ));
+        )));
     }
     recorder.finish()?;
     drop(files);
@@ -310,11 +393,21 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         let to = starts.get(index + 1).copied().unwrap_or(ended);
         step.requests = between(starts[index], to);
     }
+    let before_first_step = between(0, starts.first().copied().unwrap_or(ended));
+    let after_last_step = between(ended, u64::MAX);
+    let mut problems = Problem::of_requests(None, START, &before_first_step);
+    for step in &steps {
+        let index = Some(step.index);
+        problems.extend(Problem::of_requests(index, &step.op, &step.requests));
+    }
+    problems.extend(Problem::of_requests(None, END, &after_last_step));
+    problems.extend(unclean);
     let mut project = project::read(&recorder.listings());
     project.mark_accepted(&listed);
     let mut written = vec![super::record::FILE.to_owned()];
     written.extend(project.write(output)?);
     written.push(RESULT.to_owned());
+    let mut notes = flow.notes.clone();
     let refused = recorder.refused();
     if refused > 0 {
         notes.push(format!(
@@ -327,15 +420,20 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         runner: RUNNER,
         site: flow.settings.site_label.clone(),
         failed: steps.iter().filter(|it| !it.ok && !it.skipped).count(),
-        stopped: stopped_at.is_some(),
+        stopped: matches!(cut, Some(Cut::Failed(_))),
+        interrupted: match cut {
+            Some(Cut::Interrupted(place)) => Some(place),
+            _ => None,
+        },
+        problems,
         steps,
         saved,
         delegate_calls: stage.delegate_calls(),
         ready_to_display: stage.arrivals(),
         embedded,
         schedules,
-        before_first_step: between(0, starts.first().copied().unwrap_or(ended)),
-        after_last_step: between(ended, u64::MAX),
+        before_first_step,
+        after_last_step,
         shutdown,
         storage: home.close().await,
         requests: Counts {
@@ -407,6 +505,27 @@ async fn within<T>(call: impl Future<Output = airship::Result<T>>) -> Result<T, 
     }
 }
 
+/// What comes of `work`, or nothing when `stop` is over first.
+async fn unless<T>(
+    stop: Pin<&mut impl Future<Output = ()>>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        // Asked first, so that no step begins after the stop.
+        biased;
+        () = stop => None,
+        done = work => Some(done),
+    }
+}
+
+/// Why the steps that are left do not run.
+enum Cut {
+    /// This step had to work and did not.
+    Failed(usize),
+    /// The run was interrupted at this place.
+    Interrupted(String),
+}
+
 /// How a step ended.
 struct Done {
     ok: bool,
@@ -434,12 +553,16 @@ impl Done {
         }
     }
 
-    fn not_run(stopped_at: usize) -> Self {
+    fn not_run(cut: &Cut) -> Self {
+        let why = match cut {
+            Cut::Failed(step) => format!("step {step} had to work"),
+            Cut::Interrupted(_) => "the run was interrupted".to_owned(),
+        };
         Self {
             ok: false,
             skipped: true,
             error: None,
-            note: Some(format!("not run: step {stopped_at} had to work")),
+            note: Some(format!("not run: {why}")),
         }
     }
 }
@@ -740,7 +863,11 @@ enum Home {
 impl Home {
     fn open(storage: Option<&Path>) -> Result<Self, String> {
         match storage {
-            Some(dir) => Ok(Self::Kept(dir.to_owned())),
+            Some(dir) => {
+                let created = create_dir(dir);
+                created.map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+                Ok(Self::Kept(dir.to_owned()))
+            }
             None => {
                 let dir = tempfile::Builder::new().prefix("live-check-").tempdir();
                 let dir = dir.map_err(|error| format!("cannot make a directory: {error}"))?;
@@ -784,6 +911,16 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn nothing_begins_after_the_stop() {
+        for _ in 0..20 {
+            let mut has_begun = false;
+            let work = async { has_begun = true };
+            let done = unless(pin!(std::future::ready(())), work).await;
+            assert_eq!((done, has_begun), (None, false));
+        }
+    }
 
     #[test]
     fn a_wait_for_idle_that_runs_out_says_what_was_in_the_way() {

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     AccessibleAction, Action, App, BorderStyle, Bounds, ClickEvent, ElementId, FocusHandle, Hsla,
-    InteractiveElement, KeyContext, Modifiers, ParentElement, Pixels, Refineable,
+    InteractiveElement, IntoElement, KeyContext, Modifiers, ParentElement, Pixels, Refineable,
     StatefulInteractiveElement, Style, Styled, Window, actions, canvas, point, px, quad,
     transparent_black,
 };
@@ -264,7 +264,21 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
         })
 }
 
-/// Outlines `element` while `focus` is focused and the keyboard was used last.
+/// Something to lay over a control that asks the scroll areas around it to show it.
+/// Nothing while `focus` is not focused or the mouse was used last.
+pub(crate) fn shown_on_focus(focus: &FocusHandle, window: &Window) -> Option<impl IntoElement> {
+    let is_wanted = focus.is_focused(window) && window.last_input_was_keyboard();
+    let marker = || {
+        canvas(
+            |bounds, window, _| window.request_autoscroll(bounds),
+            |_, _, _, _| (),
+        )
+    };
+    is_wanted.then(|| marker().absolute().inset_0())
+}
+
+/// Outlines `element` while `focus` is focused and the keyboard was used last, and
+/// asks the scroll areas around it to show it then.
 pub(crate) fn with_focus_ring<E: ParentElement + Styled>(
     mut element: E,
     focus: &FocusHandle,
@@ -277,7 +291,7 @@ pub(crate) fn with_focus_ring<E: ParentElement + Styled>(
     let mut style = Style::default();
     style.corner_radii.refine(&element.style().corner_radii);
     let ring = canvas(
-        |_, _, _| (),
+        |bounds, window, _| window.request_autoscroll(bounds),
         move |bounds, _, window, _| {
             let ring = ring_around(bounds, px(3.), window.content_mask().bounds);
             let radii = style.corner_radii.to_pixels(window.rem_size());

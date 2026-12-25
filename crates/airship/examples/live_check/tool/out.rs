@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, File},
-    io::{BufWriter, ErrorKind, Write},
+    io::{self, BufWriter, ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
@@ -15,6 +15,17 @@ use super::secret::Secret;
 pub const OWN_FILES: [&str; 3] = ["requests.jsonl", "result.json", "automations.json"];
 pub const OWN_DIRS: [&str; 2] = ["remote-data", "scenes"];
 
+/// Creates the directory and has git ignore it. The recording and the install, which holds the
+/// token of the contact, belong in no repository. A directory that existed stays as it is.
+pub fn create_dir(dir: &Path) -> io::Result<()> {
+    let is_new = !dir.exists();
+    fs::create_dir_all(dir)?;
+    if is_new {
+        fs::write(dir.join(".gitignore"), "*\n")?;
+    }
+    Ok(())
+}
+
 pub struct Output {
     dir: PathBuf,
     secret: Secret,
@@ -24,8 +35,8 @@ impl Output {
     /// Creates the directory and removes what an earlier run of this tool left in it, so that
     /// no file there tells of another run.
     pub fn prepare(dir: &Path, secret: Secret) -> Result<Self, String> {
-        let failed = |error: std::io::Error| format!("cannot prepare {}: {error}", dir.display());
-        fs::create_dir_all(dir).map_err(failed)?;
+        let failed = |error: io::Error| format!("cannot prepare {}: {error}", dir.display());
+        create_dir(dir).map_err(failed)?;
         let own_files = OWN_FILES.iter().map(|name| fs::remove_file(dir.join(name)));
         let own_dirs = OWN_DIRS
             .iter()
@@ -86,7 +97,7 @@ pub struct Lines {
 }
 
 impl Lines {
-    /// Written through at once: a run that is killed leaves the lines it had.
+    /// Written through at once, so that a run that is killed leaves every line pushed so far.
     pub fn push(&mut self, line: &impl Serialize) -> Result<(), String> {
         let text = serde_json::to_string(line).map_err(|error| error.to_string())?;
         writeln!(self.file, "{}", self.secret.clean(&text))
@@ -103,16 +114,8 @@ pub struct Console<'a> {
 }
 
 impl<'a> Console<'a> {
-    pub fn new(out: &'a mut dyn Write) -> Self {
-        Self {
-            out,
-            secret: Secret::default(),
-        }
-    }
-
-    /// From now on, what is printed is cleaned of this.
-    pub fn guard(&mut self, secret: Secret) {
-        self.secret = secret;
+    pub fn new(out: &'a mut dyn Write, secret: Secret) -> Self {
+        Self { out, secret }
     }
 
     pub fn line(&mut self, text: impl AsRef<str>) {

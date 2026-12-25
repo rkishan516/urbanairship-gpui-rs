@@ -1,8 +1,10 @@
 //! Time passes for a scene without waking the app for nothing.
 
+use std::time::Duration;
+
 use airship_layout::report::Resolution;
 use airship_layout::scene::{AsyncViewError, InputVerdict};
-use gpui::TestAppContext;
+use gpui::{TestAppContext, VisualTestContext, WindowOptions};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -162,4 +164,30 @@ fn time_off_the_page_does_not_count(cx: &mut TestAppContext) {
     assert!(scene.has("one text"));
     scene.wait(0.6);
     assert!(scene.has("two text") && !scene.has("one text"));
+}
+
+/// The page ends when its window is closed and no other has drawn the scene yet.
+#[gpui::test]
+async fn a_page_ends_on_time_between_two_windows(cx: &mut TestAppContext) {
+    let pages = vec![page("one", lasts(3.)), page("two", json!({}))];
+    let scene = Scene::open(cx, full(tour(json!({}), pages, vec![])));
+    let view = scene.view.clone();
+    let same_size = scene.cx.update(|window, _| {
+        window.remove_window();
+        window.window_bounds()
+    });
+    scene.cx.executor().advance_clock(Duration::from_secs(3));
+    scene.cx.run_until_parked();
+    let options = WindowOptions {
+        window_bounds: Some(same_size),
+        ..WindowOptions::default()
+    };
+    let other = scene
+        .cx
+        .cx
+        .update(|cx| cx.open_window(options, |_, _| view))
+        .await;
+    let mut other = VisualTestContext::from_window(other.unwrap().into(), scene.cx);
+    other.run_until_parked();
+    assert!(other.debug_bounds("two text").is_some());
 }

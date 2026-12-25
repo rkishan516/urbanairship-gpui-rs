@@ -302,6 +302,15 @@ test('an id that is not a UUID on one side stays a difference', () => {
   assert.equal(one(report, { part: 'body' }).right, '<UUID>');
 });
 
+test('the stand-in that live_check writes for the id of a contact counts as an id', () => {
+  const ofContact = (id) => [
+    ['GET', `/api/remote-data-contact/web/${id}`, { headers: { 'x-ua-contact-id': id } }],
+    ['POST', '/warp9/', { headers: { 'x-ua-contact-id': id }, body: [event('enhanced_custom_event', { event_name: 'app_opened', device: { contact_id: id } })] }],
+  ];
+  const report = compare(recording('web', ofContact(uuid(1))), recording('gpui', ofContact('<contact-2>')));
+  assert.deepEqual(report.differences, []);
+});
+
 test('what the app put into an event is compared as it stands', () => {
   const custom = (properties) => ['POST', '/warp9/', { body: [event('enhanced_custom_event', { event_name: 'app_opened', properties })] }];
   const left = recording('web', [custom({ duration: '1.500', session_id: uuid(1) })]);

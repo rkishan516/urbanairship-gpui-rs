@@ -96,7 +96,7 @@ impl BuiltIns {
     async fn request(&self, permission: Permission, enable_usage: bool, context: &ActionContext) {
         let change = self
             .permissions
-            .request_change(permission, enable_usage)
+            .request_permission(permission, context.is_user_interaction(), enable_usage)
             .await;
         if let Some(scene) = &context.scene {
             let body = json!({

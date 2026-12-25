@@ -1,4 +1,4 @@
-//! A custom domain: the SDK knows one origin, and a reverse proxy there passes everything on.
+//! A custom domain: the SDK knows one address, and a reverse proxy there passes everything on.
 
 use std::{io, net::Ipv4Addr, sync::Arc, time::Duration};
 
@@ -24,8 +24,9 @@ const OF_THE_CONNECTION: [&str; 4] = [
     "transfer-encoding",
 ];
 
-/// A reverse proxy at the root of an origin of its own, set up the way Airship asks for the CDN
-/// of a custom domain: every path goes to the origin behind it, with all headers of the viewer.
+/// A reverse proxy at an address of its own, set up the way Airship asks for the CDN
+/// of a custom domain: every path goes to the origin behind it, with all headers of the viewer. A
+/// path in the address of the proxy is taken off, and anything outside of it is unknown.
 /// It reads requests that announce their length, which is all the SDK sends.
 struct Proxy {
     url: Url,
@@ -34,6 +35,7 @@ struct Proxy {
 }
 
 struct Relay {
+    prefix: &'static str,
     origin: String,
     transport: ReqwestTransport,
     relayed: Arc<Mutex<Vec<String>>>,
@@ -53,11 +55,12 @@ impl Drop for Proxy {
 }
 
 impl Proxy {
-    async fn before(server: &MockServer) -> Self {
+    async fn before(server: &MockServer, prefix: &'static str) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("http://{}{prefix}", listener.local_addr().unwrap());
         let relayed = Arc::<Mutex<Vec<String>>>::default();
         let relay = Arc::new(Relay {
+            prefix,
             origin: server.url().to_owned(),
             transport: ReqwestTransport::new().unwrap(),
             relayed: relayed.clone(),
@@ -96,7 +99,9 @@ impl Relay {
     }
 
     async fn pass_on(&self, viewed: Viewed) -> HttpResponse {
-        let path = viewed.target.split('?').next().unwrap_or_default();
+        let target = viewed.target.strip_prefix(self.prefix);
+        let target = target.unwrap_or("/outside-of-the-proxy");
+        let path = target.split('?').next().unwrap_or_default();
         self.relayed
             .lock()
             .push(format!("{} {path}", viewed.method));
@@ -115,7 +120,7 @@ impl Relay {
         headers.retain(|(name, _)| !OF_THE_CONNECTION.contains(&name.as_str()));
         let request = HttpRequest {
             method,
-            url: format!("{}{}", self.origin, viewed.target),
+            url: format!("{}{target}", self.origin),
             headers,
             body: (!viewed.body.is_empty()).then_some(viewed.body),
             timeout: Duration::from_secs(10),
@@ -211,11 +216,20 @@ async fn all_came_through(app: &App, proxy: &Proxy) {
 
 #[tokio::test]
 async fn all_traffic_goes_through_the_reverse_proxy_of_a_custom_domain() {
+    all_traffic_goes_through("").await;
+}
+
+#[tokio::test]
+async fn all_traffic_goes_through_a_reverse_proxy_that_has_a_path() {
+    all_traffic_goes_through("/airship").await;
+}
+
+async fn all_traffic_goes_through(prefix: &'static str) {
     let world = World::new().await;
-    let proxy = Proxy::before(&world.server).await;
-    // Supposed here: Airship writes the custom domain into the URLs it makes up. Its
-    // documentation does not say so. The test below covers a URL that stays on another host.
-    let made_up = |path: &str| proxy.url.join(path).unwrap();
+    let proxy = Proxy::before(&world.server, prefix).await;
+    // The URLs that Airship makes up carry the custom domain once Airship's support has committed
+    // it to the project. The test below covers a URL that stays on another host.
+    let made_up = |path: &str| proxy.url.join(&format!("{prefix}{path}")).unwrap();
     let flags = deferred_flag(&made_up("/deferred/flags/loyalty_offer"));
     world.server.set_remote_data_payload("feature_flags", flags);
     let config = json!({
@@ -274,17 +288,28 @@ async fn all_traffic_goes_through_the_reverse_proxy_of_a_custom_domain() {
 }
 
 #[tokio::test]
-async fn a_url_on_another_host_than_the_custom_domain_gets_no_request() {
+async fn a_url_on_a_host_that_is_not_airships_gets_no_request() {
     let world = World::new().await;
-    let proxy = Proxy::before(&world.server).await;
+    let proxy = Proxy::before(&world.server, "").await;
     let app = world.launch_with(|config| config.site(Site::Custom(proxy.url.clone())));
     app.create_channel().await;
 
-    // The flag of the fixtures is at the address of the service itself.
+    // In the fixtures the flag, the message behind `points_redeemed` and the audience check, which
+    // the scene behind `trip_completed` needs, are at the address of the service itself.
     let offer = app.airship.feature_flags().get("loyalty_offer");
     assert!(app.wait_for(offer).await.is_err());
+    for event in ["points_redeemed", "trip_completed"] {
+        let tracked = app.airship.analytics().track(CustomEvent::new(event));
+        app.wait_for(tracked).await.unwrap();
+        assert!(!app.has_display().await, "{event}");
+    }
     all_came_through(&app, &proxy).await;
-    let asked = app.server.requests_to("/deferred/flags/loyalty_offer");
-    assert!(asked.is_empty());
+    for path in [
+        "/deferred/flags/loyalty_offer",
+        "/deferred/automations/loyalty_survey",
+        "/audience-check",
+    ] {
+        assert!(app.server.requests_to(path).is_empty(), "{path}");
+    }
     app.finish().await;
 }

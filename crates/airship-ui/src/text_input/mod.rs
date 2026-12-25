@@ -17,8 +17,9 @@ use gpui::{
     accesskit::ActionData, div, hsla, prelude::*, px,
 };
 
-use crate::focus::disable;
-pub(crate) use actions::bind_keys;
+use crate::focus::{disable, shown_on_focus};
+use crate::scroll_area::WHEEL_LINE;
+pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
 use layout::TextLayout;
@@ -356,10 +357,10 @@ impl TextInput {
         self.selection_changed(window, cx);
     }
 
-    fn scroll_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn scroll_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(layout) = &self.layout else { return };
         let overflow = (layout.size().height - self.text_bounds.size.height).max(px(0.));
-        let delta = event.delta.pixel_delta(window.line_height()).y;
+        let delta = event.delta.pixel_delta(WHEEL_LINE).y;
         let y = (self.scroll.y - delta).clamp(px(0.), overflow);
         if y != self.scroll.y {
             self.scroll.y = y;
@@ -420,6 +421,7 @@ impl Render for TextInput {
                 root.on_scroll(cx.listener(Self::scroll_wheel))
             })
             .child(TextElement(cx.entity()))
+            .children(shown_on_focus(&self.focus, window))
     }
 }
 

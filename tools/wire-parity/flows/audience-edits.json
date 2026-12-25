@@ -1,0 +1,34 @@
+{
+  "name": "audience-edits",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "contact.identify", "id": "${TEST_USER}"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "contact.tags", "groups": {"loyalty": {"set": ["silver", "gold"]}, "crew": {"add": ["pilot", "captain"]}}},
+    {"op": "contact.subscriptions", "scope": "app", "subscribe": ["news", "deals"]},
+    {"op": "contact.subscriptions", "scope": "email", "subscribe": ["news"], "unsubscribe": ["deals"]},
+    {"op": "channel.tags", "groups": {"seats": {"add": ["window", "aisle"]}, "device": {"set": ["desktop", "beta"]}}},
+    {"op": "channel.attributes", "set": {"theme": "dark", "launches": 3}},
+    {"op": "channel.subscriptions", "subscribe": ["news", "deals"], "unsubscribe": ["surveys"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "contact.tags", "group": "crew", "remove": ["pilot"]},
+    {"op": "contact.tags", "group": "crew", "add": ["pilot"]},
+    {"op": "contact.subscriptions", "scope": "app", "unsubscribe": ["news"]},
+    {"op": "contact.subscriptions", "scope": "app", "subscribe": ["news"]},
+    {"op": "channel.attributes", "remove": ["theme"]},
+    {"op": "channel.attributes", "set": {"theme": "light"}},
+    {"op": "channel.subscriptions", "unsubscribe": ["news"]},
+    {"op": "channel.subscriptions", "subscribe": ["news"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

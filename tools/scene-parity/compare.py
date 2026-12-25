@@ -1,6 +1,6 @@
 """Compares two pictures of one scene, pixel by pixel.
 
-    python -I tools/scene-parity/compare.py REFERENCE CANDIDATE --out DIR [--max-share SHARE]
+    python tools/scene-parity/compare.py REFERENCE CANDIDATE --out DIR [--max-share SHARE]
 
 REFERENCE is the picture that the Web SDK tool took and CANDIDATE the one that scene_shot took.
 DIR gets compare.json, difference.png and sheet.png, which shows reference, candidate and

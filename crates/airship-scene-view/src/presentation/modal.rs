@@ -1,6 +1,4 @@
-use airship_layout::model::{
-    HorizontalPosition, Modal, ModalPlacement, Position, VerticalPosition,
-};
+use airship_layout::model::{Modal, ModalPlacement};
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::FocusScope;
@@ -13,11 +11,6 @@ use crate::style;
 /// The same as the modals of `airship-ui`, below their open lists.
 const PRIORITY: usize = 1000;
 
-const BOTTOM: Position = Position {
-    horizontal: HorizontalPosition::Center,
-    vertical: VerticalPosition::Bottom,
-};
-
 impl SceneView {
     pub(super) fn present_modal(
         &mut self,
@@ -28,7 +21,8 @@ impl SceneView {
     ) -> AnyElement {
         let viewport = window.viewport_size();
         let is_rtl = self.state.environment().is_rtl();
-        let appearance = self.appearance(BOTTOM, viewport, window, cx);
+        let has_shade = !placement.web.ignore_shade;
+        let appearance = self.modal_appearance(has_shade, window, cx);
         let panel = Panel {
             size: placement.size,
             border: placement.border.clone(),
@@ -48,7 +42,12 @@ impl SceneView {
             .aria_label(self.title())
             .left(appearance.shift.x)
             .top(appearance.shift.y)
-            .opacity(appearance.opacity);
+            .opacity(appearance.opacity)
+            .when(!has_shade, |panel| {
+                panel
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(Self::press_key))
+            });
         let shade = placement.shade_color.as_ref();
         let shade = shade.map(|color| style::hsla(self.state.color(color)));
         let shade = shade.map(|color| color.opacity(appearance.shade));
@@ -59,12 +58,15 @@ impl SceneView {
             .h(viewport.height)
             .flex()
             .overflow_hidden()
-            .when_some(shade, |layer, shade| layer.bg(shade))
-            .occlude()
-            .track_focus(&self.focus)
-            .focus_trap(&self.focus)
-            .on_key_down(cx.listener(Self::press_key))
-            .when(modal.dismiss_on_touch_outside, |layer| {
+            .when(has_shade, |layer| {
+                layer
+                    .when_some(shade, |layer, shade| layer.bg(shade))
+                    .occlude()
+                    .track_focus(&self.focus)
+                    .focus_trap(&self.focus)
+                    .on_key_down(cx.listener(Self::press_key))
+            })
+            .when(has_shade && modal.dismiss_on_touch_outside, |layer| {
                 layer.on_click(cx.listener(|this, click: &ClickEvent, window, cx| {
                     if matches!(click, ClickEvent::Mouse(_)) {
                         let event = SceneEvent::DismissRequested(Resolution::UserDismissed);

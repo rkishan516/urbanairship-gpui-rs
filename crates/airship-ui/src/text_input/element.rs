@@ -12,6 +12,9 @@ use super::{
 };
 
 const CARET_WIDTH: Pixels = px(2.);
+/// How far letters may reach out of the first and the last row, in parts of
+/// its height. Many fonts are taller than a tight row.
+const OVERHANG: f32 = 0.2;
 
 /// Draws the text of a [`TextInput`], its selection and caret.
 ///
@@ -33,7 +36,7 @@ impl TextElement {
             font: style.font(),
             color: style.color,
             background_color: None,
-            underline: None,
+            underline: style.underline,
             strikethrough: None,
         };
         let text = input.buffer.text();
@@ -203,7 +206,10 @@ impl Element for TextElement {
 
         let origin = bounds.origin - prepaint.scroll;
         let line_height = window.line_height();
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        let mut shown = bounds;
+        shown.origin.y -= line_height * OVERHANG;
+        shown.size.height += line_height * (2. * OVERHANG);
+        window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
             if !selection.is_empty() {
                 for row in prepaint.layout.bounds_for_range(&selection) {
                     window.paint_quad(fill(row + origin, colors.selection));

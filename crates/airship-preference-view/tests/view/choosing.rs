@@ -224,7 +224,8 @@ fn what_one_contact_chose_is_never_saved_for_the_next(cx: &mut TestAppContext) {
     screen.click("Events");
     screen.click("Sport");
     screen.update(|view, cx| view.contact_changed(cx));
-    fake.answer();
+    // Only the save, so that the next contact's lists are read when they are empty.
+    fake.answer_first();
     screen.cx.run_until_parked();
     fake.server().contact_lists.clear();
     fake.flow();

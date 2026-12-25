@@ -21,8 +21,9 @@ use gpui::{
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::{ease, exit_duration};
 
+use crate::draw::can_scroll;
 use crate::scene_view::{Phase, SceneView};
-use crate::style::{self, Extent, Slot};
+use crate::style::{self, Extent, Shrink, Slot};
 
 /// The box that a placement puts around the layout.
 struct Panel {
@@ -114,8 +115,13 @@ impl SceneView {
         matches!(self.state.layout().presentation, Presentation::Banner(_))
     }
 
-    pub(crate) fn is_modal(&self) -> bool {
-        matches!(self.state.layout().presentation, Presentation::Modal(_))
+    /// Whether the scene keeps the user from the app until it is closed.
+    pub(crate) fn takes_window(&self) -> bool {
+        let Presentation::Modal(modal) = &self.state.layout().presentation else {
+            return false;
+        };
+        let placement = modal.placements.resolve(self.state.environment());
+        !placement.web.ignore_shade
     }
 
     /// The layout in its box, with the keys that work everywhere in it.
@@ -142,10 +148,15 @@ impl SceneView {
         }
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
-        let inside = slot
+        let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
         let view = self.state.layout().view.clone();
+        let hugs = !inside.height.is_known();
+        let scrolls = hugs && can_scroll(&view);
+        if scrolls {
+            inside.shrink = Shrink::ToRoom;
+        }
         let content = self.draw(&view, inside, window, cx);
 
         let mut element = div()
@@ -154,17 +165,24 @@ impl SceneView {
             .relative()
             .flex()
             .flex_col();
-        element = style::round(slot.apply(element), corners)
-            .max_w_full()
-            .max_h_full();
+        element = style::round(slot.apply(element), corners).max_w_full();
+        // In the Web SDK, content that cannot scroll makes its box higher than the window.
+        let outgrows_window = hugs && !scrolls && panel.room.is_some();
+        if !outgrows_window {
+            element = element.max_h_full();
+        }
         let limits = element.style();
         let within_width = |it| limit(it, panel.room.map(Room::across));
         let within_height = |it| limit(it, panel.room.map(Room::down));
         limits.min_size.width = size.min_width.and_then(within_width);
         limits.min_size.height = size.min_height.and_then(within_height);
         limits.max_size.width = (size.max_width.and_then(within_width)).or(limits.max_size.width);
-        limits.max_size.height =
-            (size.max_height.and_then(within_height)).or(limits.max_size.height);
+        limits.max_size.height = match size.max_height {
+            Some(Dimension::Points(value)) if outgrows_window => Some(style::points(value).into()),
+            Some(other) => within_height(other),
+            None => None,
+        }
+        .or(limits.max_size.height);
         if let Some(color) = &panel.background {
             element = element.bg(style::hsla(self.state.color(color)));
         }

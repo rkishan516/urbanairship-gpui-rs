@@ -23,8 +23,17 @@ use super::{
 pub const FILE: &str = "requests.jsonl";
 const RECORDER: &str = "gpui";
 const REDACTED: &str = "<redacted>";
+const STILL_OPEN: &str = "no answer by the end of the run";
 /// Where the server lists what the project has set up.
-const REMOTE_DATA: &str = "/api/remote-data";
+const LISTINGS: [&str; 2] = ["/api/remote-data/app/", "/api/remote-data-contact/"];
+/// The paths that end with the id of a contact, up to that id.
+const ABOUT_A_CONTACT: [&str; 5] = [
+    "/api/contacts/",
+    "/api/contacts/associated_types/",
+    "/api/contacts/disassociate/",
+    "/api/remote-data-contact/web/",
+    "/api/subscription_lists/contacts/",
+];
 
 /// The clock of a run. Every time in the output is in its milliseconds.
 #[derive(Clone, Copy)]
@@ -171,8 +180,12 @@ impl Recorder {
     pub fn finish(&self) -> Result<(), String> {
         let mut state = self.0.state.lock();
         if let Some(mut file) = state.file.take() {
-            let rest = std::mem::take(&mut state.waiting);
-            for entry in rest.into_values() {
+            for (seq, entry) in std::mem::take(&mut state.waiting) {
+                if !entry.is_answered
+                    && let Some(exchange) = state.exchange(seq)
+                {
+                    exchange.error = Some(STILL_OPEN.to_owned());
+                }
                 if let Err(error) = file.push(&entry.line) {
                     state.failure.get_or_insert(error);
                 }
@@ -225,6 +238,11 @@ impl Recorder {
             }
             Err(_) => (String::new(), Map::new()),
         };
+        let headers = headers(&request.headers);
+        let in_header = headers.get("x-ua-contact-id").and_then(Value::as_str);
+        for id in contact_in(&path).into_iter().chain(in_header) {
+            self.0.secret.learn_contact_id(id);
+        }
         Line {
             seq,
             t_ms: self.0.watch.ms(),
@@ -238,7 +256,7 @@ impl Recorder {
             url: request.url.clone(),
             path,
             query,
-            headers: headers(&request.headers),
+            headers,
             body: self.body(request.body.as_deref().unwrap_or_default()),
             status: None,
             response_headers: Map::new(),
@@ -256,27 +274,28 @@ impl Recorder {
         let state = &mut *guard;
         state.in_flight = state.in_flight.saturating_sub(1);
         state.last_activity = Instant::now();
-        let index = usize::try_from(seq).unwrap_or(usize::MAX).wrapping_sub(1);
-        if let Some(exchange) = state.exchanges.get_mut(index) {
-            exchange.status = status;
-            exchange.error = answer.as_ref().err().cloned();
-            if let (Some(200), Ok(response)) = (status, &answer)
-                && exchange.path.starts_with(REMOTE_DATA)
-            {
-                state.listings.push(Listing {
-                    seq,
-                    path: exchange.path.clone(),
-                    body: response.body.clone(),
-                });
-            }
+        // Closed before the answer came: the recording has this request as one without an answer.
+        let Some(entry) = state.waiting.get_mut(&seq) else {
+            return;
+        };
+        entry.is_answered = true;
+        entry.line.status = status;
+        if let Some((headers, body)) = answered {
+            entry.line.response_headers = headers;
+            entry.line.response_body = body;
         }
-        if let Some(entry) = state.waiting.get_mut(&seq) {
-            entry.is_answered = true;
-            entry.line.status = status;
-            if let Some((headers, body)) = answered {
-                entry.line.response_headers = headers;
-                entry.line.response_body = body;
-            }
+        if let (Some(200), Ok(response)) = (status, &answer)
+            && LISTINGS.iter().any(|it| entry.line.path.starts_with(it))
+        {
+            state.listings.push(Listing {
+                seq,
+                path: entry.line.path.clone(),
+                body: response.body.clone(),
+            });
+        }
+        if let Some(exchange) = state.exchange(seq) {
+            exchange.status = status;
+            exchange.error = answer.err();
         }
         state.write_answered();
     }
@@ -292,12 +311,31 @@ impl Recorder {
         }
     }
 
+    /// Learns every `contact_id` in a body, however deep it is.
+    fn learn_contacts(&self, body: &Value) {
+        match body {
+            Value::Object(members) => {
+                for (name, value) in members {
+                    match value {
+                        Value::String(id) if name == "contact_id" => {
+                            self.0.secret.learn_contact_id(id);
+                        }
+                        _ => self.learn_contacts(value),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| self.learn_contacts(item)),
+            _ => {}
+        }
+    }
+
     /// JSON as it is, other text as `text`, anything else as `base64`.
     fn body(&self, bytes: &[u8]) -> Value {
         if bytes.is_empty() {
             return Value::Null;
         }
         if let Ok(value) = serde_json::from_slice(bytes) {
+            self.learn_contacts(&value);
             return value;
         }
         match std::str::from_utf8(bytes) {
@@ -309,6 +347,11 @@ impl Recorder {
 }
 
 impl State {
+    fn exchange(&mut self, seq: u64) -> Option<&mut Exchange> {
+        let index = usize::try_from(seq).ok()?.checked_sub(1)?;
+        self.exchanges.get_mut(index)
+    }
+
     /// Writes the lines at the front that have their answer.
     fn write_answered(&mut self) {
         while let Some(first) = self.waiting.first_entry() {
@@ -325,6 +368,14 @@ impl State {
             }
         }
     }
+}
+
+/// The id in the path of a request about one contact.
+fn contact_in(path: &str) -> Option<&str> {
+    ABOUT_A_CONTACT
+        .iter()
+        .filter_map(|it| path.strip_prefix(it))
+        .find(|rest| !rest.contains('/'))
 }
 
 /// Names in lower case, and no credentials. A name that comes twice has its values joined.
@@ -413,10 +464,12 @@ mod tests {
                     [&[0xff][..], TOKEN.as_bytes()].concat(),
                 ),
                 "/empty" => ("text/plain", Vec::new()),
-                "/api/contacts/identify/v2_web" => (
-                    "application/json",
-                    br#"{"ok":true,"token":"contact-token-0123456789abcdef"}"#.to_vec(),
-                ),
+                "/api/contacts/identify/v2_web" => {
+                    let contact = json!({"contact_id": "id-in-the-answer-1"});
+                    let token = "contact-token-0123456789abcdef";
+                    let answer = json!({"contact": contact, "token": token});
+                    ("application/json", answer.to_string().into_bytes())
+                }
                 _ => ("application/json", br#"{"ok":true}"#.to_vec()),
             };
             Ok(HttpResponse {
@@ -440,7 +493,9 @@ mod tests {
     impl Bench {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let output = Output::prepare(dir.path(), Secret::of_token(TOKEN)).unwrap();
+            let secret = Secret::default();
+            secret.learn_token(TOKEN);
+            let output = Output::prepare(dir.path(), secret).unwrap();
             let server = Arc::new(Server::default());
             let recorder = Recorder::new(server.clone(), &output, Stopwatch::start()).unwrap();
             Self {
@@ -634,6 +689,9 @@ mod tests {
         open.abort();
         let _ = open.await;
         assert_eq!(bench.lines().len(), 1);
+        let exchanges = bench.recorder.exchanges();
+        let why = "no answer by the end of the run";
+        assert_eq!(exchanges[0].error.as_deref(), Some(why));
     }
 
     #[tokio::test]
@@ -652,6 +710,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_path_of_a_request_does_not_tell_the_contact() {
+        let bench = Bench::new();
+
+        for (index, path) in ABOUT_A_CONTACT.iter().enumerate() {
+            let url = format!("{path}id-of-the-contact-{index}");
+            bench.get(&url).await.unwrap();
+        }
+        let identify = "/api/contacts/identify/v2_web";
+        bench.get(identify).await.unwrap();
+
+        let lines = bench.lines();
+        for (index, path) in ABOUT_A_CONTACT.iter().enumerate() {
+            let path = format!("{path}<contact-{}>", index + 1);
+            assert_eq!(lines[index]["path"], path);
+            assert_eq!(lines[index]["url"], format!("https://example.com{path}"));
+        }
+        assert_eq!(lines[5]["path"], identify);
+        assert!(!bench.text().contains("id-of-the-contact"));
+    }
+
+    #[tokio::test]
+    async fn neither_a_header_nor_a_body_tells_the_contact() {
+        let bench = Bench::new();
+        let post = async |url: &str, header: &str, body: &[u8]| {
+            let mut request = Bench::request(Method::Post, url, Some(body));
+            let header = ("X-UA-Contact-ID".to_owned(), header.to_owned());
+            request.headers.push(header);
+            bench.recorder.send(request).await.unwrap();
+        };
+
+        post("/a", "id-in-the-header-1", b"").await;
+        let nested = br#"{"usage":[{"by":{"contact_id":"id-in-the-body-01"}}]}"#;
+        post("/b", "", nested).await;
+        // Bytes are encoded, and the cleaner of the file cannot see into that.
+        post("/c", "id-in-the-bytes-1", b"\xffid-in-the-bytes-1").await;
+        bench.get("/api/contacts/identify/v2_web").await.unwrap();
+
+        let lines = bench.lines();
+        assert_eq!(lines[0]["headers"]["x-ua-contact-id"], "<contact-1>");
+        assert_eq!(
+            lines[1]["body"]["usage"],
+            json!([{"by": {"contact_id": "<contact-2>"}}])
+        );
+        let cleaned = STANDARD.encode(b"\xff<contact-3>");
+        assert_eq!(lines[2]["body"], json!({"base64": cleaned}));
+        let contact = &lines[3]["response_body"]["contact"];
+        assert_eq!(contact["contact_id"], "<contact-4>");
+        assert!(!bench.text().contains("id-in-the"));
+    }
+
+    #[tokio::test]
     async fn remote_data_is_kept_as_it_came() {
         let bench = Bench::new();
 
@@ -660,6 +769,10 @@ mod tests {
             .await
             .unwrap();
         bench.get("/api/other").await.unwrap();
+        bench
+            .get("/api/remote-data/deferred/key/web/one-message")
+            .await
+            .unwrap();
 
         let listings = bench.recorder.listings();
         assert_eq!(listings.len(), 1);

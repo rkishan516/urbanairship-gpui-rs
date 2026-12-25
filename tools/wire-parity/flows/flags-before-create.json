@@ -1,0 +1,21 @@
+{
+  "name": "flags-before-create",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "flag.get", "name": "quick_rebook"},
+    {"op": "flag.get", "name": "loyalty_offer"},
+    {"op": "preference_center.list"},
+    {"op": "preference_center.get", "id": "tidewater_preferences"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "create"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

@@ -38,7 +38,7 @@ pub use editors::{
 };
 pub use edits::{
     AttributeMutation, AudienceEdits, DEVICE_GROUP, Scope, SubscriptionAction,
-    SubscriptionMutation, TagGroupMutation, TagMutations,
+    SubscriptionMutation, TagGroupChange, TagGroupMutation, TagMutations,
 };
 pub use registration::PushSubscription;
 
@@ -73,6 +73,10 @@ impl AirshipIdentity {
 impl Identity for AirshipIdentity {
     fn current_channel_id(&self) -> Option<ChannelId> {
         self.channel.id()
+    }
+
+    fn has_channel(&self) -> bool {
+        self.channel.exists()
     }
 
     fn is_channel_expected(&self) -> bool {

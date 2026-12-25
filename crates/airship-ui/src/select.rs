@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::{
-    focus::{clickable, disable},
+    focus::{clickable, disable, shown_on_focus},
     keys,
 };
 
@@ -548,6 +548,7 @@ impl Render for Select {
         }))
         .on_action(cx.listener(|select, _: &FirstOption, _, cx| select.highlight(0, cx)))
         .on_action(cx.listener(|select, _: &LastOption, _, cx| select.highlight(usize::MAX, cx)))
+        .children(shown_on_focus(&self.focus, window))
         .when_some(self.open.as_ref(), |root, open| {
             root.child(self.render_options(open, cx))
         })

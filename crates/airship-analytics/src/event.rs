@@ -45,12 +45,18 @@ pub(crate) fn envelope(event_type: &str, id: &str, now_ms: i64, data: Map<String
 }
 
 /// Adds what every report carries. Fields the reporter already set win.
-pub(crate) fn add_common_fields(data: &mut Map<String, Value>, locale: &Locale, session: &Session) {
+pub(crate) fn add_common_fields(
+    data: &mut Map<String, Value>,
+    locale: &Locale,
+    session: Option<Session>,
+) {
     let mut set = |key: &str, value: Value| {
         data.entry(key).or_insert(value);
     };
     set("source", "urban-airship".into());
-    set("session_id", session.id.clone().into());
+    if let Some(session) = session {
+        set("session_id", session.id.into());
+    }
     let mut fields = Map::new();
     fields.insert("language".into(), locale.language().into());
     if let Some(country) = locale.country() {

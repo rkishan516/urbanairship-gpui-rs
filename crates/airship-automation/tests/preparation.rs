@@ -54,8 +54,8 @@ async fn a_deferred_message_is_fetched_for_the_event_that_fired() {
     assert_eq!(body["channel_id"], "a channel");
     assert_eq!(body["contact_id"], "a contact");
     assert_eq!(
-        body["trigger"],
-        json!({"type": "custom_event_count", "goal": 1.0, "event": {"event_name": "go"}})
+        body["trigger"].to_string(),
+        r#"{"event":{"event_name":"go"},"goal":1,"type":"custom_event_count"}"#
     );
     let shown = device.screen.last();
     assert_eq!(shown.message.name, "fresh");
@@ -365,6 +365,11 @@ async fn experiments_leave_some_messages_alone() {
         (
             json!({"message_type": "receipt"}),
             json!({"message_exclusions": [{"message_type": {"value": {"equals": "receipt"}}}]}),
+        ),
+        // A message without a type is a transactional one.
+        (
+            json!({}),
+            json!({"message_exclusions": [{"message_type": {"value": {"equals": "transactional"}}}]}),
         ),
         (
             categories,

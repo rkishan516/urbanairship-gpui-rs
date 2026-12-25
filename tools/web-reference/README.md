@@ -6,7 +6,7 @@ Three tools that show what the real Airship Web SDK does, so that this SDK can b
 - `airship-mock-server --record FILE --scene FILE` answers the SDK and serves one scene of your choice.
 - `wirediff.mjs` compares two recordings of requests and lists what differs.
 
-The Web SDK script is Airship's property. The tools load it from Airship's CDN each run. They never store it, and a recording holds only its size and its SHA-256.
+The Web SDK script is Airship's property. The tools load it from Airship's CDN each run and never store it. A recording holds only its size and its SHA-256. Edge runs without its caches for files and for compiled code, because they would leave copies of the script in the browser profile.
 
 ## What you need
 
@@ -40,6 +40,7 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
+  --language TAG       the browser's only language, like en-US (default: what the system is set to)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
@@ -235,14 +236,23 @@ A recording holds the time zone and the locale of the machine the browser ran on
 | `create` | | `create` |
 | `contact.reset` | | `contact.reset` |
 | `contact.identify` | `id` | `contact.identify` |
+| `contact.tags` | as `channel.tags` | `contact.editTags` |
 | `contact.attributes` | `set`, `remove` | `contact.editAttributes` |
+| `contact.subscriptions` | `scope`, `subscribe`, `unsubscribe` | `contact.subscriptions.edit` |
 | `locale.set` | `language`, `country` | `locale.set` |
-| `channel.tags` | `group`, and `set`, `add` or `remove` | `channel.editTags` |
+| `channel.tags` | `group`, and `set`, `add` or `remove`, or `groups` | `channel.editTags` |
+| `channel.attributes` | `set`, `remove` | `channel.editAttributes` |
+| `channel.subscriptions` | `subscribe`, `unsubscribe` | `channel.subscriptions.edit` |
 | `channel.id` | `save_as` | `channel.id`, kept under `saved` in the result |
 | `iaa.paused` | `value` | `setPaused` |
 | `iaa.display_delegate` | `ready` | `setDisplayDelegate`, whose readiness callback answers `ready` |
 | `screen` | `name` | `analytics.trackScreen` |
-| `event` | `name`, `value`, `properties` | `new CustomEvent(...)` and `track` |
+| `event` | `name`, `value`, `properties`, `transaction_id`, `interaction_type`, `interaction_id` | `new CustomEvent(...)` and `track` |
+| `identifiers` | `add`, `remove` | `analytics.associatedIdentifiers.edit` |
+| `flag.get` | `name` | `featureFlags.get` |
+| `flag.interaction` | `name` | `featureFlags.get` and `trackInteraction` |
+| `preference_center.list` | | `preferenceCenters.list` |
+| `preference_center.get` | `id` | `preferenceCenters.get` |
 | `wait` | `ms` | |
 | `wait_for` | `what`, `timeout_ms` | `idle`, `scene` or `no_scene` |
 | `shot` | `name` | |
@@ -258,6 +268,10 @@ A recording holds the time zone and the locale of the machine the browser ran on
 - An unknown op stops the run with an error that names it. This tool finds it before the browser starts.
 - A failed step does not stop the run unless it has `"required": true`. `create` is always required.
 - Mouse and key input is synthetic input inside the headless page. Nothing touches the real pointer or keyboard.
+
+`groups` edits several groups in one edit, `{ "device": { "set": ["desktop"] }, "loyalty": { "add": ["gold"] } }`. `subscribe` and `unsubscribe` are lists of list ids.
+
+`live_check` does not know `contact.tags`, `contact.subscriptions`, `channel.attributes`, `channel.subscriptions`, `identifiers`, `flag.get`, `flag.interaction`, `preference_center.list` and `preference_center.get` yet, nor the member `groups` and the members of `event` after `properties`.
 
 A point is `[x, y]` in pixels from the top left corner of the viewport.
 
@@ -324,6 +338,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - `setDataCollectionEnabled(false)` sends a registration update that clears the channel's tags and resets the contact. `setDataCollectionEnabled(true)` afterwards enables six features, not the ones that were on before.
 - After a reload the SDK starts from its stored channel by itself and keeps its session id.
 - With `--profile`, a later run into the same directory starts with what the SDK stored. The SDK keeps its channel. A second and a third run within the same minute sent no request to an API host.
+- After three runs of the desktop flow into the same `--profile` directory, no file in it held one of the SDK's five scripts or named its address. With Edge's usual caches four of them were there as whole files after the first run, and the cache for compiled code held files of up to 664 kB after the second.
 - The SDK created no cookie and no `localStorage` key. It created one `sessionStorage` key and three IndexedDB databases.
 
 ### Privacy, events, push
@@ -355,7 +370,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 ### How a scene is drawn
 
 - In the page's own DOM, appended to the body. No shadow root and no frame. Styles come from style elements the SDK adds to the head.
-- A modal has a fixed container of the viewport's size with a very high stacking order, an element with `role="dialog"` and `aria-modal="true"`, a shade and the dialog box. A banner scene has `role="region"`.
+- A modal has a fixed container of the viewport's size with `z-index` 9999, an element with `role="dialog"` and `aria-modal="true"`, a shade and the dialog box. A banner scene has `role="region"`.
 - Sizes are percentages of the viewport. 90% by 70% in 480x640 is a box of 432x448 at 24, 96.
 - The shade is the placement's `shade_color`. A placement without one has no shade.
 - The `window_size` and the `orientation` of a placement selector follow the viewport and not the screen, which was 800x600 and landscape in every run. The size class comes from the longer side of the viewport, small below 1024 and large from 1920 on. At 600x1023 a `small` selector applied and at 600x1024 it did not. At 1919x900 a `large` selector did not apply and at 1920x900 it did. `displayBreakpoints` moves both limits. A square viewport counts as portrait.
@@ -363,7 +378,10 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - The rules of the page's stylesheet apply to a scene too. What the SDK sets itself stays: a stylesheet with rules for `button` and `input` changed neither the background nor the border of a scene's close button and text input. What the SDK does not set comes from the page. A letter spacing on the body spaced out every label of a scene but not its text input, and a rule for `*` changed the `box-sizing` of many of its elements.
 - A label's line is 1.2 times its font size high, whatever line height the page has. A text input and a dropdown take the family and the size of the page's font, not those of their own text appearance. Its colours they do use. Where a layout asked for 15 px they were 16 px on the harness page, and 13 px on a page set to 13 px.
 - A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.
-- The current page of a pager takes the focus when a modal opens. Tab stays inside the modal. Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so.
+- A placeholder has the layout's `place_holder_color`. Without one it has the colour of the text and not the browser's grey.
+- A modal takes the focus when it opens, and Tab stays inside it. In most scenes with a pager the focus goes to the current page, and in two of them it went to an element around the pages. In a scene without a pager it goes to the first scroll area, link or form control, and to the dialog itself when there is none of these. In the fixture with the YouTube video it stayed on the body of the harness page. A banner does not take the focus.
+- What marks the focus depends on the element. A page has no mark. A scroll area has an outline of 2 pixels in `#0078d7` inside its edge, so a modal whose scroll area comes first shows that outline as soon as it opens. A text input and a dropdown have no outline, and their border keeps 0.7 of its opacity. Buttons, links and the dialog have the browser's own focus ring.
+- Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so.
 - Dark selectors of a layout follow the browser's colour scheme by default. `matchBrowserDarkMode: false` keeps the light colours.
 
 ### Turning pages, the wheel and the keys
@@ -375,7 +393,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - The distance counts from the press to the release. A drag that went 200 pixels and came back to 10 did not turn the page. A drag to the right on the second page turns back to the first.
 - The wheel scrolls the content of a page by its own number of pixels and stops at the end. Sideways it does nothing. A page that is lower than its content has the browser's own scroll bar at the right edge.
 - A click on a page dot gives the dot the focus and a focus ring. Enter, Space and the arrow keys do nothing there.
-- The focus has no outline when a scene opens. The first Tab draws an outline of 2 pixels around the current page. The next Tab goes to the page that is off screen. The pager does not follow, and no outline is visible.
+- In `flows/pointer-scene.json` the first Tab goes to the scroll area of the current page. The next Tab goes to the scroll area of the page that is off screen. The pager does not follow, and no outline is visible.
 
 ### What a scene opens
 
@@ -387,11 +405,11 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 
 ### Events of a scene
 
-- A scene with a pager and a form reports `in_app_page_view`, `in_app_form_display` and `in_app_display` when it opens, `in_app_button_tap` for a button, `in_app_pager_completed` when the last page is reached, `in_app_form_result` for a submitted form, and `in_app_resolution` with `in_app_pager_summary` about half a second after it closes. It also sends one `web_impression` to the metered usage endpoint.
+- A scene with a pager and a form reports `in_app_page_view`, `in_app_form_display` and `in_app_display` when it opens, `in_app_button_tap` for a button, `in_app_pager_completed` when the last page is reached, `in_app_form_result` for a submitted form, and `in_app_resolution` with `in_app_pager_summary` at the time of the finished callback. It also sends one `web_impression` to the metered usage endpoint.
 - Every dismissal of a shown scene is reported as `user_dismissed`. That includes a button with a dismiss or cancel behaviour and a banner whose time ran out.
 - A button with a cancel behaviour also ends the schedule. A further trigger event did not ask the delegate and showed nothing within 6 seconds, in the same page load and after a reload of the page. After a button with a dismiss behaviour the same event showed the scene again in both cases.
 - A branching pager reports a `page_count` of -1 and no `in_app_pager_completed`.
-- The response type of a form's layout goes into `form_response_type` as it stands and is left out when the layout has none. The submitted form's own `response_type` is always `user_feedback`.
+- The response type of a form's layout goes into `form_response_type` as it stands and is left out when the layout has none. The submitted form's own `response_type` was `user_feedback` with `user_feedback`, `feedback` and no response type in the layout.
 - A text input for an email address is reported as `email_input`.
 
 ## Limits
@@ -401,4 +419,5 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - A link in the page of a web view that starts another program, such as a `mailto:` link, is not stopped. This follows from how the tool works and was not tried.
 - A blocked video frame shows the browser's own placeholder. `--allow-host` lets the video site through when a picture of the player is wanted.
 - The order of some neighbouring requests and of events inside one batch changes from run to run.
+- One picture of 143 that show a control on an opaque background lacked the box of a dropdown, although its tree names the box with border and colour. Nine more runs of that scene showed the box. The cause is not known. When a picture looks wrong, compare it with its tree and run the flow again.
 - A browser profile is sometimes still locked by Windows when a run ends. The tool then leaves it, says so in `result.json` under `profile_left`, and removes it at the next run into the same directory.

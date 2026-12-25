@@ -24,17 +24,25 @@ usage: live_check --flow FILE --out DIR [--storage DIR]
   --storage DIR   where the SDK keeps its state between runs. Without it each run is a fresh
                   install.
 
-exit code: 0 when every step worked, 1 when a step failed, 2 when the flow could not be run";
+exit code:
+  0  every step worked, every request got an answer with a status below 400, and the SDK
+     shut down in order
+  1  a step failed, a request was refused or got no answer, the run was interrupted, or the
+     SDK did not shut down in order
+  2  the flow could not be run";
 
 /// Runs the tool and returns its exit code. `env` is the environment that the flow reads its
-/// `${NAME}` values from.
+/// `${NAME}` values from. The run ends early, but in order, when `stop` is over.
 pub async fn cli(
     args: impl IntoIterator<Item = String>,
     env: impl Fn(&str) -> Option<String>,
+    stop: impl Future<Output = ()>,
     out: &mut dyn Write,
 ) -> u8 {
-    let mut console = Console::new(out);
-    match check(args, &env, &mut console).await {
+    // Made before the flow is read: an error in the flow may repeat what a variable holds.
+    let secret = Secret::default();
+    let mut console = Console::new(out, secret.clone());
+    match check(args, &env, secret, stop, &mut console).await {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(error) => {
@@ -44,10 +52,12 @@ pub async fn cli(
     }
 }
 
-/// Says whether every step worked.
+/// Says whether nothing went wrong in the run.
 async fn check(
     args: impl IntoIterator<Item = String>,
     env: &dyn Fn(&str) -> Option<String>,
+    secret: Secret,
+    stop: impl Future<Output = ()>,
     console: &mut Console<'_>,
 ) -> Result<bool, String> {
     let Some(args) = Args::read(args)? else {
@@ -56,9 +66,7 @@ async fn check(
     };
     let text = fs::read_to_string(&args.flow)
         .map_err(|error| format!("cannot read {}: {error}", args.flow.display()))?;
-    let flow = flow::parse(&text, env)?;
-    let secret = Secret::of_token(&flow.settings.token);
-    console.guard(secret.clone());
+    let flow = flow::parse(&text, env, &secret)?;
     // Only now, so that a flow that is refused leaves the directory as it was.
     let output = Output::prepare(&args.out, secret)?;
     console.line(format!(
@@ -71,10 +79,14 @@ async fn check(
             None => "as a fresh install".to_owned(),
         }
     ));
-    let report = run::run(&flow, args.storage.as_deref(), &output).await?;
+    let stop = async {
+        stop.await;
+        console.line("live_check: interrupted, shutting down the SDK");
+    };
+    let report = run::run(&flow, args.storage.as_deref(), &output, stop).await?;
     report::write(&report, &output)?;
     report::print(&report, &output, console);
-    Ok(report.failed == 0)
+    Ok(report.is_ok())
 }
 
 struct Args {

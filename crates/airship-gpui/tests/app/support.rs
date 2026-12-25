@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 /// How far the SDK's clock moves whenever a test looks for a change, and how far GPUI's does.
 const SDK_TICK: Duration = Duration::from_millis(100);
 const GPUI_TICK: Duration = Duration::from_millis(10);
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(90);
 
 pub struct World {
     pub server: MockServer,

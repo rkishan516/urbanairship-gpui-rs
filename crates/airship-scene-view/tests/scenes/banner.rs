@@ -24,14 +24,10 @@ fn resolution(scene: &mut Scene<'_>) -> Option<Value> {
 }
 
 #[gpui::test]
-fn a_banner_slides_in_at_its_edge(cx: &mut TestAppContext) {
+fn a_banner_sits_at_its_edge(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({})));
     let window = scene.cx.update(|window, _| window.viewport_size());
-    assert!(scene.at("panel").bottom() <= px(0.), "it starts outside");
-    scene.wait(0.1);
-    let part = scene.at("panel").top();
-    assert!(part > px(-100.) && part < px(10.), "{part:?}");
-    scene.wait(0.4);
+    scene.wait(0.5);
     let panel = scene.at("panel");
     assert_eq!(panel.top(), px(10.));
     assert_eq!(panel.size, gpui::size(px(400.), px(100.)));

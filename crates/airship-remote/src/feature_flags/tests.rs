@@ -569,17 +569,15 @@ async fn disabled_features_stop_evaluation_and_reports() {
     privacy.disable([Feature::Analytics]).unwrap();
     assert_eq!(
         fixture.flags.track_interaction(&flag).await,
-        Err(Error::AnalyticsDisabled)
+        Err(Error::DataCollectionDisabled)
     );
     privacy.disable([Feature::FeatureFlags]).unwrap();
     let disabled = Error::FeatureDisabled(Feature::FeatureFlags);
     assert_eq!(fixture.flags.get("cool").await, Err(disabled.clone()));
-    assert_eq!(fixture.flags.track_interaction(&flag).await, Err(disabled));
+    let reported = fixture.flags.track_interaction(&flag).await;
+    assert_eq!(reported, Err(disabled.clone()));
     privacy.set_data_collection_enabled(false).unwrap();
-    assert_eq!(
-        fixture.flags.get("cool").await,
-        Err(Error::DataCollectionDisabled)
-    );
+    assert_eq!(fixture.flags.get("cool").await, Err(disabled));
     assert!(fixture.sink.events.lock().is_empty());
     assert!(fixture.harness.transport.requests().is_empty());
 }

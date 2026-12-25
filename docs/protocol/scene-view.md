@@ -19,14 +19,31 @@ out `SceneEffect`s.
 
 | Presentation | Drawn as |
 | --- | --- |
-| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape and a press on the shade close it if the layout allows. |
+| modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, it takes no focus when it opens, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
 | banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer, during a drag and while it has keyboard focus. |
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 
-A modal and a banner are laid out in the window, wherever the host renders the entity. They come and go
-over 300 ms unless the layout names a transition, which may take 3 s at most. The shade of a modal
-fades in and out whatever the transition is, also while the modal slides, as in the Android and iOS
-SDKs.
+A modal and a banner are laid out in the window, wherever the host renders the entity. One with an `auto`
+height and a vertical `scroll_layout` in it grows to the window or to its `max_height`. Then the scroll
+layout gives way, so that what stands above and below it stays in view. One with an `auto` height that has
+nothing to scroll is as high as its content or its `max_height`, even in a lower window: its `position`
+says which end is cut off, and in the center both are. The Web SDK does the same. It also lets one that
+scrolls grow past the window to a `max_height` in points, which hides what stands below. Here it does not.
+
+They come and go like in the Web SDK, on the CSS curves `ease-in` and `ease-out`:
+
+| Transition | Modal | Banner |
+| --- | --- | --- |
+| none stated | fades, 200 ms in and 300 ms out | slides over its own edge by its own height, 300 ms, and fades on its way out |
+| `fade` | the same | fades in its place, 300 ms |
+| `slide` | moves by the whole window to or from `edge` | the same as with none, whatever `edge` says |
+| `explode` | moves by the whole window to or from `corner` | the same as with none |
+
+A `duration_milliseconds` wins over these times, up to 3 s, so that no layout keeps the app covered. A
+transition may state only `in` or only `out`. The shade of a modal fades meanwhile and carries the panel,
+so that a panel that moves fades with it, and one that fades itself does so twice. The Web SDK does not
+show a modal at all whose `slide` has no `edge` or whose `explode` has no `corner`. Here the first comes
+from the bottom, and the second fades.
 
 The clock sleeps until `SceneState::next_deadline`, so a scene that waits for the user draws nothing.
 While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden, while the
@@ -36,10 +53,11 @@ inactive.
 A scene does not wait forever for the host. A page goes on without an image or a video after 30 s. A
 check of an address and an async view are given up after 60 s.
 
-A modal or banner is never larger than the window without its margin, whatever `min_width` and
-`min_height` say. A percentage of the window is what the box takes of it with its margin, as for an item
-of a container: `width: 50%` with margins of 10 and 30 in a window 1000 wide is 460 wide. The same goes
-for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS SDKs count the same way.
+Apart from such an `auto` height, a modal or banner is never larger than the window without its margin,
+whatever `min_width` and `min_height` say. A percentage of the window is what the box takes of it with
+its margin, as for an item of a container: `width: 50%` with margins of 10 and 30 in a window 1000 wide
+is 460 wide. The same goes for `min_width`, `max_width`, `min_height` and `max_height`. The Android and
+iOS SDKs count the same way.
 
 ## View types
 
@@ -47,14 +65,14 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | --- | --- |
 | `container` | a grid of one cell, so that every item lies in it and an `auto` height is that of the tallest |
 | `linear_layout` | a flex row or column. Rows turn round in RTL. Like a container, it cuts off what does not fit, as on the web. |
-| `scroll_layout` | an `overflow_scroll` element with a focus stop and arrow keys once it overflows |
+| `scroll_layout` | airship-ui `ScrollArea`, always a focus stop, as on the web. Keys scroll it as a browser on Windows does: arrows 40 px, a page 7/8 of the area, Space only while the area or a link has the focus. A notch of the wheel scrolls 100 px. The arrows, the track and the thumb of its bar work as there. A control that gets the focus from the keyboard comes into view. |
 | `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
 | `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
 | `stack_image_view` | images, icons and shapes over each other |
 | `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
 | `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. A pressed button fades unless its tap effect is `none`. |
-| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |
+| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style and alignment from the layout. A field for many lines starts with one row and grows. |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
 | `pager` | the page, and the pages beside it while they move, see [How pages turn](#how-pages-turn) |
@@ -108,13 +126,13 @@ Without one:
 | Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A gradient, a border and a shadow are not cut while their box lies across the edge of the round container. A box that ends beside a corner gets a round corner of its own that fits inside. Text and the app's own views are not cut. |
 | Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
 | Pager with an `auto` height | as high as the current page |
-| Text | no kerning control. Raised and lowered text is only smaller. A highlight has square corners. |
-| Generic font names | `serif` and `monospace` become a common font of the system, `sans-serif` the font of the window |
+| Text | the `kerning` of a text field and a dropdown is ignored |
+| Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |
 | Images | An image in its natural size is cut at a box of known height, and else shrinks to the width of its parent. |
 | Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
-| Explode transition | fades and comes a little out of its corner, without scaling. The Android and iOS SDKs bring the scene in from that corner across the whole window and do not fade it. |
+| Explode transition of an embedded scene | fades and comes a little out of its corner, without scaling. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |

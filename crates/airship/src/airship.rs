@@ -243,7 +243,8 @@ impl Airship {
             && self.0.push.permission().await != PermissionStatus::Denied
     }
 
-    /// Whether any privacy feature is on. None is at the first start of an app that starts with
+    /// Whether any privacy feature is on. None is while Airship has switched all of them off
+    /// remotely, and at the first start of an app that starts with
     /// [`data_collection_opt_in`](airship_core::ConfigBuilder::data_collection_opt_in), until the
     /// app turns on data collection or a single feature.
     pub fn is_data_collection_enabled(&self) -> bool {
@@ -255,6 +256,11 @@ impl Airship {
     ///
     /// Turning it off deletes what is stored: events and edits that were not sent yet, and what was
     /// cached about the user. Turning it on again does not bring them back.
+    ///
+    /// Turning it on fails with [`Error::AnalyticsDisabled`], and changes nothing, in an app that
+    /// rules out analytics with
+    /// [`disable_analytics`](airship_core::ConfigBuilder::disable_analytics). Such an app turns on
+    /// the other features by name, through [`privacy`](Self::privacy).
     pub fn set_data_collection_enabled(&self, is_enabled: bool) -> Result<()> {
         self.0.core.privacy.set_data_collection_enabled(is_enabled)
     }
@@ -283,11 +289,15 @@ impl Airship {
         self.0.analytics.clear_screen().await
     }
 
-    /// Where the user is, for automations that wait for a URL. A custom event without an
-    /// interaction id then reports this address, as the Web SDK reports the address of the page.
+    /// Where the user is, for automations that wait for a URL. A relative URL that the SDK opens
+    /// starts from this address, unless the navigation handler has a base of its own. Every custom
+    /// event without an interaction id also carries this address to Airship, with its query and
+    /// fragment, as it carries the address of the page on the web. Each call counts as one visit,
+    /// also with the same URL.
     pub fn set_url(&self, url: &Url) {
         self.0.analytics.set_url(url.as_str());
         self.0.in_app.set_url(url);
+        self.0.links.set_page(url);
     }
 
     /// Asked first whenever the SDK opens a URL. What it refuses goes to the

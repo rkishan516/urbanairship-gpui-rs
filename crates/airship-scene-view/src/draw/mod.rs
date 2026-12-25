@@ -15,6 +15,8 @@ mod input;
 mod label;
 mod pager;
 
+pub(crate) use container::can_scroll;
+
 use std::sync::Arc;
 
 use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
@@ -298,7 +300,8 @@ impl SceneView {
     /// What assistive technology calls `node`, unless the layout says nothing.
     fn description(&self, node: NodeId) -> Option<SharedString> {
         let description = self.state.description(node)?;
-        Some(self.words(&description.refs, description.text))
+        let words = self.words(&description.refs, description.text);
+        (!words.is_empty()).then_some(words)
     }
 
     /// The first of `refs` that the host can translate, or else `text`.

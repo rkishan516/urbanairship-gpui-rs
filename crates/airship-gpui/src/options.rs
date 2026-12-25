@@ -6,7 +6,7 @@ use airship::{
 };
 use airship_forms::Registration;
 use airship_preference_view::{PreferenceCenterText, PreferenceCenterTheme};
-use airship_scene_view::{HostNeed, HostView};
+use airship_scene_view::{HostNeed, HostStyle, HostView};
 use airship_ui::{Scheme, ToastAlign, ToastEdge};
 use gpui::{AnyView, App, SharedString, Window};
 use url::Url;
@@ -16,6 +16,7 @@ type OpenPreferenceCenter = Rc<dyn Fn(&str, &mut App)>;
 type OpenWindow = Rc<dyn Fn(&mut App)>;
 type OpenUrl = Rc<dyn Fn(&str, bool, &mut App) -> bool>;
 type OnRegistration = Rc<dyn Fn(&Registration, &mut App)>;
+type AskHostStyle = Rc<dyn Fn(&Window, &App) -> HostStyle>;
 type Share = Rc<dyn Fn(&str, &mut App)>;
 
 /// What [`init`](crate::init) needs from the app. Only the configuration is required.
@@ -42,6 +43,7 @@ pub(crate) struct Hooks {
     pub words: Words,
     /// The app's own, or `None` to follow the window.
     pub scheme: Option<Scheme>,
+    pub host_style: AskHostStyle,
     pub breakpoints: Breakpoints,
     /// Whether a message waits for all of its custom views.
     pub requires_custom_views: bool,
@@ -179,6 +181,7 @@ impl Options {
                 preference_center_text: PreferenceCenterText::default(),
                 words: Words::default(),
                 scheme: None,
+                host_style: Rc::new(|_, _| HostStyle::default()),
                 breakpoints: Breakpoints::default(),
                 requires_custom_views: false,
             },
@@ -245,7 +248,8 @@ impl Options {
 
     /// Sees every URL that an action opens, and every link in a scene, a form or a preference
     /// center. Returning false leaves it to the system. The flag is false when nobody clicked,
-    /// as with an automation's actions.
+    /// as with an automation's actions. A relative URL arrives whole once the app has told
+    /// [`airship::Airship::set_url`] where the user is, and as it is before that.
     pub fn on_open_url(mut self, open: impl Fn(&str, bool, &mut App) -> bool + 'static) -> Self {
         self.hooks.open_url = Some(Rc::new(open));
         self
@@ -286,8 +290,19 @@ impl Options {
         self
     }
 
-    /// The window widths at which messages change to their medium and large designs. They are
-    /// 1024 and 1920 by default, as in the web SDK.
+    /// How scenes look where a web page would decide it with its stylesheet: scroll bars, focus
+    /// rings and the colour scheme. Without this they look as on a page that has none.
+    ///
+    /// Asked each time a scene is drawn, so it can read the theme of the app. After a change,
+    /// draw the windows again with `cx.refresh_windows()`. A scheme in it counts more than
+    /// [`scheme`](Self::scheme).
+    pub fn host_style(mut self, style: impl Fn(&Window, &App) -> HostStyle + 'static) -> Self {
+        self.hooks.host_style = Rc::new(style);
+        self
+    }
+
+    /// The lengths of the longer side of the window at which messages change to their medium and
+    /// large designs. They are 1024 and 1920 by default, as in the web SDK.
     pub fn display_breakpoints(mut self, breakpoints: Breakpoints) -> Self {
         self.hooks.breakpoints = breakpoints;
         self

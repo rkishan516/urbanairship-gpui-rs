@@ -2,8 +2,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use airship_gpui::{
     forms::{
-        CustomView, EmailChannel, FormChannels, FormText, ModalOptions, OptInPrompt, PromptOptions,
-        Registration, SubscriptionForm, SubscriptionOptions, Translations,
+        CustomView, EmailChannel, FormChannels, FormText, ModalOptions, OptInPrompt, PromptEvent,
+        PromptOptions, Registration, SubscriptionForm, SubscriptionOptions, Suppression,
+        Translations,
     },
     opt_in_prompt, subscription_form, subscription_modal,
     ui::{Button, Scheme, Toggle},
@@ -71,6 +72,19 @@ fn a_yes_to_the_prompt_opts_in(cx: &mut TestAppContext) {
     app.until("opt-in", |app| {
         app.airship.push().is_opted_in().then_some(())
     });
+}
+
+#[gpui::test]
+fn a_user_who_opted_out_is_not_asked_again(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.opt_in();
+    drop(app.airship.push().opt_out());
+    let prompt = app.add_view(|_, cx| opt_in_prompt(PromptOptions::alert(), cx));
+    let mut events = app.window.events(&prompt);
+    app.window
+        .update(|_, cx| prompt.update(cx, |prompt, cx| prompt.prompt(cx)));
+    let event = app.until("answer", |_| events.try_recv().ok());
+    assert_eq!(event, PromptEvent::Suppressed(Suppression::OptedOut));
 }
 
 #[gpui::test]

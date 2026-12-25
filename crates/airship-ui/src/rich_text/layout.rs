@@ -1,8 +1,8 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
-    Bounds, Pixels, Point, ShapedLine, SharedString, Size, TextAlign, TextRun, Window, point, px,
-    size,
+    Bounds, Corners, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
+    ShapedRun, SharedString, Size, TextAlign, TextRun, Window, fill, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -17,7 +17,28 @@ pub(super) struct Run {
     pub(super) style: TextRun,
     pub(super) font_size: Pixels,
     pub(super) line_height: Pixels,
+    /// How far above the baseline of the row the text is.
+    pub(super) raise: Pixels,
+    pub(super) letter_spacing: Pixels,
     pub(super) link: Option<usize>,
+}
+
+impl Run {
+    /// How far below the top of a row the baseline of this style is.
+    pub(super) fn baseline(&self, window: &Window) -> Pixels {
+        let style = TextRun {
+            len: 1,
+            ..self.style.clone()
+        };
+        shape_segment(" ".into(), None, self, &[style], px(0.), window).baseline
+    }
+}
+
+/// A colour behind a stretch of text, round at both ends.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Mark {
+    pub(super) color: Hsla,
+    pub(super) radius: Pixels,
 }
 
 /// The styled text of an element. The runs cover the text in order, and there is
@@ -25,11 +46,13 @@ pub(super) struct Run {
 pub(super) struct Source {
     pub(super) text: SharedString,
     pub(super) runs: Vec<Run>,
-    /// How high a row without any style of its own is.
+    pub(super) marks: Vec<(Range<usize>, Mark)>,
+    /// How high a row without any style of its own is, and where its baseline is.
     pub(super) line_height: Pixels,
+    pub(super) baseline: Pixels,
 }
 
-/// Part of a row in one font size.
+/// Part of a row in one font size and at one height.
 struct Segment {
     x: Pixels,
     /// Where the segment starts in the source, or `None` for the ellipsis.
@@ -37,6 +60,7 @@ struct Segment {
     line: ShapedLine,
     line_height: Pixels,
     baseline: Pixels,
+    raise: Pixels,
 }
 
 struct Row {
@@ -46,6 +70,8 @@ struct Row {
     width: Pixels,
     indent: Pixels,
     segments: Vec<Segment>,
+    /// What is drawn behind the words, from the top left of the row.
+    marks: Vec<PaintQuad>,
 }
 
 /// Text broken into rows. Unlike GPUI's own text element it mixes font sizes on
@@ -96,7 +122,7 @@ impl Flow {
             } else {
                 source.shape(source.trim_end(row.range.clone()), window)
             };
-            flow.push(source, row, segments);
+            flow.push(source, row, segments, window);
         }
         if let Some(height) = height {
             let above = ((height - flow.size.height) / 2.).max(px(0.));
@@ -105,18 +131,27 @@ impl Flow {
         flow
     }
 
-    fn push(&mut self, source: &Source, row: BrokenRow, segments: Vec<Segment>) {
-        let above = segments.iter().map(|it| it.baseline).reduce(Pixels::max);
-        let below = segments.iter().map(|it| it.line_height - it.baseline);
-        let height = match above.zip(below.reduce(Pixels::max)) {
-            Some((above, below)) => above + below,
-            None => source.run_at(row.range.start).line_height,
-        };
+    fn push(&mut self, source: &Source, row: BrokenRow, segments: Vec<Segment>, window: &Window) {
+        let is_level = |it: &&Segment| it.raise == px(0.);
+        let rooms = segments.iter().filter(is_level);
+        let rooms = rooms.map(|it| (it.baseline, it.line_height - it.baseline));
+        let first = source.run_at(row.range.start);
+        let (baseline, below) = rooms
+            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+            .unwrap_or_else(|| {
+                if first.raise == px(0.) {
+                    (px(0.), first.line_height)
+                } else {
+                    (source.baseline, source.line_height - source.baseline)
+                }
+            });
+        let height = baseline + below;
         let shaped = width_of(&segments);
         self.rows.push(Row {
             y: self.size.height,
             height,
-            baseline: above.unwrap_or_default(),
+            baseline,
+            marks: source.marks_in(row.range, baseline, &segments, window),
             width: shaped,
             indent: px(0.),
             segments,
@@ -177,11 +212,21 @@ impl Flow {
         found
     }
 
+    /// What to paint behind the words of a text at `origin`.
+    pub(super) fn marks(&self, origin: Point<Pixels>) -> impl Iterator<Item = PaintQuad> {
+        self.rows.iter().flat_map(move |row| {
+            row.marks.iter().cloned().map(move |mut mark| {
+                mark.bounds.origin += origin + point(row.indent, row.y);
+                mark
+            })
+        })
+    }
+
     /// Every segment with its top left corner and line height.
     pub(super) fn segments(&self) -> impl Iterator<Item = (Point<Pixels>, &ShapedLine, Pixels)> {
         self.rows.iter().flat_map(|row| {
             row.segments.iter().map(|segment| {
-                let y = row.y + row.baseline - segment.baseline;
+                let y = row.y + row.baseline - segment.baseline - segment.raise;
                 let origin = point(row.indent + segment.x, y);
                 (origin, &segment.line, segment.line_height)
             })
@@ -201,7 +246,8 @@ impl Source {
         range.start..range.start + self.text[range.clone()].trim_end().len()
     }
 
-    /// Shapes a range without line breaks, one segment for each change of font size.
+    /// Shapes a range without line breaks, one segment for each change of font size
+    /// or height.
     fn shape(&self, range: Range<usize>, window: &Window) -> Vec<Segment> {
         let mut segments = Vec::new();
         let mut x = px(0.);
@@ -215,8 +261,8 @@ impl Source {
                 len: part.len(),
                 ..first.style.clone()
             }];
-            while let Some((run, next)) = runs.next_if(|(run, _)| run.font_size == first.font_size)
-            {
+            let is_alike = |run: &Run| (run.font_size, run.raise) == (first.font_size, first.raise);
+            while let Some((run, next)) = runs.next_if(|(run, _)| is_alike(run)) {
                 styles.push(TextRun {
                     len: next.len(),
                     ..run.style.clone()
@@ -257,6 +303,60 @@ impl Source {
             kept.end -= last.map_or(0, str::len);
             kept = self.trim_end(kept);
         }
+    }
+
+    /// The marks of a row of these segments. Like a browser, a mark is as high as its
+    /// letters whatever the line height is, covers the spaces at which a row breaks,
+    /// and has corners only where it starts and ends.
+    fn marks_in(
+        &self,
+        row: Range<usize>,
+        baseline: Pixels,
+        segments: &[Segment],
+        window: &Window,
+    ) -> Vec<PaintQuad> {
+        let shown = segments.iter().filter_map(|it| Some((it.start?, it)));
+        let shown: Vec<_> = shown.collect();
+        let words_end = shown
+            .last()
+            .map_or(row.start, |(start, it)| start + it.line.len());
+        let is_cut = shown.len() < segments.len();
+        let mark_in = |(extent, mark): &(Range<usize>, Mark)| {
+            let covered = overlap(extent, &row)?;
+            let parts = shown.iter().filter_map(|(start, segment)| {
+                let part = overlap(&covered, &(*start..start + segment.line.len()))?;
+                let x = |at| segment.x + segment.line.x_for_index(at - start);
+                Some((x(part.start), x(part.end), segment))
+            });
+            let (left, mut right, letters) = parts.reduce(|a, b| {
+                let is_larger = b.2.line.font_size > a.2.line.font_size;
+                let largest = if is_larger { b.2 } else { a.2 };
+                (a.0.min(b.0), a.1.max(b.1), largest)
+            })?;
+            if covered.end > words_end {
+                right = width_of(segments);
+                if !is_cut {
+                    right += self.width(words_end..covered.end, window);
+                }
+            }
+            let ascent = letters.line.ascent.round();
+            let bounds = Bounds::new(
+                point(left, baseline - letters.raise - ascent),
+                size(right - left, ascent + letters.line.descent.abs().round()),
+            );
+            let radius = |is_end| if is_end { mark.radius } else { px(0.) };
+            let start = radius(covered.start == extent.start);
+            let end = radius(covered.end == extent.end);
+            let corners = Corners {
+                top_left: start,
+                bottom_left: start,
+                top_right: end,
+                bottom_right: end,
+            };
+            let corners = corners.clamp_radii_for_quad_size(bounds.size);
+            Some(fill(bounds, mark.color).corner_radii(corners))
+        };
+        self.marks.iter().filter_map(mark_in).collect()
     }
 
     fn width(&self, range: Range<usize>, window: &Window) -> Pixels {
@@ -329,15 +429,57 @@ fn shape_segment(
     x: Pixels,
     window: &Window,
 ) -> Segment {
-    let line = window
+    let mut line = window
         .text_system()
         .shape_line(text, run.font_size, styles, None);
+    if run.letter_spacing != px(0.) {
+        *line = Arc::new(spaced(&line, run.letter_spacing));
+    }
     Segment {
         x,
         start,
         line_height: run.line_height,
         baseline: (run.line_height - line.ascent - line.descent) / 2. + line.ascent,
+        raise: run.raise,
         line,
+    }
+}
+
+/// GPUI has no letter spacing, so the glyphs are moved after they are shaped. Those
+/// of one character, such as a letter and its accent, stay together.
+fn spaced(line: &ShapedLine, spacing: Pixels) -> LineLayout {
+    let starts: Vec<usize> = line.text.grapheme_indices(true).map(|it| it.0).collect();
+    let character = |glyph: &ShapedGlyph| starts.partition_point(|it| *it <= glyph.index);
+    let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+    let mut places: Vec<_> = glyphs.map(|it| (it.position.x, character(it))).collect();
+    // From left to right, which is not the order of the text in every script.
+    places.sort_by_key(|it| it.0);
+    let mut moves = HashMap::new();
+    for (_, character) in places {
+        let before = moves.len();
+        moves
+            .entry(character)
+            .or_insert_with(|| spacing * before as f32);
+    }
+    let runs = line.runs.iter().map(|run| ShapedRun {
+        font_id: run.font_id,
+        glyphs: run
+            .glyphs
+            .iter()
+            .map(|glyph| {
+                let mut glyph = glyph.clone();
+                glyph.position.x += moves[&character(&glyph)];
+                glyph
+            })
+            .collect(),
+    });
+    LineLayout {
+        font_size: line.font_size,
+        width: (line.width + spacing * moves.len() as f32).max(px(0.)),
+        ascent: line.ascent,
+        descent: line.descent,
+        runs: runs.collect(),
+        len: line.len,
     }
 }
 

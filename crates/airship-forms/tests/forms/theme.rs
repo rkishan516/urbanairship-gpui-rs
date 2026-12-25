@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use airship_forms::{
-    EmailChannel, FormChannels, FormString, FormText, ModalOptions, OptInPrompt, OptInStatus, Part,
-    PromptOptions, Scheme, SubscriptionForm, SubscriptionModal, SubscriptionOptions, Theme,
-    Translations,
+    CustomView, EmailChannel, FormChannels, FormString, FormText, ModalOptions, OptInPrompt,
+    OptInStatus, Part, PromptOptions, Scheme, SubscriptionForm, SubscriptionModal,
+    SubscriptionOptions, Theme, Translations,
 };
 use gpui::{
-    AppContext, Bounds, Hsla, Modifiers, Pixels, Styled, TestAppContext, VisualTestContext, green,
-    hsla, px, red,
+    AppContext, Background, Bounds, Hsla, Modifiers, Pixels, Point, Quad, ScaledPixels,
+    ScrollDelta, ScrollEvent, Styled, TestAppContext, VisualTestContext, blue, div, green, hsla,
+    point, px, red,
 };
 
 use crate::support::{Computer, Notifications, Server, click, fill, press, says, settle, show};
@@ -58,6 +59,59 @@ fn paints(cx: &mut VisualTestContext, color: Hsla) -> bool {
     quads.iter().any(|quad| quad.background == color.into())
 }
 
+/// The colour that the user sees at a place.
+fn seen(cx: &mut VisualTestContext, place: Point<Pixels>) -> Background {
+    settle(cx);
+    let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+    let place = place.scale(scale);
+    let mut from_the_top = quads.iter().rev();
+    let quad = from_the_top.find(|quad| !quad.background.is_transparent() && covers(quad, place));
+    quad.expect("something is painted there").background
+}
+
+/// Whether a quad covers a place, which it does not outside its round corners.
+fn covers(quad: &Quad, place: Point<ScaledPixels>) -> bool {
+    let (bounds, radii) = (quad.bounds, quad.corner_radii);
+    let (left, right) = (place.x - bounds.left(), bounds.right() - place.x);
+    let (top, bottom) = (place.y - bounds.top(), bounds.bottom() - place.y);
+    let corners = [
+        (left, top, radii.top_left),
+        (right, top, radii.top_right),
+        (left, bottom, radii.bottom_left),
+        (right, bottom, radii.bottom_right),
+    ];
+    let is_in_all = corners.iter().all(|(x, y, radius)| {
+        let [x, y] = [x, y].map(|distance| (radius.0 - distance.0).max(0.));
+        x.hypot(y) <= radius.0
+    });
+    is_in_all && bounds.contains(&place) && quad.content_mask.bounds.contains(&place)
+}
+
+/// The boxes that have a border of a colour.
+fn bordered(cx: &mut VisualTestContext, color: Hsla) -> Vec<Bounds<ScaledPixels>> {
+    settle(cx);
+    let quads = cx.update(|window, _| window.painted_quads());
+    let bordered = quads.iter().filter(|quad| quad.border_color == color);
+    let mut boxes: Vec<_> = bordered.map(|quad| quad.bounds).collect();
+    // GPUI paints the sides of a border one by one.
+    boxes.dedup();
+    boxes
+}
+
+/// What the user sees in the four corners of the panel, at a distance from both edges. Close to
+/// a round corner that is the backdrop.
+fn corners(cx: &mut VisualTestContext, distance: Pixels) -> [Background; 4] {
+    let area = bounds(cx, "panel").inset(distance);
+    let bottom_left = point(area.left(), area.bottom());
+    let places = [
+        area.origin,
+        area.top_right(),
+        bottom_left,
+        area.bottom_right(),
+    ];
+    places.map(|place| seen(cx, place))
+}
+
 /// The parts whose colour is nowhere in the window.
 fn missing(cx: &mut VisualTestContext, parts: impl IntoIterator<Item = Part>) -> Vec<Part> {
     let parts = parts.into_iter();
@@ -98,15 +152,13 @@ fn form(cx: &mut TestAppContext, theme: Theme) -> &mut VisualTestContext {
     cx
 }
 
-fn modal(cx: &mut TestAppContext, theme: Theme) -> &mut VisualTestContext {
+fn modal(cx: &mut TestAppContext, options: SubscriptionOptions) -> &mut VisualTestContext {
     let computer = Computer::new();
     let environment = computer.environment("en-US");
     let (modal, cx) = show(cx, |window, cx| {
         let services = Arc::<Server>::default();
         let modal = ModalOptions::default();
-        cx.new(|cx| {
-            SubscriptionModal::new(options(theme), modal, services, environment, window, cx)
-        })
+        cx.new(|cx| SubscriptionModal::new(options, modal, services, environment, window, cx))
     });
     modal.update(cx, |modal, cx| modal.open(cx));
     // It takes a moment to fade in.
@@ -151,9 +203,8 @@ fn every_part_of_a_form_takes_a_style(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn every_part_of_a_modal_takes_a_style(cx: &mut TestAppContext) {
-    let theme = colored(MODAL.into_iter().chain([Part::HoveredClose]))
-        .style(Part::Panel, |style, _| style.p_2());
-    let cx = modal(cx, theme);
+    let theme = colored(MODAL.into_iter().chain([Part::HoveredClose]));
+    let cx = modal(cx, options(theme));
     assert_eq!(missing(cx, MODAL), []);
     hover(cx, "close");
     assert_eq!(missing(cx, [Part::HoveredClose]), []);
@@ -213,16 +264,12 @@ fn a_mistake_shows_in_the_border_of_a_restyled_field(cx: &mut TestAppContext) {
     let theme = Theme::default().style(Part::Field, |style, _| style.border_color(green()));
     let error = theme.light.error;
     let cx = form(cx, theme);
-    let has_border = |cx: &mut VisualTestContext, color: Hsla| {
-        settle(cx);
-        let quads = cx.update(|window, _| window.painted_quads());
-        quads.iter().any(|quad| quad.border_color == color)
-    };
-    assert!(has_border(cx, green()));
+    assert_eq!(bordered(cx, green()).len(), 1);
     click(cx, "submit");
     // The field with the mistake has focus, and focus has a border of its own.
     press(cx, "tab");
-    assert!(has_border(cx, error) && !has_border(cx, green()));
+    assert_eq!(bordered(cx, error).len(), 1);
+    assert_eq!(bordered(cx, green()), []);
 }
 
 #[gpui::test]
@@ -260,7 +307,7 @@ fn a_long_form_scrolls_inside_a_restyled_backdrop(cx: &mut TestAppContext) {
         .style(Part::Backdrop, |style, _| style.p(px(100.)))
         .style(Part::Panel, |style, _| style.w(px(300.)).border(px(10.)))
         .style(Part::Form, |style, _| style.pb(px(3000.)));
-    let cx = modal(cx, theme);
+    let cx = modal(cx, options(theme));
     let window = cx.update(|window, _| window.viewport_size());
     let panel = bounds(cx, "panel");
     assert_eq!(panel.size.width, px(300.));
@@ -269,11 +316,56 @@ fn a_long_form_scrolls_inside_a_restyled_backdrop(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_restyled_panel_shows_behind_the_form(cx: &mut TestAppContext) {
+    let theme = Theme::default()
+        .style(Part::Backdrop, |style, _| style.bg(blue()))
+        .style(Part::Panel, |style, _| style.bg(green()).rounded(px(20.)));
+    let cx = modal(cx, options(theme));
+    assert_eq!(corners(cx, px(2.)), [blue().into(); 4]);
+    assert_eq!(corners(cx, px(10.)), [green().into(); 4]);
+    let cross = bounds(cx, "close").center();
+    assert_eq!(seen(cx, cross), green().into());
+}
+
+#[gpui::test]
+fn the_box_of_a_long_form_stays_whole_while_it_scrolls_in_a_modal(cx: &mut TestAppContext) {
+    let theme = Theme::default()
+        .style(Part::Backdrop, |style, _| style.bg(blue()))
+        .style(Part::Form, |style, _| {
+            let style = style.border(px(4.)).border_color(red()).rounded(px(20.));
+            style.bg(green()).pb(px(3000.))
+        });
+    let cx = modal(cx, options(theme));
+    let scale = cx.update(|window, _| window.scale_factor());
+    let heading = bounds(cx, "Heading-0");
+    for scrolled in [0., 200.] {
+        cx.simulate_event(ScrollEvent {
+            position: heading.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-scrolled))),
+            ..ScrollEvent::default()
+        });
+        assert_eq!(bounds(cx, "Heading-0").top(), heading.top() - px(scrolled));
+        assert_eq!(corners(cx, px(2.)), [blue().into(); 4]);
+        assert_eq!(corners(cx, px(10.)), [green().into(); 4]);
+        assert_eq!(bordered(cx, red()), [bounds(cx, "panel").scale(scale)]);
+    }
+}
+
+#[gpui::test]
+fn a_modal_draws_no_box_around_a_form_of_the_app(cx: &mut TestAppContext) {
+    let theme = Theme::default().style(Part::Backdrop, |style, _| style.bg(blue()));
+    let mut options = options(theme);
+    options.view = Some(CustomView::new(|_, _, _| div().size(px(200.))));
+    let cx = modal(cx, options);
+    assert_eq!(corners(cx, px(40.)), [blue().into(); 4]);
+}
+
+#[gpui::test]
 fn a_part_can_be_hidden(cx: &mut TestAppContext) {
     let theme = Theme::default()
         .style(Part::Close, |style, _| style.hidden())
         .style(Part::Footer, |style, _| style.hidden());
-    let cx = modal(cx, theme);
+    let cx = modal(cx, options(theme));
     assert!(cx.debug_bounds("Footer-0").is_none());
     assert!(cx.debug_bounds("close").is_none());
     // From the field to the terms and the button, and then round again.
