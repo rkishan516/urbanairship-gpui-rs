@@ -5,7 +5,10 @@
 
 mod support;
 
-use airship_layout::model::{AirshipLayout, ButtonContent, TextInputType, View, ViewKind};
+use airship_layout::model::{
+    AirshipLayout, BackgroundFill, ButtonContent, ButtonImage, MediaFit, TextInputType, View,
+    ViewKind,
+};
 use serde_json::{Value, json};
 use support::form::checkbox;
 use support::stage::{black, button, column, label};
@@ -82,6 +85,62 @@ fn a_view_that_the_web_shows_is_read() {
     view(&read(choices));
 }
 
+/// Measured with a picture of 40x20 in a box of 200x200: without a fit all of it shows, with one
+/// that the Web SDK does not know it is pulled over the whole box.
+#[test]
+fn a_picture_needs_no_fit() {
+    let on_its_own = |picture| match &view(&read(picture)).kind {
+        ViewKind::Media(media) => media.media_fit,
+        other => panic!("{other:?}"),
+    };
+    let in_a_button = |mut picture: Value| {
+        picture["type"] = "url".into();
+        let button = json!({ "type": "image_button", "identifier": "it", "image": picture });
+        match &view(&read(button)).kind {
+            ViewKind::Button(button) => match &button.content {
+                ButtonContent::Image {
+                    image: ButtonImage::Url(image),
+                    ..
+                } => image.media_fit,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    };
+    let behind = |mut picture: Value| {
+        picture["type"] = "media".into();
+        let button = json!({
+            "type": "button_layout", "identifier": "it", "view": words(), "backgrounds": [picture],
+        });
+        match &view(&read(button)).kind {
+            ViewKind::Button(button) => match &button.content {
+                ButtonContent::Layout { backgrounds, .. } => match &backgrounds[0].fill {
+                    BackgroundFill::Media(media) => media.media_fit,
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    };
+    let places: [&dyn Fn(Value) -> MediaFit; 3] = [&on_its_own, &in_a_button, &behind];
+    for fit in places {
+        assert_eq!(fit(without(media(), "media_fit")), MediaFit::CenterInside);
+        assert_eq!(
+            fit(with(media(), "media_fit", json!(null))),
+            MediaFit::Stretch
+        );
+        assert_eq!(
+            fit(with(media(), "media_fit", json!("odd"))),
+            MediaFit::Stretch
+        );
+        assert_eq!(
+            fit(with(media(), "media_fit", json!("center_crop"))),
+            MediaFit::CenterCrop
+        );
+    }
+}
+
 #[test]
 fn a_button_with_an_unknown_icon_stays_a_button() {
     let layout = read(icon_button("hologram"));
@@ -143,7 +202,7 @@ fn a_view_without_which_the_web_shows_nothing_stops_the_scene() {
             with(words(), "text", json!(null)),
             "invalid type: null, expected a string",
         ),
-        (without(media(), "media_fit"), "missing field `media_fit`"),
+        (without(media(), "url"), "missing field `url`"),
         (
             without(input(), "text_appearance"),
             "missing field `text_appearance`",

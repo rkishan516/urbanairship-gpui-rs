@@ -37,6 +37,7 @@ impl Picture {
                 // The Web SDK makes no difference between the two.
                 MediaFit::CenterInside | MediaFit::Center => ImageFit::Contain,
                 MediaFit::CenterCrop => ImageFit::Cover,
+                MediaFit::Stretch => ImageFit::Fill,
                 MediaFit::FitCrop => ImageFit::Crop {
                     x: style::across(position.horizontal, is_rtl),
                     y: style::down(position.vertical),

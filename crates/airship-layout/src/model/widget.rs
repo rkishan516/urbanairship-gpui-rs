@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use super::graphic::{
     Background, ButtonImage, Icon, MediaFit, MediaType, Override, StackItem, UrlOverrides,
-    UrlSelector, VideoOptions,
+    UrlSelector, VideoOptions, stated_fit,
 };
 use super::outcome::Outcomes;
 use super::style::{MarkdownOptions, Position, TextAppearance};
@@ -105,7 +105,7 @@ pub struct Media {
     #[serde(default, deserialize_with = "lossy::list")]
     pub url_selectors: Vec<UrlSelector>,
     pub media_type: MediaType,
-    #[serde(deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "stated_fit")]
     pub media_fit: MediaFit,
     #[serde(default, deserialize_with = "lossy::field")]
     pub position: Option<Position>,

@@ -100,7 +100,8 @@ impl Player {
             // As the Web SDK does, which crops around the middle whatever position is asked for.
             "fit": match fit {
                 MediaFit::CenterCrop | MediaFit::FitCrop => "cover",
-                MediaFit::CenterInside | MediaFit::Center => "contain",
+                // A browser stretches a picture without a fit, but not a video.
+                MediaFit::CenterInside | MediaFit::Center | MediaFit::Stretch => "contain",
             },
         });
         if let (Value::Object(config), Value::Object(source)) = (&mut config, source) {

@@ -22,7 +22,7 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 - `unsupported_views()` lists the views that this version cannot show. If `is_known` is false, leave
   the place of the view empty and show the rest, as web does. That is a view of an unknown type, media
   without a known `media_type`, or a `pager_indicator` without `bindings`. Refuse the message for any
-  other. Web shows nothing of it if a label has no `text` or `text_appearance`, media no `media_fit`,
+  other. Web shows nothing of it if a label has no `text` or `text_appearance`, media no `url`,
   a `text_input` no `text_appearance`, or an item of a layout no `view`.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
@@ -179,7 +179,10 @@ list are the items with the role `list_item`, or all cells of the grid.
 
 Media fits: `center_inside` shows all of it as large as its box allows, `center_crop` fills and crops,
 `fit_crop` fills and crops around `position`. `center` is the same as `center_inside` on web, and keeps
-the natural size on Android.
+the natural size on Android. Without a `media_fit` web shows all of a picture, as with `center_inside`.
+It pulls a picture over the whole box, out of its proportions, if the fit is null or a name that it does
+not know. Both was measured with a picture that loads. A video that has no fit looks the same as one with
+`center_inside`.
 
 `custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
 `CustomViewDelegate` as text, a value that is not text as its JSON.
