@@ -116,6 +116,8 @@ python tools/scene-parity/run_all.py --out target/scene-parity/all --image-cache
 
 Each scene gets the folder `target/scene-parity/all/<name>/gpui`. The contact sheets `sheet-1.png`, `sheet-2.png` and so on show every picture with the name of its scene, and `run_all.json` says how each run went. The four `html-*` messages are web pages, which `scene_shot` cannot draw, so this command ends with exit code 1 and names them.
 
+The page around a scene gives it the font of every text that names none, and the look of the focus ring around its `<button>` elements, which are the image buttons and the toggles. When `drive.mjs` runs with a `--host-css` that sets them, give `run_all.py` or `scene_shot` the same values. For `body { font: 15px "Segoe UI" }` and `button:focus-visible { outline: 2px solid #5b5bd6; outline-offset: 2px }` they are `--font "Segoe UI,15" --button-ring "2,#5b5bd6,2"`.
+
 An embedded scene shows only in a place of the app. To compare one, give `scene_shot --mock` and `drive.mjs` the same place, for example `--embedded "pager 100pct x 200pt,480x300"`. The part before the last comma is the `embedded_id` of the scene file. `run_all.py --mock` takes the option too, and gives every window this place.
 
 To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server.
@@ -146,6 +148,9 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --viewport WxH      the size of the window in pixels at scale 1 (480x640)
   --background RGB    the colour behind the scene (#1f2329)
   --color-scheme NAME light or dark (light)
+  --button-ring WIDTH,RGB,OFFSET
+                      the focus ring of buttons, as outline and outline-offset of a page (2,#5b5bd6,2)
+  --font FAMILY,SIZE  the font around the scene, as the body of a page sets it
   --embedded ID,WxH   with --mock: a place of this size in the top left corner of the window,
                       where the SDK shows the embedded scenes of this embedded id
   --image-cache DIR   keep downloaded images here and use them again (--scene only)

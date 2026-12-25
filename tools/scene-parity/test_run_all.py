@@ -22,7 +22,7 @@ from unittest import mock
 from PIL import Image
 
 import run_all
-from test_scene_shot import layout, modal_with_image, serve_slowly
+from test_scene_shot import PAGER, layout, modal_with_image, serve_slowly
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -180,6 +180,30 @@ class RunAll(unittest.TestCase):
         result = (self.out / "links" / "gpui" / "result.json").read_text(encoding="utf-8")
         self.assertEqual([opened["url"] for opened in json.loads(result)["opened"]], ["https"])
         self.assertNotIn("example.com", result)
+
+    def test_the_font_and_the_ring_of_the_page_reach_every_run(self):
+        flow = self.folder / "flow.json"
+        # The third stop of the pager is its close button, which is an image button.
+        flow.write_text(json.dumps({"name": "tab", "steps": [
+            {"op": "wait_for", "what": "scene"}, {"op": "wait", "ms": 500},
+            *[{"op": "key", "key": "Tab"}] * 3, {"op": "wait", "ms": 300},
+            {"op": "shot", "name": "open"}]}), encoding="utf-8")
+        half = FIXTURES / "scenes" / "50pct-by-auto.json"
+        pictures = []
+        for page in [[], ["--font", "Courier New,24", "--button-ring", "6,#ff0000,1"]]:
+            code, said = self.run_all("--flow", flow, *page, half, PAGER)
+            self.assertEqual(code, 0, said)
+            with Image.open(self.out / PAGER.stem / "gpui" / "open.png") as picture:
+                counted = picture.convert("RGB").getcolors(1 << 24)
+            red = sum(count for count, colour in counted if colour == (255, 0, 0))
+            pictures.append((self.pixels("50pct-by-auto/gpui/open.png"), red))
+
+        (text, red), (other_text, other_red) = pictures
+        self.assertNotEqual(text, other_text, "the scene names no font, so it takes the one around it")
+        self.assertEqual(red, 0)
+        self.assertGreater(other_red, 100)
+        report = self.report()
+        self.assertEqual((report["font"], report["button_ring"]), ("Courier New,24", "6,#ff0000,1"))
 
     def test_a_run_that_takes_too_long_is_ended(self):
         code, said = self.run_all("--timeout", 1, MODAL)

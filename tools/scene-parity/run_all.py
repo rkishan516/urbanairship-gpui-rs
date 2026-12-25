@@ -179,6 +179,9 @@ def run_scene(name, scene, options, binaries, running, port):
                "--uia-helper", str(HERE / "uia_tree.ps1")]
     if options.hide_urls:
         command.append("--hide-urls")
+    for flag, value in (("--font", options.font), ("--button-ring", options.button_ring)):
+        if value:
+            command += [flag, value]
     environment = dict(os.environ)
     mock = None
     begun = time.monotonic()
@@ -339,6 +342,10 @@ def arguments(argv):
                         help="write only the scheme of an address into result.json")
     parser.add_argument("--viewport", default="480x640", metavar="WxH")
     parser.add_argument("--background", default="#1f2329", metavar="RGB")
+    parser.add_argument("--font", metavar="FAMILY,SIZE",
+                        help="the font around the scene, as the body of a page sets it")
+    parser.add_argument("--button-ring", metavar="WIDTH,RGB,OFFSET",
+                        help="the focus ring of buttons, as outline and outline-offset of a page")
     parser.add_argument("--flow", metavar="FILE",
                         help="the steps of every run (with --mock: scene-flow.json)")
     parser.add_argument("--image-cache", metavar="DIR",
@@ -415,6 +422,8 @@ def main(argv=None):
         "color_scheme": options.color_scheme,
         "viewport": {"w": tile[0], "h": tile[1]},
         "background": options.background,
+        "font": options.font,
+        "button_ring": options.button_ring,
         "jobs": options.jobs,
         "scenes": entries,
         "failed": failed,
