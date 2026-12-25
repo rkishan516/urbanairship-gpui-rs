@@ -132,19 +132,24 @@ impl Web {
     }
 
     fn show(&self, is_shown: bool) {
+        if !is_shown {
+            // Windows gives the keyboard of a window that hides to nobody.
+            self.release_keyboard();
+        }
         if let Err(error) = self.view.set_visible(is_shown) {
             tracing::warn!(%error, is_shown, "a web view did not show or hide");
         }
         (self.on_painted)(is_shown);
     }
 
-    /// A click on what GPUI draws takes the keyboard, as it does from an element of GPUI.
+    /// Gives the keyboard back to the GPUI window, if this web view has it.
     fn release_keyboard(&self) {
-        let Some((top, _)) = &self.windows else {
+        let Some((_, child)) = &self.windows else {
             return;
         };
-        let is_inside = w::HWND::GetFocus().is_some_and(|focus| top.IsChild(&focus));
-        if is_inside && let Err(error) = self.view.focus_parent() {
+        let has_keyboard =
+            w::HWND::GetFocus().is_some_and(|focus| focus == *child || child.IsChild(&focus));
+        if has_keyboard && let Err(error) = self.view.focus_parent() {
             tracing::warn!(%error, "the keyboard did not leave a web view");
         }
     }
@@ -326,6 +331,7 @@ impl Element for Surface {
         });
         let web = self.web.clone();
         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+            // A click on what GPUI draws takes the keyboard, as it does from an element of GPUI.
             if phase == DispatchPhase::Capture {
                 web.release_keyboard();
             }
