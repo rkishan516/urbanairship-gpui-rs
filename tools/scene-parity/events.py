@@ -65,7 +65,8 @@ MACHINE = {("locale", "language"), ("locale", "country")}
 TIMES = {("resolution", "display_time"), ("page_history", EACH, "display_time"),
          ("viewed_pages", EACH, "display_time"),
          ("context", "pager", "page_history", EACH, "display_time")}
-SECONDS = re.compile(r"\d+(\.\d+)?")
+# The Web SDK writes every time with three decimals, and Airship is not known to take another form.
+SECONDS = re.compile(r"\d+\.\d{3}")
 
 
 def milliseconds(text):

@@ -178,6 +178,8 @@ class Events(unittest.TestCase):
                 lambda it: it[1]["data"]["resolution"].update(display_time="nan"),
             'display_time is "1.115" on web and "soon" here':
                 lambda it: it[1]["data"]["resolution"].update(display_time="soon"),
+            'display_time is "1.115" on web and "1.1" here':
+                lambda it: it[1]["data"]["resolution"].update(display_time="1.1"),
             "page_index is 1 on web and true here":
                 lambda it: it[0]["data"].update(page_index=True),
             "page_index is 1 on web and 1.0 here":
