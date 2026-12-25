@@ -49,7 +49,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `linear_layout` | a flex row or column. Rows turn round in RTL. Like a container, it cuts off what does not fit, as on the web. |
 | `scroll_layout` | an `overflow_scroll` element with a focus stop and arrow keys once it overflows |
 | `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
-| `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
+| `label` | airship-ui `RichText`, between its icons if it has any. Such an icon is as large as the font size, whatever scale it states, as on the web. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
 | `stack_image_view` | images, icons and shapes over each other |
 | `icon_view` | paths drawn in `draw/icon.rs`, our own drawings, as large and as heavy as the icons of the Web SDK |

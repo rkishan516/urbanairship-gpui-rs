@@ -153,7 +153,7 @@ impl SceneView {
         };
         let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
             let icon = icon?;
-            let glyph = graphic::Layer::Glyph(graphic::glyph(&icon.icon, &self.state));
+            let glyph = graphic::floating(&icon.icon, &self.state);
             let space = style::points(icon.space.max(0.));
             let area = div().flex_none().relative().size(style::points(size));
             let area = if is_first != self.is_rtl() {

@@ -67,6 +67,14 @@ pub(super) fn glyph(icon: &Icon, state: &SceneState) -> Glyph {
     }
 }
 
+/// An icon beside words is as large as they are. The Web SDK ignores its scale.
+pub(super) fn floating(icon: &Icon, state: &SceneState) -> Layer {
+    Layer::Glyph(Glyph {
+        scale: 1.,
+        ..glyph(icon, state)
+    })
+}
+
 pub(super) fn binding(binding: &Binding, state: &SceneState) -> Vec<Layer> {
     let shapes = binding.shapes.iter().map(|it| shape(it, state));
     let icon = binding
@@ -196,6 +204,11 @@ pub(super) fn default_size() -> gpui::Size<Pixels> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use airship_layout::environment::Environment;
+    use serde_json::json;
+
     use super::*;
 
     fn area(width: f32, height: f32) -> Bounds<Pixels> {
@@ -216,5 +229,28 @@ mod tests {
     #[test]
     fn a_shape_without_proportions_fills_its_box() {
         assert_eq!(fit(area(100., 40.), None, 1.), area(100., 40.));
+    }
+
+    #[test]
+    fn an_icon_beside_words_is_as_large_as_they_are_whatever_its_scale() {
+        let layout = serde_json::from_value(json!({
+            "version": 1,
+            "presentation": { "type": "embedded", "embedded_id": "home", "default_placement": {
+                "size": { "width": "100%", "height": "100%" },
+            } },
+            "view": { "type": "empty_view" },
+        }))
+        .expect("a layout");
+        let state = SceneState::new(Arc::new(layout), Environment::default(), "seed");
+        let drawn = |scale: f64| {
+            let icon = json!({
+                "type": "icon", "icon": "checkmark", "scale": scale,
+                "color": { "default": { "type": "hex", "hex": "#ff0000", "alpha": 1 } },
+            });
+            floating(&serde_json::from_value(icon).expect("an icon"), &state)
+        };
+
+        assert_eq!(drawn(0.5), drawn(1.));
+        assert_eq!(drawn(3.), drawn(1.));
     }
 }
