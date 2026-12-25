@@ -376,7 +376,8 @@ impl SceneState {
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {
         let pager = origin.scope.pager.or(self.latest_pager);
-        let form = origin.scope.form.or(self.latest_form);
+        let own_form = origin.scope.form.map(|it| self.reporting_form(it));
+        let form = own_form.or(self.latest_form);
         LayoutContext {
             cause: self.cause,
             pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
@@ -401,7 +402,7 @@ impl SceneState {
             .collect();
         if let ViewKind::Button(button) = &view.kind {
             outcomes.extend(button.outcomes.iter().cloned());
-            self.tap_button(node, outcomes);
+            self.tap_button(node, button, outcomes);
         } else {
             self.enqueue(&outcomes, &self.origin(node));
             self.tap_input(node);

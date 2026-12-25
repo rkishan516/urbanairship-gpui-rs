@@ -83,6 +83,23 @@ fn ran(stage: &mut Stage) -> Vec<String> {
         .collect()
 }
 
+/// What Airship is told since the last look, and whether the context calls the
+/// form handed in. A tap goes by the name of its button.
+fn told(stage: &mut Stage) -> Vec<(String, bool)> {
+    let reports = stage.take().into_iter().filter_map(|it| match it {
+        SceneEffect::Report { report, context } => Some((report, context.form)),
+        _ => None,
+    });
+    reports
+        .map(|(report, form)| {
+            let body = report.body();
+            let button = body["button_identifier"].as_str();
+            let name = button.unwrap_or(report.event_type()).to_owned();
+            (name, form.is_some_and(|it| it.is_submitted))
+        })
+        .collect()
+}
+
 fn form_status(stage: &Stage, inside: &str) -> FormStatus {
     stage.scene.form_status(stage.id(inside)).unwrap()
 }
@@ -276,7 +293,7 @@ fn an_on_demand_form_waits_to_be_asked() {
     stage.tap("save");
     assert_eq!(
         stage.take_report_types(),
-        ["in_app_button_tap", "in_app_form_result"],
+        ["in_app_form_result", "in_app_button_tap"],
         "a form that is known to be right goes out at once"
     );
 }
@@ -294,7 +311,7 @@ fn a_button_waits_for_a_text_that_is_still_being_checked() {
         stage.wait(0.1);
         assert_eq!(
             stage.take_report_types(),
-            ["in_app_button_tap", "in_app_form_result"],
+            ["in_app_form_result", "in_app_button_tap"],
             "{mode}"
         );
         assert!(!stage.is_enabled("name"), "the answers are gone");
@@ -356,27 +373,23 @@ fn an_immediate_form_hands_in_what_was_typed_after_the_tap() {
     );
 }
 
+/// The answers go first, whichever button hands them in.
 #[test]
 fn every_button_that_waits_goes_on_and_a_form_goes_out_once() {
-    for (first, second) in [("check", "save"), ("save", "check")] {
+    let hand = button("hand", json!({ "button_click": ["form_submit"] }));
+    for (first, second) in [("check", "save"), ("save", "check"), ("save", "hand")] {
         let mut stage = Stage::new(form(
             "on_demand",
-            vec![text("name", "text", false), check(), save()],
+            vec![text("name", "text", false), check(), save(), hand.clone()],
         ));
         stage.tap(first);
         stage.wait(0.5);
         stage.tap(second);
         stage.wait(0.5);
-        let mut reports = stage.take_report_types();
-        reports.sort();
+        let handed_in = |name: &str| (name.to_owned(), true);
         assert_eq!(
-            reports,
-            [
-                "in_app_button_tap",
-                "in_app_button_tap",
-                "in_app_form_result"
-            ],
-            "{first}, {second}"
+            told(&mut stage),
+            ["in_app_form_result", first, second].map(handed_in)
         );
     }
 
@@ -386,7 +399,76 @@ fn every_button_that_waits_goes_on_and_a_form_goes_out_once() {
     stage.wait(1.0);
     assert_eq!(
         stage.take_report_types(),
-        ["in_app_button_tap", "in_app_form_result"]
+        ["in_app_form_result", "in_app_button_tap"]
+    );
+}
+
+#[test]
+fn a_button_that_needs_the_form_is_reported_without_its_metadata() {
+    let metadata = json!({ "reporting_metadata": { "place": "footer" } });
+    let buttons = [button("plain", json!({})), check(), save()];
+    let mut views = vec![text("name", "text", false)];
+    views.extend(buttons.map(|it| with(it, metadata.clone())));
+    let mut stage = Stage::new(form("on_demand", views));
+    for (name, reported) in [
+        ("plain", metadata),
+        ("check", json!({})),
+        ("save", json!({})),
+    ] {
+        stage.tap(name);
+        stage.wait(1.0);
+        let mut taps = stage.take_reports();
+        taps.retain(|it| it[0] == "in_app_button_tap");
+        let body = with(json!({ "button_identifier": name }), reported);
+        assert_eq!(taps, [json!(["in_app_button_tap", body])]);
+    }
+}
+
+/// Inside another form it would only be an answer of that one.
+#[test]
+fn a_form_on_its_own_is_reported_also_when_its_submit_is_left_out() {
+    let survey = json!({
+        "type": "form_controller", "identifier": "survey",
+        "view": column(vec![score("stars"), save()]),
+    });
+    let mut stage = Stage::waiting(survey);
+    stage.send(SceneEvent::Displayed);
+    choose_score(&mut stage, "stars", 9);
+    stage.tap("save");
+    stage.wait(1.0);
+    let types: Vec<_> = told(&mut stage).into_iter().map(|it| it.0).collect();
+    assert_eq!(
+        types,
+        [
+            "in_app_display",
+            "in_app_form_display",
+            "in_app_form_result",
+            "save"
+        ]
+    );
+}
+
+#[test]
+fn a_button_of_a_child_form_is_reported_with_the_form_around_it() {
+    let done = button("done", json!({ "button_click": ["form_submit"] }));
+    let child = json!({
+        "type": "form_controller", "identifier": "child",
+        "view": column(vec![score("stars"), done]),
+    });
+    let mut stage = Stage::new(form("on_demand", vec![child, save()]));
+    choose_score(&mut stage, "stars", 9);
+    stage.tap("done");
+    stage.wait(1.0);
+    let contexts = stage.take().into_iter().filter_map(|it| match it {
+        SceneEffect::Report { context, .. } => Some(context.to_json()["form"].clone()),
+        _ => None,
+    });
+    assert_eq!(
+        contexts.collect::<Vec<_>>(),
+        [json!({
+            "identifier": "survey", "type": "form", "response_type": "user_feedback",
+            "submitted": false,
+        })]
     );
 }
 
@@ -896,6 +978,25 @@ fn a_text_that_is_kept_secret_is_hidden_from_airship_only() {
         form_result(&mut stage)["forms"]["survey"]["children"]["secret"],
         json!({ "type": "text_input", "value": "REDACTED", "is_redacted": true })
     );
+}
+
+#[test]
+fn a_secret_that_is_empty_is_hidden_too() {
+    let secret = |name| with(text(name, "text", false), json!({ "redact_input": true }));
+    for mode in MODES {
+        let views = vec![secret("untouched"), secret("emptied"), save()];
+        let mut stage = Stage::new(form(mode, views));
+        stage.type_text("emptied", "hush");
+        stage.type_text("emptied", "");
+        stage.tap("save");
+        stage.wait(1.0);
+        let hidden = json!({ "type": "text_input", "value": "REDACTED", "is_redacted": true });
+        assert_eq!(
+            form_result(&mut stage)["forms"]["survey"]["children"],
+            json!({ "untouched": hidden, "emptied": hidden }),
+            "{mode}"
+        );
+    }
 }
 
 #[test]

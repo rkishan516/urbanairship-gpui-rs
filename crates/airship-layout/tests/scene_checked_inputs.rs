@@ -148,13 +148,15 @@ fn a_button_waits_for_the_host_and_then_goes_on() {
     assert_eq!(stage.effects.len(), 2, "{:?}", stage.effects);
     stage.answer_check(InputVerdict::Valid("a@b.co".into()));
     stage.wait(1.0);
-    let SceneEffect::Report { context, .. } = &stage.effects[0] else {
-        panic!("{:?}", stage.effects);
-    };
-    assert_eq!(context.cause, Cause::User, "the tap, not the verdict");
+    let causes = stage.effects.iter().filter_map(|it| match it {
+        SceneEffect::Report { context, .. } => Some(context.cause),
+        _ => None,
+    });
+    let causes: Vec<_> = causes.collect();
+    assert_eq!(causes, [Cause::User; 2], "the tap, not the verdict");
     assert_eq!(
         stage.take_report_types(),
-        ["in_app_button_tap", "in_app_form_result"]
+        ["in_app_form_result", "in_app_button_tap"]
     );
 }
 

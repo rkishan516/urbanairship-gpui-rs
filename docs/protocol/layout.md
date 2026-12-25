@@ -215,8 +215,9 @@ not in list order, then actions. In `actions`, `platform_action_overrides.web` r
 null removes one.
 
 A button tap clears the focus, validates the form if any outcome needs it and stops when that fails,
-reports the tap, submits, and runs the rest. A dismissal by a button resolves as `button_click`, any
-other as `user_dismissed`. Form outcomes outside a button do nothing.
+submits, reports the tap, and runs the rest. So the result of a form comes before the tap that handed
+it in, and before every other tap that waited with it, as on web. A dismissal by a button resolves as
+`button_click`, any other as `user_dismissed`. Form outcomes outside a button do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 Until then the view itself takes no tap. What is inside it still does, as on the web and on Android.
@@ -246,7 +247,7 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 | `identifier` | the name of the form in reports |
 | `response_type` | `nps` makes the reports of a form say `nps`, anything else or nothing `form`, whatever the type of its view is |
 | `nps_identifier` | the score input of an `nps_form_controller`, reported as `score_id` |
-| `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. |
+| `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. With no form around it, it reports as well. |
 | `validation_mode.type` | `immediate` (default) or `on_demand`, see below |
 | `form_enabled` | what the inputs need to stay usable |
 
@@ -309,7 +310,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | --- | --- |
 | `in_app_display` | `{}` |
 | `in_app_resolution` | `{"resolution": {"type": "button_click", "button_id": "b", "display_time": "1.200"}}`, or type `message_click`, `user_dismissed`, `timed_out` |
-| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata` |
+| `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata`. The tap of a button with a form outcome has none, as on web |
 | `in_app_page_view` | `pager_identifier`, `page_identifier`, `page_index`, `page_count`, `viewed_count`, `completed`, `page_history[]` with the pages before this one, as in `viewed_pages` |
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
@@ -323,7 +324,8 @@ form with the `response_type` `nps` that names no score is submitted without thi
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
 form with the `response_type` of its layout. It is of the type `nps` with a `score_id` if it names a score.
-A text with `redact_input` is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
+A text with `redact_input` is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`,
+also when it is empty.
 An email or SMS child whose address the form registers also has `registration`. It holds the options
 that go into `RegisterChannels`, which are the `email_registration` after the overrides of the form
 or the `registration` of the chosen country. Web 2.25.2 and Android add it too. Web leaves it out for
@@ -334,8 +336,9 @@ The page view goes out before the completion it causes. A dismissal reports the 
 summary for each pager. A timeout has no summaries.
 
 The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
-and `form {identifier, submitted, type, response_type}`. The button of a tap is only in
-`LayoutContext::button_identifier`, because web does not send it.
+and `form {identifier, submitted, type, response_type}`. What happens in a form without a `submit` of
+its own names the form around it. The button of a tap is only in `LayoutContext::button_identifier`,
+because web does not send it.
 
 ## Content that loads later
 
@@ -402,7 +405,7 @@ iOS has no default duration and a black modal. Media in a card reaches both side
   is a limit, a phone number is checked in an `immediate` form too, a check that failed is repeated, an
   email address counts without the blanks around it, fields beside a pager count, and a submitted child
   form keeps its answers when the user goes back. The attribute of an answer that was taken back is not
-  set.
+  set. A form goes out once, also when two different buttons submit it.
 - Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 

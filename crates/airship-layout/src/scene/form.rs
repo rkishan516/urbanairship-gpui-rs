@@ -14,7 +14,7 @@ use crate::model::{
     EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
 use crate::report::{
-    AnswerDetail, FormAnswer, FormContext, FormInfo, FormResult, Registered, Report,
+    AnswerDetail, Cause, FormAnswer, FormContext, FormInfo, FormResult, Registered, Report,
 };
 
 #[derive(Debug, Clone)]
@@ -86,7 +86,7 @@ impl Form {
             identifier: controller.identifier.clone(),
             kind: controller.kind.clone(),
             response_type: controller.response_type.clone(),
-            is_child: controller.is_child(),
+            is_child: controller.is_child() && parent.is_some(),
             mode: controller.validation_mode,
             enable_behaviors: controller.enable_behaviors.clone(),
             overrides: controller.registration_overrides.clone(),
@@ -268,7 +268,7 @@ impl SceneState {
     /// wrong drops it.
     pub(super) fn validate_for(&mut self, form: usize, tap: PendingTap) {
         match self.form_status_of(form) {
-            FormStatus::Valid => return self.finish_tap(tap),
+            FormStatus::Valid => return self.finish_taps(form, vec![tap]),
             FormStatus::Invalid | FormStatus::Submitted => return,
             FormStatus::Validating => {}
             FormStatus::PendingValidation | FormStatus::Error => {
@@ -311,10 +311,11 @@ impl SceneState {
         for field in active {
             self.run_verdict_signal(field);
         }
-        for tap in std::mem::take(&mut self.forms[form].waiting) {
-            if status == FormStatus::Valid {
-                self.finish_tap(tap);
-            }
+        let waiting = std::mem::take(&mut self.forms[form].waiting);
+        if status == FormStatus::Valid && !waiting.is_empty() {
+            // A tap that waited for the check of its form is still a tap.
+            self.cause = Cause::User;
+            self.finish_taps(form, waiting);
         }
     }
 
@@ -473,6 +474,16 @@ impl SceneState {
         self.latest_form = Some(form);
         let origin = self.origin(self.forms[form].node);
         self.report(Report::FormDisplayed(self.forms[form].info()), &origin);
+    }
+
+    /// The form that events from inside `form` name. A child form is only an
+    /// answer of the form around it.
+    pub(super) fn reporting_form(&self, form: usize) -> usize {
+        let it = &self.forms[form];
+        match it.parent {
+            Some(parent) if it.is_child => self.reporting_form(parent),
+            _ => form,
+        }
     }
 
     pub(super) fn form_context(&self, form: usize) -> FormContext {

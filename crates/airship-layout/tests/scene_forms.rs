@@ -33,12 +33,12 @@ fn an_immediate_form_enables_submit_once_it_is_answered() {
     assert_eq!(
         stage.take_reports(),
         [
-            json!(["in_app_button_tap", { "button_identifier": "send" }]),
             json!(["in_app_form_result", { "forms": { "survey": {
                 "type": "form",
                 "response_type": "user_feedback",
                 "children": { "name": { "type": "text_input", "value": " Ada " } },
             } } }]),
+            json!(["in_app_button_tap", { "button_identifier": "send" }]),
         ]
     );
     assert!(!stage.is_enabled("name"), "a submitted form takes no input");
@@ -399,8 +399,8 @@ fn a_form_of_optional_fields_can_be_handed_in_empty() {
     assert_eq!(
         stage.take_report_types(),
         [
-            "in_app_button_tap",
             "in_app_form_result",
+            "in_app_button_tap",
             "in_app_resolution"
         ]
     );

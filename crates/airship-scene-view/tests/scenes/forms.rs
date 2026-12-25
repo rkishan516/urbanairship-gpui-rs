@@ -62,7 +62,6 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
     assert_eq!(
         scene.reports(),
         [
-            json!(["in_app_button_tap", { "button_identifier": "send" }]),
             json!(["in_app_form_result", { "forms": { "survey": {
                 "type": "form",
                 "response_type": "user_feedback",
@@ -71,6 +70,7 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
                     "city": { "type": "text_input", "value": "London" },
                 },
             } } }]),
+            json!(["in_app_button_tap", { "button_identifier": "send" }]),
         ]
     );
     assert!(scene.has("Thank you"));
@@ -225,7 +225,7 @@ fn an_nps_survey_is_handed_in_with_the_name_of_its_score(cx: &mut TestAppContext
     scene.click("send");
     scene.wait(1.);
     assert_eq!(
-        scene.reports()[1][1]["forms"]["survey"],
+        scene.reports()[0][1]["forms"]["survey"],
         json!({
             "type": "nps",
             "response_type": "nps",

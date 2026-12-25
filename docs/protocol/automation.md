@@ -290,7 +290,8 @@ follows the resolution, except after `timed_out`. A page in `viewed_pages` and `
 ```
 
 Children are `multiple_choice`, `single_choice`, `score`, `toggle`, `text_input`, `email_input`,
-`sms_input`, and nested `form` or `nps`.
+`sms_input`, and nested `form` or `nps`. The tap that hands a form in follows its result. The tap of a
+button that validates or submits a form has no `reporting_metadata`.
 
 ## Impressions
 

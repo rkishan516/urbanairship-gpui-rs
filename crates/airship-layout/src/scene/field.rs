@@ -429,9 +429,8 @@ impl Field {
                 }
             }),
             Input::Text {
-                text,
-                is_redacted: true,
-            } if !text.is_empty() => Some(FormAnswer::RedactedText),
+                is_redacted: true, ..
+            } => Some(FormAnswer::RedactedText),
             Input::Text { text, .. } => Some(FormAnswer::Text(text.clone())),
             Input::Email { .. } => self.address().map(FormAnswer::Email),
             Input::Sms { .. } => self.address().map(FormAnswer::Sms),
