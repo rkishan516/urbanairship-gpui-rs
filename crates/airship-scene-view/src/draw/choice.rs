@@ -236,7 +236,8 @@ impl SceneView {
     }
 }
 
-const MOST_SCORES: usize = 100;
+/// The Web SDK has no limit. This one keeps a layout from taking all of the memory.
+const MOST_SCORES: usize = 500;
 
 /// A number of a score where the Web SDK has it. Its baseline is half the height of an "x" and a
 /// twentieth of the square below the middle. The Web SDK ignores the `kerning` of the number.

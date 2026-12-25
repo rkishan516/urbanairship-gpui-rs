@@ -894,6 +894,14 @@ fn a_screen_reader_counts_the_numbers_of_a_score(cx: &mut TestAppContext) {
     assert_eq!(scene.outline("RadioGroup"), wanted);
 }
 
+#[gpui::test]
+fn a_score_takes_more_than_a_hundred_numbers(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(rating(wrapped(119, json!(10)))));
+    scene.click("score-119");
+    scene.hand_in();
+    assert_eq!(scene.answers()["rating"], 119);
+}
+
 /// The server decides about the numbers, and each one is an element.
 #[gpui::test]
 fn a_score_draws_a_limited_number_of_numbers(cx: &mut TestAppContext) {
