@@ -44,10 +44,12 @@ const HEADERS_NOT_COMPARED = [
 ];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** `live_check` keeps the ids of contacts out of its recordings. This is what it writes instead. */
+const CONTACT_STAND_IN = /^<contact-\d+>$/;
 
 /** The segments of a path that name one thing among many, and so differ from run to run. */
 const PATH_RULES = [
-  { placeholder: '{uuid}', what: 'a UUID', test: (segment) => UUID.test(segment) },
+  { placeholder: '{uuid}', what: 'a UUID, or <contact-1> and the like, which live_check writes for the id of a contact', test: (segment) => UUID.test(segment) || CONTACT_STAND_IN.test(segment) },
   {
     placeholder: '{app_key}',
     what: 'a value of the x-ua-appkey header of the same recording, or 22 letters, digits, - and _',
@@ -138,8 +140,13 @@ const VALUE_RULES = [
   {
     name: 'id',
     keys: ['event_id', 'session_id', 'trigger_session_id', 'channel_id', 'contact_id', 'x-ua-channel-id', 'x-ua-contact-id'],
-    becomes: '<uuid> for a UUID in lower case, <UUID> for one in upper case',
-    replace: (value) => (typeof value === 'string' && UUID.test(value) ? (value === value.toLowerCase() ? '<uuid>' : '<UUID>') : undefined),
+    becomes: '<uuid> for a UUID in lower case and for a <contact-1>, <UUID> for one in upper case',
+    replace: (value) => {
+      if (typeof value !== 'string') return undefined;
+      if (CONTACT_STAND_IN.test(value)) return '<uuid>';
+      if (!UUID.test(value)) return undefined;
+      return value === value.toLowerCase() ? '<uuid>' : '<UUID>';
+    },
   },
   {
     name: 'time',
