@@ -1,16 +1,21 @@
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{cell::OnceCell, collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
-    Bounds, Corners, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
+    Bounds, Corners, Font, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
     ShapedRun, SharedString, Size, TextAlign, TextRun, Window, fill, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::placement;
+use super::{
+    bidi::{Order, PieceKind},
+    placement,
+};
 
 const ELLIPSIS: &str = "\u{2026}";
-/// Rounding must not wrap text that was measured to fit.
-const TOLERANCE: Pixels = px(0.5);
+/// How much too long a text may be, so that no inexact sum makes a row or an ellipsis.
+const TOLERANCE: Pixels = px(0.01);
+/// GPUI rounds the height of a box, which must not hide the last row.
+const HEIGHT_TOLERANCE: Pixels = px(0.5);
 
 /// A stretch of text in one style.
 #[derive(Clone)]
@@ -28,8 +33,18 @@ pub(super) struct Run {
 impl Run {
     /// How far below the top of a row the baseline of this style is.
     pub(super) fn baseline(&self, window: &Window) -> Pixels {
-        Letters::of(self, window).baseline(self.line_height, window)
+        text_baseline(&self.style.font, self.font_size, self.line_height, window)
     }
+}
+
+/// How far below the top of a row the baseline of a font is in a browser.
+pub fn text_baseline(
+    font: &Font,
+    font_size: Pixels,
+    line_height: Pixels,
+    window: &Window,
+) -> Pixels {
+    Letters::of(font, font_size, window).baseline(line_height, window)
 }
 
 /// How far the letters of a font reach above and below their baseline, in whole device pixels.
@@ -41,14 +56,14 @@ struct Letters {
 }
 
 impl Letters {
-    fn of(run: &Run, window: &Window) -> Self {
+    fn of(font: &Font, font_size: Pixels, window: &Window) -> Self {
         let fonts = window.text_system();
-        let font = fonts.resolve_font(&run.style.font);
+        let font = fonts.resolve_font(font);
         let scale = window.scale_factor();
         let whole = |length: Pixels| (length.abs() * scale).round() / scale;
         Self {
-            ascent: whole(fonts.ascent(font, run.font_size)),
-            descent: whole(fonts.descent(font, run.font_size)),
+            ascent: whole(fonts.ascent(font, font_size)),
+            descent: whole(fonts.descent(font, font_size)),
         }
     }
 
@@ -75,11 +90,13 @@ pub(super) struct Mark {
 /// at least one.
 pub(super) struct Source {
     pub(super) text: SharedString,
+    pub(super) order: Order,
     pub(super) runs: Vec<Run>,
     pub(super) marks: Vec<(Range<usize>, Mark)>,
     /// How high a row without any style of its own is, and where its baseline is.
     pub(super) line_height: Pixels,
     pub(super) baseline: Pixels,
+    pub(super) longest_word: OnceCell<Pixels>,
 }
 
 /// Part of a row in one font size and at one height.
@@ -87,6 +104,7 @@ struct Segment {
     x: Pixels,
     /// Where the segment starts in the source, or `None` for the ellipsis.
     start: Option<usize>,
+    is_rtl: bool,
     line: ShapedLine,
     line_height: Pixels,
     letters: Letters,
@@ -125,14 +143,38 @@ pub struct TextPlace {
 
 /// A row of which something is selected. All places are from the top left of the text.
 pub(super) struct SelectedRow {
-    pub(super) area: Bounds<Pixels>,
+    /// From left to right. Text in two directions can be selected in more than one place.
+    pub(super) areas: Vec<Bounds<Pixels>>,
     /// All its words in the colour of a selection, with the place where their baseline starts.
     pub(super) words: Vec<(Point<Pixels>, ShapedLine)>,
 }
 
 struct BrokenRow {
     range: Range<usize>,
+    /// What counts in its width, which is not the blanks at which it wraps.
+    words: Range<usize>,
     width: Pixels,
+}
+
+impl Segment {
+    /// Where the edge before a byte of the segment's text is in the row.
+    fn x_at(&self, index: usize) -> Pixels {
+        if !self.is_rtl {
+            return self.x + self.line.x_for_index(index);
+        }
+        let glyphs = self.line.runs.iter().flat_map(|run| run.glyphs.iter());
+        let before = glyphs.filter(|glyph| glyph.index < index);
+        let left = before.map(|glyph| glyph.position.x).reduce(Pixels::min);
+        self.x + left.unwrap_or(self.line.width())
+    }
+
+    /// The left and the right end of a part of the source in the row.
+    fn extent(&self, range: &Range<usize>) -> Option<(Pixels, Pixels)> {
+        let start = self.start?;
+        let part = overlap(range, &(start..start + self.line.len()))?;
+        let (a, b) = (self.x_at(part.start - start), self.x_at(part.end - start));
+        Some((a.min(b), a.max(b)))
+    }
 }
 
 impl Flow {
@@ -146,7 +188,8 @@ impl Flow {
         window: &Window,
     ) -> Self {
         let Size { width, height } = area;
-        let fitting = height.map(|it| ((it + TOLERANCE) / source.line_height).max(1.) as usize);
+        let fitting =
+            height.map(|it| ((it + HEIGHT_TOLERANCE) / source.line_height).max(1.) as usize);
         let max_lines = fitting.into_iter().chain(max_lines).min();
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
@@ -170,7 +213,7 @@ impl Flow {
             let segments = if truncated && ix == last {
                 source.shape_truncated(row.range.clone(), width, window)
             } else {
-                source.shape(source.trim_end(row.range.clone()), window)
+                source.shape(row.words.clone(), window)
             };
             flow.push(source, row, segments, window);
         }
@@ -223,18 +266,7 @@ impl Flow {
     }
 
     pub(super) fn size(&self) -> Size<Pixels> {
-        // GPUI rounds up to whole pixels, and a sum of many fractions of a pixel
-        // is a little too large.
-        size(
-            self.size.width.ceil(),
-            (self.size.height - px(0.01)).max(px(0.)),
-        )
-    }
-
-    /// How many rows there are, if each is as high as the line height of the text.
-    pub(super) fn even_rows(&self, source: &Source) -> Option<usize> {
-        let is_even = |row: &Row| (row.height - source.line_height).abs() < px(0.01);
-        self.rows.iter().all(is_even).then_some(self.rows.len())
+        self.size
     }
 
     /// The link under a position relative to the top left of the text.
@@ -271,17 +303,14 @@ impl Flow {
         let mut found = Vec::new();
         for row in &self.rows {
             for segment in &row.segments {
-                let Some(start) = segment.start else { continue };
-                let covered = start..start + segment.line.len();
                 for run in &source.runs {
-                    let (Some(link), Some(part)) = (run.link, overlap(&run.range, &covered)) else {
+                    let (Some(link), Some((left, right))) = (run.link, segment.extent(&run.range))
+                    else {
                         continue;
                     };
-                    let from = segment.line.x_for_index(part.start - start);
-                    let to = segment.line.x_for_index(part.end - start);
                     let (top, height) = top_and_height(row, segment);
-                    let origin = point(row.indent + segment.x + from.min(to), top);
-                    let extent = size((to - from).abs(), height);
+                    let origin = point(row.indent + left, top);
+                    let extent = size(right - left, height);
                     found.push((link, Bounds::new(origin, extent)));
                 }
             }
@@ -312,8 +341,7 @@ impl Flow {
         for segment in &row.segments {
             let Some(start) = segment.start else { continue };
             for (ix, character) in segment.line.text.grapheme_indices(true) {
-                let at = |index| segment.x + segment.line.x_for_index(index);
-                let (left, right) = (at(ix), at(ix + character.len()));
+                let (left, right) = (segment.x_at(ix), segment.x_at(ix + character.len()));
                 if is_in_row && x >= left.min(right) && x < left.max(right) {
                     place.under = Some(start + ix);
                 }
@@ -349,33 +377,46 @@ impl Flow {
             }
             let part = part.unwrap_or(row.range.end..row.range.end);
             let shown = || row.segments.iter().filter_map(|it| Some((it.start?, it)));
-            let words_end = shown().next_back();
-            let words_end = words_end.map_or(row.range.start, |(start, it)| start + it.line.len());
+            let words_end = shown().map(|(start, it)| start + it.line.len()).max();
+            let words_end = words_end.unwrap_or(row.range.start);
             let is_cut = row.segments.iter().any(|it| it.start.is_none());
-            // Where a character starts, in the words or in the spaces after them.
-            let x = |at: usize| {
-                let segment = shown().find(|(start, it)| at <= start + it.line.len());
-                match segment {
-                    Some((start, it)) => it.x + it.line.x_for_index(at.max(start) - start),
-                    None if is_cut => shown()
-                        .next_back()
-                        .map_or(px(0.), |(_, it)| it.x + it.line.width()),
-                    None => row.width + source.width(words_end..at, window),
+            let extents = row.segments.iter().filter_map(|it| it.extent(&part));
+            let mut extents: Vec<_> = extents.collect();
+            if !is_cut && (breaks_line || part.end > words_end) {
+                // The spaces and the break are after the words, which is on their left in a
+                // paragraph from right to left.
+                let blanks = |at: usize| source.width(words_end..at.max(words_end), window);
+                let near = blanks(part.start);
+                let mut far = blanks(part.end);
+                if breaks_line {
+                    far += source.line_break_width(row.range.end, window);
                 }
-            };
-            let mut right = x(part.end);
-            if breaks_line && !is_cut {
-                right += source.line_break_width(row.range.end, window);
+                if source.order.is_rtl {
+                    extents.insert(0, (-far, -near));
+                } else {
+                    extents.push((row.width + near, row.width + far));
+                }
             }
-            let left = x(part.start).min(right);
-            let origin = point(row.indent + left, row.y);
-            let extent = size(right - left, row.height);
+            let mut areas: Vec<Bounds<Pixels>> = Vec::new();
+            for (left, right) in extents {
+                let left = row.indent + left;
+                let right = row.indent + right;
+                match areas.last_mut() {
+                    Some(last) if (left - last.right()).abs() < px(0.01) => {
+                        last.size.width = right - last.left();
+                    }
+                    _ => areas.push(Bounds::new(
+                        point(left, row.y),
+                        size(right - left, row.height),
+                    )),
+                }
+            }
             let words = shown().map(|(start, segment)| {
                 let line = source.recolored(segment, start, color, window);
                 (row.baseline_of(segment), line)
             });
             found.push(SelectedRow {
-                area: Bounds::new(origin, extent),
+                areas,
                 words: words.collect(),
             });
         }
@@ -409,6 +450,16 @@ impl Row {
 }
 
 impl Source {
+    /// Whether every row is a whole number of device pixels high, whichever words are in it.
+    pub(super) fn has_whole_rows(&self, window: &Window) -> bool {
+        let is_whole = |length: Pixels| {
+            let length = length.as_f32() * window.scale_factor();
+            (length - length.round()).abs() < 0.001
+        };
+        let mut level = self.runs.iter().filter(|run| run.raise == px(0.));
+        is_whole(self.line_height) && level.all(|run| is_whole(run.line_height))
+    }
+
     fn run_at(&self, offset: usize) -> &Run {
         self.runs
             .iter()
@@ -425,28 +476,45 @@ impl Source {
     fn shape(&self, range: Range<usize>, window: &Window) -> Vec<Segment> {
         let mut segments = Vec::new();
         let mut x = px(0.);
-        let mut runs = self
-            .runs
-            .iter()
-            .filter_map(|run| Some((run, overlap(&run.range, &range)?)))
-            .peekable();
-        while let Some((first, mut part)) = runs.next() {
-            let mut styles = vec![TextRun {
-                len: part.len(),
-                ..first.style.clone()
-            }];
-            let is_alike = |run: &Run| (run.font_size, run.raise) == (first.font_size, first.raise);
-            while let Some((run, next)) = runs.next_if(|(run, _)| is_alike(run)) {
-                styles.push(TextRun {
-                    len: next.len(),
-                    ..run.style.clone()
-                });
-                part.end = next.end;
-            }
-            let text = SharedString::from(self.text[part.clone()].to_owned());
-            let segment = shape_segment(text, Some(part.start), first, &styles, x, window);
+        let mut push = |text: &str, start: usize, first: &Run, styles: &[TextRun], is_rtl| {
+            let text = SharedString::from(text.to_owned());
+            let mut segment = shape_segment(text, Some(start), first, styles, x, window);
+            segment.is_rtl = is_rtl;
             x += segment.line.width();
             segments.push(segment);
+        };
+        for piece in self.order.pieces(&self.text, range) {
+            let runs = self.runs.iter();
+            let runs = runs.filter_map(|run| Some((run, overlap(&run.range, &piece.range)?)));
+            let style = |run: &Run, len| TextRun {
+                len,
+                ..run.style.clone()
+            };
+            if piece.kind != PieceKind::LeftToRight {
+                // GPUI finds the colours of a line from left to right, so each style is a line.
+                for (run, part) in runs.collect::<Vec<_>>().into_iter().rev() {
+                    let styles = [style(run, part.len())];
+                    let start = part.start;
+                    match piece.kind {
+                        PieceKind::Mark(mark) => {
+                            push(mark.encode_utf8(&mut [0; 4]), start, run, &styles, false);
+                        }
+                        _ => push(&self.text[part], start, run, &styles, true),
+                    }
+                }
+                continue;
+            }
+            let mut runs = runs.peekable();
+            while let Some((first, mut part)) = runs.next() {
+                let mut styles = vec![style(first, part.len())];
+                let is_alike =
+                    |run: &Run| (run.font_size, run.raise) == (first.font_size, first.raise);
+                while let Some((run, next)) = runs.next_if(|(run, _)| is_alike(run)) {
+                    styles.push(style(run, next.len()));
+                    part.end = next.end;
+                }
+                push(&self.text[part.clone()], part.start, first, &styles, false);
+            }
         }
         segments
     }
@@ -467,10 +535,17 @@ impl Source {
                 len: ELLIPSIS.len(),
                 ..run.style.clone()
             };
-            let ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, window);
-            let fits = width.is_none_or(|width| x + ellipsis.line.width() <= width + TOLERANCE);
+            let mut ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, window);
+            let room = ellipsis.line.width();
+            let fits = width.is_none_or(|width| x + room <= width + TOLERANCE);
             if fits || kept.is_empty() {
-                segments.push(ellipsis);
+                if self.order.is_rtl {
+                    ellipsis.x = px(0.);
+                    segments.iter_mut().for_each(|it| it.x += room);
+                    segments.insert(0, ellipsis);
+                } else {
+                    segments.push(ellipsis);
+                }
                 return segments;
             }
             let last = self.text[kept.clone()].graphemes(true).next_back();
@@ -491,26 +566,30 @@ impl Source {
     ) -> Vec<PaintQuad> {
         let shown = segments.iter().filter_map(|it| Some((it.start?, it)));
         let shown: Vec<_> = shown.collect();
-        let words_end = shown
-            .last()
-            .map_or(row.start, |(start, it)| start + it.line.len());
+        let words_end = shown.iter().map(|(start, it)| start + it.line.len()).max();
+        let words_end = words_end.unwrap_or(row.start);
         let is_cut = shown.len() < segments.len();
         let mark_in = |(extent, mark): &(Range<usize>, Mark)| {
             let covered = overlap(extent, &row)?;
-            let parts = shown.iter().filter_map(|(start, segment)| {
-                let part = overlap(&covered, &(*start..start + segment.line.len()))?;
-                let x = |at| segment.x + segment.line.x_for_index(at - start);
-                Some((x(part.start), x(part.end), segment))
+            let parts = shown.iter().filter_map(|(_, segment)| {
+                let (left, right) = segment.extent(&covered)?;
+                Some((left, right, segment))
             });
-            let (left, mut right, largest) = parts.reduce(|a, b| {
+            let (mut left, mut right, largest) = parts.reduce(|a, b| {
                 let is_larger = b.2.line.font_size > a.2.line.font_size;
                 let largest = if is_larger { b.2 } else { a.2 };
                 (a.0.min(b.0), a.1.max(b.1), largest)
             })?;
             if covered.end > words_end {
-                right = width_of(segments);
-                if !is_cut {
-                    right += self.width(words_end..covered.end, window);
+                let blanks = if is_cut {
+                    px(0.)
+                } else {
+                    self.width(words_end..covered.end, window)
+                };
+                if self.order.is_rtl {
+                    left = -blanks;
+                } else {
+                    right = width_of(segments) + blanks;
                 }
             }
             let bounds = Bounds::new(
@@ -520,11 +599,16 @@ impl Source {
             let radius = |is_end| if is_end { mark.radius } else { px(0.) };
             let start = radius(covered.start == extent.start);
             let end = radius(covered.end == extent.end);
+            let (on_left, on_right) = if self.order.is_rtl {
+                (end, start)
+            } else {
+                (start, end)
+            };
             let corners = Corners {
-                top_left: start,
-                bottom_left: start,
-                top_right: end,
-                bottom_right: end,
+                top_left: on_left,
+                bottom_left: on_left,
+                top_right: on_right,
+                bottom_right: on_right,
             };
             let corners = corners.clamp_radii_for_quad_size(bounds.size);
             Some(fill(bounds, mark.color).corner_radii(corners))
@@ -575,6 +659,41 @@ impl Source {
         width_of(&self.shape(range, window))
     }
 
+    /// How wide the widest part is that only a narrower room breaks.
+    pub(super) fn longest_word(&self, window: &Window) -> Pixels {
+        *self.longest_word.get_or_init(|| {
+            let mut longest = px(0.);
+            let mut start = 0;
+            for line in self.text.split('\n') {
+                let mut word = start;
+                let ends = break_points(line).chain([line.len()]);
+                for end in ends.map(|end| start + end) {
+                    longest = longest.max(self.width(self.trim_end(word..end), window));
+                    word = end;
+                }
+                start += line.len() + 1;
+            }
+            longest
+        })
+    }
+
+    fn row(&self, range: Range<usize>, words: Range<usize>, window: &Window) -> BrokenRow {
+        BrokenRow {
+            width: self.width(words.clone(), window),
+            range,
+            words,
+        }
+    }
+
+    /// The last row of a line. As in a browser, the blanks at its end count if they fit.
+    fn last_row(&self, range: Range<usize>, limit: Option<Pixels>, window: &Window) -> BrokenRow {
+        let whole = self.row(range.clone(), range.clone(), window);
+        if limit.is_none_or(|limit| whole.width <= limit) {
+            return whole;
+        }
+        self.row(range.clone(), self.trim_end(range), window)
+    }
+
     fn break_line(
         &self,
         line: Range<usize>,
@@ -582,17 +701,14 @@ impl Source {
         window: &Window,
         rows: &mut Vec<BrokenRow>,
     ) {
-        let Some(limit) = width.map(|width| width + TOLERANCE) else {
-            let width = self.width(self.trim_end(line.clone()), window);
-            rows.push(BrokenRow { range: line, width });
-            return;
+        let limit = width.map(|width| width + TOLERANCE);
+        // The row is measured as a whole, as a letter can be closer to the space beside it.
+        let is_too_wide = |range| {
+            let words = self.trim_end(range);
+            limit.is_some_and(|limit| self.width(words, window) > limit)
         };
-        // Without the spaces at its end. The row is measured as a whole, as a letter can be
-        // closer to the space beside it.
-        let solid = |range| self.width(self.trim_end(range), window);
-        let width = solid(line.clone());
-        if width <= limit {
-            rows.push(BrokenRow { range: line, width });
+        if !is_too_wide(line.clone()) {
+            rows.push(self.last_row(line, limit, window));
             return;
         }
         let mut row = line.start;
@@ -601,32 +717,23 @@ impl Source {
             .map(|end| line.start + end)
             .chain([line.end])
         {
-            if chunk > row && solid(row..end) > limit {
-                rows.push(BrokenRow {
-                    range: row..chunk,
-                    width: solid(row..chunk),
-                });
+            if chunk > row && is_too_wide(row..end) {
+                rows.push(self.row(row..chunk, self.trim_end(row..chunk), window));
                 row = chunk;
             }
-            if row == chunk && solid(chunk..end) > limit {
+            if row == chunk && is_too_wide(chunk..end) {
                 // A word wider than the row breaks anywhere.
                 for (ix, grapheme) in self.text[self.trim_end(chunk..end)].grapheme_indices(true) {
                     let at = chunk + ix;
-                    if at > row && self.width(row..at + grapheme.len(), window) > limit {
-                        rows.push(BrokenRow {
-                            range: row..at,
-                            width: self.width(row..at, window),
-                        });
+                    if at > row && is_too_wide(row..at + grapheme.len()) {
+                        rows.push(self.row(row..at, row..at, window));
                         row = at;
                     }
                 }
             }
             chunk = end;
         }
-        rows.push(BrokenRow {
-            width: solid(row..line.end),
-            range: row..line.end,
-        });
+        rows.push(self.last_row(row..line.end, limit, window));
     }
 }
 
@@ -644,10 +751,11 @@ fn shape_segment(
     if run.letter_spacing != px(0.) {
         *line = Arc::new(spaced(&line, &line.text, run.letter_spacing));
     }
-    let letters = Letters::of(run, window);
+    let letters = Letters::of(&run.style.font, run.font_size, window);
     Segment {
         x,
         start,
+        is_rtl: false,
         line_height: run.line_height,
         letters,
         baseline: letters.baseline(run.line_height, window),

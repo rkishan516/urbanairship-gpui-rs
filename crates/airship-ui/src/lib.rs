@@ -49,6 +49,8 @@ pub use remote_image::{
     ImageError, ImageFit, ImageLoader, ImageState, LoadedImage, PlacedImage, RemoteImage,
     RemoteImageEvent,
 };
+#[doc(hidden)]
+pub use rich_text::text_baseline;
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 pub use round_clip::{Reach, RoundClip, paint_picture, round_clip};
 pub use scroll_area::{ScrollArea, ScrollState};

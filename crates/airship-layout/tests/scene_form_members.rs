@@ -344,3 +344,277 @@ fn reports_name_the_form_that_was_shown_or_handed_in_last() {
         "a form without a question is never shown"
     );
 }
+
+/// Forms that are handed in by themselves, each inside the one before, with a
+/// question that sets an attribute and a button that sends it.
+fn nested(mode: &str, names: &[&str]) -> Value {
+    let (name, rest) = names.split_first().unwrap();
+    let question = with(
+        text(&format!("{name} word"), "text", true),
+        json!({ "attribute_name": { "channel": name } }),
+    );
+    let send = button(
+        &format!("send {name}"),
+        json!({ "button_click": ["form_submit"] }),
+    );
+    let mut views = vec![question, send];
+    if !rest.is_empty() {
+        views.push(nested(mode, rest));
+    }
+    with(form(mode, views), json!({ "identifier": name }))
+}
+
+/// The results since the last look, each with its answers and with the
+/// attributes that went out with it.
+fn sent(stage: &mut Stage) -> Vec<(String, Vec<String>, Vec<String>)> {
+    let mut sent = Vec::new();
+    for effect in stage.take() {
+        match effect {
+            SceneEffect::Report { report, .. } if report.event_type() == "in_app_form_result" => {
+                let forms = report.body()["forms"].as_object().unwrap().clone();
+                let (name, form) = forms.into_iter().next().unwrap();
+                let answers = form["children"].as_object().unwrap().keys().cloned();
+                sent.push((name, answers.collect(), Vec::new()));
+            }
+            SceneEffect::SetAttributes(changes) => {
+                let names = changes.into_iter().map(|it| it.name.channel.unwrap());
+                sent.last_mut().unwrap().2.extend(names);
+            }
+            _ => {}
+        }
+    }
+    sent
+}
+
+#[test]
+fn forms_inside_each_other_are_sent_in_any_order() {
+    const NAMES: [&str; 3] = ["outer", "middle", "inner"];
+    for mode in MODES {
+        for order in [
+            ["outer", "middle", "inner"],
+            ["outer", "inner", "middle"],
+            ["middle", "outer", "inner"],
+            ["middle", "inner", "outer"],
+            ["inner", "outer", "middle"],
+            ["inner", "middle", "outer"],
+        ] {
+            let mut stage = Stage::new(nested(mode, &NAMES));
+            let mut open = NAMES.to_vec();
+            for form in order {
+                let word = format!("{form} word");
+                stage.type_text(&word, "yes");
+                stage.wait(2.0);
+                stage.take();
+                // The second press finds the form handed in.
+                for _ in 0..2 {
+                    stage.tap(&format!("send {form}"));
+                    stage.wait(1.0);
+                }
+                let what = format!("{mode}, {order:?}, {form}");
+                assert_eq!(
+                    sent(&mut stage),
+                    [(form.to_owned(), vec![word], vec![form.to_owned()])],
+                    "{what}"
+                );
+                open.retain(|it| *it != form);
+                for name in NAMES {
+                    let is_open = open.contains(&name);
+                    let word = format!("{name} word");
+                    assert_eq!(stage.is_enabled(&word), is_open, "{what}: {name}");
+                    let is_submitted = form_status(&stage, &word) == FormStatus::Submitted;
+                    assert_eq!(is_submitted, !is_open, "{what}: {name}");
+                }
+            }
+        }
+    }
+}
+
+/// The outer form is gone without the answers of the child form, but a form
+/// inside the child form still sends its own.
+#[test]
+fn a_child_form_stays_open_when_the_form_around_it_is_sent() {
+    for mode in MODES {
+        let inner = with(
+            form(mode, vec![text("word", "text", true), save()]),
+            json!({ "identifier": "inner" }),
+        );
+        let hand_in = button("hand in", json!({ "button_click": ["form_submit"] }));
+        let child = child_form(vec![text("street", "text", false), hand_in, inner]);
+        let views = vec![text("name", "text", false), child, submit()];
+        let mut stage = Stage::new(form(mode, views));
+        stage.wait(2.0);
+        stage.tap("send");
+        stage.wait(1.0);
+        assert_eq!(sent(&mut stage).len(), 1, "{mode}");
+        assert!(!stage.is_enabled("name"));
+        assert!(stage.is_enabled("street"), "{mode}");
+
+        stage.tap("hand in");
+        stage.wait(1.0);
+        assert_eq!(sent(&mut stage), [], "{mode}: a child form has no result");
+        assert!(!stage.is_enabled("street"), "{mode}");
+
+        stage.type_text("word", "yes");
+        stage.wait(2.0);
+        stage.tap("save");
+        stage.wait(1.0);
+        let result = ("inner".to_owned(), vec!["word".to_owned()], vec![]);
+        assert_eq!(sent(&mut stage), [result], "{mode}");
+    }
+}
+
+/// `form_enabled` could otherwise lock a form that waits for its first answer,
+/// or one whose last page was reached.
+#[test]
+fn only_its_own_submission_switches_the_questions_of_a_form_off() {
+    for behavior in [
+        "form_validation",
+        "form_submission",
+        "pager_next",
+        "pager_previous",
+    ] {
+        for mode in MODES {
+            let questions = tour(text("name", "text", true), text("more", "text", false));
+            let survey = with(
+                form(mode, vec![questions, save()]),
+                json!({ "form_enabled": [behavior] }),
+            );
+            let mut stage = Stage::new(survey);
+            let what = format!("{behavior}, {mode}");
+            assert!(stage.is_enabled("name"), "{what}");
+            stage.tap("save");
+            stage.wait(1.0);
+            assert!(stage.is_enabled("name"), "{what}, sent without an answer");
+            stage.type_text("name", "Ada");
+            stage.tap("next");
+            assert!(stage.is_enabled("more"), "{what}, last page");
+            stage.type_text("more", "yes");
+            stage.wait(2.0);
+            stage.take();
+            stage.tap("save");
+            stage.wait(1.0);
+            assert_eq!(
+                sent(&mut stage),
+                [(
+                    "survey".to_owned(),
+                    vec!["name".to_owned(), "more".to_owned()],
+                    vec![]
+                )],
+                "{what}"
+            );
+            assert!(!stage.is_enabled("more"), "{what}, sent");
+        }
+    }
+}
+
+/// Pages with a button that turns them, called `next` and the name.
+fn pages(name: &str, views: Vec<Value>) -> Value {
+    let items = views.into_iter().enumerate();
+    let items: Vec<_> = items
+        .map(|(index, view)| json!({ "identifier": format!("{name} {index}"), "view": view }))
+        .collect();
+    let next = button(
+        &format!("next {name}"),
+        json!({ "button_click": ["pager_next"] }),
+    );
+    let back = button(
+        &format!("back {name}"),
+        json!({ "button_click": ["pager_previous"] }),
+    );
+    json!({
+        "type": "pager_controller", "identifier": name,
+        "view": column(vec![json!({ "type": "pager", "items": items }), next, back]),
+    })
+}
+
+/// The Web SDK counts only the pages of the first pager and drops the answers
+/// on all others. Here those count too, from when they were reached.
+#[test]
+fn a_question_counts_once_every_pager_around_it_has_reached_its_page() {
+    let ask = |name: &str| text(name, "text", true);
+    let inner = || pages("inner", vec![ask("c"), ask("d")]);
+    let deepest = || {
+        let middle = pages("middle", vec![ask("b"), inner()]);
+        pages("outer", vec![ask("a"), middle])
+    };
+    type Steps<'a> = &'a [(&'a str, &'a [&'a str])];
+    let cases: [(&str, Value, Steps); 5] = [
+        (
+            "a pager that is the second page",
+            pages("outer", vec![ask("a"), inner()]),
+            &[
+                ("", &["a"]),
+                ("next inner", &["a"]),
+                ("next outer", &["a", "c", "d"]),
+                ("back inner", &["a", "c"]),
+                ("back outer", &["a"]),
+            ],
+        ),
+        (
+            "a question beside the inner pager",
+            pages("outer", vec![ask("a"), column(vec![ask("b"), inner()])]),
+            &[
+                ("", &["a"]),
+                ("next outer", &["a", "b", "c"]),
+                ("next inner", &["a", "b", "c", "d"]),
+            ],
+        ),
+        (
+            "a pager on the first page",
+            pages("outer", vec![inner(), ask("a")]),
+            &[
+                ("", &["c"]),
+                ("next inner", &["c", "d"]),
+                ("next outer", &["c", "d", "a"]),
+            ],
+        ),
+        (
+            "two pagers beside each other",
+            column(vec![
+                ask("z"),
+                inner(),
+                pages("other", vec![ask("a"), ask("b")]),
+            ]),
+            &[
+                ("", &["z", "c", "a"]),
+                ("next inner", &["z", "c", "d", "a"]),
+                ("next other", &["z", "c", "d", "a", "b"]),
+            ],
+        ),
+        (
+            "three levels",
+            deepest(),
+            &[
+                ("", &["a"]),
+                ("next outer", &["a", "b"]),
+                ("next middle", &["a", "b", "c"]),
+                ("next inner", &["a", "b", "c", "d"]),
+                ("back middle", &["a", "b"]),
+            ],
+        ),
+    ];
+    for (what, view, steps) in cases {
+        for mode in MODES {
+            // At each stop the answers so far have to be enough.
+            for stop in 1..=steps.len() {
+                let mut stage = Stage::new(form(mode, vec![view.clone(), submit()]));
+                for (press, _) in steps[..stop].iter().filter(|it| !it.0.is_empty()) {
+                    stage.tap(press);
+                }
+                let (press, expected) = steps[stop - 1];
+                let what = format!("{what}, {mode}, {press}");
+                assert_eq!(questions(&stage, "send"), expected, "{what}");
+                for name in expected {
+                    stage.type_text(name, "yes");
+                }
+                stage.wait(2.0);
+                stage.take();
+                stage.tap("send");
+                stage.wait(1.0);
+                let expected: Vec<_> = expected.iter().map(ToString::to_string).collect();
+                let result = ("survey".to_owned(), expected, vec![]);
+                assert_eq!(sent(&mut stage), [result], "{what}");
+            }
+        }
+    }
+}

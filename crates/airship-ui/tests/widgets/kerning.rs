@@ -93,8 +93,9 @@ fn pairs_of_letters_are_as_close_as_in_a_browser() {
             ..plain(PAIRS)
         };
         let width = width(&mut cx, text);
+        // GPUI tells it to the nearest half pixel here.
         assert!(
-            (wanted..wanted + 1.01).contains(&(width + 0.01)),
+            (width - wanted).abs() < 0.26,
             "{family} {size} {spacing}: {width} for {wanted}",
         );
     }

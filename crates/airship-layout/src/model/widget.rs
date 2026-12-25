@@ -16,14 +16,13 @@ use crate::lossy;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Label {
-    #[serde(default, deserialize_with = "lossy::field")]
     pub text: String,
     /// Localisation key. `refs` are tried first, in order.
     #[serde(default, deserialize_with = "lossy::field")]
     pub r#ref: Option<String>,
     #[serde(default, deserialize_with = "lossy::list")]
     pub refs: Vec<String>,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "lossy::field")]
     pub text_appearance: TextAppearance,
     #[serde(default, deserialize_with = "lossy::field")]
     pub markdown: MarkdownOptions,
@@ -106,7 +105,7 @@ pub struct Media {
     #[serde(default, deserialize_with = "lossy::list")]
     pub url_selectors: Vec<UrlSelector>,
     pub media_type: MediaType,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "lossy::field")]
     pub media_fit: MediaFit,
     #[serde(default, deserialize_with = "lossy::field")]
     pub position: Option<Position>,
@@ -149,6 +148,8 @@ pub struct StackOverrides {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Button {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     #[serde(flatten)]
     pub outcomes: Outcomes,

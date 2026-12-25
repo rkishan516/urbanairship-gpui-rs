@@ -80,9 +80,9 @@ iOS SDKs count the same way.
 | `stack_image_view` | images, icons and shapes over each other. A shape takes the square in the middle of its box, or what its `aspect_ratio` leaves of that square, and is cut to the box, as on the web. The shapes of a control do the same. |
 | `icon_view` | paths drawn in `draw/icon.rs`, our own drawings, as large and as heavy as the icons of the Web SDK |
 | `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. |
-| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style, alignment and `kerning` from the layout. A field for one line that has no width of its own is as wide as an `<input>`: 20 letters of its font. A field for many lines starts with one row and grows. |
-| `dropdown_input` | airship-ui `Select` |
-| `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
+| `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style, alignment and `kerning` from the layout. An SMS field with `locales` also takes the font and the size of the layout, and shows the flag of the chosen country without its prefix. A field for one line that has no width of its own is as wide as an `<input>`: 20 letters of its font. A field for many lines starts with one row and grows. A field that has no height of its own is one row high. |
+| `dropdown_input` | airship-ui `Select`. Without a width of its own it is as wide as its longest option. The arrow and the room around it grow with the `font_size` of the layout. |
+| `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control. A `toggle` with the style `switch` has a figure of 32 px in every size of the view, and the figure of the others fills a square. The Web SDK draws the figure the same in light and dark. A `_layout` type has no background and no border of its own, and the numbers of a score ignore `kerning`, as on the web. |
 | `pager` | the page, and the pages beside it while they move, see [How pages turn](#how-pages-turn) |
 | `pager_indicator`, `story_indicator` | shapes and bars. A screen reader does not find them, whatever `content_description` says, as on the web. It finds the number of the page on the pager. A dot is at most 32 px high. The bars of a story are equal and lie in a row, whatever its `direction` and `sizing` say, as on the web. |
 | controllers, `async_view_controller` | their child, or their placeholder |
@@ -164,6 +164,10 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 - A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
   select there.
+- A drag that is held near an edge of the scroll area that it began in scrolls it, sideways too. The belt is 20 px
+  wide inside each edge. Every frame scrolls by as many pixels as the pointer is past the inner side of the belt,
+  also when it is outside of the area.
+- Ctrl+A takes the page that is on screen. The Web SDK also takes the text of the next page, which nobody sees.
 - A banner whose text is dragged stays where it is.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 
@@ -240,6 +244,9 @@ the patches that later items painted over it, where that frame painted them. The
 out of its window. Such a hole shows the background of the scene around the item, and not the page or
 the video. A plain colour with an alpha below 1 is no hole. `HostPlace::shades` names it with its place,
 and the host shows it in its own window: `airship-webview` runs a script that lays it over the page.
+In the Web SDK such a layer takes the press and the wheel, whatever its alpha is, and the page hears
+nothing. So `HostPlace::shades` names clear colours too, and `airship-webview` lays a window of its own
+over that part of the page, which shows nothing and hands the mouse to the scene.
 Gradients and images that let the page through are not named.
 
 ## Known differences
@@ -257,6 +264,6 @@ Gradients and images that let the page through are not named.
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
 | Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
-| Limits | a font has at most 500 px, an icon a scale of at most 100, and a line at most 100 scores |
+| Limits | a font has at most 500 px, an icon a scale of at most 100, and a score at most 500 numbers. The Web SDK draws all numbers of a score. |
 | Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |

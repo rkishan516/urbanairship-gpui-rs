@@ -68,6 +68,12 @@ impl ScrollState {
     pub fn has_bar(&self) -> bool {
         self.0.rail.get().is_some()
     }
+
+    /// Scrolls at once by `distance` pixels, forward if it is positive. Tells whether the
+    /// content moved, which it does not beyond its ends.
+    pub fn scroll_by(&self, axis: Axis, distance: f32, window: &mut Window) -> bool {
+        self.0.jump(axis, distance, window)
+    }
 }
 
 impl Inner {

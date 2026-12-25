@@ -1,3 +1,4 @@
+mod bidi;
 mod element;
 mod layout;
 mod placement;
@@ -21,7 +22,7 @@ use crate::scroll_area::IDLE;
 pub(crate) use element::Anchor;
 use element::RichTextElement;
 pub use element::{DrawnText, TextSelection};
-pub use layout::TextPlace;
+pub use layout::{TextPlace, text_baseline};
 pub(crate) use layout::{break_points, spaced};
 
 /// How a [`TextSpan`] differs from the text style around the element.
@@ -79,6 +80,7 @@ pub struct RichText {
     fills_height: bool,
     letter_spacing: Pixels,
     raised: Pixels,
+    is_rtl: bool,
     focus_ring: FocusRing,
     on_link: Option<LinkHandler>,
     alert: Option<SharedString>,
@@ -97,6 +99,7 @@ impl RichText {
             fills_height: false,
             letter_spacing: px(0.),
             raised: px(0.),
+            is_rtl: false,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             on_link: None,
             alert: None,
@@ -124,6 +127,14 @@ impl RichText {
     /// pixel. It takes the place of [`Styled::top`].
     pub fn raised(mut self, by: Pixels) -> Self {
         self.raised = by;
+        self
+    }
+
+    /// Whether the paragraph runs from right to left, as `dir` of a browser says. The first word
+    /// of a row is at the right then, and so is the start of a text of both directions. The
+    /// alignment stays what [`Styled`] says.
+    pub fn right_to_left(mut self, is_rtl: bool) -> Self {
+        self.is_rtl = is_rtl;
         self
     }
 
@@ -185,6 +196,7 @@ pub(crate) fn plain_text(
         max_lines,
         fills_height: false,
         letter_spacing,
+        is_rtl: false,
         raised: px(0.),
         link_press: None,
         selection: None,
@@ -294,6 +306,7 @@ impl RenderOnce for RichText {
             max_lines: self.max_lines,
             fills_height: self.fills_height,
             letter_spacing: self.letter_spacing,
+            is_rtl: self.is_rtl,
             raised: self.raised - whole,
             link_press: self.on_link.is_some().then(|| pressed.clone()),
             selection: self.selection,

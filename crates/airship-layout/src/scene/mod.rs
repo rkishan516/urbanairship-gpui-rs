@@ -110,14 +110,19 @@ enum Life {
 struct Trigger {
     node: NodeId,
     index: usize,
+    /// How often it fired since the last event from outside.
+    firings: usize,
     has_fired: bool,
     /// The revision of the state that it was last matched against.
     seen_revision: u64,
 }
 
-/// Work one event may cause. Only a layout whose outcomes trigger each other
-/// in a circle reaches it.
+/// Work one event may cause. A guard against outcomes that cause each other.
 const MAX_STEPS: usize = 1000;
+/// How often one event may fire the same trigger. Triggers that set each other
+/// off never end on the web, where each firing is a task of its own. Here the
+/// host waits for them.
+const MAX_FIRINGS: usize = 8;
 /// Passes until derived state stops moving. Two or three are normal.
 const MAX_PASSES: usize = 32;
 
@@ -279,8 +284,17 @@ impl SceneState {
 
     /// Runs queued work, with derived state brought up to date in between.
     fn run_to_rest(&mut self) {
+        for trigger in &mut self.triggers {
+            trigger.firings = 0;
+        }
         self.settle();
         for _ in 0..MAX_STEPS {
+            // What a tap sets and changes again at once is of no interest to
+            // the triggers. What it leaves behind is, also if it closes the
+            // scene.
+            if self.queue.is_empty() {
+                self.refresh_triggers();
+            }
             let Some(work) = self.queue.pop_front() else {
                 return;
             };
@@ -301,7 +315,6 @@ impl SceneState {
             has_changed |= self.refresh_checks();
             has_changed |= self.refresh_forms();
             has_changed |= self.refresh_inferences();
-            self.refresh_triggers();
             has_changed |= self.refresh_toggle_layouts();
             has_changed |= self.refresh_shown();
             if !has_changed {
@@ -310,7 +323,9 @@ impl SceneState {
         }
     }
 
-    /// Fires the triggers whose state changed to what they wait for.
+    /// Fires the triggers whose state changed to what they wait for. One fires
+    /// again after the state was different, or after its reset matched. While
+    /// the reset matches it never fires.
     fn refresh_triggers(&mut self) {
         for index in 0..self.triggers.len() {
             let trigger = &self.triggers[index];
@@ -327,14 +342,15 @@ impl SceneState {
             let (view, revision) = (it.view.clone(), *revision);
             let rule = &view.common.state_triggers[trigger.index];
             let matches = |predicate: &Predicate| predicate.matches(state);
-            let is_armed =
-                !trigger.has_fired || rule.reset_when_state_matches.as_ref().is_some_and(matches);
-            let fires = is_armed && matches(&rule.trigger_when_state_matches);
+            let is_reset = rule.reset_when_state_matches.as_ref().is_some_and(matches);
+            let is_on = !is_reset && matches(&rule.trigger_when_state_matches);
+            let fires = is_on && !trigger.has_fired && trigger.firings < MAX_FIRINGS;
             if fires {
                 self.enqueue(&rule.on_trigger, &self.origin(node));
             }
             let trigger = &mut self.triggers[index];
-            trigger.has_fired = !is_armed || fires;
+            trigger.has_fired = is_on;
+            trigger.firings += usize::from(fires);
             trigger.seen_revision = revision;
         }
     }

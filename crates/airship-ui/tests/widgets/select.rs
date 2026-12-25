@@ -304,6 +304,30 @@ fn a_screen_reader_finds_the_row_that_takes_the_choice_back(cx: &mut TestAppCont
     assert_eq!(tree.matches(r#""selected": true"#).count(), 1, "{tree}");
 }
 
+/// A flag says little to a screen reader, and nobody can type it.
+#[gpui::test]
+fn an_option_is_spoken_and_found_by_its_name(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    cx.simulate_accessibility_activation();
+    select.update(cx, |select, cx| {
+        let option = |code: &str, sign: &str, name: &str| {
+            SelectOption::new(code.to_owned(), sign.to_owned()).with_name(name.to_owned())
+        };
+        let options = vec![option("de", "🇩🇪", "DE +49"), option("in", "🇮🇳", "IN +91")];
+        select.set_options(options, cx);
+    });
+    press(cx, "tab enter");
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree = tree.expect("accessibility is on");
+    assert!(tree.contains(r#""label": "IN +91""#), "{tree}");
+    cx.simulate_input("in");
+    press(cx, "enter");
+    assert_eq!(selected(&select, cx).as_deref(), Some("in"));
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree = tree.expect("accessibility is on");
+    assert!(tree.contains(r#""value": "IN +91""#), "{tree}");
+}
+
 /// As in a browser, whose control is as high without words as with them.
 #[gpui::test]
 fn a_select_keeps_its_height_without_words(cx: &mut TestAppContext) {

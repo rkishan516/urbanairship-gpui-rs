@@ -42,16 +42,35 @@ const TITLE: &str = "Airship web content test";
 type Outcome = Result<(), String>;
 
 #[test]
-#[ignore = "needs the WebView2 runtime and takes a minute"]
+#[ignore = "needs the WebView2 runtime and takes minutes"]
 fn pages_and_videos_behave_in_a_window() {
-    if apart::is_apart() {
-        in_a_window();
+    if apart::is_another_browser() {
+        apart::ask_the_user();
+    } else if apart::is_apart() {
+        in_a_window(play);
     } else {
-        apart::run("pages_and_videos_behave_in_a_window");
+        apart::run("pages_and_videos_behave_in_a_window", &[]);
     }
 }
 
-fn in_a_window() {
+/// WebView2 takes the directory of this variable, whatever the app says.
+#[test]
+#[ignore = "needs the WebView2 runtime"]
+fn pages_show_with_the_browser_data_of_the_machine() {
+    if apart::is_apart() {
+        in_a_window(play_elsewhere);
+    } else {
+        let elsewhere = concat!(env!("CARGO_TARGET_TMPDIR"), "/webview-elsewhere");
+        apart::run(
+            "pages_show_with_the_browser_data_of_the_machine",
+            &[("WEBVIEW2_USER_DATA_FOLDER", elsewhere)],
+        );
+    }
+}
+
+fn in_a_window(
+    play: impl AsyncFnOnce(Rc<Services>, &Server, &Server, &mut AsyncApp) -> Outcome + 'static,
+) {
     // What goes wrong with a page is said in warnings.
     tracing_subscriber::fmt()
         .with_max_level(LevelFilter::WARN)
@@ -91,7 +110,10 @@ macro_rules! case {
     };
 }
 
-async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut AsyncApp) -> Outcome {
+async fn open_window(
+    services: Rc<Services>,
+    cx: &mut AsyncApp,
+) -> Result<WindowHandle<Stage>, String> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(60.), px(60.)),
@@ -115,7 +137,23 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
             })
         })
     });
-    let window = opening.await.map_err(|error| error.to_string())?;
+    opening.await.map_err(|error| error.to_string())
+}
+
+async fn play_elsewhere(
+    services: Rc<Services>,
+    ours: &Server,
+    _: &Server,
+    cx: &mut AsyncApp,
+) -> Outcome {
+    let window = open_window(services, cx).await?;
+    let mut run = Run { window, cx };
+    case!(hosted::a_page_needs_no_directory_that_the_browser_does_not_use(&mut run, ours));
+    Ok(())
+}
+
+async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut AsyncApp) -> Outcome {
+    let window = open_window(services, cx).await?;
     let hands = Hands::start()?;
     let mut run = Run { window, cx };
     case!(a_page_that_is_not_on_the_list_does_not_load(
@@ -144,16 +182,28 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
         &mut run, &hands, ours
     ));
     case!(hosted::a_page_shows_through_faint_colours_that_take_the_mouse(&mut run, &hands, ours));
+    case!(hosted::a_faint_layer_takes_the_mouse_where_it_lies(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::a_faint_layer_takes_the_mouse_where_it_moved(
+        &mut run, &hands, ours
+    ));
     case!(hosted::the_disc_of_a_close_button_shows_once_over_its_page(
         &mut run, &hands, ours
     ));
     case!(hosted::a_page_opens_the_browser_for_the_user_only(
         &mut run, &hands, ours
     ));
+    case!(hosted::a_page_shows_where_nothing_may_be_deleted(
+        &mut run, ours
+    ));
     case!(hosted::an_html_message_ends_with_its_browser(
         &mut run, ours
     ));
     case!(hosted::an_html_message_without_a_browser_closes(
+        &mut run, ours
+    ));
+    case!(hosted::the_browser_of_somebody_else_may_ask_the_user(
         &mut run, ours
     ));
     Ok(())
@@ -350,7 +400,10 @@ fn web_views() -> Vec<w::HWND> {
     let _ = w::EnumThreadWindows(w::GetCurrentThreadId(), |top: w::HWND| {
         if top.GetWindowText().is_ok_and(|title| title == TITLE) {
             top.EnumChildWindows(|child: w::HWND| {
-                if child.GetParent().is_ok_and(|parent| parent == top) {
+                let is_curtain = child
+                    .GetClassName()
+                    .is_ok_and(|class| class == "AirshipCurtain");
+                if !is_curtain && child.GetParent().is_ok_and(|parent| parent == top) {
                     found.push(child);
                 }
                 true
