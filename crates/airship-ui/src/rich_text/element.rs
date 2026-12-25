@@ -1,10 +1,10 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point,
-    SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window,
-    outline, px, relative, size,
+    App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontFeatures, FontStyle,
+    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
+    Pixels, Point, SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle,
+    UnderlineStyle, Window, outline, px, relative, size,
 };
 
 use super::{
@@ -41,6 +41,7 @@ pub(super) struct RichTextElement {
     pub(super) spans: Vec<(TextSpan, Option<usize>)>,
     pub(super) max_lines: Option<usize>,
     pub(super) fills_height: bool,
+    pub(super) letter_spacing: Pixels,
     pub(super) clickable: bool,
     /// A link to outline and the colour to do it in.
     pub(super) focused_link: Option<(usize, Hsla)>,
@@ -48,7 +49,13 @@ pub(super) struct RichTextElement {
 
 impl RichTextElement {
     fn source(&self, window: &Window) -> Source {
-        let base = window.text_style();
+        let mut base = window.text_style();
+        let spacing = self.letter_spacing;
+        if spacing != px(0.) {
+            // Letters that are apart cannot be drawn as one.
+            let off = ["liga", "clig"].map(|it| (it.to_owned(), 0));
+            base.font_features = FontFeatures(Arc::new(off.into()));
+        }
         let mut end = 0;
         let mut runs: Vec<_> = self
             .spans
@@ -56,10 +63,10 @@ impl RichTextElement {
             .map(|(span, link)| {
                 let start = end;
                 end += span.text.len();
-                run(&base, &span.style, start..end, *link, window)
+                run(&base, &span.style, spacing, start..end, *link, window)
             })
             .collect();
-        let plain = run(&base, &SpanStyle::default(), 0..0, None, window);
+        let plain = run(&base, &SpanStyle::default(), spacing, 0..0, None, window);
         let line_height = plain.line_height;
         let baseline = plain.baseline(window);
         if runs.is_empty() {
@@ -98,6 +105,7 @@ impl RichTextElement {
 fn run(
     base: &TextStyle,
     span: &SpanStyle,
+    letter_spacing: Pixels,
     range: Range<usize>,
     link: Option<usize>,
     window: &Window,
@@ -139,6 +147,7 @@ fn run(
         font_size: style.font_size.to_pixels(rem),
         line_height: style.line_height.to_pixels(style.font_size, rem),
         raise: span.raise,
+        letter_spacing,
         link,
     }
 }

@@ -367,3 +367,19 @@ fn raised_and_lowered_words_are_where_a_browser_puts_them(cx: &mut TestAppContex
         );
     }
 }
+
+/// The letters of the label and of the button are 8.4 px wide.
+#[gpui::test]
+fn kerning_is_added_after_each_letter_of_labels_and_buttons(cx: &mut TestAppContext) {
+    let mut look = appearance(Some("start"));
+    look["kerning"] = json!(1);
+    let label = json!({ "type": "label", "text": "ten letter", "text_appearance": look });
+    let button = json!({
+        "type": "label_button", "identifier": "go", "label": label, "button_click": ["dismiss"],
+    });
+    for view in [label, button] {
+        let mut scene = Scene::open(cx, full(column(vec![view])));
+        let (left, right, _) = line(&mut scene);
+        assert!((right - left - 94.).abs() < 0.6, "{left} to {right}");
+    }
+}

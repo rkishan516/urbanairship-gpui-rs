@@ -1,8 +1,8 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
-    Bounds, Corners, Hsla, PaintQuad, Pixels, Point, ShapedLine, SharedString, Size, TextAlign,
-    TextRun, Window, fill, point, px, size,
+    Bounds, Corners, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
+    ShapedRun, SharedString, Size, TextAlign, TextRun, Window, fill, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -19,6 +19,7 @@ pub(super) struct Run {
     pub(super) line_height: Pixels,
     /// How far above the baseline of the row the text is.
     pub(super) raise: Pixels,
+    pub(super) letter_spacing: Pixels,
     pub(super) link: Option<usize>,
 }
 
@@ -428,9 +429,12 @@ fn shape_segment(
     x: Pixels,
     window: &Window,
 ) -> Segment {
-    let line = window
+    let mut line = window
         .text_system()
         .shape_line(text, run.font_size, styles, None);
+    if run.letter_spacing != px(0.) {
+        *line = Arc::new(spaced(&line, run.letter_spacing));
+    }
     Segment {
         x,
         start,
@@ -438,6 +442,44 @@ fn shape_segment(
         baseline: (run.line_height - line.ascent - line.descent) / 2. + line.ascent,
         raise: run.raise,
         line,
+    }
+}
+
+/// GPUI has no letter spacing, so the glyphs are moved after they are shaped. Those
+/// of one character, such as a letter and its accent, stay together.
+fn spaced(line: &ShapedLine, spacing: Pixels) -> LineLayout {
+    let starts: Vec<usize> = line.text.grapheme_indices(true).map(|it| it.0).collect();
+    let character = |glyph: &ShapedGlyph| starts.partition_point(|it| *it <= glyph.index);
+    let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+    let mut places: Vec<_> = glyphs.map(|it| (it.position.x, character(it))).collect();
+    // From left to right, which is not the order of the text in every script.
+    places.sort_by_key(|it| it.0);
+    let mut moves = HashMap::new();
+    for (_, character) in places {
+        let before = moves.len();
+        moves
+            .entry(character)
+            .or_insert_with(|| spacing * before as f32);
+    }
+    let runs = line.runs.iter().map(|run| ShapedRun {
+        font_id: run.font_id,
+        glyphs: run
+            .glyphs
+            .iter()
+            .map(|glyph| {
+                let mut glyph = glyph.clone();
+                glyph.position.x += moves[&character(&glyph)];
+                glyph
+            })
+            .collect(),
+    });
+    LineLayout {
+        font_size: line.font_size,
+        width: (line.width + spacing * moves.len() as f32).max(px(0.)),
+        ascent: line.ascent,
+        descent: line.descent,
+        runs: runs.collect(),
+        len: line.len,
     }
 }
 

@@ -65,6 +65,7 @@ pub struct RichText {
     spans: Vec<TextSpan>,
     max_lines: Option<usize>,
     fills_height: bool,
+    letter_spacing: Pixels,
     focus_ring: Hsla,
     on_link: Option<LinkHandler>,
     alert: Option<SharedString>,
@@ -79,6 +80,7 @@ impl RichText {
             spans: spans.into_iter().collect(),
             max_lines: None,
             fills_height: false,
+            letter_spacing: px(0.),
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
             on_link: None,
             alert: None,
@@ -97,6 +99,12 @@ impl RichText {
     pub fn fill_height(mut self) -> Self {
         self.base = self.base.h_full();
         self.fills_height = true;
+        self
+    }
+
+    /// Adds this much room after every character, or takes it away if negative.
+    pub fn letter_spacing(mut self, spacing: Pixels) -> Self {
+        self.letter_spacing = spacing;
         self
     }
 
@@ -182,6 +190,7 @@ impl RenderOnce for RichText {
             spans,
             max_lines: self.max_lines,
             fills_height: self.fills_height,
+            letter_spacing: self.letter_spacing,
             clickable: self.on_link.is_some(),
             focused_link,
         };

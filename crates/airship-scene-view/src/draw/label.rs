@@ -10,7 +10,7 @@ use airship_layout::model::{
 use airship_layout::scene::{LabelContent, SceneEvent};
 use airship_ui::{RichText, SpanStyle, TextSpan};
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, Role, SharedString, StyleRefinement, div, font,
+    AnyElement, Context, FontWeight, Hsla, Pixels, Role, SharedString, StyleRefinement, div, font,
     prelude::*, relative, rgb,
 };
 
@@ -128,6 +128,7 @@ impl SceneView {
         let has_link = spans.iter().any(|span| span.style.link.is_some());
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
+            .letter_spacing(self.letter_spacing(content.appearance))
             .focus_ring(self.focus_ring())
             .when_some(alert, RichText::alert);
         if has_link {
@@ -214,6 +215,11 @@ impl SceneView {
 
     pub(super) fn font_size(&self, appearance: &TextAppearance) -> f64 {
         (appearance.size() * self.text_scale()).clamp(1., LARGEST_FONT)
+    }
+
+    fn letter_spacing(&self, appearance: &TextAppearance) -> Pixels {
+        let spacing = appearance.kerning.unwrap_or(0.) * self.text_scale();
+        style::points(spacing.clamp(-LARGEST_FONT, LARGEST_FONT))
     }
 
     /// Font, colour and alignment of text.

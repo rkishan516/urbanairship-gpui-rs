@@ -14,6 +14,7 @@ struct Page {
     spans: Vec<TextSpan>,
     max_lines: usize,
     centered: bool,
+    spacing: f32,
     opened: Vec<SharedString>,
 }
 
@@ -28,11 +29,13 @@ fn page(
             spans,
             max_lines: usize::MAX,
             centered,
+            spacing: 0.,
             opened: Vec::new(),
         },
         |page, _, cx| {
             let text = RichText::new("text", page.spans.clone())
                 .max_lines(page.max_lines)
+                .letter_spacing(px(page.spacing))
                 .on_link(
                     cx.listener(|stage: &mut Stage<Page>, link: &SharedString, _, _| {
                         stage.state.opened.push(link.clone());
@@ -320,4 +323,55 @@ fn raised_and_lowered_words_leave_the_height_of_the_row_alone(cx: &mut TestAppCo
         (level - 8., 6.),
         "alone in a row"
     );
+}
+
+fn set_spacing(stage: &Entity<Stage<Page>>, spacing: f32, cx: &mut VisualTestContext) {
+    stage.update(cx, |stage, cx| {
+        stage.state.spacing = spacing;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn underlined(text: &str) -> TextSpan {
+    let style = SpanStyle {
+        underline: true,
+        ..Default::default()
+    };
+    TextSpan::new(text.to_owned(), style)
+}
+
+/// A browser counts what it adds after the last character too.
+#[gpui::test]
+fn letter_spacing_makes_a_text_longer_by_as_much_for_each_character(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![underlined("ten "), underlined("letter")], false);
+    for (spacing, width) in [(0., 60.), (1., 70.), (-1., 50.), (0.5, 65.)] {
+        set_spacing(&stage, spacing, cx);
+        assert_eq!(lines(cx), (vec![(15., width)], LINE), "{spacing}");
+    }
+}
+
+/// An accent is part of the letter before it.
+#[gpui::test]
+fn letter_spacing_does_not_part_an_accent_from_its_letter(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![underlined("e\u{301}a")], false);
+    let without = lines(cx).0[0].1;
+    set_spacing(&stage, 5., cx);
+    assert_eq!(lines(cx).0[0].1, without + 10.);
+}
+
+/// 20 characters of 6 px fit in 120 px, and 13 of 9 px.
+#[gpui::test]
+fn rows_break_and_links_are_where_letter_spacing_puts_them(cx: &mut TestAppContext) {
+    let spans = vec![span("seven words "), link("go here", "a", false)];
+    let (stage, cx) = page(cx, spans, true);
+    let height = |cx: &mut VisualTestContext| lines(cx).1;
+    assert_eq!(height(cx), LINE);
+    set_spacing(&stage, 3., cx);
+    assert_eq!(height(cx), 2. * LINE);
+    // The second row is 63 px long and in the middle of 120.
+    for (x, hits) in [(27., 0), (30., 1), (90., 2), (93., 2)] {
+        cx.simulate_click(point(px(x), px(LINE * 1.5)), Modifiers::none());
+        assert_eq!(opened(&stage, cx).len(), hits, "{x}");
+    }
 }
