@@ -18,7 +18,8 @@ use super::{Frame, Name, graphic, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
-const LINE_HEIGHT: f64 = 1.25;
+/// How high a row is in parts of the font size, unless the layout says it.
+const LINE_HEIGHT: f64 = 1.2;
 
 /// Raised and lowered text. GPUI has no baseline shift, so it is only smaller.
 const SHIFTED_SIZE: f64 = 0.7;
@@ -136,6 +137,11 @@ impl SceneView {
             }));
         }
         let size = self.font_size(content.appearance);
+        // What a layout adds to the height of a row goes below the words.
+        let raised = (line_height(content.appearance) - 1.) / 2. * size;
+        if content.appearance.line_height_multiplier.is_some() && raised > 0. {
+            words = words.top(style::points(-raised));
+        }
         let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
             let icon = icon?;
             let glyph = graphic::Layer::Glyph(graphic::glyph(&icon.icon, &self.state));
@@ -207,12 +213,10 @@ impl SceneView {
         appearance: &TextAppearance,
         cx: &mut Context<Self>,
     ) -> StyleRefinement {
-        let multiplier = appearance.line_height_multiplier.unwrap_or(1.);
-        let line_height = LINE_HEIGHT * multiplier.clamp(0.1, 10.);
         let color = appearance.color.as_ref();
         let style = StyleRefinement::default()
             .text_size(style::points(self.font_size(appearance)))
-            .line_height(relative(line_height as f32))
+            .line_height(relative(line_height(appearance) as f32))
             .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))));
         let style = style.font_weight(weight(appearance));
         let style = match (appearance.alignment, self.is_rtl()) {
@@ -337,6 +341,12 @@ fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedS
             (found.family == wanted.family).then_some(found.family)
         })
     })
+}
+
+/// How high a row is in parts of the font size.
+fn line_height(appearance: &TextAppearance) -> f64 {
+    let multiplier = appearance.line_height_multiplier;
+    multiplier.map_or(LINE_HEIGHT, |it| it.clamp(0.1, 10.))
 }
 
 /// A weight of 0 is none, as in the Android SDK.

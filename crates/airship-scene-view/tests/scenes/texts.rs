@@ -82,3 +82,37 @@ fn the_words_of_a_button_that_states_no_alignment_are_in_the_middle(cx: &mut Tes
         "{left} to {right} of {width}"
     );
 }
+
+/// How high a label of these lines is, and how far below its top the line
+/// under the first words is.
+fn height(cx: &mut TestAppContext, text: &str, look: Value) -> (f32, f32) {
+    let style = json!({ "font_size": 10, "color": hex("#000000"), "styles": ["underlined"] });
+    let look = merged(style, look);
+    let label = json!({ "type": "label", "text": text, "text_appearance": look });
+    let mut scene = Scene::open(cx, full(column(vec![label])));
+    let area = scene.at(Box::leak(text.to_owned().into_boxed_str()));
+    let line = scene.cx.update(|window, _| {
+        let line = window.painted_underlines()[0].bounds.top();
+        line.as_f32() / window.scale_factor()
+    });
+    (area.size.height.as_f32(), line - area.top().as_f32())
+}
+
+#[gpui::test]
+fn a_row_of_words_is_as_high_as_on_the_web(cx: &mut TestAppContext) {
+    let (one, _) = height(cx, "Hello", json!({}));
+    let (ten, _) = height(cx, &["Hello"; 10].join("\n"), json!({ "font_size": 14 }));
+    assert_eq!([one, ten], [12., 168.]);
+}
+
+#[gpui::test]
+fn a_line_height_adds_its_room_below_the_words(cx: &mut TestAppContext) {
+    let mut look = |multiplier: f32| {
+        let look = json!({ "line_height_multiplier": multiplier });
+        height(cx, "Hello\nyou", look)
+    };
+    let (single, words) = look(1.);
+    assert_eq!(single, 20.);
+    assert_eq!(look(1.5), (30., words));
+    assert_eq!(look(3.), (60., words));
+}
