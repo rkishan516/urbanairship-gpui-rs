@@ -67,7 +67,6 @@ impl SceneState {
                 None => json!({ "status": "idle" }),
             },
         );
-        put("$ai", json!({ "text_input_inference": false }));
         put(
             "$grids",
             json!({ "conditions": self.grid_conditions(scope.grid) }),
