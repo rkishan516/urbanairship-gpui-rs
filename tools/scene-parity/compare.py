@@ -34,6 +34,9 @@ TEXT_MARGIN = 2
 # of the box lie within this share of its smaller side.
 BOX_KINDS = ("button", "input", "dropdown")
 BOX_EDGE = 0.15
+# The letters of a text may lie this many pixels off, and this share of their ink elsewhere.
+LETTERS_OFF = 2
+LETTERS_ELSEWHERE = 0.15
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
 BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
 BORDER_REACH = 8
@@ -394,7 +397,7 @@ def inside(kind, place, picture):
     """The pixels of a node that can hold letters, without the border of a box. None when the
     picture has none of them."""
     x, y, w, h = place
-    edge = BOX_EDGE * min(w, h) if kind in BOX_KINDS else 0
+    edge = min(BOX_EDGE * min(w, h), BORDER_REACH) if kind in BOX_KINDS else 0
     box = (
         max(math.floor(x + edge), 0), max(math.floor(y + edge), 0),
         min(math.ceil(x + w - edge), picture.width), min(math.ceil(y + h - edge), picture.height),
@@ -576,6 +579,30 @@ def ink_areas(trees, picture_size):
                 yield {**named, "kind": "mark", "x": x, "y": y, "w": w, "h": h}, box, []
 
 
+def drawings_in(trees, named):
+    """The left, top, right and bottom side of what is drawn beside the letters of a control: its
+    icons, and the arrow at the right end of a dropdown."""
+    place = [named[side] for side in "xywh"]
+    x, y, w, h = place
+    if named["kind"] == "dropdown":
+        yield max(x, x + w - h), y, x + w, y + h
+    if named["kind"] in BOX_KINDS:
+        for _icon, (left, top, wide, high) in (it for tree in trees for it in shown(tree, ("icon",))):
+            if holds(place, (left, top, wide, high)):
+                yield (left - TEXT_MARGIN, top - TEXT_MARGIN,
+                       left + wide + TEXT_MARGIN, top + high + TEXT_MARGIN)
+
+
+def faults_of_letters(texts):
+    for node in texts:
+        apart_by = node["letters"]
+        if apart_by and apart_by["off"] > LETTERS_OFF:
+            yield f'the letters of {name_of(node)} lie {apart_by["off"]} pixels off'
+        elif apart_by and apart_by["elsewhere"] > LETTERS_ELSEWHERE:
+            yield (f'the letters of {name_of(node)} have another shape: '
+                   f'{apart_by["elsewhere"]:.0%} of their ink lies elsewhere')
+
+
 def compare_ink(trees, reference, candidate, tolerance):
     """The colour of each text of the trees, in the same place of both pictures."""
     texts, not_judged = [], []
@@ -596,8 +623,13 @@ def compare_ink(trees, reference, candidate, tolerance):
                 "reference": hexadecimal(grounds[0]), "candidate": hexadecimal(grounds[1]),
                 "distance": apart(*grounds),
             }
+        drawn = holes + [
+            tuple(round(side - box[at % 2]) for at, side in enumerate(sides))
+            for sides in drawings_in(trees, named)
+        ]
         texts.append({
             **named,
+            "letters": shapes.letters_apart(areas, grounds, drawn, tolerance),
             "reference": one and hexadecimal(one),
             "candidate": other and hexadecimal(other),
             "distance": apart(one, other) if one and other else 0 if one == other else 255,
@@ -850,6 +882,7 @@ def main(argv=None):
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
         above.extend(faults_of_lines(lines, options.max_ink_distance))
         above.extend(faults_of_pictures(small))
+        above.extend(faults_of_letters(ink["texts"]))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
     not_compared = None

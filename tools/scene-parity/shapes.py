@@ -38,6 +38,11 @@ SIDE_SHARE = 0.6
 # A line may be this far off in the other picture, and may have gaps there, as an underline has
 # at the letters that reach through it.
 LINE_PLAY = 2
+
+# A letter begins where it has this share of the strongest colour of its text.
+LETTER_EDGE = 0.35
+# The same letters may lie a pixel further in the other picture.
+LETTER_PLAY = 1
 # The pieces between such gaps. The bars of letters are shorter.
 PIECE_LENGTH = 8
 GAP_SHARE = 0.6
@@ -296,3 +301,46 @@ def line_colours(area, other, lengths, without=None):
     return colours_across(area, other, lengths[0], without), [
         ((box[1], box[0], box[3], box[2]), *colours) for box, *colours in down
     ]
+
+
+def coverage(area, ground, holes):
+    """How far each pixel is from the ground, as a grey picture that is black in the holes. The
+    mean of the three channels is the same for coloured and for grey edges of a letter."""
+    off = ImageChops.difference(area, Image.new("RGB", area.size, ground))
+    grey = off.convert("L", (1 / 3, 1 / 3, 1 / 3, 0))
+    for hole in holes:
+        grey.paste(0, hole)
+    return grey
+
+
+def amount(grey):
+    return sum(value * count for value, count in enumerate(grey.histogram()))
+
+
+def letters_apart(areas, grounds, holes, tolerance):
+    """How many pixels the edges of the letters in two areas lie apart, and the share of their ink
+    that lies elsewhere. The share allows for a pixel of play, and for letters that are lighter as
+    a whole. None when one of the areas has no letters."""
+    pictures = [coverage(area, ground, holes) for area, ground in zip(areas, grounds)]
+    boxes = []
+    for grey in pictures:
+        strongest = grey.getextrema()[1]
+        if strongest <= tolerance:
+            return None
+        boxes.append(grey.point(
+            [255 if value > LETTER_EDGE * strongest else 0 for value in range(256)]).getbbox())
+    off = max(abs(one - other) for one, other in zip(*boxes))
+    amounts = [amount(grey) for grey in pictures]
+    evened = []
+    for grey, own in zip(pictures, amounts):
+        room = Image.new("L", (grey.width + 2 * LETTER_PLAY, grey.height + 2 * LETTER_PLAY))
+        scale = min(amounts) / own
+        room.paste(grey.point([round(value * scale) for value in range(256)]),
+                   (LETTER_PLAY, LETTER_PLAY))
+        evened.append(room)
+    play = range(-LETTER_PLAY, LETTER_PLAY + 1)
+    elsewhere = min(
+        amount(ImageChops.difference(evened[0], ImageChops.offset(evened[1], right, down)))
+        for right in play for down in play
+    )
+    return {"off": off, "elsewhere": round(elsewhere / sum(map(amount, evened)), 4)}

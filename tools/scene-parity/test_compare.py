@@ -337,6 +337,7 @@ class Pictures(unittest.TestCase):
         self.assertEqual(
             report["ink"]["texts"],
             [{"kind": "label", "text": "text", "x": 30, "y": 20, "w": 40, "h": 12,
+              "letters": {"off": 0, "elsewhere": 0},
               "reference": "#1a1a1a", "candidate": "#ff0000", "distance": 229}],
         )
         self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
@@ -656,6 +657,62 @@ class Pictures(unittest.TestCase):
         )
 
         self.assertEqual(report["pictures"][0]["share"], 0)
+
+    def strokes(self, left=30, width=1, lean=0, top=26):
+        """A picture with ten upright strokes in a row, which lean to the right by some pixels."""
+        return picture(*[
+            (left + 4 * stroke + (lean * (9 - row)) // 9, top + row, width, 1, (0, 0, 0))
+            for stroke in range(10) for row in range(10)
+        ])
+
+    def test_letters_at_another_place_or_of_another_shape_are_above(self):
+        for changed, message in (
+            ({"left": 50}, 'the letters of button "text" lie 20 pixels off'),
+            ({"top": 31}, 'the letters of button "text" lie 5 pixels off'),
+            ({"width": 2}, 'the letters of button "text" have another shape'),
+            ({"lean": 2}, 'the letters of button "text" have another shape'),
+        ):
+            with self.subTest(changed=changed):
+                shown = self.save("tree.json", tree(("button", 22, 16, 76, 40, True)))
+                code, _report, err = self.compare(
+                    self.strokes(), self.strokes(**changed), "--reference-tree", shown,
+                    "--max-other-share", "1")
+
+                self.assertEqual(code, 1, err)
+                self.assertIn(message, err)
+
+    def test_the_same_letters_one_pixel_off_are_within(self):
+        shown = self.save("tree.json", tree(("button", 22, 16, 76, 40, True)))
+        code, report, err = self.compare(
+            self.strokes(), self.strokes(left=31, top=27), "--reference-tree", shown,
+            "--max-other-share", "1")
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(report["ink"]["texts"][0]["letters"], {"off": 1, "elsewhere": 0})
+
+    def test_the_letters_at_the_top_of_a_high_input_are_judged(self):
+        shown = self.save("tree.json", tree(("input", 22, 12, 76, 56, True)))
+        code, _report, err = self.compare(
+            self.strokes(top=21), self.strokes(top=21, lean=2), "--reference-tree", shown,
+            "--max-other-share", "1")
+        whole = self.compare(
+            self.strokes(top=21), self.strokes(top=21), "--reference-tree", shown)[1]
+
+        self.assertEqual(code, 1, err)
+        self.assertEqual(whole["ink"]["texts"][0]["reference"], "#000000")
+
+    def test_the_icon_in_a_button_and_the_arrow_of_a_dropdown_are_no_letters(self):
+        for kind, icon in (("button", ("icon", 70, 25, 14, 14, True)), ("dropdown", None)):
+            with self.subTest(kind=kind):
+                nodes = [(kind, 22, 16, 76, 40, True)] + ([icon] if icon else [])
+                shown = self.save("tree.json", tree(*nodes))
+                word = [(28 + 4 * stroke, 30, 1, 10, (0, 0, 0)) for stroke in range(4)]
+                code, report, _err = self.compare(
+                    picture(*word, (72, 28, 8, 3, (0, 0, 0))),
+                    picture(*word, (72, 28, 3, 8, (0, 0, 0))),
+                    "--reference-tree", shown)
+
+                self.assertEqual(report["ink"]["texts"][0]["letters"], {"off": 0, "elsewhere": 0})
 
     def test_words_that_only_one_tree_and_one_picture_have_are_above(self):
         bare = tree(("button", 40, 20, 40, 40, True))
