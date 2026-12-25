@@ -27,6 +27,7 @@ mod style;
 pub use check::{NotDisplayable, Obstacle, can_display};
 pub use event::SceneViewEvent;
 pub use scene_view::{SceneOptions, SceneView};
+pub use services::{HostArea, HostAreaFollower};
 pub use services::{HostNeed, HostView, SceneServices, VideoPlayer};
 
 /// Binds the keys of the controls. Call it once, before the first scene shows.

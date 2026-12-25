@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use airship::{DisplayOutcome, EmbeddedMessage, SceneSession};
+use airship::{DisplayOutcome, EmbeddedMessage, EmbeddedViews, SceneSession};
 use airship_scene_view::{SceneView, SceneViewEvent};
 use gpui::{
     App, AppContext, Context, Entity, EntityId, Subscription, Task, WeakEntity, Window, WindowId,
@@ -14,7 +14,9 @@ use crate::{
 };
 
 pub(crate) struct Slot {
-    /// What the SDK offers, the most important first.
+    id: String,
+    offers: EmbeddedViews,
+    /// What the SDK offered when the slot last looked, the most important first.
     listed: Arc<[EmbeddedMessage]>,
     /// Closed here, but the SDK still lists them.
     closed: Vec<EmbeddedMessage>,
@@ -71,29 +73,42 @@ pub(crate) fn slot(id: &str, window: &mut Window, cx: &mut App) -> Option<Entity
 
 impl Slot {
     fn new(id: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut messages = cx.airship().embedded().messages(id);
+        let offers = cx.airship().embedded().clone();
+        let mut changes = offers.messages(id);
         let follow = cx.spawn_in(window, async move |this, cx| {
-            loop {
-                let listed = messages.borrow_and_update().clone();
-                let kept = this.update(cx, |this, _| {
-                    this.closed.retain(|it| is_in(it, &listed));
-                    this.listed = listed;
-                });
-                // Fails while the app keeps the views without a window.
-                this.update_in(cx, Self::show_first).ok();
-                if kept.is_err() || messages.changed().await.is_err() {
+            while changes.changed().await.is_ok() {
+                if this.update(cx, |this, _| this.take_offers()).is_err() {
                     return;
                 }
+                // Fails while the app keeps the views without a window.
+                this.update_in(cx, Self::show_first).ok();
             }
         });
-        Self {
+        let mut this = Self {
+            id: id.to_owned(),
+            offers,
             listed: Arc::default(),
             closed: Vec::new(),
             showing: None,
             on_page: Vec::new(),
             host: None,
             _follow: follow,
-        }
+        };
+        this.refresh(window, cx);
+        this
+    }
+
+    /// Takes over what the SDK offers at this moment. The slot hears of every change by itself,
+    /// but only when GPUI runs its tasks again.
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_offers();
+        self.show_first(window, cx);
+    }
+
+    fn take_offers(&mut self) {
+        let listed = self.offers.messages(&self.id).borrow().clone();
+        self.closed.retain(|it| is_in(it, &listed));
+        self.listed = listed;
     }
 
     /// The message, if `view` is the place for it.

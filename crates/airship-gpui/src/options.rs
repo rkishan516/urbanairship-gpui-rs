@@ -26,6 +26,7 @@ pub struct Options {
     pub(crate) notification_position: (ToastEdge, ToastAlign),
     pub(crate) hooks: Hooks,
     pub(crate) before_start: Option<BeforeStart>,
+    pub(crate) embedded_selectors: Vec<(SharedString, SharedString)>,
 }
 
 /// What the app does itself.
@@ -42,6 +43,8 @@ pub(crate) struct Hooks {
     /// The app's own, or `None` to follow the window.
     pub scheme: Option<Scheme>,
     pub breakpoints: Breakpoints,
+    /// Whether a message waits for all of its custom views.
+    pub requires_custom_views: bool,
 }
 
 /// Who shows the pushes that are not silent.
@@ -100,9 +103,10 @@ pub trait SceneExtensions: 'static {
 
     /// Whether [`Self::view`] has an answer to this need. The answer for a need must not change.
     ///
-    /// Asked before a message shows. A message with a custom view that the app does not provide
-    /// is not shown at all, and neither is an HTML message without a web view. For a web page or
-    /// a video inside a scene, false puts a button there which opens it in the browser.
+    /// Asked before a message shows. An HTML message without a web view is not shown at all. For
+    /// a web page or a video inside a scene, false puts a button there which opens it in the
+    /// browser. A custom view that the app does not provide is an empty place in its message,
+    /// or keeps the message from showing with [`Options::require_custom_views`].
     fn provides(&self, _need: HostNeed<'_>) -> bool {
         false
     }
@@ -144,8 +148,10 @@ impl Options {
                 words: Words::default(),
                 scheme: None,
                 breakpoints: Breakpoints::default(),
+                requires_custom_views: false,
             },
             before_start: None,
+            embedded_selectors: Vec::new(),
         }
     }
 
@@ -268,6 +274,27 @@ impl Options {
         prepare: impl FnOnce(&Airship, &mut App) -> Result<()> + 'static,
     ) -> Self {
         self.before_start = Some(Box::new(prepare));
+        self
+    }
+
+    /// Does not show a message with a custom view unless [`SceneExtensions::provides`] says
+    /// that the app has it. By default such a message shows, and a custom view that nobody
+    /// draws is an empty place in it, as in the web SDK.
+    pub fn require_custom_views(mut self) -> Self {
+        self.hooks.requires_custom_views = true;
+        self
+    }
+
+    /// The embedded id for each name of an [`EmbeddedPlace`](crate::EmbeddedPlace), as
+    /// `embeddedViews.selectors` in the options of the web SDK.
+    /// [`EmbeddedSelectors`](crate::EmbeddedSelectors) changes them while the app runs.
+    pub fn embedded_selectors<S: Into<SharedString>, I: Into<SharedString>>(
+        mut self,
+        selectors: impl IntoIterator<Item = (S, I)>,
+    ) -> Self {
+        let selectors = selectors.into_iter();
+        let selectors = selectors.map(|(name, id)| (name.into(), id.into()));
+        self.embedded_selectors = selectors.collect();
         self
     }
 }

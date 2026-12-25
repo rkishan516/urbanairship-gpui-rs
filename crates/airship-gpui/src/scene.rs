@@ -1,6 +1,6 @@
 //! Connects a [`SceneView`] with the SDK.
 
-use std::{rc::Rc, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use airship::{
     DisplayOutcome, InAppMessage, Locale, MessageDetails, SceneSession, Scenes,
@@ -17,12 +17,81 @@ use airship_scene_view::{
 };
 use airship_ui::{ImageLoader, Scheme};
 use futures::{FutureExt, future::BoxFuture};
-use gpui::{AnyView, App, AppContext, Entity, SharedString, Window};
-use serde_json::Value;
+use gpui::{AnyView, App, AppContext, Entity, Global, SharedString, Window};
+use serde_json::{Map, Value};
 
 use crate::{options::SceneExtensions, sdk::Sdk};
 
 const RIGHT_TO_LEFT: [&str; 7] = ["ar", "ckb", "dv", "fa", "he", "ur", "yi"];
+
+/// Draws the custom views of messages, as an `InAppCustomViewDelegate` does for the web SDK.
+///
+/// ```no_run
+/// use std::{collections::HashMap, rc::Rc};
+///
+/// use airship_gpui::{CustomViewDelegate, set_custom_view_delegate};
+/// use gpui::{AnyView, App, Context, Window, div, prelude::*};
+///
+/// struct StoreMap {
+///     city: String,
+/// }
+///
+/// impl Render for StoreMap {
+///     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+///         div().child(format!("Stores in {}", self.city))
+///     }
+/// }
+///
+/// struct ShopViews;
+///
+/// impl CustomViewDelegate for ShopViews {
+///     fn custom_view_shown(
+///         &self,
+///         name: &str,
+///         properties: &HashMap<String, String>,
+///         _: &mut Window,
+///         cx: &mut App,
+///     ) -> Option<AnyView> {
+///         if name != "store_map" {
+///             return None;
+///         }
+///         let city = properties.get("city")?.clone();
+///         Some(cx.new(|_| StoreMap { city }).into())
+///     }
+/// }
+///
+/// fn draw_custom_views(cx: &mut App) {
+///     set_custom_view_delegate(Some(Rc::new(ShopViews)), cx);
+/// }
+/// ```
+pub trait CustomViewDelegate: 'static {
+    /// Called once for each custom view of a message, when its place is first drawn, with the
+    /// name and the properties that the message gives it. The values are text, as on the web.
+    /// A value that is not text in the message comes as its JSON.
+    ///
+    /// The view fills the place of the custom view, and is dropped when the message closes.
+    /// `None` leaves the place empty.
+    fn custom_view_shown(
+        &self,
+        name: &str,
+        properties: &HashMap<String, String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyView>;
+}
+
+struct CustomViews(Option<Rc<dyn CustomViewDelegate>>);
+
+impl Global for CustomViews {}
+
+/// Sets who draws the custom views of messages from now on, or nobody with `None`. There is one
+/// delegate at a time, and the app may set it at any time, also before [`init`](crate::init).
+///
+/// A custom view that is on screen keeps what it has. One that nobody draws is an empty place
+/// in its message, so set the delegate before the first message can show.
+pub fn set_custom_view_delegate(delegate: Option<Rc<dyn CustomViewDelegate>>, cx: &mut App) {
+    cx.set_global(CustomViews(delegate));
+}
 
 /// The scene that shows a message, also one of the older kinds.
 pub(crate) fn layout_of(message: &InAppMessage) -> Result<AirshipLayout, String> {
@@ -46,6 +115,7 @@ pub(crate) fn open(
         scenes: airship.scenes().clone(),
         images: sdk.images.clone(),
         extensions: sdk.hooks.scenes.clone(),
+        requires_custom_views: sdk.hooks.requires_custom_views,
     });
     let user = airship.channel().id();
     let user = user.as_ref().map_or("", |id| id.as_str());
@@ -127,6 +197,7 @@ struct Services {
     scenes: Scenes,
     images: ImageLoader,
     extensions: Rc<dyn SceneExtensions>,
+    requires_custom_views: bool,
 }
 
 impl SceneServices for Services {
@@ -151,10 +222,39 @@ impl SceneServices for Services {
     }
 
     fn provides(&self, need: HostNeed<'_>) -> bool {
-        self.extensions.provides(need)
+        match need {
+            // The web SDK shows a message whose custom view nobody draws, with that place empty.
+            HostNeed::CustomView(_) if !self.requires_custom_views => true,
+            _ => self.extensions.provides(need),
+        }
     }
 
     fn host_view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+        let HostView::Custom { name, properties } = &view else {
+            return self.extensions.view(view, window, cx);
+        };
+        let delegate = cx.try_global::<CustomViews>().and_then(|it| it.0.clone());
+        let drawn = delegate.and_then(|delegate| {
+            delegate.custom_view_shown(name, &as_texts(properties), window, cx)
+        });
+        if drawn.is_some() {
+            return drawn;
+        }
+        // Extensions written for the stricter rule expect only the names that they provide.
+        if !self.extensions.provides(HostNeed::CustomView(name)) {
+            return None;
+        }
         self.extensions.view(view, window, cx)
     }
+}
+
+fn as_texts(properties: &Map<String, Value>) -> HashMap<String, String> {
+    let text = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let pairs = properties.iter();
+    pairs
+        .map(|(key, value)| (key.clone(), text(value)))
+        .collect()
 }
