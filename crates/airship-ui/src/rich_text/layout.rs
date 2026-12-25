@@ -196,6 +196,12 @@ impl Flow {
         size(self.size.width.ceil(), self.size.height - px(0.01))
     }
 
+    /// How many rows there are, if each is as high as the line height of the text.
+    pub(super) fn even_rows(&self, source: &Source) -> Option<usize> {
+        let is_even = |row: &Row| (row.height - source.line_height).abs() < px(0.01);
+        self.rows.iter().all(is_even).then_some(self.rows.len())
+    }
+
     /// The link under a position relative to the top left of the text.
     pub(super) fn link_at(&self, source: &Source, position: Point<Pixels>) -> Option<usize> {
         let row = self

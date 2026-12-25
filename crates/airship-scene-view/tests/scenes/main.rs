@@ -17,6 +17,7 @@ mod host_style;
 mod inference;
 mod modal;
 mod pagers;
+mod rows;
 mod sample;
 mod selection;
 mod support;
