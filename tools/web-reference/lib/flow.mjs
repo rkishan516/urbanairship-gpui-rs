@@ -28,6 +28,7 @@ export const SHARED_OPS = {
   shot: ['name'],
   click: ['text'],
   drag: oneOf(['from', 'to'], ['points']),
+  wheel: ['at'],
   type: ['label', 'text'],
   key: ['key'],
 };
@@ -47,11 +48,13 @@ const POINTS = {
   fits: (value) => Array.isArray(value) && value.length >= 2 && value.every((each) => numbers(each, 3)),
 };
 const COUNT = { looks: 'a whole number from 1', fits: (value) => Number.isInteger(value) && value >= 1 };
+const NUMBER = { looks: 'a number', fits: (value) => typeof value === 'number' };
 const TIME = { looks: 'a number from 0', fits: (value) => typeof value === 'number' && value >= 0 };
 
 /** What the members of the steps for the mouse look like. */
 const SHAPES = {
   drag: { from: POINT, to: POINT, points: POINTS, steps: COUNT, step_ms: TIME, hold_ms: TIME },
+  wheel: { at: POINT, dx: NUMBER, dy: NUMBER },
 };
 
 export const KEYS = ['Escape', 'Enter', 'Tab', 'ArrowLeft', 'ArrowRight', 'Space'];

@@ -247,6 +247,18 @@ test('a drag needs its two ends or its list of points, in the shape a point has'
   });
 });
 
+test('a wheel step needs the point it turns over, and its amounts are numbers', () => {
+  resolveFlow(flowWith([{ op: 'wheel', at: [240, 300] }, { op: 'wheel', at: [240, 300], dx: 120, dy: -40 }]), {});
+  const flow = flowWith([{ op: 'wheel', dy: 120 }, { op: 'wheel', at: 240 }, { op: 'wheel', at: [240, 300], dx: '1', dy: null }]);
+  assert.throws(() => resolveFlow(flow, {}), (error) => {
+    assert.match(error.message, /step 0 \(wheel\): "at" is missing/);
+    assert.match(error.message, /step 1 \(wheel\): "at" is not \[x, y\]/);
+    assert.match(error.message, /step 2 \(wheel\): "dx" is not a number/);
+    assert.match(error.message, /step 2 \(wheel\): "dy" is not a number/);
+    return true;
+  });
+});
+
 test('a site that is neither eu, us nor a URL is refused', () => {
   assert.throws(() => resolveFlow(flowWith([], { site: 'asia' }), {}), /config\.site is "asia"/);
   assert.equal(resolveFlow(flowWith([], { site: 'us' }), {}).config.site, 'us');

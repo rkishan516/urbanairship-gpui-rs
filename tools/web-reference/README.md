@@ -87,6 +87,8 @@ It starts headless Edge with a new profile and a DevTools connection, at 480x640
 
 The harness page loads the SDK the way Airship's documented snippet does, from `https://aswpsdkeu.com/notify/v2/ua-sdk.min.js` for site `eu` or `https://aswpsdkus.com/notify/v2/ua-sdk.min.js` for site `us`. The page has no real host. The tool answers every request to the page's origin itself through the DevTools Fetch domain, so `--origin http://tauri.localhost` works without any server. A path, a query and a fragment in `--origin` are where the page is loaded, for example `--origin "http://localhost:8080/shop/shoes?size=9#top"`. They are part of that one argument because Git Bash on Windows rewrites an argument that starts with a slash.
 
+The page is the only entry in the browser's history, as in an app window. With an entry before it, the browser would take a wide turn of the wheel to the left as the gesture to go back, and the page would be gone.
+
 The SDK is created with the options of the flow's `config`, in this shape:
 
 ```json
@@ -137,7 +139,7 @@ Measured with Web SDK 2.25.2 in Edge 159.
 | `dom-<name>.txt` | the elements the SDK added to the page, as an outline |
 | `harness.log` | what the tool did, with times |
 
-A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `drag` waits for the same before it presses. A `click` or `type` waits up to 3 seconds for its target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
+A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `drag` and a `wheel` wait for the same before they start. A `click` or `type` waits up to 3 seconds for its target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
 
 ## The mock server's flags
 
@@ -239,6 +241,7 @@ A recording holds the time zone and the locale of the machine the browser ran on
 | `shot` | `name` | |
 | `click` | `text`, `index` from 0 | |
 | `drag` | `from`, `to`, `steps`, `step_ms`, `hold_ms`, or `points`, `hold_ms` | |
+| `wheel` | `at`, `dx`, `dy` | |
 | `type` | `label`, `text` | |
 | `key` | `key` | `Escape`, `Enter`, `Tab`, `ArrowLeft`, `ArrowRight`, `Space` |
 
@@ -254,6 +257,8 @@ A recording holds the time zone and the locale of the machine the browser ran on
 A drag with a shape has `points` instead, a list of `[x, y, ms]`. It presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is a wait between the press and the first move, on top of the second point's own `ms`. Such a drag rests at its end only when `hold_ms` says so.
 
 A `drag` returns `late_ms`, the longest delay of any of its events. The page saw a slower movement than the step describes when that number is large.
+
+`wheel` turns the mouse wheel once over the point `at`. `dx` and `dy` are pixels as a browser counts them, 0 and 120 by default. A positive `dy` shows what is further down.
 
 Two ops exist only here, and a flow that uses one cannot be run by the other tools. `web.eval` has `expression`, the body of `async (sdk) => { ... }`, and an optional `save_as`. `web.click_at` has `x` and `y`, for what has no name, such as the shade around a modal.
 

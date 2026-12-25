@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { launchEdge } from './lib/cdp.mjs';
 import { loadFlow, sdkOptions } from './lib/flow.mjs';
 import { harnessPage, pageLibrary, SDK_OPS } from './lib/page.mjs';
-import { dragEvents } from './lib/pointer.mjs';
+import { dragEvents, wheelEvent } from './lib/pointer.mjs';
 import { Recorder, redactor } from './lib/recording.mjs';
 
 export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
@@ -800,6 +800,12 @@ async function run(options) {
       }
       return { late_ms: late };
     },
+    wheel: async (step) => {
+      const event = wheelEvent(step);
+      await motionEnds();
+      await pointAt(event.x, event.y);
+      await send('Input.dispatchMouseEvent', event);
+    },
     type: async (step) => {
       const target = await targetOf(
         step,
@@ -864,6 +870,9 @@ async function run(options) {
       const state = await evaluate('`${document.readyState}, ${window.__webref?.loader}, UA is ${typeof window.UA}, at ${location.href}`', 3000).catch((inner) => inner.message);
       throw new Error(`the SDK did not load: ${error.message} (${state})`);
     });
+    // An app window has no page to go back to. Here the wheel would reach `about:blank`: a wide turn
+    // to the left is the browser's gesture for the page before.
+    await send('Page.resetNavigationHistory');
 
     let stopped = null;
     for (const [index, step] of flow.steps.entries()) {

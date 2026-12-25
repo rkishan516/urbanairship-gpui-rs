@@ -1,8 +1,8 @@
-// When each mouse event of a drag reaches the page, from the numbers in its step.
+// Which mouse events a step sends to the page, and when, from the numbers in the step.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dragEvents } from '../lib/pointer.mjs';
+import { dragEvents, wheelEvent } from '../lib/pointer.mjs';
 
 const moments = (step) => dragEvents(step).map(({ at_ms, type, x, y }) => [at_ms, type, x, y]);
 
@@ -43,4 +43,9 @@ test('the left button is down from the press until the release', () => {
     ['mouseMoved', 1],
     ['mouseReleased', 0],
   ]);
+});
+
+test('a wheel step turns 120 pixels down unless it names its own amounts', () => {
+  assert.deepEqual(wheelEvent({ at: [240, 300] }), { type: 'mouseWheel', x: 240, y: 300, deltaX: 0, deltaY: 120 });
+  assert.deepEqual(wheelEvent({ at: [30, 40], dx: 50, dy: -60 }), { type: 'mouseWheel', x: 30, y: 40, deltaX: 50, deltaY: -60 });
 });

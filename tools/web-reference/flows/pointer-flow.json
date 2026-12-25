@@ -19,6 +19,12 @@
     {"op": "key", "key": "ArrowRight"},
     {"op": "wait", "ms": 800},
     {"op": "shot", "name": "arrow-key"},
+    {"op": "wheel", "at": [240, 300], "dx": 120, "dy": 0},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "wheel-sideways"},
+    {"op": "wheel", "at": [240, 300], "dx": 0, "dy": 120},
+    {"op": "wait", "ms": 800},
+    {"op": "shot", "name": "wheel-down"},
     {"op": "drag", "from": [400, 300], "to": [220, 300]},
     {"op": "wait", "ms": 800},
     {"op": "shot", "name": "long-drag"}
