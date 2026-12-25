@@ -103,7 +103,6 @@ impl Evaluator {
                 Answer::Missing => return Ok(None),
                 Answer::Found(found) => {
                     decision.eligible = found.is_eligible;
-                    decision.reporting = found.reporting_metadata.unwrap_or(decision.reporting);
                     variables = found.variables.or(variables);
                 }
             }

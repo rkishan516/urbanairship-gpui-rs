@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     edits::{AudienceEdits, RecentEdits},
     engine::{Engine, Queued, State},
-    lanes::{Lane, Step, is_refusal},
+    lanes::{Lane, Step, gathering, is_refusal},
 };
 
 const CREATE_PATH: &str = "/api/web-channels";
@@ -153,7 +153,8 @@ impl Engine {
         answer.await.unwrap_or(Err(Error::Shutdown))
     }
 
-    pub(crate) async fn channel_step(&self) -> Step {
+    /// `hurry` sends edits without waiting for others to join them.
+    pub(crate) async fn channel_step(&self, hurry: bool) -> Step {
         let (plan, waiters) = {
             let mut state = self.state();
             let waiters = std::mem::take(&mut state.registration_waiters);
@@ -181,7 +182,7 @@ impl Engine {
             }
             Plan::UpToDate(next) => {
                 answer(Ok(()));
-                self.send_channel_edits(next).await
+                self.send_channel_edits(next, hurry).await
             }
         }
     }
@@ -313,7 +314,7 @@ impl Engine {
         })
     }
 
-    async fn send_channel_edits(&self, next_registration: Option<Duration>) -> Step {
+    async fn send_channel_edits(&self, next_registration: Option<Duration>, hurry: bool) -> Step {
         let idle = Step::Idle(next_registration);
         let (id, Queued { seq, op: edits }) = {
             let mut state = self.state();
@@ -326,6 +327,10 @@ impl Engine {
             ) else {
                 return idle;
             };
+            let queued = state.channel.edits.len();
+            if !hurry && let Some(rest) = gathering(queued, state.last_edit_ms, self.now_ms()) {
+                return Step::Idle(Some(next_registration.map_or(rest, |next| next.min(rest))));
+            }
             state.channel_edits_in_flight = Some(head.seq);
             (id, head)
         };

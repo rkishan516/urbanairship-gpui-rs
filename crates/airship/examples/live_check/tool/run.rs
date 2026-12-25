@@ -39,7 +39,8 @@ const CALL_LIMIT: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(750);
 /// A call that only queues its work returns before the SDK sends anything. Each step is given
 /// this long without a request before the next one begins: a request is then listed under the
-/// step that set it off, and it has its answer before the run goes on or ends.
+/// step that set it off, and it has its answer before the run goes on or ends. The SDK gathers
+/// events and edits for longer than this. They leave later, together as in an app.
 const FOLLOW: Duration = Duration::from_millis(150);
 /// A step is not followed for longer than this. A request that takes longer is still listed
 /// under the step in which it started.
