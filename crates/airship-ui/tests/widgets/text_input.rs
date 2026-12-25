@@ -682,6 +682,45 @@ fn a_frame_costs_the_same_with_all_of_a_long_text_selected(cx: &mut TestAppConte
     }
 }
 
+/// A click in such a text used to panic, and its first row showed its last words.
+#[cfg(windows)]
+#[test]
+fn wrapped_text_from_right_to_left_keeps_its_order_and_takes_clicks() {
+    let words = "שלום עולם ספר ים בית ".repeat(4);
+    for (spacing, before) in [(0., ""), (1.5, ""), (0., "one two ")] {
+        let mut cx = crate::kerning::directwrite();
+        let (_, input, cx) = form(&mut cx, true);
+        let text = format!("{before}{}", words.trim_end());
+        input.update(cx, |input, cx| {
+            input.set_style(|style| style.h(px(100.)).p(px(5.)).font_family("Arial"), cx);
+            input.set_letter_spacing(px(spacing), cx);
+            input.set_text(&text, cx);
+        });
+        cx.simulate_keystrokes("ctrl-a");
+        cx.run_until_parked();
+        let color = InputColors::default().selection.into();
+        let quads = cx.update(|window, _| window.painted_quads());
+        let rows = quads.iter().filter(|it| it.background == color);
+        let rows: Vec<_> = rows.map(|it| it.bounds.size.width.0 / 2.).collect();
+        assert!(rows.len() > 1, "{rows:?}");
+        let (last, full) = rows.split_last().expect("rows");
+        assert!(full.iter().all(|width| *width > 140.), "{rows:?}");
+        assert!(*last > 10. && *last < 190., "{rows:?}");
+
+        let mut starts = Vec::new();
+        for row in 0..rows.len() {
+            for x in [6., 60., 120., 180.] {
+                let y = 5. + LINE * (row as f32 + 0.5);
+                cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+                cx.run_until_parked();
+                starts.push((row, selection(&input, cx)[0]));
+            }
+        }
+        let sorted = starts.is_sorted_by(|a, b| a.0 == b.0 || a.1 < b.1);
+        assert!(sorted, "a row below holds later text: {starts:?}");
+    }
+}
+
 #[gpui::test]
 fn the_bar_scrolls_the_text_and_leaves_the_caret(cx: &mut TestAppContext) {
     let (input, cx) = full(cx);

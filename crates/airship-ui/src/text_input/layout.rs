@@ -27,6 +27,8 @@ const NEWLINE_WIDTH: Pixels = px(6.);
 
 struct Row {
     line: usize,
+    /// Which hard line of the text it belongs to.
+    paragraph: usize,
     range: Range<usize>,
     /// The glyphs of the row, each as the place of its run in the line and its own in the run.
     glyphs: Range<(usize, usize)>,
@@ -48,6 +50,40 @@ pub(super) struct TextShape {
     pub(super) letter_spacing: Pixels,
 }
 
+impl TextShape {
+    /// Breaks a line in which some text runs from right to left into rows, each a line of its own.
+    /// GPUI breaks a line from left to right on the screen, so such text would end on the first
+    /// row and start on the last.
+    fn parts(&self, line: WrappedLine, width: Pixels, window: &Window) -> Vec<WrappedLine> {
+        let edges = edges(&line.unwrapped_layout);
+        let x = |at| {
+            let after = edges.partition_point(|(index, _)| *index < at);
+            after.checked_sub(1).map_or(px(0.), |ix| edges[ix].1)
+        };
+        let mut starts = row_starts(&line.text, x, width);
+        starts.insert(0, 0);
+        let ends = starts.iter().skip(1).copied().chain([line.len()]);
+        let shape_part = |(start, end): (usize, usize)| {
+            let run = TextRun {
+                len: end - start,
+                ..self.runs[0].clone()
+            };
+            let text = SharedString::from(line.text[start..end].to_owned());
+            let shaped = window
+                .text_system()
+                .shape_text(text, self.font_size, &[run], None, None);
+            let mut part = shaped.ok()?.pop()?;
+            if self.letter_spacing != px(0.) {
+                space(&mut part, self.letter_spacing, None);
+            }
+            Some(part)
+        };
+        let ranges = starts.iter().copied().zip(ends);
+        let parts: Option<Vec<_>> = ranges.map(shape_part).collect();
+        parts.unwrap_or_else(|| vec![line])
+    }
+}
+
 /// Shaped text split into visual rows. Positions are relative to the top left of the text.
 pub(super) struct TextLayout {
     pub(super) text: SharedString,
@@ -64,7 +100,7 @@ pub(super) struct TextLayout {
 impl TextLayout {
     pub(super) fn new(shape: &TextShape, wrap_width: Option<Pixels>, window: &Window) -> Self {
         let is_spaced = shape.letter_spacing != px(0.);
-        let mut shaped = window
+        let shaped = window
             .text_system()
             .shape_text(
                 shape.text.clone(),
@@ -74,18 +110,30 @@ impl TextLayout {
                 None,
             )
             .unwrap_or_default();
-        if is_spaced {
-            for line in &mut shaped {
-                space(line, shape.letter_spacing, wrap_width);
-            }
-        }
         let mut lines = Vec::with_capacity(shaped.len());
         let mut rows = Vec::with_capacity(shaped.len());
         let mut start = 0;
-        for line in shaped {
-            push_rows(&mut rows, lines.len(), start, &line);
+        for (paragraph, mut line) in shaped.into_iter().enumerate() {
             let next = start + line.len() + 1;
-            lines.push((start, line));
+            let split_at = wrap_width.filter(|_| runs_backward(&line.unwrapped_layout));
+            if is_spaced {
+                let wrap_width = wrap_width.filter(|_| split_at.is_none());
+                space(&mut line, shape.letter_spacing, wrap_width);
+            }
+            let parts = match split_at {
+                Some(width) => shape.parts(line, width, window),
+                None => vec![line],
+            };
+            let last = parts.len() - 1;
+            for (ix, part) in parts.into_iter().enumerate() {
+                push_rows(&mut rows, (paragraph, lines.len()), start, &part);
+                if let Some(row) = rows.last_mut() {
+                    row.wraps = ix < last;
+                }
+                let end = start + part.len();
+                lines.push((start, part));
+                start = end;
+            }
             start = next;
         }
         let decorations = shape.runs.iter().map(|run| DecorationRun {
@@ -194,7 +242,7 @@ impl TextLayout {
         let page = ((height * PAGE / self.line_height) as usize).max(1);
         let is_wanted = |ix: &usize| match leap {
             Leap::Row => true,
-            Leap::Paragraph => self.rows[*ix].line != self.rows[from].line,
+            Leap::Paragraph => self.rows[*ix].paragraph != self.rows[from].paragraph,
             Leap::Page => ix.abs_diff(from) == page,
         };
         let (row, end) = if down {
@@ -318,6 +366,29 @@ impl TextLayout {
     }
 }
 
+/// Whether some glyphs stand left of glyphs of earlier text.
+fn runs_backward(line: &LineLayout) -> bool {
+    let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+    !glyphs.is_sorted_by_key(|glyph| glyph.index)
+}
+
+/// The glyphs of a line in the order of the text, each with the width of the text up to its end.
+fn edges(line: &LineLayout) -> Vec<(usize, Pixels)> {
+    let glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter());
+    let ends = glyphs.clone().map(|glyph| glyph.position.x).skip(1);
+    let widths = glyphs
+        .zip(ends.chain([line.width]))
+        .map(|(glyph, end)| (glyph.index, end - glyph.position.x));
+    let mut edges: Vec<_> = widths.collect();
+    edges.sort_by_key(|(index, _)| *index);
+    let mut sum = px(0.);
+    for (_, width) in &mut edges {
+        sum += *width;
+        *width = sum;
+    }
+    edges
+}
+
 /// Moves the letters of a line apart, and wraps it only then.
 fn space(line: &mut WrappedLine, spacing: Pixels, wrap_width: Option<Pixels>) {
     let layout = spaced(&line.unwrapped_layout, &line.text, spacing);
@@ -372,7 +443,12 @@ fn row_starts(text: &str, x: impl Fn(usize) -> Pixels, width: Pixels) -> Vec<usi
     starts
 }
 
-fn push_rows(rows: &mut Vec<Row>, line_ix: usize, line_start: usize, line: &WrappedLine) {
+fn push_rows(
+    rows: &mut Vec<Row>,
+    (paragraph, line_ix): (usize, usize),
+    line_start: usize,
+    line: &WrappedLine,
+) {
     let mut start = line_start;
     let mut x = px(0.);
     let mut first = (0, 0);
@@ -382,6 +458,7 @@ fn push_rows(rows: &mut Vec<Row>, line_ix: usize, line_start: usize, line: &Wrap
         let next = (boundary.run_ix, boundary.glyph_ix);
         rows.push(Row {
             line: line_ix,
+            paragraph,
             range: start..end,
             glyphs: first..next,
             unwrapped_x: x,
@@ -395,6 +472,7 @@ fn push_rows(rows: &mut Vec<Row>, line_ix: usize, line_start: usize, line: &Wrap
     }
     rows.push(Row {
         line: line_ix,
+        paragraph,
         range: start..line_start + line.len(),
         glyphs: first..(line.unwrapped_layout.runs.len(), 0),
         unwrapped_x: x,
