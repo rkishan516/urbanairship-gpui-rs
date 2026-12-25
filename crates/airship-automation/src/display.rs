@@ -77,8 +77,10 @@ impl MessageDetails {
 /// seconds is given up.
 #[async_trait]
 pub trait DisplayDelegate: Send + Sync + 'static {
-    /// Return false to hold the message back. It is asked again after a while, when another
-    /// message closes, and when the screen changes. No answer in time counts as false.
+    /// Return false to hold the message back. It is asked again fifteen seconds later, when
+    /// another message closes, when the screen changes and when the app comes to the front. It is
+    /// asked at once after `InAppAutomation::resume` and
+    /// `InAppAutomation::notify_display_conditions_changed`. No answer in time counts as false.
     async fn is_ready_to_display(&self, _message: &MessageDetails) -> bool {
         true
     }
