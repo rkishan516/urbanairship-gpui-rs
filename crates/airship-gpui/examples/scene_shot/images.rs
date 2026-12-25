@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use url::Url;
 
-use crate::result::Fetched;
+use crate::{pictures::Pictures, result::Fetched};
 
 /// How long no request may have started for the run to count as idle.
 const QUIET: Duration = Duration::from_millis(500);
@@ -62,13 +62,15 @@ impl Drop for InFlight {
     }
 }
 
-/// Sends requests on, counts them, and writes down those that do not go to the mock server.
+/// Sends requests on, counts them, and writes down those that do not go to the mock server. An
+/// address with a picture from disk is answered here.
 pub struct Watched {
     pub inner: Arc<dyn Transport>,
     pub activity: Arc<Activity>,
     pub log: Fetches,
     /// The address of the mock server, which keeps its own record.
     pub mock: Option<Url>,
+    pub pictures: Arc<Pictures>,
 }
 
 #[async_trait]
@@ -76,8 +78,21 @@ impl Transport for Watched {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse> {
         let _in_flight = self.activity.begin();
         let url = request.url.clone();
-        let response = self.inner.send(request).await;
-        if !self.goes_to_the_mock(&url) {
+        let goes_to_the_mock = self.goes_to_the_mock(&url);
+        let picture = self
+            .pictures
+            .get(&url)
+            .filter(|_| request.method == Method::Get && !goes_to_the_mock);
+        let from_file = picture.is_some();
+        let response = match picture {
+            Some(picture) => Ok(HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: picture.to_vec(),
+            }),
+            None => self.inner.send(request).await,
+        };
+        if !goes_to_the_mock {
             let entry = match &response {
                 Ok(response) => Fetched {
                     url,
@@ -85,6 +100,7 @@ impl Transport for Watched {
                     status: Some(response.status),
                     bytes: response.body.len(),
                     from_cache: false,
+                    from_file,
                     error: None,
                 },
                 Err(error) => Fetched {
@@ -93,6 +109,7 @@ impl Transport for Watched {
                     status: None,
                     bytes: 0,
                     from_cache: false,
+                    from_file,
                     error: Some(error.to_string()),
                 },
             };
@@ -118,15 +135,18 @@ fn push(log: &Fetches, entry: Fetched) {
 }
 
 /// Loads the images of a scene file. With `cache`, an image that was loaded before comes from
-/// that folder, so that a second run draws the same picture without the network.
+/// that folder, so that a second run draws the same picture without the network. A run with
+/// pictures from disk adds nothing to it, else a later run could take one of them for the image.
 pub fn loader(
     runtime: Runtime,
     transport: Arc<dyn Transport>,
     cache: Option<PathBuf>,
+    pictures: Arc<Pictures>,
     log: Fetches,
 ) -> ImageLoader {
     Arc::new(move |url: String| {
-        let (transport, cache, log) = (transport.clone(), cache.clone(), log.clone());
+        let (transport, pictures, log) = (transport.clone(), pictures.clone(), log.clone());
+        let cache = cache.clone().filter(|_| pictures.get(&url).is_none());
         let image = runtime.run(async move {
             let Some(file) = cache.map(|folder| folder.join(file_name(&url))) else {
                 return fetch(&*transport, &url).await;
@@ -140,13 +160,16 @@ pub fn loader(
                         status: None,
                         bytes: bytes.len(),
                         from_cache: true,
+                        from_file: false,
                         error: None,
                     },
                 );
                 return Ok(bytes);
             }
             let bytes = fetch(&*transport, &url).await?;
-            keep(&file, &bytes);
+            if pictures.is_empty() {
+                keep(&file, &bytes);
+            }
             Ok(bytes)
         });
         async move { Ok(image.await?) }.boxed()
@@ -211,6 +234,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
+    use crate::pictures::Picture;
 
     /// Answers with what the test queued, and remembers what was asked.
     #[derive(Default)]
@@ -256,6 +280,7 @@ mod tests {
             activity: activity.clone(),
             log: log.clone(),
             mock: mock.map(|url| Url::parse(url).unwrap()),
+            pictures: Arc::default(),
         });
         (watched, activity, log)
     }
@@ -329,6 +354,48 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_from_disk_answers_a_get_of_its_own_address_and_nothing_else() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.gif");
+        std::fs::write(&file, b"GIF89a").unwrap();
+        let mock = "http://127.0.0.1:4010";
+        let own = "https://images.example/a";
+        let given = [own.to_owned(), format!("{mock}/a")].map(|url| Picture {
+            url: url.parse().unwrap(),
+            file: file.clone(),
+        });
+        let canned = Canned::with((0..3).map(|_| answer(404, b"gone")).collect());
+        let (transport, _activity, log) = watched(canned.clone(), Some(mock));
+        let transport = Watched {
+            inner: canned.clone(),
+            activity: transport.activity.clone(),
+            log: log.clone(),
+            mock: transport.mock.clone(),
+            pictures: Arc::new(Pictures::read(&given).unwrap()),
+        };
+
+        let bodies = futures::executor::block_on(Runtime::new().unwrap().run(async move {
+            let mut post = get(own);
+            post.method = Method::Post;
+            let mut bodies = Vec::new();
+            for request in [
+                get(own),
+                post,
+                get("https://images.example/b"),
+                get(&format!("{mock}/a")),
+            ] {
+                bodies.push(transport.send(request).await?.body);
+            }
+            Ok(bodies)
+        }));
+
+        assert_eq!(bodies.unwrap(), [&b"GIF89a"[..], b"gone", b"gone", b"gone"]);
+        assert_eq!(canned.asked.lock().unwrap().len(), 3);
+        let from_file: Vec<_> = log.lock().unwrap().iter().map(|it| it.from_file).collect();
+        assert_eq!(from_file, [true, false, false]);
+    }
+
+    #[test]
     fn an_image_is_followed_to_where_it_moved() {
         let moved = Ok(HttpResponse {
             status: 302,
@@ -337,7 +404,13 @@ mod tests {
         });
         let canned = Canned::with(vec![moved, answer(200, b"image")]);
         let (transport, _activity, log) = watched(canned.clone(), None);
-        let load = loader(Runtime::new().unwrap(), transport, None, log);
+        let load = loader(
+            Runtime::new().unwrap(),
+            transport,
+            None,
+            Arc::default(),
+            log,
+        );
 
         let image = futures::executor::block_on(load("https://images.example/a.png".into()));
 
@@ -357,7 +430,13 @@ mod tests {
         let cache = folder.path().join("images");
         let canned = Canned::with(vec![answer(200, b"image")]);
         let (transport, _activity, log) = watched(canned.clone(), None);
-        let load = loader(Runtime::new().unwrap(), transport, Some(cache), log.clone());
+        let load = loader(
+            Runtime::new().unwrap(),
+            transport,
+            Some(cache),
+            Arc::default(),
+            log.clone(),
+        );
 
         let first = futures::executor::block_on(load("https://images.example/a.png".into()));
         let second = futures::executor::block_on(load("https://images.example/a.png".into()));
@@ -379,7 +458,13 @@ mod tests {
         let canned = Canned::with(vec![answer(404, b"gone"), answer(200, b"image")]);
         let (transport, _activity, log) = watched(canned, None);
         let cache = Some(folder.path().to_owned());
-        let load = loader(Runtime::new().unwrap(), transport, cache, log);
+        let load = loader(
+            Runtime::new().unwrap(),
+            transport,
+            cache,
+            Arc::default(),
+            log,
+        );
 
         let first = futures::executor::block_on(load("https://images.example/a.png".into()));
         assert!(first.is_err());

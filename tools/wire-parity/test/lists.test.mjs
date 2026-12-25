@@ -29,6 +29,17 @@ test('the allow list of the tool has a reason for every entry and names only flo
   assert.ok(allowFor('desktop').length > 0);
 });
 
+test('no entry of the allow list covers the interaction of an event in a flow that sets one', () => {
+  const allowFor = allowListFrom(readJson('../allow.json'), flows);
+  const event = (data) => ({ method: 'POST', path: '/warp9/', headers: {}, query: {}, body: [{ type: 'enhanced_custom_event', event_id: 'a', time: '1', data: { event_name: 'fare_bought', ...data } }], status: 200 });
+  const steps = (flow) => flow.runs.flatMap((file) => JSON.parse(readFileSync(file, 'utf8')).steps);
+  const setting = flows.filter((flow) => steps(flow).some((step) => step.op === 'event' && (step.interaction_id || step.interaction_type)));
+  assert.ok(setting.length > 0);
+  const covered = ({ name }) => compare([event({ interaction_id: 'cart-1', interaction_type: 'cart' })], [event({})], { allow: allowFor(name) }).covered;
+  for (const flow of setting) assert.equal(covered(flow), 0, flow.name);
+  assert.equal(covered({ name: 'events' }), 2);
+});
+
 test('no entry of the allow list covers a report of a scene in a flow that shows one', () => {
   const allowFor = allowListFrom(readJson('../allow.json'), flows);
   const line = (path, body) => ({ method: 'POST', path, headers: {}, query: {}, body, status: 200 });

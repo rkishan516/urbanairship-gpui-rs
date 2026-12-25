@@ -5,6 +5,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use url::Url;
 
+use crate::args::Embedded;
+
 pub const RUNNER: &str = "gpui-window";
 
 /// Members that hold an address. It may lack a scheme, and then only the member tells it from any
@@ -31,6 +33,8 @@ pub struct RunResult {
 
     pub source: Value,
     pub viewport: Value,
+    /// The place in the window for embedded scenes, if it has one.
+    pub embedded: Option<Embedded>,
     pub background: String,
     pub color_scheme: &'static str,
     pub scale: Scale,
@@ -41,6 +45,8 @@ pub struct RunResult {
     pub scene_events: Vec<SceneEventRecord>,
     /// Requests that did not go to the mock server: images, and pages that a scene loads.
     pub fetched: Vec<Fetched>,
+    /// The pictures from disk that stood for an address.
+    pub pictures: Vec<Given>,
     /// Why the run ended before its last step.
     pub stopped: Option<String>,
     /// `null` when the run had no SDK.
@@ -108,7 +114,17 @@ pub struct Fetched {
     pub status: Option<u16>,
     pub bytes: usize,
     pub from_cache: bool,
+    /// Answered with a picture of `--picture`.
+    pub from_file: bool,
     pub error: Option<String>,
+}
+
+/// A picture from disk, and how often its address was asked for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Given {
+    pub url: String,
+    pub file: String,
+    pub asked: usize,
 }
 
 /// Whether the SDK sent what it had queued when the run ended.
@@ -227,6 +243,7 @@ mod tests {
             }],
             source: json!({"mock": "http://127.0.0.1:4010/?t=s3cret-token-1"}),
             viewport: json!({"w": 480, "h": 640}),
+            embedded: None,
             background: "#1f2329".into(),
             color_scheme: "light",
             scale: Scale {
@@ -238,6 +255,7 @@ mod tests {
             opened: Vec::new(),
             scene_events: Vec::new(),
             fetched: Vec::new(),
+            pictures: Vec::new(),
             stopped: None,
             sent_at_end: Some(SentAtEnd {
                 ok: false,

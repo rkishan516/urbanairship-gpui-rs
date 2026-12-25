@@ -30,13 +30,21 @@ function reportOpened() {
  * The page that loads the SDK. The loader does what Airship's documented snippet does: it puts a
  * promise with an `_async_setup` method under `window.UA`, then adds an async script element to
  * the head. The SDK script calls `_async_setup` with a function that takes the options and gives
- * back the SDK, and the promise resolves to it.
+ * back the SDK, and the promise resolves to it. With `embedded` the page has a place for the
+ * messages of that embedded id, and the promise resolves once the SDK has taken it.
  */
-export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttributes }) {
+export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttributes, embedded }) {
   if (!COLOR.test(background)) throw new Error(`"${background}" is not a colour this page accepts`);
   const json = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
   const attributes = Object.entries({ lang: 'en', ...htmlAttributes })
     .map(([name, value]) => ` ${name}="${value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`);
+  const place = embedded ? `<div data-harness="place" style="width: ${embedded.width}px; height: ${embedded.height}px"></div>\n` : '';
+  const placed = embedded
+    ? `Promise.resolve(setup(options)).then(async function (sdk) {
+      await sdk.components.embeddedViews.create(document.querySelector('[data-harness=place]'), ${json(embedded.id)});
+      return sdk;
+    })`
+    : 'setup(options)';
   return `<!doctype html>
 <html${attributes.join('')}>
 <head>
@@ -47,7 +55,7 @@ export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttri
 <style>${hostCss.replace(/<\/(?=style)/gi, '<\\/')}</style>
 </head>
 <body>
-<script data-harness>
+${place}<script data-harness>
 window.__webref = { ready: true, loader: 'the script has not arrived' };
 (${reportOpened})();
 (function (name, src, options) {
@@ -57,7 +65,7 @@ window.__webref = { ready: true, loader: 'the script has not arrived' };
   });
   ready._async_setup = function (setup) {
     window.__webref.loader = 'the script asked for the options';
-    try { settle(null, setup(options)); } catch (error) { settle(error); }
+    try { settle(null, ${placed}); } catch (error) { settle(error); }
   };
   window[name] = ready;
   var script = document.createElement('script');
@@ -186,7 +194,8 @@ export function pageLibrary() {
   /** The elements the SDK added to the page: everything in the body that the harness did not put there. */
   const roots = () =>
     [...document.body.children, ...[...document.documentElement.children].filter((el) => el !== document.head && el !== document.body)]
-      .filter((el) => !NOT_DRAWN.has(el.tagName) && !el.hasAttribute('data-harness'));
+      .flatMap((el) => (el.hasAttribute('data-harness') ? [...el.children] : [el]))
+      .filter((el) => !NOT_DRAWN.has(el.tagName));
 
   let canvas;
   const colour = (value) => {
@@ -213,6 +222,26 @@ export function pageLibrary() {
   const ownText = (el) =>
     squash([...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join(' '));
 
+  const FORMATS = new Set(['A', 'STRONG', 'B', 'EM', 'I', 'MARK', 'DEL', 'S', 'U', 'CODE', 'SUB', 'SUP', 'BR']);
+  const TEXTS = new Set(['SPAN', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+
+  /**
+   * The text of a label with the words of the links and the formatted parts in it. Empty for an
+   * element that is no label.
+   */
+  const labelText = (el) => {
+    const children = [...el.children];
+    const isLabel = ownText(el) || (TEXTS.has(el.tagName) && children.length > 0 && children.every((child) => FORMATS.has(child.tagName)));
+    if (!isLabel) return '';
+    const read = (part) => {
+      if (part.nodeType === 3) return part.textContent;
+      if (part.tagName === 'BR') return ' ';
+      if (part !== el && !FORMATS.has(part.tagName)) return '';
+      return [...part.childNodes].map(read).join('');
+    };
+    return squash(read(el));
+  };
+
   const labelledBy = (el) => {
     const ids = el.getAttribute('aria-labelledby');
     if (!ids) return '';
@@ -230,7 +259,7 @@ export function pageLibrary() {
     squash(el.querySelector?.('img[alt]')?.alt) ||
     squash(el.getAttribute('title'));
 
-  const kindOf = (el, style, rect, background) => {
+  const kindOf = (el, style, rect, background, inLabel) => {
     const tag = el.tagName;
     const role = el.getAttribute('role');
     const type = (el.getAttribute('type') ?? '').toLowerCase();
@@ -261,7 +290,7 @@ export function pageLibrary() {
     const covers = rect.width >= innerWidth - 1 && rect.height >= innerHeight - 1;
     const alpha = alphaOf(background);
     if (covers && alpha > 0 && alpha < 1) return 'shade';
-    if (ownText(el)) return 'label';
+    if (!(inLabel && FORMATS.has(tag)) && labelText(el)) return 'label';
     const painted =
       alpha > 0 ||
       style.backgroundImage !== 'none' ||
@@ -319,6 +348,7 @@ export function pageLibrary() {
       const next = {
         ...here,
         inButton: context.inButton || descend === 'button',
+        inLabel: context.inLabel || descend === 'label',
         clip: clips ? (shown ?? { x: 0, y: 0, w: 0, h: 0 }) : clip,
         // The SDK may round a dialog on an element that paints nothing and cuts what is inside.
         rounded: clips && corner > 0 ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, radius: corner } : here.rounded,
@@ -347,8 +377,20 @@ export function pageLibrary() {
     };
     const viewport = { x: 0, y: 0, w: innerWidth, h: innerHeight };
     roots().forEach((root, index) =>
-      step(root, String(index), { dx: 0, dy: 0, opacity: 1, hidden: false, inert: false, inButton: false, clip: viewport, viewport, rounded: null }),
+      step(root, String(index), { dx: 0, dy: 0, opacity: 1, hidden: false, inert: false, inButton: false, inLabel: false, clip: viewport, viewport, rounded: null }),
     );
+  };
+
+  /**
+   * The rectangle of a link in a label from the top of its first line to the end of its last. The
+   * browser measures it from the font instead, which says less of where the link is.
+   */
+  const lineBox = (el, style, rect) => {
+    const line = parseFloat(style.lineHeight);
+    if (style.display !== 'inline' || !Number.isFinite(line)) return rect;
+    const [first] = el.getClientRects();
+    const more = first ? (line - first.height) / 2 : 0;
+    return { ...rect, y: rect.y - more, h: rect.h + 2 * more };
   };
 
   /** The geometry of what the SDK drew, as `tree-<name>.json` holds it. */
@@ -357,7 +399,7 @@ export function pageLibrary() {
     walk((el, style, rect, path, context) => {
       if (rect.w <= 0 || rect.h <= 0) return true;
       const background = alphaOf(colour(style.backgroundColor)) > 0 ? colour(style.backgroundColor) : null;
-      let kind = kindOf(el, style, rect, background);
+      let kind = kindOf(el, style, rect, background, context.inLabel);
       if (kind === 'label' && context.inButton) kind = null;
       if (kind === null) return true;
       const texted = kind === 'button' ? [el, ...el.querySelectorAll('*')].find((inner) => ownText(inner)) ?? el : el;
@@ -365,6 +407,7 @@ export function pageLibrary() {
       const hasText = ['label', 'button', 'input', 'dropdown'].includes(kind);
       // A node that only holds others has no text of its own: its labels carry it.
       const unnamed = ['container', 'shade', 'pager', 'indicator', 'other'].includes(kind);
+      const box = kind === 'button' && context.inLabel ? lineBox(el, style, rect) : rect;
       const cut = context.rounded;
       const paints = background !== null || style.backgroundImage !== 'none' || ['image', 'video', 'web'].includes(kind);
       const fills = cut !== null && ['x', 'y', 'w', 'h'].every((side) => Math.abs(rect[side] - cut[side]) < 0.5);
@@ -374,7 +417,7 @@ export function pageLibrary() {
         text: unnamed
           ? null
           : kind === 'label'
-            ? ownText(el)
+            ? labelText(el)
             : kind === 'input'
               ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || null
               : kind === 'dropdown' && el.tagName === 'SELECT'
@@ -383,9 +426,9 @@ export function pageLibrary() {
                   ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title')) || null
                   : nameOf(el) || null,
         x: round(rect.x),
-        y: round(rect.y),
+        y: round(box.y),
         w: round(rect.w),
-        h: round(rect.h),
+        h: round(box.h),
         color: hasText ? colour(font.color) : null,
         background,
         font_family: hasText ? font.fontFamily : null,
@@ -427,8 +470,24 @@ export function pageLibrary() {
         node.text_align = font.textAlign;
         node.line_height = font.lineHeight;
       }
+      const isMark = kind === 'container' && context.inLabel && FORMATS.has(el.tagName);
+      const lines = isMark ? [...el.getClientRects()].filter((line) => line.width > 0) : [];
+      if (lines.length > 1) {
+        const [dx, dy] = [rect.x - Math.min(...lines.map((line) => line.x)), rect.y - Math.min(...lines.map((line) => line.y))];
+        lines.forEach((line, index) =>
+          nodes.push({
+            ...node,
+            path: index === 0 ? path : `${path}:${index}`,
+            x: round(line.x + dx),
+            y: round(line.y + dy),
+            w: round(line.width),
+            h: round(line.height),
+          }),
+        );
+        return true;
+      }
       nodes.push(node);
-      if (kind === 'button') return 'button';
+      if (kind === 'button' || kind === 'label') return kind;
       return !LEAVES.has(kind);
     });
     return { viewport: { w: innerWidth, h: innerHeight }, nodes };
@@ -544,7 +603,9 @@ export function pageLibrary() {
     // A label that wraps its control and the control itself are one thing to click.
     matches = matches.filter((entry) => !matches.some((other) => other !== entry && entry.el.contains(other.el)));
     if (matches.length === 0) {
-      const texts = collect('*').filter(usable).filter((entry) => ownText(entry.el) === wanted);
+      const labels = collect('*').filter(usable);
+      const parts = labels.filter((entry) => ownText(entry.el) === wanted);
+      const texts = parts.length > 0 ? parts : labels.filter((entry) => labelText(entry.el) === wanted);
       matches = texts.map((entry) => ({ ...entry, name: wanted }));
     }
     const names = [...new Set(all.map((entry) => entry.name).filter(Boolean))].slice(0, 40);

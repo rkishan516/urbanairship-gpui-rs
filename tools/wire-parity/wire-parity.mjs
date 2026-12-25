@@ -9,7 +9,7 @@ import { endBrowserOf } from '../web-reference/lib/cdp.mjs';
 import { readRecording } from '../web-reference/lib/recording.mjs';
 import { compare, nothingCompared, renderText } from '../web-reference/wirediff.mjs';
 import { exitCode, flowLine, languageOf, refusedIn, runProblem } from './lib/outcome.mjs';
-import { allowListFrom, builtPrograms, CARGO_BUILD, chosenFlows, flowsFrom, parseArguments, USAGE, UsageError } from './lib/plan.mjs';
+import { allowListFrom, builtPrograms, cargoBuild, chosenFlows, flowsFrom, parseArguments, programsToBuild, USAGE, UsageError } from './lib/plan.mjs';
 import { Processes } from './lib/processes.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -53,6 +53,10 @@ function remove(directory) {
     return false;
   }
 }
+
+/** The flows whose reports an earlier run left in `out`, without those of this run. */
+const flowsLeftIn = (out, ranNow) =>
+  readdirSync(out).filter((name) => ![...ranNow, 'language', KEPT].includes(name) && ['web', 'ours'].some((side) => existsSync(join(out, name, side))));
 
 const sentSomething = (lines) => nothingCompared(compare(lines, lines)) === null;
 
@@ -100,6 +104,7 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
   };
 
   const outcomes = [];
+  const earlier = flowsLeftIn(out, flows.map((flow) => flow.name));
   const seen = new Set();
   const needed = new Set();
   let language;
@@ -140,9 +145,10 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
   } finally {
     await processes.endAll();
     if (!remove(join(out, KEPT))) print(`Windows still holds files in ${join(out, KEPT)}. The next run removes them`);
-    writeFileSync(join(out, SUMMARY), `${JSON.stringify({ web_sdk: webSdk ?? null, language: language ?? null, flows: outcomes }, null, 2)}\n`);
+    writeFileSync(join(out, SUMMARY), `${JSON.stringify({ web_sdk: webSdk ?? null, language: language ?? null, flows: outcomes, earlier }, null, 2)}\n`);
   }
   for (const entry of seen) if (!needed.has(entry)) print(`this entry of the allow list accepted nothing: ${JSON.stringify(entry)}`);
+  if (earlier.length > 0) print(`not run this time, so the reports are from an earlier run: ${earlier.join(', ')}`);
   return exitCode(outcomes);
 }
 
@@ -155,15 +161,16 @@ function claim(out) {
   writeFileSync(join(out, SUMMARY), '{}\n');
 }
 
-function build() {
-  const { status, stdout, error } = spawnSync('cargo', CARGO_BUILD, {
+function build(names) {
+  if (names.length === 0) return {};
+  const { status, stdout, error } = spawnSync('cargo', cargoBuild(names), {
     cwd: here('../..'),
     encoding: 'utf8',
     maxBuffer: 2 ** 30,
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   if (error || status !== 0) throw new Error(`cargo could not build the programs${error ? `: ${error.message}` : ''}`);
-  return builtPrograms(stdout);
+  return builtPrograms(stdout, names);
 }
 
 async function main(argv) {
@@ -193,7 +200,7 @@ async function main(argv) {
     const out = resolve(options.out);
     claim(out);
     const given = Object.fromEntries(['mockServer', 'liveCheck', 'sceneShot'].filter((name) => options[name]).map((name) => [name, options[name]]));
-    const programs = programsFrom(Object.keys(given).length === 3 ? given : { ...build(), ...given });
+    const programs = programsFrom({ ...build(programsToBuild(chosen, given)), ...given });
     return await compareFlows({ flows: chosen, allowFor, out, programs, print, processes });
   } catch (error) {
     if (interrupted) return 130;

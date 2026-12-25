@@ -360,6 +360,15 @@ class Trees(unittest.TestCase):
         self.assertEqual(report["only_reference"], [])
         self.assertEqual([lone["kind"] for lone in report["left_out"]], ["pager"])
 
+    def test_a_kind_that_both_trees_leave_out_is_named(self):
+        reference, candidate = modal(), modal()
+        reference["left_out"] = candidate["left_out"] = ["pager", "icon"]
+
+        code, report, err = self.diff(reference, candidate)
+
+        self.assertEqual((code, report["in_neither"]), (0, ["icon", "pager"]))
+        self.assertIn("not judged: any icon, which neither tree lists", err)
+
     def test_a_hidden_node_that_one_side_lacks_is_listed_apart(self):
         more = modal()
         more["nodes"].append(node("label", "Page two", 560, 150, 320, 28, visible=False))
@@ -393,8 +402,8 @@ class Trees(unittest.TestCase):
 
         self.assertEqual((code, report["verdict"]), (0, "same"))
         self.assertIn(
-            "not judged: 1 out of order, 1 left out by the other tree, 1 hidden without a "
-            "partner, 2 members that only one tree knew", err)
+            "not judged: 1 out of order, 1 left out by the other tree (icon), 1 hidden "
+            "without a partner, 2 members that only one tree knew", err)
 
         _code, _report, err = self.diff(modal(), modal())
         self.assertNotIn("not judged", err)

@@ -295,6 +295,71 @@ fn main_color<'a>(glyphs: impl Iterator<Item = &'a Glyph>) -> Option<[u8; 4]> {
         .find_map(|(color, count)| (count == most).then_some(color))
 }
 
+/// `glyphs` line by line. A comma and an apostrophe of one line share no height with each other,
+/// but both do with the letters around them.
+fn lines_of(mut glyphs: Vec<&Glyph>) -> Vec<Vec<&Glyph>> {
+    glyphs.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+    let mut lines: Vec<(f64, Vec<&Glyph>)> = Vec::new();
+    for glyph in glyphs {
+        let end = glyph.rect.y + glyph.rect.h;
+        match lines.last_mut() {
+            Some((bottom, line)) if glyph.rect.y < *bottom => {
+                *bottom = bottom.max(end);
+                line.push(glyph);
+            }
+            _ => lines.push((end, vec![glyph])),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(_, mut line)| {
+            line.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+            line
+        })
+        .collect()
+}
+
+fn is_written(letter: &char) -> bool {
+    !letter.is_whitespace()
+}
+
+/// The letters of `link`, a part of the label that `lines` hold. The rectangle of a link over
+/// several lines holds other words too, so its letters are found by their place in the text.
+/// `None` when the letters on show are not one for each of the text, as with a ligature.
+fn letters_of_link<'a>(
+    text: &str,
+    lines: &[Vec<&'a Glyph>],
+    link: &str,
+    rect: Rect,
+) -> Option<Vec<&'a Glyph>> {
+    let inside = |glyph: &&&Glyph| rect.holds(glyph.rect);
+    let mut touched = lines
+        .iter()
+        .filter(|line| line.iter().any(|it| inside(&it)));
+    if let (Some(line), None) = (touched.next(), touched.next()) {
+        return Some(line.iter().filter(inside).copied().collect());
+    }
+    // Two lines taken for one have letters above each other.
+    let is_row = |line: &Vec<&Glyph>| {
+        line.windows(2)
+            .all(|pair| pair[0].rect.center().0 + 0.5 < pair[1].rect.center().0)
+    };
+    let text: Vec<char> = text.chars().filter(is_written).collect();
+    let link: Vec<char> = link.chars().filter(is_written).collect();
+    let read: Vec<&Glyph> = lines.iter().flatten().copied().collect();
+    if link.is_empty() || read.len() != text.len() || !lines.iter().all(is_row) {
+        return None;
+    }
+    let mut places = (0..=text.len().checked_sub(link.len())?)
+        .filter(|&start| text[start..].starts_with(&link))
+        .map(|start| &read[start..start + link.len()])
+        .filter(|letters| letters.iter().all(|it| inside(&it)));
+    match (places.next(), places.next()) {
+        (Some(letters), None) => Some(letters.to_vec()),
+        _ => None,
+    }
+}
+
 /// What the scene file says about one piece of text.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TextStyle {
@@ -647,6 +712,33 @@ impl Tree {
             })
         };
 
+        let is_part_of = |path: &str, label: &str| {
+            path.strip_prefix(label)
+                .is_some_and(|it| it.starts_with('/'))
+        };
+        // The letters of each link in a label, by the path of the link, and those of each label
+        // without its links.
+        let mut own_letters: BTreeMap<&str, Option<Vec<&Glyph>>> = BTreeMap::new();
+        for label in located.iter().filter(|node| node.kind == Kind::Label) {
+            let Some(rect) = label.rect else { continue };
+            let lines = lines_of(glyphs.iter().filter(|it| rect.holds(it.rect)).collect());
+            let mut rest: Option<Vec<&Glyph>> = Some(lines.iter().flatten().copied().collect());
+            for link in located
+                .iter()
+                .filter(|node| node.kind == Kind::Button && is_part_of(&node.path, &label.path))
+            {
+                let letters = link
+                    .rect
+                    .and_then(|rect| letters_of_link(&label.text, &lines, &link.text, rect));
+                rest = rest.zip(letters.as_ref()).map(|(mut rest, letters)| {
+                    rest.retain(|it| !letters.iter().any(|other| std::ptr::eq(*it, *other)));
+                    rest
+                });
+                own_letters.insert(&link.path, letters);
+            }
+            own_letters.insert(&label.path, rest);
+        }
+
         // The place in the order of painting, then the node.
         let mut placed: Vec<(usize, Node)> = Vec::new();
         let mut place = 0;
@@ -694,7 +786,10 @@ impl Tree {
             } else if is_unwritten && quad.is_some() && is_in_viewport {
                 Some(NOTHING)
             } else {
-                main_color(letters())
+                match own_letters.get(node.path.as_str()) {
+                    Some(own) => main_color(own.iter().flatten().copied()),
+                    None => main_color(letters()),
+                }
             };
             placed.push((
                 place,
@@ -758,7 +853,9 @@ impl Tree {
                                         node, as measured; null when it painted none there",
                 color: "the colour that most letters inside the rectangle were painted in, as \
                         measured, with the opacity of the parents in its alpha; #00000000 for a \
-                        painted rectangle whose text has no letter",
+                        painted rectangle whose text has no letter. A label counts without the \
+                        letters of its links. Null when the letters of a link over several \
+                        lines cannot be told from the words around it",
                 font: "font_family, font_size and font_weight cannot be read, always null. The \
                        rectangle of a label changes with all three",
                 declared: "what the scene file asks for in the label with this text, not what \
@@ -773,7 +870,7 @@ impl Tree {
                         after the last node before it that has one",
                 unreadable_nodes: dump.unreadable,
             },
-            written_as: BTreeMap::from([("icon", Kind::Image), ("indicator", Kind::Image)]),
+            written_as: BTreeMap::from([("icon", Kind::Image)]),
             left_out: ["pager", "icon"],
             nodes: placed.into_iter().map(|(_, node)| node).collect(),
         })
@@ -1120,6 +1217,98 @@ mod tests {
 
         assert_eq!(by_path(&tree, "1/0")["color"], "#ff0000ff");
         assert_eq!(by_path(&tree, "1/2")["color"], "#ffffff80", "the button");
+    }
+
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    /// The letters of `lines`, 10 pixels apart, in the colour that `is_link` gives each word.
+    /// They come in no order of reading, as the renderer lists them.
+    fn written(lines: &[&str], is_link: impl Fn(&str) -> bool) -> Vec<Glyph> {
+        let mut glyphs = Vec::new();
+        for (row, line) in lines.iter().enumerate() {
+            let mut column = 0;
+            for word in line.split(' ') {
+                let color = if is_link(word) { BLUE } else { BLACK };
+                for letter in word.chars() {
+                    let mut glyph =
+                        glyph([70. + 10. * column as f64, 180. + 20. * row as f64], color);
+                    if letter == ',' {
+                        glyph.rect.y += 8.;
+                        glyph.rect.h = 4.;
+                    }
+                    glyphs.push(glyph);
+                    column += 1;
+                }
+                column += 1;
+            }
+        }
+        glyphs.reverse();
+        glyphs
+    }
+
+    /// A label of two lines, and a link in it that begins on the first and ends on the second.
+    fn label_with_link(link: &str, rect: [f64; 4]) -> UiaDump {
+        UiaDump {
+            ready: true,
+            unreadable: 0,
+            nodes: vec![
+                node(0, "Window", "", [0., 0., 480., 640.]),
+                node(1, "Group", ANCHOR, [0., 0., 480., 640.]),
+                node(
+                    1,
+                    "Text",
+                    "See, we wrote it all in\nour rules for you",
+                    [60., 175., 300., 45.],
+                ),
+                node(2, "Button", link, rect),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_link_over_two_lines_has_the_colour_of_its_own_letters() {
+        let dump = label_with_link("in our", [60., 175., 300., 45.]);
+        let glyphs = written(&["See, we wrote it all in", "our rules for you"], |word| {
+            ["in", "our"].contains(&word)
+        });
+        let tree = build_with(&dump, &[], &glyphs, &[]);
+
+        assert_eq!(by_path(&tree, "1/0")["color"], "#0000ffff");
+        assert_eq!(by_path(&tree, "1")["color"], "#000000ff");
+    }
+
+    #[test]
+    fn a_label_does_not_take_the_colour_of_a_link_that_is_longer_than_the_rest() {
+        let link = "we wrote it all in our rules";
+        let dump = label_with_link(link, [60., 175., 300., 45.]);
+        let glyphs = written(&["See, we wrote it all in", "our rules for you"], |word| {
+            link.contains(word)
+        });
+        let tree = build_with(&dump, &[], &glyphs, &[]);
+
+        assert_eq!(by_path(&tree, "1/0")["color"], "#0000ffff");
+        assert_eq!(by_path(&tree, "1")["color"], "#000000ff");
+    }
+
+    #[test]
+    fn letters_that_cannot_be_told_apart_give_no_colour() {
+        let dump = label_with_link("in our", [60., 175., 300., 45.]);
+        let mut glyphs = written(&["See, we wrote it all in", "our rules for you"], |word| {
+            ["in", "our"].contains(&word)
+        });
+        // Two letters of the text drawn as one, as a ligature is.
+        glyphs.pop();
+        let tree = build_with(&dump, &[], &glyphs, &[]);
+
+        assert_eq!(by_path(&tree, "1/0")["color"], Value::Null);
+        assert_eq!(by_path(&tree, "1")["color"], Value::Null);
+        assert_eq!(by_path(&tree, "1")["visible"], true);
+
+        let on_one_line = label_with_link("our", [65., 196., 35., 20.]);
+        let tree = build_with(&on_one_line, &[], &glyphs, &[]);
+        assert_eq!(by_path(&tree, "1/0")["color"], "#0000ffff");
+        assert_eq!(by_path(&tree, "1")["color"], "#000000ff");
     }
 
     #[test]

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use url::{Host, Url};
 
+use crate::pictures::Picture;
+
 pub const USAGE: &str = "\
 usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
 
@@ -18,6 +20,9 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --button-ring WIDTH,RGB,OFFSET
                       the focus ring of buttons, as outline and outline-offset of a page (2,#5b5bd6,2)
   --font FAMILY,SIZE  the font around the scene, as the body of a page sets it
+  --embedded ID,WxH   with --mock: a place of this size in the top left corner of the window,
+                      where the SDK shows the embedded scenes of this embedded id
+  --picture URL=FILE  answer this address with the picture in FILE (may be repeated)
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
   --styles-from FILE  with --mock: the scene file the mock serves, for `declared` in trees
   --hide-urls         write only the scheme of an address into result.json
@@ -33,6 +38,8 @@ pub struct Args {
     pub color_scheme: Scheme,
     pub button_ring: Option<Ring>,
     pub font: Option<Font>,
+    pub embedded: Option<Embedded>,
+    pub pictures: Vec<Picture>,
     pub image_cache: Option<PathBuf>,
     pub styles_from: Option<PathBuf>,
     pub hide_urls: bool,
@@ -69,6 +76,14 @@ pub struct Font {
     pub size: f32,
 }
 
+/// A place for the scenes of an embedded id, in pixels at scale 1.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Embedded {
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scheme {
     Light,
@@ -95,6 +110,8 @@ impl Args {
         let mut color_scheme = Scheme::Light;
         let mut button_ring = None;
         let mut font = None;
+        let mut embedded = None;
+        let mut pictures: Vec<Picture> = Vec::new();
         let mut image_cache = None;
         let mut styles_from = None;
         let mut hide_urls = false;
@@ -117,6 +134,15 @@ impl Args {
                 "--color-scheme" => color_scheme = scheme_of(&value()?)?,
                 "--button-ring" => button_ring = Some(ring_of(&flag, &value()?)?),
                 "--font" => font = Some(font_of(&value()?)?),
+                "--embedded" => embedded = Some(embedded_of(&value()?)?),
+                "--picture" => {
+                    let picture = picture_of(&value()?)?;
+                    if pictures.iter().any(|it| it.url == picture.url) {
+                        let url = &picture.url;
+                        return Err(format!("--picture names two pictures for {url}"));
+                    }
+                    pictures.push(picture);
+                }
                 "--image-cache" => image_cache = Some(PathBuf::from(value()?)),
                 "--styles-from" => styles_from = Some(PathBuf::from(value()?)),
                 "--hide-urls" => hide_urls = true,
@@ -135,6 +161,11 @@ impl Args {
             Source::Scene(_) if styles_from.is_some() => {
                 return Err(
                     "--styles-from goes with --mock; --scene reads the styles itself".into(),
+                );
+            }
+            Source::Scene(_) if embedded.is_some() => {
+                return Err(
+                    "--embedded goes with --mock; with --scene the window is the place".into(),
                 );
             }
             Source::Mock(_) if image_cache.is_some() => {
@@ -156,6 +187,8 @@ impl Args {
             color_scheme,
             button_ring,
             font,
+            embedded,
+            pictures,
             image_cache,
             styles_from,
             hide_urls,
@@ -192,15 +225,35 @@ fn mock_url(text: &str) -> Result<Url, String> {
 }
 
 fn viewport_of(text: &str) -> Result<Viewport, String> {
-    let sides = text
-        .split_once('x')
-        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
-    match sides {
-        Some((w, h)) if w > 0 && h > 0 => Ok(Viewport { w, h }),
-        _ => Err(format!(
-            "--viewport {text} is not a size, for example 480x640"
-        )),
-    }
+    size_of(text)
+        .map(|(w, h)| Viewport { w, h })
+        .ok_or_else(|| format!("--viewport {text} is not a size, for example 480x640"))
+}
+
+fn embedded_of(text: &str) -> Result<Embedded, String> {
+    let place = text.rsplit_once(',').and_then(|(id, size)| {
+        let (width, height) = size_of(size)?;
+        let id = id.to_owned();
+        (!id.is_empty()).then_some(Embedded { id, width, height })
+    });
+    place.ok_or_else(|| {
+        format!("--embedded {text} is not an embedded id and a size, for example home,480x200")
+    })
+}
+
+fn picture_of(text: &str) -> Result<Picture, String> {
+    Picture::parse(text).ok_or_else(|| {
+        format!(
+            "--picture {text} is not an address and a file, for example \
+             https://pictures.example/a.png=a.png"
+        )
+    })
+}
+
+fn size_of(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once('x')?;
+    let size = (width.parse().ok()?, height.parse().ok()?);
+    (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
 fn colour_of(flag: &str, text: &str) -> Result<[u8; 3], String> {
@@ -315,6 +368,67 @@ mod tests {
             size: 16.,
         };
         assert_eq!((args.button_ring, args.font), (Some(ring), Some(font)));
+    }
+
+    #[test]
+    fn a_picture_has_an_address_and_a_file_and_an_address_has_one_picture() {
+        let with = |pictures: &[&str]| {
+            let mut arguments = vec!["--scene", "a", "--out", "o"];
+            for picture in pictures {
+                arguments.extend(["--picture", picture]);
+            }
+            parse(&arguments)
+        };
+        let one = "https://pictures.example/a?size=2=one.png";
+
+        let args = with(&[one, "https://pictures.example/a=two.png"]).unwrap();
+        let given: Vec<_> = args
+            .pictures
+            .iter()
+            .map(|it| (it.url.as_str(), it.file.to_str().unwrap()))
+            .collect();
+        assert_eq!(
+            given,
+            [
+                ("https://pictures.example/a?size=2", "one.png"),
+                ("https://pictures.example/a", "two.png"),
+            ]
+        );
+        for wrong in ["one.png", "https://pictures.example/a=", "a=one.png"] {
+            let error = with(&[wrong]).unwrap_err();
+            assert!(error.contains(&format!("--picture {wrong} ")), "{error}");
+        }
+        let error = with(&[one, one]).unwrap_err();
+        assert!(error.contains("two pictures for"), "{error}");
+    }
+
+    #[test]
+    fn a_mock_run_has_a_place_for_the_scenes_of_an_embedded_id() {
+        let mock = [
+            "--mock",
+            "http://127.0.0.1:4010",
+            "--flow",
+            "f",
+            "--out",
+            "o",
+        ];
+        assert_eq!(parse(&mock).unwrap().embedded, None);
+
+        let with = |place| parse(&[&mock[..], &["--embedded", place]].concat());
+        let place = Embedded {
+            id: "home, top".into(),
+            width: 300,
+            height: 120,
+        };
+        assert_eq!(with("home, top,300x120").unwrap().embedded, Some(place));
+        for wrong in ["home", "300x120", ",300x120", "home,300", "home,0x120"] {
+            let error = with(wrong).unwrap_err();
+            assert!(error.contains(&format!("--embedded {wrong} ")), "{error}");
+        }
+
+        let scene = ["--scene", "a", "--out", "o", "--embedded", "home,300x120"];
+        let error = parse(&scene).unwrap_err();
+        assert!(error.contains("--embedded goes with --mock"), "{error}");
     }
 
     #[test]
