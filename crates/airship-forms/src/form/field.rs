@@ -1,5 +1,7 @@
 use airship_ui::{InputColors, Select, SelectColors, SelectOption, TextInput};
-use gpui::{App, AppContext, Context, Entity, Focusable, Pixels, SharedString, Styled, Window, px};
+use gpui::{
+    App, AppContext, Context, Entity, Focusable, SharedString, StyleRefinement, Styled, Window, px,
+};
 
 use super::SubscriptionForm;
 use crate::{
@@ -8,7 +10,7 @@ use crate::{
     markup,
     options::{EmailChannel, SmsChannel},
     text::FormString,
-    theme::Palette,
+    theme::{Part, Skin},
 };
 
 /// One address that a form asks for.
@@ -177,25 +179,33 @@ impl Field {
         window.focus(&self.input.focus_handle(cx), cx);
     }
 
-    pub fn paint(
-        &self,
-        palette: Palette,
-        radius: Pixels,
-        strings: &Strings<FormString>,
-        cx: &mut App,
-    ) {
-        let border = if self.error.is_some() {
-            palette.error
-        } else {
-            palette.border
+    pub fn paint(&self, skin: &Skin, strings: &Strings<FormString>, cx: &mut App) {
+        let palette = skin.palette();
+        let at_rest = |style: StyleRefinement| {
+            let style = style
+                .w_full()
+                .px_3()
+                .py(px(7.))
+                .border_1()
+                .border_color(palette.border)
+                .rounded(skin.theme.corner_radius)
+                .bg(palette.field)
+                .text_color(palette.text);
+            skin.dress(Part::Field, style)
+        };
+        let focused = |style: StyleRefinement| {
+            skin.dress(Part::FocusedField, style.border_color(palette.accent))
         };
         self.input.update(cx, |input, cx| {
             input.set_placeholder(strings.get(self.name()), cx);
             input.set_style(
-                |style| boxed(style, palette).border_color(border).rounded(radius),
+                |style| match self.error {
+                    Some(_) => at_rest(style).border_color(palette.error),
+                    None => at_rest(style),
+                },
                 cx,
             );
-            input.set_focused_style(|style| style.border_color(palette.accent), cx);
+            input.set_focused_style(focused, cx);
             let colors = InputColors {
                 placeholder: palette.muted,
                 selection: palette.accent.opacity(0.3),
@@ -211,8 +221,8 @@ impl Field {
             return;
         };
         country.update(cx, |country, cx| {
-            country.set_style(|style| boxed(style, palette).rounded(radius), cx);
-            country.set_focused_style(|style| style.border_color(palette.accent), cx);
+            country.set_style(at_rest, cx);
+            country.set_focused_style(focused, cx);
             let colors = SelectColors {
                 placeholder: palette.muted,
                 options: palette.field,
@@ -222,15 +232,4 @@ impl Field {
             country.set_colors(colors, cx);
         });
     }
-}
-
-fn boxed(style: gpui::StyleRefinement, palette: Palette) -> gpui::StyleRefinement {
-    style
-        .w_full()
-        .px_3()
-        .py(px(7.))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.field)
-        .text_color(palette.text)
 }

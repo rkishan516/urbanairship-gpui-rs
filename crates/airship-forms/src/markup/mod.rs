@@ -10,8 +10,8 @@ mod entities;
 
 use airship_ui::{RichText, SpanStyle, TextSpan};
 use gpui::{
-    Div, Hsla, InteractiveElement, ParentElement, Pixels, SharedString, Styled, TextAlign, div,
-    prelude::FluentBuilder, px, rgb,
+    App, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
+    SharedString, Styled, TextAlign, Window, div, prelude::FluentBuilder, px, rgb,
 };
 
 use self::css::Size;
@@ -138,10 +138,9 @@ const PARAGRAPH_WALLS: [&str; 7] = [
     "td", "th", "caption", "table", "object", "button", "marquee",
 ];
 
-/// What a text starts from: the size of its letters and the colour of its links.
+/// How the page around a text draws its links and its small letters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Base {
-    size: Pixels,
     /// Without a colour a link is text like any other.
     link: Option<Hsla>,
     /// How many times the size around it `small` is.
@@ -152,9 +151,8 @@ pub(crate) struct Base {
 
 impl Base {
     /// The style sheet of the web form makes `small` 80% and `sub` and `sup` 75%.
-    pub(crate) fn form(size: Pixels, link: Hsla) -> Self {
+    pub(crate) fn form(link: Hsla) -> Self {
         Self {
-            size,
             link: Some(link),
             small: 0.8,
             script: 0.75,
@@ -162,17 +160,12 @@ impl Base {
     }
 
     /// The web prompt leaves all three to the browser, which makes them "smaller".
-    pub(crate) fn prompt(size: Pixels, link: Hsla) -> Self {
+    pub(crate) fn prompt(link: Hsla) -> Self {
         Self {
-            size,
             link: Some(link),
             small: 1. / 1.2,
             script: 1. / 1.2,
         }
-    }
-
-    pub(crate) fn with_size(self, size: Pixels) -> Self {
-        Self { size, ..self }
     }
 }
 
@@ -192,67 +185,95 @@ struct Block {
 /// The text alone, as assistive technology reads it.
 pub(crate) fn plain(markup: &str) -> SharedString {
     // Neither the size nor the colour reaches the text.
-    let base = Base::form(px(16.), gpui::black());
-    let rows = parse(markup, &base).into_iter().filter_map(|block| {
-        let row: String = block.spans.iter().map(|span| span.text.as_ref()).collect();
-        (!row.is_empty()).then(|| row.replace('\n', " "))
-    });
+    let base = Base::form(gpui::black());
+    let rows = parse(markup, px(16.), &base)
+        .into_iter()
+        .filter_map(|block| {
+            let row: String = block.spans.iter().map(|span| span.text.as_ref()).collect();
+            (!row.is_empty()).then(|| row.replace('\n', " "))
+        });
     rows.collect::<Vec<_>>().join(" ").into()
 }
 
-/// Draws `markup` as rows. A link calls `open_url`. Without it a link is text like any
-/// other, because what cannot be opened shall not look as if it could.
-pub(crate) fn draw(id: &'static str, markup: &str, base: &Base, open_url: Option<&OpenUrl>) -> Div {
-    let base = Base {
-        link: base.link.filter(|_| open_url.is_some()),
-        ..*base
-    };
-    let rows = parse(markup, &base)
-        .into_iter()
-        .enumerate()
-        .map(|(ix, block)| row(id, ix, block, &base, open_url));
-    div().flex().flex_col().min_w_0().children(rows)
+/// A text as rows. Size, colour and font are those of the element around it.
+#[derive(Clone, IntoElement)]
+pub(crate) struct Html {
+    id: &'static str,
+    markup: SharedString,
+    base: Base,
+    open_url: Option<OpenUrl>,
 }
 
-fn row(id: &'static str, ix: usize, block: Block, base: &Base, open_url: Option<&OpenUrl>) -> Div {
-    let row = div().mt(block.above).flex();
-    if block.is_rule {
-        let rule = div().flex_1().h(px(2.)).bg(rgb(0x808080));
-        return row.pl(block.indent).child(rule);
+impl Html {
+    /// A link calls `open_url`. Without it a link is text like any other, because what cannot
+    /// be opened shall not look as if it could.
+    pub fn new(
+        id: &'static str,
+        markup: SharedString,
+        base: Base,
+        open_url: Option<&OpenUrl>,
+    ) -> Self {
+        Self {
+            id,
+            markup,
+            base: Base {
+                link: base.link.filter(|_| open_url.is_some()),
+                ..base
+            },
+            open_url: open_url.cloned(),
+        }
     }
-    let text = RichText::new((id, ix), block.spans)
-        .text_size(base.size)
-        .when_some(block.align, |text, align| text.text_align(align))
-        .when_some(base.link, |text, link| text.focus_ring(link))
-        .when_some(open_url.cloned(), |text, open_url| {
-            text.on_link(move |link, _, cx| open_url(link, cx))
+
+    fn row(&self, ix: usize, block: Block, size: Pixels) -> Div {
+        let id = self.id;
+        let row = div().mt(block.above).flex();
+        if block.is_rule {
+            let rule = div().flex_1().h(px(2.)).bg(rgb(0x808080));
+            return row.pl(block.indent).child(rule);
+        }
+        let text = RichText::new((id, ix), block.spans)
+            .when_some(block.align, |text, align| text.text_align(align))
+            .when_some(self.base.link, |text, link| text.focus_ring(link))
+            .when_some(self.open_url.clone(), |text, open_url| {
+                text.on_link(move |link, _, cx| open_url(link, cx))
+            });
+        let text = div()
+            .debug_selector(move || format!("{id}-{ix}"))
+            .flex_1()
+            .min_w_0()
+            .child(text);
+        if block.indent == px(0.) {
+            return row.child(text);
+        }
+        let sign = block.marker.map(|marker| {
+            RichText::new((SharedString::from(format!("{id}-sign")), ix), [marker]).flex_none()
         });
-    let text = div()
-        .debug_selector(move || format!("{id}-{ix}"))
-        .flex_1()
-        .min_w_0()
-        .child(text);
-    if block.indent == px(0.) {
-        return row.child(text);
-    }
-    let sign = block.marker.map(|marker| {
-        RichText::new((SharedString::from(format!("{id}-sign")), ix), [marker])
-            .text_size(base.size)
+        // A sign wider than the indent grows to the left, as on the web.
+        let gutter = div()
+            .w(block.indent)
             .flex_none()
-    });
-    // A sign wider than the indent grows to the left, as on the web.
-    let gutter = div()
-        .w(block.indent)
-        .flex_none()
-        .flex()
-        .justify_end()
-        .pr(base.size * 0.4)
-        .children(sign);
-    row.child(gutter).child(text)
+            .flex()
+            .justify_end()
+            .pr(size * 0.4)
+            .children(sign);
+        row.child(gutter).child(text)
+    }
 }
 
-fn parse(markup: &str, base: &Base) -> Vec<Block> {
-    let mut reader = Reader::new(base);
+impl RenderOnce for Html {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let size = window.text_style().font_size.to_pixels(window.rem_size());
+        let blocks = parse(&self.markup, size, &self.base)
+            .into_iter()
+            .enumerate();
+        let rows = blocks.map(|(ix, block)| self.row(ix, block, size));
+        div().flex().flex_col().min_w_0().children(rows)
+    }
+}
+
+/// Reads `markup` as text around which the letters have `size`.
+fn parse(markup: &str, size: Pixels, base: &Base) -> Vec<Block> {
+    let mut reader = Reader::new(size, base);
     let mut rest = markup;
     while !rest.is_empty() {
         let (token, after) = token(rest);
@@ -442,6 +463,8 @@ struct Frame {
 
 struct Reader<'a> {
     base: &'a Base,
+    /// The size of the letters around the text, in pixels.
+    size_around: f32,
     stack: Vec<Frame>,
     blocks: Vec<Block>,
     /// The text of the block that is being read.
@@ -457,9 +480,10 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(base: &'a Base) -> Self {
+    fn new(size_around: Pixels, base: &'a Base) -> Self {
         Self {
             base,
+            size_around: size_around.into(),
             stack: Vec::new(),
             blocks: Vec::new(),
             pieces: Vec::new(),
@@ -486,9 +510,8 @@ impl<'a> Reader<'a> {
 
     /// The size of the letters, in pixels.
     fn size(&self) -> f32 {
-        let base = f32::from(self.base.size);
         let frames = self.stack.iter();
-        frames.fold(base, |size, frame| sized(size, frame.look.size))
+        frames.fold(self.size_around, |size, frame| sized(size, frame.look.size))
     }
 
     fn style(&self) -> SpanStyle {
@@ -509,7 +532,7 @@ impl<'a> Reader<'a> {
             }
         }
         let size = self.size();
-        let differs = (size - f32::from(self.base.size)).abs() > 0.01;
+        let differs = (size - self.size_around).abs() > 0.01;
         style.size = differs.then(|| px(size));
         style
     }
@@ -1202,11 +1225,11 @@ mod tests {
     }
 
     fn read(markup: &str) -> Vec<String> {
-        rows(&parse(markup, &Base::form(px(16.), link())))
+        rows(&parse(markup, px(16.), &Base::form(link())))
     }
 
     fn read_in_prompt(markup: &str) -> Vec<String> {
-        rows(&parse(markup, &Base::prompt(px(16.), link())))
+        rows(&parse(markup, px(16.), &Base::prompt(link())))
     }
 
     #[track_caller]

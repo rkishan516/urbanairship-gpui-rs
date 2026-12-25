@@ -1,20 +1,22 @@
-use std::{sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use airship_core::Error;
 use airship_ui::{
-    Button, FocusScope, RemoteImage, Toast, ToastAlign, ToastEdge, ToastEvent, ToastOptions,
+    Button, FocusScope, RemoteImage, Scheme, Toast, ToastAlign, ToastEdge, ToastEvent, ToastOptions,
 };
 use gpui::{
-    AnyElement, AnyWindowHandle, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Render,
+    AnyWindowHandle, AppContext, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
+    FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, Task, WeakFocusHandle, Window, canvas, div,
     point, prelude::FluentBuilder, px,
 };
 
 use crate::{
-    Environment, OpenUrl, OptInServices, OptInStatus, PromptString, PromptText, Theme, Timing,
+    Environment, OpenUrl, OptInServices, OptInStatus, Part, PromptString, PromptText, Theme,
+    Timing,
     i18n::{Strings, Translations},
-    markup::{self, Base},
+    markup::{self, Base, Html},
+    theme::Skin,
     timing::{Grain, Schedule, Stay, Step},
 };
 
@@ -140,13 +142,10 @@ impl Call {
     ) -> Self {
         let (language, text) = options.text.pick(&environment.locale);
         let strings = Strings::new(language, text.own.clone());
-        let logo = options.logo.clone().map(|url| {
-            cx.new(|cx| {
-                let mut logo = RemoteImage::new(url, environment.images.clone(), cx);
-                logo.set_style(|style| style.size(px(48.)).flex_none(), cx);
-                logo
-            })
-        });
+        let logo = options
+            .logo
+            .clone()
+            .map(|url| cx.new(|cx| RemoteImage::new(url, environment.images.clone(), cx)));
         Self {
             options,
             strings,
@@ -317,9 +316,10 @@ impl OptInPrompt {
         } = &self.call;
         let face = Face {
             kind: asked.kind,
-            theme: asked.theme.clone(),
+            theme: Rc::new(asked.theme.clone()),
             strings: strings.clone(),
             logo: logo.clone(),
+            logo_scheme: None,
             open_url: self.environment.open_url.clone(),
             focus: cx.focus_handle(),
             came_from: None,
@@ -386,9 +386,11 @@ enum Answer {
 /// What slides in.
 struct Face {
     kind: PromptKind,
-    theme: Theme,
+    theme: Rc<Theme>,
     strings: Strings<PromptString>,
     logo: Option<Entity<RemoteImage>>,
+    /// What the logo was last dressed for.
+    logo_scheme: Option<Scheme>,
     open_url: OpenUrl,
     focus: FocusHandle,
     /// What had focus before the user tabbed in here.
@@ -406,9 +408,10 @@ impl Render for Face {
                 .focused(cx)
                 .map(|focused| (window.window_handle(), focused.downgrade()));
         }
+        let skin = Skin::new(self.theme.clone(), window);
         let face = match self.kind {
-            PromptKind::Alert => self.alert(window, cx),
-            PromptKind::Bell => self.bell(window, cx),
+            PromptKind::Alert => self.alert(&skin, cx).into_any_element(),
+            PromptKind::Bell => self.bell(&skin, cx).into_any_element(),
         };
         div()
             .id("opt-in-prompt")
@@ -446,30 +449,10 @@ impl Face {
         });
     }
 
-    fn alert(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let palette = self.theme.palette(window);
-        let rem = window.rem_size();
-        // The sizes of `text_sm` and `text_base`.
-        let text = Base::prompt(rem * 0.875, palette.accent);
-        let title = text.with_size(rem);
-        let html = |id: &'static str, string, base: &Base| {
-            markup::draw(id, &self.strings.get(string), base, Some(&self.open_url))
-        };
-        let button = |id: &'static str, label| {
-            let label = self.strings.get(label);
-            Button::new(id)
-                .debug_selector(move || id.into())
-                .aria_label(markup::plain(&label))
-                .px_4()
-                .py_2()
-                .rounded(self.theme.corner_radius)
-                .focus_ring(palette.text)
-                .hover(|style| style.opacity(0.85))
-                .active(|style| style.opacity(0.7))
-                // A link inside a button would take the click from it.
-                .child(markup::draw(id, &label, &text, None))
-        };
-        div()
+    fn alert(&mut self, skin: &Skin, cx: &mut Context<Self>) -> Div {
+        let palette = skin.palette();
+        self.dress_logo(skin, cx);
+        let alert = div()
             .debug_selector(|| "alert".into())
             .w(px(460.))
             .max_w_full()
@@ -481,56 +464,79 @@ impl Face {
             .text_sm()
             .border_1()
             .border_color(palette.border)
-            .rounded(self.theme.corner_radius)
+            .rounded(skin.theme.corner_radius)
             .shadow_lg()
-            .when_some(self.theme.font_family.clone(), |alert, font| {
+            .when_some(skin.theme.font_family.clone(), |alert, font| {
                 alert.font_family(font)
-            })
-            .children(self.logo.clone())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(html("title", PromptString::Title, &title)),
-                    )
-                    .child(div().text_color(palette.muted).child(html(
-                        "message",
-                        PromptString::Message,
-                        &text,
-                    )))
-                    .child(
-                        div()
-                            .pt_1()
-                            .flex()
-                            .flex_wrap()
-                            .justify_end()
-                            .gap_2()
-                            .child(button("deny", PromptString::Deny).on_click(
-                                cx.listener(|face, _, _, cx| face.answer(Answer::Deny, cx)),
-                            ))
-                            .child(
-                                button("accept", PromptString::Accept)
-                                    .bg(palette.accent)
-                                    .text_color(palette.on_accent)
-                                    .on_click(cx.listener(|face, _, _, cx| {
-                                        face.answer(Answer::Accept, cx);
-                                    })),
-                            ),
-                    ),
+            });
+        let title = div().text_base().font_weight(FontWeight::SEMIBOLD);
+        let message = div().text_color(palette.muted);
+        let buttons = div().pt_1().flex().flex_wrap().justify_end().gap_2();
+        let html = |id, string| {
+            let base = Base::prompt(palette.accent);
+            Html::new(id, self.strings.get(string), base, Some(&self.open_url))
+        };
+        let texts = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(
+                skin.part(Part::Title, title)
+                    .map(|title| title.child(html("title", PromptString::Title))),
             )
-            .into_any_element()
+            .children(
+                skin.part(Part::Message, message)
+                    .map(|message| message.child(html("message", PromptString::Message))),
+            )
+            .children(skin.part(Part::Buttons, buttons).map(|buttons| {
+                buttons
+                    .children(self.deny_button(skin, cx))
+                    .children(self.accept_button(skin, cx))
+            }));
+        skin.dress(Part::Alert, alert)
+            .children(self.logo.clone())
+            .child(texts)
     }
 
-    fn bell(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let palette = self.theme.palette(window);
-        Button::new("bell")
+    fn deny_button(&self, skin: &Skin, cx: &mut Context<Self>) -> Option<Button> {
+        let button = self
+            .button("deny", PromptString::Deny, skin)
+            .hover(skin.hovered(Part::HoveredDeny, 0.85))
+            .on_click(cx.listener(|face, _, _, cx| face.answer(Answer::Deny, cx)));
+        skin.part(Part::Deny, button)
+    }
+
+    fn accept_button(&self, skin: &Skin, cx: &mut Context<Self>) -> Option<Button> {
+        let palette = skin.palette();
+        let button = self
+            .button("accept", PromptString::Accept, skin)
+            .bg(palette.accent)
+            .text_color(palette.on_accent)
+            .hover(skin.hovered(Part::HoveredAccept, 0.85))
+            .on_click(cx.listener(|face, _, _, cx| face.answer(Answer::Accept, cx)));
+        skin.part(Part::Accept, button)
+    }
+
+    fn button(&self, id: &'static str, label: PromptString, skin: &Skin) -> Button {
+        let palette = skin.palette();
+        let label = self.strings.get(label);
+        Button::new(id)
+            .debug_selector(move || id.into())
+            .aria_label(markup::plain(&label))
+            .px_4()
+            .py_2()
+            .rounded(skin.theme.corner_radius)
+            .focus_ring(palette.text)
+            .active(|style| style.opacity(0.7))
+            // A link inside a button would take the click from it.
+            .child(Html::new(id, label, Base::prompt(palette.accent), None))
+    }
+
+    fn bell(&self, skin: &Skin, cx: &mut Context<Self>) -> Button {
+        let palette = skin.palette();
+        let button = Button::new("bell")
             .debug_selector(|| "bell".into())
             .aria_label(markup::plain(&self.strings.get(PromptString::Title)))
             .size(px(60.))
@@ -538,19 +544,37 @@ impl Face {
             .rounded_full()
             .shadow_lg()
             .bg(palette.accent)
+            .text_color(palette.on_accent)
             .focus_ring(palette.text)
-            .hover(|style| style.opacity(0.85))
+            .hover(skin.hovered(Part::HoveredBell, 0.85))
             .active(|style| style.opacity(0.7))
-            .child(bell_shape(palette.on_accent).size_full())
-            .on_click(cx.listener(|face, _, _, cx| face.answer(Answer::Accept, cx)))
-            .into_any_element()
+            .child(bell_shape().size_full())
+            .on_click(cx.listener(|face, _, _, cx| face.answer(Answer::Accept, cx)));
+        skin.dress(Part::Bell, button)
+    }
+
+    fn dress_logo(&mut self, skin: &Skin, cx: &mut Context<Self>) {
+        let Some(logo) = &self.logo else {
+            return;
+        };
+        if self.logo_scheme.replace(skin.scheme) == Some(skin.scheme) {
+            return;
+        }
+        logo.update(cx, |logo, cx| {
+            logo.set_style(
+                |style| skin.dress(Part::Logo, style.size(px(48.)).flex_none()),
+                cx,
+            );
+        });
     }
 }
 
-fn bell_shape(color: Hsla) -> impl IntoElement + Styled {
+/// Draws a bell in the colour of the text around it.
+fn bell_shape() -> impl IntoElement + Styled {
     canvas(
         |_, _, _| {},
-        move |bounds: Bounds<Pixels>, _, window, _| {
+        |bounds: Bounds<Pixels>, _, window, _| {
+            let color = window.text_style().color;
             let at = |x: f32, y: f32| {
                 bounds.origin + point(bounds.size.width * x, bounds.size.height * y)
             };

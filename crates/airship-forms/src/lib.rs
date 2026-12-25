@@ -31,7 +31,7 @@ pub use options::{
 pub use prompt::{OptInPrompt, PromptEvent, PromptKind, PromptOptions, Suppression};
 pub use services::{OptInServices, OptInStatus, SubscriptionServices};
 pub use text::{FormString, FormText, PromptString, PromptText};
-pub use theme::{Palette, Theme};
+pub use theme::{Palette, Part, PartStyles, Theme};
 pub use timing::Timing;
 
 pub use airship_ui::{Scheme, ToastAlign, ToastEdge};

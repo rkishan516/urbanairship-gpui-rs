@@ -3,7 +3,7 @@
 mod field;
 mod view;
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use airship_core::Error;
 use airship_ui::{RemoteImage, SelectEvent, TextInputEvent};
@@ -14,8 +14,8 @@ use gpui::{
 
 use self::field::{Field, FieldKind};
 use crate::{
-    Environment, FormChannels, FormSize, FormString, Palette, SubscriptionOptions,
-    SubscriptionServices, Theme, i18n::Strings,
+    Environment, FormChannels, FormSize, FormString, Part, SubscriptionOptions,
+    SubscriptionServices, i18n::Strings, theme::Skin,
 };
 
 /// An address that Airship now sends messages to.
@@ -58,9 +58,7 @@ pub struct SubscriptionForm {
     services: Arc<dyn SubscriptionServices>,
     environment: Environment,
     size: FormSize,
-    theme: Theme,
-    /// The colours of the theme that suit the window.
-    palette: Palette,
+    skin: Skin,
     strings: Strings<FormString>,
     terms: SharedString,
     banner: Option<Entity<RemoteImage>>,
@@ -113,7 +111,7 @@ impl SubscriptionForm {
             .map(|url| cx.new(|cx| RemoteImage::new(url, environment.images.clone(), cx)));
 
         let mut subscriptions = vec![cx.observe_window_appearance(window, |form, window, cx| {
-            form.palette = form.theme.palette(window);
+            form.skin = Skin::new(form.skin.theme.clone(), window);
             form.paint(cx);
             cx.notify();
         })];
@@ -144,8 +142,7 @@ impl SubscriptionForm {
             services,
             environment,
             size: options.size,
-            palette: options.theme.palette(window),
-            theme: options.theme,
+            skin: Skin::new(Rc::new(options.theme), window),
             strings,
             terms,
             banner,
@@ -387,7 +384,12 @@ impl SubscriptionForm {
 
     fn paint(&self, cx: &mut Context<Self>) {
         for field in &self.fields {
-            field.paint(self.palette, self.theme.corner_radius, &self.strings, cx);
+            field.paint(&self.skin, &self.strings, cx);
+        }
+        if let Some(banner) = &self.banner {
+            banner.update(cx, |banner, cx| {
+                banner.set_style(|style| self.skin.dress(Part::Banner, style), cx);
+            });
         }
     }
 }

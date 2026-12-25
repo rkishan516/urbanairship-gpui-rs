@@ -5,13 +5,13 @@ use airship_core::Result;
 use airship_ui::{Button, Modal};
 use async_trait::async_trait;
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, Focusable, Global, InteractiveElement,
+    App, AppContext, Context, Entity, EventEmitter, Fill, Focusable, Global, InteractiveElement,
     IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Task,
     Window, WindowId, black, div, px,
 };
 
 use crate::{
-    Environment, FormString, SubscriptionEvent, SubscriptionForm, SubscriptionOptions,
+    Environment, FormString, Part, SubscriptionEvent, SubscriptionForm, SubscriptionOptions,
     SubscriptionServices,
     timing::{Grain, Schedule, Stay, Step, Timing},
 };
@@ -288,12 +288,13 @@ impl SubscriptionModal {
         }
     }
 
-    fn close_button(&self, cx: &mut Context<Self>) -> Button {
+    fn close_button(&self, cx: &mut Context<Self>) -> Option<Button> {
         let form = self.form.read(cx);
-        let (palette, name) = (form.palette(), form.string(FormString::Close));
-        Button::new("close")
+        let skin = form.skin();
+        let palette = skin.palette();
+        let button = Button::new("close")
             .debug_selector(|| "close".into())
-            .aria_label(name)
+            .aria_label(form.string(FormString::Close))
             .absolute()
             .top_2()
             .right_2()
@@ -306,43 +307,59 @@ impl SubscriptionModal {
             .text_color(palette.text)
             .bg(palette.background)
             .focus_ring(palette.accent)
-            .hover(|style| style.opacity(0.7))
-            .child("\u{d7}")
-            .on_click(cx.listener(|modal, _, _, cx| {
-                modal.close(cx);
-            }))
+            .hover(skin.hovered(Part::HoveredClose, 0.7));
+        let button = skin.part(Part::Close, button)?;
+        Some(
+            button
+                .child("\u{d7}")
+                .on_click(cx.listener(|modal, _, _, cx| {
+                    modal.close(cx);
+                })),
+        )
     }
 }
 
 impl Render for SubscriptionModal {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.is_open {
             return div().into_any_element();
         }
         let form = self.form.read(cx);
-        Modal::new("subscription-modal")
+        let skin = form.skin();
+        let modal = Modal::new("subscription-modal")
             .label(form.name())
             .scrim(black().opacity(0.6))
             .initial_focus(&form.focus_handle(cx))
+            .p_4();
+        let mut modal = skin.dress(Part::Backdrop, modal);
+        // The modal paints its scrim over a background.
+        let background = modal.style().background.as_ref().and_then(Fill::color);
+        if let Some(color) = background.and_then(|background| background.as_solid()) {
+            modal = modal.scrim(color);
+        }
+        let panel = div()
+            .debug_selector(|| "panel".into())
+            .relative()
+            .flex()
+            .flex_col()
+            .w(px(400.))
+            .max_w_full()
+            .max_h_full();
+        let panel = skin
+            .dress(Part::Panel, panel)
+            .child(
+                div()
+                    .id("scroll")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.form.clone()),
+            )
+            .children(self.close_button(cx));
+        modal
             .on_dismiss(cx.listener(|modal, _, _, cx| {
                 modal.close(cx);
             }))
-            .p_4()
-            .child(
-                div()
-                    .debug_selector(|| "panel".into())
-                    .relative()
-                    .w(px(400.))
-                    .max_w_full()
-                    .child(
-                        div()
-                            .id("scroll")
-                            .max_h(window.viewport_size().height - px(32.))
-                            .overflow_y_scroll()
-                            .child(self.form.clone()),
-                    )
-                    .child(self.close_button(cx)),
-            )
+            .child(panel)
             .into_any_element()
     }
 }

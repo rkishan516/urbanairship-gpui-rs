@@ -6,3 +6,4 @@ mod form;
 mod modal;
 mod prompt;
 mod support;
+mod theme;
