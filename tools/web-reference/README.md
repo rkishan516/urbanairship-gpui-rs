@@ -70,7 +70,7 @@ AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE
   --out out --mock http://127.0.0.1:8400
 ```
 
-The pointer flow uses the mouse and the keyboard on a scene with two pages and takes a picture after each step, so the pictures show what turns the page:
+The pointer flow uses the mouse and the keyboard on a scene with two pages and takes a picture after each step, so the pictures show what turns the page. At the end it clicks a link and a button on the second page, and `opened` in `result.json` holds the address of each:
 
 ```sh
 cargo run -p airship-mock-server -- --port 8400 \
@@ -92,6 +92,8 @@ The harness page loads the SDK the way Airship's documented snippet does, from `
 `--host-css` and `--html-attr` let the page stand for the page of an app that hosts the SDK, for example `--host-css app.css --html-attr data-theme=dark --html-attr class=desktop`. The stylesheet comes after the page's own styles and before the SDK starts. The tool serves no other file of the app. A relative address in the stylesheet gets a 404, and another host needs `--allow-host`. A `data:` URL works.
 
 The page is the only entry in the browser's history, as in an app window. With an entry before it, the browser would take a wide turn of the wheel to the left as the gesture to go back, and the page would be gone.
+
+The tool opens no address that a scene asks the host to open. It lists the address under `opened` in `result.json` instead. It replaces `window.open` before the SDK loads, with a function that records the call and returns `null`. The browser follows a link in a text without a call of `window.open`, so the tool cancels a click on such a link and records it. The page of a web view runs in its own frame, where nothing is replaced. The tool records a tab that such a page opens and closes the tab before it loads.
 
 The SDK is created with the options of the flow's `config`, in this shape:
 
@@ -278,8 +280,11 @@ A promise of the SDK that has not settled after `--pending-after` is noted on th
 { "flow": "desktop-flow", "runner": "web",
   "steps": [ { "index": 0, "op": "create", "ok": true, "ms": 52, "skipped": false, "error": null, "note": null } ],
   "saved": { "channel_id": "..." },
-  "delegate_calls": [ { "t_ms": 1473, "callback": "isMessageReadyToDisplay", "message_id": "...", "answer": true } ] }
+  "delegate_calls": [ { "t_ms": 1473, "callback": "isMessageReadyToDisplay", "message_id": "...", "answer": true } ],
+  "opened": [ { "t_ms": 12708, "url": "https://tidewater.example/fares", "target": "_blank" } ] }
 ```
+
+`opened` has one entry for each address that the scene asked the host to open. `url` is the address as the scene names it. `target` is the target of the `window.open` call or of the link, and `null` when it has none. For a tab from the page of a web view, `url` is the address that the browser resolved, and `target` is the tab's name or `_blank`.
 
 This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `color_scheme`, `sdk_options`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
 
@@ -357,6 +362,14 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - The current page of a pager takes the focus when a modal opens. Tab stays inside the modal. Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so. The arrow keys do not change the page.
 - Dark selectors of a layout follow the browser's colour scheme by default. `matchBrowserDarkMode: false` keeps the light colours.
 
+### What a scene opens
+
+- A button whose `open_external_url_action` is a URL calls `window.open` with that URL and `_blank`. That holds for `https:` and `mailto:` alike, and also when the button dismisses the scene.
+- The action opens nothing when its value is an object with a `url` member, when the layout names it `^u`, or when its URL is relative. The tap is still reported.
+- `deep_link_action` opens nothing. The SDK logs one uncaught error that says so.
+- A markdown link in a label is an element that the browser follows. Its target is `_blank`. The SDK neither calls `window.open` for it nor cancels the click. A bare address in the text becomes such a link too.
+- The frame of a web view has no `sandbox` attribute, so its page can open tabs. A web view with a `data:` URL stays empty, since the SDK sets no source on its frame.
+
 ### Events of a scene
 
 - A scene with a pager and a form reports `in_app_page_view`, `in_app_form_display` and `in_app_display` when it opens, `in_app_button_tap` for a button, `in_app_pager_completed` when the last page is reached, `in_app_form_result` for a submitted form, and `in_app_resolution` with `in_app_pager_summary` about half a second after it closes. It also sends one `web_impression` to the metered usage endpoint.
@@ -370,6 +383,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 
 - One browser and one platform were measured. Fonts and default sizes differ in other browsers.
 - Push was not measured. The harness page has no service worker script and no push subscription.
+- A link in the page of a web view that starts another program, such as a `mailto:` link, is not stopped. This follows from how the tool works and was not tried.
 - A blocked video frame shows the browser's own placeholder. `--allow-host` lets the video site through when a picture of the player is wanted.
 - The order of some neighbouring requests and of events inside one batch changes from run to run.
 - A browser profile is sometimes still locked by Windows when a run ends. The tool then leaves it, says so in `result.json` under `profile_left`, and removes it at the next run into the same directory.

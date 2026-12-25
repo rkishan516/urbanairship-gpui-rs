@@ -398,6 +398,86 @@
                             ]
                           }
                         }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 20,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "[See the fares](https://tidewater.example/fares)",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": 44
+                        },
+                        "margin": {
+                          "top": 20,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label_button",
+                          "identifier": "buy",
+                          "button_click": [],
+                          "actions": {
+                            "open_external_url_action": "https://tidewater.example/tickets"
+                          },
+                          "background_color": {
+                            "default": {
+                              "type": "hex",
+                              "hex": "#0D6E4F",
+                              "alpha": 1
+                            }
+                          },
+                          "border": {
+                            "radius": 6
+                          },
+                          "label": {
+                            "type": "label",
+                            "text": "Buy a ticket",
+                            "text_appearance": {
+                              "font_size": 16,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#FFFFFF",
+                                  "alpha": 1
+                                }
+                              },
+                              "alignment": "center",
+                              "styles": [],
+                              "font_families": [
+                                "sans-serif"
+                              ]
+                            }
+                          }
+                        }
                       }
                     ]
                   }

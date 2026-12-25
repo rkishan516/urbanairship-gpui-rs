@@ -324,6 +324,7 @@ async function run(options) {
     steps: [],
     saved: {},
     delegate_calls: [],
+    opened: [],
     mode: targets.mode,
     site: targets.site,
     script_url: scriptUrl,
@@ -384,6 +385,7 @@ async function run(options) {
   let lastStart = Date.now();
   const sessions = new Map();
   const attached = new Set();
+  let pageTarget;
   let pageSession;
   const send = (method, params) => cdp.send(method, params, pageSession);
 
@@ -563,6 +565,14 @@ async function run(options) {
       resume().then(leave);
       return;
     }
+    // The page of a web view can open a tab. In front of the harness page it would hold up the
+    // pictures. The script that opened it waits until the tab runs, so the tab is resumed as well.
+    if (info.type === 'page' && info.targetId !== pageTarget) {
+      trace('a tab opened and is closed before it loads');
+      cdp.send('Target.closeTarget', { targetId: info.targetId }).catch((error) => problem('closing a tab', error));
+      resume();
+      return;
+    }
     attached.add(info.targetId);
     trace(`target ${info.type} ${info.url} attached${params.waitingForDebugger ? ', waiting' : ''}`);
     sessions.set(child, { target: info.targetId, type: info.type, url: info.url });
@@ -573,6 +583,7 @@ async function run(options) {
       problem(`intercepting the requests of a ${info.type} target`, error);
     });
     cdp.send('Runtime.enable', {}, child).catch(() => {});
+    cdp.send('Page.enable', {}, child).catch(() => {});
     cdp.send('Target.setAutoAttach', AUTO_ATTACH, child).catch(() => {});
     resume();
   };
@@ -608,6 +619,10 @@ async function run(options) {
       case 'Runtime.bindingCalled':
         if (params.name === '__webrefReport') {
           const call = JSON.parse(params.payload);
+          if (call.opened) {
+            report.opened.push({ t_ms: since(), ...call.opened });
+            break;
+          }
           if (call.late !== undefined) {
             const step = report.steps[call.late];
             if (step) {
@@ -627,6 +642,9 @@ async function run(options) {
             arguments: call.args,
           });
         }
+        break;
+      case 'Page.windowOpen':
+        report.opened.push({ t_ms: since(), url: params.url, target: params.windowName || '_blank' });
         break;
       case 'Network.webSocketCreated':
         report.web_sockets.push({ t_ms: since(), url: params.url });
@@ -862,6 +880,7 @@ async function run(options) {
     const { targetInfos } = await cdp.send('Target.getTargets');
     const target = targetInfos.find((info) => info.type === 'page');
     if (!target) throw new Error('Edge opened no page');
+    pageTarget = target.targetId;
     pageSession = (await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true })).sessionId;
     sessions.set(pageSession, { target: target.targetId, type: 'page', url: target.url });
     attached.add(target.targetId);

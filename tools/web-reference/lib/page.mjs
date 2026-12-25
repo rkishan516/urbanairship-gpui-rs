@@ -8,6 +8,25 @@ const COLOR = /^[#A-Za-z0-9(),.%\s-]+$/;
 export const readStylesheet = (file) => new TextDecoder().decode(readFileSync(file));
 
 /**
+ * Reports each address that the scene asks the host to open, and opens none of them. A button calls
+ * `window.open`. A link in a text is an element that the browser itself follows, unless a listener
+ * cancels the click.
+ */
+function reportOpened() {
+  const report = (url, target) => window.__webrefReport(JSON.stringify({ opened: { url, target } }));
+  window.open = (url = '', target = null) => {
+    report(url, target);
+    return null;
+  };
+  window.addEventListener('click', (event) => {
+    const link = event.composedPath().find((node) => node.tagName === 'A' && node.hasAttribute('href'));
+    if (!link || event.defaultPrevented) return;
+    event.preventDefault();
+    report(link.getAttribute('href'), link.getAttribute('target'));
+  });
+}
+
+/**
  * The page that loads the SDK. The loader does what Airship's documented snippet does: it puts a
  * promise with an `_async_setup` method under `window.UA`, then adds an async script element to
  * the head. The SDK script calls `_async_setup` with a function that takes the options and gives
@@ -30,6 +49,7 @@ export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttri
 <body>
 <script data-harness>
 window.__webref = { ready: true, loader: 'the script has not arrived' };
+(${reportOpened})();
 (function (name, src, options) {
   var settle;
   var ready = new Promise(function (resolve, reject) {

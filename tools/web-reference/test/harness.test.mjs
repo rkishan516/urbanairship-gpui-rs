@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { API_HOSTS, chooseTargets, parseArguments, routeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { harnessPage, readStylesheet } from '../lib/page.mjs';
@@ -180,6 +181,61 @@ test('the html element has the attributes that the arguments give it, in place o
   assert.equal(tag('data-theme=dark', 'class=app wide', 'hidden='), '<html lang="en" data-theme="dark" class="app wide" hidden="">');
   assert.equal(tag('LANG=fr'), '<html lang="fr">');
   assert.equal(tag('style=--mark: "=&"'), '<html lang="en" style="--mark: &quot;=&amp;&quot;">');
+});
+
+/**
+ * A window in which the script of the harness page ran, and what the page reported. `sdk` is what
+ * the SDK does as soon as the page asks for its script.
+ */
+function windowOfPage(sdk = () => {}) {
+  const reported = [];
+  const window = Object.assign(new EventTarget(), {
+    open: (url) => assert.fail(`the browser would have opened ${url}`),
+    __webrefReport: (text) => reported.push(JSON.parse(text)),
+  });
+  const document = { createElement: () => ({}), head: { appendChild: () => sdk(window) } };
+  const [, script] = pageWith({}).match(/<script data-harness>(.*)<\/script>/s);
+  runInNewContext(script, { window, document });
+  return { window, reported };
+}
+
+test('an address that the SDK opens is reported from the time its script is asked for, and nothing opens', () => {
+  const { window, reported } = windowOfPage((page) => page.open('https://tidewater.example/deals', '_blank'));
+  assert.equal(window.open('mailto:desk@tidewater.example'), null);
+  assert.deepEqual(reported, [
+    { opened: { url: 'https://tidewater.example/deals', target: '_blank' } },
+    { opened: { url: 'mailto:desk@tidewater.example', target: null } },
+  ]);
+});
+
+/** Sends a click through the elements of `path` to the window and says whether the browser still acts on it. */
+function clicked(window, path, handled) {
+  const click = new Event('click', { cancelable: true });
+  click.composedPath = () => [...path, window];
+  if (handled) click.preventDefault();
+  return window.dispatchEvent(click);
+}
+
+function element(tagName, attributes = {}) {
+  return { tagName, hasAttribute: (name) => name in attributes, getAttribute: (name) => attributes[name] ?? null };
+}
+
+test('a link that the browser would follow is reported with the address the scene names, and is not followed', () => {
+  const { window, reported } = windowOfPage();
+  const link = element('A', { href: 'https://tidewater.example', target: '_blank' });
+  assert.equal(clicked(window, [element('STRONG'), link, element('DIV')]), false);
+  assert.equal(clicked(window, [element('A', { href: 'fares' })]), false);
+  assert.deepEqual(reported, [
+    { opened: { url: 'https://tidewater.example', target: '_blank' } },
+    { opened: { url: 'fares', target: null } },
+  ]);
+});
+
+test('a click that the scene handled itself or that hit no link is not reported', () => {
+  const { window, reported } = windowOfPage();
+  clicked(window, [element('A', { href: 'https://tidewater.example' })], 'handled');
+  assert.equal(clicked(window, [element('BUTTON'), element('A')]), true);
+  assert.deepEqual(reported, []);
 });
 
 test('arguments that cannot be run are refused with the reason', () => {

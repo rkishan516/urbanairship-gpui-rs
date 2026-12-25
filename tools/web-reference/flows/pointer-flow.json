@@ -30,6 +30,8 @@
     {"op": "shot", "name": "wheel-down"},
     {"op": "drag", "from": [400, 300], "to": [220, 300]},
     {"op": "wait", "ms": 800},
-    {"op": "shot", "name": "long-drag"}
+    {"op": "shot", "name": "long-drag"},
+    {"op": "click", "at": [100, 240]},
+    {"op": "click", "text": "Buy a ticket"}
   ]
 }
