@@ -153,6 +153,45 @@ async fn a_flag_for_the_contact_is_there_right_after_the_channel() {
     app.finish().await;
 }
 
+/// The server hears of the change later, so the listing of the user before is still there.
+#[tokio::test]
+async fn a_flag_for_one_user_is_offline_there_for_nobody_else() {
+    for (next, is_there) in [(Some("ada"), true), (Some("bob"), false), (None, false)] {
+        let world = World::new().await;
+        world.server.add_contact("contact-of-ada", Some("ada"));
+        let payload = json!({
+            "type": "feature_flags",
+            "timestamp": "2025-12-01T09:00:00",
+            "data": flags(&[flag("captains_table", json!({}))]),
+        });
+        world
+            .server
+            .set_contact_remote_data("contact-of-ada", vec![payload]);
+        let app = world.launch();
+        app.create_channel().await;
+        let contact = app.airship.contact();
+        app.wait_for(contact.identify("ada")).await.unwrap();
+        app.wait_for(contact.settled()).await.unwrap();
+        let get = || app.airship.feature_flags().get("captains_table");
+        assert!(app.wait_for(get()).await.unwrap().exists);
+
+        world.network.disconnect();
+        app.clock.advance(Duration::from_secs(31 * 24 * 60 * 60));
+        let change = async {
+            match next {
+                Some(user) => contact.identify(user).await,
+                None => contact.reset().await,
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(300), change).await;
+        assert_eq!(
+            app.wait_for(get()).await.unwrap().exists,
+            is_there,
+            "{next:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn flags_and_preference_centers_need_a_channel() {
     let app = World::new().await.launch();
