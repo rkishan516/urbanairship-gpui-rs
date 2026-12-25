@@ -51,6 +51,7 @@ function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline
       : [...(text ? [{ nodeType: 3, textContent: text, words }] : []), ...children],
     shadowRoot: null,
     isContentEditable: false,
+    options: [],
     computed: { ...STYLE, ...style },
     getAttribute: (name) => attrs[name] ?? null,
     hasAttribute: (name) => Object.hasOwn(attrs, name),
@@ -112,6 +113,31 @@ test('the tree holds what the SDK draws into the place of the page, and not the 
   assert.deepEqual(tree.nodes.map((node) => [node.kind, node.text, node.x, node.y, node.w, node.h]), [
     ['container', null, 0, 0, 240, 60],
     ['label', 'Welcome aboard', 16, 16, 200, 20],
+  ]);
+});
+
+test('a control without a name has an empty text, which is not the null of a node that has no name to read', () => {
+  const box = [0, 0, 48, 48];
+  const named = { attrs: { 'aria-label': 'Close' } };
+  const tree = treeOf([
+    el('button', box),
+    el('img', box),
+    el('svg', box),
+    el('input', box),
+    el('input', box, named),
+    el('select', box),
+    el('select', box, named),
+    el('div', box, { style: WHITE }),
+  ]);
+  assert.deepEqual(tree.nodes.map((node) => [node.kind, node.text]), [
+    ['button', ''],
+    ['image', ''],
+    ['icon', ''],
+    ['input', ''],
+    ['input', 'Close'],
+    ['dropdown', ''],
+    ['dropdown', 'Close'],
+    ['container', null],
   ]);
 });
 

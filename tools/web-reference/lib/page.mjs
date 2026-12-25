@@ -249,10 +249,11 @@ export function pageLibrary() {
     return squash(ids.split(/\s+/).map((id) => scope.getElementById?.(id)?.textContent ?? '').join(' '));
   };
 
+  const givenName = (el) => squash(el.getAttribute('aria-label')) || labelledBy(el);
+
   /** The name assistive technology would read: what a user means by "the control called X". */
   const nameOf = (el) =>
-    squash(el.getAttribute('aria-label')) ||
-    labelledBy(el) ||
+    givenName(el) ||
     (el.tagName === 'INPUT' && ['button', 'submit'].includes(el.type) ? squash(el.value) : '') ||
     squash(el.tagName === 'IMG' ? el.alt : '') ||
     squash(el.innerText ?? el.textContent) ||
@@ -544,12 +545,12 @@ export function pageLibrary() {
           : kind === 'label'
             ? labelText(el)
             : kind === 'input'
-              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || null
+              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || givenName(el)
               : kind === 'dropdown' && el.tagName === 'SELECT'
-                ? squash(el.selectedOptions?.[0]?.textContent) || null
+                ? squash(el.selectedOptions?.[0]?.textContent) || givenName(el)
                 : kind === 'icon' || kind === 'video' || kind === 'web'
-                  ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title')) || null
-                  : nameOf(el) || null,
+                  ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title'))
+                  : nameOf(el),
         x: round(box.x),
         y: round(box.y),
         w: round(box.w),
@@ -576,7 +577,7 @@ export function pageLibrary() {
       if (kind === 'video' || kind === 'web') node.src = el.currentSrc || el.src || null;
       if (kind === 'input') {
         node.placeholder = el.getAttribute('placeholder');
-        node.label = squash(el.getAttribute('aria-label')) || labelledBy(el) || null;
+        node.label = givenName(el) || null;
         node.input_type = el.getAttribute('type');
       }
       if (kind === 'dropdown' && el.tagName === 'SELECT') {

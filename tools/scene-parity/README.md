@@ -306,7 +306,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | --- | --- |
 | `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
-| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what was chosen or typed, else its name |
+| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what was chosen or typed, else its name. A control without an accessible name has an empty text |
 | `background`, `radius` | the colour and the corner radius of the rectangle that was painted there. A scroll bar has `null` for both, and only `compare.py` sees its colours |
 | `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
@@ -364,7 +364,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
 | `out_of_order` | pairs at another place in the order |
 
-`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. Of a list of font families only the first name counts.
+`checked` and `loaded` are compared when both trees know them. A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. An empty `text` is a value too, so a control that lost its accessible name is a difference. Of a list of font families only the first name counts.
 
 ## Limits
 

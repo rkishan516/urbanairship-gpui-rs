@@ -157,6 +157,8 @@ pub struct Located {
     pub path: String,
     pub kind: Kind,
     pub text: String,
+    /// Whether the name could be read. An empty one is read too.
+    pub is_name_known: bool,
     pub rect: Option<Rect>,
     /// Whether the middle of the rectangle lies in the viewport.
     pub is_inside: bool,
@@ -536,6 +538,7 @@ pub fn locate(dump: &UiaDump, viewport: Viewport) -> Result<Vec<Located>, String
                 .join("/"),
             kind: kind_of(node),
             text: node.name.clone().unwrap_or_default(),
+            is_name_known: node.name.is_some(),
             rect,
             is_inside: rect.is_some_and(inside),
             enabled: node.enabled,
@@ -864,7 +867,8 @@ impl Tree {
                 matches!(kind, Kind::Dropdown | Kind::Input) && !value.trim().is_empty()
             });
             let text = written.unwrap_or(&node.text);
-            let has_text = !matches!(kind, Kind::Container | Kind::Shade) && !text.is_empty();
+            let has_text = !matches!(kind, Kind::Container | Kind::Shade)
+                && (written.is_some() || node.is_name_known);
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
             let letters = || {
                 glyphs
@@ -872,7 +876,7 @@ impl Tree {
                     .filter(|glyph| node.rect.is_some_and(|rect| rect.holds(glyph.rect)))
             };
             let must_have_letters = match kind {
-                Kind::Label => has_text,
+                Kind::Label => !text.is_empty(),
                 Kind::Button => holds_label(&node.path),
                 _ => false,
             };
@@ -1107,6 +1111,16 @@ mod tests {
             .iter()
             .find(|node| node["path"] == path)
             .unwrap_or_else(|| panic!("no node {path} in {tree}"))
+    }
+
+    #[test]
+    fn an_empty_name_is_a_text_and_an_unread_one_is_null() {
+        let mut dump = modal();
+        dump.nodes[5].name = Some(String::new());
+        assert_eq!(by_path(&build(&dump, &[], &[]), "1/2")["text"], "");
+
+        dump.nodes[5].name = None;
+        assert_eq!(by_path(&build(&dump, &[], &[]), "1/2")["text"], Value::Null);
     }
 
     #[test]

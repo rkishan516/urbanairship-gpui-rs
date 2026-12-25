@@ -279,6 +279,27 @@ class Trees(unittest.TestCase):
         self.assertEqual([lone["text"] for lone in report["only_reference"]], ["Alpha"])
         self.assertEqual([lone["text"] for lone in report["only_candidate"]], ["Beta"])
 
+    def test_a_control_that_lost_its_name_is_a_difference(self):
+        def closed_by(name):
+            return tree(node("button", name, 400, 10, 48, 48), node("label", "Welcome", 0, 0, 90, 20))
+
+        for reference, candidate in (("Close", ""), ("", "Close")):
+            with self.subTest(reference=reference, candidate=candidate):
+                code, report, err = self.diff(closed_by(reference), closed_by(candidate))
+
+                self.assertEqual(code, 1, err)
+                self.assertEqual(
+                    [pair["differences"] for pair in report["differing"]],
+                    [{"text": {"reference": reference, "candidate": candidate}}],
+                )
+                self.assertEqual(report["not_compared"], {})
+
+    def test_a_name_that_could_not_be_read_is_counted_and_not_compared(self):
+        code, report, err = self.diff(modal(), modal(text=None))
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(report["not_compared"], {"text": 1})
+
     def test_nodes_with_the_same_text_are_paired_in_their_order(self):
         reference = tree(
             node("label", "Yes", 10, 10, 50, 20), node("label", "Yes", 10, 110, 50, 20)

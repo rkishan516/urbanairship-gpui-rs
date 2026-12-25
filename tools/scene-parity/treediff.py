@@ -318,11 +318,12 @@ def compare_pair(reference, candidate, tolerance):
         elif one != other:
             differences[member] = {"reference": one, "candidate": other}
 
-    one, other = squash(reference.get("text")), squash(candidate.get("text"))
-    if one and other and one != other:
-        differences["text"] = {"reference": one, "candidate": other}
-    elif bool(one) != bool(other):
-        unread.append("text")
+    one, other = reference.get("text"), candidate.get("text")
+    if one is None or other is None:
+        if one is not other:
+            unread.append("text")
+    elif squash(one) != squash(other):
+        differences["text"] = {"reference": squash(one), "candidate": squash(other)}
 
     return differences, unread
 
