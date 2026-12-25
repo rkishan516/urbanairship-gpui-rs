@@ -418,6 +418,26 @@ mod tests {
         assert_eq!(short, format!("{}...{}", "a".repeat(230), HASH_OF_300_A));
     }
 
+    #[test]
+    fn an_interaction_id_of_the_app_is_whole_up_to_255_characters() {
+        let sent = |id: String| {
+            let event = CustomEvent::new("app_opened").interaction_id(id);
+            assert!(event.validate().is_ok());
+            event.data(None)["interaction_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(sent("a".repeat(255)), "a".repeat(255));
+        let just_over = sent("a".repeat(256));
+        assert!(just_over.starts_with(&format!("{}...", "a".repeat(230))));
+        assert_eq!(just_over.len(), 253);
+        // The cut falls into an emoji. The web keeps half of it, which Rust cannot hold.
+        let split = sent(format!("{}\u{1F600}{}", "a".repeat(229), "b".repeat(30)));
+        assert!(split.starts_with(&format!("{}...", "a".repeat(229))));
+        assert_eq!(split.len(), 252);
+    }
+
     const HASH_OF_300_A: &str = "9835fa6bf4e20a9b9ea8";
 
     #[test]
