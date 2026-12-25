@@ -2,10 +2,10 @@
 // Runs the real Airship Web SDK in headless Microsoft Edge and records what it sends and shows.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { launchEdge } from './lib/cdp.mjs';
@@ -246,6 +246,19 @@ export function browserArguments({ origin, language }) {
   return args;
 }
 
+/**
+ * Edge puts the regional format of Windows in the place of the page's language when both are the
+ * same language: with `en-US` on a system set to India the locale of `Intl` is `en-IN`, and the SDK
+ * reads its country from there. 2 is "never share", and no switch says the same.
+ */
+export function keepRegionFromPage(profileDir) {
+  const file = join(profileDir, 'Default', 'Preferences');
+  const preferences = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  preferences.edge = { ...preferences.edge, os_region_locale: { ...preferences.edge?.os_region_locale, share_pref: 2 } };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(preferences));
+}
+
 /** Whether the page has sent nothing for `ms`. Silence from before `from` does not count. */
 export function quietFor(ms, { open, lastStart, from = 0, now = Date.now() }) {
   return open === 0 && now - Math.max(lastStart, from) >= ms;
@@ -402,6 +415,7 @@ async function run(options) {
   const profileDir = resolve(options.profile ?? join(out, `${PROFILE_PREFIX}${process.pid}-${startedAt}`));
   const open = [targets.scriptHost, ...options.allowHosts];
   if (targets.mock) open.push(new URL(targets.mock).hostname);
+  if (options.language) keepRegionFromPage(profileDir);
   const edge = await launchEdge({
     profileDir,
     width,

@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { API_HOSTS, browserArguments, chooseTargets, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
+import { API_HOSTS, browserArguments, chooseTargets, keepRegionFromPage, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { harnessPage, readStylesheet } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
@@ -144,6 +144,18 @@ test('the browser gets the language of the run, and an http origin that it would
   assert.deepEqual(argumentsFor('--origin', 'http://tauri.localhost'), []);
   assert.deepEqual(argumentsFor('--origin', 'http://app.example'), ['--unsafely-treat-insecure-origin-as-secure=http://app.example']);
   assert.throws(() => argumentsFor('--language', 'fr CA'), /--language looks like en-US/);
+});
+
+test('a profile stops telling the page the regional format of the system, and keeps its other preferences', () => {
+  const profile = mkdtempSync(join(tmpdir(), 'web-reference-profile-'));
+  const file = join(profile, 'Default', 'Preferences');
+  const read = () => JSON.parse(readFileSync(file, 'utf8'));
+  keepRegionFromPage(profile);
+  assert.deepEqual(read(), { edge: { os_region_locale: { share_pref: 2 } } });
+  writeFileSync(file, JSON.stringify({ edge: { zoom: 1, os_region_locale: { share_pref: 0 } }, session: 5 }));
+  keepRegionFromPage(profile);
+  assert.deepEqual(read(), { edge: { zoom: 1, os_region_locale: { share_pref: 2 } }, session: 5 });
+  rmSync(profile, { recursive: true, force: true });
 });
 
 test('the page is loaded at the path, the query and the fragment that the origin carries', () => {
