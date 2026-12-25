@@ -2,6 +2,7 @@
 
 mod allow_list;
 pub mod bridge;
+pub mod page;
 pub mod player;
 mod script;
 
