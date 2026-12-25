@@ -200,7 +200,7 @@ LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wired
 - An id is compared at its place in a pair of requests. When one side makes a request more, the later ones of that endpoint are paired with others, and an id can differ for that reason alone. Read the difference together with the requests that only one side made.
 - Not compared are the host of a request, the headers and the body of an answer, and into how many requests the entries of a batch were split.
 
-An allow list is a JSON file. Each entry needs a reason and at least one of the other members, which narrow what it covers. A `*` in a member stands for any text.
+An allow list is a JSON file. Each entry needs a reason and at least one of `endpoint`, `part`, `kind` and `path`, which name what it covers. A `*` in one of them stands for any text.
 
 ```json
 { "allow": [
@@ -209,7 +209,11 @@ An allow list is a JSON file. Each entry needs a reason and at least one of the 
 ] }
 ```
 
-`part` is one of `request`, `status`, `query`, `headers`, `body`. `kind` is one of `only_left`, `only_right`, `order`, `missing`, `extra`, `type`, `value`. `path` is a JSON path into the body, or the name of a header or of a query parameter. An entry that matched nothing is listed in the report.
+`part` is one of `request`, `status`, `query`, `headers`, `body`. `kind` is one of `only_left`, `only_right`, `order`, `missing`, `extra`, `type`, `value`. `path` is a JSON path into the body, or the name of a header or of a query parameter.
+
+Three more members narrow an entry to the one case it is for. `left` and `right` are values as the report shows them, for example `"left": 400, "right": 200` for a status. `body` is a part of the body that each request or event with this difference has to have. A list in it has to be as long as the list in the body. When some requests with a difference are covered and others are not, the report lists the two groups apart.
+
+An entry that matched nothing is listed in the report.
 
 ## Formats
 

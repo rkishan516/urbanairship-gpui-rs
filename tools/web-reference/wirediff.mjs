@@ -485,13 +485,28 @@ function outOfOrder(pairs) {
 
 const glob = (pattern) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 
-const covers = (entry, difference) =>
-  ['endpoint', 'part', 'kind', 'path'].every((member) => entry[member] === undefined || glob(entry[member]).test(difference[member]));
+/** Whether `body` has all that `wanted` has. A list has to have as many members. */
+function holds(body, wanted) {
+  if (typeName(body) !== typeName(wanted)) return false;
+  if (wanted === null || typeof wanted !== 'object') return body === wanted;
+  if (Array.isArray(wanted) && wanted.length !== body.length) return false;
+  return Object.entries(wanted).every(([name, member]) => Object.hasOwn(body, name) && holds(body[name], member));
+}
+
+/** The members of an entry that say where a difference is, and those that say which one it is. */
+const PLACES = ['endpoint', 'part', 'kind', 'path'];
+const SHOWN = ['left', 'right'];
+
+const covers = (entry, difference, units) =>
+  PLACES.every((member) => entry[member] === undefined || glob(entry[member]).test(difference[member])) &&
+  SHOWN.every((side) => entry[side] === undefined || entry[side] === difference[side]) &&
+  (entry.body === undefined || units.every((unit) => holds(unit.body, entry.body)));
 
 /**
  * Checks an allow list and returns its entries. Each entry names differences by `endpoint`,
  * `part`, `kind` and `path`, where `*` stands for any text and a member left out for anything, and
- * says in `reason` why they are accepted.
+ * says in `reason` why they are accepted. `left` and `right` narrow it to a value as the report
+ * shows it, `body` to requests or events that have what it has.
  */
 export function allowEntries(parsed) {
   if (!Array.isArray(parsed?.allow)) throw new UsageError('an allow list is an object with a list named "allow"');
@@ -499,12 +514,20 @@ export function allowEntries(parsed) {
     const where = `entry ${index + 1} of the allow list`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new UsageError(`${where} is not an object`);
     for (const [member, value] of Object.entries(entry)) {
-      if (!['endpoint', 'part', 'kind', 'path', 'reason'].includes(member)) throw new UsageError(`${where} has the unknown member "${member}"`);
+      if (member === 'body') {
+        if (value === null || typeof value !== 'object') throw new UsageError(`${where}: "body" is not an object or a list`);
+        continue;
+      }
+      if (SHOWN.includes(member)) {
+        if (value !== null && typeof value === 'object') throw new UsageError(`${where}: "${member}" is not a single value`);
+        continue;
+      }
+      if (![...PLACES, 'reason'].includes(member)) throw new UsageError(`${where} has the unknown member "${member}"`);
       if (typeof value !== 'string') throw new UsageError(`${where}: "${member}" is not text`);
     }
     if (!entry.reason?.trim()) throw new UsageError(`${where} gives no reason`);
-    if (['endpoint', 'part', 'kind', 'path'].every((member) => entry[member] === undefined)) {
-      throw new UsageError(`${where} names nothing, so it would cover every difference`);
+    if (PLACES.every((member) => entry[member] === undefined)) {
+      throw new UsageError(`${where} names no place, so it would cover every difference`);
     }
     for (const [member, known] of [['part', PARTS], ['kind', KINDS]]) {
       if (entry[member] !== undefined && !known.some((name) => glob(entry[member]).test(name))) {
@@ -529,10 +552,17 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     }
   }
 
+  const used = new Set();
+  const reasonFor = (difference, units) => {
+    const covering = allow.filter((entry) => covers(entry, difference, units));
+    covering.forEach((entry) => used.add(entry));
+    return covering[0]?.reason ?? null;
+  };
   const merged = new Map();
   const add = (endpoint, part, difference, { pair, left, right }) => {
-    const key = JSON.stringify([endpoint, part, difference.kind, difference.path, difference.left, difference.right, difference.left_type]);
-    if (!merged.has(key)) merged.set(key, { endpoint, part, ...difference, pairs: [], left_seq: [], right_seq: [], allowed: null });
+    const allowed = reasonFor({ endpoint, part, ...difference }, [left, right].filter(Boolean));
+    const key = JSON.stringify([endpoint, part, difference.kind, difference.path, difference.left, difference.right, difference.left_type, allowed]);
+    if (!merged.has(key)) merged.set(key, { endpoint, part, ...difference, pairs: [], left_seq: [], right_seq: [], allowed });
     const entry = merged.get(key);
     if (pair !== undefined) entry.pairs.push(pair);
     if (left) entry.left_seq.push(left.seq);
@@ -602,14 +632,6 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
   }
 
   const differences = [...merged.values()];
-  const used = new Set();
-  for (const difference of differences) {
-    allow.forEach((entry, index) => {
-      if (!covers(entry, difference)) return;
-      used.add(index);
-      difference.allowed ??= entry.reason;
-    });
-  }
   const open = differences.filter((difference) => difference.allowed === null);
   return {
     left: { name: names.left ?? 'left', ...sides.left.summary },
@@ -624,7 +646,7 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
       covered: differences.filter((difference) => difference.endpoint === endpoint && difference.allowed !== null).length,
     })),
     differences,
-    unused_allow: allow.filter((_, index) => !used.has(index)),
+    unused_allow: allow.filter((entry) => !used.has(entry)),
     rules: RULES,
   };
 }

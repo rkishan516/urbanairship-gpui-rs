@@ -588,6 +588,33 @@ test('an allow list covers the differences it names and no others', () => {
   assert.deepEqual(report.unused_allow, [{ endpoint: 'GET *', reason: 'Not about this endpoint' }]);
 });
 
+test('an entry of the allow list can name the values and the body that it is for', () => {
+  const edit = (key, status) => ['PUT', '/api/web-channels', { body: { attributes: [{ action: 'remove', key, timestamp: '2026-12-25T04:00:00' }] }, status }];
+  const left = recording('web', [edit('city', 400), edit('plan', 400), edit('team', 200)]);
+  const right = recording('gpui', [edit('city', 200), edit('plan', 200), edit('team', 400)]);
+  const entry = { part: 'status', reason: 'The server refuses it' };
+  const cases = [
+    [{}, 0],
+    [{ left: 400 }, 1],
+    [{ left: 400, right: 200 }, 1],
+    [{ left: '400' }, 3],
+    [{ right: 500 }, 3],
+    [{ body: { attributes: [{ action: 'remove', key: 'city' }] } }, 2],
+    [{ left: 400, body: { attributes: [{ action: 'remove', key: 'plan' }] } }, 2],
+    [{ body: { attributes: [] } }, 3],
+    [{ body: { attributes: [{ action: 'set', key: 'city' }] } }, 3],
+  ];
+  for (const [members, pairs] of cases) {
+    const report = compare(left, right, { allow: [{ ...entry, ...members }] });
+    const open = found(report, { allowed: null }).flatMap((difference) => difference.pairs);
+    assert.equal(open.length, pairs, JSON.stringify(members));
+    assert.equal(report.unused_allow.length, pairs === 3 ? 1 : 0, JSON.stringify(members));
+  }
+  const changed = recording('gpui', [edit('town', 200), edit('plan', 400), edit('team', 200)]);
+  const report = compare(left, changed, { allow: [{ ...entry, body: { attributes: [{ key: 'city' }] } }] });
+  assert.equal(one(report, { part: 'status' }).allowed, null, 'both sides have to have the body');
+});
+
 test('the text report prints the differences and the rules that hid the rest', () => {
   const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-appkey': APP_KEY }, body: { channel: { device_type: 'web' } } }]]);
   const right = recording('gpui', [['POST', '/api/web-channels', { body: { channel: { device_type: 'desktop' } } }]]);
@@ -669,6 +696,8 @@ test('the tool refuses an allow list it cannot trust', () => {
   const unknown = runTool(lines, lines, { allow: { allow: [{ header: 'accept', reason: 'A slip of the pen' }] } });
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /"header"/);
+  for (const vague of [{ left: 400 }, { body: { tags: {} } }]) assert.equal(runTool(lines, lines, { allow: { allow: [{ ...vague, reason: 'Names no place' }] } }).code, 2);
+  assert.equal(runTool(lines, lines, { allow: { allow: [{ part: 'status', body: 'tags', reason: 'A body is not text' }] } }).code, 2);
   const everything = runTool(lines, lines, { allow: { allow: [{ reason: 'Covers all there is' }] } });
   assert.equal(everything.code, 2);
   const notJson = runTool(lines, lines, { allow: 'allow everything' });
