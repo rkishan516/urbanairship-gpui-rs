@@ -206,7 +206,9 @@ fn without_its_field_the_app_has_the_focus_on_a_button(cx: &mut TestAppContext) 
             });
             desk.wait();
             scenes.rotate_left(closes_first);
-            scenes.map(|scene| desk.close(scene));
+            for scene in scenes {
+                desk.close(scene);
+            }
             let stop = desk.stop();
             let own = ["Home", "Send", "Last"];
             assert!(

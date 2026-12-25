@@ -6,7 +6,7 @@ use std::time::Instant;
 use airship_layout::model::{
     AccessibilityActionKind, Direction, GestureKind, MediaType, NodeId, Pager, View, ViewKind,
 };
-use airship_layout::scene::{SceneEvent, Swipe};
+use airship_layout::scene::{SceneEvent, SceneState, Swipe};
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled, Task, Window, canvas, px,
@@ -382,14 +382,42 @@ impl SceneView {
         self.apply(event, window, cx);
     }
 
-    /// Ends a press whose release did not come here.
-    fn end_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for press in mem::take(&mut self.pager_presses) {
+    /// Ends the presses, because their release does not come here.
+    pub(super) fn end_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_presses_on(|_, _| true, window, cx);
+    }
+
+    /// Ends the presses on pagers that do not show any more.
+    pub(super) fn end_lost_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_presses_on(|state, pager| !state.is_shown(pager), window, cx);
+    }
+
+    fn end_presses_on(
+        &mut self,
+        ends: impl Fn(&SceneState, NodeId) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut ended = mem::take(&mut self.pager_presses);
+        self.pager_presses = ended
+            .extract_if(.., |it| !ends(&self.state, it.pager))
+            .collect();
+        for press in ended {
             if matches!(press.hold, Hold::Runs) {
                 self.hold_pager(press.pager, false, window, cx);
             }
             cx.notify();
         }
+    }
+
+    /// Forgets the presses. Returns what the scene has yet to hear of them.
+    pub(super) fn drop_presses(&mut self) -> impl Iterator<Item = SceneEvent> + use<> {
+        let presses = mem::take(&mut self.pager_presses).into_iter();
+        let held = presses.filter(|it| matches!(it.hold, Hold::Runs));
+        held.map(|it| SceneEvent::PagerHeld {
+            pager: it.pager,
+            is_pressed: false,
+        })
     }
 
     /// Whether there is a page on the side that the pages leave free when they

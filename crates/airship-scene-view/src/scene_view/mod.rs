@@ -258,6 +258,9 @@ impl SceneView {
     /// Tells an embedded scene whether the part of the app around it shows. Its
     /// clock stops while it does not.
     pub fn set_on_page(&mut self, is_on_page: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !is_on_page {
+            self.end_presses(window, cx);
+        }
         self.is_on_page = is_on_page;
         self.sync_clock(window, cx);
     }
@@ -299,6 +302,8 @@ impl SceneView {
         let untold = self.clock.stop(self.executor.now());
         // What follows from the time shows with the next frame.
         self.later.push(SceneEvent::Tick(untold));
+        let ends = self.drop_presses();
+        self.later.extend(ends);
     }
 
     pub(crate) fn take_press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
