@@ -16,7 +16,7 @@ use gpui::{
     Along, AnyElement, App, AvailableSpace, Axis, BorderStyle, Bounds, CursorStyle, Element,
     ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, Refineable, ScrollEvent,
+    MouseUpEvent, ParentElement, PathBuilder, Pixels, Point, Refineable, ScrollDelta, ScrollEvent,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Window, div, fill, outline, point,
     prelude::FluentBuilder, px, size,
 };
@@ -30,6 +30,9 @@ use keys::{Focused, Step, way_to_show};
 pub(crate) use keys::IDLE;
 pub use state::ScrollState;
 use state::{Inner, Press};
+
+/// A line of the wheel. Chromium on Windows scrolls 100 pixels for a notch of three.
+pub(crate) const WHEEL_LINE: Pixels = px(100. / 3.);
 
 /// An area that scrolls along one axis.
 pub struct ScrollArea {
@@ -115,11 +118,16 @@ impl ScrollArea {
             if !phase.bubble() || !hitbox.should_handle_scroll(window) {
                 return;
             }
-            let delta = event.delta.pixel_delta(window.line_height());
+            let delta = event.delta.pixel_delta(WHEEL_LINE);
             if delta.along(axis).abs() < delta.along(axis.invert()).abs() {
                 return;
             }
-            if state.jump(axis, f32::from(-delta.along(axis)), window) {
+            let way = f32::from(-delta.along(axis));
+            let is_used = match event.delta {
+                ScrollDelta::Lines(_) => state.glide(axis, way, window, cx),
+                ScrollDelta::Pixels(_) => state.jump(axis, way, window),
+            };
+            if is_used {
                 cx.stop_propagation();
             }
         });

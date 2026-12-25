@@ -180,7 +180,7 @@ impl Inner {
 
     /// Scrolls on from the goal of the motion that runs. Tells whether the area
     /// has a use for it. If not, it is for what is around the area.
-    fn glide(&self, axis: Axis, distance: f32, window: &mut Window, cx: &App) -> bool {
+    pub fn glide(&self, axis: Axis, distance: f32, window: &mut Window, cx: &App) -> bool {
         let now = cx.background_executor().now();
         let motion = self.motion.get();
         let gone = self.gone(axis);
