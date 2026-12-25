@@ -13,6 +13,9 @@ const SIDE_BY_FONT: f32 = 2.4;
 const LEAST_SIDE: f32 = 44.;
 /// Squares that wrap can be larger.
 const LARGEST_SIDE_ON_ONE_LINE: f32 = 66.;
+/// The width that a square asks for on one line, however large it turns out. It is the one
+/// that a browser gives to a picture without a size.
+const WISH_ON_ONE_LINE: f32 = 300.;
 
 /// Lays its items out as squares. Flexbox cannot do that, because the side of a
 /// square follows from the width and the height of the whole.
@@ -60,8 +63,15 @@ impl Arrangement {
     fn size(&self, room: Size<f32>) -> Size<f32> {
         let (side, per_line) = self.fit(room);
         let lines = self.count.div_ceil(per_line) as f32;
+        let wish = match self.wrapping {
+            Some(_) => side,
+            None => WISH_ON_ONE_LINE,
+        };
+        // On the web a line break stands between two gaps.
+        let gaps = self.count as f32 + lines - 2.;
+        let width = self.count as f32 * wish + gaps * self.gap;
         size(
-            (self.count as f32 * (side + self.gap)).min(room.width),
+            width.clamp(0., room.width.max(0.)),
             (lines * (side + self.line_gap()) - self.line_gap()).max(0.),
         )
     }

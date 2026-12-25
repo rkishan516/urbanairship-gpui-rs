@@ -28,6 +28,7 @@ mod rows;
 mod sample;
 mod scrolling;
 mod selection;
+mod shrinking;
 mod support;
 mod text_fields;
 mod texts;

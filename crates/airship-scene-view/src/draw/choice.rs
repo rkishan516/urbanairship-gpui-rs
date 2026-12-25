@@ -179,10 +179,6 @@ impl SceneView {
             },
             has_height: !hugs(slot.height),
         };
-        let mut slot = slot;
-        if hugs(slot.width) && wrapping.is_none() {
-            slot.width = Extent::Part(1.);
-        }
         let mut frame = Frame::column(vec![squares.into_any_element()]).with_role(Role::RadioGroup);
         frame.layout = self.dim_when_off(frame.layout, view.id);
         frame.count = Some(count);

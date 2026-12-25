@@ -229,6 +229,22 @@ fn a_scene_without_any_known_view_is_refused(_: &mut TestAppContext) {
     }
 }
 
+/// As on the web, where what follows stays where it is.
+#[gpui::test]
+fn media_of_an_unknown_type_leaves_its_place_empty(cx: &mut TestAppContext) {
+    let media = json!({
+        "type": "media", "media_type": "hologram", "media_fit": "center_inside",
+        "url": "https://example.com/a.png",
+    });
+    let rows = [(20, label("Before")), (100, media), (20, label("After"))];
+    let rows = rows.map(|(height, view)| sized(json!("100%"), json!(height), view));
+    let layout = full(list("vertical", rows.to_vec()));
+    assert_eq!(can_display(&layout, &Host::default()), Ok(()));
+    let mut scene = Scene::open(cx, layout);
+    scene.wait(0.5);
+    assert_eq!(scene.at("After").top() - scene.at("Before").top(), px(120.));
+}
+
 /// The web shows nothing of such a scene either.
 #[gpui::test]
 fn a_known_view_that_cannot_be_read_stops_the_display(_: &mut TestAppContext) {

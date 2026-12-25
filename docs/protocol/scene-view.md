@@ -164,6 +164,10 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 - A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
   select there.
+- A drag that is held near an edge of the scroll area that it began in scrolls it, sideways too. The belt is 20 px
+  wide inside each edge. Every frame scrolls by as many pixels as the pointer is past the inner side of the belt,
+  also when it is outside of the area.
+- Ctrl+A takes the page that is on screen. The Web SDK also takes the text of the next page, which nobody sees.
 - A banner whose text is dragged stays where it is.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 

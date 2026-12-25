@@ -80,6 +80,7 @@ pub fn parse(source: &str) -> Vec<Run> {
     let mut parser = Parser {
         source,
         at: 0,
+        addresses_from: 0,
         pieces: Vec::new(),
         sealed: 0,
         openers: Vec::new(),
@@ -111,6 +112,8 @@ fn merge(runs: Vec<Run>) -> Vec<Run> {
 
 struct Piece {
     run: Run,
+    /// Whether the link was typed as a bare address. A link around it wins.
+    is_bare_link: bool,
     /// Set while the piece is a row of `*`, `_` or `~` that can still pair up.
     emphasis: Option<Emphasis>,
 }
@@ -192,6 +195,8 @@ struct Opener {
 struct Parser<'a> {
     source: &'a str,
     at: usize,
+    /// No e-mail address starts before this place.
+    addresses_from: usize,
     pieces: Vec<Piece>,
     /// Text joins the last piece only if that piece comes after this many.
     sealed: usize,
@@ -204,6 +209,9 @@ impl<'a> Parser<'a> {
     }
 
     fn step(&mut self, next: char) {
+        if matches!(next, 'h' | 'w') && self.take_plain_url() || self.take_email() {
+            return;
+        }
         let rest = self.rest();
         match next {
             '\\' => {
@@ -227,7 +235,6 @@ impl<'a> Parser<'a> {
             }
             '[' => self.open("[", Group::Bracket),
             ']' => self.take_bracket_end(),
-            'h' | 'w' if self.take_plain_url() => {}
             _ => self.take_text(next),
         }
     }
@@ -249,11 +256,13 @@ impl<'a> Parser<'a> {
                 text: next.into(),
                 style: RunStyle::default(),
             },
+            is_bare_link: false,
             emphasis: None,
         });
     }
 
     fn push_sealed(&mut self, text: &str, link: Option<String>, emphasis: Option<Emphasis>) {
+        let is_bare_link = link.is_some();
         self.pieces.push(Piece {
             run: Run {
                 text: text.to_owned(),
@@ -262,6 +271,7 @@ impl<'a> Parser<'a> {
                     ..RunStyle::default()
                 },
             },
+            is_bare_link,
             emphasis,
         });
         self.sealed = self.pieces.len();
@@ -357,6 +367,10 @@ impl<'a> Parser<'a> {
         if let Some(opener) = last {
             let after = beginning(&self.rest()[1..]);
             if let Some((url, length)) = link_target(after) {
+                let first = self.openers[opener].piece + 1;
+                for piece in self.pieces[first..].iter_mut().filter(|it| it.is_bare_link) {
+                    piece.run.style.link = None;
+                }
                 // A link without words is still a link, and shows nothing.
                 self.take_group(opener, |style| {
                     if style.link.is_none() {
@@ -407,6 +421,24 @@ impl<'a> Parser<'a> {
             url.to_owned()
         };
         self.push_sealed(url, Some(target), None);
+        true
+    }
+
+    /// Links an e-mail address that was typed as it is.
+    fn take_email(&mut self) -> bool {
+        if self.at < self.addresses_from {
+            return false;
+        }
+        let rest = self.rest();
+        let name = rest.find(|it: char| !it.is_ascii_alphanumeric() && !"._+-".contains(it));
+        let name = name.unwrap_or(rest.len());
+        self.addresses_from = self.at + name;
+        let host = rest[name..].strip_prefix('@').filter(|_| name > 0);
+        let Some(host) = host.and_then(host_length) else {
+            return false;
+        };
+        let address = &rest[..name + 1 + host];
+        self.push_sealed(address, Some(format!("mailto:{address}")), None);
         true
     }
 
@@ -491,6 +523,33 @@ impl<'a> Parser<'a> {
             style.strikethrough |= around.strikethrough > 0;
         }
     }
+}
+
+/// How long the host of an e-mail address at the start of `text` is. Browsers show the Web SDK's
+/// labels with this rule: each part after a dot ends in a letter or a digit, and no `-` or `_`
+/// follows the host, so one at its end takes the character before it along.
+fn host_length(text: &str) -> Option<usize> {
+    let is_joiner = |it: u8| matches!(it, b'-' | b'_');
+    let end = text.find(|it: char| !it.is_ascii_alphanumeric() && !"-_.".contains(it));
+    let mut parts = text[..end.unwrap_or(text.len())].split('.');
+    let mut start = parts.next().filter(|it| !it.is_empty())?.len() + 1;
+    let mut found = None;
+    for part in parts {
+        let bytes = part.as_bytes();
+        let ends_at = |end: &usize| {
+            bytes[end - 1].is_ascii_alphanumeric()
+                && bytes.get(*end).is_none_or(|next| !is_joiner(*next))
+        };
+        let Some(length) = (1..=bytes.len()).rev().find(ends_at) else {
+            break;
+        };
+        found = Some(start + length);
+        if length < bytes.len() {
+            break;
+        }
+        start += bytes.len() + 1;
+    }
+    found
 }
 
 /// What lies next to an emphasis marker.

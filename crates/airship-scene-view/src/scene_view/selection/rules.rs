@@ -8,6 +8,17 @@ use airship_layout::model::NodeId;
 use gpui::SharedString;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// How wide the belt inside each edge of a scroll area is in which a drag scrolls it.
+const BELT: f32 = 20.;
+
+/// How far a frame scrolls an area from `ends.start` to `ends.end` while a drag that selects
+/// is held at `pointer`. A pointer is a pixel wide, so it is in the belt at the end by one more.
+pub(crate) fn pull(pointer: f32, ends: Range<f32>) -> f32 {
+    let back = (pointer - ends.start - BELT).min(0.);
+    let on = (pointer + 1. - ends.end + BELT).max(0.);
+    back + on
+}
+
 /// Something that text is selected across, in the order of the scene.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Part {
