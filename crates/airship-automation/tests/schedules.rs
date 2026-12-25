@@ -155,10 +155,24 @@ async fn only_between_start_and_end() {
     assert_eq!(device.state("m").await, Some(Finished));
 }
 
+/// A message for each session.
+fn each_session() -> Value {
+    json!([modal(
+        "m",
+        json!({"triggers": [{"type": "active_session", "goal": 1}]})
+    )])
+}
+
+/// Time passes in single minutes, so the engine wakes in between as it does in an app.
+async fn stay_for(device: &Device, minutes: u64) {
+    for _ in 0..minutes {
+        device.pass(60).await;
+    }
+}
+
 #[tokio::test]
 async fn a_session_lasts_until_the_user_is_away_for_half_an_hour() {
-    let each_session = json!({"triggers": [{"type": "active_session", "goal": 1}]});
-    let device = Device::with(json!([modal("m", each_session)])).await;
+    let device = Device::with(each_session()).await;
     device.emit(AppEvent::AppInit).await;
     device.emit(AppEvent::Foreground).await;
     assert_eq!(device.screen.shown(), ["m"]);
@@ -181,8 +195,7 @@ async fn a_session_lasts_until_the_user_is_away_for_half_an_hour() {
 
 #[tokio::test]
 async fn a_session_goes_on_after_a_quick_restart() {
-    let each_session = json!({"triggers": [{"type": "active_session", "goal": 1}]});
-    let device = Device::with(json!([modal("m", each_session)])).await;
+    let device = Device::with(each_session()).await;
     device.emit(AppEvent::AppInit).await;
     assert_eq!(device.screen.shown(), ["m"]);
     device.screen.finish().await;
@@ -197,6 +210,37 @@ async fn a_session_goes_on_after_a_quick_restart() {
     let device = device.restart(Duration::from_secs(31 * 60)).await;
     device.emit(AppEvent::AppInit).await;
     assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn a_session_goes_on_after_long_use_and_a_crash() {
+    let device = Device::with(each_session()).await;
+    device.emit(AppEvent::AppInit).await;
+    assert_eq!(device.screen.shown(), ["m"]);
+    device.screen.finish().await;
+    stay_for(&device, 49).await;
+
+    let device = device.restart(Duration::from_secs(25 * 60)).await;
+    device.emit(AppEvent::AppInit).await;
+    assert!(device.screen.shown().is_empty(), "a crash began a session");
+}
+
+#[tokio::test]
+async fn correcting_the_clock_is_no_break() {
+    let device = Device::with(each_session()).await;
+    device.emit(AppEvent::AppInit).await;
+    assert_eq!(device.screen.shown(), ["m"]);
+    device.screen.finish().await;
+    device.pass(3 * 60 * 60).await;
+    device
+        .harness
+        .clock
+        .set_back(Duration::from_secs(2 * 60 * 60));
+    stay_for(&device, 5).await;
+
+    let device = device.restart(Duration::from_secs(60)).await;
+    device.emit(AppEvent::AppInit).await;
+    assert!(device.screen.shown().is_empty());
 }
 
 #[tokio::test]

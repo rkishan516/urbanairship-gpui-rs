@@ -35,6 +35,11 @@ impl Engine {
             self.clamp_times(now_ms);
             self.shift_waits(back_ms);
         }
+        if self.session.session_id.is_some()
+            && let Some(again_ms) = self.sessions.stay(now_ms)
+        {
+            self.wake_at(again_ms);
+        }
         self.withdraw_from_former_contact();
         self.pass_time();
         if self.session != SessionState::default() {

@@ -6,7 +6,7 @@ use std::{
     future::pending,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -49,16 +49,16 @@ fn device_with(
     })
 }
 
-/// Storage that takes a few milliseconds for each write.
-struct SlowStorage(MemoryStorage, TestClock);
+/// Storage that calls a function before each write.
+struct WatchedStorage<F>(MemoryStorage, F);
 
-impl Storage for SlowStorage {
+impl<F: Fn() + Send + Sync + 'static> Storage for WatchedStorage<F> {
     fn get(&self, key: &str) -> Result<Option<Value>> {
         self.0.get(key)
     }
 
     fn set(&self, key: &str, value: Value) -> Result<()> {
-        self.1.advance(Duration::from_millis(3));
+        self.1();
         self.0.set(key, value)
     }
 
@@ -73,7 +73,13 @@ impl Storage for SlowStorage {
 
 #[tokio::test]
 async fn a_message_that_falls_due_during_a_save_is_not_forgotten() {
-    let device = device_with(|clock| Arc::new(clock), |m, c| Arc::new(SlowStorage(m, c)));
+    let device = device_with(
+        |clock| Arc::new(clock),
+        |storage, clock| {
+            let takes_a_moment = move || clock.advance(Duration::from_millis(3));
+            Arc::new(WatchedStorage(storage, takes_a_moment))
+        },
+    );
     let counts_all = json!({"triggers": [{"type": "custom_event_count", "goal": 9}]});
     device.server.list(json!([
         modal("m", json!({"delay": {"seconds": 20}})),
@@ -92,6 +98,30 @@ async fn a_message_that_falls_due_during_a_save_is_not_forgotten() {
     device.custom_event("else").await;
     device.pass(1).await;
     assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn an_hour_in_front_takes_few_writes() {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let device = device_with(
+        |clock| Arc::new(clock),
+        |storage, _| {
+            let writes = writes.clone();
+            let count = move || {
+                writes.fetch_add(1, Ordering::Relaxed);
+            };
+            Arc::new(WatchedStorage(storage, count))
+        },
+    );
+    device.start().await;
+    device.emit(AppEvent::AppInit).await;
+    writes.store(0, Ordering::Relaxed);
+    for _ in 0..60 {
+        device.custom_event("else").await;
+        device.pass(60).await;
+    }
+    let writes = writes.load(Ordering::Relaxed);
+    assert!(writes <= 12, "{writes} writes");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
