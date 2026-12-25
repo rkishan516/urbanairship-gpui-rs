@@ -4,6 +4,9 @@
 //! the content then gets narrower and its text wraps again.
 
 mod bar;
+mod keys;
+mod motion;
+mod state;
 
 use std::cell::Cell;
 use std::panic::Location;
@@ -11,45 +14,20 @@ use std::rc::Rc;
 
 use gpui::{
     Along, AnyElement, App, AvailableSpace, Axis, BorderStyle, Bounds, Element, ElementId,
-    FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    InteractiveElement, IntoElement, KeyDownEvent, LayoutId, ParentElement, PathBuilder, Pixels,
-    Point, Refineable, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Style,
-    StyleRefinement, Styled, Window, div, fill, outline, point, prelude::FluentBuilder, px, size,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, ParentElement, PathBuilder, Pixels, Point, Refineable, ScrollEvent,
+    StatefulInteractiveElement, Style, StyleRefinement, Styled, Window, div, fill, outline, point,
+    prelude::FluentBuilder, px, size,
 };
 
 use crate::round_clip::round_clip;
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
+use crate::text_input::CONTEXT;
 use bar::{Palette, Rail, Sizes};
+use keys::{Focused, Step};
 
-/// Where a [`ScrollArea`] is. Keep it as long as the area shows.
-#[derive(Clone)]
-pub struct ScrollState(Rc<Inner>);
-
-struct Inner {
-    handle: ScrollHandle,
-    focus: FocusHandle,
-    has_bar: Cell<bool>,
-}
-
-impl ScrollState {
-    pub fn new(cx: &mut App) -> Self {
-        Self(Rc::new(Inner {
-            handle: ScrollHandle::new(),
-            focus: cx.focus_handle(),
-            has_bar: Cell::new(false),
-        }))
-    }
-
-    /// GPUI's handle, for the offset and how far it can go.
-    pub fn handle(&self) -> &ScrollHandle {
-        &self.0.handle
-    }
-
-    /// Whether the area had a bar when it was drawn the last time.
-    pub fn has_bar(&self) -> bool {
-        self.0.has_bar.get()
-    }
-}
+pub(crate) use keys::IDLE;
+pub use state::ScrollState;
 
 /// An area that scrolls along one axis.
 pub struct ScrollArea {
@@ -65,7 +43,15 @@ pub struct ScrollArea {
 }
 
 impl ScrollArea {
-    pub fn new(id: impl Into<ElementId>, axis: Axis, state: &ScrollState) -> Self {
+    /// Moves the content on, so ask `state` where it is after this.
+    pub fn new(
+        id: impl Into<ElementId>,
+        axis: Axis,
+        state: &ScrollState,
+        window: &Window,
+        cx: &App,
+    ) -> Self {
+        state.0.advance(axis, window, cx);
         Self {
             id: id.into(),
             state: state.clone(),
@@ -122,7 +108,7 @@ impl ScrollArea {
     fn listen_to_wheel(&self, hitbox: &Hitbox, window: &mut Window) {
         let axis = self.axis;
         let hitbox = hitbox.clone();
-        let handle = self.state.0.handle.clone();
+        let state = self.state.0.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if !phase.bubble() || !hitbox.should_handle_scroll(window) {
                 return;
@@ -131,13 +117,8 @@ impl ScrollArea {
             if delta.along(axis).abs() < delta.along(axis.invert()).abs() {
                 return;
             }
-            let at = handle.offset().along(axis);
-            let end = -handle.max_offset().along(axis);
-            let target = (at + delta.along(axis)).clamp(end.min(px(0.)), px(0.));
-            if target != at {
-                handle.set_offset(handle.offset().apply_along(axis, |_| target));
+            if state.jump(axis, f32::from(-delta.along(axis)), window) {
                 cx.stop_propagation();
-                window.refresh();
             }
         });
     }
@@ -233,14 +214,17 @@ impl Element for ScrollArea {
             })
             .overflow_hidden()
             .track_scroll(&self.state.0.handle)
-            .track_focus(&self.state.0.focus)
-            .when(overflows, |region| region.tab_index(0))
+            .track_focus(&self.state.0.focus.clone().tab_stop(overflows))
+            .when(self.state.0.focus.is_focused(window), |region| {
+                region.key_context(IDLE)
+            })
             .on_key_down({
-                let handle = self.state.0.handle.clone();
+                let (state, axis) = (self.state.0.clone(), self.axis);
                 move |event, window, cx| {
-                    if scroll_by_key(event, &handle, is_vertical) {
+                    let key = &event.keystroke;
+                    let step = Step::of_key(&key.key, key.modifiers, axis, focused(window));
+                    if step.is_some_and(|step| state.step(axis, step, window, cx)) {
                         cx.stop_propagation();
-                        window.refresh();
                     }
                 }
             })
@@ -335,6 +319,8 @@ impl Element for ScrollArea {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Before the content, so that an area inside this one hears of an event first.
+        self.listen_to_wheel(&placed.whole, window);
         laid.region.paint(window, cx);
         if let Some(bar) = &mut placed.bar {
             bar.track.paint(window, cx);
@@ -345,7 +331,6 @@ impl Element for ScrollArea {
             let ring = outline(bounds, color, BorderStyle::Solid).border_widths(px(2.));
             window.paint_quad(ring);
         }
-        self.listen_to_wheel(&placed.whole, window);
     }
 }
 
@@ -380,40 +365,13 @@ impl Bar {
     }
 }
 
-/// How far an arrow key scrolls.
-const LINE: f32 = 40.;
-
-/// Whether the key moved the content.
-fn scroll_by_key(event: &KeyDownEvent, handle: &ScrollHandle, is_vertical: bool) -> bool {
-    if event.keystroke.modifiers.modified() {
-        return false;
+/// What has the focus, for a key that the area hears.
+fn focused(window: &Window) -> Focused {
+    match window.context_stack().last() {
+        Some(context) if context.contains(IDLE) => Focused::Idle,
+        Some(context) if context.contains(CONTEXT) => Focused::TextInput,
+        _ => Focused::Control,
     }
-    let (page, end) = if is_vertical {
-        (handle.bounds().size.height, handle.max_offset().y)
-    } else {
-        (handle.bounds().size.width, handle.max_offset().x)
-    };
-    let offset = handle.offset();
-    let at = -if is_vertical { offset.y } else { offset.x };
-    let target = match (event.keystroke.key.as_str(), is_vertical) {
-        ("down", true) | ("right", false) => at + px(LINE),
-        ("up", true) | ("left", false) => at - px(LINE),
-        ("pagedown", true) => at + page * 0.9,
-        ("pageup", true) => at - page * 0.9,
-        ("home", true) => px(0.),
-        ("end", true) => end,
-        _ => return false,
-    };
-    let target = target.clamp(px(0.), end.max(px(0.)));
-    if target == at {
-        return false;
-    }
-    handle.set_offset(if is_vertical {
-        point(offset.x, -target)
-    } else {
-        point(-target, offset.y)
-    });
-    true
 }
 
 /// `across` the bar and `along` it, as a point.

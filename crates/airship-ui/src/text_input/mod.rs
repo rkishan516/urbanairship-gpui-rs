@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use crate::focus::disable;
-pub(crate) use actions::bind_keys;
+pub(crate) use actions::{CONTEXT, bind_keys};
 use buffer::{Buffer, Edit};
 use element::{TextElement, to_text};
 use layout::TextLayout;

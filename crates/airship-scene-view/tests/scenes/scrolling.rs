@@ -150,3 +150,88 @@ fn the_bar_is_on_the_left_where_text_runs_from_right_to_left(cx: &mut TestAppCon
     assert_eq!(scene.at("scrollbar").left(), scene.at("scroll").left());
     assert_eq!(scene.boxes("scroll", GREEN), [[15., 0., 417., 293.]]);
 }
+
+/// Presses the keys and waits until the content rests.
+fn gone_after(scene: &mut Scene, keys: &'static str) -> f32 {
+    scene.press(keys);
+    scene.wait(0.2);
+    gone(scene)
+}
+
+#[gpui::test]
+fn a_page_is_seven_eighths_of_the_area(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal(2000.));
+    scene.press("tab");
+    let steps = [
+        ("pagedown", 256.),
+        ("space", 512.),
+        ("shift-space", 256.),
+        ("alt-down", 512.),
+        ("alt-up", 256.),
+        ("pageup", 0.),
+        ("down", 40.),
+        ("up", 0.),
+        ("end", 1707.),
+        ("home", 0.),
+        ("ctrl-end", 1707.),
+        ("ctrl-home", 0.),
+        ("left", 0.),
+        ("right", 0.),
+        ("ctrl-down", 0.),
+        ("ctrl-space", 0.),
+    ];
+    for (key, expected) in steps {
+        assert_eq!(gone_after(&mut scene, key), expected, "{key}");
+    }
+}
+
+#[gpui::test]
+fn a_key_moves_the_content_for_150_milliseconds(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal(2000.));
+    scene.press("tab down");
+    scene.wait(0.075);
+    assert_eq!(gone(&mut scene).round(), 20.);
+    scene.press("down down");
+    scene.wait(0.1);
+    let on_its_way = gone(&mut scene);
+    assert!((60. ..120.).contains(&on_its_way), "{on_its_way}");
+    scene.wait(0.05);
+    assert_eq!(gone(&mut scene), 120.);
+}
+
+#[gpui::test]
+fn space_belongs_to_the_control_that_has_the_focus(cx: &mut TestAppContext) {
+    const LINK: &str = "[terms](https://example.com/terms)";
+    let row = |height, view| sized(json!("100%"), height, view);
+    let content = list(
+        "vertical",
+        vec![
+            row(json!("auto"), label(LINK)),
+            row(json!(20), button("save", json!({}))),
+            row(json!("auto"), text_input("name", "text", json!({}))),
+            row(json!(2000), empty("#00FF00")),
+        ],
+    );
+    let content = merged(content, json!({ "identifier": "content" }));
+    let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": content });
+    let area = list("vertical", vec![row(json!(293), view)]);
+    let mut scene = Scene::settled(cx, around(merged(form(vec![]), json!({ "view": area }))));
+
+    scene.press("tab tab");
+    assert_eq!(gone_after(&mut scene, "space"), 256., "on a link");
+    assert_eq!(scene.urls(), [""; 0]);
+    assert_eq!(gone_after(&mut scene, "home"), 0.);
+    scene.press("enter");
+    assert_eq!(scene.urls(), ["https://example.com/terms"]);
+
+    scene.press("tab");
+    assert_eq!(gone_after(&mut scene, "space"), 0., "on a button");
+    assert_eq!(gone_after(&mut scene, "down"), 40., "on a button");
+    assert_eq!(gone_after(&mut scene, "up"), 0.);
+
+    scene.press("tab");
+    for key in ["space", "down", "home"] {
+        assert_eq!(gone_after(&mut scene, key), 0., "{key} in a text");
+    }
+    assert_eq!(gone_after(&mut scene, "pagedown"), 256., "in a text");
+}

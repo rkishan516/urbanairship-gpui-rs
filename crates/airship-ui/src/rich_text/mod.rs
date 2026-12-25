@@ -4,12 +4,14 @@ mod layout;
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
+    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, KeyboardButton,
+    MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit::Live, div, hsla,
+    prelude::FluentBuilder, px,
 };
 
 use crate::focus::{clickable, control_focus};
+use crate::scroll_area::IDLE;
 use element::{Drawn, RichTextElement};
 
 /// How a [`TextSpan`] differs from the text style around the element.
@@ -154,9 +156,14 @@ impl RenderOnce for RichText {
                     .size(px(0.))
                     .role(Role::Link)
                     .aria_label(link.text.clone())
+                    .key_context(IDLE)
                     .track_focus(&focus);
-                stops.push(clickable(stop, move |_, window, cx| {
-                    on_link(&target, window, cx)
+                stops.push(clickable(stop, move |click, window, cx| {
+                    // Space scrolls, as in a browser.
+                    let is_space = matches!(click, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Space);
+                    if !is_space {
+                        on_link(&target, window, cx)
+                    }
                 }));
             }
         }

@@ -5,7 +5,7 @@ use gpui::{
 use super::{Edit, TextInput, TextInputEvent};
 use crate::keys;
 
-pub(super) const CONTEXT: &str = "AirshipTextInput";
+pub(crate) const CONTEXT: &str = "AirshipTextInput";
 pub(super) const MULTI_LINE: &str = "multi_line";
 const MULTI_LINE_CONTEXT: &str = "AirshipTextInput && mode == multi_line";
 

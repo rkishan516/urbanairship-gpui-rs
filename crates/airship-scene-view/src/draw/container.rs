@@ -203,7 +203,7 @@ impl SceneView {
         } else {
             (Axis::Horizontal, Way::Right)
         };
-        let region = ScrollArea::new(part_id(view.id, "scroll"), axis, &state)
+        let region = ScrollArea::new(part_id(view.id, "scroll"), axis, &state, window, cx)
             .fill_height(inside.height.is_known())
             .rtl(self.is_rtl())
             .bar_width(self.host_style.scrollbar_width)
