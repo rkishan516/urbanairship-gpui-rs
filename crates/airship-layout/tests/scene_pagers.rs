@@ -416,6 +416,23 @@ fn a_page_that_is_left_at_once_does_not_run_its_actions() {
     }
 }
 
+/// The page where a tap runs out of steps is viewed with that tap.
+#[test]
+fn a_turn_with_too_many_steps_still_ends_at_once() {
+    let mut outcomes = vec!["next", "previous"].repeat(600);
+    outcomes.insert(0, "next");
+    let go = button("go", json!({ "outcomes": steps(&outcomes) }));
+    let pages = pager(vec![plain("p1"), plain("p2"), plain("p3"), plain("p4")]);
+    let mut stage = Stage::new(controller(pages, vec![go]));
+    let (reports, _) = tap_go(&mut stage);
+    let [view] = &reports[..] else {
+        panic!("{reports:?}");
+    };
+    assert!(view.starts_with("in_app_page_view"), "{view}");
+    stage.wait(1.0);
+    assert!(stage.take_reports().is_empty());
+}
+
 /// Whether a pager shows can depend on the state. Its second page notes that
 /// it came on screen, and goes on after 3 s.
 fn hideable_tour(tap: Value) -> Stage {

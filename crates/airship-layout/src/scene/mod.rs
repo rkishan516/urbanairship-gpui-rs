@@ -48,7 +48,7 @@ use context::PredicateContext;
 use field::Field;
 use form::Form;
 use opening::Opening;
-use outcome::{Origin, Work};
+use outcome::{Origin, Step, Work};
 use pager::Pager;
 use tree::{Node, Scope};
 use variables::Variables;
@@ -100,6 +100,8 @@ pub struct SceneState {
     text_inference: Option<bool>,
 
     queue: VecDeque<Work>,
+    /// How much more work the event may lead to.
+    steps_left: usize,
     /// Views of pages that completed their pager. The web SDK reports them
     /// after everything else that happens right now.
     completing_views: Vec<(PageView, Origin)>,
@@ -130,8 +132,8 @@ struct Trigger {
     seen_revision: u64,
 }
 
-/// Work one event may cause before the triggers look again. A guard against
-/// outcomes that cause each other.
+/// Outcomes and reports that one event may lead to, while the host waits. A
+/// guard against outcomes that cause each other.
 const MAX_STEPS: usize = 1000;
 /// How often one event may set off triggers, while the host waits. A layout needs
 /// far fewer. A circle ends long before, see `refresh_triggers`.
@@ -172,6 +174,7 @@ impl SceneState {
             latest_form: None,
             text_inference: None,
             queue: VecDeque::new(),
+            steps_left: MAX_STEPS,
             completing_views: Vec::new(),
             effects: Vec::new(),
             layout,
@@ -195,6 +198,7 @@ impl SceneState {
     pub fn apply_all(&mut self, events: impl IntoIterator<Item = SceneEvent>) -> Vec<SceneEffect> {
         let mut is_heard = false;
         self.is_page_clock = false;
+        self.steps_left = MAX_STEPS;
         for event in events {
             let is_for_now = match &self.life {
                 Life::Open => true,
@@ -322,6 +326,9 @@ impl SceneState {
         let mut seen = HashSet::new();
         for _ in 0..MAX_ROUNDS {
             self.run_queue();
+            if !self.queue.is_empty() {
+                break;
+            }
             // What a tap sets and changes again at once is of no interest to
             // the triggers. What it leaves behind is, also if it closes the
             // scene.
@@ -333,18 +340,33 @@ impl SceneState {
                 return;
             }
         }
-        self.queue.clear();
+        self.stop_short(&mut seen);
     }
 
     fn run_queue(&mut self) {
-        for _ in 0..MAX_STEPS {
+        while self.steps_left > 0 {
             let Some(work) = self.queue.pop_front() else {
                 return;
             };
+            self.steps_left -= 1;
             self.run(work);
             self.settle();
         }
-        self.queue.clear();
+    }
+
+    /// Drops the outcomes that one event led to beyond the limit. What was
+    /// waiting to be reported still is, and so is the page that the scene
+    /// stopped on. Nothing is left that time alone would wake.
+    fn stop_short(&mut self, seen: &mut HashSet<u64>) {
+        let is_outcome = |it: &Work| matches!(it.step, Step::Run(_));
+        self.queue.retain(|it| !is_outcome(it));
+        self.settle();
+        self.refresh_triggers(seen);
+        self.start_pages();
+        self.queue.retain(|it| !is_outcome(it));
+        for work in std::mem::take(&mut self.queue) {
+            self.run(work);
+        }
     }
 
     /// Brings everything that follows from something else up to date.
