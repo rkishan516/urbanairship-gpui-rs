@@ -336,9 +336,11 @@ impl SceneView {
             since: cx.background_executor().now(),
         };
         app_focus::enter(&self.focus, window, cx);
-        app_focus::note(&self.focus, window, cx);
         self.meet_text_model(window, cx);
         let takes_focus = self.takes_window();
+        if takes_focus {
+            app_focus::take(&self.focus, window, cx);
+        }
         Self::defer(window, cx, move |this, window, cx| {
             cx.emit(SceneViewEvent::Displayed);
             this.apply(SceneEvent::Displayed, window, cx);
@@ -363,7 +365,7 @@ impl SceneView {
         if focused.is_some_and(|it| !self.focus.contains(&it, window)) && keeps_focus(window) {
             return;
         }
-        app_focus::note(&self.focus, window, cx);
+        app_focus::take(&self.focus, window, cx);
         window.focus(page, cx);
     }
 

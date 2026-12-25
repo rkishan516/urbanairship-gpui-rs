@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use airship_layout::report::Resolution;
 use airship_scene_view::{SceneOptions, SceneView};
-use airship_ui::Button;
+use airship_ui::{Button, Modal};
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, Modifiers, MouseButton, Render, Role,
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px,
@@ -21,6 +21,8 @@ struct App {
     /// Shows a field that the app has the handle of.
     has_extra: bool,
     extra: FocusHandle,
+    /// Shows a dialog of the app over everything.
+    has_sheet: bool,
     scenes: Vec<Entity<SceneView>>,
     /// A scene of another window that this one tells about.
     watched: Option<Entity<SceneView>>,
@@ -52,6 +54,7 @@ impl Render for App {
             }))
             .children(slots.map(|scene| div().w(px(400.)).h(px(100.)).child(scene)))
             .child(own("Last"))
+            .children((self.has_sheet).then(|| Modal::new("sheet").child(own("Sheet"))))
     }
 }
 
@@ -70,6 +73,7 @@ impl<'a> Desk<'a> {
                 has_field: true,
                 has_extra: false,
                 extra: cx.focus_handle(),
+                has_sheet: false,
                 scenes: vec![],
                 watched: None,
             }
@@ -126,6 +130,19 @@ impl<'a> Desk<'a> {
             }
         });
         self.cx.run_until_parked();
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut App)) {
+        self.app.update(self.cx, |app, cx| {
+            change(app);
+            cx.notify();
+        });
+        self.wait();
+    }
+
+    fn blur(&mut self) {
+        self.cx.update(|window, cx| window.blur(cx));
+        self.wait();
     }
 
     /// The app takes all scenes away at once.
@@ -298,6 +315,82 @@ fn a_scene_that_has_closed_moves_the_focus_no_more(cx: &mut TestAppContext) {
             let expected = if moves_on { "Extra" } else { "null" };
             assert_eq!(desk.stop(), expected, "{kind}");
         }
+    }
+}
+
+/// The user has left the field while a story was open, and another scene comes and goes.
+#[gpui::test]
+fn a_scene_forgets_the_place_that_the_user_has_left(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (kind, present) in KINDS {
+        for (goes_to, expected) in [(None, "null"), (Some("Home"), "Home")] {
+            for closes_story_first in [false, true] {
+                let (mut cx, mut other) = (cx.clone(), cx.clone());
+                let mut desk = Desk::new(&mut cx);
+                // The same in another window, where the user stays in the field.
+                let mut calm = Desk::new(&mut other);
+                let calm_story = calm.open(&slot(story("c")));
+                let story_a = desk.open(&slot(story("a")));
+                (0..4).for_each(|_| desk.wait());
+                desk.click("Home");
+                if goes_to.is_none() {
+                    desk.blur();
+                }
+                let scene = desk.open(&present(story("b")));
+                let mut scenes = [scene, story_a];
+                if closes_story_first {
+                    scenes.reverse();
+                }
+                for scene in scenes {
+                    desk.close(scene);
+                }
+                calm.close(calm_story);
+                let stops = (desk.stop(), calm.stop());
+                if stops != (expected.to_owned(), "Field".to_owned()) {
+                    wrong.push(format!(
+                        "{kind}, to {goes_to:?}, story first: {closes_story_first}: {stops:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[gpui::test]
+fn a_dialog_of_the_app_between_two_scenes_keeps_the_place_of_the_first(cx: &mut TestAppContext) {
+    for (kind, first) in [KINDS[0], KINDS[2]] {
+        let mut cx = cx.clone();
+        let mut desk = Desk::new(&mut cx);
+        let below = desk.open(&first(story("a")));
+        desk.change(|app| app.has_sheet = true);
+        let sheet = desk.stop();
+        let above = desk.open(&dialog(story("b")));
+        assert_ne!(desk.stop(), sheet, "{kind}");
+        desk.close(above);
+        assert_eq!(desk.stop(), sheet, "{kind}");
+        desk.change(|app| app.has_sheet = false);
+        desk.close(below);
+        assert_eq!(desk.stop(), "Field", "{kind}");
+    }
+}
+
+/// The user was in a field that has gone since, and not in the one from before.
+#[gpui::test]
+fn the_place_from_before_the_last_one_is_no_replacement(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let mut cx = cx.clone();
+        let mut desk = Desk::new(&mut cx);
+        let _below = desk.open(&slot(story("a")));
+        desk.change(|app| app.has_extra = true);
+        desk.app
+            .clone()
+            .update_in(desk.cx, |app, window, cx| window.focus(&app.extra, cx));
+        let above = desk.open(&present(story("b")));
+        desk.change(|app| app.has_extra = false);
+        desk.close(above);
+        let stop = desk.stop();
+        assert!(!["Field", "null"].contains(&&*stop), "{kind}: {stop}");
     }
 }
 
