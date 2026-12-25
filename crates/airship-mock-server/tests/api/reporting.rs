@@ -112,3 +112,172 @@ async fn web_events_and_metered_usage_are_kept_apart() {
     assert!(client.server.events().is_empty());
     client.assert_no_violations();
 }
+
+/// A pager whose pages branch cannot say how many pages a visitor will see. Web SDK 2.25.2
+/// reports -1 pages for it.
+#[tokio::test]
+async fn a_branching_pager_reports_minus_one_pages() {
+    let client = TestClient::start().await;
+    let channel = client.register().await;
+    let viewed = event(
+        "in_app_page_view",
+        &channel,
+        json!({
+            "id": { "message_id": "m-1" },
+            "context": {
+                "reporting_context": { "content_types": ["scene"] },
+                "pager": {
+                    "identifier": "feedback_pages", "completed": false, "count": 1,
+                    "page_identifier": "feedback", "page_index": 0, "page_history": []
+                }
+            },
+            "pager_identifier": "feedback_pages", "page_identifier": "feedback", "page_index": 0,
+            "page_count": -1, "viewed_count": 1, "completed": false, "page_history": []
+        }),
+    );
+
+    let (status, body) = client.report(&channel, json!([viewed])).await;
+
+    assert_eq!(status, 200, "{body}");
+    client.assert_no_violations();
+}
+
+#[tokio::test]
+async fn a_page_count_below_minus_one_is_refused() {
+    let client = TestClient::start().await;
+    let channel = client.register().await;
+    let viewed = event(
+        "in_app_page_view",
+        &channel,
+        json!({
+            "id": { "message_id": "m-1" },
+            "context": {},
+            "pager_identifier": "feedback_pages", "page_identifier": "feedback", "page_index": 0,
+            "page_count": -2, "viewed_count": 1, "completed": false, "page_history": []
+        }),
+    );
+
+    assert_eq!(client.report(&channel, json!([viewed])).await.0, 400);
+
+    let reasons: Vec<String> = client
+        .server
+        .violations()
+        .into_iter()
+        .map(|violation| violation.reason)
+        .collect();
+    assert_eq!(
+        reasons,
+        ["[0].data.page_count: expected a count of pages, or -1 for a pager that branches, got -2"]
+    );
+}
+
+/// What a form shows of itself when it comes on screen.
+fn form_display(channel: &str, response_type: Option<serde_json::Value>) -> serde_json::Value {
+    let mut form = json!({ "identifier": "signup", "type": "form", "submitted": false });
+    let mut data = json!({
+        "id": { "message_id": "m-1" },
+        "form_identifier": "signup", "form_type": "form"
+    });
+    if let Some(response_type) = response_type {
+        form["response_type"] = response_type.clone();
+        data["form_response_type"] = response_type;
+    }
+    data["context"] = json!({ "form": form });
+    event("in_app_form_display", channel, data)
+}
+
+/// Web SDK 2.25.2 passes the response type of the layout on as it stands. The layout of a
+/// scene may say anything there.
+#[tokio::test]
+async fn a_form_reports_the_response_type_its_layout_gives() {
+    let client = TestClient::start().await;
+    let channel = client.register().await;
+    let shown = form_display(&channel, Some(json!("feedback")));
+
+    let (status, body) = client.report(&channel, json!([shown])).await;
+
+    assert_eq!(status, 200, "{body}");
+    client.assert_no_violations();
+}
+
+/// Web SDK 2.25.2 leaves both members out for a form whose layout names no response type.
+#[tokio::test]
+async fn a_form_without_a_response_type_reports_none() {
+    let client = TestClient::start().await;
+    let channel = client.register().await;
+    let shown = form_display(&channel, None);
+
+    let (status, body) = client.report(&channel, json!([shown])).await;
+
+    assert_eq!(status, 200, "{body}");
+    client.assert_no_violations();
+}
+
+#[tokio::test]
+async fn a_response_type_that_is_not_a_name_is_refused() {
+    let client = TestClient::start().await;
+    let channel = client.register().await;
+    let shown = form_display(&channel, Some(json!(7)));
+
+    assert_eq!(client.report(&channel, json!([shown])).await.0, 400);
+
+    let reasons: Vec<String> = client
+        .server
+        .violations()
+        .into_iter()
+        .map(|violation| violation.reason)
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "[0].data.form_response_type: expected a string, got 7",
+            "[0].data.context.form.response_type: expected a string, got 7"
+        ]
+    );
+}
+
+/// The result of a form says `user_feedback` whatever its layout says. Measured with a layout
+/// that says `feedback` and with one that says nothing.
+#[tokio::test]
+async fn a_submitted_form_says_user_feedback_whatever_its_layout_says() {
+    let client = TestClient::start().await;
+    let channel = client.register().await;
+    let result = |context_type: &str, result_type: &str| {
+        event(
+            "in_app_form_result",
+            &channel,
+            json!({
+                "id": { "message_id": "m-1" },
+                "context": { "form": {
+                    "identifier": "signup", "type": "form", "submitted": true,
+                    "response_type": context_type
+                } },
+                "forms": { "signup": {
+                    "type": "form", "response_type": result_type,
+                    "children": { "email": { "type": "email_input", "value": "someone@example.com" } }
+                } }
+            }),
+        )
+    };
+
+    let (status, body) = client
+        .report(&channel, json!([result("feedback", "user_feedback")]))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    client.assert_no_violations();
+
+    let refused = client
+        .report(&channel, json!([result("feedback", "feedback")]))
+        .await;
+    assert_eq!(refused.0, 400);
+    let reasons: Vec<String> = client
+        .server
+        .violations()
+        .into_iter()
+        .map(|violation| violation.reason)
+        .collect();
+    assert_eq!(
+        reasons,
+        ["[0].data.forms[\"signup\"].response_type: expected \"user_feedback\", got \"feedback\""]
+    );
+}
