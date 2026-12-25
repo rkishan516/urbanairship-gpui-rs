@@ -101,6 +101,8 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
   empty place and either nothing had the focus or a key had brought it. Here such a press counts like any
   other.
 - A box that cuts its content cuts the ring too.
+- A disabled button stays a tab stop that does nothing, and can have the first focus. Its ring is as
+  pale as the button.
 - `HostStyle::button_focus_ring` replaces the ring of what is a `<button>` in the web SDK: image buttons,
   stack image buttons, button layouts and toggle layouts. It is what a page says with `button:focus-visible`.
 

@@ -345,3 +345,37 @@ fn click_and_letter(cx: &mut VisualTestContext) {
     click(cx, "used");
     press(cx, "a");
 }
+
+#[gpui::test]
+fn a_disabled_button_can_stay_a_stop_that_does_nothing(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| Controls::default(),
+        |state, _, cx| {
+            let press = cx.listener(|stage: &mut crate::Stage<Controls>, _, _, _| {
+                stage.state.presses.push("send");
+            });
+            let send = Button::new("send").stop_when_disabled();
+            div()
+                .focus_scope()
+                .child(
+                    Button::new("first")
+                        .p(px(8.))
+                        .debug_selector(|| "first".into()),
+                )
+                .child(send.disabled(!state.enabled).on_click(press))
+                .child(Button::new("last"))
+                .into_any_element()
+        },
+    );
+    click(cx, "first");
+    press(cx, "tab enter space");
+    stage.update(cx, |stage, cx| {
+        assert!(stage.state.presses.is_empty());
+        stage.state.enabled = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    press(cx, "enter");
+    stage.read_with(cx, |stage, _| assert_eq!(stage.state.presses, ["send"]));
+}

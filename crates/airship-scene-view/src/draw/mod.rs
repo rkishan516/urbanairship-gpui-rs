@@ -285,6 +285,10 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
+            .when(
+                matches!(view.kind, ViewKind::Button(_)),
+                Button::stop_when_disabled,
+            )
             .focus_ring(self.ring_of(view))
             .when(gives_way, |button| {
                 button

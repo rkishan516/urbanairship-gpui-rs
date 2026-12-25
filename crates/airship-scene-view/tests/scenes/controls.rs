@@ -4,7 +4,7 @@ use gpui::{TestAppContext, point, px, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{BROWSER_RING, Scene, full};
 
 /// `view` in a form, above a button that hands the form in.
 fn asked(view: Value) -> airship_layout::model::AirshipLayout {
@@ -103,6 +103,18 @@ fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
     scene.fill("name", "Ada");
     scene.click("send");
     assert_eq!(scene.answers(), json!({ "name": "Ada" }));
+}
+
+#[gpui::test]
+fn the_keyboard_reaches_a_disabled_button(cx: &mut TestAppContext) {
+    let name = text_input("name", "text", json!({ "required": true }));
+    let mut scene = Scene::settled(cx, asked(name));
+    scene.reports();
+    scene.press("tab tab");
+    assert_eq!(scene.focused(), "send label");
+    assert_eq!(scene.lines_around("send"), BROWSER_RING);
+    scene.press("enter space");
+    assert_eq!(scene.reports(), [] as [Value; 0]);
 }
 
 #[gpui::test]
