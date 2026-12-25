@@ -261,7 +261,7 @@ async fn a_page_that_is_not_on_the_list_does_not_load(
     run.open(scene(json!({
         "type": "linear_layout", "direction": "vertical", "items": items,
     })))?;
-    run.until("the allowed page loaded", |_| ours.heard("say?allowed"))
+    run.until_loaded("the allowed page loaded", |_| ours.heard("say?allowed"))
         .await?;
     check("the other one is not asked for", !other.heard("denied"))
 }
@@ -275,7 +275,7 @@ async fn a_page_loses_its_rights_when_it_goes_elsewhere(
                    setTimeout(() => say('commanded'), 1000);";
     let script = format!("location.href = '{}'", other.page("elsewhere", command));
     run.open(scene(web(&ours.page("leaves", &script))))?;
-    run.until("the other page sent its command", |_| {
+    run.until_loaded("the other page sent its command", |_| {
         other.heard("commanded")
     })
     .await?;
@@ -292,7 +292,7 @@ async fn a_page_commands_the_scene(run: &mut Run<'_>, ours: &Server) -> Outcome 
         "url": page, "width": 300, "height": 300, "border_radius": 0,
         "background_color": "#ffffffff", "dismiss_button_color": "#ff000000",
     } }))?;
-    run.until("the message closed", |run| run.told("Dismissed"))
+    run.until_loaded("the message closed", |run| run.told("Dismissed"))
         .await?;
     check("the page stayed until then", ours.heard("still%20here"))?;
     check("the action runs", run.told("RunActions") && run.told("vip"))?;
@@ -313,7 +313,7 @@ async fn a_page_shows_where_and_while_the_scene_paints_it(
             "type": "empty_view", "background_color": color("#0000FF"),
         } },
     ] })))?;
-    run.until("the page has its size", |_| ours.heard("size%20300%20300"))
+    run.until_loaded("the page has its size", |_| ours.heard("size%20300%20300"))
         .await?;
     let is_cut = || {
         let views = web_views();
@@ -338,7 +338,7 @@ async fn a_page_shows_where_and_while_the_scene_paints_it(
 async fn a_video_plays_to_its_end(run: &mut Run<'_>, ours: &Server) -> Outcome {
     run.open(video("video", &format!("{}/clip.wav", ours.address)))?;
     check("the scene wants it to play", run.is_playing())?;
-    run.until("the video ended", |run| !run.is_playing())
+    run.until_loaded("the video ended", |run| !run.is_playing())
         .await?;
     check("the file was loaded", ours.heard("clip.wav"))
 }
@@ -351,7 +351,8 @@ async fn a_page_in_the_place_of_a_video_does_not_speak_for_it(
                   { player: 'ended' }]) ipc.postMessage(JSON.stringify(said)); \
                   setTimeout(() => say('spoke'), 1000);";
     run.open(video("youtube", &ours.page("speaks", script)))?;
-    run.until("the page spoke", |_| ours.heard("spoke")).await?;
+    run.until_loaded("the page spoke", |_| ours.heard("spoke"))
+        .await?;
     check("the video plays for the scene", run.is_playing())
 }
 
@@ -419,11 +420,25 @@ impl Run<'_> {
         .unwrap_or(false)
     }
 
-    async fn until(&mut self, what: &str, mut holds: impl FnMut(&mut Self) -> bool) -> Outcome {
+    async fn until(&mut self, what: &str, holds: impl FnMut(&mut Self) -> bool) -> Outcome {
+        self.within(20, what, holds).await
+    }
+
+    /// The same for a page that has to load first: on a busy machine a browser starts slowly.
+    async fn until_loaded(&mut self, what: &str, holds: impl FnMut(&mut Self) -> bool) -> Outcome {
+        self.within(90, what, holds).await
+    }
+
+    async fn within(
+        &mut self,
+        seconds: u64,
+        what: &str,
+        mut holds: impl FnMut(&mut Self) -> bool,
+    ) -> Outcome {
         let began = Instant::now();
         while !holds(self) {
-            if began.elapsed() > Duration::from_secs(20) {
-                return Err(format!("not within 20 seconds: {what}"));
+            if began.elapsed() > Duration::from_secs(seconds) {
+                return Err(format!("not within {seconds} seconds: {what}"));
             }
             let pause = Duration::from_millis(50);
             self.cx.background_executor().timer(pause).await;

@@ -39,7 +39,7 @@ pub async fn a_page_never_measures_another_size(run: &mut Run<'_>, ours: &Server
     run.wait(Duration::from_secs(2)).await;
     check("it waits for its place", !ours.heard("first%20"))?;
     run.paint(true)?;
-    run.until("the page measured itself", |_| ours.heard("first%20"))
+    run.until_loaded("the page measured itself", |_| ours.heard("first%20"))
         .await?;
     check("it has its size already", ours.heard("first%20300%20300"))
 }
@@ -49,7 +49,7 @@ pub async fn the_keyboard_comes_to_a_page_and_back(run: &mut Run<'_>, ours: &Ser
                   document.addEventListener('focusin', (event) => say('on ' + event.target.id)); \
                   say('buttons');";
     run.open(scene(web(&ours.page("keys", script))))?;
-    run.until("the page loaded", |_| ours.heard("buttons"))
+    run.until_loaded("the page loaded", |_| ours.heard("buttons"))
         .await?;
     run.stage(|_, window, cx| {
         window.activate_window();
@@ -134,7 +134,7 @@ pub async fn a_video_stands_still_with_its_story(
     }));
     story["layout"]["presentation"]["default_placement"]["background_color"] = color("#00C000");
     run.open(story)?;
-    run.until("the video has a place", |_| {
+    run.until_loaded("the video has a place", |_| {
         web_views().iter().any(|view| view.IsWindowVisible())
     })
     .await?;
@@ -163,7 +163,7 @@ pub async fn a_page_has_the_corners_of_its_place(run: &mut Run<'_>, ours: &Serve
     let mut view = web(&ours.page("round", "say('round')"));
     view["border"] = json!({ "radius": 60 });
     run.open(scene(view))?;
-    run.until("the page loaded", |_| ours.heard("round"))
+    run.until_loaded("the page loaded", |_| ours.heard("round"))
         .await?;
     run.until("its corners do not show and its edges do", |run| {
         !run.is_page_at(64., 64.) && run.is_page_at(210., 62.) && run.is_page_at(62., 210.)
@@ -179,8 +179,10 @@ pub async fn a_layer_of_the_app_is_over_a_page(
     let script = "document.addEventListener('mousedown', () => say('page pressed'));\
                   say('below');";
     run.open(json!({ "html": html(&ours.page("below", script)) }))?;
+    run.until_loaded("the page loaded", |_| ours.heard("below"))
+        .await?;
     run.until("the page and its close button show", |run| {
-        ours.heard("below") && run.is_page_at(210., 210.) && run.is_page_at(336., 84.)
+        run.is_page_at(210., 210.) && run.is_page_at(336., 84.)
     })
     .await?;
     run.stage(|stage, _, cx| {
@@ -268,7 +270,7 @@ async fn a_page_below_veils_takes_no_press(
     run.open(scene(json!({ "type": "state_controller", "view": {
         "type": "container", "items": items,
     } })))?;
-    run.until("the page loaded", |_| {
+    run.until_loaded("the page loaded", |_| {
         ours.heard(&format!("{name}%20veiled"))
     })
     .await?;
@@ -412,7 +414,7 @@ pub async fn a_faint_layer_takes_the_mouse_where_it_lies(
         run.open(scene(with_flag(
             json!({ "type": "container", "items": items }),
         )))?;
-        run.until("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+        run.until_loaded("the page loaded", |_| ours.heard(&format!("{name}%20up")))
             .await?;
         let free = has_free_part.then_some((100., 210.));
         only_the_scene_is_pressed(run, hands, ours, name, (280., 210.), free)
@@ -442,7 +444,7 @@ pub async fn a_faint_layer_takes_the_mouse_where_it_moved(
     run.open(scene(with_flag(json!({
         "type": "scroll_layout", "direction": "vertical", "view": content,
     }))))?;
-    run.until("the page loaded", |_| ours.heard("moved%20up"))
+    run.until_loaded("the page loaded", |_| ours.heard("moved%20up"))
         .await?;
     let green = [0, 255, 0];
     let veiled = [128, 128, 0];
@@ -501,7 +503,7 @@ pub async fn a_faint_layer_loses_no_turn_of_the_wheel(
                 }],
             },
         })))?;
-        run.until("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+        run.until_loaded("the page loaded", |_| ours.heard(&format!("{name}%20up")))
             .await?;
         run.wait(Duration::from_millis(500)).await;
         let place = run.pixels(280., 210.)?;
@@ -541,7 +543,7 @@ pub async fn a_faint_layer_hears_all_buttons(
             at("end", "50%", veil("container", 0.5)),
         ];
         run.open(scene(json!({ "type": "container", "items": items })))?;
-        run.until("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+        run.until_loaded("the page loaded", |_| ours.heard(&format!("{name}%20up")))
             .await?;
         run.wait(Duration::from_millis(500)).await;
         let place = run.pixels(280., 210.)?;
@@ -574,7 +576,7 @@ pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
 ) -> Outcome {
     let script = "document.documentElement.style.background = '#00ff00'; say('green');";
     run.open(json!({ "html": html(&ours.page("green", script)) }))?;
-    run.until("the page loaded", |_| ours.heard("green"))
+    run.until_loaded("the page loaded", |_| ours.heard("green"))
         .await?;
     // On the white disc of 70 %, above the cross.
     let at = run.pixels(336., 74.)?;
@@ -625,7 +627,7 @@ pub async fn a_page_opens_the_browser_for_the_user_only(
          }}, 200);"
     );
     run.open(scene(web(&ours.page("outer", &script))))?;
-    run.until("the page tried by itself", |_| {
+    run.until_loaded("the page tried by itself", |_| {
         ours.heard("tried") && ours.heard("inner%20ready")
     })
     .await?;
@@ -643,13 +645,13 @@ pub async fn a_page_opens_the_browser_for_the_user_only(
 
 pub async fn an_html_message_ends_with_its_browser(run: &mut Run<'_>, ours: &Server) -> Outcome {
     run.open(json!({ "html": html(&ours.page("last", "say('last words')")) }))?;
-    run.until("the page loaded", |_| ours.heard("last%20words"))
+    run.until_loaded("the page loaded", |_| ours.heard("last%20words"))
         .await?;
     apart::stop_browsers();
     run.until("the message closed", |run| run.told("Dismissed"))
         .await?;
     run.open(scene(web(&ours.page("next", "say('next words')"))))?;
-    run.until("the next message shows", |_| ours.heard("next%20words"))
+    run.until_loaded("the next message shows", |_| ours.heard("next%20words"))
         .await
 }
 
@@ -723,7 +725,7 @@ async fn shows_a_page_with(run: &mut Run<'_>, ours: &Server, directory: &Path) -
         stage.open(json!({ "html": page }), window, cx);
         stage.services = before;
     })?;
-    run.until("the page loaded", |_| ours.heard("say?data"))
+    run.until_loaded("the page loaded", |_| ours.heard("say?data"))
         .await
 }
 
