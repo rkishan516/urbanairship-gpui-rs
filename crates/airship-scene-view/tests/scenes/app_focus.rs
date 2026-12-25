@@ -7,8 +7,8 @@ use airship_layout::report::Resolution;
 use airship_scene_view::{SceneOptions, SceneView};
 use airship_ui::Button;
 use gpui::{
-    Context, Entity, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px,
+    Context, Entity, FocusHandle, IntoElement, Modifiers, MouseButton, Render, Role,
+    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +18,9 @@ use crate::support::{Host, focused_name, layout};
 /// Buttons of an app around some scenes.
 struct App {
     has_field: bool,
+    /// Shows a field that the app has the handle of.
+    has_extra: bool,
+    extra: FocusHandle,
     scenes: Vec<Entity<SceneView>>,
     /// A scene of another window that this one tells about.
     watched: Option<Entity<SceneView>>,
@@ -43,6 +46,10 @@ impl Render for App {
             .child(own("Home"))
             .children(self.has_field.then(|| own("Field")))
             .child(own("Send"))
+            .children(self.has_extra.then(|| {
+                let field = div().id("Extra").role(Role::Button).aria_label("Extra");
+                field.track_focus(&self.extra).w(px(80.)).h(px(30.))
+            }))
             .children(slots.map(|scene| div().w(px(400.)).h(px(100.)).child(scene)))
             .child(own("Last"))
     }
@@ -57,10 +64,12 @@ struct Desk<'a> {
 impl<'a> Desk<'a> {
     fn new(cx: &'a mut TestAppContext) -> Self {
         cx.update(airship_scene_view::init);
-        let (app, cx) = cx.add_window_view(|window, _| {
+        let (app, cx) = cx.add_window_view(|window, cx| {
             window.activate_window();
             App {
                 has_field: true,
+                has_extra: false,
+                extra: cx.focus_handle(),
                 scenes: vec![],
                 watched: None,
             }
@@ -171,6 +180,8 @@ fn low(view: Value) -> Value {
 
 type Present = fn(Value) -> Value;
 
+const KINDS: [(&str, Present); 3] = [("story", slot), ("dialog", dialog), ("banner", low)];
+
 const PAIRS: [(&str, Present, Present); 7] = [
     ("two stories", slot, slot),
     ("a dialog over a story", slot, dialog),
@@ -262,10 +273,37 @@ fn a_scene_that_closes_leaves_the_user_where_they_are(cx: &mut TestAppContext) {
     }
 }
 
+/// The app gets the focus back when the scene closes, not again when it drops the view.
+#[gpui::test]
+fn a_scene_that_has_closed_moves_the_focus_no_more(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        for moves_on in [false, true] {
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let scene = desk.open(&present(story("a")));
+            desk.dismiss(&[scene.clone()]);
+            desk.wait();
+            assert_eq!(desk.stop(), "Field", "{kind}");
+            drop(scene);
+            desk.app.clone().update_in(desk.cx, |app, window, cx| {
+                window.blur(cx);
+                if moves_on {
+                    app.has_extra = true;
+                    window.focus(&app.extra, cx);
+                }
+                app.scenes.clear();
+                cx.notify();
+            });
+            desk.wait();
+            let expected = if moves_on { "Extra" } else { "null" };
+            assert_eq!(desk.stop(), expected, "{kind}");
+        }
+    }
+}
+
 /// The app closes all scenes in one go, or takes them away.
 fn close_at_once(first: usize, cx: &mut TestAppContext) {
     let mut wrong = Vec::new();
-    let kinds: [(&str, Present); 3] = [("story", slot), ("dialog", dialog), ("banner", low)];
     let orders = [
         [0, 1, 2],
         [0, 2, 1],
@@ -274,9 +312,9 @@ fn close_at_once(first: usize, cx: &mut TestAppContext) {
         [2, 0, 1],
         [2, 1, 0],
     ];
-    let (a, first) = kinds[first];
-    for (b, second) in kinds {
-        for (c, third) in kinds {
+    let (a, first) = KINDS[first];
+    for (b, second) in KINDS {
+        for (c, third) in KINDS {
             for has_field in [true, false] {
                 for order in orders.map(Some).into_iter().chain([None]) {
                     let mut cx = cx.clone();

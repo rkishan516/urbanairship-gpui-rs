@@ -30,6 +30,8 @@ enum Stage {
     Open,
     /// It gives the focus away and gets none, but can still be drawn.
     Closed,
+    /// It has closed and has given the focus back, which it does once.
+    Left,
     /// Its view is gone as well. The last frame can still have it.
     Released,
 }
@@ -103,7 +105,10 @@ pub(super) fn note(root: &FocusHandle, window: &Window, cx: &mut App) {
 /// The scene closes. Whoever had the focus before gets it from the next [`restore`].
 pub(super) fn close(root: &FocusHandle, window: WindowId, cx: &mut App) {
     if let Some(record) = cx.default_global::<Records>().0.get_mut(&window) {
-        record.set_stage(root, Stage::Closed);
+        let is_open = |it: &Scene| it.root == *root && it.stage == Stage::Open;
+        if record.scenes.iter().any(is_open) {
+            record.set_stage(root, Stage::Closed);
+        }
     }
 }
 
@@ -122,9 +127,15 @@ pub(super) fn release(root: &FocusHandle, window: WindowId, cx: &mut App) {
 /// elsewhere already.
 pub(super) fn restore(root: &FocusHandle, window: &mut Window, cx: &mut App) {
     let window_id = window.window_handle().window_id();
-    let Some(record) = cx.default_global::<Records>().0.remove(&window_id) else {
+    let Some(mut record) = cx.default_global::<Records>().0.remove(&window_id) else {
         return;
     };
+    let has_left = |it: &Scene| it.root == *root && it.stage == Stage::Left;
+    if record.scenes.iter().any(has_left) && !root.contains_focused(window, cx) {
+        cx.default_global::<Records>().0.insert(window_id, record);
+        return;
+    }
+    record.set_stage(root, Stage::Left);
     let is_elsewhere = (window.focused(cx)).is_some_and(|it| record.stays(&it, window));
     if !is_elsewhere && !record.left.is_empty() {
         let mut places = record.left.iter().rev().map(|it| &it.focus);
