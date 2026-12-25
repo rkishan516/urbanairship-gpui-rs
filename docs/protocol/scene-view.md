@@ -58,7 +58,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
 | `pager` | the page, and during a drag or a turn its neighbour. Turning takes 300 ms, a swipe needs 60 px or 20% of a narrow pager. |
-| `pager_indicator`, `story_indicator` | shapes and bars that read out their numbers |
+| `pager_indicator`, `story_indicator` | shapes and bars that read out their numbers. A dot is at most 32 px high. The bars of a story are equal and lie in a row, whatever its `direction` and `sizing` say, as on the web. |
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
 

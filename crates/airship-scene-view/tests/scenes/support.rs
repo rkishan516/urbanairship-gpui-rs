@@ -16,9 +16,9 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
-    AnyView, App, Background, BackgroundExecutor, Entity, KeyUpEvent, Keystroke, Modifiers,
+    AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers,
     MouseButton, Pixels, Point, Quad, ScaledPixels, ScrollDelta, ScrollEvent, SharedString, Size,
-    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
+    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 
@@ -214,6 +214,13 @@ impl<'a> Scene<'a> {
             events,
             redraws,
         }
+    }
+
+    /// The scene when it has come in and stands still.
+    pub fn settled(cx: &'a mut TestAppContext, layout: AirshipLayout) -> Self {
+        let mut scene = Self::open(cx, layout);
+        scene.wait(0.5);
+        scene
     }
 
     pub fn has(&mut self, selector: &'static str) -> bool {
@@ -440,6 +447,36 @@ impl<'a> Scene<'a> {
                     && is_inside(quad, at)
             });
             shown.next().map(|quad| quad.background)
+        })
+    }
+
+    /// What shows of the boxes with this fill, from the top left of `origin`:
+    /// left, top, width and height.
+    pub fn boxes(&mut self, origin: &'static str, color: u32) -> Vec<[f32; 4]> {
+        let origin = self.at(origin).origin;
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let mut boxes: Vec<(Bounds<_>, Bounds<ScaledPixels>)> = Vec::new();
+            for quad in window.painted_quads() {
+                let shown = quad.bounds.intersect(&quad.content_mask.bounds);
+                if quad.background != rgb(color).into() || shown.is_empty() {
+                    continue;
+                }
+                // A box with round corners is painted in pieces.
+                match boxes.last_mut() {
+                    Some((bounds, whole)) if *bounds == quad.bounds => *whole = whole.union(&shown),
+                    _ => boxes.push((quad.bounds, shown)),
+                }
+            }
+            let boxes = boxes.into_iter().map(|(_, shown)| {
+                [
+                    shown.origin.x.as_f32() / scale - f32::from(origin.x),
+                    shown.origin.y.as_f32() / scale - f32::from(origin.y),
+                    shown.size.width.as_f32() / scale,
+                    shown.size.height.as_f32() / scale,
+                ]
+            });
+            boxes.collect()
         })
     }
 }
