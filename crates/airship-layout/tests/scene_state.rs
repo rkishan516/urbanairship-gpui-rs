@@ -338,8 +338,7 @@ fn time_still_changes_the_state_while_the_scene_leaves() {
     assert_eq!(take_told(&mut stage), ["over"]);
 }
 
-/// Each step of a circle works out the whole form again. With 500 fields a
-/// thousand steps held the thread for 50 s.
+/// A circle never ends on the web. Here it stops where it has been before.
 #[test]
 fn triggers_that_cause_each_other_come_to_rest() {
     let flip = |from: i32, to: i32| {
@@ -357,7 +356,7 @@ fn triggers_that_cause_each_other_come_to_rest() {
     start["state_triggers"] = json!([flip(1, 2), flip(2, 1)]);
     let mut stage = Stage::new(with_state(start));
     stage.tap("start");
-    assert_eq!(stage.take_actions().len(), 16, "eight for each trigger");
+    assert_eq!(stage.take_actions().len(), 2, "once around");
     stage.wait(1.0);
     assert_eq!(stage.take_actions().len(), 0, "time does not wake them");
 }
@@ -377,6 +376,24 @@ fn a_long_chain_of_triggers_runs_to_its_end() {
     let mut stage = Stage::new(with_state(column(vec![start, end])));
     stage.tap("start");
     assert!(stage.is_visible("end"));
+}
+
+#[test]
+fn a_trigger_fires_as_often_as_a_chain_comes_past_it() {
+    let link = |it: i32| {
+        when_state(
+            key_equals("step", json!(it)),
+            json!([set("side", it % 2), set("step", it + 1)]),
+        )
+    };
+    let mut triggers = vec![when_state(
+        key_equals("side", json!(1)),
+        json!([action("odd")]),
+    )];
+    triggers.extend((0..40).map(link));
+    let mut stage = with_triggers(setter("start", "step", json!(0)), triggers);
+    stage.tap("start");
+    assert_eq!(stage.take_actions().len(), 20);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! a path follows the Airship Android SDK (Apache-2.0).
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -125,6 +126,11 @@ impl Pager {
 
     pub fn page(&self) -> Option<usize> {
         self.visited.last().copied()
+    }
+
+    /// What decides where its commands lead.
+    pub fn place(&self) -> impl Hash + '_ {
+        (self.page(), &self.path, self.is_completed)
     }
 
     /// The page that a step leads to.

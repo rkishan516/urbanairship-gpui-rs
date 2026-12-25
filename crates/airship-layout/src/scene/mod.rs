@@ -22,7 +22,8 @@ mod tree;
 mod variables;
 mod video;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -113,19 +114,17 @@ enum Life {
 struct Trigger {
     node: NodeId,
     index: usize,
-    /// How often it fired since the last event from outside.
-    firings: usize,
     has_fired: bool,
     /// The revision of the state that it was last matched against.
     seen_revision: u64,
 }
 
-/// Work one event may cause. A guard against outcomes that cause each other.
+/// Work one event may cause before the triggers look again. A guard against
+/// outcomes that cause each other.
 const MAX_STEPS: usize = 1000;
-/// How often one event may fire the same trigger. Triggers that set each other
-/// off never end on the web, where each firing is a task of its own. Here the
-/// host waits for them.
-const MAX_FIRINGS: usize = 8;
+/// How often one event may set off triggers. A guard against more turns than a
+/// layout needs. A circle ends long before, see `refresh_triggers`.
+const MAX_ROUNDS: usize = 1000;
 /// Passes until derived state stops moving. Two or three are normal.
 const MAX_PASSES: usize = 32;
 
@@ -286,17 +285,23 @@ impl SceneState {
         if matches!(self.life, Life::Over) {
             return;
         }
-        for trigger in &mut self.triggers {
-            trigger.firings = 0;
-        }
         self.settle();
-        for _ in 0..MAX_STEPS {
+        let mut seen = HashSet::new();
+        for _ in 0..MAX_ROUNDS {
+            self.run_queue();
             // What a tap sets and changes again at once is of no interest to
             // the triggers. What it leaves behind is, also if it closes the
             // scene.
+            self.refresh_triggers(&mut seen);
             if self.queue.is_empty() {
-                self.refresh_triggers();
+                return;
             }
+        }
+        self.queue.clear();
+    }
+
+    fn run_queue(&mut self) {
+        for _ in 0..MAX_STEPS {
             let Some(work) = self.queue.pop_front() else {
                 return;
             };
@@ -325,7 +330,12 @@ impl SceneState {
     /// Fires the triggers whose state changed to what they wait for. One fires
     /// again after the state was different, or after its reset matched. While
     /// the reset matches it never fires.
-    fn refresh_triggers(&mut self) {
+    ///
+    /// Triggers that set each other off never end on the web, where each firing
+    /// is a task of its own. Here the host waits for them, so they stop when the
+    /// scene comes to a situation that is in `seen`.
+    fn refresh_triggers(&mut self, seen: &mut HashSet<u64>) {
+        let mut firing = Vec::new();
         for index in 0..self.triggers.len() {
             let trigger = &self.triggers[index];
             let node = trigger.node;
@@ -343,15 +353,39 @@ impl SceneState {
             let matches = |predicate: &Predicate| predicate.matches(state);
             let is_reset = rule.reset_when_state_matches.as_ref().is_some_and(matches);
             let is_on = !is_reset && matches(&rule.trigger_when_state_matches);
-            let fires = is_on && !trigger.has_fired && trigger.firings < MAX_FIRINGS;
-            if fires {
-                self.enqueue(&rule.on_trigger, &self.origin(node));
+            if is_on && !trigger.has_fired {
+                firing.push(index);
             }
             let trigger = &mut self.triggers[index];
             trigger.has_fired = is_on;
-            trigger.firings += usize::from(fires);
             trigger.seen_revision = revision;
         }
+        if firing.is_empty() || !seen.insert(self.situation(&firing)) {
+            return;
+        }
+        for index in firing {
+            let Trigger { node, index, .. } = self.triggers[index];
+            if let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) {
+                let rule = &view.common.state_triggers[index];
+                self.enqueue(&rule.on_trigger, &self.origin(node));
+            }
+        }
+    }
+
+    /// Stands for everything that decides what the `firing` triggers lead to.
+    fn situation(&self, firing: &[usize]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        firing.hash(&mut hasher);
+        for trigger in &self.triggers {
+            trigger.has_fired.hash(&mut hasher);
+        }
+        for context in &self.contexts {
+            context.state.hash(&mut hasher);
+        }
+        for pager in &self.pagers {
+            pager.place().hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// Things that happen when a view first comes on screen.

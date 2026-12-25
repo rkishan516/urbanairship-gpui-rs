@@ -219,8 +219,9 @@ State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), 
 `{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` each time the state
 comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never
 fires, and after that it fires at the next change also if the state matched all along. What one tap sets
-and changes again does not count. Triggers that set each other off never end on web. Here each fires at
-most 8 times per event from outside.
+and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
+in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
+chain stops after 1000 rounds of triggers for one event from outside.
 
 ## Outcomes
 
