@@ -529,3 +529,36 @@ fn is_on_border(quad: &Quad, at: Point<ScaledPixels>) -> bool {
     let inside = quad.bounds.extend(quad.border_widths.map(|width| -*width));
     !inside.contains(&at)
 }
+
+impl Scene<'_> {
+    /// What assistive technology finds in everything with this role. What lies
+    /// in something is indented below it. An item says which one of how many it
+    /// is, as Windows and Linux tell it: it counts itself from 0, and the list
+    /// around it knows how many there are.
+    pub fn outline(&mut self, role: &str) -> Vec<String> {
+        let tree = self.accessibility();
+        let mut lines = Vec::new();
+        let mut open = vec![(tree["root"].clone(), None, Value::Null)];
+        while let Some((id, depth, count)) = open.pop() {
+            let node = &tree["nodes"][id.as_str().unwrap()];
+            let aria = &node["aria"];
+            let depth = depth.or((aria["role"] == role).then_some(0));
+            if let Some(depth) = depth {
+                let words = [&aria["role"], &aria["label"], &aria["value"]];
+                let words: Vec<&str> = words.into_iter().filter_map(Value::as_str).collect();
+                let mut line = format!("{}{}", "  ".repeat(depth), words.join(" "));
+                if let Some(place) = aria["position_in_set"].as_u64() {
+                    line += &format!(", {} of {count}", place + 1);
+                }
+                lines.push(line);
+            }
+            let count = match &aria["size_of_set"] {
+                Value::Null => count,
+                own => own.clone(),
+            };
+            let children = node["children"].as_array().into_iter().flatten().rev();
+            open.extend(children.map(|it| (it.clone(), depth.map(|it| it + 1), count.clone())));
+        }
+        lines
+    }
+}

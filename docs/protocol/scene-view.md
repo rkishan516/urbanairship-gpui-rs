@@ -68,7 +68,8 @@ size is a percentage ignores it, as on the web.
 The `border` of `media`, an `image_button` or a `stack_image_button` only rounds the corners and draws no
 line, and a `stack_image_button` shows no `background_color`, as on the web.
 
-Disabled and required controls say so to assistive technology.
+Disabled and required controls say so to assistive technology. A list tells how many items show, and an
+item which one of them it is.
 A wrong input is read out once the user changed it, or once an `on_demand` form was checked.
 
 What a screen reader is told by itself, as Windows UI Automation raises it for a window that is not in front:

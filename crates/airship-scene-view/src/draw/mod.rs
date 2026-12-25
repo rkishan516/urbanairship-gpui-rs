@@ -13,6 +13,7 @@ mod image;
 mod indicator;
 mod input;
 mod label;
+mod list;
 mod pager;
 
 use std::sync::Arc;
@@ -35,6 +36,7 @@ pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
 pub(crate) use pager::{PagerMotion, SLIDE, Slide};
 
+use self::list::as_list;
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Slot};
 
@@ -96,7 +98,8 @@ impl SceneView {
         if !self.state.is_visible(view.id) {
             return None;
         }
-        Some(match &view.kind {
+        self.number_items(view);
+        let element = match &view.kind {
             ViewKind::Container(it) => self.draw_container(view, it, slot, window, cx),
             ViewKind::LinearLayout(it) => self.draw_linear(view, it, slot, window, cx),
             ViewKind::Grid(it) => self.draw_grid(view, it, slot, window, cx),
@@ -141,7 +144,8 @@ impl SceneView {
             ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
             ViewKind::Dropdown(it) => self.draw_dropdown(view, it, slot, window, cx),
             ViewKind::Unsupported(_) => return None,
-        })
+        };
+        Some(self.as_list_item(view, element))
     }
 
     /// Draws the only child of a controller. A controller has no look of its
@@ -265,6 +269,7 @@ impl SceneView {
                 .when(is_required(view), require)
                 .debug_selector(|| selector)
                 .when_some(name, |button, name| button.aria_label(name))
+                .when_some(self.list_length(view), as_list)
                 .when_some(frame.toggled, |button, is_on| {
                     button.aria_toggled(Toggled::from(is_on))
                 })
@@ -286,6 +291,7 @@ impl SceneView {
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
+            .when_some(self.list_length(view), as_list)
             .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
             .children(frame.children);

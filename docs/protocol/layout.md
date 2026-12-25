@@ -118,8 +118,8 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 | Type | Own members |
 | --- | --- |
 | `container` | `items[] {position, size, margin, view}`, drawn on top of each other |
-| `linear_layout` | `direction`, `spacing`, `randomize_children`, `items[] {size, margin, position, config.order, view}` |
-| `grid_layout` | `config {columns, column_spacing, row_spacing, ..}`, `items`, `header`, `footer`, `grid_state` |
+| `linear_layout` | `direction`, `spacing`, `randomize_children`, `items[] {size, margin, position, config.order, accessibility_role, view}`, `accessibility_role` |
+| `grid_layout` | `config {columns, column_spacing, row_spacing, ..}`, `items`, `header`, `footer`, `grid_state`, `accessibility_role` |
 | `scroll_layout` | `direction`, `view` |
 | `label` | `text`, `ref`, `refs`, `text_appearance`, `markdown`, `icon_start`, `icon_end`, `accessibility_role`, `labels` |
 | `media` | `url`, `url_selectors`, `media_type` (`image`, `video`, `youtube`, `vimeo`), `media_fit`, `position`, `video` |
@@ -139,6 +139,9 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
+
+The `accessibility_role` `{type: "list_view"}` makes a linear layout or a grid a list. The items of the
+list are the items with the role `list_item`, or all cells of the grid.
 
 Media fits: `center_inside` shows all of it as large as its box allows, `center_crop` fills and crops,
 `fit_crop` fills and crops around `position`. `center` is the same as `center_inside` on web, and keeps

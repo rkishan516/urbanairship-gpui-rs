@@ -14,6 +14,7 @@ mod fixtures;
 mod forms;
 mod host;
 mod images;
+mod lists;
 mod modal;
 mod pagers;
 mod sample;
