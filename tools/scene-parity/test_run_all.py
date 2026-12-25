@@ -43,6 +43,8 @@ WEB_PAGE = FIXTURES / "messages" / "html-sized-airship.json"
 # Where the first and the second picture of a sheet are.
 FIRST = (8, 48, 488, 688)
 SECOND = (496, 48, 976, 688)
+# Port 1 of this computer, where nothing answers.
+NOBODY = "http://127.0.0.1:1/red.png"
 MOCK_SERVER = os.environ.get("MOCK_SERVER_BIN")
 needs_mock_server = unittest.skipUnless(
     MOCK_SERVER, "MOCK_SERVER_BIN names no built airship-mock-server")
@@ -288,6 +290,45 @@ class RunAll(unittest.TestCase):
             seen = {colour: count for count, colour in picture.convert("RGB").getcolors(1 << 24)}
         self.assertGreater(seen.get((255, 0, 0), 0), 1000,
                            "the image, which took 3 seconds to come")
+
+    def red_with_a_picture_for(self, address, *arguments):
+        """How many pixels are red when the picture at an address with nobody behind it is given."""
+        scene = self.folder / "no-image.json"
+        scene.write_text(json.dumps(modal_with_image(NOBODY)), encoding="utf-8")
+        red = self.folder / "red.png"
+        Image.new("RGB", (64, 64), (255, 0, 0)).save(red)
+        given = ["--picture", f"{address}={red}"] if address else []
+        code, said = self.run_all(scene, *given, *arguments)
+        folder = self.out / "no-image" / "gpui"
+        self.assertTrue((folder / "result.json").exists(), said)
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        with Image.open(folder / "open.png") as picture:
+            seen = {colour: count for count, colour in picture.convert("RGB").getcolors(1 << 24)}
+        return seen.get((255, 0, 0), 0), result
+
+    def test_a_picture_from_disk_stands_for_the_address_it_is_given_for_and_no_other(self):
+        cache = self.folder / "cache"
+        red, result = self.red_with_a_picture_for(NOBODY, "--image-cache", cache)
+        self.assertGreater(red, 1000)
+        self.assertEqual([(it["url"], it["asked"]) for it in result["pictures"]], [(NOBODY, 1)])
+        self.assertEqual([(it["url"], it["ok"], it["from_file"]) for it in result["fetched"]],
+                         [(NOBODY, True, True)])
+        self.assertEqual(len(self.report()["pictures"]), 1)
+
+        red, result = self.red_with_a_picture_for(None, "--image-cache", cache)
+        self.assertEqual(red, 0, "the picture of the run before is not in the cache")
+        self.assertEqual((result["pictures"], [it["ok"] for it in result["fetched"]]), ([], [False]))
+
+        red, result = self.red_with_a_picture_for(NOBODY + "?size=2")
+        self.assertEqual(red, 0)
+        self.assertEqual([it["asked"] for it in result["pictures"]], [0])
+        self.assertEqual([it["ok"] for it in result["fetched"]], [False])
+
+    @needs_mock_server
+    def test_with_a_mock_server_a_picture_from_disk_reaches_the_sdk(self):
+        red, result = self.red_with_a_picture_for(NOBODY, "--mock", "--mock-bin", MOCK_SERVER)
+        self.assertGreater(red, 1000)
+        self.assertGreater(result["pictures"][0]["asked"], 0)
 
     @needs_mock_server
     def test_a_flow_calls_the_sdk_as_an_app_does_and_clicks_the_scene_away(self):

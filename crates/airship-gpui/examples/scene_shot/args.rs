@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use url::{Host, Url};
 
+use crate::pictures::Picture;
+
 pub const USAGE: &str = "\
 usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
 
@@ -20,6 +22,7 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --font FAMILY,SIZE  the font around the scene, as the body of a page sets it
   --embedded ID,WxH   with --mock: a place of this size in the top left corner of the window,
                       where the SDK shows the embedded scenes of this embedded id
+  --picture URL=FILE  answer this address with the picture in FILE (may be repeated)
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
   --styles-from FILE  with --mock: the scene file the mock serves, for `declared` in trees
   --hide-urls         write only the scheme of an address into result.json
@@ -36,6 +39,7 @@ pub struct Args {
     pub button_ring: Option<Ring>,
     pub font: Option<Font>,
     pub embedded: Option<Embedded>,
+    pub pictures: Vec<Picture>,
     pub image_cache: Option<PathBuf>,
     pub styles_from: Option<PathBuf>,
     pub hide_urls: bool,
@@ -107,6 +111,7 @@ impl Args {
         let mut button_ring = None;
         let mut font = None;
         let mut embedded = None;
+        let mut pictures: Vec<Picture> = Vec::new();
         let mut image_cache = None;
         let mut styles_from = None;
         let mut hide_urls = false;
@@ -130,6 +135,14 @@ impl Args {
                 "--button-ring" => button_ring = Some(ring_of(&flag, &value()?)?),
                 "--font" => font = Some(font_of(&value()?)?),
                 "--embedded" => embedded = Some(embedded_of(&value()?)?),
+                "--picture" => {
+                    let picture = picture_of(&value()?)?;
+                    if pictures.iter().any(|it| it.url == picture.url) {
+                        let url = &picture.url;
+                        return Err(format!("--picture names two pictures for {url}"));
+                    }
+                    pictures.push(picture);
+                }
                 "--image-cache" => image_cache = Some(PathBuf::from(value()?)),
                 "--styles-from" => styles_from = Some(PathBuf::from(value()?)),
                 "--hide-urls" => hide_urls = true,
@@ -175,6 +188,7 @@ impl Args {
             button_ring,
             font,
             embedded,
+            pictures,
             image_cache,
             styles_from,
             hide_urls,
@@ -224,6 +238,15 @@ fn embedded_of(text: &str) -> Result<Embedded, String> {
     });
     place.ok_or_else(|| {
         format!("--embedded {text} is not an embedded id and a size, for example home,480x200")
+    })
+}
+
+fn picture_of(text: &str) -> Result<Picture, String> {
+    Picture::parse(text).ok_or_else(|| {
+        format!(
+            "--picture {text} is not an address and a file, for example \
+             https://pictures.example/a.png=a.png"
+        )
     })
 }
 
@@ -345,6 +368,38 @@ mod tests {
             size: 16.,
         };
         assert_eq!((args.button_ring, args.font), (Some(ring), Some(font)));
+    }
+
+    #[test]
+    fn a_picture_has_an_address_and_a_file_and_an_address_has_one_picture() {
+        let with = |pictures: &[&str]| {
+            let mut arguments = vec!["--scene", "a", "--out", "o"];
+            for picture in pictures {
+                arguments.extend(["--picture", picture]);
+            }
+            parse(&arguments)
+        };
+        let one = "https://pictures.example/a?size=2=one.png";
+
+        let args = with(&[one, "https://pictures.example/a=two.png"]).unwrap();
+        let given: Vec<_> = args
+            .pictures
+            .iter()
+            .map(|it| (it.url.as_str(), it.file.to_str().unwrap()))
+            .collect();
+        assert_eq!(
+            given,
+            [
+                ("https://pictures.example/a?size=2", "one.png"),
+                ("https://pictures.example/a", "two.png"),
+            ]
+        );
+        for wrong in ["one.png", "https://pictures.example/a=", "a=one.png"] {
+            let error = with(&[wrong]).unwrap_err();
+            assert!(error.contains(&format!("--picture {wrong} ")), "{error}");
+        }
+        let error = with(&[one, one]).unwrap_err();
+        assert!(error.contains("two pictures for"), "{error}");
     }
 
     #[test]

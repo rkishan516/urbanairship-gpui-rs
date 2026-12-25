@@ -45,6 +45,8 @@ pub struct RunResult {
     pub scene_events: Vec<SceneEventRecord>,
     /// Requests that did not go to the mock server: images, and pages that a scene loads.
     pub fetched: Vec<Fetched>,
+    /// The pictures from disk that stood for an address.
+    pub pictures: Vec<Given>,
     /// Why the run ended before its last step.
     pub stopped: Option<String>,
     /// `null` when the run had no SDK.
@@ -112,7 +114,17 @@ pub struct Fetched {
     pub status: Option<u16>,
     pub bytes: usize,
     pub from_cache: bool,
+    /// Answered with a picture of `--picture`.
+    pub from_file: bool,
     pub error: Option<String>,
+}
+
+/// A picture from disk, and how often its address was asked for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Given {
+    pub url: String,
+    pub file: String,
+    pub asked: usize,
 }
 
 /// Whether the SDK sent what it had queued when the run ended.
@@ -243,6 +255,7 @@ mod tests {
             opened: Vec::new(),
             scene_events: Vec::new(),
             fetched: Vec::new(),
+            pictures: Vec::new(),
             stopped: None,
             sent_at_end: Some(SentAtEnd {
                 ok: false,

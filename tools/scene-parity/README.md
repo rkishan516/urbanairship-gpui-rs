@@ -120,6 +120,8 @@ The page around a scene gives it the font of every text that names none, and the
 
 An embedded scene shows only in a place of the app. To compare one, give `scene_shot --mock` and `drive.mjs` the same place, for example `--embedded "pager 100pct x 200pt,480x300"`. The part before the last comma is the `embedded_id` of the scene file. `run_all.py --mock` takes the option too, and gives every window this place.
 
+The Web SDK does not show a message when a picture in it cannot be loaded. To compare such a scene, name a picture for its address with `--picture "https://pictures.example/harbor.png=harbor.png"`, and give `drive.mjs` the same option. `scene_shot`, `run_all.py` and `drive.mjs` answer exactly this address, with its query, from the file, and nothing else changes: any other picture that is missing stays missing. The address ends at the last `=`, so the name of the file cannot hold one. The file is a PNG, a JPEG, a GIF or a WebP. `result.json` lists the file under `pictures` with `asked`, the number of requests it answered. A 0 there means that the scene asked for another address. An address of the mock server is always answered by the mock server. A run with `--picture` puts nothing into the `--image-cache`.
+
 To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server.
 
 ## Exit codes
@@ -153,6 +155,7 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --font FAMILY,SIZE  the font around the scene, as the body of a page sets it
   --embedded ID,WxH   with --mock: a place of this size in the top left corner of the window,
                       where the SDK shows the embedded scenes of this embedded id
+  --picture URL=FILE  answer this address with the picture in FILE (may be repeated)
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
   --styles-from FILE  with --mock: the scene file the mock serves, for `declared` in trees
   --hide-urls         write only the scheme of an address into result.json
@@ -268,7 +271,8 @@ These steps are done in the window.
 | `shots` | `name`, `png`, `tree`, `tree_nodes` and `error` of each `shot` step |
 | `opened` | `t_ms`, `url` and `target` of each address that the scene asked its host to open. `target` is always `null` |
 | `scene_events` | `t_ms`, `event` and `detail` of what the scene and the SDK told the app |
-| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache` and `error` of each request that did not go to the mock server, such as an image |
+| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache`, `from_file` and `error` of each request that did not go to the mock server, such as an image. `from_file` is `true` for an answer of `--picture` |
+| `pictures` | `url`, `file` and `asked` of each `--picture`. `asked` says how many requests got the file |
 | `stopped` | why the run ended before its last step, or `null` |
 | `sent_at_end` | `ok`, `ms` and `error` of the last upload of the SDK, or `null` in a run without the SDK |
 

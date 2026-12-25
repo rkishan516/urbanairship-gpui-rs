@@ -179,6 +179,8 @@ def run_scene(name, scene, options, binaries, running, port):
                "--uia-helper", str(HERE / "uia_tree.ps1")]
     if options.hide_urls:
         command.append("--hide-urls")
+    for picture in options.picture:
+        command += ["--picture", picture]
     for flag, value in (("--font", options.font), ("--button-ring", options.button_ring)):
         if value:
             command += [flag, value]
@@ -350,6 +352,8 @@ def arguments(argv):
                         help="the steps of every run (with --mock: scene-flow.json)")
     parser.add_argument("--image-cache", metavar="DIR",
                         help="keep downloaded images here and use them again (not with --mock)")
+    parser.add_argument("--picture", action="append", default=[], metavar="URL=FILE",
+                        help="answer this address with the picture in FILE (may be repeated)")
     parser.add_argument("--mock", action="store_true",
                         help="serve each scene from a mock server and draw it with the SDK")
     parser.add_argument("--embedded", metavar="ID,WxH",
@@ -424,6 +428,8 @@ def main(argv=None):
         "background": options.background,
         "font": options.font,
         "button_ring": options.button_ring,
+        # Each scene's result.json has the addresses, as --hide-urls allows.
+        "pictures": [picture.rpartition("=")[2] for picture in options.picture],
         "jobs": options.jobs,
         "scenes": entries,
         "failed": failed,

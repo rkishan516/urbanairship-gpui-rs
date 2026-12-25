@@ -25,7 +25,7 @@ recording holds no request of the SDK.
 class UsageError extends Error {}
 
 /** What a browser asks for by itself. A client that is no browser makes none of these requests. */
-const LEFT_OUT_KINDS = ['page', 'script', 'preflight', 'blocked', 'allowed', 'internal'];
+const LEFT_OUT_KINDS = ['page', 'script', 'preflight', 'blocked', 'allowed', 'picture', 'internal'];
 
 /** What a browser or a connection adds to a request, whatever the SDK asked for. */
 const HEADERS_NOT_COMPARED = [

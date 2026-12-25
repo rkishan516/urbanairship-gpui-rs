@@ -29,8 +29,10 @@ use crate::{
     args::{Args, Scheme, Source},
     flow::{Awaited, ConfigUse, Drag, Flow, Key, Op, Spot, Target, WindowOp},
     images::{self, Activity, Fetches, Watched},
+    pictures::{Pictures, address},
     result::{
-        Opened, RUNNER, RunResult, Scale, SceneEventRecord, SentAtEnd, Shot, StepResult, without,
+        Given, Opened, RUNNER, RunResult, Scale, SceneEventRecord, SentAtEnd, Shot, StepResult,
+        without,
     },
     scene_file::{SceneFile, Shape},
     sdk::{self, Session},
@@ -59,6 +61,7 @@ pub struct Plan {
     subject: Subject,
     /// What the scene file says about its labels, for the trees.
     styles: Vec<TextStyle>,
+    pictures: Arc<Pictures>,
     helper: PathBuf,
 }
 
@@ -120,6 +123,7 @@ impl Plan {
                 (subject, styles, flow)
             }
         };
+        let pictures = Arc::new(Pictures::read(&args.pictures)?);
         let helper = args.uia_helper.clone().unwrap_or_else(uia::default_script);
         if let Some(reason) = uia::unusable(&helper) {
             return Err(reason);
@@ -131,6 +135,7 @@ impl Plan {
             flow,
             subject,
             styles,
+            pictures,
             helper,
         })
     }
@@ -362,12 +367,19 @@ impl Run {
                 Source::Scene(_) => None,
                 Source::Mock(url) => Some(url.clone()),
             },
+            pictures: plan.pictures.clone(),
         });
         let runtime =
             Runtime::new().map_err(|error| format!("images cannot be loaded: {error}"))?;
         let cache = plan.args.image_cache.clone();
         let services: Rc<dyn SceneServices> = Rc::new(Services {
-            images: images::loader(runtime, transport.clone(), cache, fetches.clone()),
+            images: images::loader(
+                runtime,
+                transport.clone(),
+                cache,
+                plan.pictures.clone(),
+                fetches.clone(),
+            ),
             style,
         });
         let session = match &plan.subject {
@@ -765,7 +777,16 @@ impl Run {
         let watch = self.watch.borrow();
         let opened = opened(&watch.events, self.session.is_some());
         let fetched = self.fetches.lock().unwrap_or_else(PoisonError::into_inner);
+        let given = self.plan.args.pictures.iter().map(|picture| Given {
+            url: picture.url.to_string(),
+            file: picture.file.to_string_lossy().into_owned(),
+            asked: fetched
+                .iter()
+                .filter(|it| it.from_file && address(&it.url).as_ref() == Some(&picture.url))
+                .count(),
+        });
         RunResult {
+            pictures: given.collect(),
             flow: self.plan.flow.name,
             runner: RUNNER,
             steps,

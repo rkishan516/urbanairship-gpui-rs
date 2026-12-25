@@ -44,6 +44,7 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --language TAG       the browser's only language, like en-US (default: what the system is set to)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
+  --picture URL=FILE   in a mock run, answer this address with the picture in FILE (may be repeated)
   --push-worker FILE   the script to serve at /push-worker.js (default: a 404)
   --notifications S    granted, denied or prompt, the page's permission to show notifications
                        (default: what the headless browser says)
@@ -110,6 +111,8 @@ The harness page loads the SDK the way Airship's documented snippet does, from `
 
 An embedded scene shows only on a page that has a place for its embedded id. `--embedded "home banner,480x200"` puts an element of that size in the top left corner of the page and gives it to the SDK with `sdk.components.embeddedViews.create(element, "home banner")`, before the first step of the flow. `scene_shot --mock` has the same option for the same place. The id may hold commas, because the size begins after the last one. When the SDK does not take the element, the SDK's start fails with its reason.
 
+The SDK does not show a message when a picture in it cannot be loaded. `--picture "https://pictures.example/harbor.png=harbor.png"` answers this one address, with its query, from a file. `scene_shot` has the same option. The address ends at the last `=`, and the file is a PNG, a JPEG, a GIF or a WebP. Any other address goes the way of the table below, so another missing picture stays missing. `pictures` in `result.json` lists `url`, `file` and `asked`, the number of requests the file answered. A 0 there means that the page never asked for the address, or that the page's own origin, the script host, the mock or an API host answered it.
+
 The page is the only entry in the browser's history, as in an app window. With an entry before it, the browser would take a wide turn of the wheel to the left as the gesture to go back, and the page would be gone.
 
 The tool opens no address that a scene asks the host to open. It lists the address under `opened` in `result.json` instead. It replaces `window.open` before the SDK loads, with a function that records the call and returns `null`. The browser follows a link in a text without a call of `window.open`, so the tool cancels a click on such a link and records it. The page of a web view runs in its own frame, where nothing is replaced. The tool records a tab that such a page opens and closes the tab before it loads.
@@ -134,6 +137,7 @@ Every request of the page is intercepted. In a mock run it falls into one of the
 | `preflight` | a CORS preflight to an API host or to the mock | answered 204 with the headers a browser demands |
 | `api` | one of Airship's API hosts | the same method, path, query, headers and body go to the mock, and its answer goes to the page with CORS headers |
 | `mock` | the mock's own address, which remote data may name | sent to the mock in the same way |
+| `picture` | a `GET` of an address named by `--picture` | answered 200 with the picture from disk |
 | `allowed` | a host named by `--allow-host` | let through |
 | `internal` | an address that is not http, such as a `data:` URL | let through |
 | `blocked` | anything else | failed, and listed under `blocked` in `result.json` |
@@ -187,7 +191,7 @@ usage: node wirediff.mjs LEFT RIGHT --out DIR [--allow FILE]
 LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wirediff.txt` and `wirediff.json` to DIR and prints the text. It exits with 0 when no difference is open, 1 when differences remain that the allow list does not cover, and 2 when it could not run or when a recording holds no request of the SDK.
 
 - Requests are paired by method and path. A UUID, the app key and a number in a path become placeholders.
-- Page, script, preflight, blocked, allowed and internal lines and every `OPTIONS` request are left out.
+- Page, script, preflight, blocked, allowed, picture and internal lines and every `OPTIONS` request are left out.
 - Requests to the contact identify endpoint are paired by the type of their action, and push service messages by direction and message type.
 - `POST /warp9/`, `POST /api/web-events` and `POST /api/metered-usage` carry batches. Their entries are compared one by one, however they were split into requests. The Web SDK itself splits them differently from run to run. Each request is compared with the one that carried the same entries, for its headers and its status. A request without an entry is an endpoint of its own, such as `POST /warp9/ [empty]`.
 - Per endpoint the report lists requests only one side made, order differences, header names only one side sent, header values that differ, and body differences as JSON paths with the kinds `missing`, `extra`, `type` and `value`.
@@ -323,7 +327,7 @@ A promise of the SDK that has not settled after `--pending-after` is noted on th
 
 With `--hide-urls`, `url` is only the scheme, for example `https`, and `null` for an address that names none. The option changes nothing else. The recording, the trees and the outlines still name the addresses in the scene.
 
-This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `embedded`, `color_scheme`, `sdk_options`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
+This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `embedded`, `color_scheme`, `sdk_options`, `pictures`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
 
 ### Tree
 
