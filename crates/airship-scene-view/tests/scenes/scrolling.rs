@@ -233,7 +233,8 @@ fn space_belongs_to_the_control_that_has_the_focus(cx: &mut TestAppContext) {
     for key in ["space", "down", "home"] {
         assert_eq!(gone_after(&mut scene, key), 0., "{key} in a text");
     }
-    assert_eq!(gone_after(&mut scene, "pagedown"), 256., "in a text");
+    assert_eq!(gone_after(&mut scene, "pagedown"), 0., "to the end");
+    assert_eq!(gone_after(&mut scene, "pagedown"), 256., "at the end");
 }
 
 /// Windows sends three lines for a notch, unless the user has set another number.

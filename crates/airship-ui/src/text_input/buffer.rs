@@ -270,22 +270,6 @@ impl Buffer {
             .map_or(offset, |grapheme| offset + grapheme.len())
     }
 
-    /// The start of the word before `offset`.
-    pub(super) fn previous_word(&self, offset: usize) -> usize {
-        self.text[..offset]
-            .unicode_word_indices()
-            .next_back()
-            .map_or(0, |(ix, _)| ix)
-    }
-
-    /// The end of the word after `offset`.
-    pub(super) fn next_word(&self, offset: usize) -> usize {
-        self.text[offset..]
-            .unicode_word_indices()
-            .next()
-            .map_or(self.text.len(), |(ix, word)| offset + ix + word.len())
-    }
-
     /// The word, or run of spaces or punctuation, around `offset`.
     pub(super) fn word_at(&self, offset: usize) -> Range<usize> {
         let line = self.line_at(offset);
@@ -349,19 +333,11 @@ mod tests {
     }
 
     #[test]
-    fn moves_by_grapheme_and_word() {
-        let buffer = buffer("a 👩‍👩‍👧 né, wörld");
+    fn moves_by_grapheme() {
+        let buffer = buffer("a 👩‍👩‍👧 né");
         let end_of_family = 2 + "👩‍👩‍👧".len();
         assert_eq!(buffer.next_grapheme(2), end_of_family);
         assert_eq!(buffer.previous_grapheme(end_of_family), 2);
-        assert_eq!(
-            buffer.previous_word(buffer.text().len()),
-            buffer.text().find('w').unwrap()
-        );
-        assert_eq!(
-            buffer.next_word(end_of_family),
-            buffer.text().find(',').unwrap()
-        );
     }
 
     #[test]

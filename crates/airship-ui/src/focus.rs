@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, InteractiveElement,
-    IntoElement, KeyContext, Modifiers, StatefulInteractiveElement, Styled, Window, actions,
-    canvas,
+    AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
+    IntoElement, KeyContext, Modifiers, StatefulInteractiveElement, Styled, WeakFocusHandle,
+    Window, actions, canvas,
 };
 
 use crate::keys;
@@ -31,6 +31,17 @@ pub(crate) fn bind_keys(cx: &mut App) {
         ("shift-tab", Box::new(FocusPrevious)),
     ];
     keys::bind(&format!("{CONTEXT} || {MODAL_CONTEXT}"), bindings, cx);
+    cx.set_global(ReachedByTab(None));
+    cx.intercept_keystrokes(|event, window, cx| {
+        if event.keystroke.key != "tab" {
+            return;
+        }
+        window.defer(cx, |window, cx| {
+            let reached = window.focused(cx).map(|focus| focus.downgrade());
+            cx.set_global(ReachedByTab(reached));
+        });
+    })
+    .detach();
     // GPUI finds a key context only on the way to what has focus, so no binding with one works
     // while nothing has.
     cx.intercept_keystrokes(|event, window, cx| {
@@ -47,6 +58,20 @@ pub(crate) fn bind_keys(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// What had the focus after the last tab key, whoever moved it.
+struct ReachedByTab(Option<WeakFocusHandle>);
+
+impl Global for ReachedByTab {}
+
+/// Whether tab gave the focus that `focus` got just now. Says so once.
+pub(crate) fn came_by_tab(focus: &FocusHandle, cx: &mut App) -> bool {
+    if !cx.has_global::<ReachedByTab>() {
+        return false;
+    }
+    let reached = cx.global_mut::<ReachedByTab>().0.take();
+    reached.is_some_and(|reached| reached == *focus)
 }
 
 /// Moves focus into a [`FocusScope`] or a modal that `may_enter` accepts, if nothing has it. Focus

@@ -104,6 +104,9 @@ impl SceneView {
         let child = self.draw(view, inside, window, cx)?;
         let wrapper = slot.around(margin).apply(div().flex());
         let wrapper = style::pull(wrapper, slot, margin, self.is_rtl());
+        let is_field = matches!(view.kind, ViewKind::TextInput(_) | ViewKind::Dropdown(_));
+        let shrinks = is_field && !slot.width.is_known();
+        let wrapper = wrapper.when(shrinks, |it| it.max_w_full());
         Some(
             style::pad(wrapper, margin, self.is_rtl())
                 .child(child)
@@ -277,6 +280,7 @@ impl SceneView {
             .on_bar(cx.listener(move |this, press, window, cx| {
                 this.press_bar(node, *press, window, cx);
             }))
+            .wheel_before_fields(true)
             .when_some(child, ScrollArea::child);
         let handle = state.handle().clone();
         let travel = Travel {

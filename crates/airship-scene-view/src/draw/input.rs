@@ -2,23 +2,23 @@ use std::collections::HashMap;
 
 use airship_layout::model::{
     Dropdown, LabelRelation, NodeId, TextAppearance, TextInput as TextInputModel, TextInputType,
-    View,
+    View, ViewKind,
 };
 use airship_layout::scene::SceneEvent;
 use airship_ui::{
-    InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
-    font_features,
+    InputColors, ScrollbarColors, ScrollbarWidth, Select, SelectColors, SelectEvent, SelectOption,
+    TextInput, TextInputEvent, font_features,
 };
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
     SharedString, StyleRefinement, Subscription, TextRun, TextStyle, Window, accesskit::Live, div,
-    hsla, prelude::*, px, relative,
+    hsla, prelude::*, px, relative, rgb, white,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
 use crate::fonts;
-use crate::scene_view::{PressOn, SceneView};
+use crate::scene_view::{BEHIND, BEHIND_OPACITY, PressOn, SceneView};
 use crate::style::{self, Slot};
 
 /// The room between the border of a field and its text.
@@ -72,6 +72,9 @@ struct Look {
     arrow: Pixels,
     /// Whether a select starts with a row that takes the choice back.
     is_clearable: bool,
+    /// The scroll bar of a field for many lines.
+    bar: (ScrollbarWidth, Option<ScrollbarColors>),
+    is_rtl: bool,
 }
 
 impl Look {
@@ -110,16 +113,18 @@ fn text_style(style: &StyleRefinement, window: &Window) -> TextStyle {
     text
 }
 
-/// How much room for text a field in this style has when nothing says its width.
-fn own_width(style: &StyleRefinement, window: &Window) -> Pixels {
+/// How much room for text a field in this style has when nothing says its width. A field for many
+/// lines has it for this scroll bar too.
+fn own_width(style: &StyleRefinement, bar: Option<ScrollbarWidth>, window: &Window) -> Pixels {
     let text = text_style(style, window);
     let size = text.font_size.to_pixels(window.rem_size());
     let fonts = window.text_system();
     let font = fonts.resolve_font(&text.font());
-    fonts::field_width(
-        fonts.layout_width(font, size, 'x'),
-        fonts.bounding_box(font, size).size.width,
-    )
+    let letter = fonts.layout_width(font, size, 'x');
+    match bar {
+        Some(bar) => fonts::area_width(letter, bar.room()),
+        None => fonts::field_width(letter, fonts.bounding_box(font, size).size.width),
+    }
 }
 
 /// How high the row of a field for one line is.
@@ -176,8 +181,13 @@ impl SceneView {
             let height = only_row(&look.style, window);
             look.style = look.style.line_height(height);
         }
-        look.style = if hugs(slot.width) && !is_multiline {
-            let width = own_width(&look.style, window) + px(2. * PADDING);
+        let grows = is_multiline && hugs(slot.width) && hugs(slot.height);
+        look.style = if grows {
+            // Even an empty field has room for a caret.
+            look.style.flex_1().min_w(px(2. * PADDING + 1.))
+        } else if hugs(slot.width) {
+            let bar = is_multiline.then_some(look.bar.0);
+            let width = own_width(&look.style, bar, window) + px(2. * PADDING);
             look.style.w(width).min_w_0()
         } else {
             look.style.flex_1().min_w_0()
@@ -324,6 +334,9 @@ impl SceneView {
         }
         let mut frame = Frame::column(children).with_role(Role::Group);
         frame.layout = self.dim_when_off(frame.layout, view.id);
+        if hugs(slot.width) {
+            frame.layout = frame.layout.max_w_full();
+        }
         frame.name = Name::Inside;
         if is_focused {
             // The Web SDK takes the ring off fields and shows the focus like this.
@@ -356,8 +369,13 @@ impl SceneView {
         let name = self
             .description(view.id)
             .or_else(|| self.name_from_label(view, LabelRelation::Labels))
-            .unwrap_or_else(|| placeholder.clone());
+            .unwrap_or_else(|| match view.kind {
+                // As in a browser, where it is the value until an option is chosen.
+                ViewKind::Dropdown(_) => SharedString::default(),
+                _ => placeholder.clone(),
+            });
         let name = match self.name_from_label(view, LabelRelation::Describes) {
+            Some(more) if name.is_empty() => more,
             Some(more) => format!("{name}. {more}").into(),
             None => name,
         };
@@ -376,16 +394,22 @@ impl SceneView {
             placeholder,
             placeholder_color: placeholder_color
                 .map_or(text, |color| style::hsla(self.state.color(color))),
-            list_color: if text.l > 0.6 {
-                hsla(0., 0., 0.13, 1.)
-            } else {
-                gpui::white()
+            list_color: match self.state.background_color(view.id).map(style::hsla) {
+                Some(color) if !color.is_transparent() => white().blend(color),
+                // Without one, the list only has to show the text.
+                _ if text.l > 0.6 => hsla(0., 0., 0.13, 1.),
+                _ => white(),
             },
             is_disabled: !self.state.is_enabled(view.id),
             is_required: is_required(view),
             options: Vec::new(),
             arrow: px(0.),
             is_clearable: false,
+            bar: (
+                self.host_style.scrollbar_width,
+                self.host_style.scrollbar_colors,
+            ),
+            is_rtl: self.is_rtl(),
         }
     }
 
@@ -432,14 +456,18 @@ impl SceneView {
                 input.set_colors(
                     InputColors {
                         placeholder: look.placeholder_color,
-                        ..Default::default()
+                        selection: Hsla::from(rgb(BEHIND)).opacity(BEHIND_OPACITY),
+                        caret: None,
                     },
                     cx,
                 );
+                input.set_selected_text(Some(white()), cx);
                 // Disabling ends a selection, so it is only said when it changes.
                 if input.is_disabled() != look.is_disabled {
                     input.set_disabled(look.is_disabled, cx);
                 }
+                input.set_scroll_bar(look.bar.0, look.bar.1, cx);
+                input.set_rtl(look.is_rtl, cx);
                 input.set_letter_spacing(look.letter_spacing, cx);
                 input.set_style(|_| look.style.clone(), cx);
             });

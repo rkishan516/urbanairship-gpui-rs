@@ -142,7 +142,7 @@ fn a_phone_number_has_a_country(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(form(vec![phone, submit()])));
     let country = scene.named("Country code");
     assert_eq!(country["value"], "US +1");
-    scene.press("down down enter");
+    scene.press("down");
     let country = scene.named("Country code");
     assert_eq!(country["value"], "FR +33");
     scene.press("tab");
@@ -195,6 +195,35 @@ fn the_label_of_a_field_names_it(cx: &mut TestAppContext) {
     );
     assert_eq!(scene.names_of("TextInput"), ["Your name"]);
     assert_eq!(scene.names_of("ComboBox"), ["Cabin"]);
+}
+
+/// Measured with the Web SDK: a browser names an `<input>` by its placeholder, but not a
+/// `<select>`, where the placeholder is an option and so the value.
+#[gpui::test]
+fn a_placeholder_names_a_text_field_but_not_a_dropdown(cx: &mut TestAppContext) {
+    let hint = json!({ "place_holder": "Pick one" });
+    let dropdown = |identifier: &str| {
+        json!({
+            "type": "dropdown_input", "identifier": identifier, "place_holder": "Pick one",
+            "text_appearance": {},
+            "options": { "type": "default", "options": [{ "reporting_value": "a", "label": "A" }] },
+        })
+    };
+    let more = json!({ "labels": { "type": "describes", "view_id": "cabin" } });
+    let mut scene = Scene::open(
+        cx,
+        full(form(vec![
+            text_input("name", "text", hint),
+            dropdown("size"),
+            dropdown("cabin"),
+            merged(label("Only one"), more),
+        ])),
+    );
+    assert_eq!(scene.names_of("TextInput"), ["Pick one"]);
+    assert_eq!(scene.names_of("ComboBox"), ["", "Only one"]);
+    let nodes = scene.spoken().into_iter();
+    let mut dropdowns = nodes.filter(|node| node["role"] == "ComboBox");
+    assert!(dropdowns.all(|node| node["value"] == "Pick one"));
 }
 
 #[gpui::test]

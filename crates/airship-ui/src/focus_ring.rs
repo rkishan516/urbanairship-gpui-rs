@@ -15,7 +15,8 @@ pub enum FocusRing {
     Solid {
         width: Pixels,
         color: Hsla,
-        /// From the edge of the control to the line. A negative offset puts the line inside.
+        /// From the edge of the control to the line. A negative offset puts the line inside,
+        /// where it shrinks no further than to a dot in the middle.
         offset: Pixels,
     },
     /// Nothing. People who use the keyboard can then not see where they are.
@@ -40,6 +41,17 @@ struct Line {
     color: Hsla,
     /// From the edge of the control to the outer edge of the line.
     reach: Pixels,
+}
+
+impl Line {
+    /// The outer edge of the line around `bounds`. However far inside it is, there is room for the
+    /// line on all sides.
+    fn around(self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let size = bounds
+            .size
+            .map(|side| (side + self.reach * 2.).max(self.width * 2.));
+        Bounds::centered_at(bounds.center(), size)
+    }
 }
 
 impl FocusRing {
@@ -95,7 +107,7 @@ impl FocusRing {
             0.
         });
         for line in self.lines() {
-            let bounds = bounds.dilate(line.reach - inset);
+            let bounds = line.around(bounds.dilate(-inset));
             let radii = radii.map(|radius| self.outer_radius(line, *radius));
             window.paint_quad(quad(
                 bounds,
@@ -164,6 +176,8 @@ pub(crate) fn strips_around(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> [Bo
 
 #[cfg(test)]
 mod tests {
+    use gpui::size;
+
     use super::*;
 
     /// The width, the reach and the outer radius of each line.
@@ -194,6 +208,37 @@ mod tests {
         ];
         for (ring, corner, lines) in cases {
             assert_eq!(look(ring, corner), lines, "{ring:?} at {corner}");
+        }
+    }
+
+    /// The size of a box, the width and the offset of its ring, and the box that a browser draws.
+    #[test]
+    fn a_ring_far_inside_ends_as_a_dot_in_the_middle() {
+        let cases = [
+            ((60., 40.), (2., -5.), [3., 3., 54., 34.]),
+            ((60., 40.), (2., -20.), [18., 18., 24., 4.]),
+            ((60., 40.), (2., -40.), [28., 18., 4., 4.]),
+            ((60., 40.), (6., -40.), [24., 14., 12., 12.]),
+            ((60., 40.), (12., -5.), [-7., -7., 74., 54.]),
+            ((60., 20.), (2., -10.), [8., 8., 44., 4.]),
+            ((60., 20.), (2., -14.), [12., 8., 36., 4.]),
+            ((30., 40.), (2., -20.), [13., 18., 4., 4.]),
+        ];
+        for ((width, height), (line, offset), expected) in cases {
+            let control = Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+            let ring = FocusRing::Solid {
+                width: px(line),
+                color: white(),
+                offset: px(offset),
+            };
+            let outer = ring.lines()[0].around(control);
+            let outer = [
+                outer.left(),
+                outer.top(),
+                outer.size.width,
+                outer.size.height,
+            ];
+            assert_eq!(outer, expected.map(px), "{line} at {offset}");
         }
     }
 }

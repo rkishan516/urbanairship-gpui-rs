@@ -1,8 +1,10 @@
-use airship_ui::{FocusScope, TextInput, TextInputEvent};
+use std::time::Duration;
+
+use airship_ui::{FocusScope, InputColors, ScrollArea, ScrollState, TextInput, TextInputEvent};
 use gpui::{
-    AppContext, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
+    AppContext, Axis, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point,
-    Styled, TestAppContext, VisualTestContext, div, point, px,
+    Styled, TestAppContext, VisualTestContext, div, point, px, size,
 };
 
 use crate::stage;
@@ -112,7 +114,256 @@ fn control_moves_by_word(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-left ctrl-backspace");
     assert_eq!(text(&input, cx), "one three");
     cx.simulate_keystrokes("ctrl-home ctrl-shift-right");
-    assert_eq!(selected(&input, cx), "one");
+    // Only browsers on Windows go on to the next word.
+    let expected = if cfg!(windows) { "one " } else { "one" };
+    assert_eq!(selected(&input, cx), expected);
+}
+
+/// What is selected, from start to end in UTF-16 units.
+fn selection(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> [usize; 2] {
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            let selection = input.selected_text_range(true, window, cx);
+            let range = selection.expect("the field takes text").range;
+            [range.start, range.end]
+        })
+    })
+}
+
+/// Presses each key and compares what is selected after it.
+fn press_all(input: &Entity<TextInput>, table: &[(&str, [usize; 2])], cx: &mut VisualTestContext) {
+    for (ix, (key, expected)) in table.iter().enumerate() {
+        cx.simulate_keystrokes(key);
+        assert_eq!(selection(input, cx), *expected, "{key}, key {ix}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn up_and_down_go_to_the_ends_of_a_single_line(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one two three");
+    let table = [
+        ("up", [0, 0]),
+        ("down", [13, 13]),
+        ("pageup", [0, 0]),
+        ("pagedown", [13, 13]),
+        ("ctrl-up", [0, 0]),
+        ("ctrl-down", [13, 13]),
+        ("shift-pageup", [0, 13]),
+        ("right", [13, 13]),
+        ("shift-up", [0, 13]),
+        ("left", [0, 0]),
+        ("shift-down", [0, 13]),
+    ];
+    press_all(&input, &table, cx);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn control_with_up_and_down_moves_by_paragraph(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    let long = "word ".repeat(12);
+    cx.simulate_input(&format!("abc def\nghi {long}\n\nxy\nzz"));
+    cx.run_until_parked();
+    let last_row = boundary(&input, 72, cx).y;
+    assert!(last_row > px(LINE * 2.), "the second paragraph wraps");
+    let table = [
+        ("ctrl-home", [0, 0]),
+        ("right", [1, 1]),
+        ("right", [2, 2]),
+        ("ctrl-down", [10, 10]),
+        ("ctrl-down", [73, 73]),
+        ("ctrl-down", [76, 76]),
+        ("ctrl-down", [79, 79]),
+        ("ctrl-down", [79, 79]),
+        ("left", [78, 78]),
+        ("ctrl-up", [75, 75]),
+        ("ctrl-up", [73, 73]),
+    ];
+    press_all(&input, &table, cx);
+    cx.simulate_keystrokes("ctrl-up");
+    let caret = selection(&input, cx)[0];
+    assert_eq!(boundary(&input, caret, cx).y, last_row);
+    cx.simulate_keystrokes("ctrl-up ctrl-up");
+    assert_eq!(selection(&input, cx), [0, 0]);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn page_keys_move_the_caret_by_what_the_field_shows(cx: &mut TestAppContext) {
+    let (input, cx) = full(cx);
+    // Two of the three rows that show, and the row of the caret goes to the top.
+    for (key, caret, gone) in [
+        ("pagedown", 4, 45.),
+        ("pagedown", 8, 85.),
+        ("pageup", 4, 45.),
+        ("pageup", 0, 5.),
+    ] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(selection(&input, cx), [caret, caret], "{key}");
+        assert_eq!(scrolled(&input, cx), gone, "{key}");
+    }
+    cx.simulate_keystrokes("ctrl-end shift-pageup");
+    assert_eq!(selection(&input, cx), [19, 23]);
+}
+
+struct Fields {
+    one: Entity<TextInput>,
+    many: Entity<TextInput>,
+    page: ScrollState,
+}
+
+/// A field for one line above one for many, on a page that is longer than its view.
+fn fields(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<TextInput>,
+    Entity<TextInput>,
+    ScrollState,
+    &mut VisualTestContext,
+) {
+    let (stage, cx) = stage(
+        cx,
+        |window, cx| Fields {
+            one: cx.new(|cx| TextInput::single_line(window, cx)),
+            many: cx.new(|cx| TextInput::multi_line(window, cx)),
+            page: ScrollState::new(cx),
+        },
+        |fields, window, cx| {
+            let content = div()
+                .flex_none()
+                .h(px(1000.))
+                .child(fields.one.clone())
+                .child(fields.many.clone());
+            let page = ScrollArea::new("page", Axis::Vertical, &fields.page, window, cx);
+            div()
+                .focus_scope()
+                .flex()
+                .flex_col()
+                .size(px(200.))
+                .text_size(px(10.))
+                .line_height(px(LINE))
+                .child(page.child(content))
+                .into_any_element()
+        },
+    );
+    let (one, many, page) = stage.read_with(cx, |stage, _| {
+        let fields = &stage.state;
+        (fields.one.clone(), fields.many.clone(), fields.page.clone())
+    });
+    (one, many, page, cx)
+}
+
+#[gpui::test]
+fn tab_selects_the_text_of_a_single_line(cx: &mut TestAppContext) {
+    let (one, many, _, cx) = fields(cx);
+    one.update(cx, |input, cx| input.set_text("one two", cx));
+    many.update(cx, |input, cx| input.set_text("ab\ncd", cx));
+    let focused = |input: &Entity<TextInput>, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| input.focus_handle(cx).is_focused(window))
+    };
+    while !focused(&one, cx) {
+        cx.simulate_keystrokes("tab");
+    }
+    assert_eq!(selected(&one, cx), "one two");
+    cx.simulate_keystrokes("tab");
+    assert!(focused(&many, cx));
+    assert_eq!(
+        selection(&many, cx),
+        [5, 5],
+        "a field for many lines keeps its caret"
+    );
+
+    cx.simulate_keystrokes("shift-tab right left");
+    assert_eq!(selection(&one, cx), [6, 6]);
+    cx.simulate_keystrokes("tab shift-tab");
+    assert_eq!(selected(&one, cx), "one two", "also when it comes back");
+
+    let inside = boundary(&one, 3, cx);
+    cx.simulate_click(inside, Modifiers::none());
+    assert_eq!(selection(&one, cx), [3, 3]);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_click(inside, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selection(&one, cx), [3, 3], "a click puts the caret");
+    cx.simulate_keystrokes("tab");
+    crate::focus(cx, &one.read_with(cx, |input, cx| input.focus_handle(cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        selection(&one, cx),
+        [3, 3],
+        "the app gives the focus, not tab"
+    );
+}
+
+#[gpui::test]
+fn a_long_line_shows_its_start_while_nobody_edits_it(cx: &mut TestAppContext) {
+    let (one, _, _, cx) = fields(cx);
+    let place = |at, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        boundary(&one, at, cx).x
+    };
+    let focus = one.read_with(cx, |input, cx| input.focus_handle(cx));
+    crate::focus(cx, &focus);
+    cx.simulate_input(&"word ".repeat(20));
+    let start = px(1.);
+    assert!(place(0, cx) < px(-100.), "it shows the caret at the end");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(place(0, cx), start);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(selection(&one, cx), [0, 100]);
+    assert_eq!(place(0, cx), start);
+    cx.simulate_keystrokes("home secondary-a");
+    assert_eq!(place(0, cx), start);
+}
+
+#[gpui::test]
+fn a_selection_shows_only_with_the_focus(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one two");
+    cx.simulate_keystrokes("secondary-a");
+    let highlights = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let color = InputColors::default().selection;
+        let quads = cx.update(|window, _| window.painted_quads());
+        quads
+            .iter()
+            .filter(|it| it.background == color.into())
+            .count()
+    };
+    assert_eq!(highlights(cx), 1);
+    cx.update(|window, cx| window.blur(cx));
+    assert_eq!(highlights(cx), 0);
+    assert_eq!(selected(&input, cx), "one two", "it is still selected");
+    let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
+    crate::focus(cx, &focus);
+    assert_eq!(highlights(cx), 1);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn a_page_key_scrolls_the_page_once_the_caret_is_at_the_end(cx: &mut TestAppContext) {
+    let (one, many, page, cx) = fields(cx);
+    for input in [one, many] {
+        input.update(cx, |input, cx| input.set_text("one two", cx));
+        let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
+        crate::focus(cx, &focus);
+        let mut press = |key: &str| {
+            cx.simulate_keystrokes(key);
+            settle(cx);
+            let caret = selection(&input, cx)[1];
+            (caret, -f32::from(page.handle().offset().y))
+        };
+        assert_eq!(press("home"), (0, 0.));
+        assert_eq!(press("pagedown"), (7, 0.));
+        assert_eq!(press("down"), (7, 0.));
+        assert_eq!(press("pagedown"), (7, 175.));
+        assert_eq!(press("shift-pagedown"), (7, 175.));
+        press("pageup");
+        assert_eq!(press("pageup"), (0, 0.));
+    }
 }
 
 #[gpui::test]
@@ -327,4 +578,90 @@ fn a_quick_drag_selects_text(cx: &mut TestAppContext) {
     });
     let selected = input.read_with(cx, |input, _| input.selected_text().to_owned());
     assert_eq!(selected, "abcd");
+}
+
+/// Twelve lines in a field that shows three, with the caret at the start.
+fn full(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).p(px(5.)), cx)
+    });
+    cx.simulate_input("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb");
+    cx.simulate_keystrokes("ctrl-home");
+    cx.run_until_parked();
+    (input, cx)
+}
+
+/// How far the text of the field is scrolled.
+fn scrolled(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> f32 {
+    settle(cx);
+    f32::from(px(LINE / 2.) - boundary(input, 0, cx).y)
+}
+
+/// Lets a motion end.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..30 {
+        cx.executor().advance_clock(Duration::from_millis(20));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn a_full_field_has_a_bar_and_its_text_wraps_beside_it(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).p(px(5.)), cx)
+    });
+    let widest = |text: &str, cx: &mut VisualTestContext| {
+        let ends = (0..text.len()).map(|at| boundary(&input, at, cx).x);
+        ends.fold(px(0.), Pixels::max)
+    };
+    let short = "x".repeat(50);
+    cx.simulate_input(&short);
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("scrollbar"), None);
+    assert!(widest(&short, cx) > px(180.), "{:?}", widest(&short, cx));
+
+    let long = "x".repeat(300);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input(&long);
+    cx.run_until_parked();
+    let bar = cx.debug_bounds("scrollbar").expect("the text is too long");
+    assert_eq!(bar.origin, point(px(185.), px(0.)));
+    assert_eq!(bar.size, size(px(15.), px(60.)));
+    let widest = widest(&long, cx);
+    assert!(widest > px(160.) && widest <= px(176.), "{widest:?}");
+}
+
+#[gpui::test]
+fn the_bar_scrolls_the_text_and_leaves_the_caret(cx: &mut TestAppContext) {
+    let (input, cx) = full(cx);
+    assert_eq!(scrolled(&input, cx), 5., "the caret needs no more room");
+    cx.update(|window, cx| window.blur(cx));
+    let press = |x: f32, y: f32, cx: &mut VisualTestContext| {
+        cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+    };
+    press(192., 55., cx);
+    assert_eq!(scrolled(&input, cx), 45.);
+    cx.update(|window, cx| {
+        let has_focus = input.focus_handle(cx).is_focused(window);
+        assert!(has_focus, "a press on the bar is a press in the field");
+    });
+    press(192., 5., cx);
+    assert_eq!(scrolled(&input, cx), 5.);
+
+    let at = |y: f32| point(px(192.), px(y));
+    cx.simulate_mouse_down(at(25.), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(at(90.), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at(90.), MouseButton::Left, Modifiers::none());
+    assert_eq!(scrolled(&input, cx), 12. * LINE + 10. - 60.);
+    cx.simulate_input("x");
+    assert!(text(&input, cx).starts_with("x0\n"));
+    assert_eq!(scrolled(&input, cx), 5., "typing brings the caret back");
+
+    input.update(cx, |input, cx| input.set_disabled(true, cx));
+    settle(cx);
+    press(192., 55., cx);
+    assert_eq!(scrolled(&input, cx), 45., "a disabled field scrolls too");
 }

@@ -4,6 +4,7 @@
 //! the content then gets narrower and its text wraps again.
 
 mod bar;
+mod in_field;
 mod keys;
 mod motion;
 mod state;
@@ -29,12 +30,13 @@ use crate::text_input::CONTEXT;
 use bar::{Palette, Part, Rail, Sizes};
 use keys::{Focused, Step, way_to_show};
 
+pub(crate) use in_field::{FieldBar, LaidBar};
 pub(crate) use keys::IDLE;
 pub use state::ScrollState;
 use state::{Inner, Press};
 
 /// A line of the wheel. Chromium on Windows scrolls 100 pixels for a notch of three.
-pub(crate) const WHEEL_LINE: Pixels = px(100. / 3.);
+const WHEEL_LINE: Pixels = px(100. / 3.);
 
 /// What the left button did on a scroll bar, and where.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,6 +59,7 @@ pub struct ScrollArea {
     is_rtl: bool,
     ring: FocusRing,
     on_bar: Option<BarHandler>,
+    goes_first: bool,
     child: Option<AnyElement>,
 }
 
@@ -80,6 +83,7 @@ impl ScrollArea {
             is_rtl: false,
             ring: FocusRing::None,
             on_bar: None,
+            goes_first: false,
             child: None,
         }
     }
@@ -119,6 +123,13 @@ impl ScrollArea {
         self
     }
 
+    /// Takes the wheel over a text field in the content before the field does, as the scroll
+    /// views of the Web SDK do. In a plain web page the field goes first.
+    pub fn wheel_before_fields(mut self, goes_first: bool) -> Self {
+        self.goes_first = goes_first;
+        self
+    }
+
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.child = Some(child.into_any_element());
         self
@@ -126,30 +137,6 @@ impl ScrollArea {
 
     fn is_vertical(&self) -> bool {
         self.axis == Axis::Vertical
-    }
-
-    /// What the area does not use goes to what is around it.
-    fn listen_to_wheel(&self, hitbox: &Hitbox, window: &mut Window) {
-        let axis = self.axis;
-        let hitbox = hitbox.clone();
-        let state = self.state.0.clone();
-        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-            if !phase.bubble() || !hitbox.should_handle_scroll(window) {
-                return;
-            }
-            let delta = event.delta.pixel_delta(WHEEL_LINE);
-            if delta.along(axis).abs() < delta.along(axis.invert()).abs() {
-                return;
-            }
-            let way = f32::from(-delta.along(axis));
-            let is_used = match event.delta {
-                ScrollDelta::Lines(_) => state.glide(axis, way, window, cx),
-                ScrollDelta::Pixels(_) => state.jump(axis, way, window),
-            };
-            if is_used {
-                cx.stop_propagation();
-            }
-        });
     }
 
     /// Lays out the content for painting, and brings a control in it into view that
@@ -336,8 +323,7 @@ impl Element for ScrollArea {
             window.request_animation_frame();
         }
         let Some(sizes) = sizes else {
-            self.state.0.rail.take();
-            self.state.0.press.take();
+            self.state.0.forget_bar();
             self.place(&mut laid.region, bounds, window, cx);
             return Placed { whole, bar: None };
         };
@@ -347,31 +333,11 @@ impl Element for ScrollArea {
         window.with_element_offset(shown.origin - bounds.origin, |window| {
             self.place(&mut laid.region, shown, window, cx);
         });
-        let handle = &self.state.0.handle;
-        let rail = Rail::new(
-            sizes,
-            bar.size.along(self.axis).into(),
-            f32::from(-handle.offset().along(self.axis)),
-            handle.max_offset().along(self.axis).into(),
-        );
-        self.state.0.rail.set(Some(rail));
-        let hitbox = window.insert_hitbox(bar, HitboxBehavior::BlockMouseExceptScroll);
-        let mut track = round_clip(div().size_full().bg(Palette::of(self.colors).track))
-            .debug_selector(|| "scrollbar".into())
-            .into_any_element();
-        let room = bar.size.map(AvailableSpace::Definite);
-        track.prepaint_as_root(bar.origin, room, window, cx);
+        let palette = Palette::of(self.colors);
+        let bar = Bar::lay(self.axis, &self.state.0, bar, sizes, palette, window, cx);
         Placed {
             whole,
-            bar: Some((
-                track,
-                Bar {
-                    bounds: bar,
-                    sizes,
-                    rail,
-                    hitbox,
-                },
-            )),
+            bar: Some(bar),
         }
     }
 
@@ -386,7 +352,7 @@ impl Element for ScrollArea {
         cx: &mut App,
     ) {
         // Before the content, so that an area inside this one hears of an event first.
-        self.listen_to_wheel(&placed.whole, window);
+        listen_to_wheel(self.axis, &self.state.0, &placed.whole, Vec::new(), window);
         let bar = placed.bar.as_mut().map(|(track, bar)| {
             track.paint(window, cx);
             let active = bar.active(self.axis, &self.state.0, window);
@@ -397,7 +363,11 @@ impl Element for ScrollArea {
             self.ring
                 .paint(bounds, Corners::default(), false, 1., window);
         }
-        laid.region.paint(window, cx);
+        if self.goes_first {
+            in_field::paint_first(self.axis, &self.state.0, &mut laid.region, window, cx);
+        } else {
+            laid.region.paint(window, cx);
+        }
         if let Some((bar, active)) = bar {
             let on_bar = self.on_bar.clone();
             bar.listen_to_pointer(self.axis, &self.state.0, active, on_bar, window);
@@ -405,7 +375,71 @@ impl Element for ScrollArea {
     }
 }
 
+/// What the area does not use goes to what is around it. What one of `first` can
+/// use does so at once.
+fn listen_to_wheel(
+    axis: Axis,
+    state: &Rc<Inner>,
+    hitbox: &Hitbox,
+    first: Vec<(Axis, Rc<Inner>)>,
+    window: &mut Window,
+) {
+    let hitbox = hitbox.clone();
+    let state = state.clone();
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if !phase.bubble() || !hitbox.should_handle_scroll(window) {
+            return;
+        }
+        let delta = event.delta.pixel_delta(WHEEL_LINE);
+        let way = |axis: Axis| {
+            let is_across = delta.along(axis).abs() < delta.along(axis.invert()).abs();
+            (!is_across).then(|| f32::from(-delta.along(axis)))
+        };
+        let goes_first = |(axis, area): &(Axis, Rc<Inner>)| {
+            way(*axis).is_some_and(|way| area.can_glide(*axis, way))
+        };
+        let Some(way) = way(axis).filter(|_| !first.iter().any(goes_first)) else {
+            return;
+        };
+        let is_used = match event.delta {
+            ScrollDelta::Lines(_) => state.glide(axis, way, window, cx),
+            ScrollDelta::Pixels(_) => state.jump(axis, way, window),
+        };
+        if is_used {
+            cx.stop_propagation();
+        }
+    });
+}
+
 impl Bar {
+    /// The bar in `bounds`, and the plate to paint below it.
+    fn lay(
+        axis: Axis,
+        state: &Inner,
+        bounds: Bounds<Pixels>,
+        sizes: Sizes,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (AnyElement, Self) {
+        let length = bounds.size.along(axis).into();
+        let rail = Rail::new(sizes, length, state.gone(axis), state.range(axis));
+        state.rail.set(Some(rail));
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+        let mut plate = round_clip(div().size_full().bg(palette.track))
+            .debug_selector(|| "scrollbar".into())
+            .into_any_element();
+        let room = bounds.size.map(AvailableSpace::Definite);
+        plate.prepaint_as_root(bounds.origin, room, window, cx);
+        let bar = Self {
+            bounds,
+            sizes,
+            rail,
+            hitbox,
+        };
+        (plate, bar)
+    }
+
     /// What is under the pointer or pressed, and whether it is pressed.
     fn active(&self, axis: Axis, state: &Inner, window: &Window) -> Option<(Part, bool)> {
         let pointer = f32::from((window.mouse_position() - self.bounds.origin).along(axis));

@@ -1,12 +1,25 @@
 use std::{ops::Range, sync::Arc};
 
 use gpui::{
-    App, Bounds, LineLayout, Pixels, Point, SharedString, Size, TextAlign, TextRun, Window,
-    WrapBoundary, WrappedLine, WrappedLineLayout, point, px, size,
+    App, Bounds, Hsla, LineLayout, Pixels, Point, SharedString, Size, TextAlign, TextRun,
+    UnderlineStyle, Window, WrapBoundary, WrappedLine, WrappedLineLayout, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::rich_text::{break_points, spaced};
+
+/// How much of what a field shows a page key moves past.
+const PAGE: f32 = 0.875;
+
+/// How far the caret goes up or down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Leap {
+    Row,
+    /// Onto another hard line.
+    Paragraph,
+    /// By as many rows as fit into most of the field.
+    Page,
+}
 
 /// The mark drawn for a selected line break.
 const NEWLINE_WIDTH: Pixels = px(6.);
@@ -30,6 +43,25 @@ pub(super) struct TextShape {
     /// How far below the top of a row the letters stand.
     pub(super) baseline: Pixels,
     pub(super) letter_spacing: Pixels,
+}
+
+impl TextShape {
+    /// The same text in another colour.
+    pub(super) fn in_color(&self, color: Hsla) -> Self {
+        let runs = self.runs.iter().map(|run| TextRun {
+            color,
+            underline: run.underline.map(|line| UnderlineStyle {
+                color: Some(color),
+                ..line
+            }),
+            ..run.clone()
+        });
+        Self {
+            text: self.text.clone(),
+            runs: runs.collect(),
+            ..*self
+        }
+    }
 }
 
 /// Shaped text split into visual rows. Positions are relative to the top left of the text.
@@ -152,17 +184,32 @@ impl TextLayout {
         })
     }
 
-    /// The offset one row above or below `offset`, as close to `x` as possible.
-    pub(super) fn vertical(&self, offset: usize, x: Pixels, down: bool) -> usize {
-        let row = self.row_of(offset).unwrap_or(0);
-        if down && row + 1 >= self.rows.len() {
-            self.text.len()
-        } else if !down && row == 0 {
-            0
+    /// The offset one `leap` below `offset`, or above, in a field that is
+    /// `height` high. It is as close to `x` as possible, or an end of the text
+    /// if there is no such row.
+    pub(super) fn vertical(
+        &self,
+        (offset, x): (usize, Pixels),
+        leap: Leap,
+        down: bool,
+        height: Pixels,
+    ) -> usize {
+        let from = self.row_of(offset).unwrap_or(0);
+        let page = ((height * PAGE / self.line_height) as usize).max(1);
+        let is_wanted = |ix: &usize| match leap {
+            Leap::Row => true,
+            Leap::Paragraph => self.rows[*ix].line != self.rows[from].line,
+            Leap::Page => ix.abs_diff(from) == page,
+        };
+        let (row, end) = if down {
+            let mut below = from + 1..self.rows.len();
+            (below.find(is_wanted), self.text.len())
         } else {
-            let row = if down { row + 1 } else { row - 1 };
+            ((0..from).rev().find(is_wanted), 0)
+        };
+        row.map_or(end, |row| {
             self.offset_at(point(x, self.line_height * (row as f32 + 0.5)))
-        }
+        })
     }
 
     /// One rectangle for each row that `range` touches.

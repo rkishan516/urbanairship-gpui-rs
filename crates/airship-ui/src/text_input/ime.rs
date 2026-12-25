@@ -103,7 +103,7 @@ impl EntityInputHandler for TextInput {
     ) -> Option<Bounds<Pixels>> {
         let layout = self.current_layout()?;
         let range = self.buffer.range_from_utf16(&range);
-        let origin = element_bounds.origin - self.scroll;
+        let origin = element_bounds.origin - self.scroll();
         let start = layout.position(range.start);
         let end = layout.position(range.end);
         let width = if end.y == start.y {
@@ -125,7 +125,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Vec<Bounds<Pixels>> {
         let range = self.buffer.range_from_utf16(&range);
-        let origin = element_bounds.origin - self.scroll;
+        let origin = element_bounds.origin - self.scroll();
         self.current_layout().map_or(Vec::new(), |layout| {
             layout
                 .bounds_for_range(&range)

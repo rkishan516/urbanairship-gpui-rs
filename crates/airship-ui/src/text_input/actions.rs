@@ -1,8 +1,13 @@
 use gpui::{
-    Action, App, ClipboardItem, Context, Div, InteractiveElement, Pixels, Stateful, Window, actions,
+    Action, App, ClipboardItem, Context, Div, InteractiveElement, OperatingSystem, Pixels,
+    Stateful, Window, actions,
 };
 
-use super::{Edit, TextInput, TextInputEvent};
+use super::{
+    Edit, Reveal, TextInput, TextInputEvent,
+    layout::Leap::{self, Page, Paragraph, Row},
+    words,
+};
 use crate::keys;
 
 pub(crate) const CONTEXT: &str = "AirshipTextInput";
@@ -15,8 +20,10 @@ enum Motion {
     Right,
     WordLeft,
     WordRight,
-    Up,
-    Down,
+    /// To the end of the word, not to the start of the next one.
+    WordEnd,
+    Up(Leap),
+    Down(Leap),
     RowStart,
     RowEnd,
     Start,
@@ -54,7 +61,13 @@ actions!(
 pub(crate) fn bind_keys(cx: &mut App) {
     use Motion::*;
 
-    let mac = cx.platform_info().is_mac();
+    let platform = cx.platform_info();
+    let mac = platform.is_mac();
+    let next_word = if platform.os == OperatingSystem::Windows {
+        WordRight
+    } else {
+        WordEnd
+    };
     let word = if mac { "alt" } else { "ctrl" };
     let word_left = format!("{word}-left");
     let word_right = format!("{word}-right");
@@ -64,9 +77,11 @@ pub(crate) fn bind_keys(cx: &mut App) {
             ("left", Left),
             ("right", Right),
             (&word_left, WordLeft),
-            (&word_right, WordRight),
+            (&word_right, next_word),
             ("home", RowStart),
             ("end", RowEnd),
+            ("up", Up(Row)),
+            ("down", Down(Row)),
         ],
         cx,
     );
@@ -78,10 +93,16 @@ pub(crate) fn bind_keys(cx: &mut App) {
             ("cmd-down", End),
         ]
     } else {
-        &[("ctrl-home", Start), ("ctrl-end", End)]
+        &[
+            ("ctrl-home", Start),
+            ("ctrl-end", End),
+            ("ctrl-up", Up(Paragraph)),
+            ("ctrl-down", Down(Paragraph)),
+            ("pageup", Up(Page)),
+            ("pagedown", Down(Page)),
+        ]
     };
     bind_motions(CONTEXT, platform_motions, cx);
-    bind_motions(MULTI_LINE_CONTEXT, &[("up", Up), ("down", Down)], cx);
 
     let erase_word_left = format!("{word}-backspace");
     let erase_word_right = format!("{word}-delete");
@@ -90,7 +111,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         ("shift-backspace", Box::new(Erase(Left))),
         ("delete", Box::new(Erase(Right))),
         (&erase_word_left, Box::new(Erase(WordLeft))),
-        (&erase_word_right, Box::new(Erase(WordRight))),
+        (&erase_word_right, Box::new(Erase(next_word))),
         ("secondary-a", Box::new(SelectAll)),
         ("secondary-c", Box::new(Copy)),
         ("secondary-x", Box::new(Cut)),
@@ -138,6 +159,7 @@ impl TextInput {
             .on_action(cx.listener(|input, _: &SelectAll, window, cx| {
                 input.buffer.select(0, input.text().len());
                 input.selection_changed(window, cx);
+                input.reveal = None;
             }))
             .on_action(cx.listener(|input, _: &Copy, _, cx| input.copy_selection(cx)))
             .on_action(cx.listener(|input, _: &Cut, window, cx| {
@@ -177,7 +199,9 @@ impl TextInput {
 
     fn move_cursor(&mut self, action: &Move, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.buffer.selection();
-        let goal_x = matches!(action.motion, Motion::Up | Motion::Down).then(|| self.goal_x());
+        let is_vertical = matches!(action.motion, Motion::Up(_) | Motion::Down(_));
+        let is_page = matches!(action.motion, Motion::Up(Page) | Motion::Down(Page));
+        let goal_x = is_vertical.then(|| self.goal_x());
         let target = match action.motion {
             Motion::Left if !action.select && !selection.is_empty() => selection.start,
             Motion::Right if !action.select && !selection.is_empty() => selection.end,
@@ -188,8 +212,16 @@ impl TextInput {
         } else {
             self.buffer.move_to(target);
         }
+        if is_page && self.buffer.selection() == selection {
+            // The key scrolls the page around the field.
+            cx.propagate();
+            return;
+        }
         self.goal_x = goal_x;
         self.selection_changed(window, cx);
+        if is_page {
+            self.reveal = Some(Reveal::AtTop);
+        }
     }
 
     fn erase(&mut self, Erase(motion): &Erase, window: &mut Window, cx: &mut Context<Self>) {
@@ -218,18 +250,20 @@ impl TextInput {
             self.current_layout()
                 .map_or_else(|| buffer.line_at(cursor), |layout| layout.row_at(cursor))
         };
-        let vertical = |down| {
+        let vertical = |leap, down| {
             self.current_layout().map_or(cursor, |layout| {
-                layout.vertical(cursor, self.goal_x(), down)
+                let from = (cursor, self.goal_x());
+                layout.vertical(from, leap, down, self.frame.size.height)
             })
         };
         match motion {
             Motion::Left => buffer.previous_grapheme(cursor),
             Motion::Right => buffer.next_grapheme(cursor),
-            Motion::WordLeft => buffer.previous_word(cursor),
-            Motion::WordRight => buffer.next_word(cursor),
-            Motion::Up => vertical(false),
-            Motion::Down => vertical(true),
+            Motion::WordLeft => words::previous(buffer.text(), cursor),
+            Motion::WordRight => words::next(buffer.text(), cursor),
+            Motion::WordEnd => words::next_end(buffer.text(), cursor),
+            Motion::Up(leap) => vertical(leap, false),
+            Motion::Down(leap) => vertical(leap, true),
             Motion::RowStart => row().start,
             Motion::RowEnd => row().end,
             Motion::Start => 0,
