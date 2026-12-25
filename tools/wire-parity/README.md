@@ -10,8 +10,8 @@ Each flow runs twice, once with the hosted Web SDK in headless Edge (`tools/web-
 
 ```
 both clients speak en-US
-first-visit              ok       0 open, 29 accepted
-events                   differs  2 open, 33 accepted
+first-visit              ok       0 open, 12 accepted
+events                   differs  2 open, 20 accepted
 ```
 
 The exit code is 0 when no difference is open, 1 when one is open, and 2 when a flow or the tool could not run.
@@ -31,7 +31,7 @@ The exit code is 0 when no difference is open, 1 when one is open, and 2 when a 
 | `--live-check FILE`, `--mock-server FILE` | programs that are built already |
 | `--list` | prints the flows, what each covers, and why one is left out |
 
-Without a `FLOW` it runs every flow that is not left out, in about six minutes. A flow that is left out runs when it is named.
+Without a `FLOW` it runs every flow that is not left out, in about four minutes. A flow that is left out runs when it is named.
 
 ## The outputs
 
@@ -50,11 +50,11 @@ Without a `FLOW` it runs every flow that is not left out, in about six minutes. 
 | `may_fail` | ops that a client may refuse without spoiling the flow |
 | `left_out` | why the flow does not run by default |
 
-`live_check` waits after each step until its requests have ended. The Web SDK does not. So put a `wait` between two steps when their requests must not influence each other.
+`live_check` waits after each step until no request was sent for 150 ms. `drive.mjs` goes straight on. So put a `wait` between two steps when their requests must not influence each other.
 
 ## The allow list
 
-`allow.json` holds the differences that stay. `allow` counts in every flow, `flows.<name>` in one. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons.
+`allow.json` holds the differences that stay. `allow` counts in every flow, `flows.<name>` in one. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons. An entry about the order of two requests can accept nothing in a single run, because their order depends on the pace.
 
 ## Notes
 
