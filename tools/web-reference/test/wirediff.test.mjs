@@ -1,0 +1,465 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { compare, renderText } from '../wirediff.mjs';
+
+const TOOL = fileURLToPath(new URL('../wirediff.mjs', import.meta.url));
+const APP_KEY = 'mockAppKey000000000000';
+const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+/** A made-up recording. Each entry is `[method, path, members of the line]`. */
+function recording(recorder, entries) {
+  return entries.map(([method, path, extra = {}], index) => ({
+    seq: index + 1,
+    t_ms: index * 10,
+    recorder,
+    method,
+    url: `https://api.test${path}`,
+    path,
+    query: {},
+    headers: {},
+    body: null,
+    status: 200,
+    response_headers: {},
+    response_body: null,
+    ...extra,
+  }));
+}
+
+/** The differences of a report that have the given members. */
+const found = (report, wanted) =>
+  report.differences.filter((difference) => Object.entries(wanted).every(([name, value]) => difference[name] === value));
+
+const one = (report, wanted) => {
+  const matches = found(report, wanted);
+  assert.equal(matches.length, 1, `expected one difference like ${JSON.stringify(wanted)}, got ${JSON.stringify(report.differences, null, 2)}`);
+  return matches[0];
+};
+
+/** One client's run of a small flow. Every id, time and version comes from `run`. */
+function smallFlow(recorder, run) {
+  const channel = uuid(run * 10 + 1);
+  const contact = uuid(run * 10 + 2);
+  return recording(recorder, [
+    ['POST', '/api/web-channels', {
+      headers: { 'x-ua-appkey': APP_KEY, 'user-agent': `client/${run}`, authorization: '<redacted>' },
+      body: { channel: { device_type: 'web', web: { web_sdk_version: `2.${run}.0`, user_agent_string: `client/${run}`, browser_version: `unknown-${run}` } } },
+    }],
+    ['GET', `/api/remote-data/app/${APP_KEY}/web/`, {
+      query: { sdk_version: `2.${run}.0`, random_value: String(1000 + run), language: 'en' },
+      headers: { 'x-ua-appkey': APP_KEY, 'if-modified-since': `Fri, 25 Dec 2026 04:12:1${run} GMT` },
+    }],
+    ['PUT', `/api/web-channels/${channel}`, {
+      headers: { 'x-ua-appkey': APP_KEY },
+      body: { channel: { device_type: 'web', channel_id: channel } },
+    }],
+    ['POST', '/warp9/', {
+      headers: { 'x-ua-channel-id': channel, 'x-ua-contact-id': contact, 'x-ua-sent-at': `179817323${run}.302` },
+      body: [
+        {
+          type: 'screen_tracking',
+          event_id: uuid(run * 10 + 3),
+          time: `179817323${run}.302`,
+          data: {
+            screen: 'home',
+            session_id: uuid(run * 10 + 4),
+            entered_time: `179817322${run}.100`,
+            exited_time: `179817323${run}.302`,
+            duration: `1${run}.202`,
+            device: { channel_id: channel, contact_id: contact },
+          },
+        },
+      ],
+    }],
+    ['POST', `/api/contacts/${contact}`, {
+      body: { attributes: [{ action: 'set', key: 'email', value: 'someone@example.com', timestamp: `2026-12-25T04:12:1${run}` }] },
+    }],
+    ['POST', '/audience-check', {
+      body: { channel_id: channel, contact_id: contact, url: `http://127.0.0.1:${50000 + run}/audience-check` },
+    }],
+  ]);
+}
+
+test('ids, times, versions, the user agent and the port of a local address do not count', () => {
+  const report = compare(smallFlow('web', 1), smallFlow('gpui', 2));
+  assert.deepEqual(report.differences, []);
+  assert.equal(report.open, 0);
+  assert.deepEqual(
+    report.endpoints.map((row) => row.endpoint),
+    [
+      'POST /api/web-channels',
+      'GET /api/remote-data/app/{app_key}/web/',
+      'PUT /api/web-channels/{uuid}',
+      'POST /warp9/',
+      'POST /warp9/ > screen_tracking',
+      'POST /api/contacts/{uuid}',
+      'POST /audience-check',
+    ],
+  );
+});
+
+test('a header that one side did not send is missing or extra', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-appkey': APP_KEY, accept: 'application/json' } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { headers: { accept: 'application/json', 'x-ua-device-family': 'web' } }]]);
+  const report = compare(left, right);
+  const missing = one(report, { part: 'headers', kind: 'missing' });
+  assert.equal(missing.endpoint, 'POST /api/web-channels');
+  assert.equal(missing.path, 'x-ua-appkey');
+  assert.equal(missing.left, APP_KEY);
+  assert.equal(one(report, { part: 'headers', kind: 'extra' }).path, 'x-ua-device-family');
+  assert.equal(report.open, 2);
+});
+
+test('a header value that differs is reported with both values', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { accept: 'application/vnd.urbanairship+json; version=3;' } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { headers: { accept: 'application/json' } }]]);
+  const difference = one(compare(left, right), { part: 'headers', kind: 'value', path: 'accept' });
+  assert.equal(difference.left, 'application/vnd.urbanairship+json; version=3;');
+  assert.equal(difference.right, 'application/json');
+});
+
+test('the headers a browser or a connection adds by itself are not compared', () => {
+  const browser = {
+    host: 'api.test',
+    connection: 'keep-alive',
+    'content-length': '12',
+    origin: 'http://localhost:8080',
+    referer: 'http://localhost:8080/',
+    'sec-ch-ua': '"Edge";v="159"',
+    'sec-fetch-mode': 'cors',
+    'accept-encoding': 'gzip',
+    'accept-language': 'en',
+  };
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { ...browser, accept: 'application/json' } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { headers: { accept: 'application/json', host: '127.0.0.1:4000' } }]]);
+  const report = compare(left, right);
+  assert.deepEqual(report.differences, []);
+  for (const name of Object.keys(browser)) assert.ok(report.rules.headers_not_compared.some((pattern) => pattern === name || (pattern.endsWith('*') && name.startsWith(pattern.slice(0, -1)))), name);
+});
+
+test('body differences are reported as JSON paths', () => {
+  const left = recording('web', [['POST', '/api/web-channels', {
+    body: { channel: { device_type: 'web', opt_in: false, web: { browser_type: 'desktop' }, tags: ['a', 'b', 'c'], limit: '5' } },
+  }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', {
+    body: { channel: { device_type: 'desktop', web: {}, tags: ['a', 'x'], limit: 5, background: true } },
+  }]]);
+  const report = compare(left, right);
+  const value = one(report, { kind: 'value', path: '$.channel.device_type' });
+  assert.deepEqual([value.part, value.left, value.right], ['body', 'web', 'desktop']);
+  assert.equal(one(report, { kind: 'missing', path: '$.channel.opt_in' }).left, false);
+  assert.equal(one(report, { kind: 'missing', path: '$.channel.web.browser_type' }).left, 'desktop');
+  assert.equal(one(report, { kind: 'extra', path: '$.channel.background' }).right, true);
+  assert.equal(one(report, { kind: 'value', path: '$.channel.tags[1]' }).right, 'x');
+  assert.equal(one(report, { kind: 'missing', path: '$.channel.tags[2]' }).left, 'c');
+  const type = one(report, { kind: 'type', path: '$.channel.limit' });
+  assert.deepEqual([type.left_type, type.right_type], ['text', 'number']);
+  assert.equal(report.open, 7);
+});
+
+test('a member whose name is not a plain word is quoted in the path', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { body: { forms: { 'trip survey': { type: 'form' } } } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { body: { forms: { 'trip survey': { type: 'nps' } } } }]]);
+  assert.equal(compare(left, right).differences[0].path, '$.forms["trip survey"].type');
+});
+
+test('a body that only one side sent is a difference at the root', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { body: { channel: {} } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { body: null }]]);
+  const difference = one(compare(left, right), { part: 'body', path: '$' });
+  assert.equal(difference.kind, 'type');
+  assert.deepEqual([difference.left_type, difference.right_type], ['object', 'null']);
+});
+
+test('a request that only one side made is listed with its place in the recording', () => {
+  const left = recording('web', [
+    ['POST', '/api/web-channels'],
+    ['POST', '/api/metered-usage', { body: { usage: [{ usage_type: 'web_impression' }] } }],
+  ]);
+  const right = recording('gpui', [
+    ['POST', '/api/web-channels'],
+    ['GET', '/api/subscription_lists/channels/' + uuid(1)],
+    ['GET', '/api/subscription_lists/channels/' + uuid(1)],
+  ]);
+  const report = compare(left, right);
+  const onlyLeft = one(report, { kind: 'only_left' });
+  assert.equal(onlyLeft.endpoint, 'POST /api/metered-usage > web_impression');
+  assert.deepEqual(onlyLeft.left_seq, ['2[0]']);
+  const onlyRight = one(report, { kind: 'only_right' });
+  assert.equal(onlyRight.endpoint, 'GET /api/subscription_lists/channels/{uuid}');
+  assert.deepEqual(onlyRight.right_seq, ['2', '3']);
+  assert.equal(onlyRight.part, 'request');
+  assert.equal(report.open, 2);
+});
+
+test('the ids in a path are placeholders, so two runs with their own ids pair up', () => {
+  const run = (n) => recording('web', [
+    ['PUT', `/api/web-channels/${uuid(n)}`, { headers: { 'x-ua-appkey': APP_KEY }, body: { channel: { opt_in: n === 1 } } }],
+    ['GET', `/api/remote-data/app/${APP_KEY}/web/`],
+    ['GET', `/api/things/${n}00`],
+  ]);
+  const report = compare(run(1), run(2));
+  assert.deepEqual(report.endpoints.map((row) => row.endpoint), [
+    'PUT /api/web-channels/{uuid}',
+    'GET /api/remote-data/app/{app_key}/web/',
+    'GET /api/things/{number}',
+  ]);
+  assert.equal(one(report, {}).path, '$.channel.opt_in');
+});
+
+test('the calls of one endpoint are paired by what they ask for', () => {
+  const identify = (type, extra = {}) => ['POST', '/api/contacts/identify/v2_web', { body: { device_info: { device_type: 'web' }, action: { type, ...extra } } }];
+  const left = recording('web', [identify('resolve'), identify('reset'), identify('identify', { named_user_id: 'user-1' })]);
+  const right = recording('gpui', [identify('resolve'), identify('identify', { named_user_id: 'user-1' })]);
+  const report = compare(left, right);
+  const difference = one(report, {});
+  assert.deepEqual([difference.kind, difference.endpoint, difference.left_seq], ['only_left', 'POST /api/contacts/identify/v2_web [reset]', ['2']]);
+});
+
+const event = (type, data = {}, n = 1) => ({ type, event_id: uuid(900 + n), time: `179817323${n}.302`, data });
+
+test('events are paired however each side split them into batches', () => {
+  const display = { id: { message_id: 'm-1' }, context: { display: { is_first_display: true } } };
+  const left = recording('web', [
+    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173236.302' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }), event('in_app_display', display), event('in_app_resolution', { resolution: { type: 'user_dismissed' } })] }],
+  ]);
+  const right = recording('gpui', [
+    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173240.001' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }, 2)] }],
+    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173241.001' }, body: [event('in_app_display', display, 3), event('in_app_resolution', { resolution: { type: 'user_dismissed' } }, 4)] }],
+  ]);
+  const report = compare(left, right);
+  assert.deepEqual(report.differences, []);
+  assert.deepEqual(report.endpoints.map((row) => [row.endpoint, row.left, row.right]), [
+    ['POST /warp9/', 1, 2],
+    ['POST /warp9/ > enhanced_custom_event app_opened', 1, 1],
+    ['POST /warp9/ > in_app_display', 1, 1],
+    ['POST /warp9/ > in_app_resolution', 1, 1],
+  ]);
+});
+
+test('a difference inside an event names the kind of event and the path in it', () => {
+  const left = recording('web', [['POST', '/warp9/', { body: [event('in_app_resolution', { resolution: { type: 'user_dismissed', display_time: '4.632' } })] }]]);
+  const right = recording('gpui', [['POST', '/warp9/', { body: [event('in_app_resolution', { resolution: { type: 'button_click', display_time: '5.100', button_id: 'send' } })] }]]);
+  const report = compare(left, right);
+  const value = one(report, { kind: 'value' });
+  assert.deepEqual([value.endpoint, value.path, value.left, value.right], ['POST /warp9/ > in_app_resolution', '$.data.resolution.type', 'user_dismissed', 'button_click']);
+  assert.equal(one(report, { kind: 'extra' }).path, '$.data.resolution.button_id');
+  assert.equal(report.open, 2);
+});
+
+test('an event that only one side sent is reported under its kind', () => {
+  const left = recording('web', [['POST', '/warp9/', { body: [event('in_app_display'), event('in_app_pager_summary')] }]]);
+  const right = recording('gpui', [['POST', '/warp9/', { body: [event('in_app_display')] }]]);
+  const difference = one(compare(left, right), {});
+  assert.deepEqual([difference.kind, difference.endpoint, difference.left_seq], ['only_left', 'POST /warp9/ > in_app_pager_summary', ['1[1]']]);
+});
+
+test('requests made in another order are reported', () => {
+  const left = recording('web', [['POST', '/api/web-channels'], ['POST', '/api/contacts/identify/v2_web'], ['GET', `/api/remote-data/app/${APP_KEY}/web/`], ['POST', '/audience-check']]);
+  const right = recording('gpui', [['GET', `/api/remote-data/app/${APP_KEY}/web/`], ['POST', '/api/web-channels'], ['POST', '/api/contacts/identify/v2_web'], ['POST', '/audience-check']]);
+  const report = compare(left, right);
+  const order = one(report, { kind: 'order' });
+  assert.equal(order.part, 'request');
+  assert.equal(order.endpoint, 'GET /api/remote-data/app/{app_key}/web/');
+  assert.match(order.left, /after POST \/api\/contacts\/identify\/v2_web/);
+  assert.match(order.right, /first/);
+  assert.equal(report.open, 1);
+});
+
+test('events sent in another order are reported, and the split into batches is not', () => {
+  const left = recording('web', [['POST', '/warp9/', { body: [event('in_app_page_view'), event('in_app_form_display'), event('in_app_display')] }]]);
+  const right = recording('gpui', [
+    ['POST', '/warp9/', { body: [event('in_app_display')] }],
+    ['POST', '/warp9/', { body: [event('in_app_page_view'), event('in_app_form_display')] }],
+  ]);
+  const order = one(compare(left, right), {});
+  assert.deepEqual([order.kind, order.endpoint], ['order', 'POST /warp9/ > in_app_display']);
+});
+
+test('a time in another format stays a difference', () => {
+  const left = recording('web', [['POST', '/warp9/', { body: [event('in_app_display', { occurred: '2026-12-25T04:12:13', shown: '1798173236.302' })] }]]);
+  const right = recording('gpui', [['POST', '/warp9/', { body: [{ ...event('in_app_display', { occurred: '2026-12-25T04:12:14.250Z', shown: '1798173236.302' }), time: '1798173239' }] }]]);
+  const report = compare(left, right);
+  const occurred = one(report, { path: '$.data.occurred' });
+  assert.equal(occurred.kind, 'value');
+  assert.notEqual(occurred.left, occurred.right);
+  assert.match(occurred.left, /^<.*second.*>$/);
+  assert.match(occurred.right, /^<.*millisecond.*Z.*>$/);
+  assert.equal(one(report, { path: '$.time' }).kind, 'value');
+  assert.equal(report.open, 2);
+});
+
+test('an id that is not a UUID on one side stays a difference', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-channel-id': uuid(1) }, body: { channel_id: uuid(1) } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { headers: { 'x-ua-channel-id': 'channel-1' }, body: { channel_id: 'ABCDEF00-0000-4000-8000-000000000002' } }]]);
+  const report = compare(left, right);
+  assert.equal(one(report, { part: 'headers' }).right, 'channel-1');
+  assert.equal(one(report, { part: 'body' }).left, '<uuid>');
+  assert.equal(one(report, { part: 'body' }).right, '<UUID>');
+});
+
+test('what the app put into an event is compared as it stands', () => {
+  const custom = (properties) => ['POST', '/warp9/', { body: [event('enhanced_custom_event', { event_name: 'app_opened', properties })] }];
+  const left = recording('web', [custom({ duration: '1.500', session_id: uuid(1) })]);
+  const right = recording('gpui', [custom({ duration: '2.500', session_id: uuid(1) })]);
+  const difference = one(compare(left, right), {});
+  assert.deepEqual([difference.path, difference.left, difference.right], ['$.data.properties.duration', '1.500', '2.500']);
+});
+
+test('a status and a query that differ are reported', () => {
+  const left = recording('web', [['GET', `/api/remote-data/app/${APP_KEY}/web/`, { query: { country: 'GB', language: 'en', random_value: '12' }, status: 200 }]]);
+  const right = recording('gpui', [['GET', `/api/remote-data/app/${APP_KEY}/web/`, { query: { country: 'IN', random_value: '7777', platform: 'web' }, status: 304 }]]);
+  const report = compare(left, right);
+  assert.deepEqual([one(report, { part: 'status' }).left, one(report, { part: 'status' }).right], [200, 304]);
+  assert.equal(one(report, { part: 'query', kind: 'value' }).path, 'country');
+  assert.equal(one(report, { part: 'query', kind: 'missing' }).path, 'language');
+  assert.equal(one(report, { part: 'query', kind: 'extra' }).path, 'platform');
+  assert.equal(report.open, 4);
+});
+
+test('the same difference in several requests is listed once with every pair', () => {
+  const run = (headers) => recording('web', [1, 2, 3].map((n) => ['PUT', `/api/web-channels/${uuid(n)}`, { headers }]));
+  const difference = one(compare(run({ accept: 'a' }), run({})), {});
+  assert.deepEqual(difference.pairs, [1, 2, 3]);
+  assert.deepEqual(difference.left_seq, ['1', '2', '3']);
+});
+
+test('what the browser asks for itself is left out and counted', () => {
+  const left = recording('web', [
+    ['GET', '/', { kind: 'page' }],
+    ['GET', '/notify/v2/ua-sdk.min.js', { kind: 'script' }],
+    ['OPTIONS', '/api/web-channels', { kind: 'preflight' }],
+    ['POST', '/api/web-channels', { kind: 'api' }],
+    ['GET', '/embed/video', { kind: 'blocked', status: null }],
+  ]);
+  const right = recording('gpui', [['POST', '/api/web-channels']]);
+  const report = compare(left, right);
+  assert.deepEqual(report.differences, []);
+  assert.deepEqual(report.left.left_out, { page: 1, script: 1, preflight: 1, blocked: 1 });
+  assert.deepEqual([report.left.lines, report.left.compared, report.right.compared], [5, 1, 1]);
+  assert.equal(report.left.recorder, 'web');
+  assert.equal(report.right.recorder, 'gpui');
+});
+
+test('the value of an authorization header is never shown', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { authorization: 'Bearer left-secret-value' } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { headers: { authorization: 'Basic cmlnaHQtc2VjcmV0' } }]]);
+  const report = compare(left, right);
+  const difference = one(report, { path: 'authorization' });
+  assert.deepEqual([difference.left, difference.right], ['Bearer <secret>', 'Basic <secret>']);
+  const everything = JSON.stringify(report) + renderText(report);
+  assert.ok(!everything.includes('left-secret-value') && !everything.includes('cmlnaHQtc2VjcmV0'));
+  const redacted = recording('mock', [['POST', '/api/web-channels', { headers: { authorization: '<redacted>' } }]]);
+  assert.deepEqual(compare(redacted, redacted).differences, []);
+});
+
+test('an allow list covers the differences it names and no others', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-appkey': APP_KEY }, body: { channel: { web: { browser_version: '159', browser_type: 'desktop' } } } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { body: { channel: { web: {} } } }]]);
+  const allow = [
+    { endpoint: 'POST /api/web-*', part: 'body', kind: 'missing', path: '$.channel.web.browser_*', reason: 'A desktop app has no browser' },
+    { endpoint: 'GET *', reason: 'Not about this endpoint' },
+  ];
+  const report = compare(left, right, { allow });
+  assert.equal(report.open, 1);
+  assert.equal(report.covered, 2);
+  assert.equal(one(report, { path: '$.channel.web.browser_type' }).allowed, 'A desktop app has no browser');
+  assert.equal(one(report, { path: 'x-ua-appkey' }).allowed, null);
+  assert.deepEqual(report.unused_allow, [{ endpoint: 'GET *', reason: 'Not about this endpoint' }]);
+});
+
+test('the text report prints the differences and the rules that hid the rest', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-appkey': APP_KEY }, body: { channel: { device_type: 'web' } } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels', { body: { channel: { device_type: 'desktop' } } }]]);
+  const report = compare(left, right, { names: { left: 'web.jsonl', right: 'gpui.jsonl' } });
+  const text = renderText(report);
+  for (const part of ['web.jsonl', 'gpui.jsonl', 'POST /api/web-channels', '$.channel.device_type', '"web"', '"desktop"', 'x-ua-appkey', '2 open']) {
+    assert.ok(text.includes(part), `the report lacks ${part}:\n${text}`);
+  }
+  for (const rule of report.rules.values) assert.ok(text.includes(rule.name) && rule.keys.every((key) => text.includes(key)), rule.name);
+  for (const header of report.rules.headers_not_compared) assert.ok(text.includes(header), header);
+  assert.ok(text.includes('{uuid}') && text.includes('{app_key}'));
+});
+
+/** Runs the tool on two recordings written to a directory of their own. */
+function runTool(left, right, { allow, extra = [] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'wirediff-test-'));
+  try {
+    const write = (name, lines) => {
+      writeFileSync(join(dir, name), lines.map((line) => `${typeof line === 'string' ? line : JSON.stringify(line)}\n`).join(''));
+      return join(dir, name);
+    };
+    const args = [TOOL, write('left.jsonl', left), write('right.jsonl', right), '--out', join(dir, 'out'), ...extra];
+    if (allow !== undefined) {
+      writeFileSync(join(dir, 'allow.json'), typeof allow === 'string' ? allow : JSON.stringify(allow));
+      args.push('--allow', join(dir, 'allow.json'));
+    }
+    const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    const read = (name) => (existsSync(join(dir, 'out', name)) ? readFileSync(join(dir, 'out', name), 'utf8') : null);
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr, text: read('wirediff.txt'), json: read('wirediff.json') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('the tool exits 0 and writes both reports when nothing differs', () => {
+  const result = runTool(smallFlow('web', 1), smallFlow('gpui', 2));
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, result.text);
+  assert.match(result.text, /0 open/);
+  const report = JSON.parse(result.json);
+  assert.equal(report.open, 0);
+  assert.equal(report.left.recorder, 'web');
+});
+
+test('the tool exits 1 while a difference is open and 0 once the allow list covers it', () => {
+  const left = recording('web', [['POST', '/api/web-channels', { headers: { 'x-ua-appkey': APP_KEY } }]]);
+  const right = recording('gpui', [['POST', '/api/web-channels']]);
+  const open = runTool(left, right);
+  assert.equal(open.code, 1, open.stderr);
+  assert.equal(JSON.parse(open.json).open, 1);
+  const covered = runTool(left, right, { allow: { allow: [{ part: 'headers', path: 'x-ua-appkey', reason: 'Sent in the path instead' }] } });
+  assert.equal(covered.code, 0, covered.stderr);
+  assert.match(covered.text, /Sent in the path instead/);
+  const unused = runTool(left, right, { allow: { allow: [{ part: 'query', reason: 'Nothing like it happens' }] } });
+  assert.equal(unused.code, 1);
+  assert.match(unused.text, /Nothing like it happens/);
+});
+
+test('the tool refuses an allow list it cannot trust', () => {
+  const lines = recording('web', [['POST', '/api/web-channels']]);
+  const noReason = runTool(lines, lines, { allow: { allow: [{ part: 'headers' }] } });
+  assert.equal(noReason.code, 2);
+  assert.match(noReason.stderr, /reason/);
+  const unknown = runTool(lines, lines, { allow: { allow: [{ header: 'accept', reason: 'A slip of the pen' }] } });
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /"header"/);
+  const everything = runTool(lines, lines, { allow: { allow: [{ reason: 'Covers all there is' }] } });
+  assert.equal(everything.code, 2);
+  const notJson = runTool(lines, lines, { allow: 'allow everything' });
+  assert.equal(notJson.code, 2);
+  assert.equal(noReason.json, null);
+});
+
+test('the tool says which line of a recording it cannot read', () => {
+  const result = runTool([JSON.stringify(recording('web', [['POST', '/api/web-channels']])[0]), 'not json'], []);
+  assert.equal(result.code, 2);
+  assert.match(result.stderr, /left\.jsonl:2/);
+});
+
+test('the tool prints its usage', () => {
+  const help = spawnSync(process.execPath, [TOOL, '--help'], { encoding: 'utf8' });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /^usage: node wirediff\.mjs LEFT RIGHT --out DIR/);
+  const bare = spawnSync(process.execPath, [TOOL, 'only-one.jsonl'], { encoding: 'utf8' });
+  assert.equal(bare.status, 2);
+  assert.match(bare.stderr, /usage: node wirediff\.mjs/);
+  const missing = spawnSync(process.execPath, [TOOL, 'no-such-left.jsonl', 'no-such-right.jsonl', '--out', join(tmpdir(), 'wirediff-test-unused')], { encoding: 'utf8' });
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /no-such-left\.jsonl/);
+  assert.ok(!existsSync(join(tmpdir(), 'wirediff-test-unused')));
+});

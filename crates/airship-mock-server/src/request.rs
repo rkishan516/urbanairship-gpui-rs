@@ -19,6 +19,8 @@ pub struct Credentials {
 
 pub struct Request {
     pub method: String,
+    /// The path and the query as the client sent them.
+    pub target: String,
     pub path: String,
     pub query: Vec<(String, String)>,
     /// Names are lowercase.

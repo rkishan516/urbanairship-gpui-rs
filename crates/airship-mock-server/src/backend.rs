@@ -5,6 +5,7 @@ use crate::autopush::{PUSH_PATH, Push};
 use crate::endpoint::Endpoint;
 use crate::images;
 use crate::log::{LoggedRequest, Violation};
+use crate::recording::Recording;
 use crate::remote_data::Document;
 use crate::reply::{Rejection, Reply};
 use crate::request::{Credentials, Request};
@@ -28,6 +29,7 @@ pub struct Backend {
     /// How many requests have been logged, for anyone waiting on one.
     pub logged: watch::Sender<usize>,
     pub observer: Option<Observer>,
+    pub recording: Option<Recording>,
 }
 
 impl Backend {
@@ -41,6 +43,9 @@ impl Backend {
             Err(rejection) if rejection.is_violation => (rejection.reply(), rejection.reasons),
             Err(rejection) => (rejection.reply(), Vec::new()),
         };
+        if let Some(recording) = &self.recording {
+            recording.request(&self.base_url, request, &reply, &violations);
+        }
         let request = LoggedRequest {
             method: request.method.clone(),
             path: request.path.clone(),
