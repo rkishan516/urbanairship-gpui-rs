@@ -6,8 +6,8 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-/// Every op of the format. A name that is not here stops the run.
-const KNOWN_OPS: [&str; 20] = [
+/// The ops that ask something of the SDK. A run without the SDK leaves them out.
+const SDK_OPS: [&str; 14] = [
     "privacy.enable",
     "privacy.disable",
     "data_collection",
@@ -22,13 +22,10 @@ const KNOWN_OPS: [&str; 20] = [
     "iaa.display_delegate",
     "screen",
     "event",
-    "wait",
-    "wait_for",
-    "shot",
-    "click",
-    "type",
-    "key",
 ];
+
+/// The ops that are done in the window. A name that is in neither list stops the run.
+const WINDOW_OPS: [&str; 6] = ["wait", "wait_for", "shot", "click", "type", "key"];
 
 /// Used when `--scene` comes without `--flow`. A scene asks for its images when it is first
 /// drawn, which is why a short wait comes before the wait for them. A scene that does not come
@@ -97,9 +94,16 @@ pub struct Step {
     pub required: bool,
 }
 
+/// A step asks something of the SDK, or it is done in the window.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Sdk(SdkOp),
+    Window(WindowOp),
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
-pub enum Op {
+pub enum SdkOp {
     #[serde(rename = "privacy.enable")]
     PrivacyEnable { features: Vec<String> },
     #[serde(rename = "privacy.disable")]
@@ -148,6 +152,11 @@ pub enum Op {
         #[serde(default)]
         properties: Map<String, Value>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+pub enum WindowOp {
     #[serde(rename = "wait")]
     Wait { ms: u64 },
     #[serde(rename = "wait_for")]
@@ -304,7 +313,8 @@ impl Step {
         let Some(name) = members.get("op").and_then(Value::as_str) else {
             return Err(bad("?", "it has no op".into()));
         };
-        if !KNOWN_OPS.contains(&name) {
+        let is_for_window = WINDOW_OPS.contains(&name);
+        if !is_for_window && !SDK_OPS.contains(&name) {
             return Err(FlowError::UnknownOp {
                 index,
                 op: name.to_owned(),
@@ -318,9 +328,14 @@ impl Step {
                 return Err(bad(name, format!("required is {other}, not true or false")));
             }
         };
-        let op = Op::deserialize(Value::Object(members))
-            .map_err(|error| bad(name, error.to_string()))?;
-        if let Op::Shot { name: shot } = &op
+        let members = Value::Object(members);
+        let op = if is_for_window {
+            WindowOp::deserialize(members).map(Op::Window)
+        } else {
+            SdkOp::deserialize(members).map(Op::Sdk)
+        }
+        .map_err(|error| bad(name, error.to_string()))?;
+        if let Op::Window(WindowOp::Shot { name: shot }) = &op
             && !is_file_name(shot)
         {
             return Err(bad(
@@ -333,7 +348,7 @@ impl Step {
         }
         Ok(Self {
             name: name.to_owned(),
-            required: required || matches!(op, Op::Create {}),
+            required: required || matches!(op, Op::Sdk(SdkOp::Create {})),
             op,
         })
     }
@@ -471,24 +486,45 @@ mod tests {
         assert_eq!(flow.name, "desktop-flow");
         let names: Vec<&str> = flow.steps.iter().map(|step| step.name.as_str()).collect();
         assert_eq!(names.len(), 22);
-        for op in KNOWN_OPS {
-            assert!(names.contains(&op), "{op} is missing from {names:?}");
+        for op in SDK_OPS.iter().chain(&WINDOW_OPS) {
+            assert!(names.contains(op), "{op} is missing from {names:?}");
         }
         assert_eq!(
             flow.steps[14].op,
-            Op::WaitFor {
+            Op::Window(WindowOp::WaitFor {
                 what: Awaited::Scene,
                 timeout_ms: 10_000
-            }
+            })
         );
         assert_eq!(
             flow.steps[16].op,
-            Op::Click {
+            Op::Window(WindowOp::Click {
                 text: "Continue".into(),
                 index: 0
-            }
+            })
         );
-        assert_eq!(flow.steps[18].op, Op::Key { key: Key::Escape });
+        assert_eq!(
+            flow.steps[18].op,
+            Op::Window(WindowOp::Key { key: Key::Escape })
+        );
+    }
+
+    #[test]
+    fn a_step_is_for_the_sdk_or_for_the_window() {
+        let flow = Flow::parse(DESKTOP, ConfigUse::Required, &environment).unwrap();
+
+        let for_the_window: Vec<&str> = flow
+            .steps
+            .iter()
+            .filter(|step| matches!(step.op, Op::Window(_)))
+            .map(|step| step.name.as_str())
+            .collect();
+        assert_eq!(
+            for_the_window,
+            [
+                "wait_for", "wait_for", "shot", "click", "type", "key", "wait"
+            ]
+        );
     }
 
     #[test]
@@ -503,9 +539,9 @@ mod tests {
         assert!(config.in_app_automation.start_paused);
         assert_eq!(
             flow.steps[4].op,
-            Op::ContactIdentify {
+            Op::Sdk(SdkOp::ContactIdentify {
                 id: "user-1".into()
-            }
+            })
         );
     }
 
@@ -618,34 +654,34 @@ mod tests {
 
         assert_eq!(
             flow.steps[0].op,
-            Op::WaitFor {
+            Op::Window(WindowOp::WaitFor {
                 what: Awaited::NoScene,
                 timeout_ms: 10_000
-            }
+            })
         );
         assert_eq!(
             flow.steps[1].op,
-            Op::Event {
+            Op::Sdk(SdkOp::Event {
                 name: "show_scene".into(),
                 value: None,
                 properties: Map::new()
-            }
+            })
         );
         assert_eq!(
             flow.steps[2].op,
-            Op::Click {
+            Op::Window(WindowOp::Click {
                 text: "OK".into(),
                 index: 2
-            }
+            })
         );
         assert_eq!(
             flow.steps[3].op,
-            Op::ChannelTags {
+            Op::Sdk(SdkOp::ChannelTags {
                 group: "device".into(),
                 set: None,
                 add: vec!["a".into()],
                 remove: vec!["b".into()]
-            }
+            })
         );
     }
 
@@ -656,10 +692,10 @@ mod tests {
 
         assert_eq!(
             flow.steps[0].op,
-            Op::Type {
+            Op::Window(WindowOp::Type {
                 label: "Price".into(),
                 text: "$5 or ${ or ${a b}".into()
-            }
+            })
         );
     }
 
@@ -671,20 +707,20 @@ mod tests {
             .steps
             .iter()
             .filter_map(|step| match step.op {
-                Op::WaitFor { what, .. } => Some(what),
+                Op::Window(WindowOp::WaitFor { what, .. }) => Some(what),
                 _ => None,
             })
             .collect();
         assert_eq!(awaited, [Awaited::Scene, Awaited::Idle]);
         let shots: Vec<usize> = (0..flow.steps.len())
-            .filter(|&index| matches!(flow.steps[index].op, Op::Shot { .. }))
+            .filter(|&index| matches!(flow.steps[index].op, Op::Window(WindowOp::Shot { .. })))
             .collect();
         assert_eq!(shots, [flow.steps.len() - 1], "one picture, at the end");
         assert_eq!(
             flow.steps[shots[0]].op,
-            Op::Shot {
+            Op::Window(WindowOp::Shot {
                 name: "open".into()
-            }
+            })
         );
     }
 

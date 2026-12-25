@@ -8,6 +8,7 @@ mod images;
 mod result;
 mod runner;
 mod scene_file;
+mod sdk;
 mod shot;
 mod stage;
 mod tree;
@@ -23,10 +24,13 @@ fn main() -> ExitCode {
             return ExitCode::from(runner::REFUSED);
         }
     };
-    let plan = match runner::Plan::read(args, &|name| std::env::var(name).ok()) {
+    let environment = |name: &str| std::env::var(name).ok();
+    let plan = match runner::Plan::read(args, &environment) {
         Ok(plan) => plan,
         Err(reason) => {
-            eprintln!("scene_shot: {reason}");
+            // It may quote a value of the flow that stands in the wrong place.
+            let token = environment("AIRSHIP_TOKEN").unwrap_or_default();
+            eprintln!("scene_shot: {}", result::without(&reason, &[&token]));
             return ExitCode::from(runner::REFUSED);
         }
     };

@@ -26,6 +26,8 @@ pub struct RunResult {
     pub fetched: Vec<Fetched>,
     /// Why the run ended before its last step.
     pub stopped: Option<String>,
+    /// `null` when the run had no SDK.
+    pub sent_at_end: Option<SentAtEnd>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -84,6 +86,24 @@ pub struct Fetched {
     pub error: Option<String>,
 }
 
+/// Whether the SDK sent what it had queued when the run ended.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SentAtEnd {
+    pub ok: bool,
+    pub ms: u64,
+    pub error: Option<String>,
+}
+
+/// `text` as it may be printed or written to a file: without the secrets.
+pub fn without(text: &str, secrets: &[&str]) -> String {
+    secrets
+        .iter()
+        .filter(|secret| !secret.is_empty())
+        .fold(text.to_owned(), |text, secret| {
+            text.replace(secret, "<token>")
+        })
+}
+
 impl RunResult {
     /// The text of `result.json`. `secrets` never reach it: each one is replaced where it occurs,
     /// also inside an error text or a URL.
@@ -98,13 +118,7 @@ impl RunResult {
 
 fn hide(value: &mut Value, secrets: &[&str]) {
     match value {
-        Value::String(text) => {
-            for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-                if text.contains(secret) {
-                    *text = text.replace(secret, "<token>");
-                }
-            }
-        }
+        Value::String(text) => *text = without(text, secrets),
         Value::Array(items) => items.iter_mut().for_each(|item| hide(item, secrets)),
         Value::Object(members) => members
             .values_mut()
@@ -160,6 +174,11 @@ mod tests {
             scene_events: Vec::new(),
             fetched: Vec::new(),
             stopped: None,
+            sent_at_end: Some(SentAtEnd {
+                ok: false,
+                ms: 10_000,
+                error: Some("no answer for Bearer s3cret-token-1".into()),
+            }),
         }
     }
 
@@ -177,6 +196,44 @@ mod tests {
         assert_eq!(
             written["delegate_calls"][0],
             json!({"t_ms": 40, "callback": "isMessageReadyToDisplay", "message_id": "m-1", "answer": true})
+        );
+    }
+
+    #[test]
+    fn a_line_for_the_terminal_loses_the_token_too() {
+        let line = without(
+            "the SDK did not start: Bearer s3cret-token-1 was refused (s3cret-token-1)",
+            &["", "s3cret-token-1"],
+        );
+
+        assert_eq!(
+            line,
+            "the SDK did not start: Bearer <token> was refused (<token>)"
+        );
+        assert_eq!(
+            without("nothing to hide", &["s3cret-token-1"]),
+            "nothing to hide"
+        );
+    }
+
+    #[test]
+    fn the_result_says_whether_the_sdk_sent_what_it_had_at_the_end() {
+        let written: Value = serde_json::from_str(&result().to_json(&["s3cret-token-1"])).unwrap();
+        assert_eq!(
+            written["sent_at_end"],
+            json!({"ok": false, "ms": 10_000, "error": "no answer for Bearer <token>"})
+        );
+
+        let no_sdk = RunResult {
+            sent_at_end: None,
+            ..result()
+        };
+        let written: Value = serde_json::from_str(&no_sdk.to_json(&[])).unwrap();
+        assert!(
+            written
+                .as_object()
+                .is_some_and(|members| members.get("sent_at_end") == Some(&Value::Null)),
+            "{written}"
         );
     }
 

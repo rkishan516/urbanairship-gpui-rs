@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeSet,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, PoisonError},
@@ -10,31 +11,34 @@ use std::{
 
 use airship_core::{ReqwestTransport, Runtime};
 use airship_gpui::{
+    AirshipLayer, Config,
     layout::model::AirshipLayout,
     scene_view::{self, SceneOptions, SceneServices, SceneView, SceneViewEvent},
-    ui::ImageLoader,
+    ui::{self, ImageLoader},
 };
 use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PlatformInput, Window, point, px,
+    MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode, Window, point, px,
 };
-use serde_json::{Map, json};
+use serde_json::{Value, json};
 
 use crate::{
     args::{Args, Scheme, Source},
-    flow::{Awaited, ConfigUse, Flow, Key, Op},
+    flow::{Awaited, ConfigUse, Flow, Key, Op, WindowOp},
     images::{self, Activity, Fetches, Watched},
-    result::{RUNNER, RunResult, Scale, SceneEventRecord, Shot, StepResult},
+    result::{RUNNER, RunResult, Scale, SceneEventRecord, SentAtEnd, Shot, StepResult, without},
     scene_file::{SceneFile, Shape},
+    sdk::{self, Session},
     shot,
     stage::{self, Content, Place, Stage},
     tree::{self, Located, TextStyle, Tree, UiaDump},
     uia,
 };
 
-/// Every step did what it says, or was left out because the run has no SDK.
+/// Every step did what it says, or was left out because the run has no SDK. An SDK has also sent
+/// what it had queued.
 pub const DONE: u8 = 0;
-/// At least one step failed. `result.json` says which.
+/// Something of that failed. `result.json` says what.
 pub const STEP_FAILED: u8 = 1;
 /// The run did not start. There is no `result.json`, and the reason is on standard error.
 pub const REFUSED: u8 = 2;
@@ -54,10 +58,13 @@ pub struct Plan {
 }
 
 enum Subject {
+    /// A scene file, drawn without the SDK.
     Scene {
         layout: Arc<AirshipLayout>,
         shape: Shape,
     },
+    /// Whatever the SDK shows with this configuration.
+    Mock(Box<Config>),
 }
 
 impl Plan {
@@ -76,23 +83,37 @@ impl Plan {
             _ => {}
         }
         let dark = args.scheme == Scheme::Dark;
+        let read_scene = |file: &Path| {
+            SceneFile::parse(&read(file)?).map_err(|reason| format!("{}: {reason}", file.display()))
+        };
+        let read_flow = |config| match &args.flow {
+            Some(file) => Flow::parse(&read(file)?, config, environment)
+                .map_err(|error| format!("{}: {error}", file.display())),
+            None => Ok(Flow::for_scene()),
+        };
         let (subject, styles, flow) = match &args.source {
             Source::Scene(file) => {
-                let scene = SceneFile::parse(&read(file)?)
-                    .map_err(|reason| format!("{}: {reason}", file.display()))?;
-                let flow = match &args.flow {
-                    Some(flow) => Flow::parse(&read(flow)?, ConfigUse::Ignored, environment)
-                        .map_err(|error| format!("{}: {error}", flow.display()))?,
-                    None => Flow::for_scene(),
-                };
+                let scene = read_scene(file)?;
                 let styles = scene.text_styles(dark);
                 let subject = Subject::Scene {
                     layout: Arc::new(scene.layout),
                     shape: scene.shape,
                 };
+                (subject, styles, read_flow(ConfigUse::Ignored)?)
+            }
+            Source::Mock(mock) => {
+                let flow = read_flow(ConfigUse::Required)?;
+                let settings = flow
+                    .config
+                    .as_ref()
+                    .ok_or("--mock needs a flow with a config")?;
+                let subject = Subject::Mock(Box::new(sdk::config(settings, mock)?));
+                let styles = match &args.styles_from {
+                    Some(file) => read_scene(file)?.text_styles(dark),
+                    None => Vec::new(),
+                };
                 (subject, styles, flow)
             }
-            Source::Mock(_) => return Err("--mock is not built yet".into()),
         };
         let helper = args.uia_helper.clone().unwrap_or_else(uia::default_script);
         if let Some(reason) = uia::unusable(&helper) {
@@ -114,45 +135,53 @@ impl Plan {
 pub fn run(plan: Plan) -> u8 {
     let code = Rc::new(Cell::new(STEP_FAILED));
     let exit = code.clone();
-    gpui_platform::application().run(move |cx: &mut App| {
-        scene_view::init(cx);
-        cx.spawn(async move |cx| {
-            exit.set(perform(plan, cx).await);
-            cx.update(|cx| cx.quit());
-        })
-        .detach();
-    });
+    gpui_platform::application()
+        // The SDK sends its last reports after the window has closed.
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx: &mut App| {
+            scene_view::init(cx);
+            cx.spawn(async move |cx| {
+                exit.set(perform(plan, cx).await);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
     code.get()
 }
 
 async fn perform(plan: Plan, cx: &mut AsyncApp) -> u8 {
+    let config = plan.flow.config.as_ref();
+    let token = config
+        .map(|config| config.token.clone())
+        .unwrap_or_default();
+    let secrets = [token.as_str()];
+    let complain = |reason: String| eprintln!("scene_shot: {}", without(&reason, &secrets));
+
     let mut run = match Run::open(plan, cx).await {
         Ok(run) => run,
         Err(reason) => {
-            eprintln!("scene_shot: {reason}");
+            complain(reason);
             return REFUSED;
         }
     };
     let (steps, stopped) = run.steps(cx).await;
-    let has_failed = steps.iter().any(|step| !step.ok);
+    let end = run.end(cx).await;
+    let code = exit_code(&steps, end.as_ref());
     let file = run.plan.args.out.join("result.json");
-    let result = run.into_result(steps, stopped);
-    if let Err(error) = std::fs::write(&file, result.to_json(&[])) {
-        eprintln!(
-            "scene_shot: {} could not be written: {error}",
-            file.display()
-        );
+    let result = run.into_result(steps, stopped, end);
+    if let Err(error) = std::fs::write(&file, result.to_json(&secrets)) {
+        complain(format!("{} could not be written: {error}", file.display()));
         return STEP_FAILED;
     }
-    if has_failed { STEP_FAILED } else { DONE }
+    code
 }
 
-/// What the scene told its host so far.
+/// What the scenes in the window told their host so far, and what the SDK asked of the app.
 struct Watch {
     started: Instant,
     events: Vec<SceneEventRecord>,
-    is_on_screen: bool,
-    /// Why the scene was never drawn, if so.
+    on_screen: BTreeSet<u64>,
+    /// Why a scene was never drawn, if so.
     not_displayable: Option<String>,
 }
 
@@ -161,16 +190,36 @@ impl Watch {
         Self {
             started,
             events: Vec::new(),
-            is_on_screen: false,
+            on_screen: BTreeSet::new(),
             not_displayable: None,
         }
     }
 
+    fn is_on_screen(&self) -> bool {
+        !self.on_screen.is_empty()
+    }
+
+    fn note(&mut self, event: &'static str, detail: Value) {
+        self.events.push(SceneEventRecord {
+            t_ms: self.started.elapsed().as_millis() as u64,
+            event,
+            detail,
+        });
+    }
+
+    /// The scene is gone. One that did not say so itself was taken off by the SDK, or its window
+    /// closed.
+    fn release(&mut self, scene: u64) {
+        if self.on_screen.remove(&scene) {
+            self.note("removed", json!({}));
+        }
+    }
+
     /// Writes the event down. Answers whether the scene has left the window with it.
-    fn hear(&mut self, event: &SceneViewEvent) -> bool {
+    fn hear(&mut self, scene: u64, event: &SceneViewEvent) -> bool {
         let (name, detail) = match event {
             SceneViewEvent::Displayed => {
-                self.is_on_screen = true;
+                self.on_screen.insert(scene);
                 ("displayed", json!({}))
             }
             SceneViewEvent::NotDisplayable(reason) => {
@@ -192,20 +241,32 @@ impl Watch {
             }
             SceneViewEvent::OpenUrl(url) => ("open_url", json!({"url": url})),
             SceneViewEvent::Dismissed { cancel } => {
-                self.is_on_screen = false;
+                self.on_screen.remove(&scene);
                 ("dismissed", json!({"cancel": cancel}))
             }
         };
-        self.events.push(SceneEventRecord {
-            t_ms: self.started.elapsed().as_millis() as u64,
-            event: name,
-            detail,
-        });
+        self.note(name, detail);
         matches!(
             event,
             SceneViewEvent::Dismissed { .. } | SceneViewEvent::NotDisplayable(_)
         )
     }
+}
+
+/// Follows every scene that the SDK draws, from the moment it makes the view.
+fn follow_scenes(watch: &Rc<RefCell<Watch>>, cx: &App) {
+    let watch = watch.clone();
+    cx.observe_new::<SceneView>(move |_, _, cx| {
+        let scene = cx.entity_id().as_u64();
+        let (heard, released) = (watch.clone(), watch.clone());
+        cx.subscribe_self(move |_, event, _| {
+            heard.borrow_mut().hear(scene, event);
+        })
+        .detach();
+        cx.on_release(move |_, _| released.borrow_mut().release(scene))
+            .detach();
+    })
+    .detach();
 }
 
 /// What a scene gets from an app that sets nothing: images, and no more.
@@ -237,6 +298,8 @@ impl From<Result<Option<String>, String>> for Outcome {
 
 struct Run {
     plan: Plan,
+    /// `None` when the run draws a scene file.
+    session: Option<Session>,
     window: AnyWindowHandle,
     watch: Rc<RefCell<Watch>>,
     activity: Arc<Activity>,
@@ -253,6 +316,41 @@ impl Run {
             scheme,
             ..
         } = plan.args;
+        let watch = Rc::new(RefCell::new(Watch::new(Instant::now())));
+        let activity = Arc::new(Activity::default());
+        let fetches = Fetches::default();
+        let transport =
+            ReqwestTransport::new().map_err(|error| format!("requests cannot be sent: {error}"))?;
+        let transport = Arc::new(Watched {
+            inner: Arc::new(transport),
+            activity: activity.clone(),
+            log: fetches.clone(),
+            mock: match &plan.args.source {
+                Source::Scene(_) => None,
+                Source::Mock(url) => Some(url.clone()),
+            },
+        });
+        let session = match &plan.subject {
+            Subject::Scene { .. } => None,
+            Subject::Mock(config) => {
+                let (config, transport) = (Config::clone(config), transport.clone());
+                let scheme = match scheme {
+                    Scheme::Light => ui::Scheme::Light,
+                    Scheme::Dark => ui::Scheme::Dark,
+                };
+                let started = watch.borrow().started;
+                let asked = {
+                    let watch = watch.clone();
+                    move |what, detail| watch.borrow_mut().note(what, detail)
+                };
+                let session = cx.update(|cx| {
+                    follow_scenes(&watch, cx);
+                    Session::start(config, transport, scheme, started, asked, cx)
+                })?;
+                Some(session)
+            }
+        };
+
         let options = cx.update(|cx| stage::window_options(viewport, cx));
         let display_scale = Rc::new(Cell::new(1.0));
         let seen_scale = display_scale.clone();
@@ -269,19 +367,14 @@ impl Run {
         // Not the typed handle: an update through it holds the stage, which a draw needs.
         let window: AnyWindowHandle = handle.into();
 
-        let watch = Rc::new(RefCell::new(Watch::new(Instant::now())));
-        let activity = Arc::new(Activity::default());
-        let fetches = Fetches::default();
         match &plan.subject {
+            Subject::Mock(_) => window
+                .update(cx, |_, window, cx| {
+                    let layer = cx.new(|cx| AirshipLayer::new(window, cx));
+                    stage.update(cx, |stage, cx| stage.show(Content::Layer(layer), cx));
+                })
+                .map_err(|error| format!("the window closed: {error}"))?,
             Subject::Scene { layout, .. } => {
-                let transport = ReqwestTransport::new()
-                    .map_err(|error| format!("images cannot be loaded: {error}"))?;
-                let transport = Arc::new(Watched {
-                    inner: Arc::new(transport),
-                    activity: activity.clone(),
-                    log: fetches.clone(),
-                    mock: None,
-                });
                 let runtime =
                     Runtime::new().map_err(|error| format!("images cannot be loaded: {error}"))?;
                 let cache = plan.args.image_cache.clone();
@@ -299,7 +392,7 @@ impl Run {
                             cx.new(|cx| SceneView::new(layout, options, services, window, cx));
                         let on_stage = stage.clone();
                         cx.subscribe(&view, move |_, event: &SceneViewEvent, cx| {
-                            if watch.borrow_mut().hear(event) {
+                            if watch.borrow_mut().hear(0, event) {
                                 on_stage.update(cx, |stage, cx| stage.show(Content::Empty, cx));
                             }
                         })
@@ -312,6 +405,7 @@ impl Run {
         }
         Ok(Self {
             plan,
+            session,
             window,
             watch,
             activity,
@@ -358,31 +452,39 @@ impl Run {
 
     async fn step(&mut self, op: &Op, cx: &mut AsyncApp) -> Outcome {
         match op {
-            Op::Wait { ms } => {
-                cx.background_executor()
-                    .timer(Duration::from_millis(*ms))
-                    .await;
-                Outcome::Done(None)
+            Op::Window(op) => self.in_the_window(op, cx).await.into(),
+            Op::Sdk(op) => match &mut self.session {
+                Some(session) => session.call(op).await.into(),
+                None => Outcome::Skipped(NO_SDK),
+            },
+        }
+    }
+
+    /// Ends a run with the SDK as the end of an app does: the window closes, then the SDK sends
+    /// what it still has.
+    async fn end(&self, cx: &mut AsyncApp) -> Option<SentAtEnd> {
+        let session = self.session.as_ref()?;
+        session.hold_messages();
+        self.in_window(cx, |window, _| window.remove_window()).ok();
+        Some(session.end().await)
+    }
+
+    async fn in_the_window(
+        &mut self,
+        op: &WindowOp,
+        cx: &mut AsyncApp,
+    ) -> Result<Option<String>, String> {
+        match op {
+            WindowOp::Wait { ms } => {
+                let time = Duration::from_millis(*ms);
+                cx.background_executor().timer(time).await;
+                Ok(None)
             }
-            Op::WaitFor { what, timeout_ms } => self.wait_for(*what, *timeout_ms, cx).await.into(),
-            Op::Shot { name } => self.shot(name, cx).await.into(),
-            Op::Click { text, index } => self.click(text, *index, cx).await.into(),
-            Op::Type { label, text } => self.type_into(label, text, cx).await.into(),
-            Op::Key { key } => self.key(*key, cx).into(),
-            Op::PrivacyEnable { .. }
-            | Op::PrivacyDisable { .. }
-            | Op::DataCollection { .. }
-            | Op::Create {}
-            | Op::ContactReset {}
-            | Op::ContactIdentify { .. }
-            | Op::ContactAttributes { .. }
-            | Op::LocaleSet { .. }
-            | Op::ChannelTags { .. }
-            | Op::ChannelId { .. }
-            | Op::IaaPaused { .. }
-            | Op::IaaDisplayDelegate { .. }
-            | Op::Screen { .. }
-            | Op::Event { .. } => Outcome::Skipped(NO_SDK),
+            WindowOp::WaitFor { what, timeout_ms } => self.wait_for(*what, *timeout_ms, cx).await,
+            WindowOp::Shot { name } => self.shot(name, cx).await,
+            WindowOp::Click { text, index } => self.click(text, *index, cx).await,
+            WindowOp::Type { label, text } => self.type_into(label, text, cx).await,
+            WindowOp::Key { key } => self.key(*key, cx),
         }
     }
 
@@ -399,9 +501,9 @@ impl Run {
                 match what {
                     Awaited::Scene => match &watch.not_displayable {
                         Some(reason) => return Err(format!("the scene cannot be drawn: {reason}")),
-                        None => watch.is_on_screen,
+                        None => watch.is_on_screen(),
                     },
-                    Awaited::NoScene => !watch.is_on_screen,
+                    Awaited::NoScene => !watch.is_on_screen(),
                     Awaited::Idle => self.activity.is_idle(),
                 }
             };
@@ -414,7 +516,13 @@ impl Run {
                     Awaited::NoScene => "the scene was still on screen",
                     Awaited::Idle => "requests were still under way",
                 };
-                return Err(format!("{awaited} after {timeout_ms} ms"));
+                let standing = match &self.session {
+                    Some(session) if what == Awaited::Scene => {
+                        format!("; {}", session.standing().await)
+                    }
+                    _ => String::new(),
+                };
+                return Err(format!("{awaited} after {timeout_ms} ms{standing}"));
             }
             cx.background_executor().timer(POLL).await;
         }
@@ -555,7 +663,12 @@ impl Run {
             .map_err(|error| format!("the window is gone: {error}"))
     }
 
-    fn into_result(self, steps: Vec<StepResult>, stopped: Option<String>) -> RunResult {
+    fn into_result(
+        self,
+        steps: Vec<StepResult>,
+        stopped: Option<String>,
+        sent_at_end: Option<SentAtEnd>,
+    ) -> RunResult {
         let Args {
             source,
             viewport,
@@ -563,20 +676,27 @@ impl Run {
             scheme,
             ..
         } = self.plan.args;
-        let source = match (&source, &self.plan.subject) {
-            (Source::Scene(file), Subject::Scene { shape, .. }) => {
-                json!({"scene": file.to_string_lossy(), "shape": shape.name()})
-            }
-            (Source::Mock(url), _) => json!({"mock": url.as_str()}),
+        let shape = match &self.plan.subject {
+            Subject::Scene { shape, .. } => Some(shape.name()),
+            Subject::Mock(_) => None,
         };
+        let source = match source {
+            Source::Scene(file) => json!({"scene": file.to_string_lossy(), "shape": shape}),
+            Source::Mock(url) => json!({"mock": url.as_str()}),
+        };
+        let (saved, delegate_calls) = self
+            .session
+            .as_ref()
+            .map(Session::record)
+            .unwrap_or_default();
         let watch = self.watch.borrow();
         let fetched = self.fetches.lock().unwrap_or_else(PoisonError::into_inner);
         RunResult {
             flow: self.plan.flow.name,
             runner: RUNNER,
             steps,
-            saved: Map::new(),
-            delegate_calls: Vec::new(),
+            saved,
+            delegate_calls,
             source,
             viewport: json!(viewport),
             background: format!("#{red:02x}{green:02x}{blue:02x}"),
@@ -590,7 +710,17 @@ impl Run {
             scene_events: watch.events.clone(),
             fetched: fetched.clone(),
             stopped,
+            sent_at_end,
         }
+    }
+}
+
+/// What the program ends with.
+fn exit_code(steps: &[StepResult], end: Option<&SentAtEnd>) -> u8 {
+    if steps.iter().all(|step| step.ok) && end.is_none_or(|end| end.ok) {
+        DONE
+    } else {
+        STEP_FAILED
     }
 }
 
@@ -659,24 +789,80 @@ mod tests {
     #[test]
     fn a_scene_is_on_screen_from_displayed_to_dismissed() {
         let mut watch = Watch::new(Instant::now());
-        assert!(!watch.is_on_screen);
+        assert!(!watch.is_on_screen());
 
-        assert!(!watch.hear(&SceneViewEvent::Displayed));
-        assert!(watch.is_on_screen);
-        assert!(!watch.hear(&SceneViewEvent::OpenUrl("https://example.com/".into())));
+        assert!(!watch.hear(1, &SceneViewEvent::Displayed));
+        assert!(watch.is_on_screen());
+        assert!(!watch.hear(1, &SceneViewEvent::OpenUrl("https://example.com/".into())));
         assert!(
-            watch.is_on_screen,
+            watch.is_on_screen(),
             "a link that opens leaves the scene where it is"
         );
 
-        assert!(watch.hear(&SceneViewEvent::Dismissed { cancel: true }));
-        assert!(!watch.is_on_screen);
+        assert!(watch.hear(1, &SceneViewEvent::Dismissed { cancel: true }));
+        assert!(!watch.is_on_screen());
         assert_eq!(names(&watch), ["displayed", "open_url", "dismissed"]);
         assert_eq!(
             watch.events[1].detail,
             json!({"url": "https://example.com/"})
         );
         assert_eq!(watch.events[2].detail, json!({"cancel": true}));
+    }
+
+    #[test]
+    fn a_window_with_two_scenes_is_occupied_until_both_have_left() {
+        let mut watch = Watch::new(Instant::now());
+        watch.hear(1, &SceneViewEvent::Displayed);
+        watch.hear(2, &SceneViewEvent::Displayed);
+
+        watch.hear(1, &SceneViewEvent::Dismissed { cancel: false });
+        assert!(watch.is_on_screen(), "the second scene is still there");
+        watch.hear(1, &SceneViewEvent::Dismissed { cancel: false });
+        assert!(watch.is_on_screen(), "a scene leaves once");
+
+        watch.hear(2, &SceneViewEvent::Dismissed { cancel: false });
+        assert!(!watch.is_on_screen());
+    }
+
+    #[test]
+    fn a_scene_that_goes_without_a_word_has_left_too() {
+        let mut watch = Watch::new(Instant::now());
+        watch.hear(1, &SceneViewEvent::Displayed);
+        watch.hear(2, &SceneViewEvent::Displayed);
+        watch.hear(1, &SceneViewEvent::Dismissed { cancel: false });
+
+        watch.release(1);
+        assert_eq!(names(&watch), ["displayed", "displayed", "dismissed"]);
+        assert!(watch.is_on_screen());
+
+        watch.release(2);
+        assert!(!watch.is_on_screen());
+        assert_eq!(
+            names(&watch),
+            ["displayed", "displayed", "dismissed", "removed"]
+        );
+    }
+
+    #[test]
+    fn a_run_ends_with_0_only_when_every_step_did_its_work_and_the_last_reports_left() {
+        let step = |ok| StepResult {
+            ok,
+            ..StepResult::default()
+        };
+        let sent = |ok| SentAtEnd {
+            ok,
+            ms: 12,
+            error: (!ok).then(|| "no answer".to_owned()),
+        };
+
+        assert_eq!(exit_code(&[step(true), step(true)], None), DONE);
+        assert_eq!(exit_code(&[step(true)], Some(&sent(true))), DONE);
+        assert_eq!(exit_code(&[step(true), step(false)], None), STEP_FAILED);
+        assert_eq!(
+            exit_code(&[step(true)], Some(&sent(false))),
+            STEP_FAILED,
+            "the record of the server lacks what was not sent"
+        );
     }
 
     #[test]

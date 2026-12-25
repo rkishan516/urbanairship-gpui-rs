@@ -2,13 +2,14 @@
 
 use std::path::PathBuf;
 
-use url::Url;
+use url::{Host, Url};
 
 pub const USAGE: &str = "\
 usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
 
   --scene FILE        draw this scene file, without the SDK and without a server
-  --mock URL          start the SDK against the mock server at URL; the flow triggers the scene
+  --mock URL          start the SDK against the mock server at URL, which is on this computer;
+                      the flow triggers the scene
   --flow FILE         the steps to run (--scene alone: one shot \"open\" when the images are in)
   --out DIR           where the pictures, the trees and result.json go
   --viewport WxH      the size of the window in pixels at scale 1 (480x640)
@@ -133,12 +134,30 @@ impl Args {
     }
 }
 
+/// The run sends the app key and the token of the flow to this address, so it has to be one
+/// that does not leave the computer.
 fn mock_url(text: &str) -> Result<Url, String> {
-    match Url::parse(text) {
-        Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Ok(url),
-        _ => Err(format!(
-            "--mock {text} is not the address of a server, for example http://127.0.0.1:4010"
-        )),
+    let url = Url::parse(text)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or_else(|| {
+            format!(
+                "--mock {text} is not the address of a server, for example http://127.0.0.1:4010"
+            )
+        })?;
+    let is_here = match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    };
+    if is_here {
+        Ok(url)
+    } else {
+        Err(format!(
+            "--mock {text} is not a server on this computer. The run sends the app key and the \
+             token of the flow there, so it takes localhost and loopback addresses only"
+        ))
     }
 }
 
@@ -238,6 +257,26 @@ mod tests {
         };
         assert_eq!(url.as_str(), "http://127.0.0.1:4010/");
         assert_eq!(args.flow, Some("f.json".into()));
+    }
+
+    #[test]
+    fn a_mock_server_elsewhere_than_on_this_computer_is_refused() {
+        for address in [
+            "https://example.com",
+            "http://192.168.1.20:4010",
+            "http://10.0.0.1",
+        ] {
+            let error = parse(&["--mock", address, "--flow", "f", "--out", "o"]).unwrap_err();
+            assert!(error.contains("this computer"), "{address} gave {error}");
+        }
+        for address in [
+            "http://127.0.0.1:4010",
+            "http://localhost:4010",
+            "http://[::1]:4010",
+        ] {
+            let args = parse(&["--mock", address, "--flow", "f", "--out", "o"]);
+            assert!(args.is_ok(), "{address} gave {args:?}");
+        }
     }
 
     #[test]
