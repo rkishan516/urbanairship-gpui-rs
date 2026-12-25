@@ -437,6 +437,18 @@ impl Engine {
         }
     }
 
+    /// Nothing tells that another user is about to take over, so readers look.
+    pub fn forget_former_reader(&self) {
+        let Some(reader) = self.identity.reader_contact_id() else {
+            return;
+        };
+        let state = self.contact.state.lock();
+        let owner = state.record.as_ref().map(|it| &it.info.contact_id);
+        if owner.is_some_and(|it| it.as_ref() != Some(&reader)) {
+            self.drop_contact_record(state);
+        }
+    }
+
     fn drop_contact_record(&self, mut state: MutexGuard<'_, State>) {
         if state.record.take().is_none() {
             return;

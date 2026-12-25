@@ -91,6 +91,7 @@ impl RemoteData {
     }
 
     pub(crate) fn snapshot(&self) -> Arc<RemoteDataSnapshot> {
+        self.0.engine.forget_former_reader();
         self.0.engine.snapshot.borrow().clone()
     }
 
