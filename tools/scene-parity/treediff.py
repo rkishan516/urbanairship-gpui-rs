@@ -329,7 +329,7 @@ def compare(reference_tree, candidate_tree, tolerance):
         for tree in (reference_tree, candidate_tree)
     ]
     same_viewport = viewports[0] == viewports[1]
-    is_same = same_viewport and not differing and not only_reference and not only_candidate
+    is_same = same_viewport and not (differing or only_reference or only_candidate or visible)
     nothing_on_show = [
         name for name, side in (("reference", reference), ("candidate", candidate))
         if not any(map(shows_the_scene, side.nodes))
@@ -354,6 +354,20 @@ def compare(reference_tree, candidate_tree, tolerance):
         "visible": visible,
         "out_of_order": out_of_order,
     }
+
+
+def not_judged(report):
+    """What the report lists and the verdict leaves out, so that `same` does not hide it."""
+    hidden = report["hidden_only_reference"] + report["hidden_only_candidate"]
+    counts = (
+        (len(report["out_of_order"]), "out of order"),
+        (len(report["left_out"]), "left out by the other tree"),
+        (len(hidden), "hidden without a partner"),
+        (len(report["kinds_not_told"]), "pairs of two kinds"),
+        (sum(report["not_compared"].values()), "members that only one tree knew"),
+    )
+    said = ", ".join(f"{count} {what}" for count, what in counts if count)
+    return f"; not judged: {said}" if said else ""
 
 
 def arguments(argv):
@@ -418,7 +432,8 @@ def main(argv=None):
     print(
         f"treediff: {report['verdict']}: {len(report['differing'])} of "
         f"{report['nodes']['paired']} pairs differ, {len(report['only_reference'])} only in the "
-        f"reference, {len(report['only_candidate'])} only in the candidate",
+        f"reference, {len(report['only_candidate'])} only in the candidate, "
+        f"{len(report['visible'])} visible in only one tree" + not_judged(report),
         file=sys.stderr,
     )
     return 0 if report["verdict"] == "same" else 1

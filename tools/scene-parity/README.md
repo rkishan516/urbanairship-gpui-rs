@@ -319,7 +319,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 
 `treediff.py --help` lists the options with their defaults. The report goes to standard output or into the file that `--out` names.
 
-`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. What is left it pairs by equal kind when the two rectangles cover at least half of the larger one. The `verdict` is `same` when the viewports are equal, no pair differs and every visible node has a partner. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
+`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. What is left it pairs by equal kind when the two rectangles cover at least half of the larger one. The `verdict` is `same` when the viewports are equal, no pair differs, every visible node has a partner and no pair is visible in only one tree. The printed line ends with the counts of what the report lists and the verdict leaves out. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
 
 | Member of the report | Content |
 | --- | --- |
@@ -329,7 +329,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `left_out` | nodes of a kind that the other tree says it leaves out |
 | `kinds_not_told` | pairs whose kinds differ because one tree cannot tell them apart |
 | `not_compared` | how often only one of the trees knew a member |
-| `visible` | pairs of which only one node is visible |
+| `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
 | `out_of_order` | pairs at another place in the order |
 
 A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. Of a list of font families only the first name counts.

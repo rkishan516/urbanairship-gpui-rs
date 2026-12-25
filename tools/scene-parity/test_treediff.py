@@ -370,15 +370,34 @@ class Trees(unittest.TestCase):
         self.assertEqual(report["only_reference"], [])
         self.assertEqual([lone["text"] for lone in report["hidden_only_reference"]], ["Page two"])
 
-    def test_a_node_that_only_one_side_calls_visible_is_listed_apart(self):
-        code, report, _err = self.diff(modal(visible=False), modal())
+    def test_a_node_that_only_one_side_calls_visible_makes_the_trees_different(self):
+        code, report, err = self.diff(modal(visible=False), modal())
 
-        self.assertEqual(code, 0)
+        self.assertEqual((code, report["verdict"]), (1, "different"))
+        self.assertIn("1 visible in only one tree", err)
         self.assertEqual(report["differing"], [])
         self.assertEqual(
             [(pair["text"], pair["reference"], pair["candidate"]) for pair in report["visible"]],
             [("Welcome", False, True)],
         )
+
+    def test_the_printed_line_counts_what_the_verdict_leaves_out(self):
+        reference, candidate = modal(font_size=None, font_weight=None), modal()
+        nodes = candidate["nodes"]
+        nodes[2], nodes[3] = nodes[3], nodes[2]
+        reference["nodes"].append(node("icon", None, 400, 140, 16, 16))
+        reference["nodes"].append(node("label", "Page two", 560, 150, 320, 28, visible=False))
+        candidate["left_out"] = ["icon"]
+
+        code, report, err = self.diff(reference, candidate)
+
+        self.assertEqual((code, report["verdict"]), (0, "same"))
+        self.assertIn(
+            "not judged: 1 out of order, 1 left out by the other tree, 1 hidden without a "
+            "partner, 2 members that only one tree knew", err)
+
+        _code, _report, err = self.diff(modal(), modal())
+        self.assertNotIn("not judged", err)
 
     def test_a_tree_with_nothing_on_show_cannot_be_compared(self):
         nothing = tree()
