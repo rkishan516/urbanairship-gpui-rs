@@ -132,12 +132,15 @@ pub struct Page {
     pub has_host: bool,
     /// Whether the tab key finds one more place after the button.
     pub has_second_stop: bool,
+    /// The size that the app gives to its own text.
+    pub text_size: Pixels,
 }
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .text_size(self.text_size)
             .focus_scope()
             .children(self.has_host.then(|| {
                 Button::new("host")
@@ -208,6 +211,7 @@ impl<'a> Scene<'a> {
                 clicks: 0,
                 has_host: true,
                 has_second_stop: false,
+                text_size: px(16.),
             }
         });
         // The user was busy with the app.

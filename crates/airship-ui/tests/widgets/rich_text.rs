@@ -1,7 +1,7 @@
 use airship_ui::{FocusScope, RichText, SpanStyle, TextSpan};
 use gpui::{
     Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
-    TestAppContext, VisualTestContext, div, point, px, relative,
+    TestAppContext, VisualTestContext, div, point, px, relative, rgb,
 };
 
 use crate::{Stage, outline_in_sight, press, stage};
@@ -14,6 +14,7 @@ struct Page {
     spans: Vec<TextSpan>,
     max_lines: usize,
     centered: bool,
+    spacing: f32,
     opened: Vec<SharedString>,
 }
 
@@ -28,11 +29,13 @@ fn page(
             spans,
             max_lines: usize::MAX,
             centered,
+            spacing: 0.,
             opened: Vec::new(),
         },
         |page, _, cx| {
             let text = RichText::new("text", page.spans.clone())
                 .max_lines(page.max_lines)
+                .letter_spacing(px(page.spacing))
                 .on_link(
                     cx.listener(|stage: &mut Stage<Page>, link: &SharedString, _, _| {
                         stage.state.opened.push(link.clone());
@@ -219,4 +222,156 @@ fn the_outline_of_a_link_shows_where_a_box_around_the_text_cuts(cx: &mut TestApp
     let tight = cx.debug_bounds("box");
     assert!(tight.is_some());
     assert_eq!(outline_in_sight(cx, gpui::red()), tight);
+}
+
+fn marked(text: &str, bold: bool) -> TextSpan {
+    let style = SpanStyle {
+        bold,
+        highlight: Some(rgb(0xffd60a).into()),
+        highlight_radius: px(4.),
+        ..Default::default()
+    };
+    TextSpan::new(text.to_owned(), style)
+}
+
+/// Where the marks behind the words are: left, top, width and height, and
+/// then the radius of the corners at the left and at the right.
+fn marks(cx: &mut VisualTestContext) -> Vec<[f32; 6]> {
+    let (quads, scale) = cx.update(|it, _| (it.painted_quads(), it.scale_factor()));
+    let mut marks: Vec<[f32; 6]> = Vec::new();
+    for quad in quads {
+        let (area, corners) = (quad.bounds, quad.corner_radii);
+        let numbers = [
+            area.left(),
+            area.top(),
+            area.size.width,
+            area.size.height,
+            corners.top_left.max(corners.bottom_left),
+            corners.top_right.max(corners.bottom_right),
+        ];
+        let mark = numbers.map(|it| it.as_f32() / scale);
+        match marks.last_mut() {
+            // GPUI paints the corners of a box one by one.
+            Some(last) if last[..4] == mark[..4] => {
+                *last = std::array::from_fn(|ix| last[ix].max(mark[ix]));
+            }
+            _ => marks.push(mark),
+        }
+    }
+    marks
+}
+
+/// The letters of the test font are 13 px high at this size, in a row of 20. They are 3 px too
+/// low, as that font gives its depth below the baseline as a negative number.
+#[gpui::test]
+fn a_mark_is_as_high_as_the_letters_and_round_only_at_its_ends(cx: &mut TestAppContext) {
+    let one = vec![span("a "), marked("bc ", false), marked("de", true)];
+    let (_, cx) = page(cx, one, false);
+    assert_eq!(marks(cx), [[12., 6.5, 30., 13., 4., 4.]]);
+}
+
+/// As in a browser, the space at which the row breaks belongs to the mark.
+#[gpui::test]
+fn a_mark_over_two_rows_has_its_corners_at_the_first_and_the_last_letter(cx: &mut TestAppContext) {
+    let spans = vec![span("a "), marked("seventeen letters here", false)];
+    let (_, cx) = page(cx, spans, false);
+    let rows = [
+        [12., 6.5, 18. * 6., 13., 4., 0.],
+        [0., 26.5, 4. * 6., 13., 0., 4.],
+    ];
+    assert_eq!(marks(cx), rows);
+}
+
+/// How far the lines under the words are below the top of the text, how long
+/// they are, and how high the text is.
+fn lines(cx: &mut VisualTestContext) -> (Vec<(f32, f32)>, f32) {
+    let (lines, scale) = cx.update(|it, _| (it.painted_underlines(), it.scale_factor()));
+    let lines = lines.iter().map(|line| {
+        let bounds = line.bounds;
+        (
+            bounds.top().as_f32() / scale,
+            bounds.size.width.as_f32() / scale,
+        )
+    });
+    let height = cx.debug_bounds("text").expect("it is drawn").size.height;
+    (lines.collect(), height.as_f32())
+}
+
+#[gpui::test]
+fn raised_and_lowered_words_leave_the_height_of_the_row_alone(cx: &mut TestAppContext) {
+    let shifted = |raise: f32| {
+        let style = SpanStyle {
+            underline: true,
+            size: Some(px(5.)),
+            raise: px(raise),
+            ..Default::default()
+        };
+        TextSpan::new("22", style)
+    };
+    let mut line_of = |spans: Vec<TextSpan>| {
+        let (_, cx) = page(cx, spans, false);
+        let (lines, height) = lines(cx);
+        assert_eq!(height, LINE, "the row");
+        lines[0]
+    };
+    let (level, width) = line_of(vec![span("x"), shifted(0.)]);
+    assert_eq!(width, 6.);
+    assert_eq!(line_of(vec![span("x"), shifted(8.)]), (level - 8., 6.));
+    assert_eq!(line_of(vec![span("x"), shifted(-9.)]), (level + 9., 6.));
+    assert_eq!(
+        line_of(vec![shifted(8.)]),
+        (level - 8., 6.),
+        "alone in a row"
+    );
+}
+
+fn set_spacing(stage: &Entity<Stage<Page>>, spacing: f32, cx: &mut VisualTestContext) {
+    stage.update(cx, |stage, cx| {
+        stage.state.spacing = spacing;
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+fn underlined(text: &str) -> TextSpan {
+    let style = SpanStyle {
+        underline: true,
+        ..Default::default()
+    };
+    TextSpan::new(text.to_owned(), style)
+}
+
+/// A browser counts what it adds after the last character too.
+#[gpui::test]
+fn letter_spacing_makes_a_text_longer_by_as_much_for_each_character(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![underlined("ten "), underlined("letter")], false);
+    for (spacing, width) in [(0., 60.), (1., 70.), (-1., 50.), (0.5, 65.)] {
+        set_spacing(&stage, spacing, cx);
+        assert_eq!(lines(cx), (vec![(15., width)], LINE), "{spacing}");
+    }
+}
+
+/// An accent is part of the letter before it.
+#[gpui::test]
+fn letter_spacing_does_not_part_an_accent_from_its_letter(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![underlined("e\u{301}a")], false);
+    let without = lines(cx).0[0].1;
+    set_spacing(&stage, 5., cx);
+    assert_eq!(lines(cx).0[0].1, without + 10.);
+}
+
+/// 20 characters of 6 px fit in 120 px, and 13 of 9 px.
+#[gpui::test]
+fn rows_break_and_links_are_where_letter_spacing_puts_them(cx: &mut TestAppContext) {
+    let spans = vec![span("seven words "), link("go here", "a", false)];
+    let (stage, cx) = page(cx, spans, true);
+    let height = |cx: &mut VisualTestContext| lines(cx).1;
+    assert_eq!(height(cx), LINE);
+    set_spacing(&stage, 3., cx);
+    assert_eq!(height(cx), 2. * LINE);
+    // The second row is 63 px long and in the middle of 120.
+    for (x, hits) in [(27., 0), (30., 1), (90., 2), (93., 2)] {
+        cx.simulate_click(point(px(x), px(LINE * 1.5)), Modifiers::none());
+        assert_eq!(opened(&stage, cx).len(), hits, "{x}");
+    }
 }

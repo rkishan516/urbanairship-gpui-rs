@@ -1,15 +1,15 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point,
-    SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window,
-    outline, px, relative, size,
+    App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontFeatures, FontStyle,
+    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
+    Pixels, Point, SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle,
+    UnderlineStyle, Window, outline, px, relative, size,
 };
 
 use super::{
     SpanStyle, TextSpan,
-    layout::{Flow, Run, Source},
+    layout::{Flow, Mark, Run, Source},
 };
 use crate::focus::ring_around;
 
@@ -31,6 +31,19 @@ impl Drawn {
             .flow
             .link_at(&drawn.source, position - drawn.bounds.origin)
     }
+
+    /// The smallest rectangle around the words of a link, in the window.
+    pub(super) fn link_bounds(&self, link: usize) -> Option<Bounds<Pixels>> {
+        let drawn = self.0.borrow();
+        let Painted {
+            flow,
+            source,
+            bounds,
+        } = drawn.as_ref()?;
+        let parts = flow.link_bounds(source).into_iter();
+        let parts = parts.filter(|part| part.0 == link).map(|part| part.1);
+        Some(parts.reduce(|a, b| a.union(&b))? + bounds.origin)
+    }
 }
 
 pub(super) struct RichTextElement {
@@ -41,6 +54,7 @@ pub(super) struct RichTextElement {
     pub(super) spans: Vec<(TextSpan, Option<usize>)>,
     pub(super) max_lines: Option<usize>,
     pub(super) fills_height: bool,
+    pub(super) letter_spacing: Pixels,
     pub(super) clickable: bool,
     /// A link to outline and the colour to do it in.
     pub(super) focused_link: Option<(usize, Hsla)>,
@@ -48,7 +62,13 @@ pub(super) struct RichTextElement {
 
 impl RichTextElement {
     fn source(&self, window: &Window) -> Source {
-        let base = window.text_style();
+        let mut base = window.text_style();
+        let spacing = self.letter_spacing;
+        if spacing != px(0.) {
+            // Letters that are apart cannot be drawn as one.
+            let off = ["liga", "clig"].map(|it| (it.to_owned(), 0));
+            base.font_features = FontFeatures(Arc::new(off.into()));
+        }
         let mut end = 0;
         let mut runs: Vec<_> = self
             .spans
@@ -56,25 +76,49 @@ impl RichTextElement {
             .map(|(span, link)| {
                 let start = end;
                 end += span.text.len();
-                run(&base, &span.style, start..end, *link, window)
+                run(&base, &span.style, spacing, start..end, *link, window)
             })
             .collect();
-        let plain = run(&base, &SpanStyle::default(), 0..0, None, window);
+        let plain = run(&base, &SpanStyle::default(), spacing, 0..0, None, window);
         let line_height = plain.line_height;
+        let baseline = plain.baseline(window);
         if runs.is_empty() {
             runs.push(plain);
         }
         Source {
             text: self.text.clone(),
             runs,
+            marks: self.marks(base.background_color),
             line_height,
+            baseline,
         }
+    }
+
+    /// The highlights, those of neighbouring spans joined.
+    fn marks(&self, background: Option<Hsla>) -> Vec<(Range<usize>, Mark)> {
+        let mut marks: Vec<(Range<usize>, Mark)> = Vec::new();
+        let mut end = 0;
+        for (span, _) in &self.spans {
+            let start = end;
+            end += span.text.len();
+            let Some(color) = span.style.highlight.or(background) else {
+                continue;
+            };
+            let radius = span.style.highlight_radius;
+            let mark = Mark { color, radius };
+            match marks.last_mut() {
+                Some((range, last)) if range.end == start && *last == mark => range.end = end,
+                _ => marks.push((start..end, mark)),
+            }
+        }
+        marks
     }
 }
 
 fn run(
     base: &TextStyle,
     span: &SpanStyle,
+    letter_spacing: Pixels,
     range: Range<usize>,
     link: Option<usize>,
     window: &Window,
@@ -95,9 +139,8 @@ fn run(
     if let Some(size) = span.size {
         style.font_size = size.into();
     }
-    if span.highlight.is_some() {
-        style.background_color = span.highlight;
-    }
+    // Painted as a mark.
+    style.background_color = None;
     if span.underline {
         style.underline = Some(UnderlineStyle {
             thickness: px(1.),
@@ -116,6 +159,8 @@ fn run(
         range,
         font_size: style.font_size.to_pixels(rem),
         line_height: style.line_height.to_pixels(style.font_size, rem),
+        raise: span.raise,
+        letter_spacing,
         link,
     }
 }
@@ -208,18 +253,10 @@ impl Element for RichTextElement {
         let Some(Painted { flow, source, .. }) = drawn.as_ref() else {
             return;
         };
-        // A glyph that cannot be painted is skipped. The rest of the text still is.
-        for (origin, line, height) in flow.segments() {
-            line.paint_background(
-                bounds.origin + origin,
-                height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            )
-            .ok();
+        for mark in flow.marks(bounds.origin) {
+            window.paint_quad(mark);
         }
+        // A glyph that cannot be painted is skipped. The rest of the text still is.
         for (origin, line, height) in flow.segments() {
             line.paint(
                 bounds.origin + origin,
@@ -240,5 +277,50 @@ impl Element for RichTextElement {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, ParentElement, Styled, TestAppContext, div, point};
+
+    use super::*;
+
+    #[gpui::test]
+    fn the_bounds_of_a_link_are_those_of_its_words(cx: &mut TestAppContext) {
+        let spans = [
+            ("see ", None),
+            ("this", Some(0)),
+            (" or ", None),
+            ("that one", Some(1)),
+        ];
+        let drawn = Drawn::default();
+        let element = RichTextElement {
+            drawn: drawn.clone(),
+            text: spans.iter().map(|it| it.0).collect::<String>().into(),
+            spans: spans
+                .map(|(text, link)| (TextSpan::new(text, SpanStyle::default()), link))
+                .into(),
+            max_lines: None,
+            fills_height: false,
+            letter_spacing: px(0.),
+            clickable: true,
+            focused_link: None,
+        };
+        // A character is 12 px wide, so the row breaks before "one".
+        let text = div().w(px(200.)).text_size(px(20.)).line_height(px(20.));
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        cx.draw(point(px(5.), px(7.)), size(px(500.), px(500.)), |_, _| {
+            text.child(element)
+        });
+        let area = |x, y, width, height| {
+            Some(Bounds::new(
+                point(px(x), px(y)),
+                size(px(width), px(height)),
+            ))
+        };
+        assert_eq!(drawn.link_bounds(0), area(53., 7., 48., 20.));
+        assert_eq!(drawn.link_bounds(1), area(5., 7., 192., 40.));
+        assert_eq!(drawn.link_bounds(2), None);
     }
 }

@@ -7,7 +7,7 @@ use super::content::{
     Alignment, Banner, BannerEdge, BannerTemplate, ButtonBehavior, ButtonInfo, ButtonLayout, Card,
     CardTemplate, DisplayContent, Fullscreen, Html, MediaInfo, Modal, TextInfo,
 };
-use crate::model::{AirshipLayout, LegacyBehavior, MediaType, Rgba, TextAppearance, TextStyle};
+use crate::model::{AirshipLayout, LegacyBehavior, MediaType, Rgba, TextStyle};
 
 const BANNER_MAX_WIDTH: f64 = 480.0;
 const BANNER_SPACING: f64 = 16.0;
@@ -31,6 +31,8 @@ const CLOSE_BUTTON_SIZE: f64 = 48.0;
 const CLOSE_ICON_SCALE: f64 = 0.25;
 const CLOSE_PLATE_SIZE: f64 = 28.0;
 const CLOSE_PLATE_OPACITY: f32 = 0.7;
+
+const FONT_SIZE: f64 = 14.0;
 
 const VIDEO_SHAPE: f64 = 16.0 / 9.0;
 
@@ -475,7 +477,7 @@ fn text_view(it: &TextInfo, is_heading: bool) -> Value {
         "text": it.text,
         "text_appearance": {
             "color": color(it.color.unwrap_or(Rgba::BLACK)),
-            "font_size": it.size.unwrap_or(TextAppearance::DEFAULT_FONT_SIZE),
+            "font_size": it.size.unwrap_or(FONT_SIZE),
             "alignment": alignment,
             "styles": styles,
             "font_families": it.font_families,

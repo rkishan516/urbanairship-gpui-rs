@@ -95,7 +95,7 @@ A page that hosts embedded scenes names a place and an embedded id; the scene wi
 - Border: `radius` or `corner_radius: {top_left, ..}`, `stroke_width`, `stroke_color`.
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
-- Text appearance: `color`, `font_size` (default 14), `alignment` (default `center`, and `start` in a text field), `styles` (`bold`, `italic`,
+- Text appearance: `color`, `font_size` (default 16, as on the web), `alignment` (default `center`, and `start` in a text field), `styles` (`bold`, `italic`,
   `underlined`), `font_families`, `font_weight` (100 to 900, wins over `bold`, and 0 is none), `kerning`,
   `line_height_multiplier` (a row is that many font sizes high, and 1.2 without it).
 
@@ -322,7 +322,8 @@ error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10
 `_italic_`, `~~struck~~`, `==highlight==`, `^^super^^`, `,{sub},`, `[text]{color:name}`, `[text](address)`
 and bare `http(s)://` and `www.` addresses. Headings, lists, code, HTML and entities are plain text,
 as in the web SDK. Links go to http, https, mailto, tel, sms and relative addresses; one with another
-scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). iOS
+scheme shows as text. `markdown.appearance` styles links (`anchor`) and highlights (`highlight`). A link
+without a colour is #0000EE, and #FF0000 while it is pressed, and only `styles` gives it a line. iOS
 draws a highlight without a colour in rgb(255, 214, 10) at 30 percent. A style colour names an entry
 of `references.colors`; an unknown name keeps the label's colour.
 
