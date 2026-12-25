@@ -22,9 +22,6 @@ use crate::style::{self, Slot};
 /// How high a row is in parts of the font size, unless the layout says it.
 const LINE_HEIGHT: f64 = 1.2;
 
-/// Raised and lowered text. GPUI has no baseline shift, so it is only smaller.
-const SHIFTED_SIZE: f64 = 0.7;
-
 /// The runs of every label, read again only when its text changes.
 #[derive(Default)]
 pub(crate) struct LabelRuns(RefCell<HashMap<NodeId, LabelRun>>);
@@ -192,8 +189,9 @@ impl SceneView {
             span.color = self.state.named_color(name).map(style::hsla);
         }
         if run.style.baseline_shift != 0. {
-            let size = self.font_size(content.appearance) * SHIFTED_SIZE;
-            span.size = Some(style::points(size));
+            let size = self.font_size(content.appearance);
+            span.size = Some(style::points(size * run.style.size));
+            span.raise = style::points(size * run.style.baseline_shift);
         }
         if let Some(link) = &run.style.link {
             span.link = Some(link.clone().into());

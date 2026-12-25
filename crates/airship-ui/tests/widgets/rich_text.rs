@@ -278,3 +278,46 @@ fn a_mark_over_two_rows_has_its_corners_at_the_first_and_the_last_letter(cx: &mu
     ];
     assert_eq!(marks(cx), rows);
 }
+
+/// How far the lines under the words are below the top of the text, how long
+/// they are, and how high the text is.
+fn lines(cx: &mut VisualTestContext) -> (Vec<(f32, f32)>, f32) {
+    let (lines, scale) = cx.update(|it, _| (it.painted_underlines(), it.scale_factor()));
+    let lines = lines.iter().map(|line| {
+        let bounds = line.bounds;
+        (
+            bounds.top().as_f32() / scale,
+            bounds.size.width.as_f32() / scale,
+        )
+    });
+    let height = cx.debug_bounds("text").expect("it is drawn").size.height;
+    (lines.collect(), height.as_f32())
+}
+
+#[gpui::test]
+fn raised_and_lowered_words_leave_the_height_of_the_row_alone(cx: &mut TestAppContext) {
+    let shifted = |raise: f32| {
+        let style = SpanStyle {
+            underline: true,
+            size: Some(px(5.)),
+            raise: px(raise),
+            ..Default::default()
+        };
+        TextSpan::new("22", style)
+    };
+    let mut line_of = |spans: Vec<TextSpan>| {
+        let (_, cx) = page(cx, spans, false);
+        let (lines, height) = lines(cx);
+        assert_eq!(height, LINE, "the row");
+        lines[0]
+    };
+    let (level, width) = line_of(vec![span("x"), shifted(0.)]);
+    assert_eq!(width, 6.);
+    assert_eq!(line_of(vec![span("x"), shifted(8.)]), (level - 8., 6.));
+    assert_eq!(line_of(vec![span("x"), shifted(-9.)]), (level + 9., 6.));
+    assert_eq!(
+        line_of(vec![shifted(8.)]),
+        (level - 8., 6.),
+        "alone in a row"
+    );
+}

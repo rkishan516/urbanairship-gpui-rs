@@ -17,7 +17,20 @@ pub(super) struct Run {
     pub(super) style: TextRun,
     pub(super) font_size: Pixels,
     pub(super) line_height: Pixels,
+    /// How far above the baseline of the row the text is.
+    pub(super) raise: Pixels,
     pub(super) link: Option<usize>,
+}
+
+impl Run {
+    /// How far below the top of a row the baseline of this style is.
+    pub(super) fn baseline(&self, window: &Window) -> Pixels {
+        let style = TextRun {
+            len: 1,
+            ..self.style.clone()
+        };
+        shape_segment(" ".into(), None, self, &[style], px(0.), window).baseline
+    }
 }
 
 /// A colour behind a stretch of text, round at both ends.
@@ -33,11 +46,12 @@ pub(super) struct Source {
     pub(super) text: SharedString,
     pub(super) runs: Vec<Run>,
     pub(super) marks: Vec<(Range<usize>, Mark)>,
-    /// How high a row without any style of its own is.
+    /// How high a row without any style of its own is, and where its baseline is.
     pub(super) line_height: Pixels,
+    pub(super) baseline: Pixels,
 }
 
-/// Part of a row in one font size.
+/// Part of a row in one font size and at one height.
 struct Segment {
     x: Pixels,
     /// Where the segment starts in the source, or `None` for the ellipsis.
@@ -45,6 +59,7 @@ struct Segment {
     line: ShapedLine,
     line_height: Pixels,
     baseline: Pixels,
+    raise: Pixels,
 }
 
 struct Row {
@@ -116,14 +131,21 @@ impl Flow {
     }
 
     fn push(&mut self, source: &Source, row: BrokenRow, segments: Vec<Segment>, window: &Window) {
-        let above = segments.iter().map(|it| it.baseline).reduce(Pixels::max);
-        let below = segments.iter().map(|it| it.line_height - it.baseline);
-        let height = match above.zip(below.reduce(Pixels::max)) {
-            Some((above, below)) => above + below,
-            None => source.run_at(row.range.start).line_height,
-        };
+        let is_level = |it: &&Segment| it.raise == px(0.);
+        let rooms = segments.iter().filter(is_level);
+        let rooms = rooms.map(|it| (it.baseline, it.line_height - it.baseline));
+        let first = source.run_at(row.range.start);
+        let (baseline, below) = rooms
+            .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
+            .unwrap_or_else(|| {
+                if first.raise == px(0.) {
+                    (px(0.), first.line_height)
+                } else {
+                    (source.baseline, source.line_height - source.baseline)
+                }
+            });
+        let height = baseline + below;
         let shaped = width_of(&segments);
-        let baseline = above.unwrap_or_default();
         self.rows.push(Row {
             y: self.size.height,
             height,
@@ -203,7 +225,7 @@ impl Flow {
     pub(super) fn segments(&self) -> impl Iterator<Item = (Point<Pixels>, &ShapedLine, Pixels)> {
         self.rows.iter().flat_map(|row| {
             row.segments.iter().map(|segment| {
-                let y = row.y + row.baseline - segment.baseline;
+                let y = row.y + row.baseline - segment.baseline - segment.raise;
                 let origin = point(row.indent + segment.x, y);
                 (origin, &segment.line, segment.line_height)
             })
@@ -223,7 +245,8 @@ impl Source {
         range.start..range.start + self.text[range.clone()].trim_end().len()
     }
 
-    /// Shapes a range without line breaks, one segment for each change of font size.
+    /// Shapes a range without line breaks, one segment for each change of font size
+    /// or height.
     fn shape(&self, range: Range<usize>, window: &Window) -> Vec<Segment> {
         let mut segments = Vec::new();
         let mut x = px(0.);
@@ -237,8 +260,8 @@ impl Source {
                 len: part.len(),
                 ..first.style.clone()
             }];
-            while let Some((run, next)) = runs.next_if(|(run, _)| run.font_size == first.font_size)
-            {
+            let is_alike = |run: &Run| (run.font_size, run.raise) == (first.font_size, first.raise);
+            while let Some((run, next)) = runs.next_if(|(run, _)| is_alike(run)) {
                 styles.push(TextRun {
                     len: next.len(),
                     ..run.style.clone()
@@ -302,14 +325,11 @@ impl Source {
             let parts = shown.iter().filter_map(|(start, segment)| {
                 let part = overlap(&covered, &(*start..start + segment.line.len()))?;
                 let x = |at| segment.x + segment.line.x_for_index(at - start);
-                Some((x(part.start), x(part.end), &segment.line))
+                Some((x(part.start), x(part.end), segment))
             });
             let (left, mut right, letters) = parts.reduce(|a, b| {
-                let largest = if b.2.font_size > a.2.font_size {
-                    b.2
-                } else {
-                    a.2
-                };
+                let is_larger = b.2.line.font_size > a.2.line.font_size;
+                let largest = if is_larger { b.2 } else { a.2 };
                 (a.0.min(b.0), a.1.max(b.1), largest)
             })?;
             if covered.end > words_end {
@@ -318,10 +338,10 @@ impl Source {
                     right += self.width(words_end..covered.end, window);
                 }
             }
-            let ascent = letters.ascent.round();
+            let ascent = letters.line.ascent.round();
             let bounds = Bounds::new(
-                point(left, baseline - ascent),
-                size(right - left, ascent + letters.descent.abs().round()),
+                point(left, baseline - letters.raise - ascent),
+                size(right - left, ascent + letters.line.descent.abs().round()),
             );
             let radius = |is_end| if is_end { mark.radius } else { px(0.) };
             let start = radius(covered.start == extent.start);
@@ -416,6 +436,7 @@ fn shape_segment(
         start,
         line_height: run.line_height,
         baseline: (run.line_height - line.ascent - line.descent) / 2. + line.ascent,
+        raise: run.raise,
         line,
     }
 }

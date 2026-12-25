@@ -27,6 +27,9 @@ pub struct SpanStyle {
     /// The radius of the corners at both ends of a highlight.
     pub highlight_radius: Pixels,
     pub size: Option<Pixels>,
+    /// How far the text is above the baseline, or below it if negative. The height
+    /// of the row does not follow raised or lowered text.
+    pub raise: Pixels,
     pub font_family: Option<SharedString>,
     /// Passed to [`RichText::on_link`]. A link looks like any other text unless styled.
     pub link: Option<SharedString>,

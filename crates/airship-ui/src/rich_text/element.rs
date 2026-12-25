@@ -61,6 +61,7 @@ impl RichTextElement {
             .collect();
         let plain = run(&base, &SpanStyle::default(), 0..0, None, window);
         let line_height = plain.line_height;
+        let baseline = plain.baseline(window);
         if runs.is_empty() {
             runs.push(plain);
         }
@@ -69,6 +70,7 @@ impl RichTextElement {
             runs,
             marks: self.marks(base.background_color),
             line_height,
+            baseline,
         }
     }
 
@@ -136,6 +138,7 @@ fn run(
         range,
         font_size: style.font_size.to_pixels(rem),
         line_height: style.line_height.to_pixels(style.font_size, rem),
+        raise: span.raise,
         link,
     }
 }

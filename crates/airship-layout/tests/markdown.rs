@@ -39,8 +39,9 @@ fn colored(text: &str) -> Run {
     styled(text, |it| it.color = Some("brand".into()))
 }
 
-fn shifted(text: &str, shift: f64) -> Run {
-    styled(text, |it| it.baseline_shift = shift)
+/// `shift` and `size` are parts of the label's font size.
+fn shifted(text: &str, shift: f64, size: f64) -> Run {
+    styled(text, |it| (it.baseline_shift, it.size) = (shift, size))
 }
 
 fn assert_literal(sources: &[&str]) {
@@ -63,8 +64,8 @@ fn each_marker_styles_what_it_surrounds() {
         ("~~x~~", strike.clone()),
         ("~x~", strike),
         ("==x==", highlight),
-        ("^^x^^", shifted("x", 0.4)),
-        (",{x},", shifted("x", -0.2)),
+        ("^^x^^", shifted("x", 0.375, 0.75)),
+        (",{x},", shifted("x", -0.1875, 0.75)),
         ("[x]{color:brand}", colored("x")),
         ("[x](https://www.airship.com)", linked("x", URL)),
     ] {
@@ -90,7 +91,7 @@ fn styles_nest() {
     );
     assert_eq!(
         parse("^^a,{b},^^"),
-        [shifted("a", 0.4), shifted("b", 0.4 - 0.2)]
+        [shifted("a", 0.375, 0.75), shifted("b", 0.234375, 0.5625)]
     );
 }
 

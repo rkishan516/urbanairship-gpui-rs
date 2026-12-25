@@ -333,3 +333,37 @@ fn a_highlight_has_the_corners_that_the_layout_gives_it(cx: &mut TestAppContext)
         .map(|it| it.corner_radii.top_left.as_f32() / scale);
     assert_eq!(radii.fold(0., f32::max), 4.);
 }
+
+/// Of 20 px, raised words are 15 px large and 7.5 px higher, and lowered ones
+/// 3.75 px lower.
+#[gpui::test]
+fn raised_and_lowered_words_are_where_a_browser_puts_them(cx: &mut TestAppContext) {
+    let mut line_of = |text: &str| {
+        let label = json!({
+            "type": "label", "text": text,
+            "text_appearance": {
+                "font_size": 20, "color": hex("#000000"), "alignment": "start",
+                "styles": ["underlined"],
+            },
+        });
+        let mut scene = Scene::settled(cx, full(column(vec![label])));
+        let (lines, scale) = scene
+            .cx
+            .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+        let line = lines.last().expect("the words have a line").bounds;
+        [line.top(), line.size.width].map(|it| it.as_f32() / scale)
+    };
+    let [level, width] = line_of("x");
+    assert_eq!(width, 12.);
+    // The line of smaller words is nearer to the letters.
+    let nearer = 5. * -0.275 * 0.618;
+    for (text, down) in [("a^^x^^", -7.5), ("a,{x},", 3.75)] {
+        let [top, width] = line_of(text);
+        assert_eq!(width, 9., "{text}");
+        let expected = level + down - nearer;
+        assert!(
+            (top - expected).abs() <= 0.5,
+            "{top} and not {expected} of {text}"
+        );
+    }
+}
