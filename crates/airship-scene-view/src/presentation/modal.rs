@@ -47,9 +47,11 @@ impl SceneView {
             .a11y_synthetic_children(|dialog| dialog.parent_node().set_modal())
             .aria_label(self.title())
             .left(appearance.shift.x)
-            .top(appearance.shift.y);
+            .top(appearance.shift.y)
+            .opacity(appearance.opacity);
         let shade = placement.shade_color.as_ref();
         let shade = shade.map(|color| style::hsla(self.state.color(color)));
+        let shade = shade.map(|color| color.opacity(appearance.shade));
         let layer = div()
             .id("shade")
             .debug_selector(|| "shade".into())
@@ -58,7 +60,6 @@ impl SceneView {
             .flex()
             .overflow_hidden()
             .when_some(shade, |layer, shade| layer.bg(shade))
-            .opacity(appearance.opacity)
             .occlude()
             .track_focus(&self.focus)
             .focus_trap(&self.focus)
