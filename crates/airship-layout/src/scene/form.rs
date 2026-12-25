@@ -10,6 +10,7 @@ use super::SceneState;
 use super::field::{Field, FieldStatus, Input};
 use super::outcome::{Origin, PendingTap};
 use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect};
+use super::tree::Scope;
 use crate::model::{
     EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
@@ -138,11 +139,17 @@ impl SceneState {
             Input::ChildForm(form) => self.forms[form].status == FormStatus::Submitted,
             _ => field.has_joined,
         };
-        is_there
-            && match (field.scope.pager, field.scope.page) {
-                (Some(pager), Some(page)) => self.pagers[pager].has_reached(page),
-                _ => true,
-            }
+        is_there && self.has_reached(field.scope)
+    }
+
+    /// Whether every pager around has come to the page that `scope` is on. The
+    /// first page of a pager is of no use to a user who has yet to come to the
+    /// page that holds the pager.
+    fn has_reached(&self, scope: Scope) -> bool {
+        scope.pager.is_none_or(|it| {
+            let pager = &self.pagers[it];
+            scope.page.is_none_or(|it| pager.has_reached(it)) && self.has_reached(pager.outer)
+        })
     }
 
     /// Whether the view of a field is switched on. A child form has none.

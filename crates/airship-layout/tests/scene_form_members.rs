@@ -506,3 +506,115 @@ fn only_its_own_submission_switches_the_questions_of_a_form_off() {
         }
     }
 }
+
+/// Pages with a button that turns them, called `next` and the name.
+fn pages(name: &str, views: Vec<Value>) -> Value {
+    let items = views.into_iter().enumerate();
+    let items: Vec<_> = items
+        .map(|(index, view)| json!({ "identifier": format!("{name} {index}"), "view": view }))
+        .collect();
+    let next = button(
+        &format!("next {name}"),
+        json!({ "button_click": ["pager_next"] }),
+    );
+    let back = button(
+        &format!("back {name}"),
+        json!({ "button_click": ["pager_previous"] }),
+    );
+    json!({
+        "type": "pager_controller", "identifier": name,
+        "view": column(vec![json!({ "type": "pager", "items": items }), next, back]),
+    })
+}
+
+/// The Web SDK counts only the pages of the first pager and drops the answers
+/// on all others. Here those count too, from when they were reached.
+#[test]
+fn a_question_counts_once_every_pager_around_it_has_reached_its_page() {
+    let ask = |name: &str| text(name, "text", true);
+    let inner = || pages("inner", vec![ask("c"), ask("d")]);
+    let deepest = || {
+        let middle = pages("middle", vec![ask("b"), inner()]);
+        pages("outer", vec![ask("a"), middle])
+    };
+    type Steps<'a> = &'a [(&'a str, &'a [&'a str])];
+    let cases: [(&str, Value, Steps); 5] = [
+        (
+            "a pager that is the second page",
+            pages("outer", vec![ask("a"), inner()]),
+            &[
+                ("", &["a"]),
+                ("next inner", &["a"]),
+                ("next outer", &["a", "c", "d"]),
+                ("back inner", &["a", "c"]),
+                ("back outer", &["a"]),
+            ],
+        ),
+        (
+            "a question beside the inner pager",
+            pages("outer", vec![ask("a"), column(vec![ask("b"), inner()])]),
+            &[
+                ("", &["a"]),
+                ("next outer", &["a", "b", "c"]),
+                ("next inner", &["a", "b", "c", "d"]),
+            ],
+        ),
+        (
+            "a pager on the first page",
+            pages("outer", vec![inner(), ask("a")]),
+            &[
+                ("", &["c"]),
+                ("next inner", &["c", "d"]),
+                ("next outer", &["c", "d", "a"]),
+            ],
+        ),
+        (
+            "two pagers beside each other",
+            column(vec![
+                ask("z"),
+                inner(),
+                pages("other", vec![ask("a"), ask("b")]),
+            ]),
+            &[
+                ("", &["z", "c", "a"]),
+                ("next inner", &["z", "c", "d", "a"]),
+                ("next other", &["z", "c", "d", "a", "b"]),
+            ],
+        ),
+        (
+            "three levels",
+            deepest(),
+            &[
+                ("", &["a"]),
+                ("next outer", &["a", "b"]),
+                ("next middle", &["a", "b", "c"]),
+                ("next inner", &["a", "b", "c", "d"]),
+                ("back middle", &["a", "b"]),
+            ],
+        ),
+    ];
+    for (what, view, steps) in cases {
+        for mode in MODES {
+            // At each stop the answers so far have to be enough.
+            for stop in 1..=steps.len() {
+                let mut stage = Stage::new(form(mode, vec![view.clone(), submit()]));
+                for (press, _) in steps[..stop].iter().filter(|it| !it.0.is_empty()) {
+                    stage.tap(press);
+                }
+                let (press, expected) = steps[stop - 1];
+                let what = format!("{what}, {mode}, {press}");
+                assert_eq!(questions(&stage, "send"), expected, "{what}");
+                for name in expected {
+                    stage.type_text(name, "yes");
+                }
+                stage.wait(2.0);
+                stage.take();
+                stage.tap("send");
+                stage.wait(1.0);
+                let expected: Vec<_> = expected.iter().map(ToString::to_string).collect();
+                let result = ("survey".to_owned(), expected, vec![]);
+                assert_eq!(sent(&mut stage), [result], "{what}");
+            }
+        }
+    }
+}

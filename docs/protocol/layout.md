@@ -297,7 +297,10 @@ The host gets the text as it was typed, without the spaces around it. Web 2.25.2
 an email address as valid and leaves it out of the result.
 
 In a pager without `branching`, the fields of every page up to the current one count, also of pages that
-a jump left out. With `branching` only the pages on the way taken count.
+a jump left out. With `branching` only the pages on the way taken count. In a pager inside a page the
+fields count once the outer pager has reached that page and the inner one theirs. Web 2.25.2 counts
+nothing but the pages of the first pager: it loses fields beside it, in a second pager and in a pager
+inside a page.
 
 A field that `visibility` switches off, itself or a view around it, is no part of its form until it is
 switched on for the first time. After that it stays and keeps its answer. It runs `on_valid` and
