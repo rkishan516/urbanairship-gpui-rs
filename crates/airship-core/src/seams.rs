@@ -109,6 +109,11 @@ pub trait Identity: Send + Sync + 'static {
     fn current_contact_id(&self) -> Option<ContactId> {
         None
     }
+    /// The contact whose stored content the user may see. Unlike [`Self::current_contact_id`] it
+    /// stays the same while a queued identify names the user of the current contact again.
+    fn reader_contact_id(&self) -> Option<ContactId> {
+        self.current_contact_id()
+    }
     /// The server's id for a contact that [`Self::current_contact_id`] returned.
     ///
     /// Waits until the change that leads to the contact is answered, but not for later ones.

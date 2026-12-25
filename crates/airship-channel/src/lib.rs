@@ -91,6 +91,10 @@ impl Identity for AirshipIdentity {
         self.contact.latest_id()
     }
 
+    fn reader_contact_id(&self) -> Option<ContactId> {
+        self.contact.reader_id()
+    }
+
     async fn settled_contact_id(&self, id: &ContactId) -> Result<Option<ContactId>> {
         self.contact.settled_id(id).await
     }
