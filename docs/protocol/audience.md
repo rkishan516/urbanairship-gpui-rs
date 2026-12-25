@@ -132,12 +132,12 @@ credential and no extra headers. Timeout 61 s.
 {
   "platform": "web",
   "channel_id": "c-1", "contact_id": "u-1",
+  "tag_overrides": {}, "attribute_overrides": [],
   "state_overrides": {
     "notification_opt_in": false, "app_version": "1.2.3", "sdk_version": "2.25.2",
-    "locale_language": "en", "locale_country": "US"
+    "locale_country": "US", "locale_language": "en"
   },
-  "trigger": { "type": "custom_event_count", "goal": 1, "event": {} },
-  "tag_overrides": {}, "attribute_overrides": {}
+  "trigger": { "event": {}, "goal": 1, "type": "custom_event_count" }
 }
 ```
 
@@ -145,7 +145,7 @@ credential and no extra headers. Timeout 61 s.
 - `app_version` is left out when the app never configured one.
 - `tag_overrides` and `attribute_overrides` are recent local changes the server may not have yet.
   Web keeps an edit for 10 minutes after the server accepted it. They come from
-  `Identity::audience_overrides` and are left out when empty.
+  `Identity::audience_overrides`. Without an edit they are `{}` and `[]`, also for a flag.
 
 | Response | Outcome |
 | --- | --- |
