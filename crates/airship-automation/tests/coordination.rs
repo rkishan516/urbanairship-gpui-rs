@@ -147,6 +147,43 @@ async fn a_message_the_host_held_back_is_offered_again_after_a_pause() {
 }
 
 #[tokio::test]
+async fn the_host_is_told_what_the_schedule_says_about_its_message() {
+    #[derive(Default)]
+    struct Listener(Mutex<Vec<MessageDetails>>);
+    #[async_trait]
+    impl DisplayDelegate for Listener {
+        async fn will_display(&self, message: &MessageDetails) {
+            self.0.lock().push(message.clone());
+        }
+    }
+    let labelled = json!({
+        "message_type": "commercial",
+        "campaigns": {"categories": ["fares"]},
+        "message": {"name": "Deals", "display_type": "modal", "display": {},
+            "extra": {"deck": "upper"}},
+    });
+    let plain = json!({"priority": 1});
+    let device = Device::with(json!([modal("a", labelled), modal("b", plain)])).await;
+    let listener = Arc::new(Listener::default());
+    device
+        .automation
+        .set_display_delegate(Some(listener.clone()));
+    device.custom_event("go").await;
+    device.screen.finish().await;
+
+    let heard = listener.0.lock().clone();
+    let ids: Vec<_> = heard.iter().map(|it| it.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+    let names: Vec<_> = heard.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(names, ["Deals", "message b"]);
+    let types: Vec<_> = heard.iter().map(|it| it.message_type.as_deref()).collect();
+    assert_eq!(types, [Some("commercial"), None]);
+    assert_eq!(heard[0].campaigns, Some(json!({"categories": ["fares"]})));
+    assert_eq!(heard[0].extras, Some(json!({"deck": "upper"})));
+    assert_eq!((&heard[1].campaigns, &heard[1].extras), (&None, &None));
+}
+
+#[tokio::test]
 async fn a_refused_message_lets_others_pass() {
     struct Picky;
     #[async_trait]

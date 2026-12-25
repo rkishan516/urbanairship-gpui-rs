@@ -15,7 +15,8 @@ use crate::{
     trigger::{Role, Trigger},
 };
 
-const TRANSACTIONAL: &str = "transactional";
+/// What a schedule that names no message type counts as.
+pub(crate) const TRANSACTIONAL: &str = "transactional";
 
 #[derive(Debug, Clone)]
 pub struct Schedule {
@@ -45,7 +46,7 @@ pub struct Schedule {
     pub reporting_context: Option<Value>,
     pub product_id: Option<String>,
     pub metadata: Option<Value>,
-    pub message_type: String,
+    pub message_type: Option<String>,
     pub bypasses_holdouts: bool,
     pub frequency_constraint_ids: Vec<String>,
     pub additional_check: Option<AdditionalAudienceCheckOverrides>,
@@ -224,9 +225,7 @@ impl Schedule {
             reporting_context: wire.reporting_context,
             product_id: wire.product_id,
             metadata: wire.metadata,
-            message_type: wire
-                .message_type
-                .unwrap_or_else(|| TRANSACTIONAL.to_owned()),
+            message_type: wire.message_type,
             bypasses_holdouts: wire.bypass_holdout_groups.unwrap_or(false),
             frequency_constraint_ids: wire.frequency_constraint_ids.unwrap_or_default(),
             additional_check: wire.additional_audience_check_overrides,
@@ -293,7 +292,7 @@ mod tests {
         assert_eq!(schedule.created_ms, 7);
         assert_eq!(schedule.interval, Duration::ZERO);
         assert_eq!(schedule.miss_behavior, MissBehavior::Penalize);
-        assert_eq!(schedule.message_type, "transactional");
+        assert_eq!(schedule.message_type, None);
         assert_eq!(schedule.active, TimeSpan::default());
         assert!(!schedule.bypasses_holdouts);
         assert!(schedule.is_actions());

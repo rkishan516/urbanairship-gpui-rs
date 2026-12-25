@@ -57,7 +57,8 @@ pub struct MessageDetails {
     pub name: String,
     pub campaigns: Option<Value>,
     pub extras: Option<Value>,
-    pub message_type: String,
+    /// `None` when the schedule names none.
+    pub message_type: Option<String>,
 }
 
 impl MessageDetails {

@@ -5,7 +5,10 @@ use airship_core::{Error, Result, clock::parse_iso8601, seams::ContactInfo};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{schedule::Schedule, time_span::TimeSpan};
+use crate::{
+    schedule::{Schedule, TRANSACTIONAL},
+    time_span::TimeSpan,
+};
 
 #[derive(Debug, Clone)]
 pub(crate) struct Experiment {
@@ -107,7 +110,8 @@ impl Experiment {
                 .as_ref()
                 .is_some_and(|predicate| predicate.matches(value))
         };
-        let message_type = Value::from(schedule.message_type.as_str());
+        let message_type = schedule.message_type.as_deref().unwrap_or(TRANSACTIONAL);
+        let message_type = Value::from(message_type);
         let campaigns = schedule.campaigns.as_ref().unwrap_or(&Value::Null);
         self.active.contains(now_ms)
             && !self.exclusions.iter().any(|exclusion| {
