@@ -297,6 +297,50 @@ class Events(unittest.TestCase):
                     events.side(name, {}, [], out, {"mock": "", "scene_shot": ""}, running, 30)
                 self.assertFalse((out / "mock.jsonl").exists())
 
+    def run_attempts(self, *attempts):
+        """Runs one case whose attempts have these events, a pair of web and here for each."""
+        (self.folder / "out").mkdir(exist_ok=True)
+        sides = iter([copy.deepcopy(side) for pair in attempts for side in pair])
+        with mock.patch.object(events, "side", lambda *_: next(sides)):
+            code, said = self.run_events("--only", "modal-escape", "--bin", "-", "--mock-bin", "-")
+        entry, = json.loads((self.folder / "out" / "events.json").read_text(encoding="utf-8"))
+        return code, said, entry
+
+    def test_a_later_attempt_forgives_times_and_the_known_order_only(self):
+        web = self.side(display_and_end(200, 1315, "1.115"), flow(1000, 10))
+        form = {"type": "in_app_form_display", "step": 0, "after_ms": 0, "ms": 0, "data": {}}
+
+        def changed(change):
+            here = copy.deepcopy(web)
+            change(here)
+            return web, here
+
+        late = changed(lambda it: it[1].update(after_ms=600))
+        wrong_time = changed(lambda it: it[1]["data"]["resolution"].update(display_time="9.000"))
+        order = [form, *web], [web[0], form, web[1]]
+        for name, attempt in {"late": late, "time": wrong_time, "order": order}.items():
+            with self.subTest(name):
+                code, said, entry = self.run_attempts(attempt, (web, web))
+                self.assertEqual((code, entry["differs"], entry["attempts"]), (0, [], 2), said)
+                self.assertEqual(len(entry["earlier"]), 1)
+                self.assertIn(entry["earlier"][0], said)
+                self.assertEqual(self.run_attempts(*[attempt] * 3)[0], 1)
+
+        other = {
+            "session_id": changed(lambda it: it[0]["data"].pop("session_id")),
+            "here come in_app_resolution, in_app_display": changed(lambda it: it.reverse()),
+            "here come in_app_display": changed(lambda it: it.pop()),
+            "session_id is": ([form, *web], [changed(lambda it: it[0]["data"].pop("session_id"))
+                                             [1][0], form, web[1]]),
+        }
+        for expected, attempt in other.items():
+            for attempts in [(attempt, (web, web)), (late, attempt, (web, web))]:
+                with self.subTest(expected, attempts=len(attempts)):
+                    code, said, entry = self.run_attempts(*attempts)
+                    self.assertEqual(code, 1, said)
+                    self.assertIn(expected, "\n".join(entry["differs"]))
+                    self.assertIn(expected, said)
+
     @needs_both_runners
     def test_the_exit_code_says_whether_anything_differs(self):
         same = ["--only", "modal-escape"]
