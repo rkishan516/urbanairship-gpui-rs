@@ -172,9 +172,17 @@ impl Web {
         (self.on_painted)(is_shown);
     }
 
-    /// The top left corner in the GPUI window.
-    pub(crate) fn origin(&self) -> Option<Point<Pixels>> {
-        self.placed.get().map(|placed| placed.bounds.origin)
+    /// The point of the web view that is nearest to `point`, which counts from its top left
+    /// corner, in the GPUI window.
+    pub(crate) fn nearest(&self, point: Point<Pixels>) -> Option<Point<Pixels>> {
+        let bounds = self.placed.get()?.bounds;
+        let end = bounds.bottom_right();
+        Some((bounds.origin + point).max(&bounds.origin).min(&end))
+    }
+
+    /// Whether the keyboard came to the page and has not left it.
+    pub(crate) fn is_entered(&self) -> bool {
+        self.keyboard.get().is_inside()
     }
 
     /// The element around the web view has focus.

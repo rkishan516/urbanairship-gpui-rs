@@ -78,14 +78,15 @@ impl Input {
                 self.gestures.felt(Instant::now())
             }
             GuestEvent::Gesture => self.gestures.felt(Instant::now()),
+            // The user may have gone elsewhere since.
+            GuestEvent::Leave { .. } if !web.is_entered() => None,
             GuestEvent::Leave { forward } => {
                 self.leave(forward, web.clone(), window, cx);
                 None
             }
             GuestEvent::Wheel { dx, dy, x, y } => {
-                let origin = web.origin()?;
                 let turn = ScrollEvent {
-                    position: origin + point(px(x), px(y)),
+                    position: web.nearest(point(px(x), px(y)))?,
                     delta: ScrollDelta::Pixels(point(px(-dx), px(-dy))),
                     ..ScrollEvent::default()
                 };
