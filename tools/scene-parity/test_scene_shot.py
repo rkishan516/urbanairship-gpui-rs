@@ -23,6 +23,8 @@ from PIL import Image
 REPO = Path(__file__).resolve().parents[2]
 SCENES = REPO / "crates" / "airship-layout" / "tests" / "fixtures" / "scenes"
 MODAL = SCENES / "modal.json"
+# A message that is a web page, which a window without a web view cannot draw.
+WEB_PAGE = SCENES.parent / "messages" / "html-sized-airship.json"
 STAGE = (0x1F, 0x23, 0x29)
 
 _binary = None
@@ -276,6 +278,18 @@ class SceneShot(unittest.TestCase):
         self.assertIn("step 1", result["stopped"])
         self.assertFalse((self.out / "run" / "never.png").exists())
 
+    def test_a_scene_that_cannot_be_drawn_ends_the_run_without_a_picture(self):
+        code, _out, err = run("--scene", WEB_PAGE, "--out", self.out / "run")
+
+        self.assertEqual(code, 1, err)
+        result = self.result(self.out / "run")
+        self.assertEqual([(step["op"], step["ok"]) for step in result["steps"]],
+                         [("wait_for", False)])
+        self.assertIn("cannot be drawn", result["steps"][0]["error"])
+        self.assertIn("step 0", result["stopped"])
+        self.assertEqual(list((self.out / "run").glob("*.png")), [],
+                         "a picture of the empty window would pass for a picture of the scene")
+
     def test_an_unknown_op_stops_the_run_before_it_starts(self):
         flow = self.flow({"op": "wait", "ms": 10}, {"op": "fly", "to": "the moon"})
         code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
@@ -291,6 +305,18 @@ class SceneShot(unittest.TestCase):
 
         self.assertEqual(code, 2)
         self.assertIn("display_type", err)
+
+    def test_a_refused_run_removes_the_result_of_an_earlier_run(self):
+        earlier = self.out / "run" / "result.json"
+        earlier.parent.mkdir()
+        earlier.write_text("{}", encoding="utf-8")
+        not_a_scene = self.out / "nothing.json"
+        not_a_scene.write_text('{"name": "nothing"}', encoding="utf-8")
+
+        code, _out, _err = run("--scene", not_a_scene, "--out", self.out / "run")
+
+        self.assertEqual(code, 2)
+        self.assertFalse(earlier.exists(), "it would pass for the result of this run")
 
     def test_two_at_once_draw_what_each_draws_alone(self):
         banner = SCENES / "banner.json"

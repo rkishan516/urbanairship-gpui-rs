@@ -67,6 +67,14 @@ impl Plan {
             std::fs::read_to_string(file)
                 .map_err(|error| format!("{} cannot be read: {error}", file.display()))
         };
+        // The result of an earlier run would pass for the result of this one.
+        let earlier = args.out.join("result.json");
+        match std::fs::remove_file(&earlier) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{} cannot be removed: {error}", earlier.display()));
+            }
+            _ => {}
+        }
         let dark = args.scheme == Scheme::Dark;
         let (subject, styles, flow) = match &args.source {
             Source::Scene(file) => {

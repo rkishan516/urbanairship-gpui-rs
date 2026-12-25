@@ -31,11 +31,12 @@ const KNOWN_OPS: [&str; 20] = [
 ];
 
 /// Used when `--scene` comes without `--flow`. A scene asks for its images when it is first
-/// drawn, which is why a short wait comes before the wait for them.
+/// drawn, which is why a short wait comes before the wait for them. A scene that does not come
+/// ends the run, because a picture of the empty window would pass for a picture of the scene.
 const SCENE_FLOW: &str = r#"{
   "name": "scene",
   "steps": [
-    {"op": "wait_for", "what": "scene", "timeout_ms": 10000},
+    {"op": "wait_for", "what": "scene", "timeout_ms": 10000, "required": true},
     {"op": "wait", "ms": 500},
     {"op": "wait_for", "what": "idle", "timeout_ms": 20000},
     {"op": "wait", "ms": 1500},
