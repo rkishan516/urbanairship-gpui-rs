@@ -104,6 +104,11 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 - `HostStyle::button_focus_ring` replaces the ring of what is a `<button>` in the web SDK: image buttons,
   stack image buttons, button layouts and toggle layouts. It is what a page says with `button:focus-visible`.
 
+## Light and dark
+
+The web SDK reads the colour scheme of the browser when it opens a scene. The scene keeps its colours
+when the scheme changes, and the next scene has the new ones. Scenes here do the same.
+
 ## What GPUI cannot show
 
 GPUI has neither web views nor videos. `SceneServices::provides` says which of them the host has.

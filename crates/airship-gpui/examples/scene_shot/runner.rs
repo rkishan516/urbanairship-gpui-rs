@@ -394,7 +394,6 @@ impl Run {
                 window
                     .update(cx, |_, window, cx| {
                         let mut options = SceneOptions::new("scene_shot", window);
-                        options.follows_appearance = false;
                         options.environment.dark_mode = color_scheme == Scheme::Dark;
                         let place = Place::of(&layout.presentation);
                         let view =

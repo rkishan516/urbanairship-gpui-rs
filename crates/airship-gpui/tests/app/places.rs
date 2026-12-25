@@ -495,6 +495,36 @@ fn the_app_decides_between_light_and_dark(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_message_keeps_the_colours_it_opened_with(cx: &mut TestAppContext) {
+    let world = fitted();
+    let is_dark = Rc::new(Cell::new(false));
+    let theme = is_dark.clone();
+    let options = world.options().host_style(move |_, _| HostStyle {
+        scheme: Some(if theme.get() {
+            Scheme::Dark
+        } else {
+            Scheme::Light
+        }),
+        ..HostStyle::default()
+    });
+    let mut app = world.launch_with(options, cx);
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    is_dark.set(true);
+    app.window.update(|_, cx| cx.refresh_windows());
+    app.settle();
+    assert_eq!(app.until_seen(OFFER).size.width, px(500.));
+
+    app.click(OFFER);
+    app.until_gone(OFFER);
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    assert_eq!(app.until_seen(OFFER).size.width, px(300.));
+}
+
+#[gpui::test]
 fn the_app_is_asked_how_its_messages_look(cx: &mut TestAppContext) {
     let world = fitted();
     let questions = Rc::new(Cell::new(0));

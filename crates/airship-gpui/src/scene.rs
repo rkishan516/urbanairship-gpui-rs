@@ -15,7 +15,7 @@ use airship::{
 use airship_scene_view::{
     HostNeed, HostStyle, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
-use airship_ui::{ImageLoader, Scheme};
+use airship_ui::ImageLoader;
 use futures::{FutureExt, future::BoxFuture};
 use gpui::{AnyView, App, AppContext, Entity, Global, SharedString, Window};
 use serde_json::{Map, Value};
@@ -124,10 +124,6 @@ pub(crate) fn open(
     options.environment.direction = direction(&locale);
     options.environment.locale = locale.to_string();
     options.environment.breakpoints = sdk.hooks.breakpoints;
-    if let Some(scheme) = sdk.hooks.scheme {
-        options.environment.dark_mode = scheme == Scheme::Dark;
-        options.follows_appearance = false;
-    }
     cx.new(|cx| SceneView::new(layout, options, services, window, cx))
 }
 

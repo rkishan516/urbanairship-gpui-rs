@@ -293,8 +293,8 @@ impl Options {
     /// rings and the colour scheme. Without this they look as on a page that has none.
     ///
     /// Asked each time a scene is drawn, so it can read the theme of the app. After a change,
-    /// draw the windows again with `cx.refresh_windows()`. A scheme in it counts more than
-    /// [`scheme`](Self::scheme).
+    /// draw the windows again with `cx.refresh_windows()`. A scene keeps the colour scheme that
+    /// it opened with. A scheme in it counts more than [`scheme`](Self::scheme).
     pub fn host_style(mut self, style: impl Fn(&Window, &App) -> HostStyle + 'static) -> Self {
         self.hooks.host_style = Rc::new(style);
         self
