@@ -655,14 +655,14 @@ Not there:
 
 Different because of GPUI:
 
-- Views clip to rectangles. Rounded corners are drawn by rounding the content next to them, so content that scrolls through a corner is not cut.
-- Blend modes and parallax are not drawn.
+- Rounded corners cut the boxes, buttons and images that lie or scroll in them. Text, the app's own views, and the border and shadow of a box that crosses a corner are not cut.
+- An animated image that mixes with other layers of a background stands still.
 - The SDK tells screen readers the names, states and errors of its controls, and announces new pages and messages. Nobody has tried it with a screen reader. The app behind a dialog stays visible to them, because GPUI cannot hide it.
 - Each star or number of a score is a tab stop of its own. The arrow keys do not move between them.
 
 Limits that this SDK sets itself:
 
-- An image can take 128 MB of memory once it is decoded. A longer animation is cut to the frames that fit, and a larger SVG is drawn smaller. Other images above the limit are not shown.
+- An image can take 128 MB of memory once it is decoded, and a third more for its smaller copies. A longer animation is cut to the frames that fit, and a larger photo or SVG is kept in a smaller size. A still image of more than 134 million pixels, and an animation with a single frame above the limit, are not shown.
 - A message shows once all its pictures are loaded. If a picture cannot be loaded, or does not arrive within 30 seconds, the message does not show until the app starts again.
 - An SVG image cannot read files or load anything from the network, so pictures and styles that it links to are missing.
 - Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.

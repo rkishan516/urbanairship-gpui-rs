@@ -160,13 +160,15 @@ If the host renders nothing of the SDK, open a window of your own instead.
   border and a shadow follow the corners only while the box lies wholly inside the outline's bounds.
 - `airship_ui::paint_picture(..)` paints an image from a canvas and cuts it like a `RemoteImage`.
 
-## Gradients
+## Gradients and blend modes
 
 - `linear_gradient(..)` takes two stops, and there is no radial one. (S)
 - At an angle that is no multiple of 90 degrees it draws other colours than CSS. (S, W)
 - It mixes colours without regard to their alpha. Half way from red to clear black is a dark red,
   where CSS has a clear red. (S, W)
-- `airship-scene-view` therefore paints each gradient into an image as large as its layer.
+- Whatever GPUI paints covers what is below as far as it is solid. There are no blend modes. (S)
+- `airship-scene-view` therefore paints each gradient into an image as large as its layer, and so it
+  does with layers that mix.
 
 ## Extra windows
 

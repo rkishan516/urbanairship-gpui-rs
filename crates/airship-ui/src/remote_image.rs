@@ -2,6 +2,7 @@ mod copies;
 mod decode;
 mod exact;
 mod frames;
+mod placed;
 mod svg;
 
 use std::{
@@ -19,7 +20,8 @@ use gpui::{
 
 use decode::decode;
 pub use decode::{ImageError, LoadedImage};
-use exact::exact_canvas;
+use exact::{Area, exact_canvas};
+pub use placed::PlacedImage;
 
 use crate::round_clip::{self, RoundedRect};
 
@@ -189,6 +191,23 @@ impl RemoteImage {
             Load::Ready(picture) => Some(picture.loaded.natural_size),
             Load::Loading { .. } | Load::Failed => None,
         }
+    }
+
+    /// The image as it lies on `area` of a screen with `scale` pixels to the point, once loaded.
+    /// Of an animation it is the first frame.
+    pub fn placed(&self, area: Bounds<Pixels>, scale: f32) -> Option<PlacedImage> {
+        let Load::Ready(Picture { loaded, .. }) = &self.load else {
+            return None;
+        };
+        let place = self.fit.place(area, loaded.natural_size);
+        let place = Area {
+            exact: area,
+            painted: area,
+        }
+        .pixels(place, scale);
+        let drawn = place.size.map(|side| side.as_f32() * scale);
+        let copy = loaded.copies.for_size(drawn)[0].clone();
+        Some(PlacedImage { copy, place })
     }
 
     /// Shows another image. Does nothing if `url` is the current one.
@@ -388,16 +407,19 @@ mod tests {
         }
     }
 
+    fn load(bytes: &'static [u8], cx: &mut TestAppContext) -> Entity<RemoteImage> {
+        let loader: ImageLoader = Arc::new(|_| async { Ok(bytes.to_vec()) }.boxed());
+        cx.new(|cx| RemoteImage::new("https://example.com/photo", loader, cx))
+    }
+
     fn show<'a>(
         bytes: &'static [u8],
         width: f32,
         cx: &'a mut TestAppContext,
     ) -> (Entity<RemoteImage>, &'a mut VisualTestContext) {
-        let loader: ImageLoader = Arc::new(|_| async { Ok(bytes.to_vec()) }.boxed());
-        let image = cx.new(|cx| {
-            let mut image = RemoteImage::new("https://example.com/photo", loader, cx);
+        let image = load(bytes, cx);
+        cx.update_entity(&image, |image, cx| {
             image.set_style(|style| style.w(px(width)), cx);
-            image
         });
         let (_, cx) = cx.add_window_view(|_, _| Page(image.clone()));
         cx.run_until_parked();
@@ -424,6 +446,49 @@ mod tests {
         assert_eq!(photo, (ImageState::Ready, Some(natural)));
         // The test window has two pixels for each logical one, so it takes 960.
         assert_eq!(on_the_card(&image, cx), [1840.]);
+    }
+
+    #[gpui::test]
+    fn an_image_is_placed_in_whole_pixels_once_it_is_there(cx: &mut TestAppContext) {
+        let red = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="70">
+            <rect width="100" height="70" fill="red"/>
+        </svg>"#;
+        let image = load(red, cx);
+        cx.update_entity(&image, |image, cx| image.set_fit(ImageFit::Contain, cx));
+        let placed = |cx: &mut TestAppContext| {
+            cx.read_entity(&image, |image, _| {
+                image.placed(bounds(0., 0., 55., 28.), 2.)
+            })
+        };
+        assert_eq!(placed(cx), None);
+        cx.run_until_parked();
+
+        // It is 40 points wide in the middle of 55, from 7.5 to 47.5.
+        let placed = placed(cx).expect("a loaded image");
+        let red_at = |x| placed.colors()(point(px(x), px(14.))) == [1., 0., 0., 1.];
+        assert_eq!(
+            [7.25, 7.75, 47.25, 47.75].map(red_at),
+            [false, true, true, false]
+        );
+    }
+
+    #[gpui::test]
+    fn a_placed_image_is_as_sharp_as_the_screen(cx: &mut TestAppContext) {
+        let stripes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1">
+            <rect width="2" height="1" fill="red"/>
+            <rect x="0.5" width="0.5" height="1" fill="blue"/>
+            <rect x="1.5" width="0.5" height="1" fill="blue"/>
+        </svg>"#;
+        let image = load(stripes, cx);
+        cx.run_until_parked();
+        let placed = cx.read_entity(&image, |image, _| image.placed(bounds(0., 0., 2., 1.), 2.));
+
+        let placed = placed.expect("a loaded image");
+        let (red, blue) = ([1., 0., 0., 1.], [0., 0., 1., 1.]);
+        assert_eq!(
+            [0.25, 0.75, 1.25, 1.75].map(|x| placed.colors()(point(px(x), px(0.5)))),
+            [red, blue, red, blue]
+        );
     }
 
     #[gpui::test]
