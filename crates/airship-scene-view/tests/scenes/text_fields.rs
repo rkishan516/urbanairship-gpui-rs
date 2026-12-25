@@ -6,7 +6,7 @@ use gpui::{TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Host, Scene, full};
+use crate::support::{Host, Scene, full, layout};
 
 /// What a field without a width takes in the font of the tests at 16 px: 19 letters of 9.6 px,
 /// which count as 10, the 24 px of the widest one and 5 px of padding on each side.
@@ -266,6 +266,75 @@ fn caret(scene: &mut Scene<'_>, field: &'static str) -> [f32; 2] {
     });
     assert_eq!(carets.len(), 1, "{carets:?}");
     carets[0]
+}
+
+/// Opens a full text area in a scroll layout whose content is `more` pixels too long. Gives how
+/// far each notch of `wheel` moves the page and the text in the field.
+fn after_wheel(
+    cx: &mut TestAppContext,
+    direction: &str,
+    more: i32,
+    wheel: &[f32],
+) -> Vec<[f32; 2]> {
+    let is_vertical = direction == "vertical";
+    let whole = if is_vertical { 293 } else { 432 };
+    let taken = if is_vertical { 60 } else { 200 };
+    let rest = json!(whole - taken + more);
+    let (width, height) = if is_vertical {
+        (json!(200), rest)
+    } else {
+        (rest, json!(60))
+    };
+    let content = vec![
+        sized(
+            json!(200),
+            json!(60),
+            text_input("notes", "text_multiline", json!({})),
+        ),
+        sized(width, height, empty("#00FF00")),
+    ];
+    let content = list(direction, content);
+    let area = json!({ "type": "scroll_layout", "direction": direction, "view": content });
+    let mut scene = Scene::settled(
+        cx,
+        layout(&json!({
+            "version": 1,
+            "presentation": {
+                "type": "modal",
+                "default_placement": { "size": { "width": 432, "height": 293 } },
+            },
+            "view": form(vec![list("vertical", vec![sized(json!(432), json!(293), area)])]),
+        })),
+    );
+    scene.fill("notes", &["line"; 12].join("\n"));
+    scene.press("ctrl-home");
+    let places = |scene: &mut Scene<'_>| {
+        let page = scene.at("notes").top().as_f32();
+        [page, caret(scene, "notes")[1]]
+    };
+    let mut before = places(&mut scene);
+    let steps = wheel.iter().map(|by| {
+        let middle = scene.at("notes").center();
+        scene.wheel(middle, point(px(0.), px(*by)));
+        let after = places(&mut scene);
+        let moved = [after[0] - before[0], after[1] - before[1]];
+        before = after;
+        moved
+    });
+    steps.collect()
+}
+
+/// Measured with the Web SDK, whose scroll views take the wheel before the browser does.
+#[gpui::test]
+fn the_wheel_over_a_text_area_moves_the_page_until_its_end(cx: &mut TestAppContext) {
+    let steps = after_wheel(cx, "vertical", 3, &[-2., -1., -4., 2.]);
+    assert_eq!(steps, [[-2., 0.], [-1., 0.], [0., -4.], [2., 0.]]);
+}
+
+#[gpui::test]
+fn the_wheel_moves_the_text_when_the_page_cannot_go_down(cx: &mut TestAppContext) {
+    assert_eq!(after_wheel(cx, "vertical", 0, &[-8.]), [[0., -8.]]);
+    assert_eq!(after_wheel(cx, "horizontal", 100, &[-8.]), [[0., -8.]]);
 }
 
 /// How far below the top of the box `selector` the line under the first words in it is.

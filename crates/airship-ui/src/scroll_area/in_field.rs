@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Axis, Bounds, FocusHandle, Hitbox, Pixels, Window, point, px, size};
+use gpui::{
+    AnyElement, App, Axis, Bounds, FocusHandle, Global, Hitbox, Pixels, Window, point, px, size,
+};
 
 use super::bar::{Palette, Sizes};
 use super::{Bar, Inner, ScrollState, listen_to_wheel};
@@ -21,6 +23,25 @@ impl FieldBar {
     pub fn room(self) -> Pixels {
         px(Sizes::of(self.width).map_or(0., |sizes| sizes.bar))
     }
+}
+
+/// The areas around what is painted now that take the wheel before a field in them.
+#[derive(Default)]
+struct First(Vec<(Axis, Rc<Inner>)>);
+
+impl Global for First {}
+
+/// Paints the content of an area that takes the wheel before the fields in it.
+pub(super) fn paint_first(
+    axis: Axis,
+    area: &Rc<Inner>,
+    content: &mut AnyElement,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    cx.default_global::<First>().0.push((axis, area.clone()));
+    content.paint(window, cx);
+    cx.default_global::<First>().0.pop();
 }
 
 pub(crate) struct LaidBar {
@@ -95,8 +116,10 @@ impl ScrollState {
         })
     }
 
-    pub(crate) fn listen_to_wheel(&self, hitbox: &Hitbox, window: &mut Window) {
-        listen_to_wheel(Axis::Vertical, &self.0, hitbox, window);
+    pub(crate) fn listen_to_wheel(&self, hitbox: &Hitbox, window: &mut Window, cx: &App) {
+        let first = cx.try_global::<First>().map(|first| first.0.clone());
+        let first = first.unwrap_or_default();
+        listen_to_wheel(Axis::Vertical, &self.0, hitbox, first, window);
     }
 
     pub(crate) fn paint_bar(&self, laid: &mut LaidBar, window: &mut Window, cx: &mut App) {

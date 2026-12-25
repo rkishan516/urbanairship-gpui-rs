@@ -217,6 +217,7 @@ impl SceneView {
             .bar_width(self.host_style.scrollbar_width)
             .bar_colors(self.host_style.scrollbar_colors)
             .focus_ring(scroll_ring())
+            .wheel_before_fields(true)
             .when_some(child, ScrollArea::child);
         let handle = state.handle().clone();
         let travel = Travel {

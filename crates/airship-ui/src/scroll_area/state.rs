@@ -222,6 +222,13 @@ impl Inner {
         true
     }
 
+    /// Whether [`glide`](Self::glide) has a use for this distance.
+    pub fn can_glide(&self, axis: Axis, distance: f32) -> bool {
+        let gone = self.gone(axis);
+        let is_moving = self.motion.get().is_some_and(|it| it.to() != gone);
+        is_moving || (gone + distance).clamp(0., self.range(axis)) != gone
+    }
+
     /// Tells whether something else has got the focus since the area was drawn.
     pub fn has_new_focus(&self, window: &Window, cx: &App) -> bool {
         let focus = window.focused(cx);

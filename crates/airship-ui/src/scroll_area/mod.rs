@@ -48,6 +48,7 @@ pub struct ScrollArea {
     fills_height: bool,
     is_rtl: bool,
     ring: FocusRing,
+    goes_first: bool,
     child: Option<AnyElement>,
 }
 
@@ -70,6 +71,7 @@ impl ScrollArea {
             fills_height: false,
             is_rtl: false,
             ring: FocusRing::None,
+            goes_first: false,
             child: None,
         }
     }
@@ -100,6 +102,13 @@ impl ScrollArea {
     /// What shows that the area has the keyboard focus, over the bar and below the content.
     pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
         self.ring = ring.into();
+        self
+    }
+
+    /// Takes the wheel over a text field in the content before the field does, as the scroll
+    /// views of the Web SDK do. In a plain web page the field goes first.
+    pub fn wheel_before_fields(mut self, goes_first: bool) -> Self {
+        self.goes_first = goes_first;
         self
     }
 
@@ -325,7 +334,7 @@ impl Element for ScrollArea {
         cx: &mut App,
     ) {
         // Before the content, so that an area inside this one hears of an event first.
-        listen_to_wheel(self.axis, &self.state.0, &placed.whole, window);
+        listen_to_wheel(self.axis, &self.state.0, &placed.whole, Vec::new(), window);
         let bar = placed.bar.as_mut().map(|(track, bar)| {
             track.paint(window, cx);
             let active = bar.active(self.axis, &self.state.0, window);
@@ -336,15 +345,26 @@ impl Element for ScrollArea {
             self.ring
                 .paint(bounds, Corners::default(), false, 1., window);
         }
-        laid.region.paint(window, cx);
+        if self.goes_first {
+            in_field::paint_first(self.axis, &self.state.0, &mut laid.region, window, cx);
+        } else {
+            laid.region.paint(window, cx);
+        }
         if let Some((bar, active)) = bar {
             bar.listen_to_pointer(self.axis, &self.state.0, active, window);
         }
     }
 }
 
-/// What the area does not use goes to what is around it.
-fn listen_to_wheel(axis: Axis, state: &Rc<Inner>, hitbox: &Hitbox, window: &mut Window) {
+/// What the area does not use goes to what is around it. What one of `first` can
+/// use does so at once.
+fn listen_to_wheel(
+    axis: Axis,
+    state: &Rc<Inner>,
+    hitbox: &Hitbox,
+    first: Vec<(Axis, Rc<Inner>)>,
+    window: &mut Window,
+) {
     let hitbox = hitbox.clone();
     let state = state.clone();
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
@@ -352,10 +372,16 @@ fn listen_to_wheel(axis: Axis, state: &Rc<Inner>, hitbox: &Hitbox, window: &mut 
             return;
         }
         let delta = event.delta.pixel_delta(WHEEL_LINE);
-        if delta.along(axis).abs() < delta.along(axis.invert()).abs() {
+        let way = |axis: Axis| {
+            let is_across = delta.along(axis).abs() < delta.along(axis.invert()).abs();
+            (!is_across).then(|| f32::from(-delta.along(axis)))
+        };
+        let goes_first = |(axis, area): &(Axis, Rc<Inner>)| {
+            way(*axis).is_some_and(|way| area.can_glide(*axis, way))
+        };
+        let Some(way) = way(axis).filter(|_| !first.iter().any(goes_first)) else {
             return;
-        }
-        let way = f32::from(-delta.along(axis));
+        };
         let is_used = match event.delta {
             ScrollDelta::Lines(_) => state.glide(axis, way, window, cx),
             ScrollDelta::Pixels(_) => state.jump(axis, way, window),

@@ -267,7 +267,7 @@ impl Element for TextElement {
             }
         });
         if let Some(frame) = &prepaint.frame {
-            rows.listen_to_wheel(frame, window);
+            rows.listen_to_wheel(frame, window, cx);
         }
         if let Some(bar) = &mut prepaint.bar {
             rows.paint_bar(bar, window, cx);
