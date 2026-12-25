@@ -3,8 +3,9 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::{
-    ActionContext, Airship, ConnectionState, Error, EventStream, Feature, MemoryStorage,
-    NotificationDefaults, Permission, PermissionStatus, PushEvent, PushMessage, Result, Storage,
+    ActionContext, Airship, Config, ConnectionState, Credential, Error, EventStream, Feature,
+    MemoryStorage, NotificationDefaults, Permission, PermissionStatus, PushEvent, PushMessage,
+    Result, Site, Storage,
 };
 use airship_core::{Method, testing::TEST_EPOCH_MS};
 use futures::FutureExt;
@@ -354,6 +355,23 @@ async fn without_a_push_service_there_is_no_push() {
         "{refused:?}"
     );
     crate::support::assert_no_violations(&world.server);
+}
+
+#[tokio::test]
+async fn without_a_vapid_key_there_is_no_push() {
+    let world = World::new().await;
+    let app = world.launch_with(|_| {
+        let credential = Credential::Token(world.server.token().into());
+        let site = Site::Custom(world.server.url().parse().unwrap());
+        Config::builder(world.server.app_key(), credential).site(site)
+    });
+    assert!(!app.airship.push().is_supported());
+    let refused = app.wait_for(app.airship.push().register()).await;
+    assert!(
+        matches!(refused, Err(Error::InvalidConfiguration(_))),
+        "{refused:?}"
+    );
+    app.finish().await;
 }
 
 /// The web resolves true or false. Here an error says why the server does not know yet.
