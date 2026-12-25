@@ -18,3 +18,5 @@ cargo run -p airship --example live_check -- --flow tools/flows/desktop-flow.jso
 Steps 17 to 20 of `desktop-flow.json` need a window. `live_check` skips them.
 
 A fresh install has no user to sign out. To run `sign-out.json` on the install of an earlier run, give both runs the same `--storage` directory.
+
+`desktop-flow.json` ends with data collection off. To see what the next start of the same install sends, run `desktop-flow.json` twice with the same `--storage` directory.
