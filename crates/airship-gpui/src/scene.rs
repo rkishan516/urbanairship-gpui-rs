@@ -5,22 +5,21 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 use airship::{
     DisplayOutcome, InAppMessage, Locale, MessageDetails, SceneSession, Scenes,
     layout::{
-        environment::LayoutDirection,
+        environment::{Environment, LayoutDirection},
         legacy::DisplayContent,
         model::{AirshipLayout, AsyncViewAuth},
-        report::Resolution,
-        scene::{AsyncViewError, InputToValidate, InputVerdict, SceneEffect, SceneEvent},
+        scene::{AsyncViewError, InputToValidate, InputVerdict},
     },
 };
 use airship_scene_view::{
     HostNeed, HostStyle, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
-use airship_ui::ImageLoader;
+use airship_ui::{ImageLoader, LoadedImage, Scheme};
 use futures::{FutureExt, future::BoxFuture};
 use gpui::{AnyView, App, AppContext, Entity, EntityId, Global, SharedString, WeakEntity, Window};
 use serde_json::{Map, Value};
 
-use crate::{options::SceneExtensions, sdk::Sdk};
+use crate::{options::SceneExtensions, sdk::Sdk, stage};
 
 const RIGHT_TO_LEFT: [&str; 7] = ["ar", "ckb", "dv", "fa", "he", "ur", "yi"];
 
@@ -145,11 +144,7 @@ pub(crate) fn open(
     let user = airship.channel().id();
     let user = user.as_ref().map_or("", |id| id.as_str());
     let mut options = SceneOptions::new(format!("{}:{user}", message.details.id), window);
-    let locale = airship.locale().get();
-    let chosen = sdk.hooks.layout_direction;
-    options.environment.direction = chosen.unwrap_or_else(|| direction(&locale));
-    options.environment.locale = locale.to_string();
-    options.environment.breakpoints = sdk.hooks.breakpoints;
+    options.environment = as_the_app_wants(options.environment, sdk);
     let scene = cx.new(|cx| SceneView::new(layout, options, services, window, cx));
     let id = scene.entity_id();
     cx.default_global::<ShownMessages>().0.insert(id, message);
@@ -160,7 +155,47 @@ pub(crate) fn open(
     scene
 }
 
-fn direction(locale: &Locale) -> LayoutDirection {
+/// What a scene that opens next will find around it. Without a window it is a guess.
+pub(crate) fn next_environment(cx: &mut App) -> Environment {
+    let window = stage::front_window(cx).or_else(|| cx.windows().first().copied());
+    let around = window.and_then(|window| {
+        let around = window.update(cx, |_, window, cx| {
+            let mut environment = SceneOptions::new("", window).environment;
+            if let Some(scheme) = host_style(window, cx).scheme {
+                environment.dark_mode = scheme == Scheme::Dark;
+            }
+            environment
+        });
+        around.ok()
+    });
+    let around = around.unwrap_or_else(|| {
+        let chosen = cx.global::<Sdk>().hooks.scheme;
+        let scheme = chosen.unwrap_or_else(|| cx.window_appearance().into());
+        Environment {
+            dark_mode: scheme == Scheme::Dark,
+            ..Environment::default()
+        }
+    });
+    as_the_app_wants(around, cx.global::<Sdk>())
+}
+
+fn host_style(window: &Window, cx: &App) -> HostStyle {
+    let hooks = &cx.global::<Sdk>().hooks;
+    let mut style = (hooks.host_style)(window, cx);
+    style.scheme = style.scheme.or(hooks.scheme);
+    style
+}
+
+fn as_the_app_wants(mut environment: Environment, sdk: &Sdk) -> Environment {
+    let locale = sdk.airship.locale().get();
+    let chosen = sdk.hooks.layout_direction;
+    environment.direction = chosen.unwrap_or_else(|| direction(&locale));
+    environment.locale = locale.to_string();
+    environment.breakpoints = sdk.hooks.breakpoints;
+    environment
+}
+
+pub(crate) fn direction(locale: &Locale) -> LayoutDirection {
     if RIGHT_TO_LEFT.contains(&locale.language()) {
         LayoutDirection::RightToLeft
     } else {
@@ -200,26 +235,18 @@ pub(crate) fn outcome(event: &SceneViewEvent) -> Option<DisplayOutcome> {
     }
 }
 
-/// Whether the scene has closed itself. It reported that, and is there only for as long as its
-/// exit animation takes.
-pub(crate) fn is_leaving(view: &Entity<SceneView>, cx: &App) -> bool {
-    dismissed_by_user(view, cx).is_empty()
-}
-
-/// Reports that a scene closed which could not close itself, because it was taken away or its
-/// window is gone. Does nothing for one that is leaving.
-pub(crate) fn report_closed(view: &Entity<SceneView>, session: &SceneSession, cx: &App) {
-    for effect in dismissed_by_user(view, cx) {
-        if let SceneEffect::Report { report, context } = effect {
-            session.report(&report, &context);
-        }
+/// Ends a displayed scene that cannot end itself, because it was taken away, its window is gone
+/// or the app quits. Its last reports go out at once. There is no outcome if it had ended.
+pub(crate) fn end(
+    view: &Entity<SceneView>,
+    session: &SceneSession,
+    cx: &mut App,
+) -> Option<DisplayOutcome> {
+    let events = view.update(cx, |view, cx| view.end(cx));
+    for event in &events {
+        pass_on(event, session);
     }
-}
-
-/// What would follow if the user dismissed the scene now.
-fn dismissed_by_user(view: &Entity<SceneView>, cx: &App) -> Vec<SceneEffect> {
-    let mut state = view.read(cx).state().clone();
-    state.apply(SceneEvent::DismissRequested(Resolution::UserDismissed))
+    events.iter().find_map(outcome)
 }
 
 struct Services {
@@ -235,10 +262,11 @@ impl SceneServices for Services {
     }
 
     fn host_style(&self, window: &Window, cx: &App) -> HostStyle {
-        let hooks = &cx.global::<Sdk>().hooks;
-        let mut style = (hooks.host_style)(window, cx);
-        style.scheme = style.scheme.or(hooks.scheme);
-        style
+        host_style(window, cx)
+    }
+
+    fn loaded_image(&self, url: &str, cx: &App) -> Option<LoadedImage> {
+        cx.try_global::<Sdk>()?.pictures.get(url)
     }
 
     fn validate_input(&self, input: InputToValidate) -> BoxFuture<'static, InputVerdict> {

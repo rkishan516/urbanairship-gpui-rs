@@ -59,12 +59,12 @@ const WINDOW = `
 
 const node = (source, ...args) => ({ file: process.execPath, args: ['-e', source, ...args] });
 
-function programs({ web = 'a b', ours = 'a b', webStep = '', server = SERVER, flowServer = server, webClient = CLIENT, pause = 0, windowStatus = 200, windowSent = 'yes' } = {}) {
+function programs({ web = 'a b', ours = 'a b', webStep = '', server = SERVER, flowServer = server, webClient = CLIENT, pause = 0, windowStatus = 200, windowSent = 'yes', ourClient = CLIENT } = {}) {
   return {
     mock: ({ name }) => node(name === 'small' ? flowServer : server),
     window: ({ out, url, record }) => node(WINDOW, out, record, windowStatus, windowSent, url),
     web: ({ out, kept, language }) => ({ ...node(webClient, out, kept, web, webStep, pause), env: { SEEN_LANGUAGE: language } }),
-    ours: ({ out, kept }) => node(CLIENT, out, kept, ours),
+    ours: ({ out, kept }) => node(ourClient, out, kept, ours),
   };
 }
 
@@ -72,7 +72,10 @@ async function compared(options) {
   const out = mkdtempSync(join(tmpdir(), 'wire-parity-run-'));
   const flows = [{ name: 'small', covers: 'a test', runs: ['flow.json'], ...options.flow }];
   const printed = [];
-  const code = await compareFlows({ flows, allowFor: () => options.allow ?? [], out, programs: programs(options), print: (line) => printed.push(line) });
+  const code = await compareFlows({ flows, allowFor: () => options.allow ?? [], out, programs: programs(options), print: (line) => printed.push(line) }).catch((error) => {
+    removed(out);
+    throw error;
+  });
   const read = (file) => JSON.parse(readFileSync(join(out, file), 'utf8'));
   return { code, printed: printed.join('\n'), out, read };
 }
@@ -160,6 +163,16 @@ test('a client that sent in an earlier run may send nothing in the last one, and
   const accepted = await compared({ flow: { runs }, webClient: QUIET_LATER, allow: [{ endpoint: '*', reason: 'known' }] });
   assert.equal(accepted.code, 2, 'nothing was compared, so nothing is equal');
   for (const { out } of [later, never, accepted]) removed(out);
+});
+
+/** A client that sends nothing in its second run. */
+const SENDS_ONCE = CLIENT.replace("'/requests.jsonl', ", "'/requests.jsonl', out.endsWith('2') ? '' : ");
+
+test('two clients that sent in an earlier run and send nothing in the last one do the same', async () => {
+  const { code, printed, out } = await compared({ flow: { runs: ['first.json', 'second.json'] }, webClient: SENDS_ONCE, ourClient: SENDS_ONCE });
+  assert.equal(code, 0, printed);
+  assert.match(printed, /^small +ok +0 open/m);
+  removed(out);
 });
 
 /** A web client that sends just what the client with a window sends. */

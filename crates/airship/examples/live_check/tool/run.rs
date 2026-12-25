@@ -11,15 +11,15 @@ use std::{
 };
 
 use airship::{
-    Airship, Config, CoreContext, Credential, CustomEvent, DisplayType, Locale, Runtime,
-    ScheduleState, ScheduleStatus, Storage,
+    Airship, AttributeEditor, Config, CoreContext, Credential, CustomEvent, DisplayType, Locale,
+    Runtime, ScheduleState, ScheduleStatus, Storage, TagEditor,
 };
 use airship_core::{FileStorage, ReqwestTransport, SystemClock};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::{
-    flow::{Action, Awaited, Flow, Settings, Step},
+    flow::{Action, AttributeEdit, Awaited, Flow, Settings, Step, TagEdit},
     out::{Output, create_dir},
     project::{self, Project},
     record::{Exchange, Recorder, Stopwatch},
@@ -39,7 +39,8 @@ const CALL_LIMIT: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(750);
 /// A call that only queues its work returns before the SDK sends anything. Each step is given
 /// this long without a request before the next one begins: a request is then listed under the
-/// step that set it off, and it has its answer before the run goes on or ends.
+/// step that set it off, and it has its answer before the run goes on or ends. The SDK gathers
+/// events and edits for longer than this. They leave later, together as in an app.
 const FOLLOW: Duration = Duration::from_millis(150);
 /// A step is not followed for longer than this. A request that takes longer is still listed
 /// under the step in which it started.
@@ -494,6 +495,31 @@ fn not_idle(limit: Duration, in_flight: usize) -> String {
     format!("the SDK was not idle within {ms} ms: {in_the_way}")
 }
 
+fn tag_edit(mut editor: TagEditor, edits: &[TagEdit]) -> airship::Result<()> {
+    for edit in edits {
+        if let Some(tags) = &edit.set {
+            editor = editor.set(&edit.group, tags.iter().cloned());
+        }
+        if !edit.add.is_empty() {
+            editor = editor.add(&edit.group, edit.add.iter().cloned());
+        }
+        if !edit.remove.is_empty() {
+            editor = editor.remove(&edit.group, edit.remove.iter().cloned());
+        }
+    }
+    editor.apply()
+}
+
+fn attribute_edit(mut editor: AttributeEditor, edit: &AttributeEdit) -> airship::Result<()> {
+    for (name, value) in &edit.set {
+        editor = editor.set(name, value.clone());
+    }
+    for name in &edit.remove {
+        editor = editor.remove(name);
+    }
+    editor.apply()
+}
+
 /// One call into the SDK, with the error in words.
 async fn within<T>(call: impl Future<Output = airship::Result<T>>) -> Result<T, String> {
     match tokio::time::timeout(CALL_LIMIT, call).await {
@@ -616,34 +642,38 @@ impl Run<'_> {
             }
             Action::ContactReset => within(sdk.contact().reset()).await?,
             Action::ContactIdentify(id) => within(sdk.contact().identify(id)).await?,
-            Action::ContactAttributes { set, remove } => {
-                let mut edit = sdk.contact().edit_attributes();
-                for (name, value) in set {
-                    edit = edit.set(name, value.clone());
+            Action::ContactTags(edits) => {
+                tag_edit(sdk.contact().edit_tags(), edits).map_err(text)?;
+            }
+            Action::ContactAttributes(edit) => {
+                attribute_edit(sdk.contact().edit_attributes(), edit).map_err(text)?;
+            }
+            Action::ContactSubscriptions { scope, edit } => {
+                let mut editor = sdk.contact().subscriptions().edit();
+                for list in &edit.subscribe {
+                    editor = editor.subscribe(list, *scope);
                 }
-                for name in remove {
-                    edit = edit.remove(name);
+                for list in &edit.unsubscribe {
+                    editor = editor.unsubscribe(list, *scope);
                 }
-                edit.apply().map_err(text)?;
+                editor.apply().map_err(text)?;
             }
             Action::LocaleSet(locale) => sdk.locale().set(locale.clone()).map_err(text)?,
-            Action::ChannelTags {
-                group,
-                set,
-                add,
-                remove,
-            } => {
-                let mut edit = sdk.channel().edit_tags();
-                if let Some(tags) = set {
-                    edit = edit.set(group, tags.iter().cloned());
+            Action::ChannelTags(edits) => {
+                tag_edit(sdk.channel().edit_tags(), edits).map_err(text)?;
+            }
+            Action::ChannelAttributes(edit) => {
+                attribute_edit(sdk.channel().edit_attributes(), edit).map_err(text)?;
+            }
+            Action::ChannelSubscriptions(edit) => {
+                let mut editor = sdk.channel().subscriptions().edit();
+                for list in &edit.subscribe {
+                    editor = editor.subscribe(list);
                 }
-                if !add.is_empty() {
-                    edit = edit.add(group, add.iter().cloned());
+                for list in &edit.unsubscribe {
+                    editor = editor.unsubscribe(list);
                 }
-                if !remove.is_empty() {
-                    edit = edit.remove(group, remove.iter().cloned());
-                }
-                edit.apply().map_err(text)?;
+                editor.apply().map_err(text)?;
             }
             Action::ChannelId { save_as } => {
                 let id = sdk.channel().id().ok_or("there is no channel")?;
@@ -661,6 +691,9 @@ impl Run<'_> {
                 name,
                 value,
                 properties,
+                transaction_id,
+                interaction_type,
+                interaction_id,
             } => {
                 let mut event = CustomEvent::new(name.clone());
                 if let Some(value) = value {
@@ -669,7 +702,50 @@ impl Run<'_> {
                 if !properties.is_empty() {
                     event = event.properties(properties.clone());
                 }
+                if let Some(id) = transaction_id {
+                    event = event.transaction_id(id);
+                }
+                if let Some(kind) = interaction_type {
+                    event = event.interaction_type(kind);
+                }
+                if let Some(id) = interaction_id {
+                    event = event.interaction_id(id);
+                }
                 within(sdk.analytics().track(event)).await?;
+            }
+            Action::Identifiers { add, remove } => {
+                let mut editor = sdk.analytics().associated_identifiers().edit();
+                for (key, value) in add {
+                    editor = editor.add(key, value);
+                }
+                for key in remove {
+                    editor = editor.remove(key);
+                }
+                within(editor.apply()).await?;
+            }
+            Action::FlagGet(name) => {
+                let flag = within(sdk.feature_flags().get(name)).await?;
+                return Ok(Some(format!(
+                    "exists {}, eligible {}",
+                    flag.exists, flag.eligible
+                )));
+            }
+            Action::FlagInteraction(name) => {
+                let flag = within(sdk.feature_flags().get(name)).await?;
+                within(sdk.feature_flags().track_interaction(&flag)).await?;
+            }
+            Action::PreferenceCenterList => {
+                let centers = within(sdk.preference_centers().list()).await?;
+                return Ok(Some(format!("{} preference centers", centers.len())));
+            }
+            Action::PreferenceCenterGet(id) => {
+                let center = within(sdk.preference_centers().get(id)).await?;
+                let found = if center.is_some() {
+                    "found"
+                } else {
+                    "not there"
+                };
+                return Ok(Some(found.to_owned()));
             }
             Action::Wait(time) => tokio::time::sleep(*time).await,
             Action::WaitFor { what, timeout } => return self.wait_for(*what, *timeout).await,

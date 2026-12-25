@@ -1,0 +1,472 @@
+{
+  "scene": {
+    "version": 1,
+    "presentation": {
+      "type": "modal",
+      "dismiss_on_touch_outside": true,
+      "default_placement": {
+        "size": {
+          "width": "80%",
+          "height": 540
+        },
+        "position": {
+          "horizontal": "center",
+          "vertical": "center"
+        },
+        "shade_color": {
+          "default": {
+            "type": "hex",
+            "hex": "#000000",
+            "alpha": 0.5
+          }
+        },
+        "background_color": {
+          "default": {
+            "type": "hex",
+            "hex": "#FFFFFF",
+            "alpha": 1
+          }
+        }
+      }
+    },
+    "view": {
+      "type": "pager_controller",
+      "identifier": "tour",
+      "view": {
+        "type": "linear_layout",
+        "direction": "vertical",
+        "items": [
+          {
+            "size": {
+              "width": "100%",
+              "height": 220
+            },
+            "view": {
+              "type": "pager",
+              "items": [
+                {
+                  "identifier": "welcome",
+                  "view": {
+                    "type": "label",
+                    "text": "Welcome",
+                    "text_appearance": {
+                      "font_size": 16,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#000000",
+                          "alpha": 1
+                        }
+                      },
+                      "alignment": "center",
+                      "font_families": []
+                    }
+                  }
+                },
+                {
+                  "identifier": "middle",
+                  "view": {
+                    "type": "label",
+                    "text": "In the middle",
+                    "text_appearance": {
+                      "font_size": 16,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#000000",
+                          "alpha": 1
+                        }
+                      },
+                      "alignment": "center",
+                      "font_families": []
+                    }
+                  }
+                },
+                {
+                  "identifier": "last",
+                  "view": {
+                    "type": "label",
+                    "text": "The last page",
+                    "text_appearance": {
+                      "font_size": 16,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#000000",
+                          "alpha": 1
+                        }
+                      },
+                      "alignment": "center",
+                      "font_families": []
+                    }
+                  }
+                }
+              ],
+              "disable_swipe": false
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "back",
+              "button_click": [
+                "pager_previous"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Go back",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "next",
+              "button_click": [
+                "pager_next"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Go on",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "finish",
+              "button_click": [
+                "pager_next_or_dismiss"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Finish",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "nothing",
+              "button_click": [],
+              "label": {
+                "type": "label",
+                "text": "Do nothing",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "close",
+              "button_click": [
+                "dismiss"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Close it",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              },
+              "reporting_metadata": {
+                "place": "footer"
+              }
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 44
+            },
+            "view": {
+              "type": "label_button",
+              "identifier": "cancel",
+              "button_click": [
+                "cancel"
+              ],
+              "label": {
+                "type": "label",
+                "text": "Never again",
+                "text_appearance": {
+                  "font_size": 16,
+                  "color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#000000",
+                      "alpha": 1
+                    }
+                  },
+                  "alignment": "center",
+                  "font_families": []
+                }
+              },
+              "background_color": {
+                "default": {
+                  "type": "hex",
+                  "hex": "#DDEEFF",
+                  "alpha": 1
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "runs": {
+    "buttons": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "click",
+        "text": "Go on"
+      },
+      {
+        "op": "wait",
+        "ms": 700
+      },
+      {
+        "op": "click",
+        "text": "Do nothing"
+      },
+      {
+        "op": "wait",
+        "ms": 400
+      },
+      {
+        "op": "click",
+        "text": "Go back"
+      },
+      {
+        "op": "wait",
+        "ms": 700
+      },
+      {
+        "op": "click",
+        "text": "Close it"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "past-the-end": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "click",
+        "text": "Finish"
+      },
+      {
+        "op": "wait",
+        "ms": 700
+      },
+      {
+        "op": "click",
+        "text": "Finish"
+      },
+      {
+        "op": "wait",
+        "ms": 700
+      },
+      {
+        "op": "click",
+        "text": "Finish"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "swipe-and-cancel": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "drag",
+        "from": [
+          350,
+          150
+        ],
+        "to": [
+          130,
+          150
+        ],
+        "steps": 10,
+        "step_ms": 15
+      },
+      {
+        "op": "wait",
+        "ms": 900
+      },
+      {
+        "op": "drag",
+        "from": [
+          130,
+          150
+        ],
+        "to": [
+          350,
+          150
+        ],
+        "steps": 10,
+        "step_ms": 15
+      },
+      {
+        "op": "wait",
+        "ms": 900
+      },
+      {
+        "op": "click",
+        "text": "Never again"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "outside": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "click",
+        "text": "Go on"
+      },
+      {
+        "op": "wait",
+        "ms": 700
+      },
+      {
+        "op": "click",
+        "at": [
+          240,
+          12
+        ]
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ]
+  }
+}

@@ -82,6 +82,7 @@ The channel and contact endpoints take the same body. Empty sections are left ou
 - Numbers and dates are sent as strings, a date in the timestamp form above.
 - A JSON attribute has the key `name#instance`. It must not be empty or contain `exp`, which holds the expiry in epoch seconds. The expiry lies in the future and at most 731 days away. Neither name nor instance may contain `#`. These limits come from the Android SDK and the public docs.
 - `scope` is `app`, `web`, `email` or `sms`. It is present for contacts and absent for channels.
+- Edits wait until none has followed for 500 ms, and then go out in one request each for the channel and the contact. The two share this wait, and it has no upper limit (web). A contact edit goes out at once when an identify or a reset follows it (ours).
 - Pending edits collapse. The last edit of a tag, attribute or list wins. Tags stay in the order of the app, a repeated one at its first place. A `set` replaces all earlier edits of its group. What is added and removed after it stands beside it: `set` of `b` and `a`, then `remove` of `b` sends `{"remove": {"device": ["b"]}, "set": {"device": ["b", "a"]}}`. We take it that the server applies `set` first, as the mock server does (unconfirmed).
 - A `set` without tags names its group with an empty list, which clears the group (ours). The web SDK sends `{"tags": {}}` for it, which names no group.
 
@@ -114,6 +115,7 @@ The channel and contact endpoints take the same body. Empty sections are left ou
 - `token_expires_in` is in milliseconds, counted here from when the request was sent. A token is replaced 30 seconds before it expires.
 - Before the first answer the contact has a locally made UUID, which is sent as `contact_id`.
 - An anonymous contact is sent along with an identify, and the server may answer with the same id or another one. If the contact already has a different named user, a new local UUID is sent instead.
+- Turning contacts off sends one `reset`. Its answer names the contact that is in use when contacts come back, so nothing is sent then.
 - A named user counts as current for 30 days after the identify, after which the same name is sent again.
 - A conflict is reported when the contact id changes or the name is lost, and something was known about the old contact: a named user, delivered or pending edits, or associated channels. Replacing one named user with another by identify is not a conflict. The old name is reported also when it is older than 30 days.
 

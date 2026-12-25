@@ -93,11 +93,11 @@ async fn features_turned_off_without_a_background_task_running_are_forgotten_at_
 async fn a_device_tag_whose_removal_was_not_delivered_is_cleared_on_the_server() {
     let session = Session::with_channel().await;
     tag(&session, "device", "vip");
-    settle().await;
+    session.pass(1).await;
     session.answer(CHANNEL_EDITS, 503, json!({}));
     let editor = session.identity.channel.edit_tags();
     editor.remove("device", ["vip"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     session
         .harness
         .context
@@ -115,7 +115,7 @@ async fn a_device_tag_whose_removal_was_not_delivered_is_cleared_on_the_server()
 async fn clearing_device_tags_late_keeps_those_added_since() {
     let session = Session::with_channel().await;
     tag(&session, "device", "old");
-    settle().await;
+    session.pass(1).await;
     session.answer(UPDATE, 400, json!({}));
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::TagsAndAttributes]).unwrap();
@@ -123,7 +123,7 @@ async fn clearing_device_tags_late_keeps_those_added_since() {
     privacy.enable([Feature::TagsAndAttributes]).unwrap();
     settle().await;
     tag(&session, "device", "new");
-    settle().await;
+    session.pass(1).await;
     session.recover();
     session.pass(24 * 3600).await;
     let updates = session.bodies(UPDATE);
@@ -141,7 +141,7 @@ async fn a_remote_switch_off_holds_the_user_and_the_edits_back_and_keeps_them() 
     tag(&session, "plan", "gold");
     let contact_tags = session.identity.contact.edit_tags();
     contact_tags.add("crm", ["vip"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     session.recover();
     session.harness.transport.clear();
 
@@ -232,7 +232,7 @@ async fn a_withdrawal_forgets_the_user_before_the_server_can_be_told() {
 async fn device_tags_owed_to_a_new_channel_wait_for_a_remote_switch_off_to_end() {
     let session = Session::with_channel().await;
     tag(&session, "device", "vip");
-    settle().await;
+    session.pass(1).await;
     let privacy = session.harness.context.privacy.clone();
     privacy.set_remotely_disabled([Feature::TagsAndAttributes].into());
     session.answer(UPDATE, 409, json!({}));

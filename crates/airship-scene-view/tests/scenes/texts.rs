@@ -39,13 +39,10 @@ fn line(scene: &mut Scene<'_>) -> (f32, f32, f32) {
 }
 
 #[gpui::test]
-fn a_label_that_states_no_alignment_is_in_the_middle(cx: &mut TestAppContext) {
+fn a_label_that_states_no_alignment_is_at_the_start(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(column(vec![underlined(None)])));
     let (left, right, width) = line(&mut scene);
-    assert!(
-        (left - (width - right)).abs() <= 1.,
-        "{left} to {right} of {width}"
-    );
+    assert!(left <= 1. && right < width / 2., "{left} to {right}");
 }
 
 #[gpui::test]
@@ -300,7 +297,11 @@ fn a_link_without_a_colour_of_its_own_is_red_while_the_mouse_is_down(cx: &mut Te
         if let Some(color) = color {
             anchor["color"] = hex(color);
         }
-        let mut scene = linked(cx, json!({ "anchor": anchor }), json!({}));
+        let mut scene = linked(
+            cx,
+            json!({ "anchor": anchor }),
+            json!({ "alignment": "center" }),
+        );
         let free = line_colors(&mut scene);
         let middle = scene.at(LINK).center();
         let button = MouseButton::Left;

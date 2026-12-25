@@ -3,14 +3,15 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 use gpui::{
     AlignSelf, App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase, Display,
     Element, ElementId, Entity, FlexDirection, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, ShapedLine,
-    SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window,
-    fill, point, px, relative, size,
+    HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, Position,
+    ShapedLine, SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle,
+    UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
 use super::{
     LinkPress, SpanStyle, TextSpan,
     layout::{Flow, Mark, Run, Source, TextPlace},
+    placement,
 };
 use crate::{focus_ring::FocusRing, font_features};
 
@@ -22,7 +23,8 @@ pub struct DrawnText(Rc<RefCell<Option<Painted>>>);
 struct Painted {
     flow: Flow,
     source: Rc<Source>,
-    bounds: Bounds<Pixels>,
+    /// The top left of the text, which can be at a part of a device pixel.
+    origin: Point<Pixels>,
     visible: Bounds<Pixels>,
 }
 
@@ -40,7 +42,7 @@ impl DrawnText {
     pub fn place_at(&self, position: Point<Pixels>) -> Option<TextPlace> {
         let drawn = self.0.borrow();
         let drawn = drawn.as_ref()?;
-        drawn.flow.place_at(position - drawn.bounds.origin)
+        drawn.flow.place_at(position - drawn.origin)
     }
 
     /// The part of the text's box that nothing around it cuts off.
@@ -55,9 +57,7 @@ impl DrawnText {
     pub(super) fn link_at(&self, position: Point<Pixels>) -> Option<usize> {
         let drawn = self.0.borrow();
         let drawn = drawn.as_ref()?;
-        drawn
-            .flow
-            .link_at(&drawn.source, position - drawn.bounds.origin)
+        drawn.flow.link_at(&drawn.source, position - drawn.origin)
     }
 
     /// The smallest rectangle around the words of a link, in the window.
@@ -66,12 +66,12 @@ impl DrawnText {
         let Painted {
             flow,
             source,
-            bounds,
+            origin,
             ..
         } = drawn.as_ref()?;
         let parts = flow.link_bounds(source).into_iter();
         let parts = parts.filter(|part| part.0 == link).map(|part| part.1);
-        Some(parts.reduce(|a, b| a.union(&b))? + bounds.origin)
+        Some(parts.reduce(|a, b| a.union(&b))? + *origin)
     }
 }
 
@@ -87,6 +87,8 @@ pub(super) struct RichTextElement {
     /// The press on a link, if links can be clicked.
     pub(super) link_press: Option<Entity<Option<LinkPress>>>,
     pub(super) selection: Option<TextSelection>,
+    /// How far the words are above their place in the layout.
+    pub(super) raised: Pixels,
     /// The link with the keyboard focus, and its ring.
     pub(super) focused_link: Option<(usize, FocusRing)>,
 }
@@ -181,11 +183,13 @@ fn run(
         });
     }
     let rem = window.rem_size();
+    let scale = window.scale_factor();
+    let line_height = style.line_height.to_pixels(style.font_size, rem);
     Run {
         style: style.to_run(range.len()),
         range,
         font_size: style.font_size.to_pixels(rem),
-        line_height: style.line_height.to_pixels(style.font_size, rem),
+        line_height: px(placement::sixty_fourths(line_height.as_f32() * scale) / scale),
         raise: span.raise,
         letter_spacing,
         link,
@@ -263,8 +267,66 @@ fn request_even_rows(extents: Rc<Extents>, window: &mut Window, cx: &mut App) ->
     window.request_layout(parent, [rows], cx)
 }
 
+/// A place in the box of a text, where the words are the same however wide or high they are.
+///
+/// GPUI tells where a box is in whole device pixels. The words of a browser start at the part of
+/// a pixel where the layout puts them. This box is a device pixel wide and high, and the probes in
+/// it are moved by parts of that, so their rounding tells where the place is.
+struct Anchor {
+    /// In parts of the box of the text.
+    at: Point<f32>,
+    pixel: LayoutId,
+    probes: [LayoutId; 5],
+}
+
+impl Anchor {
+    fn request(at: Point<f32>, window: &mut Window, cx: &mut App) -> Self {
+        let inside = |at: Point<f32>, size| {
+            let mut style = Style {
+                position: Position::Absolute,
+                size,
+                ..Default::default()
+            };
+            style.inset.left = relative(at.x).into();
+            style.inset.top = relative(at.y).into();
+            style
+        };
+        // Both edges of a box are rounded, so each box does for two probes.
+        let probes = [0, 1, 2, 3, 4].map(|ix| {
+            let [near, far] = [ix, ix + 5].map(|ix| placement::PROBES[ix]);
+            let side = relative(far - near).into();
+            window.request_layout(inside(point(near, near), size(side, side)), [], cx)
+        });
+        let pixel = px(1. / window.scale_factor()).into();
+        let pixel = window.request_layout(inside(at, size(pixel, pixel)), probes, cx);
+        Self { at, pixel, probes }
+    }
+
+    /// The exact top left of the text whose rounded box is `bounds`.
+    fn origin(&self, bounds: Bounds<Pixels>, window: &mut Window) -> Point<Pixels> {
+        let scale = window.scale_factor();
+        let pixel = window.layout_bounds(self.pixel).origin;
+        let probes = self.probes.map(|probe| window.layout_bounds(probe));
+        let along = |axis: fn(Point<Pixels>) -> Pixels| {
+            let at = |place| axis(place).as_f32() * scale;
+            let [a, b, c, d, e] = probes.map(|probe| at(probe.origin));
+            let [f, g, h, i, j] = probes.map(|probe| at(probe.bottom_right()));
+            let off = placement::off_by(at(pixel), [a, b, c, d, e, f, g, h, i, j]);
+            axis(pixel) + px(off / scale)
+        };
+        let Size { width, height } = bounds.size;
+        let before = point(width * self.at.x, height * self.at.y);
+        point(along(|it| it.x), along(|it| it.y)) - before
+    }
+}
+
+pub(super) struct Requested {
+    source: Rc<Source>,
+    anchor: Anchor,
+}
+
 impl Element for RichTextElement {
-    type RequestLayoutState = Rc<Source>;
+    type RequestLayoutState = Requested;
     type PrepaintState = Vec<Hitbox>;
 
     fn id(&self) -> Option<ElementId> {
@@ -281,27 +343,36 @@ impl Element for RichTextElement {
         _: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, Rc<Source>) {
+    ) -> (LayoutId, Requested) {
         let source = Rc::new(self.source(window));
         let max_lines = self.max_lines;
         let measured = source.clone();
         let fills_height = self.fills_height;
         let row = source.line_height.as_f32() * window.scale_factor();
         let is_whole = (row - row.round()).abs() < 0.001;
-        let layout = if fills_height || is_whole {
-            let mut style = Style::default();
+        let mut style = Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            ..Default::default()
+        };
+        let mut parts = Vec::with_capacity(3);
+        if fills_height || is_whole {
+            let mut words = Style::default();
             if fills_height {
                 style.size.height = relative(1.).into();
+                words.size.height = relative(1.).into();
             }
-            window.request_measured_layout(style, move |known, available, window, _| {
-                let height = known.height.filter(|_| fills_height);
-                let area = size(room(known, available), height);
-                let content = Flow::new(&measured, area, max_lines, window).size();
-                size(
-                    known.width.unwrap_or(content.width),
-                    known.height.unwrap_or(content.height),
-                )
-            })
+            let measure =
+                move |known: Size<Option<Pixels>>, available, window: &mut Window, _: &mut App| {
+                    let height = known.height.filter(|_| fills_height);
+                    let area = size(room(known, available), height);
+                    let content = Flow::new(&measured, area, max_lines, window).size();
+                    size(
+                        known.width.unwrap_or(content.width),
+                        known.height.unwrap_or(content.height),
+                    )
+                };
+            parts.push(window.request_measured_layout(words, measure));
         } else {
             let extents = Rc::new(Extents {
                 source: measured,
@@ -317,16 +388,20 @@ impl Element for RichTextElement {
                 };
                 size(known.width.unwrap_or(extent.size.width), height)
             };
-            let words = window.request_measured_layout(Style::default(), measure);
-            let rows = request_even_rows(extents, window, cx);
-            let style = Style {
-                display: Display::Flex,
-                flex_direction: FlexDirection::Column,
-                ..Default::default()
-            };
-            window.request_layout(style, [words, rows], cx)
+            parts.push(window.request_measured_layout(Style::default(), measure));
+            parts.push(request_even_rows(extents, window, cx));
+        }
+        let across = match window.text_style().text_align {
+            TextAlign::Left => 0.,
+            TextAlign::Center => 0.5,
+            TextAlign::Right => 1.,
         };
-        (layout, source)
+        // Rows that do not fill the height are in the middle of it.
+        let down = if fills_height { 0.5 } else { 0. };
+        let anchor = Anchor::request(point(across, down), window, cx);
+        parts.push(anchor.pixel);
+        let layout = window.request_layout(style, parts, cx);
+        (layout, Requested { source, anchor })
     }
 
     fn prepaint(
@@ -334,10 +409,13 @@ impl Element for RichTextElement {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        source: &mut Rc<Source>,
+        requested: &mut Requested,
         window: &mut Window,
         _: &mut App,
     ) -> Vec<Hitbox> {
+        let source = &requested.source;
+        let mut origin = requested.anchor.origin(bounds, window);
+        origin.y -= self.raised;
         let Size { width, height } = bounds.size;
         let area = size(Some(width), self.fills_height.then_some(height));
         let mut flow = Flow::new(source, area, self.max_lines, window);
@@ -345,7 +423,7 @@ impl Element for RichTextElement {
         let hitboxes = if self.link_press.is_some() {
             flow.link_bounds(source)
                 .into_iter()
-                .map(|(_, link)| window.insert_hitbox(link + bounds.origin, HitboxBehavior::Normal))
+                .map(|(_, link)| window.insert_hitbox(link + origin, HitboxBehavior::Normal))
                 .collect()
         } else {
             Vec::new()
@@ -357,13 +435,13 @@ impl Element for RichTextElement {
                 .map(|(_, area)| area)
                 .reduce(|all, area| all.union(&area))
             {
-                window.request_autoscroll(link + bounds.origin);
+                window.request_autoscroll(link + origin);
             }
         }
         *self.drawn.0.borrow_mut() = Some(Painted {
             flow,
             source: source.clone(),
-            bounds,
+            origin,
             visible: bounds.intersect(&window.content_mask().bounds),
         });
         hitboxes
@@ -373,8 +451,8 @@ impl Element for RichTextElement {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut Rc<Source>,
+        _: Bounds<Pixels>,
+        _: &mut Requested,
         links: &mut Vec<Hitbox>,
         window: &mut Window,
         cx: &mut App,
@@ -383,18 +461,19 @@ impl Element for RichTextElement {
             window.set_cursor_style(CursorStyle::PointingHand, link);
         }
         let drawn = self.drawn.0.borrow();
-        let Some(Painted { flow, source, .. }) = drawn.as_ref() else {
+        let Some(painted) = drawn.as_ref() else {
             return;
         };
-        for mark in flow.marks(bounds.origin) {
+        let (flow, source, origin) = (&painted.flow, &painted.source, painted.origin);
+        for mark in flow.marks(origin) {
             window.paint_quad(mark);
         }
         let words = flow.segments();
-        let words = words.map(|(at, line, height)| (bounds.origin + at, line, height));
+        let words = words.map(|(at, line)| (origin + at, line));
         match &self.selection {
             Some(selection) => {
                 let words: Vec<_> = words.collect();
-                paint_selected(flow, source, selection, bounds.origin, &words, window, cx);
+                paint_selected(flow, source, selection, origin, &words, window, cx);
             }
             None => words.for_each(|it| paint_words(it, window, cx)),
         }
@@ -414,7 +493,7 @@ impl Element for RichTextElement {
             let gap = px(if ring == FocusRing::Auto { 1. } else { 0. });
             let areas = flow.letter_bounds(source).into_iter();
             let areas = areas.filter(|(link, _)| *link == focused).map(|(_, area)| {
-                let area = area + bounds.origin;
+                let area = area + origin;
                 let near = area.origin.map(|it| it.round());
                 let far = area.bottom_right().map(|it| it.round());
                 Bounds::from_corners(near, far).dilate(gap)
@@ -424,9 +503,15 @@ impl Element for RichTextElement {
     }
 }
 
-type Words<'a> = (Point<Pixels>, &'a ShapedLine, Pixels);
+/// Where the baseline of a line starts, and the line.
+type Words<'a> = (Point<Pixels>, &'a ShapedLine);
 
-fn paint_words((origin, line, height): Words<'_>, window: &mut Window, cx: &mut App) {
+fn paint_words((start, line): Words<'_>, window: &mut Window, cx: &mut App) {
+    let scale = window.scale_factor();
+    let baseline = px(placement::painted(start.y.as_f32() * scale) / scale);
+    // In a row as high as this, GPUI puts the baseline at the ascent of the line.
+    let height = line.ascent + line.descent;
+    let origin = point(start.x, baseline - line.ascent);
     // A glyph that cannot be painted is skipped. The rest of the text still is.
     line.paint(origin, height, TextAlign::Left, None, window, cx)
         .ok();
@@ -462,8 +547,8 @@ fn paint_selected(
         }
         window.paint_quad(fill(area, selection.background));
         window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            for (at, line, height) in &row.words {
-                paint_words((origin + *at, line, *height), window, cx);
+            for (at, line) in &row.words {
+                paint_words((origin + *at, line), window, cx);
             }
         });
         top = area.bottom();
@@ -498,6 +583,7 @@ mod tests {
             max_lines: None,
             fills_height: false,
             letter_spacing: px(0.),
+            raised: px(0.),
             link_press: None,
             selection: None,
             focused_link: None,

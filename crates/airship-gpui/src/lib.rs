@@ -131,6 +131,7 @@ mod layer;
 mod lifecycle;
 mod notifications;
 mod options;
+mod pictures;
 mod preferences;
 mod presence;
 mod renderer;

@@ -1,0 +1,302 @@
+"""Compares what a scene reports in the Web SDK with what it reports here.
+
+    python -I tools/scene-parity/events.py --out DIR [CASE...]
+
+CASE is a file as in tools/scene-parity/events/, which are all run when none is given:
+
+    {"scene": {...} or the path of a scene file, beside which it lies,
+     "runs": {"<name>": [steps of a flow once the scene is on screen]}}
+
+Every run is done twice, by drive.mjs in the browser and by scene_shot in a window, each against
+a mock server of its own. The in-app events that reached the two servers are compared: how many
+there are, their order, all their fields, and when they came. Ids that are new in every run count
+as equal when both sides have one. What comes after the last step is left out, because the window
+closes then and the page does not. DIR/events.json holds the events and what differs.
+
+A time counts from the step of the flow that came before, because the two runners need different
+times to find a button. The events at the opening count from the first of them. A time that an
+event names in its body may in addition differ by as much as the runners have moved apart.
+A case waits for more than a second between typing and a button of the form, because the Web SDK
+counts that second from the last key, and the runners need different times to get to the button.
+
+The exit code is 0 when nothing differs, 1 when something does, and 2 when a run did not work.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+# With -I the folder of the script is not searched.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from run_all import HERE, REPO, Mock, Refusal, Running, built
+
+CASES = HERE / "events"
+WEB_REFERENCE = REPO / "tools" / "web-reference" / "drive.mjs"
+TOLERANCE_MS = 100
+ATTEMPTS = 3
+TRIGGER = "show_scene"
+OPENING = [
+    {"op": "create"},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000, "required": True},
+    {"op": "event", "name": TRIGGER},
+    {"op": "wait_for", "what": "scene", "timeout_ms": 10000, "required": True},
+]
+# The user does something in these, and the events that follow are the answer.
+INPUTS = {"click", "drag", "wheel", "type", "key"}
+# Members that are new in every run, or that name the machine. Only their presence is compared.
+RUN_IDS = {"channel_id", "contact_id", "session_id", "trigger_session_id", "message_id",
+           "language", "country"}
+TIMES = {"display_time"}
+
+
+def recorded(path):
+    """The in-app events that a mock server accepted, in the order of their times."""
+    events, trigger = [], None
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        request = json.loads(line)
+        if request["method"] != "POST" or "/warp9" not in request["path"]:
+            continue
+        # A refused batch is sent again in parts.
+        if request["status"] != 200:
+            continue
+        for event in request["body"]:
+            time_ms = float(event["time"]) * 1000
+            if event["type"].startswith("in_app_"):
+                events.append({"type": event["type"], "ms": time_ms, "data": event["data"]})
+            elif event["data"].get("event_name") == TRIGGER:
+                trigger = time_ms
+    if trigger is None:
+        raise Refusal(f"{path} has no {TRIGGER} event")
+    return sorted(events, key=lambda event: event["ms"]), trigger
+
+
+def timed(events, trigger, steps):
+    """The events until the last step, each with the number of the input before it and the time
+    since."""
+    inputs, now = [], None
+    for step in steps:
+        if step["op"] == "event":
+            now = trigger + step["ms"]
+        elif now is not None:
+            now += step["ms"]
+            if step["op"] in INPUTS:
+                inputs.append(now)
+    events = [event for event in events if event["ms"] <= now]
+    opened = events[0]["ms"] if events else 0
+    for event in events:
+        # A step ends a moment after its last input, and the event may be older than that.
+        before = [at for at in inputs if at <= event["ms"] + TOLERANCE_MS]
+        event["step"] = len(before)
+        event["after_ms"] = round(event["ms"] - (before[-1] if before else opened))
+        event["ms"] = round(event["ms"] - opened)
+    return events
+
+
+def leaves(value, path=""):
+    """Every value in `value` with its path."""
+    if isinstance(value, dict) and value:
+        for key, inner in value.items():
+            yield from leaves(inner, f"{path}.{key}" if path else key)
+    elif isinstance(value, list) and value:
+        for index, inner in enumerate(value):
+            yield from leaves(inner, f"{path}[{index}]")
+    else:
+        yield path, value
+
+
+def fields_that_differ(web, here, allowed_ms):
+    web, here = dict(leaves(web)), dict(leaves(here))
+    for path in sorted(web.keys() | here.keys()):
+        name = path.rsplit(".", 1)[-1]
+        if path not in here:
+            yield f"{path} is {json.dumps(web[path])} on web and missing here"
+        elif path not in web:
+            yield f"{path} is {json.dumps(here[path])} here and missing on web"
+        elif name in RUN_IDS or web[path] == here[path]:
+            continue
+        elif name in TIMES and type(web[path]) is type(here[path]):
+            apart = abs(float(web[path]) - float(here[path])) * 1000
+            if apart > allowed_ms:
+                yield (f"{path} is {web[path]} on web and {here[path]} here, "
+                       f"with {round(allowed_ms)} ms allowed")
+        else:
+            yield f"{path} is {json.dumps(web[path])} on web and {json.dumps(here[path])} here"
+
+
+def compared(web, here, tolerance_ms=TOLERANCE_MS):
+    """What differs between two lists of events from `timed`, as sentences."""
+    order = [[event["type"] for event in side] for side in (web, here)]
+    if order[0] != order[1]:
+        return [f"web reports {', '.join(order[0]) or 'nothing'}; "
+                f"here come {', '.join(order[1]) or 'none'}"]
+    told, apart = [], [0]
+    for index, (theirs, ours) in enumerate(zip(web, here)):
+        name = f"{index + 1} {theirs['type']}"
+        if theirs["step"] != ours["step"]:
+            told.append(f"{name}: follows input {theirs['step']} on web and {ours['step']} here")
+        elif abs(theirs["after_ms"] - ours["after_ms"]) > tolerance_ms:
+            told.append(f"{name}: comes after {theirs['after_ms']} ms on web "
+                        f"and after {ours['after_ms']} ms here")
+        apart.append(ours["ms"] - theirs["ms"])
+        allowed = tolerance_ms + max(apart) - min(apart)
+        told += [f"{name}: {what}"
+                 for what in fields_that_differ(theirs["data"], ours["data"], allowed)]
+    return told
+
+
+def cases_of(paths):
+    """Name, scene and steps of every run in the case files."""
+    runs = []
+    for path in map(Path, paths):
+        try:
+            case = json.loads(path.read_text(encoding="utf-8"))
+            scene = case["scene"]
+            if isinstance(scene, str):
+                scene = json.loads((path.parent / scene).read_text(encoding="utf-8"))
+            runs += [(f"{path.stem}-{name}", scene, steps)
+                     for name, steps in case["runs"].items()]
+        except (OSError, ValueError, KeyError) as trouble:
+            raise Refusal(f"{path} is no case: {trouble!r}") from trouble
+    return runs
+
+
+def side(name, scene, steps, out, binaries, running, seconds):
+    """Runs the steps with one of the runners. The answer is its events."""
+    out.mkdir(parents=True, exist_ok=True)
+    # What an earlier run left here would pass for what this run wrote.
+    for earlier in (out / "mock.jsonl", out / "result.json"):
+        earlier.unlink(missing_ok=True)
+    scene_file, flow_file = out / "scene.json", out / "flow.json"
+    scene_file.write_text(json.dumps(scene), encoding="utf-8")
+    flow = json.loads((HERE / "scene-flow.json").read_text(encoding="utf-8"))
+    flow["steps"] = OPENING + steps
+    flow_file.write_text(json.dumps(flow), encoding="utf-8")
+    mock = Mock(running, binaries["mock"], 0, scene_file, out / "mock.jsonl", out / "mock.log")
+    try:
+        values = mock.environment()
+        if name == "web":
+            command = ["node", str(WEB_REFERENCE), "--mock", values["AIRSHIP_SITE"], "--strict"]
+            values["AIRSHIP_SITE"] = "eu"
+        else:
+            command = [binaries["scene_shot"], "--mock", values["AIRSHIP_SITE"],
+                       "--uia-helper", str(HERE / "uia_tree.ps1")]
+        command += ["--flow", str(flow_file), "--out", str(out)]
+        with open(out / "run.log", "w", encoding="utf-8", newline="\n") as log:
+            process = running.start(command, cwd=REPO, env={**os.environ, **values}, stdout=log,
+                                    stderr=subprocess.STDOUT)
+            try:
+                code = process.wait(timeout=seconds)
+            except subprocess.TimeoutExpired as trouble:
+                raise Refusal(f"it did not end within {seconds} seconds") from trouble
+            finally:
+                running.stop(process)
+    finally:
+        mock.stop()
+    said = (out / "run.log").read_text(encoding="utf-8", errors="replace").strip()
+    try:
+        result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as trouble:
+        raise Refusal(f"it wrote no result: {said[-400:]}") from trouble
+    failed = [f"step {step['index']} ({step['op']}): {step['error']}"
+              for step in result["steps"] if not step["ok"]]
+    if failed or code != 0:
+        raise Refusal("; ".join(failed) or f"it ended with {code}: {said[-400:]}")
+    return timed(*recorded(out / "mock.jsonl"), result["steps"])
+
+
+def compare_run(run, options, binaries, running):
+    """Tries a run that differs up to three times. In some scenes the Web SDK reports the display
+    of the form and of the scene now in one order and now in the other, and a machine under load
+    shifts times. What differs in the SDKs differs every time."""
+    for attempt in range(1, ATTEMPTS + 1):
+        entry = compare_once(run, options, binaries, running)
+        entry["attempts"] = attempt
+        if not entry["differs"]:
+            break
+    return entry
+
+
+def compare_once(run, options, binaries, running):
+    name, scene, steps = run
+    entry = {"name": name, "differs": [], "error": None}
+    for which in ("web", "here"):
+        try:
+            entry[which] = side(which, scene, steps, Path(options.out) / name / which, binaries,
+                                running, options.timeout)
+        except (Refusal, OSError) as trouble:
+            entry["error"] = f"{which}: {trouble}"
+            return entry
+    entry["differs"] = compared(entry["web"], entry["here"], options.tolerance_ms)
+    return entry
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(
+        prog="events.py", allow_abbrev=False,
+        description="Compares what a scene reports in the Web SDK with what it reports here.")
+    parser.add_argument("cases", nargs="*", metavar="CASE",
+                        help="a case file (all in tools/scene-parity/events/)")
+    parser.add_argument("--out", required=True, metavar="DIR")
+    parser.add_argument("--only", metavar="TEXT", help="only runs with TEXT in their name")
+    parser.add_argument("--jobs", type=int, default=3, metavar="N",
+                        help="how many runs go on at a time (3)")
+    parser.add_argument("--tolerance-ms", type=int, default=TOLERANCE_MS, metavar="N")
+    parser.add_argument("--timeout", type=int, default=120, metavar="SECONDS",
+                        help="how long one side of a run may take (120)")
+    parser.add_argument("--bin", metavar="FILE",
+                        help="a built scene_shot (SCENE_SHOT_BIN, else cargo builds it)")
+    parser.add_argument("--mock-bin", metavar="FILE",
+                        help="a built airship-mock-server (MOCK_SERVER_BIN, else cargo builds it)")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    try:
+        options = arguments(argv)
+    except SystemExit as stop:
+        return 2 if stop.code else 0
+    running = Running()
+    try:
+        runs = [run for run in cases_of(options.cases or sorted(CASES.glob("*.json")))
+                if (options.only or "") in run[0]]
+        if not runs:
+            raise Refusal("there is nothing to run")
+        binaries = {
+            "scene_shot": options.bin or os.environ.get("SCENE_SHOT_BIN")
+            or built("airship-gpui", "--example", "scene_shot"),
+            "mock": options.mock_bin or os.environ.get("MOCK_SERVER_BIN")
+            or built("airship-mock-server"),
+        }
+        pool = ThreadPoolExecutor(max_workers=max(options.jobs, 1))
+        try:
+            entries = list(pool.map(
+                lambda run: compare_run(run, options, binaries, running), runs))
+        finally:
+            running.stop_all()
+            pool.shutdown(wait=True, cancel_futures=True)
+    except Refusal as refusal:
+        print(f"events: {refusal}", file=sys.stderr)
+        return 2
+
+    (Path(options.out) / "events.json").write_text(
+        json.dumps(entries, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    for entry in entries:
+        if entry["error"]:
+            print(f"{entry['name']}: did not run, {entry['error']}")
+        else:
+            print(f"{entry['name']}: {len(entry['here'])} events, "
+                  f"{len(entry['differs']) or 'no'} differences"
+                  + (f" in attempt {entry['attempts']}" if entry["attempts"] > 1 else ""))
+        for what in entry["differs"]:
+            print(f"  {what}")
+    if any(entry["error"] for entry in entries):
+        return 2
+    return 1 if any(entry["differs"] for entry in entries) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

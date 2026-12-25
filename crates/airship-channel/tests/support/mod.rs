@@ -122,10 +122,14 @@ impl Session {
     }
 
     pub async fn pass(&self, seconds: u64) {
+        self.pass_ms(seconds * 1000).await;
+    }
+
+    pub async fn pass_ms(&self, milliseconds: u64) {
         settle().await;
         self.harness
             .clock
-            .advance(std::time::Duration::from_secs(seconds));
+            .advance(std::time::Duration::from_millis(milliseconds));
         settle().await;
     }
 }

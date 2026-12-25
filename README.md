@@ -151,7 +151,7 @@ fn save_choices(airship: &Airship) -> airship_gpui::Result<()> {
 }
 ```
 
-The channel and the contact have the same editors. `apply` stores the change and returns. The SDK sends it in the background, and tries again when the network is back.
+The channel and the contact have the same editors. `apply` stores the change and returns. The SDK sends it in the background, together with the edits that follow within half a second, and tries again when the network is back.
 
 ## Custom events and screens
 
@@ -195,7 +195,7 @@ async fn shows_new_checkout(airship: Airship) -> airship_gpui::Result<bool> {
 
 `flag.data` holds the variables of the flag. Call `track_interaction` when the user meets the feature.
 
-Create the channel before you ask for a flag. Without one, `get` fails with `Error::MissingChannel` for a flag that depends on the channel or the contact.
+Create the channel before you ask for a flag or a preference center. Without one, both fail with `Error::MissingChannel`.
 
 ## Push notifications
 
@@ -546,7 +546,7 @@ fn with_cart(options: Options) -> Options {
 
 This one needs the crates `async-trait` and `serde_json`. If `before_start` returns an error, the SDK does not start, and `init` returns that error.
 
-An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel`, and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`. A relative URL starts from the address that you gave to `Airship::set_url`. Without one, your handler gets it as it is, and the system cannot open it.
+An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel`, and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`. `airship::is_plain_web_link` says whether an address is an `http` or `https` page without a user name or a password. A relative URL starts from the address that you gave to `Airship::set_url`. Without one, your handler gets it as it is, and the system cannot open it.
 
 For an app with its own routes there is `RouterNavigation::new(base, navigate)`. Install it with `airship.set_navigation_handler(Some(Arc::new(router)))`. It takes the place of `Options::on_open_url`, because there is one handler. `navigate` gets the path below `base` with its query and fragment, and returns a future of a `Result`. The SDK waits for it. When it fails, or when the URL is not below `base`, the SDK opens the URL in the system's browser. A relative URL starts from `base`. The SDK logs the error that `navigate` returns, so leave the query out of it.
 
@@ -639,6 +639,7 @@ Different because of GPUI:
 Limits that this SDK sets itself:
 
 - An image can take 128 MB of memory once it is decoded. A longer animation is cut to the frames that fit, and a larger SVG is drawn smaller. Other images above the limit are not shown.
+- A message shows once all its pictures are loaded. If a picture cannot be loaded, or does not arrive within 30 seconds, the message does not show until the app starts again.
 - An SVG image cannot read files or load anything from the network, so pictures and styles that it links to are missing.
 - Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.
 
@@ -655,24 +656,46 @@ Errors and data:
 - With `disable_analytics`, `set_data_collection_enabled(true)` fails and turns nothing on.
 - `Analytics::is_enabled` is false until there is a channel.
 - After `Airship::set_url`, relative URLs reach your handler as whole URLs, and custom events without an interaction id carry that address.
+- Nothing is fetched before your app asks for a channel. Until then flags and preference centers fail with `Error::MissingChannel`.
+- Edits of tags, attributes, and lists go out half a second after the last one. `Airship::shutdown` sends them at once.
+- A start within five minutes of the last one uses the stored messages, flags, and preference centers.
+- Sessions are reported only if analytics is on when the app starts. Switching analytics on or off sends no registration.
+- Tags, attributes, and lists that your app edits right before `identify` or `contact.reset` go to the contact they were made for. The Web SDK sends them to the next one.
+
+Events of scenes:
+
+- The resolution goes out after the exit motion, and the display time counts that motion. The actions of a button run before.
+- Every end of a scene is reported as `user_dismissed` without a button. Other messages report as before.
+- Taps of buttons that validate or submit a form carry no reporting metadata.
+- The first page event has no form context. The view of the last page comes after the completion of the pager.
+- The result of a form comes before the button tap, and includes untouched texts and checkboxes. Texts are not trimmed, and spaces satisfy a required text.
+- A form without a submit button reports too. A submitted form reports the type that its layout names, and an NPS form without a score reports no result.
 
 What users see:
 
 - On Windows, the system shows the notifications by default. `Options::notifications` brings the cards back.
 - Every `EmbeddedView` with one id shows a copy of the message, and closing one closes all.
 - A message shows even if your app does not draw its custom view, unless you set `Options::require_custom_views`.
+- Text in a scene that names only fonts the computer does not have is in Times New Roman on Windows, or the serif font elsewhere, as in a browser. Register your brand font with GPUI (`cx.text_system().add_fonts`), so that scenes find it.
+- A label in a scene that states no alignment starts at the left, as on the web.
 - Text in a scene without a size is 16 pixels high, `sans-serif` is Arial, and links are blue.
 - A scene that scrolls has a bar 15 pixels wide, and can be reached with tab.
 - The longer side of the window decides which design of a scene shows.
 - An open scene keeps its colors when the window turns light or dark.
 - Banners and modals come and go with the transitions of the Web SDK.
+- A message shows only once all its pictures are loaded. Pictures in `data:` URLs load too.
+- A banner leaves on time, also under the pointer or with the keyboard in it.
+- Checking or handing in a form takes one second, or up to two right after typing. An edit meanwhile takes the press back. The buttons of an invalid form do nothing until an answer changes.
 - Forms have no heading and no success message of their own.
 - All subscription modals share one memory of when they were shown, unless you give them ids.
 
 Code that no longer compiles:
 
 - `SceneOptions::follows_appearance` is gone.
+- `TagGroupMutation` is a struct with `set` and `change` instead of an enum.
 - `SpanStyle` and `RunStyle` have new fields. Add `..Default::default()` where you build one.
+- If you drive `SceneState` yourself, send `SceneEvent::Gone` once the scene has left the screen. `SceneView::end` does it for a view.
+- `FormAnswer::Nested` no longer has the response type in its report.
 - `Transition::enter` and `Transition::exit` are an `Option<TransitionEffect>`, and `ModalPlacement` has the new field `web`.
 
 ## Tests

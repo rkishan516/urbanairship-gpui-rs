@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::SceneState;
 use super::deadline::seconds;
-use super::outcome::Origin;
+use super::outcome::{Origin, Step, Work};
 use super::protocol::SceneEffect;
 use crate::model::{
     AtBoundary, AutomatedAction, NodeId, Outcome, PagerCompletion as CompletionRule,
@@ -341,7 +341,7 @@ impl SceneState {
             from: now,
             until: None,
         });
-        let viewed = Report::PageViewed(PageView {
+        let view = PageView {
             pager_identifier: pager.identifier.clone(),
             page_identifier: item.identifier.clone(),
             page_index: pager.position,
@@ -349,15 +349,37 @@ impl SceneState {
             page_count: pager.page_count(),
             completed: pager.is_completed,
             page_history,
-        });
+        };
+        let is_undecided = pager.completions.is_some() && !pager.is_completed;
         let completion = pager.completion().filter(|_| completes);
         let origin = self.origin(self.pagers[index].node);
-        self.report(viewed, &origin);
-        if let Some(completion) = completion {
-            self.report(completion, &origin);
+        if is_undecided {
+            self.enqueue(&item.on_display, &origin);
+            let pager = index;
+            self.queue.push_back(Work {
+                step: Step::ViewPage { pager, view },
+                origin,
+            });
+        } else {
+            if let Some(completion) = completion {
+                self.report(completion, &origin);
+                self.completing_views.push((view, origin.clone()));
+            } else {
+                self.report(Report::PageViewed(view), &origin);
+            }
+            self.enqueue(&item.on_display, &origin);
         }
-        self.enqueue(&item.on_display, &origin);
         self.advance_pager(index, Duration::ZERO);
+    }
+
+    /// Reports the view of a page whose own actions have run.
+    pub(super) fn report_page_view(&mut self, pager: usize, mut view: PageView, origin: Origin) {
+        view.completed = self.pagers[pager].is_completed;
+        if view.completed {
+            self.completing_views.push((view, origin));
+        } else {
+            self.report(Report::PageViewed(view), &origin);
+        }
     }
 
     /// Lets time pass on the current page and starts the actions that are due.

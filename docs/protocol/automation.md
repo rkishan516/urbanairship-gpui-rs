@@ -164,6 +164,16 @@ deferred content, additional audience check, renderer assets. An unknown constra
 listing is outdated. If the listing stays the same after a refresh, the trigger is given up, as on
 Android. Web would refresh again.
 
+The last step loads every picture that the scene opens with, on all pages: `media` images, images of
+`backgrounds`, and the images of buttons and stacks, each in the variant of `url_selectors` that fits.
+The message shows once they are all there, so its first frame is complete. If one of them cannot be
+loaded, the message does not show and reports nothing, and the picture is not asked for again until
+the app starts anew. Other messages go on. Videos and images that only `view_overrides` name are not
+waited for. Measured with the Web SDK 2.25.2, for messages that cover the app and for embedded ones.
+Two things differ. Web waits for a server that never answers, and lower priorities wait too, while
+this SDK gives a picture 30 seconds. And an image that browsers know but this SDK cannot draw, such as
+AVIF, does not keep the message away. It shows without that picture.
+
 | Miss behaviour | Execution counted | Afterwards |
 | --- | --- | --- |
 | `penalize` (default) | yes | paused or idle |
@@ -297,7 +307,8 @@ histories are folded, oldest first.
 ```
 
 Members of `context` without a value are left out. `page_history` holds the pages before the
-current one. The members below are added next to `id`.
+current one. `reporting_metadata` is missing on the tap of a button that validates or submits a
+form. The members below are added next to `id`.
 
 | Event | Members |
 | --- | --- |
@@ -316,14 +327,16 @@ current one. The members below are added next to `id`.
 
 A resolution is `{"type": "...", "display_time": "2.000"}`, in seconds with three decimals, as a string. Types are
 `button_click` (with `button_id`), `user_dismissed`, `timed_out`, `interrupted`, `control`,
-`message_click`, `variant_control` and `variant_miss`. The Android and iOS SDKs
+`message_click`, `variant_control` and `variant_miss`. Every scene that was shown ends as
+`user_dismissed`, as on web 2.25.2. Only older messages have `button_click`, `timed_out` and
+`message_click`. The Android and iOS SDKs
 send the last three, no web bundle names them, and whether the server takes them from web is
 unconfirmed. Those for messages nobody saw to
 their end (`interrupted`, `control` and the variant ones) have a time of `"0.000"` and carry no layout
 context.
 
-`in_app_pager_completed` follows the page view that completes the pager. One summary per pager
-follows the resolution, except after `timed_out`. A page in `viewed_pages` and `page_history` is
+`in_app_pager_completed` comes before the page view that completes the pager. One summary per pager
+follows the resolution. A page in `viewed_pages` and `page_history` is
 `{"page_identifier": "a", "page_index": 0, "display_time": "3.000"}`.
 
 ```json
@@ -331,6 +344,10 @@ follows the resolution, except after `timed_out`. A page in `viewed_pages` and `
     "s": { "type": "score", "value": 9 },
     "t": { "type": "text_input", "value": "REDACTED", "is_redacted": true } } } } }
 ```
+
+A form with another `response_type` than `nps`, or without one, has `"type": "form"`,
+`"response_type": "user_feedback"` and no `score_id`. `form_response_type` and the context keep what
+the layout says.
 
 Children are `multiple_choice`, `single_choice`, `score`, `toggle`, `text_input`, `email_input`,
 `sms_input`, and nested `form` or `nps`.

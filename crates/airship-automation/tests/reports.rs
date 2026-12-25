@@ -203,13 +203,13 @@ async fn pages() {
     settle().await;
     let reports = device.reports.take();
     assert_eq!(reports.len(), 2);
-    assert_eq!(reports[0].0, "in_app_page_view");
-    assert_eq!(reports[0].1["completed"], true);
-    assert_eq!(reports[1].0, "in_app_pager_completed");
-    assert_eq!(reports[1].1["page_identifier"], "page 1");
-    assert_eq!(reports[1].1["page_index"], 1);
+    assert_eq!(reports[0].0, "in_app_pager_completed");
+    assert_eq!(reports[0].1["page_identifier"], "page 1");
+    assert_eq!(reports[0].1["page_index"], 1);
+    assert_eq!(reports[1].0, "in_app_page_view");
+    assert_eq!(reports[1].1["completed"], true);
     assert_eq!(
-        reports[0].1["context"]["pager"]["page_history"],
+        reports[1].1["context"]["pager"]["page_history"],
         json!([{"page_identifier": "page 0", "page_index": 0, "display_time": "3.000"}])
     );
 
@@ -290,7 +290,7 @@ async fn forms() {
         "secret": {"type": "text_input", "value": "REDACTED", "is_redacted": true},
         "email": {"type": "email_input", "value": "a@b.test"},
         "sms": {"type": "sms_input", "value": "15550100"},
-        "inner": {"type": "nps", "score_id": "s",
+        "inner": {"type": "nps", "response_type": "nps", "score_id": "s",
             "children": {"s": {"type": "score", "value": 9}}},
     });
     assert_eq!(
@@ -310,6 +310,44 @@ async fn forms() {
         body,
         json!({"form_identifier": "f", "form_type": "nps", "form_response_type": "nps"})
     );
+}
+
+#[tokio::test]
+async fn the_response_type_alone_says_what_kind_of_form_was_submitted() {
+    let (device, reporter) = showing(json!({})).await;
+    let feedback = json!({"type": "form", "response_type": "user_feedback", "children": {}});
+    let nps = json!({"type": "nps", "response_type": "nps", "score_id": "s", "children": {}});
+    let cases = [
+        (None, None, Some(&feedback)),
+        (Some("feedback"), None, Some(&feedback)),
+        (Some("feedback"), Some("s"), Some(&feedback)),
+        (Some("nps"), Some("s"), Some(&nps)),
+        (Some("nps"), None, None),
+    ];
+    for (response_type, score_id, expected) in cases {
+        let form = Form {
+            identifier: "f".into(),
+            response_type: response_type.map(Into::into),
+        };
+        let answers = FormAnswers {
+            score_id: score_id.map(Into::into),
+            answers: vec![],
+        };
+        reporter.form_displayed(form.clone());
+        let (_, body, _) = reported(&device).await;
+        assert_eq!(body["form_response_type"], json!(response_type));
+
+        reporter.form_submitted(form, &answers);
+        settle().await;
+        let results = device.reports.take();
+        let result = results.first().map(|(_, body)| &body["forms"]["f"]);
+        assert_eq!(result, expected, "{response_type:?} {score_id:?}");
+
+        reporter.button_tapped("send", None);
+        let (_, _, context) = reported(&device).await;
+        assert_eq!(context["form"]["submitted"], json!(true));
+        assert_eq!(context["form"]["response_type"], json!(response_type));
+    }
 }
 
 #[tokio::test]

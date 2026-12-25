@@ -10,11 +10,11 @@ Each flow runs twice, once with the hosted Web SDK in headless Edge (`tools/web-
 
 ```
 both clients speak en-US
-first-visit              ok       0 open, 29 accepted
-events                   differs  2 open, 33 accepted
+first-visit              ok       0 open, 12 accepted
+events                   differs  2 open, 20 accepted
 ```
 
-The exit code is 0 when no difference is open, 1 when one is open, and 2 when the tool or a flow could not run. A flow also counts as not run when a request was refused or got no answer, when the mock server ended before the flow did, and when a client sent nothing in any run. Its line then says so. A client that sent something in an earlier run may be silent in the last one. What the other client sends then is open, and the flow has no result when nothing is open.
+The exit code is 0 when no difference is open, 1 when one is open, and 2 when the tool or a flow could not run. A flow also counts as not run when a request was refused or got no answer, when the mock server ended before the flow did, and when a client sent nothing in any run. Its line then says so. A client that sent something in an earlier run may be silent in the last one. When both are, they do the same. When only one is, what the other client sends is open, and the flow has no result when nothing is open.
 
 ## What it needs
 
@@ -51,13 +51,13 @@ Without a `FLOW` it runs every flow that is not left out, in about eight minutes
 | `may_fail` | ops that a client may refuse without spoiling the flow |
 | `left_out` | why the flow does not run by default |
 
-`live_check` waits after each step until its requests have ended. The Web SDK does not. So put a `wait` between two steps when their requests must not influence each other.
+`live_check` waits after each step until no request was sent for 150 ms. `drive.mjs` goes straight on. So put a `wait` between two steps when their requests must not influence each other.
 
 This SDK checks an email address 1.5 seconds after the last key, and a button that needs a valid form is disabled until then. The Web SDK lets the button be clicked sooner. So put a longer `wait` between a `type` and the click that sends the form.
 
 ## The allow list
 
-`allow.json` holds the differences that stay. `allow` counts in every flow, `without_window` in the flows that `live_check` runs, `flows.<name>` in one. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons.
+`allow.json` holds the differences that stay. `allow` counts in every flow, `without_window` in the flows that `live_check` runs, `flows.<name>` in one. An entry has the members that `wirediff` reads (`endpoint`, `part`, `kind`, `path`, with `*` for any text) and a `reason`, without which the tool refuses the list. The tool names every entry that accepted nothing, so that the list does not outlive its reasons. An entry about the order of two requests can accept nothing in a single run, because their order depends on the pace.
 
 ## Notes
 

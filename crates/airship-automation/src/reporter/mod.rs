@@ -253,20 +253,25 @@ impl InAppReporter {
         self.record(&state, "in_app_form_display", body);
     }
 
+    /// An NPS form without a `score_id` counts as submitted but has no event, as on web.
     pub fn form_submitted(&self, form: Form, answers: &FormAnswers) {
-        let report = answers.report(form.report_type(), form.response_type.as_deref());
+        let report = answers.report(form.report_type());
+        let is_reported = answers.is_reported(form.report_type());
         let forms = Map::from_iter([(form.identifier.clone(), report)]);
         let mut state = self.0.state.lock();
         state.submitted_forms.insert(form.identifier.clone());
         state.form = Some(form);
+        if !is_reported {
+            return;
+        }
         self.record(&state, "in_app_form_result", json!({ "forms": forms }));
     }
 
-    /// Also reports that the pager was completed, the first time a view says so.
+    /// Reports before it that the pager was completed, the first time a view says so.
     pub fn page_viewed(&self, view: &PageView) {
         let mut state = self.0.state.lock();
         let has_completed = state.pagers.view(view, self.now_ms());
-        let body = json!({
+        let viewed = json!({
             "pager_identifier": view.pager_identifier,
             "page_index": view.page_index,
             "page_count": view.page_count,
@@ -274,7 +279,6 @@ impl InAppReporter {
             "page_identifier": view.page_identifier,
             "completed": state.pagers.is_completed(&view.pager_identifier),
         });
-        self.record(&state, "in_app_page_view", body);
         if has_completed {
             let body = json!({
                 "pager_identifier": view.pager_identifier,
@@ -284,6 +288,7 @@ impl InAppReporter {
             });
             self.record(&state, "in_app_pager_completed", body);
         }
+        self.record(&state, "in_app_page_view", viewed);
     }
 
     pub fn page_swiped(&self, swipe: &PageSwipe) {

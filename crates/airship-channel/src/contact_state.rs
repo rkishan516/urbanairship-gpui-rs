@@ -150,6 +150,9 @@ pub(crate) struct ContactRecord {
     /// The server was asked to tie the channel to a contact, and its answer never arrived.
     #[serde(default)]
     asked: bool,
+    /// The feature is off, and a reset leads or has led to a contact that nobody has used yet.
+    #[serde(default)]
+    given_up: bool,
     #[serde(default)]
     aliases: Vec<Alias>,
 }
@@ -175,6 +178,7 @@ impl ContactRecord {
             associated_channels: Vec::new(),
             ops: Vec::new(),
             asked: false,
+            given_up: false,
             aliases: Vec::new(),
         }
     }
@@ -237,12 +241,17 @@ impl ContactRecord {
     }
 
     /// Gives up the contact because the feature was turned off. All that may be left to do is one
-    /// reset, which unties the channel from the user on the server.
+    /// reset, which unties the channel from the user on the server. The contact it leads to is
+    /// there when the feature comes back.
     pub fn turn_off(&mut self, has_channel: bool, seq: u64) {
         for alias in &mut self.aliases {
             alias.to = None;
         }
+        if self.given_up {
+            return;
+        }
         if has_channel && (self.confirmed || self.asked) {
+            self.given_up = true;
             self.remember(self.id.clone(), None);
             self.leave();
             self.token = None;
@@ -263,6 +272,11 @@ impl ContactRecord {
         } else if !self.is_untouched() {
             self.start_over();
         }
+    }
+
+    /// From now on the contact is in use, so turning the feature off gives it up.
+    pub fn turn_on(&mut self) {
+        self.given_up = false;
     }
 
     /// Forgets which contacts were in use. Reports that name one must be gone by then.

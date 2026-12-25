@@ -298,7 +298,7 @@ impl Field {
                 (*min..=*max).contains(&selected.len()) && (!selected.is_empty() || is_optional)
             }
             Input::Choice { selected, .. } => selected.is_some() || is_optional,
-            Input::Text { text, .. } => !text.trim().is_empty() || is_optional,
+            Input::Text { text, .. } => !text.is_empty() || is_optional,
             Input::Email { text, .. } | Input::Sms { text, .. } if text.trim().is_empty() => {
                 is_optional
             }
@@ -407,7 +407,8 @@ impl Field {
         }
     }
 
-    /// The answer to report. `None` when the user left the field empty.
+    /// The answer to report. Of the fields that the user left empty, web
+    /// reports texts, checkboxes and toggles, and none of the others.
     pub fn answer(&self) -> Option<FormAnswer> {
         let checked = |text: &str| match &self.check {
             Check::Passed(address) => address.clone(),
@@ -415,9 +416,9 @@ impl Field {
         };
         match &self.input {
             Input::Toggle { is_on, .. } => Some(FormAnswer::Toggle(*is_on)),
-            Input::Choices { selected, .. } => (!selected.is_empty()).then(|| {
-                FormAnswer::MultipleChoice(selected.iter().map(|it| it.value.clone()).collect())
-            }),
+            Input::Choices { selected, .. } => Some(FormAnswer::MultipleChoice(
+                selected.iter().map(|it| it.value.clone()).collect(),
+            )),
             Input::Choice { selected, is_score } => selected.as_ref().map(|it| {
                 let value = it.value.clone();
                 if *is_score {
@@ -426,15 +427,11 @@ impl Field {
                     FormAnswer::SingleChoice(value)
                 }
             }),
-            Input::Text { text, .. } | Input::Email { text, .. } | Input::Sms { text, .. }
-                if text.trim().is_empty() =>
-            {
-                None
-            }
+            Input::Email { text, .. } | Input::Sms { text, .. } if text.trim().is_empty() => None,
             Input::Text {
                 is_redacted: true, ..
             } => Some(FormAnswer::RedactedText),
-            Input::Text { text, .. } => Some(FormAnswer::Text(text.trim().to_owned())),
+            Input::Text { text, .. } => Some(FormAnswer::Text(text.clone())),
             Input::Email { text, .. } => Some(FormAnswer::Email(checked(text))),
             Input::Sms { text, .. } => Some(FormAnswer::Sms(checked(text))),
             Input::ChildForm(_) => None,
@@ -457,8 +454,7 @@ impl Field {
             } => attribute_value.clone().filter(|_| *is_on),
             Input::Choice { selected, .. } => selected.as_ref()?.attribute.clone(),
             Input::Text { text, .. } => {
-                let text = text.trim();
-                (!text.is_empty()).then(|| AttributeValue::Text(text.to_owned()))
+                (!text.is_empty()).then(|| AttributeValue::Text(text.clone()))
             }
             Input::Email { .. } | Input::Sms { .. } => match self.answer()? {
                 FormAnswer::Email(address) | FormAnswer::Sms(address) => {

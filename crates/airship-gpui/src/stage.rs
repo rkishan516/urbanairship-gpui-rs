@@ -258,12 +258,6 @@ pub(crate) fn close(cx: &mut App) {
     }
 }
 
-/// The app quits, and nothing more is shown.
-pub(crate) fn is_closed(cx: &App) -> bool {
-    cx.try_global::<Sdk>()
-        .is_some_and(|sdk| sdk.stage.is_closed)
-}
-
 fn show_waiting(cx: &mut App) {
     while let Some(place) = drawn_front(cx) {
         let is_idle = |sdk: &mut Sdk| sdk.stage.waiting.is_empty() || sdk.stage.is_closed;

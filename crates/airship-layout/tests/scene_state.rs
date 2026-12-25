@@ -242,22 +242,22 @@ fn a_button_reports_then_acts_then_dismisses_the_scene() {
     );
     assert_eq!(context.button_identifier.as_deref(), Some("buy"));
     assert_eq!(context.to_json(), Map::new(), "the web SDK names no button");
-    let SceneEffect::Report { report, .. } = &effects[2] else {
-        panic!("{:?}", effects[2]);
-    };
-    assert_eq!(
-        report.body(),
-        json!({ "resolution": {
-            "type": "button_click", "button_id": "buy", "display_time": "2.500"
-        } })
-    );
-    assert_eq!(effects[3], SceneEffect::Dismiss { cancel: false });
-    let SceneEffect::RunActions { actions, .. } = &effects[4] else {
-        panic!("{:?}", effects[4]);
+    assert_eq!(effects[2], SceneEffect::Dismiss { cancel: false });
+    let SceneEffect::RunActions { actions, .. } = &effects[3] else {
+        panic!("{:?}", effects[3]);
     };
     assert_eq!(
         Value::Object(actions.clone()),
         json!({ "add_tags": "buyer" })
+    );
+    let SceneEffect::Report { report, .. } = &effects[4] else {
+        panic!("{:?}", effects[4]);
+    };
+    assert_eq!(
+        report.body(),
+        json!({ "resolution": {
+            "type": "user_dismissed", "display_time": "2.500"
+        } })
     );
     assert_eq!(effects.len(), 5);
 
@@ -313,14 +313,59 @@ fn a_banner_times_out() {
     scene.apply(SceneEvent::Displayed);
     assert_eq!(scene.apply(SceneEvent::Tick(seconds(6))), []);
     let effects = scene.apply(SceneEvent::Tick(seconds(1)));
+    assert_eq!(effects, [SceneEffect::Dismiss { cancel: false }]);
+    let effects = scene.apply(SceneEvent::Gone);
     let SceneEffect::Report { report, .. } = &effects[0] else {
         panic!("{effects:?}");
     };
     assert_eq!(
         report.body(),
-        json!({ "resolution": { "type": "timed_out", "display_time": "7.000" } })
+        json!({ "resolution": { "type": "user_dismissed", "display_time": "7.000" } })
     );
-    assert_eq!(effects[1], SceneEffect::Dismiss { cancel: false });
+}
+
+/// The Web SDK 2.25.2 reports the end 302 to 316 ms after the click, and counts
+/// that time.
+#[test]
+fn a_scene_reports_its_end_when_it_has_left_the_screen() {
+    let close = |id: &str| button(id, json!({ "button_click": ["dismiss"] }));
+    let mut stage = Stage::new(column(vec![close("close"), close("other")]));
+    stage.lingers = true;
+    stage.wait(2.);
+    stage.tap("close");
+    assert_eq!(stage.take_report_types(), ["in_app_button_tap"]);
+    assert!(!stage.scene.is_open());
+    assert_eq!(stage.scene.next_deadline(), None);
+
+    stage.wait(0.3);
+    stage.tap("other");
+    assert_eq!(stage.take(), [], "nothing happens on the way out");
+
+    stage.send(SceneEvent::Gone);
+    assert_eq!(
+        stage.take_reports(),
+        [json!(["in_app_resolution", { "resolution": {
+            "type": "user_dismissed", "display_time": "2.300",
+        } }])]
+    );
+    stage.send(SceneEvent::Gone);
+    assert_eq!(stage.take(), [], "reported once");
+}
+
+#[test]
+fn a_scene_that_is_taken_away_counts_as_dismissed_by_the_user() {
+    let mut stage = Stage::new(label("text", json!({})));
+    stage.wait(2.);
+    stage.send(SceneEvent::Gone);
+    assert!(!stage.scene.is_open());
+    let [SceneEffect::Report { report, context }] = &stage.take()[..] else {
+        panic!("only the end is reported");
+    };
+    assert_eq!(
+        report.body(),
+        json!({ "resolution": { "type": "user_dismissed", "display_time": "2.000" } })
+    );
+    assert_eq!(context.cause, Cause::User);
 }
 
 #[test]

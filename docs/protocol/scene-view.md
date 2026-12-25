@@ -20,7 +20,7 @@ out `SceneEffect`s.
 | Presentation | Drawn as |
 | --- | --- |
 | modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, it takes no focus when it opens, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
-| banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer, during a drag and while it has keyboard focus. |
+| banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time goes on under the pointer, during a drag and while it has keyboard focus, as on the web. |
 | embedded | in place, in the middle of the host's element and by the rules in [layout.md](layout.md), except that a width in points ends at the margins too. It comes and goes at once, whatever `transition` says. Escape is left to the host. |
 
 A modal and a banner are laid out in the window, wherever the host renders the entity. One with an `auto`
@@ -46,9 +46,17 @@ show a modal at all whose `slide` has no `edge` or whose `explode` has no `corne
 from the bottom, and the second fades.
 
 The clock sleeps until `SceneState::next_deadline`, so a scene that waits for the user draws nothing.
-While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden, while the
-host says `set_on_page(false)`, and while a banner is held. It goes on while the window is visible and
-inactive.
+While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden or
+minimized, and while the host says `set_on_page(false)`. It goes on while the window is inactive or
+covered by another one. The web SDK also counts the time in which its tab is hidden.
+
+The clock also counts the way out. The resolution and the pager summaries come at its end, right before
+`SceneViewEvent::Dismissed`. A host whose window closes, or that quits, calls `SceneView::end`, which
+returns these events at once.
+
+`SceneServices::loaded_image` gives the scene an image that the host has loaded before, which is then
+there in the first frame. airship-gpui loads all pictures of a message before it shows it, see
+[automation.md](automation.md#life-of-a-schedule).
 
 A scene does not wait forever for the host. A page goes on without an image or a video after 30 s. A
 check of an address and an async view are given up after 60 s.

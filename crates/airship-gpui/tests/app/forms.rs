@@ -69,9 +69,7 @@ fn a_yes_to_the_prompt_opts_in(cx: &mut TestAppContext) {
         .update(|_, cx| prompt.update(cx, |prompt, cx| prompt.prompt(cx)));
     app.click("accept");
     app.until_gone("alert");
-    app.until("opt-in", |app| {
-        app.airship.push().is_opted_in().then_some(())
-    });
+    app.until_opted_in();
 }
 
 #[gpui::test]
@@ -238,7 +236,5 @@ fn a_yes_to_a_prompt_that_the_app_draws_opts_in(cx: &mut TestAppContext) {
     assert!(!app.sees("alert"));
     app.click("own-yes");
     app.until_gone("own-yes");
-    app.until("opt-in", |app| {
-        app.airship.push().is_opted_in().then_some(())
-    });
+    app.until_opted_in();
 }

@@ -71,12 +71,12 @@ async fn the_loop_rests_after_a_failure_that_left_the_listing_current() {
     remote.start();
     settle().await;
 
-    *identity.inner.is_offline.lock() = true;
+    identity.inner.is_offline.send_replace(true);
     harness.context.app_events.emit(AppEvent::Foreground);
     settle().await;
     harness.clock.advance(Duration::from_secs(16));
     settle().await;
-    *identity.inner.is_offline.lock() = false;
+    identity.inner.is_offline.send_replace(false);
     harness.clock.advance(Duration::from_secs(5));
     settle().await;
 

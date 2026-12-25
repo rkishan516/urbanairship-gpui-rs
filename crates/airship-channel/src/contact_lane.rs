@@ -1,5 +1,7 @@
 //! Delivers contact operations in the order they were queued.
 
+use std::time::Duration;
+
 use airship_core::{ApiRequest, ChannelId, ContactId, Error, Feature, NamedUserId, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -8,7 +10,7 @@ use crate::{
     contact_state::{ContactOp, ContactRecord, ServerContact, Token},
     edits::AudienceEdits,
     engine::{ContactWait, Engine, Queued, State},
-    lanes::{Lane, Step, is_refusal},
+    lanes::{Lane, Step, gathering, is_refusal},
 };
 
 const IDENTIFY_PATH: &str = "/api/contacts/identify/v2_web";
@@ -42,7 +44,7 @@ struct EditRequest {
 }
 
 enum Plan {
-    Idle,
+    Idle(Option<Duration>),
     Identity(IdentityRequest),
     Edit(EditRequest),
 }
@@ -76,15 +78,16 @@ impl IdentityRequest {
 }
 
 impl Engine {
-    pub(crate) async fn contact_step(&self) -> Step {
-        match self.plan_contact() {
-            Plan::Idle => Step::Idle(None),
+    /// `hurry` sends edits without waiting for others to join them.
+    pub(crate) async fn contact_step(&self, hurry: bool) -> Step {
+        match self.plan_contact(hurry) {
+            Plan::Idle(wake_in) => Step::Idle(wake_in),
             Plan::Identity(request) => self.settle_identity(request).await,
             Plan::Edit(request) => self.send_contact_edits(request).await,
         }
     }
 
-    fn plan_contact(&self) -> Plan {
+    fn plan_contact(&self, hurry: bool) -> Plan {
         let now_ms = self.now_ms();
         let mut state = self.state();
         state.contact_failure = None;
@@ -94,9 +97,9 @@ impl Engine {
             state.answer_contact_waiters(|_| true, &refused);
         }
         let Some(channel) = state.channel.id.clone() else {
-            return Plan::Idle;
+            return Plan::Idle(None);
         };
-        let plan = self.next_contact_request(&mut state, channel, contacts_enabled, now_ms);
+        let plan = self.next_contact_request(&mut state, channel, contacts_enabled, now_ms, hurry);
         if matches!(plan, Plan::Identity(_)) {
             state.contact.settle(ContactRecord::note_request);
         }
@@ -109,6 +112,7 @@ impl Engine {
         channel: ChannelId,
         contacts_enabled: bool,
         now_ms: i64,
+        hurry: bool,
     ) -> Plan {
         let contact = &*state.contact;
         let head = contact.ops.first().cloned();
@@ -129,7 +133,7 @@ impl Engine {
             });
         }
         if !contacts_enabled {
-            return Plan::Idle;
+            return Plan::Idle(None);
         }
 
         let resolve = |contact: &ContactRecord| {
@@ -177,6 +181,10 @@ impl Engine {
                 seq,
                 op: ContactOp::Edit { contact, edits },
             }) if self.core.privacy.is_enabled(Feature::TagsAndAttributes) => {
+                let queued = state.contact.ops.len();
+                if !hurry && let Some(rest) = gathering(queued, state.last_edit_ms, now_ms) {
+                    return Plan::Idle(Some(rest));
+                }
                 state.contact_edits_in_flight = Some(seq);
                 Plan::Edit(EditRequest {
                     seq,
@@ -184,7 +192,7 @@ impl Engine {
                     edits,
                 })
             }
-            _ => Plan::Idle,
+            _ => Plan::Idle(None),
         }
     }
 
@@ -193,7 +201,6 @@ impl Engine {
         let outcome = self.ask_identity(&request).await;
 
         let mut state = self.state();
-        let is_given_up = !(self.core.privacy.chosen()).contains(&Feature::Contacts);
         let (step, conflict) = match outcome {
             Ok(answer) => {
                 let contact = ServerContact {
@@ -205,7 +212,7 @@ impl Engine {
                         expires_at_ms: sent_ms.saturating_add(answer.token_expires_in),
                     },
                 };
-                let conflict = accept(&mut state, &request, contact, is_given_up, sent_ms);
+                let conflict = accept(&mut state, &request, contact, sent_ms);
                 if state.channel.id.as_ref() != Some(&request.channel) {
                     // The answer is about a channel that was replaced meanwhile.
                     state.renew_contact_token();
@@ -214,6 +221,7 @@ impl Engine {
             }
             Err(error) if is_refusal(&error) => {
                 tracing::warn!(%error, "the contact request was refused");
+                let is_given_up = !(self.core.privacy.chosen()).contains(&Feature::Contacts);
                 (refuse(&mut state, &request, is_given_up, error), None)
             }
             Err(error) => {
@@ -294,7 +302,6 @@ fn accept(
     state: &mut State,
     request: &IdentityRequest,
     answer: ServerContact,
-    is_given_up: bool,
     now_ms: i64,
 ) -> Option<crate::ContactConflict> {
     let (seq, conflict) = match &request.action {
@@ -330,11 +337,7 @@ fn accept(
         Action::Reset { seq, stand_in } => {
             let conflict = state.contact.settle(|contact| {
                 contact.remove_op(*seq);
-                let conflict = contact.was_reset(stand_in, answer);
-                if is_given_up {
-                    contact.become_provisional();
-                }
-                conflict
+                contact.was_reset(stand_in, answer)
             });
             (*seq, conflict)
         }
