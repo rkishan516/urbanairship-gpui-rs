@@ -319,13 +319,37 @@ The place of a custom view that your app does not provide stays empty. With `Opt
 
 If you port an app from the Web SDK, `airship_gpui::set_custom_view_delegate` may be closer to what you have. It takes a `CustomViewDelegate` at any time, as `setCustomViewDelegate()` does.
 
-`SceneExtensions` also supplies a web view and a video player. This SDK has neither, so it shows no HTML and no video by itself.
-
 Scenes and preference centers are light or dark as the window is. A scene keeps the colors that it opened with, and the next one follows the window again. If your app has a theme of its own, choose with `Options::scheme`. It applies to forms and prompts too.
 
 The language decides whether a scene runs from left to right or from right to left. If your app knows better, say it with `Options::layout_direction`.
 
 Scenes have the focus rings and scroll bars of a browser. `Options::host_style` changes them, where a web page would use its style sheet.
+
+### Web pages and videos
+
+GPUI has no web view and no video player. On Windows the crate `airship-webview` adds both. It shows HTML messages, and the web pages and videos of a scene, inside the window of your app. It needs the WebView2 runtime, which is part of Windows 11.
+
+```rust
+use airship_gpui::{Config, Options};
+use airship_webview::WebContent;
+
+fn start(config: Config, cx: &mut gpui::App) -> airship_gpui::Result<()> {
+    let content = WebContent::new(cx);
+    airship_gpui::init(Options::new(config).scene_extensions(content), cx)?;
+    Ok(())
+}
+```
+
+- `WebContent::extensions` takes your own `SceneExtensions`, so that your translations and custom views stay. Your own web view and video player are used where the crate cannot show any.
+- `WebContent::allow_list` says which addresses may show and which pages get the `UAirship` object. By default every address may show, and only Airship's own pages get the object. A list that you make from the default keeps "every address". Start with an empty list if you want only the addresses that you name. The list judges the address that a message opens. A page may go elsewhere from there, and loses the object if the list does not give it to the new page.
+- `WebContent::data_directory` says where the browser keeps its cookies and its cache.
+- `WebContent::is_available` says whether pages and videos can show on this computer.
+
+The browser lies over what GPUI draws. A button or a text that a scene puts over a page or a video still shows, in a cut-out with the background of the scene around it. A video behind the content of a scene is left out.
+
+`cargo run -p airship-webview --example web_content` opens a window with a button for each kind. The sample `video` needs a video file as second argument.
+
+Without the crate, and on macOS and Linux, a video or a web view in a scene is a button that opens it in the browser, and an HTML message is not shown. You can supply your own views through `SceneExtensions`.
 
 ## Embedded views
 
@@ -569,6 +593,7 @@ A GPUI app needs only `airship-gpui`, which re-exports the others where you need
 | `airship-push` | Web Push messages and the autopush connection |
 | `airship-ui` | GPUI widgets that know nothing about Airship |
 | `airship-scene-view` | Draws scenes |
+| `airship-webview` | Shows web pages and videos of messages inside the window, on Windows |
 | `airship-preference-view` | Draws preference centers |
 | `airship-forms` | The subscription form and the opt-in prompt |
 | `airship-mock-server` | The stand-in for Airship's API, for tests and the demo |
@@ -599,7 +624,7 @@ Not there:
 
 - Region triggers, AI inference in scenes, and dropdowns with several choices.
 - Pushes at the moment they are sent, while the app is not running. They show at the next start unless their time to live is over.
-- A web view and video playback. A video or web view in a scene becomes a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`.
+- A web view and video playback on macOS and Linux. There a video or web view in a scene is a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`. On Windows the crate `airship-webview` shows them inside the window, except for a video behind the content of a scene.
 - The action `rate_app_action`. The SDK skips it like an unknown action.
 - The Message Center, which the Web SDK does not have either.
 - APIs that only mean something in a browser, such as service workers, the secure bridge, AMP, and plugin loading.

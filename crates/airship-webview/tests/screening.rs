@@ -174,6 +174,26 @@ fn a_button_of_the_scene_turns_the_sound_on_and_off() {
 }
 
 #[test]
+fn a_second_press_counts_before_the_player_has_answered_the_first() {
+    let mut screening = ready(&youtube(), PLAYS_BY_ITSELF, switches(true, false));
+
+    assert_eq!(
+        screening.asked(switches(false, true)),
+        [
+            Step::Ask(PlayerCommand::Pause),
+            Step::Ask(PlayerCommand::SetMuted(true))
+        ]
+    );
+    assert_eq!(
+        screening.asked(switches(true, false)),
+        [
+            Step::Ask(PlayerCommand::Play),
+            Step::Ask(PlayerCommand::SetMuted(false))
+        ]
+    );
+}
+
+#[test]
 fn nothing_is_asked_of_a_video_that_does_what_the_scene_wants() {
     let wish = switches(true, false);
     let mut screening = ready(&file(), PLAYS_BY_ITSELF, wish);
@@ -200,33 +220,20 @@ fn the_buttons_of_the_player_are_told_to_the_scene() {
 }
 
 #[test]
-fn a_video_file_without_controls_plays_on_when_something_else_stops_it() {
+fn a_video_without_controls_plays_on_when_something_else_stops_it() {
     let settings = PlayerSettings {
         controls: false,
         ..PLAYS_BY_ITSELF
     };
     let wish = switches(true, false);
-    let mut screening = ready(&file(), settings, wish);
+    for player in [file(), youtube()] {
+        let mut screening = ready(&player, settings, wish);
 
-    assert_eq!(
-        screening.heard(&PlayerEvent::Paused, wish),
-        [Step::Ask(PlayerCommand::Play)]
-    );
-}
-
-#[test]
-fn a_click_stops_a_youtube_video_that_has_no_controls() {
-    let settings = PlayerSettings {
-        controls: false,
-        ..PLAYS_BY_ITSELF
-    };
-    let wish = switches(true, false);
-    let mut screening = ready(&youtube(), settings, wish);
-
-    assert_eq!(
-        screening.heard(&PlayerEvent::Paused, wish),
-        [Step::TellPlaying(false)]
-    );
+        assert_eq!(
+            screening.heard(&PlayerEvent::Paused, wish),
+            [Step::Ask(PlayerCommand::Play)]
+        );
+    }
 }
 
 #[test]
@@ -382,4 +389,50 @@ fn nothing_is_asked_of_a_player_that_is_not_ready() {
     assert_eq!(screening.asked(wish), []);
     assert_eq!(screening.heard(&PlayerEvent::Playing, wish), []);
     assert_eq!(screening.shown(false, wish), []);
+}
+
+#[test]
+fn a_video_stands_still_while_its_story_is_paused_and_the_scene_is_not_told() {
+    let settings = PlayerSettings {
+        restarts: true,
+        ..PLAYS_BY_ITSELF
+    };
+    for wish in [UNSET, switches(true, false)] {
+        let mut screening = ready(&file(), settings, wish);
+
+        assert_eq!(
+            screening.paused(true, wish),
+            [Step::Ask(PlayerCommand::Pause)]
+        );
+        assert_eq!(screening.heard(&PlayerEvent::Paused, wish), []);
+        assert_eq!(screening.paused(true, wish), []);
+        assert_eq!(
+            screening.paused(false, wish),
+            [Step::Ask(PlayerCommand::Play)]
+        );
+        assert_eq!(screening.heard(&PlayerEvent::Playing, wish), []);
+    }
+}
+
+#[test]
+fn a_video_that_the_user_stopped_does_not_start_with_its_story() {
+    let mut screening = ready(&file(), PLAYS_BY_ITSELF, UNSET);
+    screening.heard(&PlayerEvent::Paused, UNSET);
+
+    assert_eq!(screening.paused(true, UNSET), []);
+    assert_eq!(screening.paused(false, UNSET), []);
+}
+
+#[test]
+fn the_user_can_start_a_video_in_a_paused_story() {
+    let wish = switches(true, false);
+    let mut screening = ready(&file(), PLAYS_BY_ITSELF, wish);
+    screening.paused(true, wish);
+
+    assert_eq!(
+        screening.heard(&PlayerEvent::Playing, wish),
+        [Step::TellPlaying(true)]
+    );
+    assert_eq!(screening.asked(wish), []);
+    assert_eq!(screening.paused(false, wish), []);
 }

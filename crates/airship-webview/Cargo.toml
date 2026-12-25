@@ -9,15 +9,18 @@ publish.workspace = true
 
 [dependencies]
 airship-gpui = { path = "../airship-gpui" }
+futures.workspace = true
 gpui.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
-futures.workspace = true
 # A hidden window in which a web view is made before it moves into a GPUI window.
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 tracing.workspace = true
+# The error of `wry` when an app quits while a web view is made is one of this crate.
+webview2-com = "0.39"
 winsafe.workspace = true
 wry.workspace = true
 

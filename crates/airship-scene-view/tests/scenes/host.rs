@@ -4,12 +4,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use airship_layout::legacy::DisplayContent;
-use airship_layout::model::{AirshipLayout, View};
+use airship_layout::model::{
+    AirshipLayout, HorizontalPosition, MediaFit, Position, VerticalPosition, View,
+};
 use airship_layout::report::Resolution;
 use airship_layout::scene::AsyncViewError;
 use airship_scene_view::{
-    HostArea, HostAreaFollower, HostView, NotDisplayable, Obstacle, SceneViewEvent, VideoPlayer,
-    can_display,
+    HostArea, HostAreaFollower, HostPlace, HostView, NotDisplayable, Obstacle, SceneViewEvent,
+    VideoPlayer, can_display,
 };
 use gpui::{
     AnyView, Bounds, Context, IntoElement, Pixels, Render, TestAppContext, Window, div, point,
@@ -147,6 +149,17 @@ fn a_page_and_a_video_open_outside(cx: &mut TestAppContext) {
     }
 }
 
+#[test]
+fn the_reason_against_a_page_leaves_out_what_follows_its_path() {
+    let obstacle = Obstacle::WebPage {
+        url: "https://example.com/message?user=user-1#top".into(),
+    };
+    assert_eq!(
+        obstacle.to_string(),
+        "there is no web view to show https://example.com/message"
+    );
+}
+
 #[gpui::test]
 fn an_html_message_needs_a_web_view(cx: &mut TestAppContext) {
     let message = || {
@@ -158,7 +171,16 @@ fn an_html_message_needs_a_web_view(cx: &mut TestAppContext) {
     let reason = NotDisplayable {
         obstacles: vec![Obstacle::WebPage { url }],
     };
-    assert_eq!(can_display(&message(), &Host::default()), Err(reason));
+    assert_eq!(
+        can_display(&message(), &Host::default()),
+        Err(reason.clone())
+    );
+    let host = Host {
+        provides_web_view: true,
+        denied_page: Some("https://example.com/message"),
+        ..Host::default()
+    };
+    assert_eq!(can_display(&message(), &host), Err(reason));
     let host = Host {
         provides_web_view: true,
         host_view: Some(Box::new(|wanted, _, cx| {
@@ -351,8 +373,6 @@ fn a_video_player_of_the_host_follows_the_scene(cx: &mut TestAppContext) {
     );
     let view = json!({ "type": "video_controller", "identifier": "videos", "view": view });
     let mut scene = Scene::with(cx, full(view), host, |_| {});
-    assert!(scene.has("still"));
-    scene.click("play");
     assert!(scene.has("playing"));
     let player = player.borrow_mut().take().unwrap();
     assert_eq!(player.url, "https://example.com/video.mp4");
@@ -360,7 +380,68 @@ fn a_video_player_of_the_host_follows_the_scene(cx: &mut TestAppContext) {
         .cx
         .update(|window, cx| player.set_playing(false, window, cx));
     scene.cx.run_until_parked();
-    assert!(scene.has("Paused"));
+    assert!(scene.has("still") && scene.has("Paused"));
+    scene.click("play");
+    assert!(scene.has("playing") && !scene.has("Paused"));
+}
+
+#[gpui::test]
+fn a_video_player_of_the_host_knows_its_fit_and_whether_its_story_is_paused(
+    cx: &mut TestAppContext,
+) {
+    let player = Rc::new(RefCell::new(None));
+    let made = player.clone();
+    let host = Host {
+        provides_video: true,
+        host_view: Some(Box::new(move |wanted, _, cx| {
+            let HostView::Video(video) = wanted else {
+                return None;
+            };
+            *made.borrow_mut() = Some(video.clone());
+            Some(AnyView::from(cx.new(|_| Player { video })))
+        })),
+        ..Host::default()
+    };
+    let clip = json!({
+        "type": "media", "media_type": "video", "url": "https://example.com/video.mp4",
+        "media_fit": "fit_crop", "position": { "horizontal": "start", "vertical": "top" },
+    });
+    let page = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!(200), clip),
+            sized(
+                json!("100%"),
+                json!(30),
+                button("halt", json!({ "button_click": ["pager_pause"] })),
+            ),
+            sized(
+                json!("100%"),
+                json!(30),
+                button("resume", json!({ "button_click": ["pager_resume"] })),
+            ),
+        ],
+    );
+    let story = json!({
+        "type": "pager_controller", "identifier": "story",
+        "view": { "type": "pager", "items": [{ "identifier": "one", "view": page }] },
+    });
+    let mut scene = Scene::with(cx, full(story), host, |_| {});
+    let player = player.borrow_mut().take().unwrap();
+
+    assert_eq!(player.fit, MediaFit::FitCrop);
+    assert_eq!(
+        player.position,
+        Some(Position {
+            horizontal: HorizontalPosition::Start,
+            vertical: VerticalPosition::Top,
+        })
+    );
+    assert!(!scene.cx.update(|_, cx| player.is_held(cx)));
+    scene.click("halt");
+    assert!(scene.cx.update(|_, cx| player.is_held(cx)));
+    scene.click("resume");
+    assert!(!scene.cx.update(|_, cx| player.is_held(cx)));
 }
 
 /// What the host heard about the place of its view, in order.
@@ -599,4 +680,160 @@ fn a_host_view_at_two_places_hears_of_one(cx: &mut TestAppContext) {
     assert_eq!(show(vec![("lower", 80.)]), area(0., 80.));
     assert_eq!(show(vec![]), None);
     assert_eq!(show(vec![("upper", 50.)]), area(0., 50.));
+}
+
+/// A host with a web view, and the place that the scene gave to it.
+fn pages(place: &Rc<RefCell<Option<HostPlace>>>) -> Host {
+    let given = place.clone();
+    Host {
+        provides_web_view: true,
+        host_view: Some(Box::new(move |wanted, _, cx| {
+            let HostView::Web { place, .. } = wanted else {
+                return None;
+            };
+            *given.borrow_mut() = Some(place);
+            Some(AnyView::from(cx.new(|_| Map)))
+        })),
+        ..Host::default()
+    }
+}
+
+fn web_page() -> Value {
+    json!({ "type": "web_view", "url": "https://example.com/page" })
+}
+
+/// Views over each other, each with its width and height at the upper left.
+fn stack(views: Vec<(Value, Value, Value)>) -> AirshipLayout {
+    let items = views.into_iter().map(|(width, height, view)| {
+        let position = json!({ "horizontal": "start", "vertical": "top" });
+        merged(sized(width, height, view), json!({ "position": position }))
+    });
+    full(json!({ "type": "container", "items": items.collect::<Vec<_>>() }))
+}
+
+fn whole(view: Value) -> (Value, Value, Value) {
+    (json!("100%"), json!("100%"), view)
+}
+
+fn covers(place: &Rc<RefCell<Option<HostPlace>>>) -> Vec<Bounds<Pixels>> {
+    let place = place.borrow();
+    let covers = place.as_ref().expect("no host view was made").covers();
+    covers.iter().map(|cover| cover.visible).collect()
+}
+
+#[gpui::test]
+fn a_host_view_hears_what_the_scene_paints_over_it(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let rounded =
+        json!({ "border": { "radius": 12, "stroke_width": 2, "stroke_color": hex("#FF0000") } });
+    let clear = json!({ "type": "container", "items": [
+        merged(sized(json!(90), json!(60), label("Text")),
+            json!({ "position": { "horizontal": "end", "vertical": "bottom" } })),
+    ] });
+    let layout = stack(vec![
+        whole(label("Under")),
+        whole(web_page()),
+        (json!(48), json!(48), button("close", rounded)),
+        whole(clear),
+    ]);
+    let mut scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let button = scene.at("close");
+    assert_eq!(covers(&place)[0], button);
+    assert!(covers(&place).contains(&scene.at("Text")));
+    let page = scene.at("web_view");
+    assert!(
+        !covers(&place).contains(&page),
+        "a clear container hides it"
+    );
+
+    let cover = place.borrow().as_ref().unwrap().covers()[0];
+    assert_eq!((cover.bounds, cover.corners.top_left), (button, px(12.)));
+}
+
+#[gpui::test]
+fn only_an_opaque_background_covers_a_host_view(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let mut shade = empty("#000000");
+    shade["background_color"]["default"]["alpha"] = json!(0.5);
+    let layout = stack(vec![
+        whole(web_page()),
+        whole(shade),
+        (json!(50), json!(40), empty("#000000")),
+        (
+            json!(30),
+            json!(20),
+            json!({ "type": "container", "items": [], "backgrounds": [
+            { "type": "color", "color": hex("#000000") },
+        ] }),
+        ),
+    ]);
+    let scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let corner = place
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .shape()
+        .unwrap()
+        .bounds
+        .origin;
+    let patch = |width, height| Bounds::new(corner, size(px(width), px(height)));
+    assert_eq!(covers(&place), [patch(50., 40.), patch(30., 20.)]);
+    drop(scene);
+}
+
+#[gpui::test]
+fn what_moves_over_a_host_view_covers_it_where_it_is(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let pages_of = |name: &str| json!({ "identifier": name, "view": label(name) });
+    let pager = json!({ "type": "pager", "items": [pages_of("one"), pages_of("two")] });
+    let next = button("next", json!({ "button_click": ["pager_next"] }));
+    let tour = json!({ "type": "pager_controller", "identifier": "tour", "view": {
+        "type": "container", "items": [
+            merged(sized(json!("100%"), json!("100%"), pager),
+                json!({ "position": { "horizontal": "start", "vertical": "top" } })),
+            merged(sized(json!(60), json!(30), next),
+                json!({ "position": { "horizontal": "center", "vertical": "bottom" } })),
+        ],
+    } });
+    let layout = stack(vec![whole(web_page()), whole(tour)]);
+    let mut scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let page = scene.at("web_view");
+    assert!(covers(&place).contains(&scene.at("one")));
+    let at_rest = covers(&place).len();
+    scene.click("next");
+    scene.wait(0.1);
+    let (one, two) = (scene.at("one"), scene.at("two"));
+    assert!(
+        one.left() < page.left() && two.left() > page.left(),
+        "it does not move"
+    );
+    let seen = covers(&place);
+    assert!(
+        seen.contains(&one.intersect(&page)),
+        "{seen:?} without {one:?}"
+    );
+    assert!(
+        seen.contains(&two.intersect(&page)),
+        "{seen:?} without {two:?}"
+    );
+    scene.wait(1.);
+    assert!(covers(&place).contains(&scene.at("two")));
+    assert_eq!(
+        covers(&place).len(),
+        at_rest,
+        "the page that left still covers"
+    );
+}
+
+#[gpui::test]
+fn a_host_view_hears_how_round_its_place_is(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let border =
+        json!({ "border": { "radius": 20, "stroke_width": 4, "stroke_color": hex("#FF0000") } });
+    let layout = stack(vec![(json!(200), json!(100), merged(web_page(), border))]);
+    let mut scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let shape = place.borrow().as_ref().unwrap().shape().unwrap();
+    assert_eq!(shape.bounds, scene.at("map"));
+    assert_eq!(shape.corners.top_left, px(16.));
+    assert_eq!(shape.corners.bottom_right, px(16.));
 }

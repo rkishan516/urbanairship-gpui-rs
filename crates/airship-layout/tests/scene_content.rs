@@ -63,6 +63,22 @@ fn buttons_steer_the_videos_that_the_controller_names() {
 }
 
 #[test]
+fn videos_of_a_controller_play_without_sound_until_something_else_is_asked() {
+    let stage = Stage::new(videos(
+        json!({ "video_scope": ["inside"] }),
+        vec![video("inside"), video("outside")],
+    ));
+    assert_eq!(
+        playback(&stage, "inside"),
+        VideoPlayback {
+            is_playing: Some(true),
+            is_muted: Some(true)
+        }
+    );
+    assert_eq!(playback(&stage, "outside"), VideoPlayback::default());
+}
+
+#[test]
 fn controllers_of_one_group_share_a_switch() {
     let group = || json!({ "play_group": { "identifier": "all" } });
     let mut stage = Stage::new(column(vec![
@@ -80,7 +96,7 @@ fn controllers_of_one_group_share_a_switch() {
     assert_eq!(playback(&stage, "second").is_playing, Some(false));
     stage.tap("sound");
     assert_eq!(playback(&stage, "first").is_muted, Some(false));
-    assert_eq!(playback(&stage, "second").is_muted, None);
+    assert_eq!(playback(&stage, "second").is_muted, Some(true));
 }
 
 #[test]

@@ -138,6 +138,9 @@ impl SceneView {
         let drawn: Vec<_> = drawn.into_iter().filter(|it| is_drawn(it.1)).collect();
         let (mixed, plain) = drawn.split_at(mixing(&drawn));
         let mut layers = Vec::new();
+        if drawn.iter().any(|(_, it)| self.is_opaque(it)) {
+            layers.extend(self.cover_marker(slot.corners, 0.));
+        }
         let plain = match self.mix_colors(mixed) {
             Some(color) => {
                 let layer = style::round(area(Way::Down, WITHIN), slot.corners);
@@ -176,6 +179,19 @@ impl SceneView {
             layers.push(round_clip(layer.opacity(opacity(background))).into_any_element());
         }
         layers
+    }
+
+    /// Whether nothing under `background` shows through it, as far as the layout says.
+    fn is_opaque(&self, background: &Background) -> bool {
+        let is_opaque = |color| self.state.color(color).alpha >= 1.;
+        opacity(background) >= 1.
+            && match &background.fill {
+                BackgroundFill::Color { color } => is_opaque(color),
+                BackgroundFill::Gradient { gradient } => {
+                    gradient.stops.iter().all(|stop| is_opaque(&stop.color))
+                }
+                BackgroundFill::Media(_) => true,
+            }
     }
 
     /// The one colour that layers of plain colours make together. A colour

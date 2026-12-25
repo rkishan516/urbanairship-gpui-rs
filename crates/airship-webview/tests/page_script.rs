@@ -92,6 +92,33 @@ fn a_page_at_another_address_does_not_get_the_bridge() {
 }
 
 #[test]
+fn a_page_cannot_pass_for_another_one() {
+    let bridge = page_script(ADDRESS, &PageEnvironment::default());
+    let deceit = format!(
+        "String.prototype.split = () => [{}];\n",
+        Value::from(ADDRESS)
+    );
+
+    for (name, address) in [
+        ("deceit", "https://example.com/other.html".to_owned()),
+        ("longer", format!("{ADDRESS}x#")),
+        ("query", format!("{ADDRESS}?#")),
+        ("dollar", format!("{ADDRESS}$")),
+    ] {
+        let Some(page) = run_at(
+            name,
+            &address,
+            &format!("{deceit}{bridge}"),
+            r#"report({ bridge: typeof UAirship });"#,
+        ) else {
+            return;
+        };
+
+        assert_eq!(page, json!({ "bridge": "undefined" }), "{address}");
+    }
+}
+
+#[test]
 fn a_page_keeps_the_bridge_when_it_moved_to_another_place_in_itself() {
     let loaded = format!("{ADDRESS}#top");
     let now = format!("{ADDRESS}#bottom");
@@ -115,6 +142,8 @@ fn the_page_reads_what_the_app_knows() {
         channel_id: Some("channel-1".into()),
         app_key: Some("app-key-1".into()),
         named_user: Some("user-1".into()),
+        message_id: Some("message-1".into()),
+        message_title: Some("Spring".into()),
         message_extras: Some(json!({ "campaign": "spring" })),
     };
 
@@ -166,6 +195,48 @@ fn a_value_cannot_leave_its_place_in_the_script() {
         json!({
             "name": "\"; globalThis.escaped = true; //\u{2028}</script>",
             "escaped": false,
+        })
+    );
+}
+
+/// Every name of the interface in the public docs of Airship. Their sample page stops at the
+/// first one that is missing.
+#[test]
+fn a_page_can_call_all_that_the_docs_of_airship_name() {
+    let environment = PageEnvironment {
+        message_id: Some("message-1".into()),
+        message_title: Some("Spring".into()),
+        ..PageEnvironment::default()
+    };
+    let Some(page) = run(
+        "public_names",
+        &environment,
+        r#"
+        const read = {};
+        for (const name of [
+            "getUserId", "getMessageId", "getMessageTitle", "getMessageSentDate",
+            "getMessageSentDateMS", "getMessageExtras", "getNamedUser", "getChannelId",
+            "getAppKey", "getDeviceModel",
+        ]) {
+            read[name] = UAirship[name]();
+        }
+        const calls = ["runAction", "editTags", "setNamedUser", "close", "dismiss"];
+        report({ read, calls: calls.filter((name) => typeof UAirship[name] !== "function") });
+        "#,
+    ) else {
+        return;
+    };
+
+    assert_eq!(
+        page,
+        json!({
+            "read": {
+                "getUserId": null, "getMessageId": "message-1", "getMessageTitle": "Spring",
+                "getMessageSentDate": null, "getMessageSentDateMS": -1, "getMessageExtras": null,
+                "getNamedUser": null, "getChannelId": null, "getAppKey": null,
+                "getDeviceModel": null,
+            },
+            "calls": [],
         })
     );
 }

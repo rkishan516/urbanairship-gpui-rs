@@ -14,7 +14,7 @@ use crate::{
     lifecycle,
     preferences::preference_center,
     presence::{Presence, Present, presence_marker},
-    scene,
+    scene::{self, ShownMessage},
     sdk::Sdk,
     stage::{self, Display},
 };
@@ -120,8 +120,11 @@ impl AirshipLayer {
     }
 
     pub(crate) fn show(&mut self, display: Display, window: &mut Window, cx: &mut Context<Self>) {
-        let details = &display.message.details;
-        let view = scene::open(display.layout.clone(), details, window, cx);
+        let message = ShownMessage {
+            details: display.message.details.clone(),
+            session: display.session.clone(),
+        };
+        let view = scene::open(display.layout.clone(), message, window, cx);
         let id = display.id;
         let events = cx.subscribe(&view, move |this, _, event, cx| this.follow(id, event, cx));
         self.scenes.push(Scene {

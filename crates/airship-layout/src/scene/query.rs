@@ -34,8 +34,8 @@ pub struct PagerPosition {
     pub is_paused: bool,
 }
 
-/// What a video controller wants from a video. `None` leaves it to the
-/// video's own options.
+/// What a video controller wants from a video. `None` for a video without a
+/// controller, which follows its own options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VideoPlayback {
     pub is_playing: Option<bool>,

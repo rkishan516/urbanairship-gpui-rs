@@ -33,6 +33,7 @@ use crate::check::can_display;
 use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
+use crate::paint_order::PaintOrder;
 use crate::presentation::{BannerMotion, exit_duration};
 use crate::services::SceneServices;
 
@@ -112,6 +113,7 @@ pub struct SceneView {
     pub(crate) texts: Texts,
     pub(crate) controls: Controls,
     pub(crate) hosted: HashMap<NodeId, Hosted>,
+    pub(crate) paint_order: Rc<PaintOrder>,
     pub(crate) grid_widths: GridWidths,
     pub(crate) pagers: HashMap<NodeId, PagerMotion>,
     /// The list items that are still to be drawn in this frame, each with its
@@ -194,6 +196,7 @@ impl SceneView {
             texts: Texts::default(),
             controls: Controls::default(),
             hosted: HashMap::new(),
+            paint_order: Rc::default(),
             grid_widths: GridWidths::new(),
             pagers: HashMap::new(),
             list_places: HashMap::new(),
@@ -349,6 +352,7 @@ impl Focusable for SceneView {
 
 impl Render for SceneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.paint_order.clear();
         if self.phase == Phase::Closed {
             self.texts = Texts::default();
             return div().into_any_element();

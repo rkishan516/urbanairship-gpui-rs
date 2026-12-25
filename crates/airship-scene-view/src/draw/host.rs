@@ -12,6 +12,7 @@ use gpui::{
 use super::image::Picture;
 use super::{Frame, Name, filling, hugs, part_id};
 use crate::event::SceneViewEvent;
+use crate::paint_order::HostPlace;
 use crate::scene_view::{SceneView, Under, note_front};
 use crate::services::{HostNeed, HostView, VideoPlayer};
 use crate::style::Slot;
@@ -33,6 +34,12 @@ const VIDEO_RATIO: f32 = 16. / 9.;
 
 /// The height of a page or a view of the host when the layout gives none.
 const PAGE_HEIGHT: f32 = 320.;
+
+impl Hosted {
+    pub(super) fn is_drawn(&self) -> bool {
+        matches!(self.answer, Answer::Drawn(_))
+    }
+}
 
 impl SceneView {
     pub(super) fn draw_media(
@@ -59,11 +66,14 @@ impl SceneView {
             url: url.clone(),
             media_type: media.media_type,
             options,
+            fit: media.media_fit,
+            position: media.position,
             is_background: false,
+            place: self.place_of(view, cx),
             node: view.id,
         };
         let need = HostNeed::Video(media.media_type);
-        let content = self.draw_hosted(view, need, HostView::Video(player), window, cx);
+        let content = self.draw_hosted(view, need, HostView::Video(player), slot, window, cx);
         let content = content.unwrap_or_else(|| {
             let words = self.words(&["ua_watch_video"], "Watch video");
             self.draw_way_out(view, url, words, slot, cx)
@@ -80,8 +90,12 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let url = web.url.clone();
-        let page = HostView::Web { url: url.clone() };
-        let content = self.draw_hosted(view, HostNeed::WebView, page, window, cx);
+        let page = HostView::Web {
+            url: url.clone(),
+            place: self.place_of(view, cx),
+        };
+        let need = HostNeed::WebView { url: &web.url };
+        let content = self.draw_hosted(view, need, page, slot, window, cx);
         let content = content.unwrap_or_else(|| {
             let words = self.words(&["ua_open_in_browser"], "Open in browser");
             self.draw_way_out(view, url, words, slot, cx)
@@ -102,11 +116,15 @@ impl SceneView {
             name: custom.name.clone(),
             properties: custom.properties.clone(),
         };
-        let content = self.draw_hosted(view, need, wanted, window, cx);
+        let content = self.draw_hosted(view, need, wanted, slot, window, cx);
         let content = content.unwrap_or_else(|| div().into_any_element());
         let mut frame = Frame::column(vec![content]);
         frame.layout = frame.layout.overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+
+    fn place_of(&self, view: &View, cx: &mut Context<Self>) -> HostPlace {
+        HostPlace::new(cx.weak_entity(), view.id, self.paint_order.clone())
     }
 
     fn frame_host(
@@ -133,6 +151,7 @@ impl SceneView {
         view: &View,
         need: HostNeed<'_>,
         wanted: HostView,
+        slot: Slot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -141,7 +160,12 @@ impl SceneView {
         let known = self.hosted.get(&node).filter(|it| it.source == source);
         match known.map(|it| &it.answer) {
             Some(Answer::Drawn(hosted)) => {
-                return Some(div().size_full().child(hosted.clone()).into_any_element());
+                let corners = self.inner_corners(view, slot);
+                let place = div()
+                    .size_full()
+                    .child(self.paint_order.marker(Some(node), corners, 0.))
+                    .child(hosted.clone());
+                return Some(place.into_any_element());
             }
             Some(Answer::Requested) => return Some(div().size_full().into_any_element()),
             Some(Answer::Refused) => return None,

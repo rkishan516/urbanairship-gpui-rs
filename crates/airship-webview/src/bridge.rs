@@ -47,6 +47,8 @@ pub struct PageEnvironment {
     pub channel_id: Option<String>,
     pub app_key: Option<String>,
     pub named_user: Option<String>,
+    pub message_id: Option<String>,
+    pub message_title: Option<String>,
     /// The extras of the message that shows the page.
     pub message_extras: Option<Value>,
 }
@@ -198,12 +200,25 @@ pub fn page_script(page: &str, environment: &PageEnvironment) -> String {
         "channelId": environment.channel_id,
         "appKey": environment.app_key,
         "namedUser": environment.named_user,
+        "messageId": environment.message_id,
+        "messageTitle": environment.message_title,
         "messageExtras": environment.message_extras,
     });
+    let script = format!("({BRIDGE})({});", script::literal(&environment));
+    only_in(page, &script)
+}
+
+/// `script`, made to do nothing where another page than the one at the address `page` shows.
+///
+/// It compares with operators only, because a page can replace every method that a comparison
+/// could call. An address between `page#` and `page$` is a place in the same page.
+pub fn only_in(page: &str, script: &str) -> String {
+    let page = without_fragment(page);
+    let [page, place, end] = [page.to_owned(), format!("{page}#"), format!("{page}$")]
+        .map(|it| script::literal(&it.into()));
     format!(
-        "({BRIDGE})({}, {});",
-        script::literal(&Value::from(without_fragment(page))),
-        script::literal(&environment),
+        "if (window.location.href === {page} || \
+         (window.location.href >= {place} && window.location.href < {end})) {{ {script} }}"
     )
 }
 
@@ -223,10 +238,7 @@ pub fn action_finished(callback: &str, error: Option<&str>) -> String {
     )
 }
 
-const BRIDGE: &str = r##"function (page, environment) {
-  if (window.location.href.split("#")[0] !== page) {
-    return;
-  }
+const BRIDGE: &str = r##"function (environment) {
   if (window.UAirship && window.UAirship.isReady) {
     return;
   }
@@ -253,8 +265,24 @@ const BRIDGE: &str = r##"function (page, environment) {
     getNamedUser: function () {
       return environment.namedUser;
     },
+    getMessageId: function () {
+      return environment.messageId;
+    },
+    getMessageTitle: function () {
+      return environment.messageTitle;
+    },
     getMessageExtras: function () {
       return environment.messageExtras;
+    },
+    // Known for a message of a message center only. Pages written for one call them too.
+    getUserId: function () {
+      return null;
+    },
+    getMessageSentDate: function () {
+      return null;
+    },
+    getMessageSentDateMS: function () {
+      return -1;
     },
     close: function () {
       send("uairship://close");

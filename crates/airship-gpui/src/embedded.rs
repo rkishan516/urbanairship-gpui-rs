@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::{
     presence::{Presence, Present, presence_marker},
-    scene,
+    scene::{self, ShownMessage},
     sdk::AirshipExt,
     slot::{Slot, is_same, slot},
 };
@@ -217,10 +217,15 @@ impl EmbeddedView {
         cx: &mut Context<Self>,
     ) -> Option<Showing> {
         let offer = slot.read(cx).offer()?.clone();
-        let scene = scene::open(offer.layout, &offer.message.message.details, window, cx);
+        let session = cx.airship().scenes().embedded_session(&offer.message);
+        let shown = ShownMessage {
+            details: offer.message.message.details.clone(),
+            session: session.clone(),
+        };
+        let scene = scene::open(offer.layout, shown, window, cx);
         scene.update(cx, |scene, cx| scene.set_on_page(true, window, cx));
         Some(Showing {
-            session: cx.airship().scenes().embedded_session(&offer.message),
+            session,
             is_displayed: false,
             _events: cx.subscribe(&scene, Self::follow),
             scene,

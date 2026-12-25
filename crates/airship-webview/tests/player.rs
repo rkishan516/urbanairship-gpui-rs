@@ -1,4 +1,4 @@
-use airship_gpui::layout::model::{MediaType, VideoOptions};
+use airship_gpui::layout::model::{MediaFit, MediaType, VideoOptions};
 use airship_webview::player::{Player, PlayerEvent, PlayerSettings, parse_event};
 use serde_json::{Value, json};
 
@@ -100,6 +100,28 @@ fn a_video_that_plays_by_itself_without_controls_restarts_unless_it_says_otherwi
 }
 
 #[test]
+fn the_mouse_is_for_the_scene_behind_a_video_that_has_no_controls() {
+    let bare = PlayerSettings::default();
+    let controls = PlayerSettings {
+        controls: true,
+        ..bare
+    };
+    let page = Player::Page {
+        url: "https://example.com/watch".into(),
+    };
+    for player in [
+        Player::of(MediaType::Video, "https://example.com/a.mp4"),
+        Player::of(MediaType::Vimeo, "https://player.vimeo.com/video/1"),
+        Player::of(MediaType::Youtube, "https://www.youtube.com/embed/abc"),
+    ] {
+        let player = player.expect("a player");
+        assert!(!player.takes_mouse(bare), "{player:?}");
+        assert!(player.takes_mouse(controls), "{player:?}");
+    }
+    assert!(page.takes_mouse(bare));
+}
+
+#[test]
 fn an_image_has_no_player() {
     assert_eq!(
         Player::of(MediaType::Image, "https://example.com/a.png"),
@@ -133,7 +155,10 @@ fn a_page_that_is_shown_as_it_is_has_no_player_page() {
         url: "https://www.youtube.com/watch?v=l9bXcLw2u44".into(),
     };
 
-    assert_eq!(player.page(PlayerSettings::default(), false), None);
+    assert_eq!(
+        player.page(PlayerSettings::default(), MediaFit::CenterInside),
+        None
+    );
 }
 
 #[test]
@@ -147,7 +172,9 @@ fn the_page_of_a_youtube_video_knows_the_video_and_the_settings() {
         ..PlayerSettings::default()
     };
 
-    let page = player.page(settings, false).expect("a page");
+    let page = player
+        .page(settings, MediaFit::CenterInside)
+        .expect("a page");
 
     assert_eq!(
         config(&page),
@@ -171,7 +198,9 @@ fn the_page_of_a_video_file_knows_the_file_and_the_settings() {
         ..PlayerSettings::default()
     };
 
-    let page = player.page(settings, false).expect("a page");
+    let page = player
+        .page(settings, MediaFit::CenterInside)
+        .expect("a page");
 
     assert_eq!(
         config(&page),
@@ -190,7 +219,7 @@ fn a_background_video_fills_its_place() {
     };
 
     let page = player
-        .page(PlayerSettings::default(), true)
+        .page(PlayerSettings::default(), MediaFit::CenterCrop)
         .expect("a page");
 
     assert_eq!(config(&page)["fit"], json!("cover"));
@@ -209,7 +238,9 @@ fn a_vimeo_address_gets_the_settings_and_keeps_what_else_it_says() {
         ..PlayerSettings::default()
     };
 
-    let page = player.page(settings, false).expect("a page");
+    let page = player
+        .page(settings, MediaFit::CenterInside)
+        .expect("a page");
 
     assert_eq!(
         config(&page)["url"],
@@ -225,7 +256,7 @@ fn an_address_cannot_leave_its_place_in_the_page() {
     let player = Player::File { url: url.into() };
 
     let page = player
-        .page(PlayerSettings::default(), false)
+        .page(PlayerSettings::default(), MediaFit::CenterInside)
         .expect("a page");
 
     assert!(!page.contains("</script><script>alert"));
@@ -269,4 +300,20 @@ fn other_messages_are_not_from_a_player() {
     assert_eq!(parse_event(r#"{"player":"dancing"}"#), None);
     assert_eq!(parse_event(r#"{"player":"ready"}"#), None);
     assert_eq!(parse_event("{}"), None);
+}
+
+#[test]
+fn a_video_fills_its_place_as_the_web_sdk_does() {
+    let player = Player::File {
+        url: "https://example.com/clip.mp4".into(),
+    };
+    for (fit, style) in [
+        (MediaFit::CenterInside, "contain"),
+        (MediaFit::Center, "contain"),
+        (MediaFit::CenterCrop, "cover"),
+        (MediaFit::FitCrop, "cover"),
+    ] {
+        let page = player.page(PlayerSettings::default(), fit);
+        assert_eq!(config(&page.expect("a page"))["fit"], style);
+    }
 }

@@ -1,35 +1,37 @@
 //! The view that shows the page of a message.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use airship_gpui::{
-    AirshipExt,
+    AirshipExt, ShownMessage,
     layout::{
         model::Rgba,
         report::{Cause, LayoutContext, Resolution},
     },
-    scene_view::{SceneView, SceneViewEvent},
+    message_of,
+    scene_view::{HostPlace, SceneViewEvent},
 };
 use futures::{
     StreamExt,
     channel::mpsc::{self, UnboundedSender},
 };
-use gpui::{
-    App, Context, IntoElement, Render, SharedString, Task, WeakEntity, Window, div, prelude::*, px,
-};
-use serde_json::Value;
+use gpui::{App, Context, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px};
+use serde_json::{Map, Value, json};
 use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder};
 
 use super::{
-    data_directory, nursery,
-    surface::{Web, surface},
+    data_directory,
+    input::Input,
+    nursery,
+    surface::{Holes, Web, surface},
     window_of,
 };
 use crate::{
     CloseButton,
     bridge::PageEnvironment,
     content::Settings,
-    page::{PageRequest, PageRules},
+    guest::{GuestEvent, GuestMark},
+    page::{self, ActionCall, PageRequest, PageRules, Visit},
     script,
 };
 
@@ -44,24 +46,27 @@ pub(crate) struct Close {
 const CLOSE_SIZE: f32 = 48.;
 
 pub(crate) struct PageView {
-    scene: Option<WeakEntity<SceneView>>,
+    place: HostPlace,
     rules: PageRules,
     page: Option<Rc<Web>>,
     close: Option<Rc<Web>>,
+    input: Input,
     is_close_at_left: bool,
+    holes: Holes,
     _work: Task<()>,
+    watch: Task<()>,
 }
 
 /// What the web views of a page tell its view.
 enum Signal {
     /// The page at this address has loaded.
     Loaded(String),
+    /// The document at `source` posted this, or went to this address of the bridge.
     Said {
         source: String,
         message: String,
     },
-    /// The page went to this address of the bridge.
-    Commanded(String),
+    Guest(GuestEvent),
     /// The page wants this address in a window of its own.
     Opened(String),
     ClosePressed,
@@ -69,29 +74,30 @@ enum Signal {
 }
 
 impl PageView {
-    /// `scene` is the message that shows the page, if that is known.
     pub(crate) fn new(
         url: String,
-        scene: Option<WeakEntity<SceneView>>,
+        place: HostPlace,
         close: Option<Close>,
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let is_close_at_left = close.as_ref().is_some_and(|close| close.is_at_left);
-        let work = if settings.rules.opens(&url) {
-            Self::work(url, close, settings, window, cx)
+        let holes = if close.is_some() {
+            Holes::Unwanted
         } else {
-            tracing::warn!(url, "the allow-list does not let a message show this page");
-            Task::ready(())
+            Holes::Cut
         };
         Self {
-            scene,
+            place,
+            holes,
             rules: settings.rules.clone(),
             page: None,
             close: None,
+            input: Input::new(true, |this: &Self| this.page.as_ref(), window, cx),
             is_close_at_left,
-            _work: work,
+            _work: Self::work(url, close, settings, window, cx),
+            watch: Task::ready(()),
         }
     }
 
@@ -110,21 +116,29 @@ impl PageView {
                 return;
             };
             let page = nursery::hatch(parent, data_directory.clone(), |builder| {
-                page(builder, &url, &signals)
+                page(builder, &signals)
             });
             let page = match page {
                 Ok(view) => {
                     let signals = signals.clone();
-                    Web::new(view, parent, move |is_painted| {
+                    Web::new(view, parent, Some(url), move |is_painted| {
                         signals.unbounded_send(Signal::Painted(is_painted)).ok();
                     })
                 }
                 Err(error) => {
+                    let url = page::for_log(&url);
                     tracing::warn!(%error, url, "a page could not be shown");
                     return;
                 }
             };
-            let kept = this.update(cx, |this, cx| {
+            let kept = this.update_in(cx, |this, window, cx| {
+                this.watch = cx.spawn_in(window, {
+                    let ended = page.clone().ended(cx.background_executor().clone());
+                    async move |this, cx| {
+                        ended.await;
+                        this.update_in(cx, Self::browser_ended).ok();
+                    }
+                });
                 this.page = Some(page);
                 cx.notify();
             });
@@ -137,7 +151,7 @@ impl PageView {
                 });
                 match made {
                     Ok(view) => {
-                        let close = Web::new(view, parent, |_| {});
+                        let close = Web::new(view, parent, None, |_| {});
                         close.raise();
                         let kept = this.update(cx, |this, cx| {
                             this.close = Some(close);
@@ -161,27 +175,44 @@ impl PageView {
         })
     }
 
+    /// Without its page a message is nothing, and its close button was a web view too. A scene
+    /// around a page stays, with an empty place in it.
+    fn browser_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::warn!("the browser that showed a page has ended");
+        self.page = None;
+        self.close = None;
+        cx.notify();
+        let scene = self.place.scene().upgrade();
+        if scene.is_some_and(|scene| scene.read(cx).state().layout().legacy.is_some()) {
+            self.dismiss(Resolution::UserDismissed, window, cx);
+        }
+    }
+
     fn hear(&mut self, signal: Signal, window: &mut Window, cx: &mut Context<Self>) {
         match signal {
             Signal::Loaded(address) => {
-                let script = self.rules.bridge_script(&address, &environment(cx));
-                if let (Some(script), Some(page)) = (script, &self.page) {
-                    page.run(&script);
+                let environment = environment(message_of(self.place.scene(), cx), cx);
+                if let Some(script) = self.rules.bridge_script(&address, &environment) {
+                    self.run(&script);
                 }
             }
             Signal::Said { source, message } => self.answer(&source, &message, window, cx),
-            Signal::Commanded(command) => {
-                // As for a message of the page: the page that shows decides whether it counts.
-                let source = self.page.as_ref().and_then(|page| page.address());
-                if let Some(source) = source {
-                    self.answer(&source, &command, window, cx);
-                }
+            Signal::Guest(event) => {
+                let page = self.page.clone();
+                let address = page.and_then(|page| self.input.hear(event, &page, window, cx));
+                self.open(address, cx);
             }
-            Signal::Opened(address) => self.tell_scene(SceneViewEvent::OpenUrl(address), cx),
+            Signal::Opened(address) => {
+                let address = self.input.opened(address);
+                self.open(address, cx);
+            }
             Signal::ClosePressed => self.dismiss(Resolution::UserDismissed, window, cx),
             Signal::Painted(true) => {
                 if let Some(close) = &self.close {
                     close.raise();
+                }
+                if let Some(page) = &self.page {
+                    self.input.shown(page, window);
                 }
             }
             Signal::Painted(false) => {}
@@ -193,37 +224,55 @@ impl PageView {
             match request {
                 PageRequest::Dismiss(resolution) => self.dismiss(resolution, window, cx),
                 PageRequest::RunActions(actions) => {
-                    let context = LayoutContext {
-                        cause: Cause::User,
-                        ..LayoutContext::default()
-                    };
+                    let context = by_the_user();
                     self.tell_scene(SceneViewEvent::RunActions { actions, context }, cx);
                 }
-                PageRequest::Answer(script) => {
-                    if let Some(page) = &self.page {
-                        page.run(&script);
-                    }
-                }
+                PageRequest::RunAction(call) => self.run_action(call, cx),
+                PageRequest::Answer(script) => self.run(&script),
                 PageRequest::SetNamedUser(id) => set_named_user(id, cx),
             }
         }
     }
 
-    fn dismiss(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(scene) = self.scene.as_ref().and_then(|scene| scene.upgrade()) else {
-            tracing::warn!("a page asked to close a message that is not known");
+    fn run_action(&mut self, call: ActionCall, cx: &mut Context<Self>) {
+        let actions = Map::from_iter([(call.name.clone(), call.argument.clone())]);
+        let context = by_the_user();
+        let Some(message) = message_of(self.place.scene(), cx) else {
+            self.tell_scene(SceneViewEvent::RunActions { actions, context }, cx);
+            self.run(&call.answer(None));
             return;
         };
-        scene.update(cx, |scene, cx| scene.dismiss(resolution, window, cx));
+        let outcomes = message.session.run_actions_for_outcomes(&actions, &context);
+        cx.spawn(async move |this, cx| {
+            let outcomes = outcomes.await;
+            let answer = call.answer(outcomes.first().map(|(_, outcome)| outcome));
+            this.update(cx, |this, _| this.run(&answer)).ok();
+        })
+        .detach();
+    }
+
+    fn run(&self, script: &str) {
+        if let Some(page) = &self.page {
+            page.run(script);
+        }
+    }
+
+    fn dismiss(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
+        let scene = self.place.scene();
+        scene
+            .update(cx, |scene, cx| scene.dismiss(resolution, window, cx))
+            .ok();
+    }
+
+    fn open(&mut self, address: Option<String>, cx: &mut Context<Self>) {
+        if let Some(address) = address {
+            self.tell_scene(SceneViewEvent::OpenUrl(address), cx);
+        }
     }
 
     /// The scene tells the app, as for what happens in the scene itself.
     fn tell_scene(&mut self, event: SceneViewEvent, cx: &mut Context<Self>) {
-        let Some(scene) = self.scene.as_ref().and_then(|scene| scene.upgrade()) else {
-            tracing::warn!("a page asked for something, but its message is not known");
-            return;
-        };
-        scene.update(cx, |_, cx| cx.emit(event));
+        self.place.scene().update(cx, |_, cx| cx.emit(event)).ok();
     }
 }
 
@@ -236,37 +285,48 @@ impl Render for PageView {
             } else {
                 corner.right_0()
             };
-            corner.child(surface(close, "close"))
+            corner.child(surface(close, "close", None, Holes::Unwanted))
         });
         div()
+            .track_focus(self.input.focus())
             .size_full()
             .relative()
-            .children(self.page.as_ref().map(|page| surface(page, "page")))
+            .children(
+                self.page
+                    .as_ref()
+                    .map(|page| surface(page, "page", Some(&self.place), self.holes)),
+            )
             .children(close)
     }
 }
 
-fn page<'a>(
-    builder: WebViewBuilder<'a>,
-    url: &str,
-    signals: &UnboundedSender<Signal>,
-) -> WebViewBuilder<'a> {
+fn page<'a>(builder: WebViewBuilder<'a>, signals: &UnboundedSender<Signal>) -> WebViewBuilder<'a> {
     let (said, commanded) = (signals.clone(), signals.clone());
     let (opened, loaded) = (signals.clone(), signals.clone());
+    let mark = GuestMark::random();
+    let begun = Rc::new(RefCell::new(Visit::default()));
+    let visit = begun.clone();
     builder
-        .with_url(url)
+        .with_initialization_script_for_main_only(mark.script(), false)
         // What is behind shows until the page has painted, and where it has no background.
         .with_transparent(true)
         .with_ipc_handler(move |request| {
             let source = request.uri().to_string();
             let message = request.into_body();
-            said.unbounded_send(Signal::Said { source, message }).ok();
+            let signal = match mark.read(&message) {
+                Some(event) => Signal::Guest(event),
+                None => Signal::Said { source, message },
+            };
+            said.unbounded_send(signal).ok();
         })
         .with_navigation_handler(move |address| {
             // The browser would ask the system for a program that opens such an address.
             let is_command = address.starts_with("uairship:");
-            if is_command {
-                commanded.unbounded_send(Signal::Commanded(address)).ok();
+            let visit = visit.borrow();
+            if is_command && let Some(source) = visit.source() {
+                let (source, message) = (source.to_owned(), address);
+                let command = Signal::Said { source, message };
+                commanded.unbounded_send(command).ok();
             }
             !is_command
         })
@@ -274,8 +334,9 @@ fn page<'a>(
             opened.unbounded_send(Signal::Opened(address)).ok();
             NewWindowResponse::Deny
         })
-        .with_on_page_load_handler(move |event, address| {
-            if matches!(event, PageLoadEvent::Finished) {
+        .with_on_page_load_handler(move |event, address| match event {
+            PageLoadEvent::Started => begun.borrow_mut().began(address),
+            PageLoadEvent::Finished => {
                 loaded.unbounded_send(Signal::Loaded(address)).ok();
             }
         })
@@ -339,16 +400,30 @@ fn color(color: Rgba) -> String {
     format!("rgba({red}, {green}, {blue}, {alpha})")
 }
 
-/// What a page may read about the app. Nothing before Airship runs.
-fn environment(cx: &App) -> PageEnvironment {
-    let Some(airship) = cx.try_airship() else {
-        return PageEnvironment::default();
-    };
+/// The kind of device that a channel of this SDK has.
+const DEVICE_MODEL: &str = "desktop";
+
+/// What a page may read about the app and its message.
+fn environment(message: Option<ShownMessage>, cx: &App) -> PageEnvironment {
+    let airship = cx.try_airship();
+    let message = message.map(|message| message.details);
+    let extras = message.as_ref().map(|message| message.extras.clone());
     PageEnvironment {
-        channel_id: airship.channel().id().map(|id| id.to_string()),
-        app_key: Some(airship.config().app_key.clone()),
-        named_user: airship.contact().named_user_id().map(|id| id.to_string()),
-        ..PageEnvironment::default()
+        device_model: Some(DEVICE_MODEL.into()),
+        channel_id: airship.and_then(|it| Some(it.channel().id()?.to_string())),
+        app_key: airship.map(|it| it.config().app_key.clone()),
+        named_user: airship.and_then(|it| Some(it.contact().named_user_id()?.to_string())),
+        message_id: message.as_ref().map(|message| message.id.clone()),
+        message_title: message.map(|message| message.name),
+        // A page reads a field of them without a look at whether there are any.
+        message_extras: extras.map(|extras| extras.unwrap_or_else(|| json!({}))),
+    }
+}
+
+fn by_the_user() -> LayoutContext {
+    LayoutContext {
+        cause: Cause::User,
+        ..LayoutContext::default()
     }
 }
 

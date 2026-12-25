@@ -127,6 +127,11 @@ pub trait SceneExtensions: 'static {
         false
     }
 
+    /// A message with a web page or a video is about to show, so what the view takes long to
+    /// start can start now. Called for each page and video, also when the message then does not
+    /// show after all.
+    fn prepare(&self, _need: HostNeed<'_>, _cx: &mut App) {}
+
     /// Builds the view, once for each place in a message.
     fn view(&self, _view: HostView, _window: &mut Window, _cx: &mut App) -> Option<AnyView> {
         None

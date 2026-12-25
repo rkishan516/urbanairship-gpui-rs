@@ -74,7 +74,8 @@ impl Videos {
         }
     }
 
-    /// `(playing, muted)` as far as the controller has a say in it.
+    /// `(playing, muted)` as far as the controller has a say in it. A switch that nothing has set
+    /// plays and mutes, whatever the options of the video say.
     pub fn commanded(
         &self,
         controller: usize,
@@ -84,7 +85,8 @@ impl Videos {
             return (None, None);
         }
         let it = &self.controllers[controller];
-        (self.switches[it.playing], self.switches[it.muted])
+        let read = |index: usize| Some(self.switches[index].unwrap_or(true));
+        (read(it.playing), read(it.muted))
     }
 
     pub fn run_playback(&mut self, controller: usize, command: MediaPlayback) {
