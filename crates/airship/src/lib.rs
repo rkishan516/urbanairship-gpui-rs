@@ -55,7 +55,7 @@ pub use airship_channel::{
     ChannelPlatform, ChannelSubscriptions, CommercialConsent, Contact, ContactChannel,
     ContactConflict, ContactSubscriptions, EmailOptions, Scope, ScopedSubscriptionListEditor,
     SmsSender, SmsValidation, SubscriptionAction, SubscriptionListEditor, SubscriptionMutation,
-    TagEditor, TagGroupMutation, TagMutations, TrackingConsent,
+    TagEditor, TagGroupChange, TagGroupMutation, TagMutations, TrackingConsent,
 };
 pub use airship_core::{
     ChannelId, Clock, Config, ConfigBuilder, ContactId, CoreContext, Error, EventStream, Feature,
