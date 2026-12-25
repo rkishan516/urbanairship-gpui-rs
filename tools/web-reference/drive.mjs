@@ -986,6 +986,8 @@ async function run(options) {
     await send('CSS.enable');
     await send('Runtime.addBinding', { name: '__webrefReport' });
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // Edge has no interface in some languages: with `--lang=en-IN` alone the locale of `Intl` is `en-GB`.
+    if (options.language) await send('Emulation.setLocaleOverride', { locale: options.language.replaceAll('-', '_') });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: options.colorScheme }] });
     // A headless page has no focus of its own, and a scene that takes the focus must be able to.
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });
