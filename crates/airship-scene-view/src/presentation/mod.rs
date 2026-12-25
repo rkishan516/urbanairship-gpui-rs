@@ -110,10 +110,6 @@ impl SceneView {
         }
     }
 
-    pub(crate) fn is_banner(&self) -> bool {
-        matches!(self.state.layout().presentation, Presentation::Banner(_))
-    }
-
     pub(crate) fn is_modal(&self) -> bool {
         matches!(self.state.layout().presentation, Presentation::Modal(_))
     }

@@ -25,7 +25,6 @@ const SNAP_BACK: std::time::Duration = std::time::Duration::from_millis(200);
 /// What the pointer does to a banner.
 #[derive(Default)]
 pub(crate) struct BannerMotion {
-    is_hovered: bool,
     press: Option<Press>,
     /// How far it was dragged toward the bottom.
     drag: Pixels,
@@ -37,13 +36,6 @@ pub(crate) struct BannerMotion {
 struct Press {
     start: Point<Pixels>,
     has_moved: bool,
-}
-
-impl BannerMotion {
-    /// Whether the user keeps the banner, so that it may not leave by itself.
-    pub fn is_kept(&self) -> bool {
-        self.is_hovered || self.press.is_some()
-    }
 }
 
 impl SceneView {
@@ -101,15 +93,11 @@ impl SceneView {
             })
             .left(appearance.shift.x)
             .top(appearance.shift.y + drag)
-            .on_hover(cx.listener(|this, is_hovered: &bool, window, cx| {
-                this.banner.is_hovered = *is_hovered;
-                this.sync_clock(window, cx);
-            }))
             // A click must not take focus from what the user works on.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     if this.is_press_taken {
                         return;
                     }
@@ -118,7 +106,6 @@ impl SceneView {
                         has_moved: false,
                     });
                     this.banner.released = None;
-                    this.sync_clock(window, cx);
                     cx.notify();
                 }),
             )
@@ -262,7 +249,6 @@ impl SceneView {
             self.banner.released = Some(cx.background_executor().now());
             self.notify_after(SNAP_BACK, cx);
         }
-        self.sync_clock(window, cx);
         cx.notify();
         if may_tap && !press.has_moved && self.state.is_message_tappable() {
             self.apply(SceneEvent::MessageTapped, window, cx);

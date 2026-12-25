@@ -20,7 +20,7 @@ out `SceneEffect`s.
 | Presentation | Drawn as |
 | --- | --- |
 | modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape and a press on the shade close it if the layout allows. |
-| banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer, during a drag and while it has keyboard focus. |
+| banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time goes on under the pointer, during a drag and while it has keyboard focus, as on the web. |
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 
 A modal and a banner are laid out in the window, wherever the host renders the entity. They come and go
@@ -29,9 +29,9 @@ fades in and out whatever the transition is, also while the modal slides, as in 
 SDKs.
 
 The clock sleeps until `SceneState::next_deadline`, so a scene that waits for the user draws nothing.
-While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden, while the
-host says `set_on_page(false)`, and while a banner is held. It goes on while the window is visible and
-inactive.
+While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden or
+minimized, and while the host says `set_on_page(false)`. It goes on while the window is inactive or
+covered by another one. The web SDK also counts the time in which its tab is hidden.
 
 The clock also counts the way out. The resolution and the pager summaries come at its end, right before
 `SceneViewEvent::Dismissed`. A host whose window closes, or that quits, calls `SceneView::end`, which
