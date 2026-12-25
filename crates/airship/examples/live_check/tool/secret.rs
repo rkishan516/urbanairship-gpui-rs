@@ -1,4 +1,4 @@
-//! Keeps credentials out of everything the tool writes.
+//! Keeps credentials and the ids of contacts out of everything the tool writes.
 
 use std::sync::Arc;
 
@@ -12,19 +12,25 @@ const SHORTEST_LEARNED: usize = 16;
 /// An environment variable with one of these in its name holds a credential.
 const CREDENTIALS: [&str; 3] = ["TOKEN", "SECRET", "PASSWORD"];
 
-/// The credentials of a run, in every spelling they may be written in.
+/// What must not leave a run, in every spelling it may be written in.
 #[derive(Clone, Default)]
-pub struct Secret(Arc<Mutex<Vec<Form>>>);
+pub struct Secret(Arc<Mutex<Known>>);
+
+#[derive(Default)]
+struct Known {
+    forms: Vec<Form>,
+    contacts: usize,
+}
 
 struct Form {
     text: Vec<u8>,
-    stands_in: &'static str,
+    stands_in: String,
 }
 
 impl Secret {
     /// The app token is removed however short it is.
     pub fn learn_token(&self, token: &str) {
-        self.add(token, TOKEN);
+        self.0.lock().add(token, TOKEN);
     }
 
     /// Learns the value of an environment variable if the name says that it is a credential.
@@ -41,22 +47,21 @@ impl Secret {
         self.learn(token, CONTACT_TOKEN);
     }
 
-    fn learn(&self, value: &str, stands_in: &'static str) {
-        if value.len() >= SHORTEST_LEARNED {
-            self.add(value, stands_in);
+    /// Contacts stay apart in the output: each has a number, in the order in which the run first
+    /// met them.
+    pub fn learn_contact_id(&self, id: &str) {
+        let mut known = self.0.lock();
+        if id.len() >= SHORTEST_LEARNED && !known.has(id.as_bytes()) {
+            known.contacts += 1;
+            let stands_in = format!("<contact-{}>", known.contacts);
+            known.add(id, &stands_in);
         }
     }
 
-    fn add(&self, value: &str, stands_in: &'static str) {
-        let mut forms = self.0.lock();
-        for text in spellings(value) {
-            let text = text.into_bytes();
-            if !text.is_empty() && forms.iter().all(|form| form.text != text) {
-                forms.push(Form { text, stands_in });
-            }
+    fn learn(&self, value: &str, stands_in: &str) {
+        if value.len() >= SHORTEST_LEARNED {
+            self.0.lock().add(value, stands_in);
         }
-        // The longest first: one spelling may begin with another.
-        forms.sort_by_key(|form| std::cmp::Reverse(form.text.len()));
     }
 
     pub fn clean(&self, text: &str) -> String {
@@ -68,7 +73,7 @@ impl Secret {
 
     /// One pass from left to right. What was put in is not looked at again.
     pub fn clean_bytes(&self, bytes: &[u8]) -> Vec<u8> {
-        let forms = self.0.lock();
+        let forms = &self.0.lock().forms;
         if forms.is_empty() {
             return bytes.to_vec();
         }
@@ -88,6 +93,27 @@ impl Secret {
             }
         }
         cleaned
+    }
+}
+
+impl Known {
+    fn has(&self, text: &[u8]) -> bool {
+        self.forms.iter().any(|form| form.text == text)
+    }
+
+    fn add(&mut self, value: &str, stands_in: &str) {
+        for text in spellings(value) {
+            let text = text.into_bytes();
+            if !text.is_empty() && !self.has(&text) {
+                self.forms.push(Form {
+                    text,
+                    stands_in: stands_in.to_owned(),
+                });
+            }
+        }
+        // The longest first: one spelling may begin with another.
+        self.forms
+            .sort_by_key(|form| std::cmp::Reverse(form.text.len()));
     }
 }
 
@@ -191,6 +217,24 @@ mod tests {
         );
         let ordinary = "fifteen-letters value-of-the-user";
         assert_eq!(secret.clean(ordinary), ordinary);
+    }
+
+    #[test]
+    fn contacts_are_numbered_and_keep_their_number() {
+        let secret = Secret::default();
+        for id in [
+            "id-of-contact-one",
+            "id-of-contact-one",
+            "short",
+            "id-of-contact-two",
+        ] {
+            secret.learn_contact_id(id);
+        }
+
+        assert_eq!(
+            secret.clean("id-of-contact-two short id-of-contact-one"),
+            "<contact-2> short <contact-1>"
+        );
     }
 
     #[test]

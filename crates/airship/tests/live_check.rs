@@ -6,7 +6,7 @@
 mod tool;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -23,6 +23,19 @@ fn flow_file(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tools/flows")
         .join(name)
+}
+
+/// The path of a request, with `*` for the contact it is about.
+fn without_contact(path: &str) -> String {
+    for before in ["/api/contacts/", "/api/remote-data-contact/web/"] {
+        if path
+            .strip_prefix(before)
+            .is_some_and(|it| !it.contains('/'))
+        {
+            return format!("{before}*");
+        }
+    }
+    path.to_owned()
 }
 
 type Env = BTreeMap<&'static str, String>;
@@ -110,10 +123,25 @@ impl Bench {
         let requests = self.server.requests();
         let mut seen: Vec<_> = requests
             .iter()
-            .map(|it| (it.method.clone(), it.path.clone(), u64::from(it.status)))
+            .map(|it| {
+                let path = without_contact(&it.path);
+                (it.method.clone(), path, u64::from(it.status))
+            })
             .collect();
         seen.sort();
         seen
+    }
+
+    /// The ids of the contacts that the server has, and of those that the SDK told it about.
+    fn contact_ids(&self) -> BTreeSet<String> {
+        let contacts = self.server.contacts().into_iter().map(|it| it.id);
+        let mut ids: BTreeSet<String> = contacts.collect();
+        for request in self.server.requests() {
+            let body = request.body.to_string();
+            let named = body.split(r#""contact_id":""#).skip(1);
+            ids.extend(named.filter_map(|it| Some(it.split_once('"')?.0.to_owned())));
+        }
+        ids
     }
 }
 
@@ -149,10 +177,10 @@ impl Outcome {
             .recording()
             .iter()
             .map(|line| {
-                let text = |name: &str| line[name].as_str().unwrap().to_owned();
+                let text = |name: &str| line[name].as_str().unwrap();
                 (
-                    text("method"),
-                    text("path"),
+                    text("method").to_owned(),
+                    without_contact(text("path")),
                     line["status"].as_u64().unwrap(),
                 )
             })
@@ -182,11 +210,23 @@ impl Outcome {
         })
     }
 
-    /// Every byte the run left in its output directory.
+    /// What the recording calls the contact of [`USER`].
+    fn stand_in(&self) -> String {
+        let identifies = self.requests("POST", "/api/contacts/identify/v2_web");
+        let identify = identifies
+            .iter()
+            .find(|line| line["body"]["action"]["type"] == "identify")
+            .unwrap();
+        let contact = &identify["response_body"]["contact"]["contact_id"];
+        contact.as_str().unwrap().to_owned()
+    }
+
+    /// Every name and every byte the run left in its output directory.
     fn written(&self) -> String {
         fn read(dir: &Path, into: &mut String) {
             for entry in fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
+                into.push_str(&path.file_name().unwrap().to_string_lossy());
                 if path.is_dir() {
                     read(&path, into);
                 } else {
@@ -300,8 +340,7 @@ async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
     let channel = &channels[0];
     assert_eq!(result["saved"]["channel_id"], channel.id.as_str());
 
-    // The contact is identified: the channel asks for the user, and the answer names the contact
-    // that the server keeps for that user.
+    // The contact is identified: the channel asks for the user.
     let contact_id = bench.server.named_users()[USER].clone();
     let identifies = run.requests("POST", "/api/contacts/identify/v2_web");
     let identify = identifies
@@ -311,13 +350,9 @@ async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
     assert_eq!(identify["body"]["action"]["named_user_id"], USER);
     assert_eq!(identify["headers"]["x-ua-channel-id"], channel.id.as_str());
     assert_eq!(identify["status"], 200);
-    assert_eq!(
-        identify["response_body"]["contact"]["contact_id"],
-        contact_id.as_str()
-    );
 
     // The attribute is set on that contact, in one request.
-    let edits = run.requests("POST", &format!("/api/contacts/{contact_id}"));
+    let edits = run.requests("POST", &format!("/api/contacts/{}", run.stand_in()));
     assert_eq!(edits.len(), 1, "{edits:?}");
     let attributes = edits[0]["body"]["attributes"].as_array().unwrap();
     assert_eq!(attributes.len(), 1);
@@ -404,9 +439,13 @@ async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
     }
     assert_eq!(bench.server.violations(), []);
 
-    // The token is nowhere.
+    // The token is nowhere, and neither is the id of a contact.
     assert!(!run.printed.contains(TOKEN));
     assert!(!run.written().contains(TOKEN));
+    for id in bench.contact_ids() {
+        assert!(!run.printed.contains(&id), "{id}: {}", run.printed);
+        assert!(!run.written().contains(&id), "{id} is in a file");
+    }
     assert!(run.printed.contains("desktop-flow"));
 }
 
@@ -442,9 +481,8 @@ async fn a_request_is_listed_under_the_step_that_set_it_off() {
         requests.iter().map(line).collect()
     };
     let channel = bench.server.channels()[0].id.clone();
-    let contact = bench.server.named_users()[USER].clone();
     assert!(
-        caused(2).contains(&format!("POST /api/contacts/{contact}")),
+        caused(2).contains(&format!("POST /api/contacts/{}", run.stand_in())),
         "{}",
         run.printed
     );
@@ -932,6 +970,60 @@ async fn the_token_is_removed_wherever_it_turns_up() {
         assert_eq!(line["response_body"]["token"], "<contact-token>", "{line}");
     }
     assert!(!written.contains("contact-token-"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_contact_has_one_stand_in_wherever_the_run_names_it() {
+    let bench = Bench::new().await;
+    let storage = bench.storage("install");
+    let features = json!([
+        "contacts",
+        "tags_and_attributes",
+        "analytics",
+        "in_app_automation"
+    ]);
+    let edit = json!({"op": "contact.attributes", "set": {"email": "someone@example.com"}});
+    let event = json!({"op": "event", "name": "app_opened", "properties": {}});
+    let idle = json!({"op": "wait_for", "what": "idle", "timeout_ms": 15000});
+    let sign_in = bench.flow(
+        "sign-in",
+        features.clone(),
+        json!([
+            {"op": "create"},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            edit,
+            event,
+            idle,
+        ]),
+    );
+    let next_start = bench.flow("next-start", features, json!([edit, event, idle]));
+
+    let first = bench.run(&sign_in, &["--storage", &storage]).await;
+    let second = bench.run(&next_start, &["--storage", &storage]).await;
+
+    // The second run has the contact from its storage. No answer names it, only the requests do.
+    let identify = "/api/contacts/identify/v2_web";
+    assert_eq!(second.requests("POST", identify), Vec::<Value>::new());
+    let ids = bench.contact_ids();
+    for (run, stand_in) in [(&first, first.stand_in()), (&second, "<contact-1>".into())] {
+        assert_eq!(run.code, 0, "{}", run.printed);
+        for id in &ids {
+            assert!(!run.printed.contains(id), "{id}: {}", run.printed);
+            assert!(!run.written().contains(id), "{id} is in a file");
+        }
+        let path = format!("/api/remote-data-contact/web/{stand_in}");
+        assert!(!run.requests("GET", &path).is_empty(), "{}", run.printed);
+        let path = format!("/api/contacts/{stand_in}");
+        assert_eq!(run.requests("POST", &path).len(), 1, "{}", run.printed);
+        assert!(run.result()["steps"].to_string().contains(&path));
+        let events = run.requests("POST", "/warp9/");
+        assert!(!events.is_empty(), "{}", run.printed);
+        for line in events {
+            assert_eq!(line["headers"]["x-ua-contact-id"], stand_in, "{line}");
+            let device = &line["body"][0]["data"]["device"];
+            assert_eq!(device["contact_id"], stand_in, "{line}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

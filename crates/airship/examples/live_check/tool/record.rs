@@ -26,6 +26,14 @@ const REDACTED: &str = "<redacted>";
 const STILL_OPEN: &str = "no answer by the end of the run";
 /// Where the server lists what the project has set up.
 const REMOTE_DATA: &str = "/api/remote-data";
+/// The paths that end with the id of a contact, up to that id.
+const ABOUT_A_CONTACT: [&str; 5] = [
+    "/api/contacts/",
+    "/api/contacts/associated_types/",
+    "/api/contacts/disassociate/",
+    "/api/remote-data-contact/web/",
+    "/api/subscription_lists/contacts/",
+];
 
 /// The clock of a run. Every time in the output is in its milliseconds.
 #[derive(Clone, Copy)]
@@ -230,6 +238,11 @@ impl Recorder {
             }
             Err(_) => (String::new(), Map::new()),
         };
+        let headers = headers(&request.headers);
+        let in_header = headers.get("x-ua-contact-id").and_then(Value::as_str);
+        for id in contact_in(&path).into_iter().chain(in_header) {
+            self.0.secret.learn_contact_id(id);
+        }
         Line {
             seq,
             t_ms: self.0.watch.ms(),
@@ -243,7 +256,7 @@ impl Recorder {
             url: request.url.clone(),
             path,
             query,
-            headers: headers(&request.headers),
+            headers,
             body: self.body(request.body.as_deref().unwrap_or_default()),
             status: None,
             response_headers: Map::new(),
@@ -298,12 +311,31 @@ impl Recorder {
         }
     }
 
+    /// Learns every `contact_id` in a body, however deep it is.
+    fn learn_contacts(&self, body: &Value) {
+        match body {
+            Value::Object(members) => {
+                for (name, value) in members {
+                    match value {
+                        Value::String(id) if name == "contact_id" => {
+                            self.0.secret.learn_contact_id(id);
+                        }
+                        _ => self.learn_contacts(value),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| self.learn_contacts(item)),
+            _ => {}
+        }
+    }
+
     /// JSON as it is, other text as `text`, anything else as `base64`.
     fn body(&self, bytes: &[u8]) -> Value {
         if bytes.is_empty() {
             return Value::Null;
         }
         if let Ok(value) = serde_json::from_slice(bytes) {
+            self.learn_contacts(&value);
             return value;
         }
         match std::str::from_utf8(bytes) {
@@ -336,6 +368,14 @@ impl State {
             }
         }
     }
+}
+
+/// The id in the path of a request about one contact.
+fn contact_in(path: &str) -> Option<&str> {
+    ABOUT_A_CONTACT
+        .iter()
+        .filter_map(|it| path.strip_prefix(it))
+        .find(|rest| !rest.contains('/'))
 }
 
 /// Names in lower case, and no credentials. A name that comes twice has its values joined.
@@ -424,10 +464,12 @@ mod tests {
                     [&[0xff][..], TOKEN.as_bytes()].concat(),
                 ),
                 "/empty" => ("text/plain", Vec::new()),
-                "/api/contacts/identify/v2_web" => (
-                    "application/json",
-                    br#"{"ok":true,"token":"contact-token-0123456789abcdef"}"#.to_vec(),
-                ),
+                "/api/contacts/identify/v2_web" => {
+                    let contact = json!({"contact_id": "id-in-the-answer-1"});
+                    let token = "contact-token-0123456789abcdef";
+                    let answer = json!({"contact": contact, "token": token});
+                    ("application/json", answer.to_string().into_bytes())
+                }
                 _ => ("application/json", br#"{"ok":true}"#.to_vec()),
             };
             Ok(HttpResponse {
@@ -665,6 +707,57 @@ mod tests {
         assert_eq!(lines[0]["response_body"]["token"], "<contact-token>");
         assert_eq!(lines[1]["query"]["token"], "<contact-token>");
         assert!(!bench.text().contains("contact-token-"));
+    }
+
+    #[tokio::test]
+    async fn the_path_of_a_request_does_not_tell_the_contact() {
+        let bench = Bench::new();
+
+        for (index, path) in ABOUT_A_CONTACT.iter().enumerate() {
+            let url = format!("{path}id-of-the-contact-{index}");
+            bench.get(&url).await.unwrap();
+        }
+        let identify = "/api/contacts/identify/v2_web";
+        bench.get(identify).await.unwrap();
+
+        let lines = bench.lines();
+        for (index, path) in ABOUT_A_CONTACT.iter().enumerate() {
+            let path = format!("{path}<contact-{}>", index + 1);
+            assert_eq!(lines[index]["path"], path);
+            assert_eq!(lines[index]["url"], format!("https://example.com{path}"));
+        }
+        assert_eq!(lines[5]["path"], identify);
+        assert!(!bench.text().contains("id-of-the-contact"));
+    }
+
+    #[tokio::test]
+    async fn neither_a_header_nor_a_body_tells_the_contact() {
+        let bench = Bench::new();
+        let post = async |url: &str, header: &str, body: &[u8]| {
+            let mut request = Bench::request(Method::Post, url, Some(body));
+            let header = ("X-UA-Contact-ID".to_owned(), header.to_owned());
+            request.headers.push(header);
+            bench.recorder.send(request).await.unwrap();
+        };
+
+        post("/a", "id-in-the-header-1", b"").await;
+        let nested = br#"{"usage":[{"by":{"contact_id":"id-in-the-body-01"}}]}"#;
+        post("/b", "", nested).await;
+        // Bytes are encoded, and the cleaner of the file cannot see into that.
+        post("/c", "id-in-the-bytes-1", b"\xffid-in-the-bytes-1").await;
+        bench.get("/api/contacts/identify/v2_web").await.unwrap();
+
+        let lines = bench.lines();
+        assert_eq!(lines[0]["headers"]["x-ua-contact-id"], "<contact-1>");
+        assert_eq!(
+            lines[1]["body"]["usage"],
+            json!([{"by": {"contact_id": "<contact-2>"}}])
+        );
+        let cleaned = STANDARD.encode(b"\xff<contact-3>");
+        assert_eq!(lines[2]["body"], json!({"base64": cleaned}));
+        let contact = &lines[3]["response_body"]["contact"];
+        assert_eq!(contact["contact_id"], "<contact-4>");
+        assert!(!bench.text().contains("id-in-the"));
     }
 
     #[tokio::test]

@@ -249,6 +249,9 @@ These rules apply to the recording, to every other file, and to everything that 
 - The value of an `authorization` header becomes `<redacted>`.
 - Every occurrence of the app token becomes `<token>`, also where the token is escaped for JSON or percent-encoded. The value of a variable becomes `<token>` too when the flow names the variable, the name contains `TOKEN`, `SECRET`, or `PASSWORD`, and the value has 16 characters or more.
 - The server answers an identify request with a token for the contact. From that answer on, every occurrence of that token becomes `<contact-token>`. The tool learns a token from the top-level member `token` of a JSON answer, if the value has 16 characters or more.
+- The id of a contact becomes `<contact-1>` for the first contact of the run, `<contact-2>` for the next one, and so on. A contact has the same stand-in everywhere in one run, so you can still see which contact a request is about. The next run starts again at 1. The tool learns an id from the path of a request, from the header `x-ua-contact-id`, and from every member `contact_id` in a JSON body, if the id has 16 characters or more.
+
+Everything else stays as it is. That includes the id of the user and the attribute values, which come from your flow, and the channel id.
 
 ### `result.json`
 
@@ -306,7 +309,7 @@ cargo run -p airship --example live_check -- --flow tools/flows/desktop-flow.jso
 cargo run -p airship --example live_check -- --flow tools/flows/sign-out.json --out live-check-out/second --storage live-check-install
 ```
 
-The directory holds the token of the contact. Keep it as safe as the app token.
+The directory holds the token of the contact and its id. Keep it as safe as the app token.
 
 The SDK also keeps the remote data there. The server answers 304 to a request for remote data that has not changed, and the run then does not receive that data. `automations.json` lists only what the run received.
 
