@@ -3,7 +3,7 @@
 use super::{
     out::{Console, Output},
     record::Exchange,
-    run::{RESULT, Report, Served, StepReport, state_name},
+    run::{END, Problem, RESULT, Report, START, Served, StepReport, state_name},
 };
 
 /// A note in the table is cut to this. The whole of it is in the file.
@@ -19,14 +19,9 @@ pub fn print(report: &Report, output: &Output, console: &mut Console) {
     table(report, console);
     console.line("");
     failures(report, console);
+    problems(&report.problems, console);
     in_app(report, console);
     project(report, console);
-    if let Some(error) = &report.shutdown.error {
-        console.line(format!(
-            "the SDK did not shut down in order after {} ms: {error}",
-            report.shutdown.ms
-        ));
-    }
     if let Some(dir) = &report.storage.left_on_disk {
         console.line(format!(
             "the install of this run could not be removed: {dir}"
@@ -57,18 +52,13 @@ fn table(report: &Report, console: &mut Console) {
     };
     if !report.before_first_step.is_empty() {
         let note = "sent by the SDK on its own when it started";
-        rows.push(aside(
-            "(start)",
-            String::new(),
-            &report.before_first_step,
-            note,
-        ));
+        rows.push(aside(START, String::new(), &report.before_first_step, note));
     }
     rows.extend(report.steps.iter().map(row));
     if !report.after_last_step.is_empty() {
         let note = "sent by the SDK while it shut down";
         let ms = report.shutdown.ms.to_string();
-        rows.push(aside("(end)", ms, &report.after_last_step, note));
+        rows.push(aside(END, ms, &report.after_last_step, note));
     }
     let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max();
     let widths = [0, 1, 2, 3, 4].map(|column| width(column).unwrap_or_default());
@@ -161,13 +151,40 @@ fn failures(report: &Report, console: &mut Console) {
         let error = step.error.as_deref().unwrap_or_default();
         console.line(format!("  {} {}: {error}", step.index, step.op));
     }
-    if report.stopped {
-        console.line(match not_run {
-            0 => "the run stopped there".to_owned(),
-            1 => "the run stopped there: 1 step after it was not run".to_owned(),
-            _ => format!("the run stopped there: {not_run} steps after it were not run"),
-        });
+    let rest = match not_run {
+        0 => String::new(),
+        1 => ": 1 step was not run".to_owned(),
+        _ => format!(": {not_run} steps were not run"),
+    };
+    if let Some(place) = &report.interrupted {
+        console.line(format!("the run was interrupted {place}{rest}"));
+    } else if report.stopped {
+        console.line(format!("the run stopped there{rest}"));
     }
+}
+
+fn problems(problems: &[Problem], console: &mut Console) {
+    if !problems.is_empty() {
+        let count = counted(problems.len(), "problem");
+        console.line(format!("{count} with the requests or the shutdown:"));
+    }
+    for problem in problems {
+        console.line(format!("  {}", told(problem)));
+    }
+}
+
+/// What went wrong and where: `2 contact.attributes: POST /api/contacts/1: status 403`.
+fn told(problem: &Problem) -> String {
+    let step = problem.step.map(|step| format!("{step} "));
+    let mut line = format!("{}{}: ", step.unwrap_or_default(), problem.op);
+    if let (Some(method), Some(path)) = (problem.method, &problem.path) {
+        line.push_str(&format!("{method} {path}: "));
+    }
+    match problem.status {
+        Some(status) => line.push_str(&format!("status {status}")),
+        None => line.push_str(problem.error.as_deref().unwrap_or_default()),
+    }
+    line
 }
 
 fn in_app(report: &Report, console: &mut Console) {

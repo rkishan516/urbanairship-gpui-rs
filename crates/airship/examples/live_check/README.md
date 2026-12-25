@@ -14,7 +14,9 @@ cargo run -p airship --example live_check -- --flow tools/flows/desktop-flow.jso
 | --- | --- |
 | `--flow FILE` | The flow file |
 | `--out DIR` | The directory for the files of the run. The tool creates it. In a directory that exists, the tool replaces `requests.jsonl`, `result.json`, `automations.json`, `remote-data`, and `scenes`, and leaves everything else alone |
-| `--storage DIR` | The directory in which the SDK keeps its state. Without this argument, each run is a fresh install in a temporary directory, and the tool removes that directory at the end |
+| `--storage DIR` | The directory in which the SDK keeps its state. The tool creates it. Without this argument, each run is a fresh install in a temporary directory, and the tool removes that directory at the end |
+
+When the tool creates one of these two directories, it puts a `.gitignore` with the single line `*` there, so git ignores the whole directory. A directory that existed before gets no such file. If you name one inside a repository, tell git yourself to ignore it.
 
 `--help` prints the arguments and the exit codes.
 
@@ -29,13 +31,17 @@ All configuration comes from the `config` of the flow, which names environment v
 
 If a variable that the flow names is not set or is empty, the tool names the variable and does not start. It sends nothing and leaves the output directory as it was.
 
+The tool does not start either when the value for the app key or for the site has the wrong form. It does not repeat that value, because the token may stand in the wrong variable.
+
 The tool never prints the app token and never writes it to a file. [What the tool removes](#what-the-tool-removes) has the rules.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Every step worked. A step that needs a window is skipped, and does not count as failed |
-| 1 | A step failed |
+| 0 | Every step worked, every request got an answer with a status below 400, and the SDK shut down in order. A step that needs a window is skipped, and does not count as failed |
+| 1 | A step failed, a request was refused with status 400 or above or got no answer, the run was interrupted, or the SDK did not shut down in order |
 | 2 | The tool could not run the flow. The arguments are wrong, a file cannot be read or written, the flow is not valid, a variable is missing, or the SDK refuses the configuration |
+
+A refused request counts even when the SDK recovers from it, as it does when the token of the contact has expired and it asks for a new one.
 
 ## Run it against the mock server
 
@@ -56,6 +62,17 @@ cargo run -p airship --example live_check -- --flow tools/flows/desktop-flow.jso
 ```
 
 The default data of the mock server has no automation that starts on the screen `home` or on the event `app_opened`. Step 16, `wait_for scene`, therefore fails, and the exit code is 1.
+
+## Stop a run
+
+Press Ctrl+C to end a run early. The tool starts no further step. It shuts down the SDK, writes every file, and removes the temporary install, as it does after the last step. This usually takes less than a second, and up to half a minute when the server does not answer. A second Ctrl+C does not make it faster.
+
+The exit code is 1. The tool prints at which step the run was interrupted, and `result.json` says so under `interrupted`. While it shuts down, the SDK sends the changes and events that are queued, but it gives up an open request for remote data. The tool lists such a request as one without an answer.
+
+If you end the tool in any other way, such as closing the terminal or killing the process, it cannot clean up. It leaves this behind:
+
+- In the output directory, only `requests.jsonl`. The file ends before the first request that was still open, so it also lacks later requests that have an answer.
+- In the temporary directory of your system, a directory whose name begins with `live-check-`, if the run had no `--storage`. It holds the token of the contact and its id. Delete it.
 
 ## Read what a run prints
 
@@ -113,14 +130,19 @@ The rows `(start)` and `(end)` hold the requests that the SDK sends on its own b
 The lines below the table hold these facts:
 
 - Which steps failed, and why.
+- Each request that was refused or got no answer, with the step during which it started, and the error of a shutdown that did not work.
 - Which in-app messages the SDK handed over for display, and which ones it put into an embedded view.
 - How often the SDK called each callback of the display delegate.
 - In which states the schedules of the SDK's engine are after the last step.
 - What the project serves, and which messages this SDK cannot display.
 
+### A step can be `ok` although the server refused its request
+
+Most calls into the SDK only queue a change. The SDK sends it later, and the call does not return what the server says. The step is `ok` when the call worked. If the server then refuses the request, the tool names the request below the table and exits with code 1.
+
 ### A request belongs to the step during which it started
 
-Most calls into the SDK return before the SDK sends anything. After each step, the tool therefore waits until the SDK has neither started nor finished a request for 150 ms. It waits for 5 seconds at most. The tool does not wait after `wait`, after `wait_for`, or after a step that needs a window.
+Most calls into the SDK return before the SDK sends anything. After each step, the tool therefore waits until every request has its answer and the SDK has neither started nor finished a request for 150 ms. It waits for 5 seconds at most. The tool does not wait after `wait`, after `wait_for`, or after a step that needs a window.
 
 A request that starts later belongs to the step that runs at that time. Analytics gathers events for half a second before it sends them. In the table above, the event of step 14 leaves during step 15.
 
@@ -149,7 +171,7 @@ A flow is a JSON object with a `name`, a `config`, and a list of `steps`. Each s
 
 | Member of `config` | Value |
 | --- | --- |
-| `app_key` | The app key. Required |
+| `app_key` | The app key, which has 22 characters of `A-Z`, `a-z`, `0-9`, `_`, and `-`. Required |
 | `token` | The app token. Required |
 | `site` | `eu`, `us`, or the `http` or `https` address of a mock server. Required |
 | `app_version` | The version of the app that the SDK reports. The SDK's default is `0.0.0` |
@@ -176,7 +198,7 @@ The tool names any other member of `config` in a note, and does not use it.
 | `event` | `name`, `value`, a number or `null`, and `properties`, an object | `analytics().track(event)` | `new sdk.CustomEvent(name, value, properties).track()` |
 | `wait` | `ms` | None. The tool sleeps | None |
 | `wait_for` | `what`, and `timeout_ms`, which is 10000 when absent | None. The tool watches the SDK | None |
-| `shot`, `click`, `type`, `key` | Any | None. The tool skips the step with the note `needs a window` | None |
+| `shot`, `click`, `type`, `key`, `drag`, `wheel` | Any | None. The tool skips the step with the note `needs a window` | None |
 
 These rules apply to every flow:
 
@@ -235,11 +257,14 @@ The file has one JSON object on each line and one line for each request, in the 
 
 ### What the tool removes
 
-These rules apply to the recording, to every other file, and to everything that the tool prints.
+These rules apply to the recording, to every other file, and to everything that the tool prints, including the error for a flow that it refuses.
 
 - The value of an `authorization` header becomes `<redacted>`.
-- Every occurrence of the app token becomes `<token>`, also where the token is escaped for JSON or percent-encoded.
+- Every occurrence of the app token becomes `<token>`, also where the token is escaped for JSON or percent-encoded. The value of a variable becomes `<token>` too when the flow names the variable, the name contains `TOKEN`, `SECRET`, or `PASSWORD`, and the value has 16 characters or more.
 - The server answers an identify request with a token for the contact. From that answer on, every occurrence of that token becomes `<contact-token>`. The tool learns a token from the top-level member `token` of a JSON answer, if the value has 16 characters or more.
+- The id of a contact becomes `<contact-1>` for the first contact of the run, `<contact-2>` for the next one, and so on. A contact has the same stand-in everywhere in one run, so you can still see which contact a request is about. The next run starts again at 1. The tool learns an id from the path of a request, from the header `x-ua-contact-id`, and from every member `contact_id` in a JSON body, if the id has 16 characters or more.
+
+Everything else stays as it is. That includes the id of the user and the attribute values, which come from your flow, and the channel id.
 
 ### `result.json`
 
@@ -252,7 +277,9 @@ These rules apply to the recording, to every other file, and to everything that 
 | `saved` | What `channel.id` saved |
 | `delegate_calls`, `ready_to_display`, `embedded` | See [the section about messages](#see-which-messages-would-be-on-screen) |
 | `failed` | The number of steps that ran and failed |
-| `stopped` | `true` when a required step failed |
+| `stopped` | `true` when the run stopped at a required step that failed |
+| `interrupted` | Where Ctrl+C ended the run, such as `during step 3, channel.tags`, or `null` |
+| `problems` | One object for each request that was refused or got no answer, and for a shutdown that did not work, with `step`, `op`, `seq`, `method`, `path`, `status`, and `error`. Outside of the steps, `step` is `null` and `op` is `(start)` or `(end)`. For the shutdown, only `op` and `error` have a value |
 | `schedules` | The schedules of the SDK's engine, with `id`, `name`, `group`, `state`, `states_seen`, `execution_count`, `priority`, `is_listed`, and `is_in_engine`. The tool reads them after each step, so `states_seen` misses a state that came and went within one step |
 | `before_first_step`, `after_last_step` | The requests of the rows `(start)` and `(end)` |
 | `shutdown` | How long the SDK took to shut down, and the error if the shutdown failed. The tool gives the SDK 10 seconds |
@@ -296,7 +323,7 @@ cargo run -p airship --example live_check -- --flow tools/flows/desktop-flow.jso
 cargo run -p airship --example live_check -- --flow tools/flows/sign-out.json --out live-check-out/second --storage live-check-install
 ```
 
-The directory holds the token of the contact. Keep it as safe as the app token.
+The directory holds the token of the contact and its id. Keep it as safe as the app token.
 
 The SDK also keeps the remote data there. The server answers 304 to a request for remote data that has not changed, and the run then does not receive that data. `automations.json` lists only what the run received.
 

@@ -16,6 +16,7 @@ const CONFIG_MEMBERS: [&str; 6] = [
     "enabled_features",
     "in_app_automation",
 ];
+const APP_KEY_LENGTH: usize = 22;
 const DEFAULT_WAIT_FOR: Duration = Duration::from_secs(10);
 
 pub struct Flow {
@@ -92,13 +93,21 @@ pub enum Awaited {
     NoScene,
 }
 
-/// Reads a flow. `env` gives the values for `${NAME}`. An error never holds such a value's
-/// text where it is the token.
-pub fn parse(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Flow, String> {
+/// Reads a flow. `env` gives the values for `${NAME}`, and `secret` learns the credentials among
+/// them, because an error may repeat a value.
+pub fn parse(
+    text: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+    secret: &Secret,
+) -> Result<Flow, String> {
     let mut document: Value =
         serde_json::from_str(text).map_err(|error| format!("the flow is not JSON: {error}"))?;
+    let env = |name: &str| env(name).inspect(|value| secret.learn_variable(name, value));
     let mut missing = BTreeSet::new();
-    fill(&mut document, env, &mut missing);
+    fill(&mut document, &env, &mut missing);
+    if let Some(token) = document["config"]["token"].as_str() {
+        secret.learn_token(token);
+    }
     if !missing.is_empty() {
         let names: Vec<String> = missing.into_iter().collect();
         return Err(format!(
@@ -106,9 +115,7 @@ pub fn parse(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Flow, S
             names.join(", ")
         ));
     }
-    let token = document["config"]["token"].as_str().unwrap_or_default();
-    let secret = Secret::of_token(token);
-    read(&document).map_err(|error| secret.clean(&error))
+    read(&document)
 }
 
 fn fill(value: &mut Value, env: &dyn Fn(&str) -> Option<String>, missing: &mut BTreeSet<String>) {
@@ -207,7 +214,7 @@ fn settings(config: &Members) -> Result<Settings, String> {
         None => Ok(None),
     };
     Ok(Settings {
-        app_key: config.text("app_key")?,
+        app_key: app_key(config.text("app_key")?)?,
         token: config.text("token")?,
         site,
         site_label,
@@ -221,7 +228,20 @@ fn settings(config: &Members) -> Result<Settings, String> {
     })
 }
 
-/// `eu`, `us`, or the address of a mock server.
+/// What has another shape may be the token, so the error does not repeat it.
+fn app_key(key: String) -> Result<String, String> {
+    let is_allowed = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
+    if key.len() == APP_KEY_LENGTH && key.bytes().all(is_allowed) {
+        Ok(key)
+    } else {
+        Err(format!(
+            "`app_key` must have {APP_KEY_LENGTH} characters of A-Z a-z 0-9 _ -"
+        ))
+    }
+}
+
+/// `eu`, `us`, or the address of a mock server. Anything else may be the token, so the error
+/// does not repeat it.
 fn site(name: &str) -> Result<(Site, String), String> {
     match name {
         "eu" => Ok((Site::Eu, "eu".to_owned())),
@@ -231,9 +251,7 @@ fn site(name: &str) -> Result<(Site, String), String> {
                 let label = format!("mock server at {}", url.origin().ascii_serialization());
                 Ok((Site::Custom(url), label))
             }
-            _ => Err(format!(
-                "`site` must be eu, us or the address of a mock server, not {address:?}"
-            )),
+            _ => Err("`site` must be eu, us or the address of a mock server".to_owned()),
         },
     }
 }
@@ -330,7 +348,7 @@ fn action(op: &str, step: &Members) -> Result<Action, String> {
                 None => DEFAULT_WAIT_FOR,
             },
         },
-        "shot" | "click" | "type" | "key" => Action::Window,
+        "shot" | "click" | "type" | "key" | "drag" | "wheel" => Action::Window,
         unknown => return Err(format!("unknown op {unknown:?}")),
     })
 }
@@ -429,10 +447,11 @@ mod tests {
 
     const DESKTOP: &str = include_str!("../../../../../tools/flows/desktop-flow.json");
     const SIGN_OUT: &str = include_str!("../../../../../tools/flows/sign-out.json");
+    const APP_KEY: &str = "mockAppKey000000000000";
 
     fn env(name: &str) -> Option<String> {
         match name {
-            "AIRSHIP_APP_KEY" => Some("app-key".into()),
+            "AIRSHIP_APP_KEY" => Some(APP_KEY.into()),
             "AIRSHIP_TOKEN" => Some("the-token".into()),
             "AIRSHIP_SITE" => Some("eu".into()),
             "TEST_USER" => Some("user-1".into()),
@@ -441,17 +460,21 @@ mod tests {
         }
     }
 
+    fn parse(text: &str) -> Result<Flow, String> {
+        super::parse(text, &env, &Secret::default())
+    }
+
     fn flow(steps: Value) -> String {
         json!({
             "name": "t",
-            "config": {"app_key": "k", "token": "${AIRSHIP_TOKEN}", "site": "us"},
+            "config": {"app_key": APP_KEY, "token": "${AIRSHIP_TOKEN}", "site": "us"},
             "steps": steps,
         })
         .to_string()
     }
 
     fn error(steps: Value) -> String {
-        match parse(&flow(steps), &env) {
+        match parse(&flow(steps)) {
             Ok(_) => panic!("the flow was accepted"),
             Err(error) => error,
         }
@@ -459,10 +482,10 @@ mod tests {
 
     #[test]
     fn the_desktop_flow_is_read_with_values_from_the_environment() {
-        let flow = parse(DESKTOP, &env).unwrap();
+        let flow = parse(DESKTOP).unwrap();
 
         assert_eq!(flow.name, "desktop-flow");
-        assert_eq!(flow.settings.app_key, "app-key");
+        assert_eq!(flow.settings.app_key, APP_KEY);
         assert_eq!(flow.settings.token, "the-token");
         assert_eq!(flow.settings.site, Site::Eu);
         assert_eq!(flow.settings.site_label, "eu");
@@ -493,7 +516,7 @@ mod tests {
 
     #[test]
     fn the_sign_out_flow_is_read() {
-        let flow = parse(SIGN_OUT, &env).unwrap();
+        let flow = parse(SIGN_OUT).unwrap();
 
         assert_eq!(flow.name, "sign-out");
         let ops: Vec<&str> = flow.steps.iter().map(|it| it.op.as_str()).collect();
@@ -520,7 +543,7 @@ mod tests {
         })
         .to_string();
 
-        let error = parse(&text, &env).err().unwrap();
+        let error = parse(&text).err().unwrap();
 
         assert!(error.ends_with(": EMPTY, NO_KEY, NO_USER"), "{error}");
         assert!(
@@ -551,10 +574,35 @@ mod tests {
     }
 
     #[test]
-    fn an_error_does_not_tell_the_token() {
-        let error = error(json!([{"op": "wait_for", "what": "${AIRSHIP_TOKEN}"}]));
+    fn a_token_that_an_error_repeats_is_known_by_then() {
+        let secret = Secret::default();
+        let text = flow(json!([{"op": "wait_for", "what": "${AIRSHIP_TOKEN}"}]));
 
-        assert_eq!(error, "step 0: wait_for: cannot wait for \"<token>\"");
+        let error = super::parse(&text, &env, &secret).err().unwrap();
+
+        assert_eq!(
+            secret.clean(&error),
+            "step 0: wait_for: cannot wait for \"<token>\""
+        );
+    }
+
+    #[test]
+    fn an_app_key_has_22_letters_digits_underscores_or_hyphens() {
+        for key in [APP_KEY, "aZ09_-aZ09_-aZ09_-aZ09", "----------------------"] {
+            assert_eq!(app_key(key.to_owned()).as_deref(), Ok(key));
+        }
+        for other in [
+            "mockAppKey00000000000",
+            "mockAppKey0000000000000",
+            "mockAppKey00000000000+",
+            "mockAppKey00000000000/",
+            "mockAppKey00000000000 ",
+            "mockAppKey00000000000\u{e9}",
+            "mockAppKey0000000000\u{e9}",
+        ] {
+            let error = app_key(other.to_owned()).unwrap_err();
+            assert!(!error.contains(other), "{error}");
+        }
     }
 
     #[test]
@@ -576,14 +624,11 @@ mod tests {
 
     #[test]
     fn create_is_always_required_and_other_steps_when_they_say_so() {
-        let flow = parse(
-            &flow(json!([
-                {"op": "create"},
-                {"op": "screen", "name": "home"},
-                {"op": "screen", "name": "home", "required": true},
-            ])),
-            &env,
-        )
+        let flow = parse(&flow(json!([
+            {"op": "create"},
+            {"op": "screen", "name": "home"},
+            {"op": "screen", "name": "home", "required": true},
+        ])))
         .unwrap();
 
         let required: Vec<bool> = flow.steps.iter().map(|it| it.is_required).collect();
@@ -592,18 +637,15 @@ mod tests {
 
     #[test]
     fn steps_read_their_members() {
-        let flow = parse(
-            &flow(json!([
-                {"op": "channel.tags", "group": "device", "add": ["a"], "remove": ["b"]},
-                {"op": "locale.set", "language": "en", "country": "GB"},
-                {"op": "event", "name": "bought", "value": 2.5, "properties": {"n": 1}},
-                {"op": "wait_for", "what": "no_scene"},
-                {"op": "contact.attributes", "set": {"seats": 4, "name": "Ada"}, "remove": ["x"]},
-                {"op": "channel.id"},
-                {"op": "iaa.display_delegate"},
-            ])),
-            &env,
-        )
+        let flow = parse(&flow(json!([
+            {"op": "channel.tags", "group": "device", "add": ["a"], "remove": ["b"]},
+            {"op": "locale.set", "language": "en", "country": "GB"},
+            {"op": "event", "name": "bought", "value": 2.5, "properties": {"n": 1}},
+            {"op": "wait_for", "what": "no_scene"},
+            {"op": "contact.attributes", "set": {"seats": 4, "name": "Ada"}, "remove": ["x"]},
+            {"op": "channel.id"},
+            {"op": "iaa.display_delegate"},
+        ])))
         .unwrap();
 
         let Action::ChannelTags {
@@ -662,19 +704,21 @@ mod tests {
         let (custom, label) = site("http://127.0.0.1:4010").unwrap();
         assert!(matches!(custom, Site::Custom(_)));
         assert_eq!(label, "mock server at http://127.0.0.1:4010");
-        assert!(site("europe").is_err());
-        assert!(site("ftp://example.com").is_err());
+        for other in ["europe", "ftp://example.com"] {
+            let error = site(other).unwrap_err();
+            assert!(!error.contains(other), "{error}");
+        }
     }
 
     #[test]
     fn config_members_of_other_tools_are_noted() {
         let text = json!({
-            "config": {"app_key": "k", "token": "t", "site": "us", "window": {"width": 480}},
+            "config": {"app_key": APP_KEY, "token": "t", "site": "us", "window": {"width": 480}},
             "steps": [],
         })
         .to_string();
 
-        let flow = parse(&text, &env).unwrap();
+        let flow = parse(&text).unwrap();
 
         assert_eq!(flow.name, "flow");
         assert_eq!(
