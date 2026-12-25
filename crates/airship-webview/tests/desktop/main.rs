@@ -28,9 +28,10 @@ use airship_gpui::{
 use airship_webview::{UrlAllowList, WebContent};
 use apart::Hands;
 use gpui::{
-    AnyView, App, AppContext, AsyncApp, Bounds, Context, Entity, IntoElement, Render, ScrollEvent,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, canvas,
-    deferred, div, point, prelude::*, px, size,
+    AnyView, App, AppContext, AsyncApp, Bounds, Context, DispatchPhase, Entity, IntoElement,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, canvas, deferred, div,
+    point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 use server::Server;
@@ -190,6 +191,9 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
         &mut run, &hands, ours
     ));
     case!(hosted::a_faint_layer_loses_no_turn_of_the_wheel(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::a_faint_layer_hears_all_buttons(
         &mut run, &hands, ours
     ));
     case!(hosted::the_disc_of_a_close_button_shows_once_over_its_page(
@@ -428,7 +432,7 @@ struct Stage {
     /// Whether the app draws something of its own over the message.
     has_layer: bool,
     heard: Vec<String>,
-    /// What GPUI hears of the mouse wheels, wherever it is.
+    /// What GPUI hears of the wheels and the buttons of the mouse, wherever it is.
     mouse: Vec<String>,
 }
 
@@ -477,11 +481,36 @@ impl Render for Stage {
         let ear = canvas(
             |_, _, _| (),
             move |_, (), window, _| {
-                window.on_mouse_event(move |it: &ScrollEvent, phase, _, cx| {
+                let hears = Rc::new(move |phase: DispatchPhase, said: String, cx: &mut App| {
                     if phase.capture() {
-                        let said = format!("{:?} {:?} {:?}", it.delta, it.position, it.modifiers);
                         stage.update(cx, |stage, _| stage.mouse.push(said));
                     }
+                });
+                window.on_mouse_event({
+                    let hears = hears.clone();
+                    move |it: &ScrollEvent, phase, _, cx| {
+                        let said = format!("{:?} {:?} {:?}", it.delta, it.position, it.modifiers);
+                        hears(phase, said, cx);
+                    }
+                });
+                window.on_mouse_event({
+                    let hears = hears.clone();
+                    move |it: &MouseDownEvent, phase, _, cx| {
+                        let said = format!("down {:?} {:?}", it.button, it.position);
+                        hears(phase, format!("{said} {}", it.click_count), cx);
+                    }
+                });
+                window.on_mouse_event({
+                    let hears = hears.clone();
+                    move |it: &MouseMoveEvent, phase, _, cx| {
+                        if let Some(button) = it.pressed_button {
+                            hears(phase, format!("held {button:?} {:?}", it.position), cx);
+                        }
+                    }
+                });
+                window.on_mouse_event(move |it: &MouseUpEvent, phase, _, cx| {
+                    let said = format!("up {:?} {:?}", it.button, it.position);
+                    hears(phase, format!("{said} {}", it.click_count), cx);
                 });
             },
         );

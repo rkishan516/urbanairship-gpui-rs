@@ -1,5 +1,7 @@
-use airship_webview::mouse::Wheel;
-use gpui::point;
+use std::time::{Duration, Instant};
+
+use airship_webview::mouse::{Clicks, Reach, Wheel, side_button};
+use gpui::{MouseButton, NavigationDirection, point};
 
 const USUAL: Wheel = Wheel {
     lines: 3,
@@ -60,4 +62,44 @@ fn the_settings_of_a_wheel_are_read_as_windows_keeps_them() {
     ] {
         assert_eq!(of(lines, characters), wheel, "{lines:?} {characters:?}");
     }
+}
+
+#[test]
+fn presses_count_while_they_follow_on_each_other() {
+    let reach = Reach {
+        time: Duration::from_millis(500),
+        width: 4,
+        height: 2,
+    };
+    let back = side_button(1).unwrap();
+    let left = MouseButton::Left;
+    let start = Instant::now();
+    let mut clicks = Clicks::default();
+    assert_eq!(clicks.count(), 0);
+    for (what, button, (x, y), at, count) in [
+        ("the first", left, (10, 10), 0, 1),
+        ("the second", left, (14, 12), 400, 2),
+        ("counted from the last", left, (18, 10), 800, 3),
+        ("too late", left, (18, 10), 1300, 1),
+        ("another button", back, (18, 10), 1400, 1),
+        ("that one again", back, (18, 10), 1500, 2),
+        ("too far to the left", back, (13, 10), 1600, 1),
+        ("too far below", back, (13, 13), 1700, 1),
+    ] {
+        let now = start + Duration::from_millis(at);
+        assert_eq!(
+            clicks.pressed(button, point(x, y), now, reach),
+            count,
+            "{what}"
+        );
+        assert_eq!(clicks.count(), count, "{what}");
+    }
+}
+
+#[test]
+fn the_buttons_at_the_side_go_back_and_forward() {
+    let to = |way| Some(MouseButton::Navigate(way));
+    assert_eq!(side_button(1), to(NavigationDirection::Back));
+    assert_eq!(side_button(2), to(NavigationDirection::Forward));
+    assert_eq!(side_button(3), None);
 }

@@ -209,7 +209,17 @@ impl Hands {
     }
 
     pub async fn press(&self, x: i32, y: i32) -> Result<(), String> {
-        self.act(format!("press {x} {y}")).await
+        self.press_often((x, y), 0, 1).await
+    }
+
+    /// Presses the left, right, middle, back or forward button, which are 0 to 4.
+    pub async fn press_often(
+        &self,
+        (x, y): (i32, i32),
+        button: usize,
+        times: usize,
+    ) -> Result<(), String> {
+        self.act(format!("press {x} {y} {button} {times}")).await
     }
 
     /// Turns the wheel of `message` by `way`, of which a notch has 120.

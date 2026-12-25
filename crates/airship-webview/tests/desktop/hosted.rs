@@ -528,6 +528,45 @@ pub async fn a_faint_layer_loses_no_turn_of_the_wheel(
     Ok(())
 }
 
+pub async fn a_faint_layer_hears_all_buttons(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    const TIMES: usize = 3;
+    let mut heard = Vec::new();
+    for (name, width) in [("aside", "50%"), ("above", "100%")] {
+        let items = [
+            at("start", width, page_that_feels(ours, name)),
+            at("end", "50%", veil("container", 0.5)),
+        ];
+        run.open(scene(json!({ "type": "container", "items": items })))?;
+        run.until("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+            .await?;
+        run.wait(Duration::from_millis(500)).await;
+        let place = run.pixels(280., 210.)?;
+        run.stage(|stage, _, _| stage.mouse.clear())?;
+        for button in 0..5 {
+            hands.press_often(place, button, TIMES).await?;
+        }
+        // No longer a press that follows on the last one.
+        run.wait(Duration::from_secs(1)).await;
+        hands.press_often(place, 4, 1).await?;
+        run.wait(Duration::from_millis(500)).await;
+        heard.push(run.stage(|stage, _, _| mem::take(&mut stage.mouse))?);
+    }
+    let [beside, over] = &heard[..] else {
+        unreachable!();
+    };
+    eprintln!("{beside:#?}");
+    let all = beside.len() == (5 * TIMES + 1) * 3;
+    check("all buttons are heard beside a page", all)?;
+    check(
+        &format!("{over:#?} is what is heard beside a page"),
+        over == beside,
+    )
+}
+
 pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
     run: &mut Run<'_>,
     hands: &Hands,
