@@ -345,7 +345,7 @@ This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `ar
     "font_weight": 700, "radius": 0, "opacity": 1 } ] }
 ```
 
-The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read is `null`. The nodes are in drawing order.
+The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read, or that the kind does not have, is `null`. The `text` of a control without an accessible name is empty. The nodes are in drawing order.
 
 The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on. The other formatted parts are no nodes. A link that begins and ends on different lines is as wide as its words, without the blank at the end of a line.
 
@@ -355,7 +355,7 @@ The tool walks the elements the SDK added to the page, shadow roots and same-ori
 
 `visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out.
 
-`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius.
+`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius. A radius of more than half the shorter side is written as that half, because the browser draws no more. A button that draws no words has `color` null, also when it has a name that is read out.
 
 ## What was measured
 
@@ -414,18 +414,21 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - A label's line is 1.2 times its font size high, whatever line height the page has. A text input and a dropdown take the family and the size of the page's font, not those of their own text appearance. Its colours they do use. Where a layout asked for 15 px they were 16 px on the harness page, and 13 px on a page set to 13 px.
 - A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.
 - A placeholder has the layout's `place_holder_color`. Without one it has the colour of the text and not the browser's grey.
-- A modal takes the focus when it opens, and Tab stays inside it. In most scenes with a pager the focus goes to the current page, and in two of them it went to an element around the pages. In a scene without a pager it goes to the first scroll area, link or form control, and to the dialog itself when there is none of these. In the fixture with the YouTube video it stayed on the body of the harness page. A banner does not take the focus.
+- A modal takes the focus when it opens, and Tab stays inside it. A pager with two pages or more takes the focus to its current page when the scene opens and at every page change. It does so in a banner and in an embedded scene too, which take no focus otherwise. A modal without such a pager gives the focus to its first tab stop, for example the box around a pager with one page, a scroll area, a link or a form control, and to the dialog itself when there is none. It passes over a web page, a video and a view of the app. Tab then comes to the video, if it has controls, and to the view of the app. It comes to a web page only between two other tab stops of the modal, and never to one that is the first or the last. In the fixture with the YouTube video it stayed on the body of the harness page.
 - What marks the focus depends on the element. A page has no mark. A scroll area has an outline of 2 pixels in `#0078d7` inside its edge, so a modal whose scroll area comes first shows that outline as soon as it opens. A text input and a dropdown have no outline, and their border keeps 0.7 of its opacity. Buttons, links and the dialog have the browser's own focus ring.
 - Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so.
 - Dark selectors of a layout follow the browser's colour scheme by default. `matchBrowserDarkMode: false` keeps the light colours.
 
 ### Turning pages, the wheel and the keys
 
-- A person turns the page of a pager with a drag, or with a button that the layout provides for it. The arrow keys, the wheel and a click on a page dot do not turn it.
-- The page follows the pointer one to one from the first move. After the release it slides for 500 ms from where it is, to the next page or back. The slide starts fast and slows down. After half of that time it has covered more than three quarters of its way.
-- A slow drag turns the page from just under a quarter of the page's width on. With 20 moves of 20 ms and a rest of 400 ms, a page 400 pixels wide turned at 95 pixels and not at 90, and a page 200 pixels wide turned at 48 pixels and not at 40.
-- A quick drag that ends without a rest turns the page at a shorter distance. On the wide page 30 pixels in 48 ms turned it, and 30 pixels in 100 ms did not. With a rest of 400 ms before the release, 80 pixels in 64 ms did not turn it.
-- The distance counts from the press to the release. A drag that went 200 pixels and came back to 10 did not turn the page. A drag to the right on the second page turns back to the first.
+- A person turns the page of a pager with a drag, or with a button that the layout provides for it. The arrow keys, Space, Enter, the wheel and a click on a page dot do not turn it.
+- A drag starts with the first move that is 8 pixels or more away from the press on one axis. The page follows it if that move went further sideways than up or down. It jumps these first pixels and then follows the pointer one to one, or by 0.35 of the distance where no further page is.
+- The reach of a drag is its distance from the press to the release plus 200 ms times its speed. The page turns if the reach is more than a quarter of the pager's width. The speed is taken from the record before the last one to the release. The press is a record, and so is each move of the drag that comes more than 30 ms after the last record. This rule gives the measured page for each of 650 drags.
+- So a slow drag turns the page from just under a quarter of its width on. With 20 moves of 20 ms and a rest of 400 ms, a page 400 pixels wide turned at 95 pixels and not at 90, and a page 200 pixels wide turned at 48 pixels and not at 40. A quick drag needs less. On the wide page 30 pixels in 48 ms turned it, and 30 pixels in 100 ms did not. A drag that went 200 pixels and came back to 10 did not turn the page. A drag to the right on the second page turns back to the first.
+- After the release the page slides for 500 ms with `cubic-bezier(0.25, 0.46, 0.45, 0.94)` from where it is, to the next page or back. After a button or a timer it slides the same way. A drag that starts during a slide stops it, and how far the page is from its place then counts for the reach.
+- A drag that starts on a button turns the page and does not press the button. After 3 to 7 pixels sideways, or 25 pixels down inside the button, the release still pressed it. With `disable_swipe` the page does not move, and 10 pixels sideways still pressed the button.
+- A tap on a page lasts less than 400 ms and moves 30 pixels at most. A longer press is a hold. A swipe up or down goes 250 pixels or more in a straight line and at most 15 degrees off the vertical, at any speed. `disable_swipe` does not forbid it.
+- The pager is a live region with `aria-live="polite"` and `aria-atomic="true"`, so a screen reader hears the new page. The number of the page is in no element, also where an indicator asks for `announce`.
 - The wheel scrolls the content of a page by its own number of pixels and stops at the end. Sideways it does nothing. A page that is lower than its content has the browser's own scroll bar at the right edge.
 - A click on a page dot gives the dot the focus and a focus ring. Enter, Space and the arrow keys do nothing there.
 - In `flows/pointer-scene.json` the first Tab goes to the scroll area of the current page. The next Tab goes to the scroll area of the page that is off screen. The pager does not follow, and no outline is visible.

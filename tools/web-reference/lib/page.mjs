@@ -249,10 +249,11 @@ export function pageLibrary() {
     return squash(ids.split(/\s+/).map((id) => scope.getElementById?.(id)?.textContent ?? '').join(' '));
   };
 
+  const givenName = (el) => squash(el.getAttribute('aria-label')) || labelledBy(el);
+
   /** The name assistive technology would read: what a user means by "the control called X". */
   const nameOf = (el) =>
-    squash(el.getAttribute('aria-label')) ||
-    labelledBy(el) ||
+    givenName(el) ||
     (el.tagName === 'INPUT' && ['button', 'submit'].includes(el.type) ? squash(el.value) : '') ||
     squash(el.tagName === 'IMG' ? el.alt : '') ||
     squash(el.innerText ?? el.textContent) ||
@@ -306,7 +307,8 @@ export function pageLibrary() {
     const first = style.borderTopLeftRadius.split(' ')[0];
     const number = parseFloat(first);
     if (!Number.isFinite(number)) return 0;
-    return round(first.endsWith('%') ? (Math.min(rect.width, rect.height) * number) / 100 : number);
+    const side = Math.min(rect.width, rect.height);
+    return round(Math.min(first.endsWith('%') ? (side * number) / 100 : number, side / 2));
   };
 
   const intersect = (a, b) => {
@@ -527,7 +529,8 @@ export function pageLibrary() {
       let kind = kindOf(el, style, rect, background, context.inLabel);
       if (kind === 'label' && context.inButton) kind = null;
       if (kind === null) return true;
-      const texted = kind === 'button' ? [el, ...el.querySelectorAll('*')].find((inner) => ownText(inner)) ?? el : el;
+      const worded = kind === 'button' ? [el, ...el.querySelectorAll('*')].find((inner) => ownText(inner)) : el;
+      const texted = worded ?? el;
       const font = texted === el ? style : texted.ownerDocument.defaultView.getComputedStyle(texted);
       const hasText = ['label', 'button', 'input', 'dropdown'].includes(kind);
       // A node that only holds others has no text of its own: its labels carry it.
@@ -544,17 +547,17 @@ export function pageLibrary() {
           : kind === 'label'
             ? labelText(el)
             : kind === 'input'
-              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || null
+              ? squash(el.value ?? el.textContent) || squash(el.getAttribute('placeholder')) || givenName(el)
               : kind === 'dropdown' && el.tagName === 'SELECT'
-                ? squash(el.selectedOptions?.[0]?.textContent) || null
+                ? squash(el.selectedOptions?.[0]?.textContent) || givenName(el)
                 : kind === 'icon' || kind === 'video' || kind === 'web'
-                  ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title')) || null
-                  : nameOf(el) || null,
+                  ? squash(el.getAttribute('aria-label')) || squash(el.getAttribute('title'))
+                  : nameOf(el),
         x: round(box.x),
         y: round(box.y),
         w: round(box.w),
         h: round(box.h),
-        color: hasText ? colour(font.color) : null,
+        color: hasText && worded ? colour(font.color) : null,
         background,
         font_family: hasText ? font.fontFamily : null,
         font_size: hasText ? round(parseFloat(font.fontSize)) : null,
@@ -576,7 +579,7 @@ export function pageLibrary() {
       if (kind === 'video' || kind === 'web') node.src = el.currentSrc || el.src || null;
       if (kind === 'input') {
         node.placeholder = el.getAttribute('placeholder');
-        node.label = squash(el.getAttribute('aria-label')) || labelledBy(el) || null;
+        node.label = givenName(el) || null;
         node.input_type = el.getAttribute('type');
       }
       if (kind === 'dropdown' && el.tagName === 'SELECT') {

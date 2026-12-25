@@ -665,7 +665,7 @@ Limits that this SDK sets itself:
 - An image can take 128 MB of memory once it is decoded, and a third more for its smaller copies. A longer animation is cut to the frames that fit, and a larger photo or SVG is kept in a smaller size. A still image of more than 134 million pixels, and an animation with a single frame above the limit, are not shown.
 - A message shows once all its pictures are loaded. If a picture cannot be loaded, or does not arrive within 30 seconds, the message does not show until the app starts again.
 - An SVG image cannot read files or load anything from the network, so pictures and styles that it links to are missing.
-- Text in a scene is at most 500 pixels high, and a score has at most 100 values on a line.
+- Text in a scene is at most 500 pixels high, and a score has at most 500 numbers.
 
 [docs/parity.md](docs/parity.md) has the full list.
 
@@ -707,6 +707,9 @@ What users see:
 - A label in a scene that states no alignment shows a single row in the middle, and starts longer text at the left, as on the web. In a button all rows are in the middle.
 - Text in a scene without a size is 16 pixels high, `sans-serif` is Arial, and links are blue.
 - A scene that scrolls has a bar 15 pixels wide, and can be reached with tab.
+- The pages of a scene turn by a drag with the mouse as in the Web SDK. A drag can start on a button, and then presses nothing. The arrow keys, Space, Enter, and the wheel turn no page.
+- A tap on a page ends within 0.4 seconds, a hold begins then, and a swipe up or down takes 250 pixels.
+- A scene with several pages takes the keyboard focus when it opens and with each new page, also as a banner or an embedded view. Any other dialog opens with the focus on its first control, and shows the ring if nobody has clicked in the window yet. Your app gets the focus back when the scene closes.
 - The longer side of the window decides which design of a scene shows.
 - An open scene keeps its colors when the window turns light or dark.
 - Banners and modals come and go with the transitions of the Web SDK.
@@ -722,7 +725,7 @@ Web pages and videos, with the crate `airship-webview`:
 - The shade of a modal message also darkens the page of an embedded one.
 - Pages and videos have the round corners of their frame, and tab reaches them.
 - A video in a video controller starts by itself and without sound, whatever its own options say.
-- A video without controls leaves the mouse to the scene. A video stands still while its story is paused.
+- A video without controls leaves the mouse to the scene, one with controls keeps it. A video stands still while its story is paused.
 - The colors of a video file differ by up to 4 of 255.
 - A page opens the user's browser only after a click or a key of the user in it. `window.close()` does nothing.
 - An HTML message whose address your allow list denies does not count as displayed.

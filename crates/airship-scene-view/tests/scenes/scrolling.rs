@@ -217,7 +217,7 @@ fn space_belongs_to_the_control_that_has_the_focus(cx: &mut TestAppContext) {
     let area = list("vertical", vec![row(json!(293), view)]);
     let mut scene = Scene::settled(cx, around(merged(form(vec![]), json!({ "view": area }))));
 
-    scene.press("tab tab");
+    scene.press("tab");
     assert_eq!(gone_after(&mut scene, "space"), 256., "on a link");
     assert_eq!(scene.urls(), [""; 0]);
     assert_eq!(gone_after(&mut scene, "home"), 0.);
@@ -351,7 +351,6 @@ fn an_area_that_shows_all_is_a_tab_stop(cx: &mut TestAppContext) {
     let content = column(vec![button("first", json!({}))]);
     let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": content });
     let mut scene = Scene::settled(cx, around(view));
-    scene.press("tab");
     assert_ne!(scene.focused(), "first label");
     scene.press("tab");
     assert_eq!(scene.focused(), "first label");
@@ -452,7 +451,7 @@ fn a_control_that_gets_the_focus_comes_into_view(cx: &mut TestAppContext) {
         gone(&mut scene)
     };
     let to_two = "shift-tab tab";
-    assert_eq!(gone_after(None, "tab tab"), 373.5, "hidden");
+    assert_eq!(gone_after(None, "tab"), 373.5, "hidden");
     assert_eq!(gone_after(Some(767.), "tab"), 787., "half below");
     assert_eq!(
         gone_after(Some(800.), to_two),
@@ -486,7 +485,6 @@ fn every_kind_of_control_comes_into_view(cx: &mut TestAppContext) {
         (40., label("[terms](https://example.com/terms)")),
     ];
     let mut scene = Scene::settled(cx, far_apart(views));
-    scene.press("tab");
     for middle in [520., 1060., 1600.] {
         scene.press("tab");
         scene.wait(0.1);
@@ -520,7 +518,7 @@ fn two_nested_areas_bring_a_control_into_view(cx: &mut TestAppContext) {
     let view = json!({ "type": "scroll_layout", "direction": "vertical", "view": content });
     let mut scene = Scene::settled(cx, around(view));
     let top = scene.at("content").top();
-    scene.press("tab tab");
+    scene.press("tab");
     scene.wait(0.1);
     let gone = top - scene.at("content").top();
     assert_eq!(gone, px(953.5), "the inner area itself");

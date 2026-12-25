@@ -17,6 +17,7 @@ mod input;
 mod label;
 mod list;
 mod pager;
+mod pager_controller;
 mod rows;
 mod squares;
 
@@ -41,11 +42,11 @@ pub(crate) use host::Hosted;
 pub(crate) use image::RetainedImage;
 pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
-pub(crate) use pager::{PagerMotion, SLIDE, Slide};
+pub(crate) use pager::PagerMotion;
 
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};
-use crate::scene_view::SceneView;
+use crate::scene_view::{SceneView, Under, note_front};
 use crate::style::{self, Extent, Slot};
 
 /// The parts of one view that keep state need ids of their own.
@@ -60,6 +61,8 @@ struct Frame {
     name: Name,
     /// How deep a heading is.
     level: Option<usize>,
+    /// How many children a set has. Assistive technology looks for it here, not on the children.
+    count: Option<usize>,
     /// For what is on or off.
     toggled: Option<bool>,
     /// Makes the border paler than the layout has it.
@@ -85,6 +88,7 @@ impl Frame {
             role: Role::Group,
             name: Name::Description,
             level: None,
+            count: None,
             toggled: None,
             border_opacity: 1.,
             children,
@@ -144,7 +148,10 @@ impl SceneView {
             ViewKind::Pager(it) => self.draw_pager(view, it, slot, window, cx),
             ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, cx),
             ViewKind::StoryIndicator(it) => self.draw_story_indicator(view, it, slot, cx),
-            ViewKind::PagerController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
+            ViewKind::PagerController(it) => {
+                let content = self.draw_wrapped(view, &it.view, slot, window, cx)?;
+                self.over_focus_box(view, content, window, cx)
+            }
             ViewKind::FormController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
             ViewKind::StateController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
             ViewKind::VideoController(it) => self.draw_wrapped(view, &it.view, slot, window, cx)?,
@@ -225,24 +232,28 @@ impl SceneView {
     }
 
     /// The border to draw around `view`. As in the Web SDK, a picture takes only
-    /// its corners from it.
+    /// its corners from it, and a toggle layout nothing.
     fn line(&self, view: &View) -> Option<&Border> {
         use ButtonContent::{Image, Stack};
         let is_picture = matches!(view.kind, ViewKind::Media(_))
             || matches!(button_content(view), Some(Image { .. } | Stack { .. }));
-        self.state.border(view.id).filter(|_| !is_picture)
+        let border = self.state.border(view.id);
+        border.filter(|_| !is_picture && !is_toggle_layout(view))
     }
 
     /// The colour to fill `view` with. The Web SDK leaves that of a stack in a
-    /// button out.
+    /// button and that of a toggle layout out.
     fn fill(&self, view: &View) -> Option<Hsla> {
         let is_stack = matches!(button_content(view), Some(ButtonContent::Stack { .. }));
-        let color = self.state.background_color(view.id).filter(|_| !is_stack);
+        let color = self.state.background_color(view.id);
+        let color = color.filter(|_| !is_stack && !is_toggle_layout(view));
         color.map(style::hsla)
     }
 
     fn corners(&self, view: &View, slot: Slot) -> CornerRadius {
-        let own = self.state.border(view.id).map(|border| border.corners());
+        let own = self.state.border(view.id);
+        let own = own.filter(|_| !is_toggle_layout(view));
+        let own = own.map(|border| border.corners());
         let Some(own) = own else {
             return slot.corners;
         };
@@ -315,11 +326,14 @@ impl SceneView {
         if let Some(color) = &mut element.style().border_color {
             *color = color.opacity(frame.border_opacity);
         }
-        let element = element
+        let element = note_front(element, view.id, Under::of(view), cx)
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
             .when_some(self.list_length(view), as_list)
+            .when_some(frame.count, |element, count| {
+                element.role(frame.role).aria_size_of_set(count)
+            })
             .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
             .children(cover)
@@ -331,12 +345,13 @@ impl SceneView {
     /// Content comes after it, so that a host view inside is not under it.
     fn cover(&self, view: &View, slot: Slot) -> Option<AnyElement> {
         let background = self.state.background_color(view.id);
+        let background = background.filter(|_| !is_toggle_layout(view));
         let mark = if shows_itself(view) {
             Some(Mark::Cover)
         } else {
             background.and_then(mark_of)
         };
-        let border = self.state.border(view.id);
+        let border = self.line(view);
         let border = border.and_then(|it| it.stroke_width).unwrap_or(0.);
         self.cover_marker(mark?, self.corners(view, slot), border)
     }
@@ -350,11 +365,11 @@ impl SceneView {
         })
     }
 
-    /// A button that taps `view`. The press stays with it, so that the pager
-    /// behind does not take it for a gesture.
+    /// A button that taps `view`. A press on it does not drag the banner behind it.
     fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
-        Button::new(part_id(node, "view"))
+        let button = Button::new(part_id(node, "view"));
+        note_front(button, node, Under::of(view), cx)
             .role(if role == Role::Group {
                 Role::Button
             } else {
@@ -485,7 +500,7 @@ fn selector(view: &View) -> String {
 }
 
 /// Whether the view takes clicks by its nature, and looks disabled if it cannot.
-fn is_control(view: &View) -> bool {
+pub(crate) fn is_control(view: &View) -> bool {
     matches!(
         view.kind,
         ViewKind::Button(_)
@@ -503,6 +518,7 @@ fn is_stop(view: &View) -> bool {
         | ViewKind::TextInput(_)
         | ViewKind::Dropdown(_)
         | ViewKind::Pager(_)
+        | ViewKind::PagerController(_)
         | ViewKind::ScrollLayout(_)
         | ViewKind::WebView(_)
         | ViewKind::CustomView(_) => true,
@@ -535,6 +551,10 @@ fn require<E: StatefulInteractiveElement>(element: E) -> E {
 /// The slot of something that is as large as the frame around it.
 fn filling(slot: Slot) -> Slot {
     slot.within_wrapper()
+}
+
+fn is_toggle_layout(view: &View) -> bool {
+    matches!(view.kind, ViewKind::ToggleLayout(_))
 }
 
 /// Whether an element with this extent takes part in sizing its parent.

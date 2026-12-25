@@ -164,7 +164,7 @@ fn time_off_the_page_does_not_count(cx: &mut TestAppContext) {
     turn(&mut scene, true);
     scene.wait(1.9);
     assert!(scene.has("one text"));
-    scene.wait(0.5);
+    scene.wait(0.6);
     assert!(scene.has("two text") && !scene.has("one text"));
 }
 

@@ -60,6 +60,12 @@ impl SceneState {
         self.nodes.get(&node).map(|it| &it.view)
     }
 
+    /// The view and all that it is in, from the inside out.
+    pub fn with_parents(&self, node: NodeId) -> impl Iterator<Item = &Arc<View>> {
+        let inmost = self.nodes.get(&node);
+        std::iter::successors(inmost, |it| self.nodes.get(&it.parent?)).map(|it| &it.view)
+    }
+
     /// Whether the view itself is switched on by its `visibility`. A renderer
     /// that walks down from the root needs only this.
     pub fn is_visible(&self, node: NodeId) -> bool {

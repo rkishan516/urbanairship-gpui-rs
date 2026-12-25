@@ -2,6 +2,7 @@
 
 mod clock;
 mod effects;
+mod page_drag;
 mod pager_gesture;
 mod selection;
 mod text_model;
@@ -16,7 +17,7 @@ use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
-use airship_ui::{Scheme, ScrollState};
+use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
 use gpui::{
     AnyElement, App, BackgroundExecutor, Context, FocusHandle, Focusable, IntoElement,
     MouseDownEvent, Render, Subscription, Task, Window, div,
@@ -24,7 +25,9 @@ use gpui::{
 
 use clock::Clock;
 use effects::told;
-pub(crate) use pager_gesture::{Press, Wheel};
+pub(crate) use page_drag::{SLIDE, Track};
+use pager_gesture::PagerPress;
+pub(crate) use pager_gesture::{Under, note_front};
 pub(crate) use selection::{PressOn, Texts};
 
 use crate::check::can_display;
@@ -94,8 +97,12 @@ pub struct SceneView {
     previous_focus: Option<FocusHandle>,
     pub(crate) banner: BannerMotion,
     /// Whether a control or a pager keeps the press that is under way from the
-    /// pager or the banner behind it.
+    /// banner behind it.
     pub(crate) is_press_taken: bool,
+    /// The view in front where the left button just went down or came up, and
+    /// what it is to a pager. In a browser it is the target of the event.
+    pub(crate) front: Option<(NodeId, Under)>,
+    pager_press: Option<PagerPress>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) composites: HashMap<(NodeId, usize), Composite>,
@@ -110,6 +117,8 @@ pub struct SceneView {
     pub(crate) paint_order: Rc<PaintOrder>,
     pub(crate) grid_widths: GridWidths,
     pub(crate) pagers: HashMap<NodeId, PagerMotion>,
+    /// The page that takes the focus after this frame.
+    pub(crate) page_to_focus: Option<FocusHandle>,
     /// The list items that are still to be drawn in this frame, each with its
     /// place in the list, counted from 0. An item outside of a list has none.
     pub(crate) list_places: HashMap<NodeId, Option<usize>>,
@@ -177,6 +186,8 @@ impl SceneView {
             previous_focus: None,
             banner: BannerMotion::default(),
             is_press_taken: false,
+            front: None,
+            pager_press: None,
             scrolls: HashMap::new(),
             composites: HashMap::new(),
             images: HashMap::new(),
@@ -189,6 +200,7 @@ impl SceneView {
             paint_order: Rc::default(),
             grid_widths: GridWidths::new(),
             pagers: HashMap::new(),
+            page_to_focus: None,
             list_places: HashMap::new(),
             later: Vec::new(),
             clock: Clock::default(),
@@ -302,10 +314,30 @@ impl SceneView {
             cx.emit(SceneViewEvent::Displayed);
             this.apply(SceneEvent::Displayed, window, cx);
             this.sync_clock(window, cx);
-            if takes_focus && !this.focus.contains_focused(window, cx) {
-                window.focus(&this.focus, cx);
+            if takes_focus && this.is_shown() && !this.focus.contains_focused(window, cx) {
+                focus_first(&this.focus, window, cx);
             }
         });
+    }
+
+    fn is_shown(&self) -> bool {
+        matches!(self.phase, Phase::Shown { .. })
+    }
+
+    /// As in the Web SDK, a page takes the focus from whatever has it, except from an open modal.
+    /// It leaves it to a notification too, which on the web is no part of the page.
+    fn focus_page(&mut self, page: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_shown() {
+            return;
+        }
+        let focused = window.focused(cx).filter(|it| it.is_rendered(window));
+        if let Some(outside) = focused.filter(|it| !self.focus.contains(it, window)) {
+            if keeps_focus(window) {
+                return;
+            }
+            self.previous_focus = Some(outside);
+        }
+        window.focus(page, cx);
     }
 
     fn leave(&mut self, cancel: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -340,7 +372,7 @@ impl SceneView {
 
     /// Takes focus back when the focused control inside the scene disappears.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.phase, Phase::Shown { .. }) || !self.takes_window() {
+        if !self.is_shown() || !self.takes_window() {
             return;
         }
         let target = window.focus_lost_restore_target(cx);
@@ -391,6 +423,11 @@ impl Render for SceneView {
         let scene: AnyElement = self.present(window, cx);
         self.keep_texts(cx);
         self.plan_tick(window, cx);
+        if let Some(page) = self.page_to_focus.take() {
+            cx.defer_in(window, move |this, window, cx| {
+                this.focus_page(&page, window, cx);
+            });
+        }
         let later = std::mem::take(&mut self.later);
         if !later.is_empty() {
             cx.defer_in(window, move |this, window, cx| {

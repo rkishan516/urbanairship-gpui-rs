@@ -313,6 +313,7 @@ mod custom_views {
         assert!(!app.sees(MAP) && asked_first.borrow().is_empty());
         app.click(OFFER);
         app.until_gone(OFFER);
+        app.until_it_can_show_again();
 
         set_delegate(&mut app, None);
         app.open_screen("home");
@@ -352,6 +353,7 @@ mod custom_views {
 
         app.click(OFFER);
         app.until_gone(OFFER);
+        app.until_it_can_show_again();
         app.open_screen("home");
         app.open_screen("stores");
         app.until_seen(MAP);

@@ -60,8 +60,15 @@ fn the_ring_of_the_app_is_only_for_what_a_page_has_as_a_button(cx: &mut TestAppC
         button_focus_ring: ring,
         ..HostStyle::default()
     });
+    // The first one has the focus from the start, without a ring until a key is pressed.
+    scene.press("shift-tab");
     for name in names {
         scene.press("tab");
+        if name == "toggle" {
+            // It takes no corners from the layout, so its ring is painted as boxes.
+            assert!(!scene.boxes(name, 0xcc2200).is_empty());
+            continue;
+        }
         let is_plain = ["label", "switch"].contains(&name);
         let expected = if is_plain {
             BROWSER_RING.to_vec()

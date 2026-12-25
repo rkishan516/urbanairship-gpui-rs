@@ -1,7 +1,7 @@
 use std::{cell::OnceCell, collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
-    Bounds, Corners, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
+    Bounds, Corners, Font, Hsla, LineLayout, PaintQuad, Pixels, Point, ShapedGlyph, ShapedLine,
     ShapedRun, SharedString, Size, TextAlign, TextRun, Window, fill, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -33,8 +33,18 @@ pub(super) struct Run {
 impl Run {
     /// How far below the top of a row the baseline of this style is.
     pub(super) fn baseline(&self, window: &Window) -> Pixels {
-        Letters::of(self, window).baseline(self.line_height, window)
+        text_baseline(&self.style.font, self.font_size, self.line_height, window)
     }
+}
+
+/// How far below the top of a row the baseline of a font is in a browser.
+pub fn text_baseline(
+    font: &Font,
+    font_size: Pixels,
+    line_height: Pixels,
+    window: &Window,
+) -> Pixels {
+    Letters::of(font, font_size, window).baseline(line_height, window)
 }
 
 /// How far the letters of a font reach above and below their baseline, in whole device pixels.
@@ -46,14 +56,14 @@ struct Letters {
 }
 
 impl Letters {
-    fn of(run: &Run, window: &Window) -> Self {
+    fn of(font: &Font, font_size: Pixels, window: &Window) -> Self {
         let fonts = window.text_system();
-        let font = fonts.resolve_font(&run.style.font);
+        let font = fonts.resolve_font(font);
         let scale = window.scale_factor();
         let whole = |length: Pixels| (length.abs() * scale).round() / scale;
         Self {
-            ascent: whole(fonts.ascent(font, run.font_size)),
-            descent: whole(fonts.descent(font, run.font_size)),
+            ascent: whole(fonts.ascent(font, font_size)),
+            descent: whole(fonts.descent(font, font_size)),
         }
     }
 
@@ -741,7 +751,7 @@ fn shape_segment(
     if run.letter_spacing != px(0.) {
         *line = Arc::new(spaced(&line, &line.text, run.letter_spacing));
     }
-    let letters = Letters::of(run, window);
+    let letters = Letters::of(&run.style.font, run.font_size, window);
     Segment {
         x,
         start,
