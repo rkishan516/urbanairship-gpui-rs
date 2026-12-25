@@ -143,7 +143,7 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
     case!(hosted::a_layer_of_the_app_is_over_a_page(
         &mut run, &hands, ours
     ));
-    case!(hosted::a_page_shows_through_a_faint_colour_that_takes_the_mouse(&mut run, &hands, ours));
+    case!(hosted::a_page_shows_through_faint_colours_that_take_the_mouse(&mut run, &hands, ours));
     case!(hosted::the_disc_of_a_close_button_shows_once_over_its_page(
         &mut run, &hands, ours
     ));

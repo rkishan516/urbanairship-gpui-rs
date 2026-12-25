@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use airship_gpui::scene_view::{HostPatch, HostShade};
-use gpui::{Bounds, Pixels, Rgba, point};
+use gpui::{Bounds, Pixels, Rgba, point, px};
 
 /// A colour and where it lies, counted from the corner of the web view.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,15 +69,32 @@ impl Shade {
     }
 }
 
-/// Whether one of the shades lies over all that shows of `web`, so that nobody can press it.
+/// Whether the shades together lie over all that shows of `web`, so that nobody can press it.
 pub fn covers(web: &HostPatch, shades: &[HostShade]) -> bool {
-    let (start, end) = (web.visible.origin, web.visible.bottom_right());
-    // The last pixel is inside, its end is not.
-    let end = end - point(Pixels::from(1.), Pixels::from(1.));
-    shades.iter().any(|shade| {
-        let visible = shade.patch.visible;
-        visible.contains(&start) && visible.contains(&end)
-    })
+    let mut open = vec![web.visible];
+    for shade in shades {
+        open = open
+            .into_iter()
+            .flat_map(|part| beside(part, shade.patch.visible))
+            .collect();
+    }
+    open.is_empty()
+}
+
+/// What `over` leaves of `part`: above it, below it, and at its left and right. Less than a pixel
+/// is nothing, as the edges of two neighbours need not meet exactly.
+fn beside(part: Bounds<Pixels>, over: Bounds<Pixels>) -> impl Iterator<Item = Bounds<Pixels>> {
+    let (start, end) = (part.origin, part.bottom_right());
+    let from = over.origin.max(&start).min(&end);
+    let to = over.bottom_right().min(&end).max(&from);
+    [
+        Bounds::from_corners(start, point(end.x, from.y)),
+        Bounds::from_corners(point(start.x, to.y), end),
+        Bounds::from_corners(point(start.x, from.y), point(from.x, to.y)),
+        Bounds::from_corners(point(to.x, from.y), point(end.x, to.y)),
+    ]
+    .into_iter()
+    .filter(|rest| rest.size.width >= px(1.) && rest.size.height >= px(1.))
 }
 
 /// The script that makes a page show these shades and no others.

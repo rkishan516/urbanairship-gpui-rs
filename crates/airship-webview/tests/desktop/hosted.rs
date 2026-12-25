@@ -205,54 +205,81 @@ pub async fn a_layer_of_the_app_is_over_a_page(
     check("the page was not pressed", !ours.heard("page%20pressed"))
 }
 
-pub async fn a_page_shows_through_a_faint_colour_that_takes_the_mouse(
+pub async fn a_page_shows_through_faint_colours_that_take_the_mouse(
     run: &mut Run<'_>,
     hands: &Hands,
     ours: &Server,
 ) -> Outcome {
+    // Each of them lies at a side of the page, with a part of its width and an alpha.
+    for (name, veils) in [
+        ("whole", vec![("center", "100%", 0.5)]),
+        ("halves", vec![("start", "50%", 0.5), ("end", "50%", 0.5)]),
+        ("mixed", vec![("start", "50%", 1.), ("end", "50%", 0.5)]),
+    ] {
+        a_page_below_veils_takes_no_press(run, hands, ours, name, veils)
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+    }
+    Ok(())
+}
+
+async fn a_page_below_veils_takes_no_press(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+    name: &str,
+    veils: Vec<(&str, &str, f32)>,
+) -> Outcome {
     // The rules of the page forbid every style in its text, and a dialog is above all else in it.
-    let script = "const rules = document.createElement('meta'); \
-                  rules.httpEquiv = 'Content-Security-Policy'; rules.content = \"style-src 'none'\"; \
-                  document.head.append(rules); \
-                  const dialog = document.createElement('dialog'); \
-                  dialog.style.cssText = 'width: 100vw; height: 100vh; max-width: none; \
-                    max-height: none; margin: 0; padding: 0; border: 0; background: #00ff00'; \
-                  document.body.append(dialog); dialog.showModal(); \
-                  document.addEventListener('mousedown', () => say('veiled page pressed')); \
-                  say('veiled');";
-    let whole = json!({ "width": "100%", "height": "100%" });
-    let middle = json!({ "horizontal": "center", "vertical": "center" });
-    let mut red = color("#FF0000");
-    red["default"]["alpha"] = json!(0.5);
-    let lift = json!({ "type": "set", "key": "lifted", "value": true });
-    let veil = json!({
-        "type": "container", "items": [], "background_color": red,
-        "event_handlers": [{ "type": "tap", "state_actions": [lift] }],
-        "visibility": { "default": true, "invert_when_state_matches": {
-            "scope": ["lifted"], "value": { "equals": true },
-        } },
+    let script = format!(
+        "const rules = document.createElement('meta'); \
+         rules.httpEquiv = 'Content-Security-Policy'; rules.content = \"style-src 'none'\"; \
+         document.head.append(rules); \
+         const dialog = document.createElement('dialog'); \
+         dialog.style.cssText = 'width: 100vw; height: 100vh; max-width: none; \
+           max-height: none; margin: 0; padding: 0; border: 0; background: #00ff00'; \
+         document.body.append(dialog); dialog.showModal(); \
+         document.addEventListener('mousedown', () => say('{name} pressed')); \
+         say('{name} veiled');"
+    );
+    let page = json!({
+        "position": { "horizontal": "center", "vertical": "center" },
+        "size": { "width": "100%", "height": "100%" },
+        "view": web(&ours.page(name, &script)),
     });
+    let veils = veils.into_iter().map(|(side, width, alpha)| {
+        let mut red = color("#FF0000");
+        red["default"]["alpha"] = json!(alpha);
+        let lift = json!({ "type": "set", "key": "lifted", "value": true });
+        json!({
+            "position": { "horizontal": side, "vertical": "center" },
+            "size": { "width": width, "height": "100%" },
+            "view": {
+                "type": "container", "items": [], "background_color": red,
+                "event_handlers": [{ "type": "tap", "state_actions": [lift] }],
+                "visibility": { "default": true, "invert_when_state_matches": {
+                    "scope": ["lifted"], "value": { "equals": true },
+                } },
+            },
+        })
+    });
+    let items: Vec<_> = [page].into_iter().chain(veils).collect();
     run.open(scene(json!({ "type": "state_controller", "view": {
-        "type": "container", "items": [
-            { "position": middle, "size": whole, "view": web(&ours.page("veil", script)) },
-            { "position": middle, "size": whole, "view": veil },
-        ],
+        "type": "container", "items": items,
     } })))?;
-    run.until("the page loaded", |_| ours.heard("veiled"))
-        .await?;
-    let (x, y) = run.pixels(210., 210.)?;
+    run.until("the page loaded", |_| {
+        ours.heard(&format!("{name}%20veiled"))
+    })
+    .await?;
+    let (x, y) = run.pixels(280., 210.)?;
     until_color(run, hands, (x, y), [128, 128, 0]).await?;
     hands.press(x, y).await?;
     until_color(run, hands, (x, y), [0, 255, 0]).await?;
-    check(
-        "the page was not pressed",
-        !ours.heard("veiled%20page%20pressed"),
-    )?;
+    let pressed = format!("{name}%20pressed");
+    check("the page was not pressed", !ours.heard(&pressed))?;
     hands.press(x, y).await?;
-    run.until("the page is pressed again", |_| {
-        ours.heard("veiled%20page%20pressed")
-    })
-    .await
+    run.until("the page is pressed again", |_| ours.heard(&pressed))
+        .await
 }
 
 pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
