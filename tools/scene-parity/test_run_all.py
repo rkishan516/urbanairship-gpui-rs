@@ -1,0 +1,191 @@
+"""Runs run_all.py on scenes of the layout tests and looks at what it wrote.
+
+    python -I -m unittest discover -s tools/scene-parity -p "test_run_all.py"
+
+Some tests open small windows at the bottom right of the screen for a few seconds, as those of
+test_scene_shot.py do. SCENE_SHOT_BIN names a built scene_shot to use. Without it run_all.py
+builds the example with cargo first, into CARGO_TARGET_DIR.
+"""
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+import run_all
+
+REPO = Path(__file__).resolve().parents[2]
+FIXTURES = REPO / "crates" / "airship-layout" / "tests" / "fixtures"
+MODAL = FIXTURES / "scenes" / "modal.json"
+BANNER = FIXTURES / "scenes" / "banner.json"
+# A message that is a web page, which a window without a web view cannot draw.
+WEB_PAGE = FIXTURES / "messages" / "html-sized-airship.json"
+# Where the first and the second picture of a sheet are.
+FIRST = (8, 48, 488, 688)
+SECOND = (496, 48, 976, 688)
+
+
+class RunAll(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="run-all-test-")
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.out = self.folder / "out"
+
+    def run_all(self, *arguments):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            code = run_all.main(["--out", str(self.out), *map(str, arguments)])
+        return code, said.getvalue()
+
+    def report(self):
+        return json.loads((self.out / "run_all.json").read_text(encoding="utf-8"))
+
+    def pixels(self, name, box=None):
+        with Image.open(self.out / name) as picture:
+            return picture.convert("RGB").crop(box).tobytes()
+
+    def no_scene(self, name):
+        file = self.folder / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('{"name": "nothing"}', encoding="utf-8")
+        return file
+
+    def test_each_scene_gets_its_folder_and_the_sheet_shows_the_pictures(self):
+        code, said = self.run_all("--jobs", 2, MODAL, BANNER)
+
+        self.assertEqual(code, 0, said)
+        report = self.report()
+        self.assertEqual([scene["name"] for scene in report["scenes"]], ["modal", "banner"])
+        self.assertEqual([scene["exit_code"] for scene in report["scenes"]], [0, 0])
+        self.assertEqual((report["failed"], report["flat"]), ([], []))
+        for scene in report["scenes"]:
+            name = scene["name"]
+            self.assertEqual(
+                [(shot["name"], shot["png"], shot["tree"], shot["flat"])
+                 for shot in scene["shots"]],
+                [("open", f"{name}/gpui/open.png", f"{name}/gpui/tree-open.json", False)],
+            )
+            with Image.open(self.out / name / "gpui" / "open.png") as picture:
+                self.assertEqual(picture.size, (480, 640))
+            tree = json.loads((self.out / name / "gpui" / "tree-open.json")
+                              .read_text(encoding="utf-8"))
+            self.assertEqual(len(tree["nodes"]), scene["shots"][0]["tree_nodes"])
+            self.assertTrue((self.out / name / "gpui" / "result.json").exists())
+        self.assertEqual(report["sheets"], ["sheet-1.png"])
+        self.assertEqual(self.pixels("sheet-1.png", FIRST), self.pixels("modal/gpui/open.png"))
+        self.assertEqual(self.pixels("sheet-1.png", SECOND), self.pixels("banner/gpui/open.png"))
+        self.assertNotEqual(self.pixels("modal/gpui/open.png"),
+                            self.pixels("banner/gpui/open.png"))
+
+    def test_a_scene_that_cannot_be_drawn_fails_the_run_and_the_sheet_has_a_place_for_it(self):
+        code, said = self.run_all(WEB_PAGE, MODAL)
+
+        self.assertEqual(code, 1, said)
+        self.assertIn("1 of 2 scenes ran to the end, not: html-sized-airship", said)
+        report = self.report()
+        self.assertEqual(report["failed"], ["html-sized-airship"])
+        web_page, modal = report["scenes"]
+        self.assertEqual((web_page["exit_code"], web_page["shots"]), (1, []))
+        self.assertEqual([step["op"] for step in web_page["failed_steps"]], ["wait_for"])
+        self.assertIn("cannot be drawn", web_page["failed_steps"][0]["error"])
+        self.assertIn("not_displayable", web_page["events"])
+        self.assertEqual(modal["exit_code"], 0)
+        with Image.open(self.out / "sheet-1.png") as sheet:
+            place = sheet.convert("RGB").crop(FIRST)
+        self.assertEqual(place.getpixel((0, 0)), run_all.WARNING, "the frame of an empty place")
+        self.assertGreater(len(place.crop((12, 12, 468, 40)).getcolors(1 << 16)), 1,
+                           "the reason is written into the place")
+        self.assertEqual(self.pixels("sheet-1.png", SECOND), self.pixels("modal/gpui/open.png"))
+
+    def test_what_an_earlier_run_left_does_not_pass_for_this_run(self):
+        earlier = self.out / "nothing" / "gpui"
+        earlier.mkdir(parents=True)
+        Image.new("RGB", (480, 640), (255, 0, 0)).save(earlier / "open.png")
+        (earlier / "tree-open.json").write_text("{}", encoding="utf-8")
+        (earlier / "result.json").write_text(json.dumps(
+            {"steps": [], "shots": [{"name": "open", "png": "open.png", "tree": "tree-open.json",
+                                     "tree_nodes": 3, "error": None}]}), encoding="utf-8")
+
+        code, said = self.run_all(self.no_scene("nothing.json"))
+
+        self.assertEqual(code, 1, said)
+        scene = self.report()["scenes"][0]
+        self.assertEqual((scene["exit_code"], scene["shots"]), (2, []))
+        self.assertIn("display_type", scene["error"])
+        self.assertEqual(sorted(file.name for file in earlier.iterdir()), ["scene_shot.log"])
+
+    def test_a_folder_stands_for_its_json_files_in_the_order_of_their_names(self):
+        self.no_scene("scenes/b.json")
+        self.no_scene("scenes/a.json")
+        (self.folder / "scenes" / "notes.txt").write_text("not a scene", encoding="utf-8")
+
+        code, said = self.run_all(self.folder / "scenes")
+
+        self.assertEqual(code, 1, said)
+        self.assertEqual([scene["name"] for scene in self.report()["scenes"]], ["a", "b"])
+
+    def test_a_run_that_takes_too_long_is_ended(self):
+        code, said = self.run_all("--timeout", 1, MODAL)
+
+        self.assertEqual(code, 1, said)
+        scene = self.report()["scenes"][0]
+        self.assertEqual(scene["exit_code"], None)
+        self.assertEqual(scene["error"], "scene_shot did not end within 1 seconds")
+        # Windows does not let go of a file that a living program still writes to.
+        (self.out / "modal" / "gpui" / "scene_shot.log").unlink()
+
+    def test_a_mock_server_that_does_not_start_is_told_for_its_scene(self):
+        # Python stands in for a server here. It does not know --port and ends at once.
+        code, said = self.run_all("--mock", "--mock-bin", sys.executable, MODAL)
+
+        self.assertEqual(code, 1, said)
+        scene = self.report()["scenes"][0]
+        self.assertEqual(scene["exit_code"], None)
+        self.assertIn("the mock server did not start", scene["error"])
+        self.assertFalse((self.out / "modal" / "gpui" / "scene_shot.log").exists(),
+                         "scene_shot has nothing to draw without the server")
+
+    def test_two_scenes_of_one_name_are_refused(self):
+        one = self.no_scene("one/scene.json")
+        other = self.no_scene("other/scene.json")
+
+        code, said = self.run_all(one, other)
+
+        self.assertEqual(code, 2)
+        self.assertIn("would both write to scene/gpui", said)
+        self.assertFalse(self.out.exists())
+
+    def test_a_scene_file_that_is_not_there_is_refused(self):
+        code, said = self.run_all(MODAL, self.folder / "gone.json")
+
+        self.assertEqual(code, 2)
+        self.assertIn("gone.json is not there", said)
+        self.assertFalse(self.out.exists())
+
+    def test_an_image_cache_does_not_go_with_the_mock(self):
+        code, said = self.run_all("--mock", "--image-cache", self.folder / "cache", MODAL)
+
+        self.assertEqual(code, 2)
+        self.assertIn("--image-cache does not go with --mock", said)
+        self.assertFalse(self.out.exists())
+
+    def test_the_script_runs_on_its_own(self):
+        done = subprocess.run(
+            [sys.executable, "-I", str(Path(run_all.__file__)), "--out", str(self.out),
+             str(self.folder / "gone.json")],
+            capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn("gone.json is not there", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
