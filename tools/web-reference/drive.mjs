@@ -28,6 +28,7 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
+  --language TAG       the browser's only language, like en-US (default: what the system is set to)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
@@ -151,6 +152,10 @@ export function parseArguments(argv) {
         options.colorScheme = value();
         if (!['light', 'dark'].includes(options.colorScheme)) throw new UsageError('--color-scheme is light or dark');
         break;
+      case '--language':
+        options.language = value();
+        if (!/^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(options.language)) throw new UsageError('--language looks like en-US');
+        break;
       case '--allow-host':
         options.allowHosts.push(value().toLowerCase());
         break;
@@ -224,6 +229,21 @@ export function chooseTargets(options, config) {
     throw new UsageError('the flow names a real site. Pass --mock URL to answer it from the mock server, or --live');
   }
   return { mode: 'mock', mock, site: siteIsUrl ? (options.site ?? 'eu') : config.site };
+}
+
+/** What the browser is started with besides the arguments of every run. */
+export function browserArguments({ origin, language }) {
+  const host = new URL(origin).hostname;
+  const args = [];
+  // A page on plain http is a secure context only on localhost. The SDK needs one for its storage
+  // and its service worker, so any other http origin is declared trustworthy.
+  if (origin.startsWith('http:') && host !== 'localhost' && !host.endsWith('.localhost') && host !== '127.0.0.1') {
+    args.push(`--unsafely-treat-insecure-origin-as-secure=${origin}`);
+  }
+  // The first one sets the locale of `Intl`, which the SDK reads its country from. With it alone
+  // the page still sees the languages of the system as well.
+  if (language) args.push(`--lang=${language}`, `--accept-lang=${language}`);
+  return args;
 }
 
 /** Whether the page has sent nothing for `ms`. Silence from before `from` does not count. */
@@ -351,6 +371,7 @@ async function run(options) {
     host_css: options.hostCss ?? null,
     html_attributes: options.htmlAttributes,
     color_scheme: options.colorScheme,
+    language: options.language ?? null,
     sdk_options: sdkOptions(flow.config, options.sdkOptions),
     blocked: [],
     web_sockets: [],
@@ -379,22 +400,15 @@ async function run(options) {
   // Each run gets a profile of its own name: the one of the run before may still be held.
   await removeOldProfiles(out);
   const profileDir = resolve(options.profile ?? join(out, `${PROFILE_PREFIX}${process.pid}-${startedAt}`));
-  const pageHost = new URL(options.origin).hostname;
   const open = [targets.scriptHost, ...options.allowHosts];
   if (targets.mock) open.push(new URL(targets.mock).hostname);
-  const extraArgs = [];
-  // A page on plain http is a secure context only on localhost. The SDK needs one for its storage
-  // and its service worker, so any other http origin is declared trustworthy.
-  if (options.origin.startsWith('http:') && pageHost !== 'localhost' && !pageHost.endsWith('.localhost') && pageHost !== '127.0.0.1') {
-    extraArgs.push(`--unsafely-treat-insecure-origin-as-secure=${options.origin}`);
-  }
   const edge = await launchEdge({
     profileDir,
     width,
     height,
     // The second lock on a mock run: a request that slipped past the interception finds no address.
     resolverRules: targets.mode === 'mock' ? ['MAP * ~NOTFOUND', ...open.map((host) => `EXCLUDE ${host}`)].join(', ') : undefined,
-    extraArgs,
+    extraArgs: browserArguments(options),
   });
   stopBrowser = edge.stop;
   const cdp = edge.connection;

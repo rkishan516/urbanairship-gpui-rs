@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { API_HOSTS, chooseTargets, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
+import { API_HOSTS, browserArguments, chooseTargets, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { harnessPage, readStylesheet } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
@@ -135,6 +135,15 @@ test('the arguments set the viewport, the origin, the colour scheme and the SDK 
   assert.deepEqual(options.allowHosts, ['video.example']);
   assert.deepEqual(options.sdkOptions, { components: { inAppAutomation: { matchBrowserDarkMode: false } } });
   assert.equal(options.live, true);
+});
+
+test('the browser gets the language of the run, and an http origin that it would not trust by itself', () => {
+  const argumentsFor = (...argv) => browserArguments(parseArguments(['--flow', 'f', '--out', 'o', ...argv]));
+  assert.deepEqual(argumentsFor(), []);
+  assert.deepEqual(argumentsFor('--language', 'fr-CA'), ['--lang=fr-CA', '--accept-lang=fr-CA']);
+  assert.deepEqual(argumentsFor('--origin', 'http://tauri.localhost'), []);
+  assert.deepEqual(argumentsFor('--origin', 'http://app.example'), ['--unsafely-treat-insecure-origin-as-secure=http://app.example']);
+  assert.throws(() => argumentsFor('--language', 'fr CA'), /--language looks like en-US/);
 });
 
 test('the page is loaded at the path, the query and the fragment that the origin carries', () => {

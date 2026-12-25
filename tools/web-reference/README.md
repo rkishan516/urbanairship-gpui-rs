@@ -40,6 +40,7 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
+  --language TAG       the browser's only language, like en-US (default: what the system is set to)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
