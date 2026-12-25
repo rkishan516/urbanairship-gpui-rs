@@ -224,6 +224,7 @@ fn answers_count_on_every_page_the_user_came_past() {
     stage.type_text("pet", "cat");
     stage.take();
     stage.tap("send");
+    stage.wait(2.0);
     let result = form::form_result(&mut stage);
     let answers = &result["forms"]["survey"]["children"];
     assert_eq!(answers["name"]["value"], "Ada");
@@ -251,6 +252,7 @@ fn answers_on_a_page_that_a_jump_left_out_do_not_count() {
     assert_eq!(path(&stage), [0, 2]);
     stage.take();
     stage.tap("send");
+    stage.wait(2.0);
     let result = form::form_result(&mut stage);
     let answers = result["forms"]["survey"]["children"].as_object().unwrap();
     assert_eq!(answers.keys().collect::<Vec<_>>(), ["one", "three"]);

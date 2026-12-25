@@ -1,0 +1,866 @@
+//! When an answer and a form are called right or wrong, and what runs then. The
+//! rules are those that the Web SDK 2.25.2 was seen to follow.
+
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use airship_layout::model::AttributeValue;
+use airship_layout::scene::{FieldStatus, FormStatus, InputVerdict, SceneEffect, SceneEvent};
+use serde_json::{Map, Value, json};
+use support::form::{checkbox, form, form_result, radio, score, sms, submit, text, toggle};
+use support::stage::{Stage, button, column, label};
+
+const MODES: [&str; 2] = ["on_demand", "immediate"];
+
+/// A button that validates the form, and one that hands it in. The status of the
+/// form switches neither off.
+fn check() -> Value {
+    button("check", json!({ "button_click": ["form_validate"] }))
+}
+
+fn save() -> Value {
+    button("save", json!({ "button_click": ["form_submit"] }))
+}
+
+fn choices(identifier: &str, required: bool, options: &[&str]) -> Value {
+    json!({
+        "type": "checkbox_controller", "identifier": identifier, "required": required,
+        "view": column(options.iter().map(|it| checkbox(it)).collect()),
+    })
+}
+
+fn choice(identifier: &str, required: bool, options: &[&str]) -> Value {
+    json!({
+        "type": "radio_input_controller", "identifier": identifier, "required": required,
+        "view": column(options.iter().map(|it| radio(it)).collect()),
+    })
+}
+
+fn dropdown(identifier: &str, required: bool) -> Value {
+    json!({
+        "type": "dropdown_input", "identifier": identifier, "required": required,
+        "text_appearance": { "font_size": 14 },
+        "options": { "type": "default", "options": [
+            { "reporting_value": "s", "label": "Small" },
+            { "reporting_value": "l", "label": "Large" },
+        ] },
+    })
+}
+
+fn toggle_layout(identifier: &str, required: bool) -> Value {
+    json!({
+        "type": "basic_toggle_layout", "identifier": identifier, "required": required,
+        "view": label(&format!("{identifier} label"), json!({})),
+    })
+}
+
+fn with(mut view: Value, extra: Value) -> Value {
+    let Value::Object(extra) = extra else {
+        panic!("not an object");
+    };
+    view.as_object_mut().unwrap().extend(extra);
+    view
+}
+
+/// Lets a view leave a trace of its validation signals, see [`ran`].
+fn traced(view: Value) -> Value {
+    let name = view["identifier"].as_str().unwrap().to_owned();
+    let trace = |signal: &str| json!({ "actions": { "ran": format!("{name} {signal}") } });
+    with(
+        view,
+        json!({
+            "on_edit": trace("edit"), "on_valid": trace("valid"), "on_error": trace("error"),
+        }),
+    )
+}
+
+/// The signals that ran since the last look, in their order.
+fn ran(stage: &mut Stage) -> Vec<String> {
+    let names = stage.take_actions().into_iter();
+    names
+        .map(|it| it["ran"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn form_status(stage: &Stage, inside: &str) -> FormStatus {
+    stage.scene.form_status(stage.id(inside)).unwrap()
+}
+
+fn field_status(stage: &Stage, name: &str) -> FieldStatus {
+    stage.scene.field_status(stage.id(name)).unwrap()
+}
+
+/// What the state says of the answers of the form around `inside`.
+fn answers(stage: &Stage, inside: &str) -> Map<String, Value> {
+    let data = &stage.state(inside)["$forms"]["current"]["data"];
+    data["children"].as_object().unwrap().clone()
+}
+
+fn choose_score(stage: &mut Stage, name: &str, score: i64) {
+    let input = stage.id(name);
+    stage.send(SceneEvent::ScoreSelected { input, score });
+}
+
+fn choose_option(stage: &mut Stage, name: &str, index: usize) {
+    let dropdown = stage.id(name);
+    stage.send(SceneEvent::OptionSelected { dropdown, index });
+}
+
+/// Two pages, and buttons that turn them.
+fn tour(first: Value, second: Value) -> Value {
+    json!({
+        "type": "pager_controller", "identifier": "tour",
+        "view": column(vec![
+            json!({ "type": "pager", "items": [
+                { "identifier": "one", "view": first },
+                { "identifier": "two", "view": second },
+            ] }),
+            button("next", json!({ "button_click": ["pager_next"] })),
+            button("back", json!({ "button_click": ["pager_previous"] })),
+        ]),
+    })
+}
+
+/// One input of every kind.
+fn one_of_each(required: bool) -> Vec<Value> {
+    vec![
+        toggle("toggle", required),
+        toggle_layout("layout", required),
+        choices("choices", required, &["fish", "rice"]),
+        choice("choice", required, &["red", "blue"]),
+        with(score("score"), json!({ "required": required })),
+        dropdown("dropdown", required),
+        text("text", "text", required),
+        text("number", "number", required),
+        text("email", "email", required),
+        sms(required),
+    ]
+}
+
+#[test]
+fn an_untouched_input_is_only_called_right_when_it_may_stay_as_it_is() {
+    let waits = |kind: &str| json!({ "type": kind, "status": { "type": "pending_validation" } });
+    let is = |kind: &str, value: Value, status: &str| json!({ "type": kind, "value": value, "status": { "type": status } });
+    for mode in MODES {
+        for (required, status) in [(true, "pending_validation"), (false, "valid")] {
+            let stage = Stage::new(form(mode, one_of_each(required)));
+            assert_eq!(
+                Value::Object(answers(&stage, "text")),
+                json!({
+                    "toggle": is("toggle", json!(false), status),
+                    "layout": is("toggle", json!(false), status),
+                    "choices": is("multiple_choice", json!([]), status),
+                    "choice": waits("single_choice"),
+                    "score": waits("score"),
+                    "dropdown": waits("single_choice"),
+                    "text": is("text_input", json!(""), status),
+                    "number": is("text_input", json!(""), status),
+                    "email": is("email_input", json!(""), status),
+                    "phone": waits("sms_input"),
+                }),
+                "{mode}, required: {required}"
+            );
+            assert_eq!(form_status(&stage, "text"), FormStatus::PendingValidation);
+        }
+    }
+}
+
+#[test]
+fn an_untouched_group_that_asks_for_two_is_wrong_unless_it_is_required() {
+    for (required, status) in [(false, FieldStatus::Invalid), (true, FieldStatus::Pending)] {
+        let group = with(
+            choices("foods", required, &["fish", "rice"]),
+            json!({ "min_selection": 2 }),
+        );
+        let stage = Stage::new(form("on_demand", vec![group]));
+        assert_eq!(field_status(&stage, "fish"), status);
+    }
+}
+
+#[test]
+fn a_dropdown_that_starts_with_an_answer_is_answered() {
+    let size = with(dropdown("size", true), json!({ "default_value": "l" }));
+    let mut stage = Stage::new(form("on_demand", vec![size, save()]));
+    assert_eq!(field_status(&stage, "size"), FieldStatus::Valid);
+    stage.tap("save");
+    stage.wait(1.0);
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"],
+        json!({ "size": { "type": "single_choice", "value": "l" } })
+    );
+}
+
+#[test]
+fn a_text_is_judged_one_second_after_the_last_key() {
+    for mode in MODES {
+        let views = vec![text("name", "text", true), text("note", "text", false)];
+        let mut stage = Stage::new(form(mode, views));
+        stage.type_text("name", "A");
+        assert_eq!(field_status(&stage, "name"), FieldStatus::Validating);
+        stage.wait(0.9);
+        stage.type_text("name", "Ada");
+        stage.wait(0.9);
+        assert_eq!(
+            answers(&stage, "name")["name"],
+            json!({ "type": "text_input", "value": "Ada", "status": { "type": "validating" } })
+        );
+        stage.wait(0.1);
+        assert_eq!(
+            answers(&stage, "name")["name"],
+            json!({ "type": "text_input", "value": "Ada", "status": { "type": "valid" } })
+        );
+
+        stage.type_text("name", "");
+        assert_eq!(field_status(&stage, "name"), FieldStatus::Invalid);
+        stage.type_text("note", "a");
+        stage.type_text("note", "");
+        assert_eq!(field_status(&stage, "note"), FieldStatus::Valid);
+    }
+}
+
+#[test]
+fn a_choice_is_judged_at_once_and_leaves_the_form_unvalidated() {
+    for mode in MODES {
+        let group = with(
+            choices("foods", true, &["fish", "rice"]),
+            json!({ "min_selection": 2 }),
+        );
+        let mut stage = Stage::new(form(mode, vec![toggle("news", true), group]));
+        stage.tap("news");
+        assert_eq!(field_status(&stage, "news"), FieldStatus::Valid);
+        stage.tap("news");
+        assert_eq!(field_status(&stage, "news"), FieldStatus::Invalid);
+        stage.tap("fish");
+        assert_eq!(field_status(&stage, "fish"), FieldStatus::Invalid);
+        stage.tap("rice");
+        assert_eq!(field_status(&stage, "fish"), FieldStatus::Valid);
+        stage.wait(5.0);
+        assert_eq!(form_status(&stage, "news"), FormStatus::PendingValidation);
+        assert_eq!(stage.scene.next_deadline(), None);
+    }
+}
+
+#[test]
+fn an_immediate_form_validates_itself_while_the_user_types() {
+    let mut stage = Stage::new(form("immediate", vec![text("name", "text", true)]));
+    for (typed, verdict) in [("Ada", FormStatus::Valid), ("", FormStatus::Invalid)] {
+        stage.type_text("name", typed);
+        assert_eq!(form_status(&stage, "name"), FormStatus::Validating);
+        stage.wait(0.9);
+        assert_eq!(form_status(&stage, "name"), FormStatus::Validating);
+        stage.wait(0.1);
+        assert_eq!(form_status(&stage, "name"), verdict);
+    }
+}
+
+#[test]
+fn an_on_demand_form_waits_to_be_asked() {
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![text("name", "text", true), check(), save()],
+    ));
+    stage.type_text("name", "Ada");
+    stage.wait(5.0);
+    assert_eq!(form_status(&stage, "name"), FormStatus::PendingValidation);
+
+    stage.tap("check");
+    assert_eq!(form_status(&stage, "name"), FormStatus::Validating);
+    stage.wait(0.9);
+    assert_eq!(form_status(&stage, "name"), FormStatus::Validating);
+    assert_eq!(stage.take_reports(), Vec::<Value>::new());
+    stage.wait(0.1);
+    assert_eq!(form_status(&stage, "name"), FormStatus::Valid);
+    assert_eq!(stage.take_report_types(), ["in_app_button_tap"]);
+
+    stage.tap("save");
+    assert_eq!(
+        stage.take_report_types(),
+        ["in_app_button_tap", "in_app_form_result"],
+        "a form that is known to be right goes out at once"
+    );
+}
+
+#[test]
+fn a_button_waits_for_a_text_that_is_still_being_checked() {
+    for (mode, seconds) in [("on_demand", 2.0), ("immediate", 1.0)] {
+        let mut stage = Stage::new(form(mode, vec![text("name", "text", true), save()]));
+        stage.type_text("name", "Ada");
+        stage.tap("save");
+        assert!(stage.is_enabled("name"), "the user may go on typing");
+        assert!(stage.is_enabled("save"));
+        stage.wait(seconds - 0.1);
+        assert_eq!(stage.take_reports(), Vec::<Value>::new(), "{mode}");
+        stage.wait(0.1);
+        assert_eq!(
+            stage.take_report_types(),
+            ["in_app_button_tap", "in_app_form_result"],
+            "{mode}"
+        );
+        assert!(!stage.is_enabled("name"), "the answers are gone");
+    }
+}
+
+/// One long tick has to end like many short ones.
+#[test]
+fn a_host_that_oversleeps_comes_to_the_same_result() {
+    for mode in MODES {
+        let mut stage = Stage::new(form(mode, vec![text("name", "text", true), save()]));
+        stage.type_text("name", "Ada");
+        stage.tap("save");
+        stage.wait(60.0);
+        assert_eq!(
+            form_result(&mut stage)["forms"]["survey"]["children"]["name"]["value"],
+            "Ada",
+            "{mode}"
+        );
+        assert_eq!(stage.scene.next_deadline(), None);
+    }
+}
+
+#[test]
+fn an_answer_that_changes_takes_the_tap_back() {
+    let mut stage = Stage::new(form("on_demand", vec![text("name", "text", true), save()]));
+    stage.type_text("name", "Ada");
+    stage.wait(1.0);
+    stage.tap("save");
+    stage.type_text("name", "Ada L");
+    assert_eq!(form_status(&stage, "name"), FormStatus::PendingValidation);
+    stage.wait(5.0);
+    assert_eq!(stage.take_reports(), Vec::<Value>::new());
+
+    for mode in MODES {
+        let views = vec![text("name", "text", false), toggle("news", false), save()];
+        let mut stage = Stage::new(form(mode, views));
+        stage.tap("save");
+        stage.tap("news");
+        stage.wait(5.0);
+        assert_eq!(stage.take_reports(), Vec::<Value>::new(), "{mode}");
+        assert_eq!(form_status(&stage, "name"), FormStatus::PendingValidation);
+    }
+}
+
+#[test]
+fn an_immediate_form_hands_in_what_was_typed_after_the_tap() {
+    let mut stage = Stage::new(form("immediate", vec![text("name", "text", true), save()]));
+    stage.type_text("name", "Ada");
+    stage.wait(0.5);
+    stage.tap("save");
+    stage.type_text("name", "Ada L");
+    stage.wait(0.9);
+    assert_eq!(stage.take_reports(), Vec::<Value>::new());
+    stage.wait(0.1);
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["name"]["value"],
+        "Ada L"
+    );
+}
+
+#[test]
+fn every_button_that_waits_goes_on_and_a_form_goes_out_once() {
+    for (first, second) in [("check", "save"), ("save", "check")] {
+        let mut stage = Stage::new(form(
+            "on_demand",
+            vec![text("name", "text", false), check(), save()],
+        ));
+        stage.tap(first);
+        stage.wait(0.5);
+        stage.tap(second);
+        stage.wait(0.5);
+        let mut reports = stage.take_report_types();
+        reports.sort();
+        assert_eq!(
+            reports,
+            [
+                "in_app_button_tap",
+                "in_app_button_tap",
+                "in_app_form_result"
+            ],
+            "{first}, {second}"
+        );
+    }
+
+    let mut stage = Stage::new(form("on_demand", vec![text("name", "text", false), save()]));
+    stage.tap("save");
+    stage.tap("save");
+    stage.wait(1.0);
+    assert_eq!(
+        stage.take_report_types(),
+        ["in_app_button_tap", "in_app_form_result"]
+    );
+}
+
+#[test]
+fn a_form_that_is_wrong_keeps_the_button_back_until_something_changes() {
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![traced(text("name", "text", true)), save(), submit()],
+    ));
+    stage.tap("save");
+    stage.wait(1.0);
+    assert_eq!(form_status(&stage, "name"), FormStatus::Invalid);
+    assert_eq!(field_status(&stage, "name"), FieldStatus::Pending);
+    assert!(stage.scene.shows_error(stage.id("name")));
+    assert_eq!(ran(&mut stage), ["name error"]);
+
+    stage.tap("save");
+    assert_eq!(form_status(&stage, "name"), FormStatus::Invalid);
+    stage.wait(5.0);
+    assert_eq!(stage.take_reports(), Vec::<Value>::new(), "no tap either");
+
+    stage.type_text("name", "Ada");
+    assert_eq!(form_status(&stage, "name"), FormStatus::PendingValidation);
+    assert!(!stage.scene.shows_error(stage.id("name")));
+}
+
+#[test]
+fn a_button_for_valid_forms_follows_the_validation_on_demand() {
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![text("name", "text", true), check(), submit()],
+    ));
+    assert!(stage.is_enabled("send"), "nothing is known to be wrong");
+    stage.tap("check");
+    assert!(!stage.is_enabled("send"), "validating");
+    stage.wait(1.0);
+    assert!(!stage.is_enabled("send"), "invalid");
+    stage.type_text("name", "Ada");
+    assert!(stage.is_enabled("send"));
+}
+
+#[test]
+fn a_button_for_valid_forms_follows_the_required_answers_of_an_immediate_form() {
+    let mut stage = Stage::new(form(
+        "immediate",
+        vec![
+            text("name", "text", true),
+            toggle("terms", true),
+            text("email", "email", false),
+            submit(),
+        ],
+    ));
+    stage.tap("terms");
+    assert!(!stage.is_enabled("send"), "the name is missing");
+    stage.type_text("name", "Ada");
+    assert!(stage.is_enabled("send"), "also while the text is checked");
+    stage.tap("terms");
+    assert!(!stage.is_enabled("send"));
+    stage.tap("terms");
+    assert!(stage.is_enabled("send"));
+
+    stage.type_text("email", "nonsense");
+    stage.wait(1.0);
+    stage.answer_check(InputVerdict::Invalid);
+    assert_eq!(field_status(&stage, "email"), FieldStatus::Invalid);
+    assert!(stage.is_enabled("send"), "it could be left out");
+    stage.tap("send");
+    stage.wait(5.0);
+    assert_eq!(stage.take_reports(), Vec::<Value>::new());
+}
+
+#[test]
+fn every_change_of_an_answer_runs_on_edit() {
+    for mode in MODES {
+        let views = vec![
+            traced(text("name", "text", true)),
+            traced(choices("foods", false, &["fish", "rice"])),
+            traced(choice("color", false, &["red", "blue"])),
+            traced(score("stars")),
+            traced(dropdown("size", false)),
+            traced(toggle_layout("layout", false)),
+            traced(toggle("news", false)),
+        ];
+        let mut stage = Stage::new(form(mode, views));
+        assert_eq!(ran(&mut stage), Vec::<String>::new());
+        stage.type_text("name", "A");
+        stage.type_text("name", "Ad");
+        stage.tap("fish");
+        stage.tap("fish");
+        // The Web SDK takes a tap on the chosen option for an answer too.
+        stage.tap("red");
+        stage.tap("red");
+        choose_score(&mut stage, "stars", 3);
+        choose_score(&mut stage, "stars", 3);
+        choose_option(&mut stage, "size", 1);
+        choose_option(&mut stage, "size", 1);
+        stage.tap("layout");
+        stage.tap("news");
+        assert_eq!(
+            ran(&mut stage),
+            [
+                "name edit",
+                "name edit",
+                "foods edit",
+                "foods edit",
+                "color edit",
+                "color edit",
+                "stars edit",
+                "stars edit",
+                "size edit",
+                "layout edit",
+            ],
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn the_verdict_on_a_form_runs_the_signal_of_every_input() {
+    let views = |required: bool| -> Vec<Value> {
+        let mut views: Vec<_> = one_of_each(required).into_iter().map(traced).collect();
+        views.push(check());
+        views
+    };
+    for (mode, required, signals) in [
+        // Nobody has to answer these, but only some count as answered.
+        (
+            "on_demand",
+            false,
+            vec!["choices valid", "text valid", "number valid", "email valid"],
+        ),
+        (
+            "immediate",
+            false,
+            vec!["choices valid", "text valid", "number valid", "email valid"],
+        ),
+        (
+            "on_demand",
+            true,
+            vec![
+                "choices error",
+                "choice error",
+                "score error",
+                "dropdown error",
+                "text error",
+                "number error",
+                "email error",
+                "phone error",
+            ],
+        ),
+        ("immediate", true, vec![]),
+    ] {
+        let mut stage = Stage::new(form(mode, views(required)));
+        stage.tap("check");
+        assert_eq!(ran(&mut stage), Vec::<String>::new());
+        stage.wait(1.0);
+        assert_eq!(ran(&mut stage), signals, "{mode}, required: {required}");
+        stage.tap("check");
+        stage.wait(1.0);
+        assert_eq!(ran(&mut stage), Vec::<String>::new(), "nothing is new");
+    }
+}
+
+#[test]
+fn an_input_that_comes_into_play_later_learns_the_verdict_then() {
+    let pages = tour(
+        traced(text("first", "text", false)),
+        traced(text("second", "text", true)),
+    );
+    let mut stage = Stage::new(form("on_demand", vec![pages, check(), save()]));
+    stage.tap("check");
+    stage.wait(1.0);
+    assert_eq!(ran(&mut stage), ["first valid"]);
+    stage.tap("next");
+    assert_eq!(ran(&mut stage), ["second error"]);
+    assert_eq!(form_status(&stage, "second"), FormStatus::Valid);
+
+    // The form was found right without the second page, so it goes out.
+    stage.tap("save");
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"],
+        json!({ "first": { "type": "text_input", "value": "" } })
+    );
+}
+
+#[test]
+fn the_state_follows_the_page_also_after_the_form_was_handed_in() {
+    let pages = tour(text("first", "text", false), text("second", "text", false));
+    let mut stage = Stage::new(form("on_demand", vec![pages, save()]));
+    let shown = |stage: &Stage| answers(stage, "save").keys().cloned().collect::<Vec<_>>();
+    stage.tap("next");
+    stage.tap("save");
+    stage.wait(1.0);
+    assert_eq!(form_status(&stage, "save"), FormStatus::Submitted);
+    assert_eq!(shown(&stage), ["first", "second"]);
+    stage.tap("back");
+    assert_eq!(shown(&stage), ["first"]);
+    stage.tap("next");
+    assert_eq!(shown(&stage), ["first", "second"]);
+}
+
+#[test]
+fn a_child_form_that_was_handed_in_keeps_its_answers_when_the_page_changes() {
+    let pages = tour(text("first", "text", false), text("second", "text", false));
+    let child = json!({
+        "type": "form_controller", "identifier": "child", "view": column(vec![pages, save()]),
+    });
+    let mut stage = Stage::new(form("on_demand", vec![child, submit()]));
+    stage.tap("next");
+    stage.tap("save");
+    stage.wait(1.0);
+    stage.tap("back");
+    stage.tap("send");
+    stage.wait(1.0);
+    let result = form_result(&mut stage);
+    let child = &result["forms"]["survey"]["children"]["child"]["children"];
+    let answer = json!({ "type": "text_input", "value": "" });
+    assert_eq!(child, &json!({ "first": answer, "second": answer }));
+}
+
+#[test]
+fn a_form_without_inputs_is_never_handed_in() {
+    for mode in MODES {
+        let mut stage = Stage::new(form(mode, vec![save(), submit()]));
+        stage.tap("save");
+        assert!(stage.is_enabled("send"), "{mode}");
+        stage.wait(5.0);
+        assert_eq!(form_status(&stage, "save"), FormStatus::PendingValidation);
+        assert_eq!(stage.take_reports(), Vec::<Value>::new());
+    }
+}
+
+#[test]
+fn a_result_holds_the_answers_that_are_right_as_they_were_given() {
+    let mut views = one_of_each(false);
+    views.push(text("blank", "text", true));
+    views.push(text("greeting", "text_multiline", true));
+    views.push(save());
+    let mut stage = Stage::new(form("on_demand", views));
+    stage.type_text("blank", "   ");
+    stage.type_text("greeting", " hello ");
+    stage.wait(1.0);
+    stage.tap("save");
+    stage.wait(1.0);
+    let result = form_result(&mut stage);
+    assert_eq!(
+        result["forms"]["survey"]["children"],
+        json!({
+            "toggle": { "type": "toggle", "value": false },
+            "layout": { "type": "toggle", "value": false },
+            "choices": { "type": "multiple_choice", "value": [] },
+            "text": { "type": "text_input", "value": "" },
+            "number": { "type": "text_input", "value": "" },
+            "blank": { "type": "text_input", "value": "   " },
+            "greeting": { "type": "text_input", "value": " hello " },
+        }),
+        "an untouched choice, address or number is no answer"
+    );
+}
+
+/// The state shows a parent what its child forms hold, in the words of the web.
+#[test]
+fn a_child_form_shows_its_answers_to_its_parent_once_it_is_handed_in() {
+    let child = |kind: Value, view: Value, button_name: &str| {
+        let done = button(button_name, json!({ "button_click": ["form_submit"] }));
+        with(kind, json!({ "view": column(vec![view, done]) }))
+    };
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![
+            text("name", "text", false),
+            child(
+                json!({ "type": "form_controller", "identifier": "address" }),
+                text("street", "text", true),
+                "keep address",
+            ),
+            child(
+                json!({
+                    "type": "nps_form_controller", "identifier": "rating",
+                    "nps_identifier": "stars", "response_type": "nps",
+                }),
+                score("stars"),
+                "keep rating",
+            ),
+            save(),
+        ],
+    ));
+    stage.type_text("street", "Main");
+    stage.wait(1.0);
+    choose_score(&mut stage, "stars", 9);
+    assert!(!answers(&stage, "name").contains_key("address"));
+    stage.tap("keep address");
+    stage.tap("keep rating");
+    stage.wait(1.0);
+    let children = answers(&stage, "name");
+    assert_eq!(
+        children["address"],
+        json!({
+            "type": "form",
+            "value": { "children": { "street": { "type": "text_input", "value": "Main" } } },
+            "status": { "type": "valid" },
+        })
+    );
+    assert_eq!(
+        children["rating"],
+        json!({
+            "type": "nps_form",
+            "value": { "children": { "stars": { "type": "score", "value": 9 } } },
+            "status": { "type": "valid" },
+        })
+    );
+    assert_eq!(form_status(&stage, "name"), FormStatus::PendingValidation);
+
+    stage.take();
+    stage.tap("save");
+    stage.wait(1.0);
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["rating"],
+        json!({
+            "type": "nps", "response_type": "nps", "score_id": "stars",
+            "children": { "stars": { "type": "score", "value": 9 } },
+        })
+    );
+}
+
+/// Whatever the layout calls its answers, and also for an NPS form.
+#[test]
+fn a_form_is_handed_in_as_user_feedback() {
+    let layout = json!({
+        "type": "nps_form_controller", "identifier": "rating", "nps_identifier": "stars",
+        "response_type": "nps", "submit": "submit_event",
+        "view": column(vec![score("stars"), save()]),
+    });
+    let mut stage = Stage::waiting(layout);
+    stage.send(SceneEvent::Displayed);
+    assert_eq!(
+        stage.take_reports()[1],
+        json!(["in_app_form_display", {
+            "form_identifier": "rating", "form_type": "form", "form_response_type": "nps",
+        }])
+    );
+    choose_score(&mut stage, "stars", 9);
+    stage.tap("save");
+    stage.wait(1.0);
+    assert_eq!(
+        form_result(&mut stage),
+        json!({ "forms": { "rating": {
+            "type": "form", "response_type": "user_feedback",
+            "children": { "stars": { "type": "score", "value": 9 } },
+        } } })
+    );
+}
+
+#[test]
+fn a_text_that_is_kept_secret_is_hidden_from_airship_only() {
+    let secret = with(
+        text("secret", "text", true),
+        json!({ "redact_input": true }),
+    );
+    let mut stage = Stage::new(form("on_demand", vec![secret, save()]));
+    stage.type_text("secret", "hush");
+    assert_eq!(answers(&stage, "secret")["secret"]["value"], "hush");
+    stage.tap("save");
+    stage.wait(2.0);
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["secret"],
+        json!({ "type": "text_input", "value": "REDACTED", "is_redacted": true })
+    );
+}
+
+#[test]
+fn a_number_that_cannot_be_checked_holds_the_form_until_the_button_asks_again() {
+    let mut stage = Stage::new(form("on_demand", vec![traced(sms(true)), save()]));
+    stage.type_text("phone", "5551234567");
+    stage.wait(1.0);
+    stage.answer_check(InputVerdict::Unavailable);
+    assert_eq!(field_status(&stage, "phone"), FieldStatus::Error);
+    assert_eq!(form_status(&stage, "phone"), FormStatus::PendingValidation);
+    assert_eq!(stage.scene.next_deadline(), None, "nobody asked for it");
+
+    stage.tap("save");
+    stage.answer_check(InputVerdict::Unavailable);
+    stage.wait(1.0);
+    assert_eq!(form_status(&stage, "phone"), FormStatus::Error);
+    assert_eq!(ran(&mut stage), ["phone error"]);
+    stage.wait(60.0);
+    assert_eq!(stage.take(), []);
+
+    stage.tap("save");
+    stage.answer_check(InputVerdict::Valid("15551234567".into()));
+    stage.wait(1.0);
+    assert_eq!(
+        form_result(&mut stage)["forms"]["survey"]["children"]["phone"]["value"],
+        "15551234567"
+    );
+}
+
+#[test]
+fn an_immediate_form_asks_again_by_itself_about_a_number_that_could_not_be_checked() {
+    let mut stage = Stage::new(form("immediate", vec![sms(true)]));
+    stage.type_text("phone", "5551234567");
+    stage.wait(1.0);
+    stage.answer_check(InputVerdict::Unavailable);
+    assert_eq!(form_status(&stage, "phone"), FormStatus::Error);
+    stage.wait(3.0);
+    assert_eq!(form_status(&stage, "phone"), FormStatus::Validating);
+    stage.answer_check(InputVerdict::Valid("15551234567".into()));
+    stage.wait(1.0);
+    assert_eq!(form_status(&stage, "phone"), FormStatus::Valid);
+}
+
+#[test]
+fn another_country_has_the_number_checked_again_without_a_signal() {
+    let mut stage = Stage::new(form("on_demand", vec![traced(sms(true)), save()]));
+    stage.type_text("phone", "5551234567");
+    assert_eq!(ran(&mut stage), ["phone edit"]);
+    stage.wait(1.0);
+    stage.answer_check(InputVerdict::Valid("15551234567".into()));
+    let input = stage.id("phone");
+    stage.send(SceneEvent::SmsLocaleSelected { input, index: 1 });
+    assert_eq!(field_status(&stage, "phone"), FieldStatus::Validating);
+    stage.wait(1.0);
+    stage.answer_check(InputVerdict::Valid("335551234567".into()));
+    assert_eq!(field_status(&stage, "phone"), FieldStatus::Valid);
+    assert_eq!(ran(&mut stage), Vec::<String>::new());
+}
+
+#[test]
+fn an_attribute_gets_the_answer_as_it_was_typed() {
+    let kept = |view: Value| {
+        let name = view["identifier"].clone();
+        with(view, json!({ "attribute_name": { "contact": name } }))
+    };
+    let mut stage = Stage::new(form(
+        "on_demand",
+        vec![
+            kept(text("word", "text", true)),
+            kept(text("number", "number", true)),
+            kept(text("untouched", "text", false)),
+            kept(sms(true)),
+            kept(text("email", "email", true)),
+            kept(score("stars")),
+            save(),
+        ],
+    ));
+    stage.type_text("word", " word ");
+    stage.type_text("number", "12");
+    stage.type_text("phone", "5551234567");
+    stage.wait(1.0);
+    stage.answer_check(InputVerdict::Valid("15551234567".into()));
+    stage.type_text("email", " a@example.com ");
+    stage.wait(1.0);
+    stage.answer_check(InputVerdict::Valid("a@example.com".into()));
+    choose_score(&mut stage, "stars", 1);
+    stage.tap("save");
+    stage.wait(1.0);
+    let changes = stage.take().into_iter().find_map(|it| match it {
+        SceneEffect::SetAttributes(changes) => Some(changes),
+        _ => None,
+    });
+    let sent: Vec<_> = changes
+        .unwrap()
+        .into_iter()
+        .map(|it| (it.name.contact.unwrap(), it.value))
+        .collect();
+    let is = |name: &str, value: &str| (name.to_owned(), AttributeValue::Text(value.into()));
+    assert_eq!(
+        sent,
+        [
+            is("word", " word "),
+            is("number", "12"),
+            is("phone", "5551234567"),
+            is("email", "a@example.com"),
+            is("stars", "1"),
+        ]
+    );
+}

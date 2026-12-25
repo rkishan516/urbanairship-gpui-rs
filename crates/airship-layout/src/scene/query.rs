@@ -9,9 +9,7 @@ use super::field::{Field, FieldStatus, Input};
 use super::form::FormStatus;
 use super::input::option_of;
 use crate::environment::Environment;
-use crate::model::{
-    ActionsPayload, AirshipLayout, EventKind, NodeId, ValidationMode, View, ViewKind,
-};
+use crate::model::{ActionsPayload, AirshipLayout, EventKind, NodeId, View, ViewKind};
 
 /// Where the user is in a pager.
 #[derive(Debug, Clone, PartialEq)]
@@ -120,7 +118,6 @@ impl SceneState {
             return false;
         }
         match &it.view.kind {
-            ViewKind::Button(_) => !self.forms.iter().any(|it| it.is_waiting_for(node)),
             kind if is_input(kind) => {
                 let has_room = match (option_of(&it.view), it.field.map(|it| &self.fields[it])) {
                     (Some(_), Some(field)) => match &field.input {
@@ -248,20 +245,14 @@ impl SceneState {
 
     /// The status of the field that an input belongs to.
     pub fn field_status(&self, node: NodeId) -> Option<FieldStatus> {
-        self.input(node).map(|(_, field)| field.status)
+        self.input(node).map(|(_, field)| field.status())
     }
 
-    /// Whether to tell the user that the answer in an input is wrong. An input nobody
-    /// touched yet is only wrong in this sense after an on-demand check.
+    /// Whether to tell the user that the answer in an input is wrong. That is
+    /// once its form was found invalid, and until something changes.
     pub fn shows_error(&self, node: NodeId) -> bool {
-        let Some((it, field)) = self.input(node) else {
-            return false;
-        };
-        let is_on_demand = it
-            .scope
-            .form
-            .is_some_and(|form| self.forms[form].mode == ValidationMode::OnDemand);
-        field.status == FieldStatus::Invalid && (field.is_edited || is_on_demand)
+        self.form_status(node) == Some(FormStatus::Invalid)
+            && self.input(node).is_some_and(|(_, field)| field.is_wrong())
     }
 
     /// The status of the form around a view.

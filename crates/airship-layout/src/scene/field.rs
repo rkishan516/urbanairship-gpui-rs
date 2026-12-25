@@ -22,12 +22,10 @@ pub(super) struct Field {
     pub input: Input,
     pub attribute_name: AttributeName,
     pub validation: Validation,
-    pub status: FieldStatus,
     pub is_edited: bool,
-    pub changed_at: Duration,
     pub check: Check,
-    /// The last of `on_edit`, `on_valid` and `on_error` that ran.
-    pub signal: Option<Signal>,
+    /// When the text was last found right or wrong.
+    pub settled_at: Duration,
     /// The view that carries the handlers. Absent for a child form.
     pub node: Option<NodeId>,
     /// What the input asks of the app's model. Only number, text and
@@ -40,19 +38,27 @@ pub(super) struct Field {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldStatus {
-    /// Not checked since the last change.
+    /// Not answered yet.
     Pending,
+    /// A text that is still being checked.
+    Validating,
     Valid,
     Invalid,
     /// The check itself failed.
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Signal {
-    Edit,
-    Valid,
-    Error,
+impl FieldStatus {
+    /// `status.type` of a field in `$forms`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending_validation",
+            Self::Validating => "validating",
+            Self::Valid => "valid",
+            Self::Invalid => "invalid",
+            Self::Error => "error",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +101,8 @@ pub(super) struct Selection {
     pub attribute: Option<AttributeValue>,
 }
 
-/// The host's check of the current text.
+/// The check of the current text. The host judges addresses and numbers, any
+/// other text only waits for a pause in the typing.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) enum Check {
     #[default]
@@ -117,14 +124,8 @@ pub(super) enum Check {
     },
 }
 
-enum Judgement {
-    Settled(bool),
-    AskHost(InputToValidate),
-}
-
-/// Typing pauses before a check, so that half an address is not sent out.
-const EMAIL_TYPING_PAUSE: Duration = Duration::from_millis(1500);
-const SMS_TYPING_PAUSE: Duration = Duration::from_millis(1000);
+/// The user stops typing for this long before a text is checked.
+const TYPING_PAUSE: Duration = Duration::from_secs(1);
 const FIRST_RETRY_PAUSE: Duration = Duration::from_secs(3);
 const LONGEST_RETRY_PAUSE: Duration = Duration::from_secs(15);
 
@@ -154,11 +155,9 @@ impl Field {
             input,
             attribute_name: AttributeName::default(),
             validation: validation.clone(),
-            status: FieldStatus::Pending,
             is_edited: false,
-            changed_at: Duration::ZERO,
             check: Check::Idle,
-            signal: None,
+            settled_at: Duration::ZERO,
             node: None,
             ai_inference: None,
             inference: Inference::Idle,
@@ -290,134 +289,137 @@ impl Field {
         })
     }
 
-    fn judge(&self) -> Judgement {
+    /// How the answer stands by itself, whatever has become of its form.
+    pub fn status(&self) -> FieldStatus {
         let is_optional = !self.validation.required;
-        Judgement::Settled(match &self.input {
-            Input::Toggle { is_on, .. } => *is_on || is_optional,
-            Input::Choices { selected, min, max } => {
-                (*min..=*max).contains(&selected.len()) && (!selected.is_empty() || is_optional)
+        let judged = |is_right: bool| {
+            if !self.is_edited && !is_optional {
+                FieldStatus::Pending
+            } else if is_right {
+                FieldStatus::Valid
+            } else {
+                FieldStatus::Invalid
             }
-            Input::Choice { selected, .. } => selected.is_some() || is_optional,
-            Input::Text { text, .. } => !text.trim().is_empty() || is_optional,
-            Input::Email { text, .. } | Input::Sms { text, .. } if text.trim().is_empty() => {
-                is_optional
+        };
+        match &self.input {
+            Input::Toggle { is_on, .. } => judged(*is_on || is_optional),
+            Input::Choices { selected, min, max } => judged(
+                (*min..=*max).contains(&selected.len()) && (!selected.is_empty() || is_optional),
+            ),
+            Input::Choice { selected: None, .. } => FieldStatus::Pending,
+            Input::Sms { .. } if !self.is_edited => FieldStatus::Pending,
+            Input::Text { text, .. } | Input::Email { text, .. } | Input::Sms { text, .. }
+                if text.is_empty() =>
+            {
+                judged(is_optional)
             }
-            Input::Email { text, .. } => {
-                return Judgement::AskHost(InputToValidate::Email(text.trim().to_owned()));
-            }
-            Input::Sms { text, .. } => match self.input.locale() {
-                Some(locale) if has_plausible_length(text, locale) => {
-                    return Judgement::AskHost(InputToValidate::Sms {
-                        number: text.trim().to_owned(),
-                        country_code: locale.country_code.clone(),
-                        prefix: locale.prefix.clone(),
-                        sender_id: locale
-                            .registration
-                            .as_ref()
-                            .map(|SmsRegistration::OptIn { sender_id }| sender_id.clone()),
-                    });
-                }
-                _ => false,
+            _ if self.is_inferring() => FieldStatus::Validating,
+            _ => match self.check {
+                Check::Scheduled { .. } | Check::Waiting { .. } => FieldStatus::Validating,
+                Check::Rejected => FieldStatus::Invalid,
+                Check::Failed { .. } => FieldStatus::Error,
+                Check::Idle | Check::Passed(_) => FieldStatus::Valid,
             },
-            Input::ChildForm(_) => true,
-        })
+        }
     }
 
-    /// The status after a check, or `None` while an answer of the host is
-    /// out.
-    pub fn verdict(&self) -> Option<FieldStatus> {
-        if self.is_inferring() {
-            return None;
+    /// Whether the answer keeps its form from being valid.
+    pub fn is_wrong(&self) -> bool {
+        match self.status() {
+            FieldStatus::Invalid => true,
+            FieldStatus::Pending => self.validation.required,
+            _ => false,
         }
-        let is_valid = match self.judge() {
-            Judgement::Settled(is_valid) => is_valid,
-            Judgement::AskHost(_) => match self.check {
-                Check::Passed(_) => true,
-                Check::Rejected => false,
-                Check::Failed { .. } => return Some(FieldStatus::Error),
-                Check::Idle | Check::Scheduled { .. } | Check::Waiting { .. } => return None,
-            },
-        };
-        Some(if is_valid {
-            FieldStatus::Valid
+    }
+
+    /// Plans the check of a text that the user changed.
+    pub fn plan_check(&mut self, now: Duration) {
+        let has_text = self.input.text().is_some_and(|it| !it.is_empty());
+        self.check = if has_text && self.scope.form.is_some() {
+            Check::Scheduled {
+                at: now.saturating_add(TYPING_PAUSE),
+                attempts: 0,
+            }
         } else {
-            FieldStatus::Invalid
-        })
-    }
-
-    /// Plans the host's check. `is_urgent` skips the pause for typing.
-    pub fn schedule_check(&mut self, now: Duration, is_urgent: bool) {
-        // A field may also lack a verdict because the app's model still
-        // reads it. That is not planned here.
-        if matches!(self.judge(), Judgement::Settled(_)) {
-            return;
-        }
-        self.check = match std::mem::take(&mut self.check) {
-            Check::Idle | Check::Scheduled { attempts: 0, .. } if is_urgent => Check::Scheduled {
-                at: now,
-                attempts: 0,
-            },
-            Check::Idle => Check::Scheduled {
-                at: self.changed_at + self.typing_pause(),
-                attempts: 0,
-            },
-            Check::Failed { attempts, at } => Check::Scheduled {
-                at: at + retry_pause(attempts),
-                attempts,
-            },
-            other => other,
+            Check::Idle
         };
     }
 
-    pub fn is_retry_due(&self, now: Duration) -> bool {
-        matches!(self.check, Check::Failed { attempts, at } if at + retry_pause(attempts) <= now)
-    }
-
-    /// When the host is asked next. `None` while nothing is planned.
+    /// When the planned check runs, unless the text changes first.
     pub fn next_check(&self) -> Option<Duration> {
         match self.check {
-            Check::Scheduled { at, .. } if self.verdict().is_none() => Some(at),
-            Check::Failed { attempts, at } => Some(at + retry_pause(attempts)),
+            Check::Scheduled { at, .. } => Some(at),
             _ => None,
         }
     }
 
-    /// What to ask the host now, if a planned check is due.
-    pub fn take_due_check(
-        &mut self,
-        now: Duration,
-        request: ValidationRequestId,
-    ) -> Option<InputToValidate> {
-        let Check::Scheduled { at, attempts } = self.check else {
-            return None;
-        };
-        let Judgement::AskHost(input) = self.judge() else {
-            return None;
-        };
-        (at <= now).then(|| {
-            self.check = Check::Waiting { request, attempts };
-            input
-        })
-    }
-
-    fn typing_pause(&self) -> Duration {
-        match self.input {
-            Input::Email { .. } => EMAIL_TYPING_PAUSE,
-            _ => SMS_TYPING_PAUSE,
+    /// When a check that failed is worth another try.
+    pub fn next_retry(&self) -> Option<Duration> {
+        match self.check {
+            Check::Failed { attempts, at } => Some(at.saturating_add(retry_pause(attempts))),
+            _ => None,
         }
     }
 
-    /// The answer to report. `None` when the user left the field empty.
-    pub fn answer(&self) -> Option<FormAnswer> {
-        let checked = |text: &str| match &self.check {
-            Check::Passed(address) => address.clone(),
-            _ => text.trim().to_owned(),
+    /// Plans a check that failed once more.
+    pub fn repeat_check(&mut self, now: Duration) {
+        if let Check::Failed { attempts, .. } = self.check {
+            self.check = Check::Scheduled { at: now, attempts };
+        }
+    }
+
+    /// Does the check that is planned. Returns what only the host can tell.
+    pub fn run_check(&mut self, request: ValidationRequestId) -> Option<InputToValidate> {
+        let Check::Scheduled { at, attempts } = self.check else {
+            return None;
         };
+        let question = self.question();
+        self.check = match (&question, &self.input) {
+            (Some(_), _) => Check::Waiting { request, attempts },
+            (None, Input::Text { .. }) => Check::Idle,
+            (None, _) => Check::Rejected,
+        };
+        self.settled_at = at;
+        question
+    }
+
+    fn question(&self) -> Option<InputToValidate> {
+        let text = self.input.text()?.trim();
+        if text.is_empty() {
+            return None;
+        }
+        match &self.input {
+            Input::Email { .. } => Some(InputToValidate::Email(text.to_owned())),
+            Input::Sms { .. } => {
+                let locale = self.input.locale()?;
+                let registration = locale.registration.as_ref();
+                Some(InputToValidate::Sms {
+                    number: text.to_owned(),
+                    country_code: locale.country_code.clone(),
+                    prefix: locale.prefix.clone(),
+                    sender_id: registration
+                        .map(|SmsRegistration::OptIn { sender_id }| sender_id.clone()),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The address or number as the host wants it reported.
+    fn address(&self) -> Option<String> {
+        match &self.check {
+            Check::Passed(address) => Some(address.clone()),
+            _ => None,
+        }
+    }
+
+    /// The answer to report. `None` when there is nothing to say.
+    pub fn answer(&self) -> Option<FormAnswer> {
         match &self.input {
             Input::Toggle { is_on, .. } => Some(FormAnswer::Toggle(*is_on)),
-            Input::Choices { selected, .. } => (!selected.is_empty()).then(|| {
-                FormAnswer::MultipleChoice(selected.iter().map(|it| it.value.clone()).collect())
-            }),
+            Input::Choices { selected, .. } => Some(FormAnswer::MultipleChoice(
+                selected.iter().map(|it| it.value.clone()).collect(),
+            )),
             Input::Choice { selected, is_score } => selected.as_ref().map(|it| {
                 let value = it.value.clone();
                 if *is_score {
@@ -426,19 +428,39 @@ impl Field {
                     FormAnswer::SingleChoice(value)
                 }
             }),
-            Input::Text { text, .. } | Input::Email { text, .. } | Input::Sms { text, .. }
-                if text.trim().is_empty() =>
-            {
-                None
-            }
             Input::Text {
-                is_redacted: true, ..
-            } => Some(FormAnswer::RedactedText),
-            Input::Text { text, .. } => Some(FormAnswer::Text(text.trim().to_owned())),
-            Input::Email { text, .. } => Some(FormAnswer::Email(checked(text))),
-            Input::Sms { text, .. } => Some(FormAnswer::Sms(checked(text))),
+                text,
+                is_redacted: true,
+            } if !text.is_empty() => Some(FormAnswer::RedactedText),
+            Input::Text { text, .. } => Some(FormAnswer::Text(text.clone())),
+            Input::Email { .. } => self.address().map(FormAnswer::Email),
+            Input::Sms { .. } => self.address().map(FormAnswer::Sms),
             Input::ChildForm(_) => None,
         }
+    }
+
+    /// The field as predicates see it, whether or not it is valid.
+    pub fn payload(&self) -> Value {
+        let kind = match &self.input {
+            Input::Toggle { .. } => "toggle",
+            Input::Choices { .. } => "multiple_choice",
+            Input::Choice { is_score: true, .. } => "score",
+            Input::Choice { .. } => "single_choice",
+            Input::Text { .. } => "text_input",
+            Input::Email { .. } => "email_input",
+            Input::Sms { .. } => "sms_input",
+            Input::ChildForm(_) => "form",
+        };
+        let mut payload = json!({ "type": kind, "status": { "type": self.status().as_str() } });
+        let is_untouched_number = matches!(self.input, Input::Sms { .. }) && !self.is_edited;
+        let value = self.input.state_value();
+        if !value.is_null() && !is_untouched_number {
+            payload["value"] = value;
+        }
+        if let Some(ai) = self.inference_payload() {
+            payload["status"]["ai"] = ai;
+        }
+        payload
     }
 
     /// Puts `value` under the name of this field. Of several fields with one
@@ -449,6 +471,8 @@ impl Field {
         }
     }
 
+    /// The value for `attribute_name`. As on the web, a text or a number is
+    /// taken as it was typed.
     pub fn attribute(&self) -> Option<AttributeValue> {
         match &self.input {
             Input::Toggle {
@@ -456,16 +480,10 @@ impl Field {
                 attribute_value,
             } => attribute_value.clone().filter(|_| *is_on),
             Input::Choice { selected, .. } => selected.as_ref()?.attribute.clone(),
-            Input::Text { text, .. } => {
-                let text = text.trim();
-                (!text.is_empty()).then(|| AttributeValue::Text(text.to_owned()))
+            Input::Text { text, .. } | Input::Sms { text, .. } => {
+                (!text.is_empty()).then(|| AttributeValue::Text(text.clone()))
             }
-            Input::Email { .. } | Input::Sms { .. } => match self.answer()? {
-                FormAnswer::Email(address) | FormAnswer::Sms(address) => {
-                    Some(AttributeValue::Text(address))
-                }
-                _ => None,
-            },
+            Input::Email { .. } => self.address().map(AttributeValue::Text),
             Input::Choices { .. } | Input::ChildForm(_) => None,
         }
     }
@@ -474,13 +492,6 @@ impl Field {
 fn retry_pause(attempts: u32) -> Duration {
     let doublings = attempts.saturating_sub(1).min(8);
     (FIRST_RETRY_PAUSE * 2_u32.pow(doublings)).min(LONGEST_RETRY_PAUSE)
-}
-
-/// Rejects numbers that are obviously too short or long without a request.
-fn has_plausible_length(text: &str, locale: &SmsLocale) -> bool {
-    let digits = text.chars().filter(|it| it.is_numeric()).count();
-    let hints = locale.validation_hints;
-    digits >= hints.min_digits.unwrap_or(0) && digits <= hints.max_digits.unwrap_or(usize::MAX)
 }
 
 impl Input {
@@ -516,30 +527,5 @@ impl Input {
             }
             Self::ChildForm(_) => Value::Null,
         }
-    }
-
-    /// The input as predicates see it, whether or not it is valid.
-    pub fn payload(&self) -> Value {
-        let kind = match self {
-            Self::Toggle { .. } => "toggle",
-            Self::Choices { .. } => "multiple_choice",
-            Self::Choice { is_score: true, .. } => "score",
-            Self::Choice { .. } => "single_choice",
-            Self::Text { text, is_redacted } => {
-                if *is_redacted && !text.trim().is_empty() {
-                    return FormAnswer::RedactedText.to_json();
-                }
-                "text_input"
-            }
-            Self::Email { .. } => "email_input",
-            Self::Sms { .. } => "sms_input",
-            Self::ChildForm(_) => "form",
-        };
-        let mut payload = json!({ "type": kind });
-        let value = self.state_value();
-        if !value.is_null() {
-            payload["value"] = value;
-        }
-        payload
     }
 }

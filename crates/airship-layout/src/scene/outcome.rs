@@ -201,6 +201,7 @@ impl SceneState {
         };
         if let Some(form) = origin.scope.form
             && outcomes.contains(&submit)
+            && !self.is_submitted(form)
         {
             self.submit_form(form, &origin);
         }

@@ -263,6 +263,7 @@ impl SceneState {
             }
             let mut has_changed = self.refresh_contexts();
             has_changed |= self.refresh_pagers();
+            has_changed |= self.refresh_checks();
             has_changed |= self.refresh_forms();
             has_changed |= self.refresh_inferences();
             self.refresh_triggers();

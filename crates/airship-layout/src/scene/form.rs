@@ -1,13 +1,15 @@
-//! Form status, validation and submission. The rules for the status follow the
-//! Airship Android SDK (Apache-2.0).
+//! Form status, validation and submission. When a form or a field changes its
+//! status, and which signals that runs, follows what Web SDK 2.25.2 does.
+
+use std::time::Duration;
 
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use super::SceneState;
-use super::field::{Check, Field, FieldStatus, Input, Signal};
+use super::field::{Field, FieldStatus, Input};
 use super::outcome::{Origin, PendingTap};
-use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect, ValidationRequestId};
+use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect};
 use crate::model::{
     EnableBehavior, FormController, FormKind, NodeId, RegistrationOverrides, ValidationMode,
 };
@@ -29,10 +31,10 @@ pub(super) struct Form {
     pub status: FormStatus,
     /// The fields that count at the moment. See `is_active`.
     pub active: Vec<usize>,
-    /// The button that asked for the validation in progress.
-    waiting: Option<PendingTap>,
-    /// A field changed since the status was worked out.
-    is_stale: bool,
+    /// When the validation in progress began.
+    asked_at: Duration,
+    /// The taps that go on once the form is valid.
+    waiting: Vec<PendingTap>,
     pub is_display_reported: bool,
 }
 
@@ -57,6 +59,10 @@ pub enum FormStatus {
     Error,
     Submitted,
 }
+
+/// A validation takes this long after the last answer to it is there. Layouts
+/// may show that they are busy meanwhile.
+const VALIDATION_TIME: Duration = Duration::from_secs(1);
 
 impl FormStatus {
     /// `$forms.current.status.type`.
@@ -84,18 +90,19 @@ impl Form {
             mode: controller.validation_mode,
             enable_behaviors: controller.enable_behaviors.clone(),
             overrides: controller.registration_overrides.clone(),
-            status: unchecked(controller.validation_mode),
+            status: FormStatus::PendingValidation,
             active: Vec::new(),
-            waiting: None,
-            is_stale: true,
+            asked_at: Duration::ZERO,
+            waiting: Vec::new(),
             is_display_reported: false,
         }
     }
 
+    /// How events name the form. The Web SDK calls an NPS form `form` there.
     pub fn info(&self) -> FormInfo {
         FormInfo {
             identifier: self.identifier.clone(),
-            form_type: self.kind.as_str(),
+            form_type: FormKind::Form.as_str(),
             response_type: self.response_type.clone(),
         }
     }
@@ -107,39 +114,16 @@ impl Form {
         }
     }
 
-    /// Drops a validation in progress, and the tap that asked for it.
-    pub fn input_changed(&mut self) {
-        if self.status == FormStatus::Validating {
+    /// An immediate form validates itself while the user types. Any other
+    /// change takes the last validation back, with the taps that wait for it.
+    pub fn input_changed(&mut self, is_text: bool, now: Duration) {
+        if is_text && self.mode == ValidationMode::Immediate {
+            self.status = FormStatus::Validating;
+            self.asked_at = now;
+        } else {
             self.status = FormStatus::PendingValidation;
-            self.waiting = None;
+            self.waiting.clear();
         }
-        self.is_stale = true;
-    }
-
-    pub fn is_waiting_for(&self, node: NodeId) -> bool {
-        self.waiting.as_ref().is_some_and(|it| it.node == node)
-    }
-
-    /// Whether a button waits for the validation in progress.
-    pub fn is_awaited(&self) -> bool {
-        self.waiting.is_some()
-    }
-
-    /// Whether the status lets a `form_validation` view be used.
-    fn allows_validated_views(&self) -> bool {
-        match self.status {
-            FormStatus::Valid | FormStatus::Error => true,
-            FormStatus::PendingValidation => self.mode == ValidationMode::OnDemand,
-            FormStatus::Invalid | FormStatus::Validating | FormStatus::Submitted => false,
-        }
-    }
-}
-
-/// The status of a form that has not been validated.
-fn unchecked(mode: ValidationMode) -> FormStatus {
-    match mode {
-        ValidationMode::Immediate => FormStatus::Invalid,
-        ValidationMode::OnDemand => FormStatus::PendingValidation,
     }
 }
 
@@ -166,12 +150,7 @@ impl SceneState {
 
     pub(super) fn is_form_enabled(&self, form: usize) -> bool {
         let it = &self.forms[form];
-        let takes_input = match it.status {
-            FormStatus::Validating => it.mode == ValidationMode::Immediate,
-            FormStatus::Submitted => false,
-            _ => true,
-        };
-        takes_input
+        it.status != FormStatus::Submitted
             && self.allows(&it.enable_behaviors, it.node)
             && it.parent.is_none_or(|it| self.is_form_enabled(it))
     }
@@ -180,9 +159,9 @@ impl SceneState {
     pub(super) fn allows(&self, behaviors: &[EnableBehavior], node: NodeId) -> bool {
         let scope = self.origin(node).scope;
         behaviors.iter().all(|behavior| match behavior {
-            EnableBehavior::FormValidation => scope
-                .form
-                .is_none_or(|it| self.forms[it].allows_validated_views()),
+            EnableBehavior::FormValidation => {
+                scope.form.is_none_or(|it| self.allows_validated_views(it))
+            }
             EnableBehavior::FormSubmission => scope.form.is_none_or(|it| !self.is_submitted(it)),
             EnableBehavior::PagerNext => scope.pager.is_none_or(|it| self.pagers[it].has_next()),
             EnableBehavior::PagerPrevious => {
@@ -191,181 +170,188 @@ impl SceneState {
         })
     }
 
-    /// Brings the status of every form up to date with its fields and with
-    /// the host's checks.
+    /// Whether the form lets a `form_validation` view be used. An immediate
+    /// form goes by the answers that it cannot do without, as they are now.
+    fn allows_validated_views(&self, form: usize) -> bool {
+        let it = &self.forms[form];
+        let mut fields = it.active.iter().map(|it| &self.fields[*it]);
+        !self.is_submitted(form)
+            && match it.mode {
+                ValidationMode::OnDemand => {
+                    !matches!(it.status, FormStatus::Invalid | FormStatus::Validating)
+                }
+                ValidationMode::Immediate => {
+                    !fields.any(|it| it.validation.required && it.is_wrong())
+                }
+            }
+    }
+
+    /// Brings every form up to date with its fields and with the clock.
     pub(super) fn refresh_forms(&mut self) -> bool {
         let mut has_changed = false;
         // Children come after their parents in the list.
         for form in (0..self.forms.len()).rev() {
+            // What a child form handed in is part of its parent's answers, so
+            // it stays when the user turns the page.
+            if self.forms[form].parent.is_none() || !self.is_submitted(form) {
+                has_changed |= self.refresh_active(form);
+            }
             if self.is_submitted(form) {
                 continue;
             }
-            let active: Vec<_> = (0..self.fields.len())
-                .filter(|it| self.fields[*it].scope.form == Some(form) && self.is_active(*it))
-                .collect();
-            if self.forms[form].active != active {
-                self.forms[form].active = active;
-                self.forms[form].is_stale = true;
-            }
-            if std::mem::take(&mut self.forms[form].is_stale) {
-                self.forms[form].status = self.derived_status(form);
+            let is_due = |at: Option<Duration>| at.is_some_and(|at| at <= self.clock);
+            if is_due(self.next_retry(form)) {
+                self.start_validation(form);
+                has_changed = true;
+            } else if is_due(self.verdict_at(form)) {
+                self.end_validation(form);
                 has_changed = true;
             }
-            has_changed |= self.continue_validation(form);
-            has_changed |= self.run_field_signals(form);
         }
         has_changed
     }
 
-    fn derived_status(&self, form: usize) -> FormStatus {
-        let it = &self.forms[form];
-        if matches!(it.status, FormStatus::Validating | FormStatus::Submitted) {
-            return it.status;
+    /// Works out which fields count. One that joins a form after its
+    /// validation learns the verdict at once.
+    fn refresh_active(&mut self, form: usize) -> bool {
+        let active: Vec<_> = (0..self.fields.len())
+            .filter(|it| self.fields[*it].scope.form == Some(form) && self.is_active(*it))
+            .collect();
+        if self.forms[form].active == active {
+            return false;
         }
-        if it.active.is_empty() {
-            return unchecked(it.mode);
+        let before = std::mem::replace(&mut self.forms[form].active, active.clone());
+        if matches!(
+            self.forms[form].status,
+            FormStatus::Valid | FormStatus::Invalid | FormStatus::Error
+        ) {
+            for field in active.into_iter().filter(|it| !before.contains(it)) {
+                self.run_verdict_signal(field);
+            }
         }
-        let has = |status| {
-            it.active
-                .iter()
-                .any(|field| self.fields[*field].status == status)
-        };
-        // On demand, an input that is known to be wrong outweighs one that is
-        // not checked yet. An immediate form checks the latter right away.
-        if it.mode == ValidationMode::OnDemand && has(FieldStatus::Invalid) {
-            FormStatus::Invalid
-        } else if has(FieldStatus::Pending) {
-            FormStatus::PendingValidation
-        } else if has(FieldStatus::Invalid) {
-            FormStatus::Invalid
-        } else if it.status == FormStatus::PendingValidation {
-            FormStatus::PendingValidation
-        } else if has(FieldStatus::Error) {
-            FormStatus::Error
-        } else {
-            FormStatus::Valid
-        }
+        true
     }
 
-    /// Validates `form` and then goes on with `tap` if it is valid.
-    pub(super) fn validate_for(&mut self, form: usize, tap: PendingTap) {
-        if self.is_submitted(form) {
-            return;
+    /// When the validation in progress ends. `None` while a field is still
+    /// being checked, and when there is no validation.
+    pub(super) fn verdict_at(&self, form: usize) -> Option<Duration> {
+        let it = &self.forms[form];
+        if it.status != FormStatus::Validating || self.is_submitted(form) {
+            return None;
         }
-        self.start_validation(form);
-        self.forms[form].waiting = Some(tap);
+        let mut settled_at = Duration::ZERO;
+        for field in it.active.iter().map(|it| &self.fields[*it]) {
+            if field.status() == FieldStatus::Validating {
+                return None;
+            }
+            settled_at = settled_at.max(field.settled_at);
+        }
+        Some(match it.mode {
+            ValidationMode::OnDemand => it.asked_at.max(settled_at).saturating_add(VALIDATION_TIME),
+            ValidationMode::Immediate => {
+                it.asked_at.saturating_add(VALIDATION_TIME).max(settled_at)
+            }
+        })
+    }
+
+    /// When an immediate form repeats the checks that failed.
+    pub(super) fn next_retry(&self, form: usize) -> Option<Duration> {
+        let it = &self.forms[form];
+        let repeats = it.mode == ValidationMode::Immediate
+            && it.status == FormStatus::Error
+            && !self.is_submitted(form);
+        let retries = it
+            .active
+            .iter()
+            .filter_map(|it| self.fields[*it].next_retry());
+        retries.min().filter(|_| repeats)
+    }
+
+    /// Goes on with `tap` once the form is valid. A form that is known to be
+    /// wrong drops it.
+    pub(super) fn validate_for(&mut self, form: usize, tap: PendingTap) {
+        match self.form_status_of(form) {
+            FormStatus::Valid => return self.finish_tap(tap),
+            FormStatus::Invalid | FormStatus::Submitted => return,
+            FormStatus::Validating => {}
+            FormStatus::PendingValidation | FormStatus::Error => {
+                if self.forms[form].active.is_empty() {
+                    return;
+                }
+                self.start_validation(form);
+            }
+        }
+        for field in self.forms[form].active.clone() {
+            self.fields[field].hasten_inference(self.clock);
+        }
+        let waiting = &mut self.forms[form].waiting;
+        if waiting.iter().all(|it| it.node != tap.node) {
+            waiting.push(tap);
+        }
     }
 
     fn start_validation(&mut self, form: usize) {
         self.forms[form].status = FormStatus::Validating;
+        self.forms[form].asked_at = self.clock;
         for field in self.forms[form].active.clone() {
-            if matches!(self.fields[field].check, Check::Failed { .. }) {
-                self.fields[field].schedule_check(self.clock, false);
-            }
+            self.fields[field].repeat_check(self.clock);
         }
     }
 
-    fn continue_validation(&mut self, form: usize) -> bool {
-        let now = self.clock;
-        let it = &self.forms[form];
-        let is_due = match it.status {
-            FormStatus::PendingValidation => true,
-            FormStatus::Error => it
-                .active
-                .iter()
-                .any(|it| self.fields[*it].is_retry_due(now)),
-            _ => false,
-        };
-        let starts = it.mode == ValidationMode::Immediate && is_due;
-        if starts {
-            self.start_validation(form);
-        }
-        if self.forms[form].status != FormStatus::Validating {
-            return false;
-        }
-
-        let is_urgent = self.forms[form].waiting.is_some();
+    fn end_validation(&mut self, form: usize) {
         let active = self.forms[form].active.clone();
-        for index in &active {
-            let field = &mut self.fields[*index];
-            if field.verdict().is_some() {
-                continue;
-            }
-            field.schedule_check(now, is_urgent);
-            let request = ValidationRequestId(self.next_request);
-            if let Some(input) = field.take_due_check(now, request) {
-                self.next_request += 1;
-                self.effects
-                    .push(SceneEffect::ValidateInput { request, input });
-            }
-        }
-        let verdicts: Option<Vec<_>> = active.iter().map(|it| self.fields[*it].verdict()).collect();
-        let Some(verdicts) = verdicts else {
-            return starts;
-        };
-
-        for (field, verdict) in active.iter().zip(&verdicts) {
-            self.fields[*field].status = *verdict;
-        }
-        let status = if verdicts.is_empty() || verdicts.contains(&FieldStatus::Invalid) {
+        let mut fields = active.iter().map(|it| &self.fields[*it]);
+        let status = if active.is_empty() {
+            FormStatus::PendingValidation
+        } else if fields.clone().any(Field::is_wrong) {
             FormStatus::Invalid
-        } else if verdicts.contains(&FieldStatus::Error) {
+        } else if fields.any(|it| it.status() == FieldStatus::Error) {
             FormStatus::Error
         } else {
             FormStatus::Valid
         };
         self.forms[form].status = status;
-        if let Some(tap) = self.forms[form].waiting.take()
-            && status == FormStatus::Valid
-        {
-            self.finish_tap(tap);
+        for field in active {
+            self.run_verdict_signal(field);
         }
-        true
+        for tap in std::mem::take(&mut self.forms[form].waiting) {
+            if status == FormStatus::Valid {
+                self.finish_tap(tap);
+            }
+        }
     }
 
-    /// Runs `on_edit`, `on_valid` and `on_error` when a field moves between
-    /// those.
-    fn run_field_signals(&mut self, form: usize) -> bool {
-        let mut has_changed = false;
-        let Form { status, mode, .. } = self.forms[form];
-        let is_on_demand = mode == ValidationMode::OnDemand;
-        for index in self.forms[form].active.clone() {
-            let field = &self.fields[index];
-            // Choices only point out errors in forms that validate on demand.
-            let (Some(node), true) = (field.node, is_on_demand || field.input.text().is_some())
-            else {
-                continue;
-            };
-            let is_checked = matches!(
-                status,
-                FormStatus::Valid | FormStatus::Invalid | FormStatus::Error
-            );
-            let signal = match field.status {
-                FieldStatus::Valid if is_checked => Some(Signal::Valid),
-                FieldStatus::Invalid if is_checked => {
-                    (field.is_edited || is_on_demand).then_some(Signal::Error)
-                }
-                FieldStatus::Pending => field.is_edited.then_some(Signal::Edit),
-                _ => None,
-            };
-            if signal.is_none() || signal == field.signal {
-                continue;
-            }
-            let outcomes = match signal {
-                Some(Signal::Edit) => field.validation.on_edit.clone(),
-                Some(Signal::Valid) => field.validation.on_valid.clone(),
-                _ => field.validation.on_error.clone(),
-            };
-            self.fields[index].signal = signal;
-            self.enqueue(&outcomes, &self.origin(node));
-            has_changed = true;
+    /// Runs `on_valid` or `on_error` of a field whose form was validated. A
+    /// toggle has neither on the web.
+    fn run_verdict_signal(&mut self, field: usize) {
+        let field = &self.fields[field];
+        let (Some(node), Some(form)) = (field.node, field.scope.form) else {
+            return;
+        };
+        if matches!(field.input, Input::Toggle { .. }) {
+            return;
         }
-        has_changed
+        let was_asked_for =
+            || field.validation.required && self.forms[form].mode == ValidationMode::OnDemand;
+        let outcomes = match field.status() {
+            FieldStatus::Valid => &field.validation.on_valid,
+            FieldStatus::Invalid | FieldStatus::Error => &field.validation.on_error,
+            FieldStatus::Pending if was_asked_for() => &field.validation.on_error,
+            FieldStatus::Pending | FieldStatus::Validating => return,
+        };
+        self.enqueue(&outcomes.clone(), &self.origin(node));
     }
 
     /// Hands in the answers of a form that is valid.
     pub(super) fn submit_form(&mut self, form: usize, origin: &Origin) {
-        let result = self.form_result(form, Reader::Airship);
+        let mut result = self.form_result(form, Reader::Airship);
+        // The Web SDK hands every form in under these words, whatever its
+        // layout says. Child forms inside keep their own.
+        result.form = FormInfo {
+            response_type: Some("user_feedback".into()),
+            ..self.forms[form].info()
+        };
+        result.score_id = None;
         self.forms[form].status = FormStatus::Submitted;
         if self.forms[form].is_child {
             // The parent picks the answers up when it is submitted itself.
@@ -383,10 +369,16 @@ impl SceneState {
         }
     }
 
+    /// The answers that count and are right.
+    fn valid_fields(&self, form: usize) -> impl Iterator<Item = &Field> {
+        let active = self.forms[form].active.iter().map(|it| &self.fields[*it]);
+        active.filter(|it| it.status() == FieldStatus::Valid)
+    }
+
     fn form_result(&self, form: usize, reader: Reader) -> FormResult {
         let it = &self.forms[form];
         let mut entries = IndexMap::new();
-        for field in it.active.iter().map(|it| &self.fields[*it]) {
+        for field in self.valid_fields(form) {
             let answer = match field.input {
                 Input::ChildForm(child) => Some(FormAnswer::Form(self.form_result(child, reader))),
                 _ => field.answer(),
@@ -404,7 +396,10 @@ impl SceneState {
             answers.insert(identifier, answer);
         }
         FormResult {
-            form: it.info(),
+            form: FormInfo {
+                form_type: it.kind.as_str(),
+                ..it.info()
+            },
             score_id: it.score_id(),
             answers,
             details,
@@ -441,7 +436,7 @@ impl SceneState {
         channels: &mut Vec<ChannelRegistration>,
     ) {
         let it = &self.forms[form];
-        for field in it.active.iter().map(|it| &self.fields[*it]) {
+        for field in self.valid_fields(form) {
             if let Input::ChildForm(child) = field.input {
                 self.collect(child, attributes, channels);
                 continue;
@@ -500,17 +495,13 @@ impl SceneState {
         };
         let mut children = IndexMap::new();
         for field in form.active.iter().map(|it| &self.fields[*it]) {
-            let child_form = match field.input {
-                Input::ChildForm(child) => Some(self.form_result(child, Reader::Views).to_json()),
-                _ => None,
-            };
-            let result = child_form
-                .clone()
-                .or_else(|| field.answer().map(|it| it.to_json()));
-            let mut payload = child_form.unwrap_or_else(|| field.input.payload());
-            payload["status"] = field_status_payload(field.status, result);
-            if let Some(ai) = field.inference_payload() {
-                payload["status"]["ai"] = ai;
+            let mut payload = field.payload();
+            if let Input::ChildForm(child) = field.input {
+                let mut result = self.form_result(child, Reader::Views).to_json();
+                payload["value"] = json!({ "children": result["children"].take() });
+                if let FormKind::Nps { .. } = self.forms[child].kind {
+                    payload["type"] = "nps_form".into();
+                }
             }
             field.enter(&mut children, payload);
         }
@@ -519,18 +510,5 @@ impl SceneState {
             data["score_id"] = score_id.into();
         }
         json!({ "data": data, "status": { "type": self.form_status_of(index).as_str() } })
-    }
-}
-
-fn field_status_payload(status: FieldStatus, result: Option<Value>) -> Value {
-    let kind = match status {
-        FieldStatus::Pending => "pending",
-        FieldStatus::Valid => "valid",
-        FieldStatus::Invalid => "invalid",
-        FieldStatus::Error => "error",
-    };
-    match result {
-        Some(result) if status == FieldStatus::Valid => json!({ "type": kind, "result": result }),
-        _ => json!({ "type": kind }),
     }
 }

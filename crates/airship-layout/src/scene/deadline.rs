@@ -4,9 +4,8 @@ use std::time::Duration;
 
 use super::SceneState;
 use super::field::Field;
-use super::form::FormStatus;
 use super::pager::Pager;
-use crate::model::{Presentation, ValidationMode};
+use crate::model::Presentation;
 
 /// A delay that the server sent. One that is too long to count never ends.
 pub(super) fn seconds(value: f64) -> Duration {
@@ -27,12 +26,15 @@ impl SceneState {
         }
         let variables = self.variables.iter().filter_map(|it| it.next_expiry());
         let requests = self.async_views.iter().filter_map(|it| it.retry_at);
-        let checks = (0..self.forms.len()).flat_map(|it| self.planned_checks(it));
+        let checks = self.fields.iter().filter_map(Field::next_check);
         let inferences = self.fields.iter().filter_map(Field::next_inference);
+        let forms = (0..self.forms.len())
+            .filter_map(|it| self.verdict_at(it).or_else(|| self.next_retry(it)));
         let moments = variables
             .chain(requests)
             .chain(checks)
             .chain(inferences)
+            .chain(forms)
             .chain(self.banner_timeout())
             .map(|at| at.saturating_sub(self.clock));
         let pages = self
@@ -54,19 +56,5 @@ impl SceneState {
     /// Whether time passes on the current page.
     pub(super) fn is_running(&self, pager: &Pager) -> bool {
         pager.is_ready() && self.is_shown(pager.node)
-    }
-
-    fn planned_checks(&self, form: usize) -> impl Iterator<Item = Duration> {
-        let it = &self.forms[form];
-        let is_checking = it.status == FormStatus::Validating;
-        let tries_again = it.status == FormStatus::Error && it.mode == ValidationMode::Immediate;
-        let fields = if (is_checking || tries_again) && !self.is_submitted(form) {
-            it.active.as_slice()
-        } else {
-            &[]
-        };
-        fields
-            .iter()
-            .filter_map(|field| self.fields[*field].next_check())
     }
 }

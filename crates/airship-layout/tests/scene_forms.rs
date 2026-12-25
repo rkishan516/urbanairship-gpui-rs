@@ -11,16 +11,18 @@ use support::form::{checkbox, form, form_result, radio, score, submit, text, tog
 use support::stage::{Stage, button, column, label, with_state};
 
 #[test]
-fn an_immediate_form_enables_submit_once_it_is_valid() {
+fn an_immediate_form_enables_submit_once_it_is_answered() {
     let mut stage = Stage::new(form(
         "immediate",
         vec![text("name", "text", true), submit()],
     ));
     assert!(!stage.is_enabled("send"));
-    stage.type_text("name", "  ");
+    stage.type_text("name", "Ada");
+    stage.type_text("name", "");
     assert!(!stage.is_enabled("send"));
     stage.type_text("name", " Ada ");
     assert!(stage.is_enabled("send"));
+    stage.wait(1.0);
     assert_eq!(
         stage.scene.form_status(stage.id("send")),
         Some(FormStatus::Valid)
@@ -35,7 +37,7 @@ fn an_immediate_form_enables_submit_once_it_is_valid() {
             json!(["in_app_form_result", { "forms": { "survey": {
                 "type": "form",
                 "response_type": "user_feedback",
-                "children": { "name": { "type": "text_input", "value": "Ada" } },
+                "children": { "name": { "type": "text_input", "value": " Ada " } },
             } } }]),
         ]
     );
@@ -79,10 +81,13 @@ fn an_on_demand_form_checks_when_the_button_asks() {
     assert_eq!(stage.state("name")["error"], Value::Null);
 
     stage.tap("next");
+    assert_eq!(stage.state("name")["error"], Value::Null);
+    stage.wait(1.0);
     assert_eq!(stage.state("name")["error"], json!(true));
     assert_eq!(
         stage.scene.field_status(stage.id("name")),
-        Some(FieldStatus::Invalid)
+        Some(FieldStatus::Pending),
+        "nobody has answered it yet"
     );
     assert!(stage.scene.shows_error(stage.id("name")));
     assert!(!stage.is_enabled("send"));
@@ -95,6 +100,7 @@ fn an_on_demand_form_checks_when_the_button_asks() {
     stage.type_text("name", "Ada");
     assert_eq!(stage.state("name")["error"], json!(false));
     stage.tap("next");
+    stage.wait(2.0);
     assert_eq!(stage.take_actions().len(), 1);
     stage.tap("send");
     assert_eq!(
@@ -162,6 +168,7 @@ fn every_kind_of_input_reports_its_own_type() {
     });
     assert_eq!(stage.scene.selected_option(size), Some(1));
     stage.tap("send");
+    stage.wait(1.0);
     assert!(
         stage
             .effects
@@ -181,13 +188,14 @@ fn every_kind_of_input_reports_its_own_type() {
             "news": { "type": "toggle", "value": true },
             "rating": { "type": "score", "value": 9 },
             "secret": { "type": "text_input", "value": "REDACTED", "is_redacted": true },
+            "empty": { "type": "text_input", "value": "" },
             "size": { "type": "single_choice", "value": "l" },
         })
     );
 }
 
 #[test]
-fn an_nps_form_names_its_score() {
+fn a_score_can_be_chosen_among_layouts() {
     let mut stage = Stage::new(json!({
         "type": "nps_form_controller",
         "identifier": "nps",
@@ -211,13 +219,10 @@ fn an_nps_form_names_its_score() {
     stage.tap("score 10");
     assert!(!stage.scene.is_selected(stage.id("score 8")));
     stage.tap("send");
+    stage.wait(1.0);
     assert_eq!(
-        form_result(&mut stage),
-        json!({ "forms": { "nps": {
-            "type": "nps",
-            "score_id": "rating",
-            "children": { "rating": { "type": "score", "value": 10 } },
-        } } })
+        form_result(&mut stage)["forms"]["nps"]["children"],
+        json!({ "rating": { "type": "score", "value": 10 } })
     );
 }
 
@@ -239,6 +244,7 @@ fn a_child_form_travels_inside_its_parent() {
     stage.type_text("street", "Main");
     stage.take();
     stage.tap("save");
+    stage.wait(1.0);
     assert_eq!(
         stage.take_report_types(),
         ["in_app_button_tap"],
@@ -272,6 +278,7 @@ fn a_child_form_that_was_not_submitted_is_left_out() {
     stage.type_text("name", "Ada");
     stage.type_text("street", "Main");
     stage.tap("send");
+    stage.wait(1.0);
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"],
         json!({ "name": { "type": "text_input", "value": "Ada" } })
@@ -296,22 +303,21 @@ fn predicates_read_answers_and_status() {
             "data": {
                 "type": "form",
                 "children": { "name": {
-                    "type": "text_input", "value": "", "status": { "type": "invalid" }
+                    "type": "text_input", "value": "", "status": { "type": "pending_validation" }
                 } },
             },
-            "status": { "type": "invalid" },
+            "status": { "type": "pending_validation" },
         })
     );
     stage.type_text("name", "Ada");
     assert!(stage.is_visible("hello Ada"));
-    assert_eq!(
-        stage.state("name")["$forms"]["current"]["data"]["children"]["name"],
-        json!({
-            "type": "text_input",
-            "value": "Ada",
-            "status": { "type": "valid", "result": { "type": "text_input", "value": "Ada" } },
-        })
-    );
+    for status in ["validating", "valid"] {
+        assert_eq!(
+            stage.state("name")["$forms"]["current"]["data"]["children"]["name"],
+            json!({ "type": "text_input", "value": "Ada", "status": { "type": status } })
+        );
+        stage.wait(1.0);
+    }
 }
 
 #[test]
@@ -372,6 +378,7 @@ fn a_submitted_form_closes_its_views_and_shows_in_the_state() {
     assert!(stage.is_enabled("edit"));
     assert!(!stage.is_visible("thanks"));
     stage.tap("send");
+    stage.wait(1.0);
     assert!(!stage.is_enabled("edit"));
     assert!(stage.is_visible("thanks"));
 }
@@ -388,6 +395,7 @@ fn a_form_of_optional_fields_can_be_handed_in_empty() {
     ));
     assert!(stage.is_enabled("done"));
     stage.tap("done");
+    stage.wait(1.0);
     assert_eq!(
         stage.take_report_types(),
         [
@@ -408,6 +416,7 @@ fn an_answer_wins_over_an_untouched_input_of_the_same_name() {
     let data = &stage.state("q")["$forms"]["current"]["data"];
     assert_eq!(data["children"]["q"]["value"], "hello");
     stage.tap("send");
+    stage.wait(2.0);
     assert_eq!(
         form_result(&mut stage)["forms"]["survey"]["children"]["q"],
         json!({ "type": "text_input", "value": "hello" })
@@ -421,10 +430,11 @@ fn an_input_that_nobody_touched_is_not_called_wrong() {
         vec![text("name", "text", true), submit()],
     ));
     let name = stage.id("name");
-    assert_eq!(stage.scene.field_status(name), Some(FieldStatus::Invalid));
+    assert_eq!(stage.scene.field_status(name), Some(FieldStatus::Pending));
     assert!(!stage.scene.shows_error(name));
     stage.type_text("name", "Ada");
     stage.type_text("name", "");
+    stage.wait(1.0);
     assert!(stage.scene.shows_error(name));
 }
 
@@ -447,6 +457,7 @@ fn survey_on_pages() -> Stage {
 fn sent_answers(stage: &mut Stage) -> Vec<String> {
     stage.take();
     stage.tap("send");
+    stage.wait(2.0);
     let result = form_result(stage);
     let answers = result["forms"]["survey"]["children"].as_object().unwrap();
     answers.keys().cloned().collect()
