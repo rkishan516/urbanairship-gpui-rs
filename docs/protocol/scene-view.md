@@ -107,6 +107,9 @@ What a screen reader is told by itself, as Windows UI Automation raises it for a
 | A label with `is_accessibility_alert` appears, or its text changes | its `content_description`, or else its text, at once |
 | A wrong input | "Invalid input", at once |
 
+In the web SDK a pager is a polite live region too. It ignores `is_accessibility_alert` and `announce`, which
+the Android SDK follows as is done here.
+
 The example `show` and the script `listen.ps1` beside it tell these for any layout file.
 
 ## Selecting text
