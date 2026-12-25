@@ -21,7 +21,7 @@ out `SceneEffect`s.
 | --- | --- |
 | modal | `deferred` over the window at priority 1000, a `FocusScope` with a focus trap. Escape closes it, and so does a press on the shade if the layout allows. With `web.ignore_shade` it has no shade and no trap: a click beside it is for the app, it takes no focus when it opens, tab goes through it as a part of the page, and Escape closes it only while it has the focus. |
 | banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer, during a drag and while it has keyboard focus. |
-| embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
+| embedded | in place, in the middle of the host's element and by the rules in [layout.md](layout.md), except that a width in points ends at the margins too. It comes and goes at once, whatever `transition` says. Escape is left to the host. |
 
 A modal and a banner are laid out in the window, wherever the host renders the entity. One with an `auto`
 height and a vertical `scroll_layout` in it grows to the window or to its `max_height`. Then the scroll
@@ -119,7 +119,6 @@ Without one:
 | Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
-| Explode transition of an embedded scene | fades and comes a little out of its corner, without scaling. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |

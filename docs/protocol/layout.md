@@ -33,7 +33,7 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 | The host does | Then sends |
 | --- | --- |
-| shows the scene, or an embedded scene again | `Displayed` |
+| shows the scene | `Displayed`. Each view of an embedded scene has a `SceneState` of its own and sends it once. |
 | reaches `SceneState::next_deadline()`, or is about to send another event | `Tick(elapsed)`, the time on screen since the last one. To pause a scene, stop. |
 | draws the progress of a story | `Tick(elapsed)` about ten times a second |
 | sees the window, theme or frame change | `EnvironmentChanged` |
@@ -79,10 +79,20 @@ first match wins.
 | --- | --- | --- |
 | `modal` | `dismiss_on_touch_outside` | `size`, `position`, `margin`, `shade_color`, `background_color`, `border`, `shadow`, `transition`, `ignore_safe_area`, `web.ignore_shade` (no shade, and the app around the modal stays usable) |
 | `banner` | `duration_seconds`, or `duration_milliseconds` in older layouts | as above without shade, with `swipe_to_dismiss` (default true) |
-| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, `transition` |
+| `embedded` | `embedded_id` | `size`, `margin`, `border`, `background_color`, and `transition`, which is ignored as on the web |
 
 A page that hosts embedded scenes names a place and an embedded id; the scene with that
-`embedded_id` goes there.
+`embedded_id` goes there. Several places with one id show a copy each.
+
+The Web SDK places an embedded scene by these rules, measured in 2.25.2:
+
+- The place keeps the height that the page gives it. Without one it is as high as the scene with its
+  top and bottom margins, where a percentage counts as `auto`. A `min-height` is not a height.
+- A percentage is a part of the whole place, margins included. A percentage width ends at the
+  margins.
+- The scene with its margins is in the middle, across and down. One that is too large in points or
+  by its content begins at its start or top margin.
+- The place cuts off what is outside of it, and does not scroll.
 
 ### Values
 
@@ -144,7 +154,8 @@ result from `item_order`.
 Media fits: `center_inside` shows all of it, `center_crop` fills and crops, `fit_crop` fills and crops
 around `position`, `center` keeps the natural size.
 
-`custom_view` properties reach a web app as strings; here they keep their JSON types.
+`custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
+`CustomViewDelegate` as text, a value that is not text as its JSON.
 
 ## State and predicates
 

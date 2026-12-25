@@ -219,6 +219,20 @@ An embedded message that no view has shown yet is taken back when its schedule w
 listing, or ended. After an edit it is prepared again. Taken back or offered again, it is charged to
 each frequency constraint once per trigger.
 
+### Views of an embedded message
+
+Every view with the id shows a copy of the message, on a page of its own. Each copy sends an
+`in_app_display`, and only the first says `is_first_display: true`. A dismissal in one view closes
+all of them, with one resolution, whose `display_time` runs from the last display.
+
+A view that goes away reports nothing, and the message stays on offer. The next view starts on the
+first page and is another display in the same trigger session.
+
+All views, at the same time or one after the other, add to one history of pages. `viewed_count` goes
+on, a pager that was completed stays completed and is not reported again, and one summary holds the
+pages of all views. The history runs on the wall clock, also while no view is there. It ends with the
+process, and an app that starts again begins a new one.
+
 ## Frequency constraints
 
 `{"id": "daily", "boundary": 2, "range": 1, "period": "days"}` allows 2 displays per day. Periods
@@ -324,5 +338,5 @@ Children are `multiple_choice`, `single_choice`, `score`, `toggle`, `text_input`
 ## Impressions
 
 Usage of type `in_app_experience_impression`, for schedules with a `product_id`, sent on display.
-An embedded message that comes back within one trigger session counts again only after more than
-30 minutes.
+An embedded message that is displayed again within one trigger session counts again only after more
+than 30 minutes, whether in a second view or in a new one.
