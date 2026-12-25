@@ -6,8 +6,8 @@ use std::{
 
 use airship_gpui::{EmbeddedView, MessageDetails};
 use gpui::{
-    AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Pixels, Render, Styled,
-    TestAppContext, Window, div, prelude::*, px, size,
+    AppContext, Bounds, Context, Entity, Focusable, IntoElement, ParentElement, Pixels, Render,
+    Styled, TestAppContext, Window, div, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 
@@ -489,7 +489,8 @@ fn a_place_is_as_high_as_the_content_of_a_message_without_a_height(cx: &mut Test
     assert_eq!(height, app.until_seen(OFFER).size.height);
 }
 
-/// A place of 240 points that centres its view, as the doc of `EmbeddedView` advises.
+/// A place of 240 points with a spacer above and below its view, as the doc of `EmbeddedView`
+/// advises.
 struct HighPlace(Entity<EmbeddedView>);
 
 impl Render for HighPlace {
@@ -498,12 +499,15 @@ impl Render for HighPlace {
             .debug_selector(|| "place".into())
             .h(px(240.))
             .flex()
-            .items_center()
+            .flex_col()
+            .overflow_hidden()
+            .child(div().flex_1())
             .child(self.0.clone())
+            .child(div().flex_1())
     }
 }
 
-fn is_in_the_middle(cx: &mut TestAppContext, height: Value, points: f32) {
+fn in_a_higher_place(cx: &mut TestAppContext, height: Value) -> [Bounds<Pixels>; 2] {
     let own = json!({ "width": 300, "height": height });
     let mut app = world_of([sized(offer_for("side_note"), own)]).launch(cx);
     app.add_view(|window, cx| {
@@ -513,7 +517,11 @@ fn is_in_the_middle(cx: &mut TestAppContext, height: Value, points: f32) {
     app.open_screen("deals");
     app.until_seen(OFFER);
     app.settle();
-    let (panel, place) = (app.until_seen("panel"), app.until_seen("place"));
+    [app.until_seen("panel"), app.until_seen("place")]
+}
+
+fn is_in_the_middle(cx: &mut TestAppContext, height: Value, points: f32) {
+    let [panel, place] = in_a_higher_place(cx, height);
     assert_eq!(panel.size, size(px(300.), px(points)));
     assert_eq!(panel.center(), place.center());
 }
@@ -1440,4 +1448,12 @@ mod selectors {
         app.open_screen("deals");
         app.until_seen(OFFER);
     }
+}
+
+/// As on the web, where only the end is cut off.
+#[gpui::test]
+fn a_message_that_is_higher_than_its_place_starts_at_the_top(cx: &mut TestAppContext) {
+    let [panel, place] = in_a_higher_place(cx, json!(300));
+    assert_eq!(panel.top(), place.top());
+    assert_eq!(panel.size.height, px(300.));
 }
