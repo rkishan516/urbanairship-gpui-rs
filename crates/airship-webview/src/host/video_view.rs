@@ -42,6 +42,7 @@ pub(crate) struct VideoView {
     is_page: bool,
     web: Option<Rc<Web>>,
     input: Input,
+    browser: Task<()>,
     _work: Task<()>,
     _watch: Option<Subscription>,
 }
@@ -90,6 +91,7 @@ impl VideoView {
             web: None,
             input: Input::new(takes_mouse, |this: &Self| this.web.as_ref(), window, cx),
             _work: Self::work(video.url.clone(), page, takes_mouse, settings, window, cx),
+            browser: Task::ready(()),
             _watch: watch,
             video,
         }
@@ -129,6 +131,11 @@ impl VideoView {
                     if !takes_mouse {
                         web.ignore_mouse();
                     }
+                    let ended = web.clone().ended(cx.background_executor().clone());
+                    this.browser = cx.spawn_in(window, async move |this, cx| {
+                        ended.await;
+                        this.update_in(cx, Self::browser_ended).ok();
+                    });
                     this.web = Some(web);
                     cx.notify();
                     true
@@ -151,6 +158,15 @@ impl VideoView {
                 }
             }
         })
+    }
+
+    /// The place of the video is empty from now on, and the scene goes on without it.
+    fn browser_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::warn!("the browser that played a video has ended");
+        self.web = None;
+        self.video.set_playing(false, window, cx);
+        self.video.ready(window, cx);
+        cx.notify();
     }
 
     fn hear(&mut self, signal: Signal, window: &mut Window, cx: &mut Context<Self>) {

@@ -10,12 +10,13 @@ use std::{
     cell::{Cell, RefCell},
     panic::Location,
     rc::Rc,
+    time::Duration,
 };
 
 use airship_gpui::scene_view::{HostPatch, HostPlace};
 use gpui::{
-    App, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId, InspectorElementId,
-    LayoutId, MouseDownEvent, Pixels, Point, Style, Window, relative,
+    App, BackgroundExecutor, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId,
+    InspectorElementId, LayoutId, MouseDownEvent, Pixels, Point, Style, Window, relative,
 };
 use winsafe::{self as w, co, prelude::Handle};
 use wry::{
@@ -27,6 +28,9 @@ use crate::{
     guest::{self, Arrival, Keyboard},
     outline::{Area, Outline},
 };
+
+/// How often a web view looks whether its browser still runs.
+const LOOK: Duration = Duration::from_secs(1);
 
 /// A web view inside a GPUI window.
 pub(crate) struct Web {
@@ -77,6 +81,14 @@ impl Web {
             keyboard: Cell::default(),
             on_painted: Box::new(on_painted),
         })
+    }
+
+    /// Returns when the browser behind the web view has ended, by itself or by force.
+    pub(crate) async fn ended(self: Rc<Self>, executor: BackgroundExecutor) {
+        // Nothing tells of it, but a web view without a browser refuses even an empty script.
+        while self.view.evaluate_script("").is_ok() {
+            executor.timer(LOOK).await;
+        }
     }
 
     pub(crate) fn run(&self, script: &str) {

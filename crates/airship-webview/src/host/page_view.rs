@@ -54,6 +54,7 @@ pub(crate) struct PageView {
     is_close_at_left: bool,
     holes: Holes,
     _work: Task<()>,
+    watch: Task<()>,
 }
 
 /// What the web views of a page tell its view.
@@ -96,6 +97,7 @@ impl PageView {
             input: Input::new(true, |this: &Self| this.page.as_ref(), window, cx),
             is_close_at_left,
             _work: Self::work(url, close, settings, window, cx),
+            watch: Task::ready(()),
         }
     }
 
@@ -129,7 +131,14 @@ impl PageView {
                     return;
                 }
             };
-            let kept = this.update(cx, |this, cx| {
+            let kept = this.update_in(cx, |this, window, cx| {
+                this.watch = cx.spawn_in(window, {
+                    let ended = page.clone().ended(cx.background_executor().clone());
+                    async move |this, cx| {
+                        ended.await;
+                        this.update_in(cx, Self::browser_ended).ok();
+                    }
+                });
                 this.page = Some(page);
                 cx.notify();
             });
@@ -164,6 +173,19 @@ impl PageView {
                 }
             }
         })
+    }
+
+    /// Without its page a message is nothing, and its close button was a web view too. A scene
+    /// around a page stays, with an empty place in it.
+    fn browser_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        tracing::warn!("the browser that showed a page has ended");
+        self.page = None;
+        self.close = None;
+        cx.notify();
+        let scene = self.place.scene().upgrade();
+        if scene.is_some_and(|scene| scene.read(cx).state().layout().legacy.is_some()) {
+            self.dismiss(Resolution::UserDismissed, window, cx);
+        }
     }
 
     fn hear(&mut self, signal: Signal, window: &mut Window, cx: &mut Context<Self>) {
