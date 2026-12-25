@@ -215,7 +215,8 @@ These steps are done in the window.
 | `key` | `key` | presses `Escape`, `Enter`, `Tab`, `ArrowLeft`, `ArrowRight` or `Space` |
 
 - A point is `[x, y]` in pixels from the top left corner of the viewport.
-- `idle` means that no request is in flight and none has started for 500 ms. An image may still be decoding then, so put a `wait` before the `shot`.
+- `idle` means that no request is in flight and none has started for 500 ms.
+- A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
 - A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is no element of its own, so click it with `at`.
 - A `drag` with `points` presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is an extra wait between the press and the first move.
 - The note of a `drag` step says how late its events came at most. When that number is large, the window saw a slower movement than the flow describes.
@@ -332,6 +333,7 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - The Web SDK does not show messages whose `display_type` is `modal`, `banner` or `fullscreen`, so there is nothing to compare them with.
 - `scene_shot` has no web view. The `wait_for` step of an `html` message fails and gives this reason.
 - An embedded scene has no place in the window of a `--mock` run. Draw it with `--scene`.
+- The mock server reads only a message or a layout, and it refuses a scene file that is an object around one of them. Draw such a file with `--scene` too.
 - The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
 - `scene_shot` gives a page indicator its whole place and lists each dot as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.

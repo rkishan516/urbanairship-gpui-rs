@@ -22,6 +22,7 @@ from unittest import mock
 from PIL import Image
 
 import run_all
+from test_scene_shot import modal_with_image, serve_slowly
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -202,6 +203,26 @@ class RunAll(unittest.TestCase):
         code, said = self.run_all(MODAL)
         self.assertEqual(code, 0, said)
         self.assertEqual(with_sdk, self.pixels("modal/gpui/open.png"))
+
+    @needs_mock_server
+    def test_with_a_mock_server_the_picture_waits_for_the_images_too(self):
+        red = io.BytesIO()
+        Image.new("RGB", (64, 64), (255, 0, 0)).save(red, "PNG")
+        server = serve_slowly(red.getvalue(), seconds=3)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        scene = self.folder / "slow-image.json"
+        scene.write_text(
+            json.dumps(modal_with_image(f"http://127.0.0.1:{server.server_port}/red.png")),
+            encoding="utf-8")
+
+        code, said = self.run_all("--mock", "--mock-bin", MOCK_SERVER, scene)
+
+        self.assertEqual(code, 0, said)
+        with Image.open(self.out / "slow-image" / "gpui" / "open.png") as picture:
+            seen = {colour: count for count, colour in picture.convert("RGB").getcolors(1 << 24)}
+        self.assertGreater(seen.get((255, 0, 0), 0), 1000,
+                           "the image, which took 3 seconds to come")
 
     @needs_mock_server
     def test_a_flow_calls_the_sdk_as_an_app_does_and_clicks_the_scene_away(self):
