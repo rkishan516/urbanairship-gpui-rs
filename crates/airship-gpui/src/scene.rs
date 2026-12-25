@@ -157,4 +157,16 @@ impl SceneServices for Services {
     fn host_view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         self.extensions.view(view, window, cx)
     }
+
+    fn text_model(&self) -> Option<bool> {
+        self.extensions.text_model()
+    }
+
+    fn infer_from_text(
+        &self,
+        text: String,
+        inference: airship::layout::model::AiInference,
+    ) -> BoxFuture<'static, Option<Value>> {
+        self.extensions.infer_from_text(text, inference)
+    }
 }

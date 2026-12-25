@@ -111,6 +111,26 @@ pub trait SceneExtensions: 'static {
     fn view(&self, _view: HostView, _window: &mut Window, _cx: &mut App) -> Option<AnyView> {
         None
     }
+
+    /// Whether the app has a model for the text inputs of a message that ask for one, and
+    /// whether it can be used now. `None` when the app has none. Such an input is then a plain
+    /// text input, as in the Web SDK. Asked when a message opens.
+    ///
+    /// With a model, the result of a form says what the model made of a text, as the Android
+    /// SDK reports it. The Web SDK never sends that.
+    fn text_model(&self) -> Option<bool> {
+        None
+    }
+
+    /// Derives from `text` what `inference` asks for, with the model of the app. `None` when the
+    /// model gave no answer. The message gives up on an answer after two minutes.
+    fn infer_from_text(
+        &self,
+        _text: String,
+        _inference: airship::layout::model::AiInference,
+    ) -> futures::future::BoxFuture<'static, Option<serde_json::Value>> {
+        Box::pin(async { None })
+    }
 }
 
 struct NoExtensions;
