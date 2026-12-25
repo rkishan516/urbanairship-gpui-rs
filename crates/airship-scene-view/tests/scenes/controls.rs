@@ -727,6 +727,19 @@ fn sizes(extra: Value) -> Value {
 }
 
 #[gpui::test]
+fn a_screen_reader_counts_the_options_of_a_dropdown(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, asked(sizes(json!({ "required": true }))));
+    scene.click("size");
+    let wanted = [
+        "ListBox",
+        "  ListBoxOption Small, 1 of 3",
+        "  ListBoxOption Medium, 2 of 3",
+        "  ListBoxOption Large, 3 of 3",
+    ];
+    assert_eq!(scene.outline("ListBox"), wanted);
+}
+
+#[gpui::test]
 fn a_dropdown_offers_its_options(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, asked(sizes(json!({ "required": true }))));
     scene.click("size");
@@ -839,6 +852,22 @@ fn a_scroll_layout_scrolls(cx: &mut TestAppContext) {
     let middle = scene.at("panel").center();
     scene.wheel(middle, point(px(0.), px(-300.)));
     assert_eq!(scene.at("last").origin.y, before - px(300.));
+}
+
+#[gpui::test]
+fn a_screen_reader_counts_the_numbers_of_a_score(cx: &mut TestAppContext) {
+    let score = merged(
+        rating(json!({})),
+        json!({ "content_description": "Rating" }),
+    );
+    let mut scene = Scene::open(cx, asked(score));
+    let wanted = [
+        "RadioGroup Rating",
+        "  RadioButton 0, 1 of 3",
+        "  RadioButton 1, 2 of 3",
+        "  RadioButton 2, 3 of 3",
+    ];
+    assert_eq!(scene.outline("RadioGroup"), wanted);
 }
 
 /// The server decides about the numbers, and each one is an element.

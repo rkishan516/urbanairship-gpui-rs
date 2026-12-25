@@ -60,6 +60,8 @@ struct Frame {
     name: Name,
     /// How deep a heading is.
     level: Option<usize>,
+    /// How many children a set has. Assistive technology looks for it here, not on the children.
+    count: Option<usize>,
     /// For what is on or off.
     toggled: Option<bool>,
     /// Makes the border paler than the layout has it.
@@ -85,6 +87,7 @@ impl Frame {
             role: Role::Group,
             name: Name::Description,
             level: None,
+            count: None,
             toggled: None,
             border_opacity: 1.,
             children,
@@ -324,6 +327,9 @@ impl SceneView {
                 element.role(frame.role).aria_label(name)
             })
             .when_some(self.list_length(view), as_list)
+            .when_some(frame.count, |element, count| {
+                element.role(frame.role).aria_size_of_set(count)
+            })
             .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
             .children(cover)

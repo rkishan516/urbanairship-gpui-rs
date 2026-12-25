@@ -158,8 +158,7 @@ impl SceneView {
             let mut item = self
                 .score_button(view.id, number, id.clone(), cx)
                 .aria_toggled(Toggled::from(is_selected))
-                .aria_position_in_set(index + 1)
-                .aria_size_of_set(count);
+                .aria_position_in_set(index);
             item.style().refine(&self.text_style(&appearance, cx));
             items.push(
                 item.relative()
@@ -189,6 +188,7 @@ impl SceneView {
         }
         let mut frame = Frame::column(vec![squares.into_any_element()]).with_role(Role::RadioGroup);
         frame.layout = self.dim_when_off(frame.layout, view.id);
+        frame.count = Some(count);
         if let Some(name) = self.name_from_label(view, LabelRelation::Labels) {
             frame.name = Name::Else(name);
         }
