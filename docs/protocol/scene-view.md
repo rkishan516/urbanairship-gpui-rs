@@ -79,7 +79,7 @@ iOS SDKs count the same way.
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
 | `stack_image_view` | images, icons and shapes over each other. A shape takes the square in the middle of its box, or what its `aspect_ratio` leaves of that square, and is cut to the box, as on the web. The shapes of a control do the same. |
 | `icon_view` | paths drawn in `draw/icon.rs`, our own drawings, as large and as heavy as the icons of the Web SDK |
-| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. |
+| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. A `label` without a `type` of its own is not drawn, and the button stays empty, as on the web. |
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style, alignment and `kerning` from the layout. A field for one line that has no width of its own is as wide as an `<input>`: 20 letters of its font. A field for many lines starts with one row and grows. |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
