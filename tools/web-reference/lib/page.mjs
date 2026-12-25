@@ -181,7 +181,11 @@ export function pageLibrary() {
     if (tag.toLowerCase() === 'svg') return 'icon';
     if (tag === 'CANVAS' || tag === 'HR' || tag === 'PROGRESS' || role === 'progressbar') return 'other';
     const children = [...el.children];
-    if (children.some((child) => child.hasAttribute('data-scene-item-id'))) return 'pager';
+    // A page of a pager carries its identifier and takes the focus. Other views carry an
+    // identifier too, and those also say how they sit in their stack.
+    const isPage = (child) =>
+      child.hasAttribute('data-scene-item-id') && child.hasAttribute('tabindex') && !child.hasAttribute('data-thomas-item');
+    if (children.some(isPage)) return 'pager';
     if (
       children.length >= 2 &&
       children.every((child) => child.tagName.toLowerCase() === 'svg' && !child.hasAttribute('role') && child.querySelector('ellipse, circle, rect'))
