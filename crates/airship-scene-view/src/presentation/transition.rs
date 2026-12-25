@@ -1,16 +1,17 @@
 use std::time::Duration;
 
-use airship_layout::model::{Motion, Position, Presentation, Transition, TransitionEffect};
+use airship_layout::model::{
+    HorizontalPosition, Motion, Position, Presentation, Transition, VerticalPosition,
+};
 use airship_layout::scene::SceneState;
 use gpui::{Context, Pixels, Point, Size, Window, point, px};
 
 use crate::scene_view::{Phase, SceneView};
 use crate::style;
 
-const DEFAULT_DURATION: u64 = 300;
 /// The app cannot be used while a modal leaves, so that may not take forever.
 const LONGEST_DURATION: u64 = 3000;
-/// How far out of its corner an exploding scene starts, as a part of its size.
+/// How far out of its corner an embedded scene that explodes starts, as a part of its size.
 const EXPLODE_SHIFT: f32 = 0.15;
 
 /// Fast at first, then slower, from 0 to 1.
@@ -18,39 +19,90 @@ pub(crate) fn ease(part: f32) -> f32 {
     1. - (1. - part.clamp(0., 1.)).powi(3)
 }
 
-fn of(state: &SceneState) -> Option<Transition> {
-    let environment = state.environment();
-    let both = |motion| {
-        let effect = TransitionEffect {
-            duration_milliseconds: None,
-            motion,
-        };
-        Transition {
-            enter: effect,
-            exit: effect,
-        }
+/// `cubic-bezier(x1, y1, x2, y2)` of CSS.
+fn bezier([x1, y1, x2, y2]: [f32; 4], part: f32) -> f32 {
+    let along = |first: f32, second: f32, t: f32| {
+        let left = 1. - t;
+        3. * first * t * left * left + 3. * second * t * t * left + t * t * t
     };
-    match &state.layout().presentation {
-        Presentation::Banner(banner) => {
-            let placement = banner.placements.resolve(environment);
-            let slide = || both(Motion::Slide { edge: None });
-            Some(placement.transition.unwrap_or_else(slide))
+    let part = part.clamp(0., 1.);
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..20 {
+        let middle = (low + high) / 2.;
+        if along(x1, x2, middle) < part {
+            low = middle;
+        } else {
+            high = middle;
         }
-        Presentation::Modal(modal) => {
-            let placement = modal.placements.resolve(environment);
-            Some(placement.transition.unwrap_or_else(|| both(Motion::Fade)))
+    }
+    along(y1, y2, high)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    In,
+    Out,
+}
+
+impl Way {
+    /// How much of a modal or banner is there after `part` of the time: the `ease-in` and the
+    /// `ease-out` of CSS, as in the Web SDK.
+    fn there(self, part: f32) -> f32 {
+        match self {
+            Self::In => bezier([0.42, 0., 1., 1.], part),
+            Self::Out => 1. - bezier([0., 0., 0.58, 1.], part),
         }
-        Presentation::Embedded(embedded) => embedded.placements.resolve(environment).transition,
     }
 }
 
-fn duration(effect: TransitionEffect) -> Duration {
-    let duration = effect.duration_milliseconds.unwrap_or(DEFAULT_DURATION);
-    Duration::from_millis(duration.min(LONGEST_DURATION))
+/// How a scene comes or goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Passage {
+    motion: Motion,
+    duration: Duration,
+}
+
+impl Passage {
+    /// What the layout says, and what the Web SDK does where it says nothing.
+    fn of(state: &SceneState, way: Way) -> Option<Self> {
+        let environment = state.environment();
+        let stated = |transition: Option<Transition>| {
+            let transition = transition?;
+            match way {
+                Way::In => transition.enter,
+                Way::Out => transition.exit,
+            }
+        };
+        let (stated, default) = match &state.layout().presentation {
+            Presentation::Modal(modal) => {
+                let default = match way {
+                    Way::In => (Motion::Fade, 200),
+                    Way::Out => (Motion::Fade, 300),
+                };
+                let placement = modal.placements.resolve(environment);
+                (stated(placement.transition), default)
+            }
+            Presentation::Banner(banner) => {
+                let placement = banner.placements.resolve(environment);
+                let default = (Motion::Slide { edge: None }, 300);
+                (stated(placement.transition), default)
+            }
+            Presentation::Embedded(embedded) => {
+                let placement = embedded.placements.resolve(environment);
+                let effect = stated(placement.transition)?;
+                (Some(effect), (effect.motion, 300))
+            }
+        };
+        let duration = stated.and_then(|it| it.duration_milliseconds);
+        Some(Self {
+            motion: stated.map_or(default.0, |it| it.motion),
+            duration: Duration::from_millis(duration.unwrap_or(default.1).min(LONGEST_DURATION)),
+        })
+    }
 }
 
 pub(crate) fn exit_duration(state: &SceneState) -> Duration {
-    of(state).map_or(Duration::ZERO, |it| duration(it.exit))
+    Passage::of(state, Way::Out).map_or(Duration::ZERO, |it| it.duration)
 }
 
 /// Where a scene that comes or goes is right now.
@@ -58,8 +110,7 @@ pub(crate) fn exit_duration(state: &SceneState) -> Duration {
 pub(super) struct Appearance {
     pub opacity: f32,
     pub shift: Point<Pixels>,
-    /// How much of the shade behind a modal shows. It fades however the scene
-    /// moves, as the Android and iOS SDKs have it.
+    /// How much of the shade behind a modal shows. It fades however the modal moves.
     pub shade: f32,
 }
 
@@ -73,82 +124,167 @@ impl Appearance {
         shade: 1.,
     };
 
-    /// `missing` goes from 1, not there at all, to 0.
-    fn new(motion: Motion, missing: f32, size: Size<Pixels>, home: Position, is_rtl: bool) -> Self {
-        let toward = |position: Position| {
-            let x = style::across(position.horizontal, is_rtl) * 2. - 1.;
-            let y = style::down(position.vertical) * 2. - 1.;
-            point(size.width * x, size.height * y)
+    /// `there` goes from 0, not there at all, to 1. The panel of a modal lies in the shade, if
+    /// it has one, so that the opacity of the shade counts for it too.
+    fn of_modal(
+        motion: Motion,
+        there: f32,
+        has_shade: bool,
+        window: Size<Pixels>,
+        is_rtl: bool,
+    ) -> Self {
+        let (own, from) = match motion {
+            Motion::Fade => (there, Self::SETTLED.shift),
+            Motion::Slide { edge } => (1., toward(edge.unwrap_or(BOTTOM), window, is_rtl)),
+            Motion::Explode { corner } => (1., toward(corner, window, is_rtl)),
         };
+        Self {
+            opacity: if has_shade { own * there } else { own },
+            shift: from * (1. - there),
+            shade: there,
+        }
+    }
+
+    /// A banner that does not fade slides over its own edge, whatever edge or corner is stated.
+    /// On its way out it fades as well.
+    fn of_banner(motion: Motion, way: Way, there: f32, edge: Position, size: Size<Pixels>) -> Self {
+        let fades = motion == Motion::Fade;
+        let shift = if fades {
+            Self::SETTLED.shift
+        } else {
+            toward(edge, size, false) * (1. - there)
+        };
+        Self {
+            opacity: if fades || way == Way::Out { there } else { 1. },
+            shift,
+            shade: 1.,
+        }
+    }
+
+    fn of_embedded(motion: Motion, there: f32, window: Size<Pixels>, is_rtl: bool) -> Self {
+        let missing = 1. - there;
         let (opacity, shift) = match motion {
-            Motion::Fade => (1. - missing, Self::SETTLED.shift),
-            Motion::Slide { edge } => (1., toward(edge.unwrap_or(home)) * missing),
+            Motion::Fade => (there, Self::SETTLED.shift),
+            Motion::Slide { edge } => {
+                let from = toward(edge.unwrap_or(BOTTOM), window, is_rtl);
+                (1., from * missing)
+            }
             Motion::Explode { corner } => {
-                (1. - missing, toward(corner) * (missing * EXPLODE_SHIFT))
+                let from = toward(corner, window, is_rtl);
+                (there, from * (missing * EXPLODE_SHIFT))
             }
         };
         Self {
             opacity,
             shift,
-            shade: 1. - missing,
+            shade: 1.,
         }
     }
 }
 
+const BOTTOM: Position = Position {
+    horizontal: HorizontalPosition::Center,
+    vertical: VerticalPosition::Bottom,
+};
+
+/// The way of a whole `size` toward `position`.
+fn toward(position: Position, size: Size<Pixels>, is_rtl: bool) -> Point<Pixels> {
+    let x = style::across(position.horizontal, is_rtl) * 2. - 1.;
+    let y = style::down(position.vertical) * 2. - 1.;
+    point(size.width * x, size.height * y)
+}
+
 impl SceneView {
-    /// Reads the clock, and asks for another frame while the scene moves. A
-    /// scene that slides comes from `home` unless the layout names an edge, and
-    /// `reach` takes it out of sight.
-    pub(super) fn appearance(
+    pub(super) fn modal_appearance(
         &self,
-        home: Position,
-        reach: Size<Pixels>,
+        has_shade: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Appearance {
-        let Some(transition) = of(&self.state).filter(|_| !cx.reduce_motion()) else {
-            return Appearance::SETTLED;
+        let viewport = window.viewport_size();
+        let is_rtl = self.state.environment().is_rtl();
+        self.passing(window, cx)
+            .map_or(Appearance::SETTLED, |(passage, way, part)| {
+                let there = way.there(part);
+                Appearance::of_modal(passage.motion, there, has_shade, viewport, is_rtl)
+            })
+    }
+
+    /// The banner sits at `edge` and has this size.
+    pub(super) fn banner_appearance(
+        &self,
+        edge: Position,
+        size: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Appearance {
+        self.passing(window, cx)
+            .map_or(Appearance::SETTLED, |(passage, way, part)| {
+                Appearance::of_banner(passage.motion, way, way.there(part), edge, size)
+            })
+    }
+
+    pub(super) fn embedded_appearance(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Appearance {
+        let viewport = window.viewport_size();
+        let is_rtl = self.state.environment().is_rtl();
+        self.passing(window, cx)
+            .map_or(Appearance::SETTLED, |(passage, way, part)| {
+                let there = match way {
+                    Way::In => ease(part),
+                    Way::Out => 1. - ease(part),
+                };
+                Appearance::of_embedded(passage.motion, there, viewport, is_rtl)
+            })
+    }
+
+    /// How the scene comes or goes right now, and the part of the time that has passed. Reads
+    /// the clock, and asks for another frame while the scene moves.
+    fn passing(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<(Passage, Way, f32)> {
+        if cx.reduce_motion() {
+            return None;
+        }
+        let (way, since) = match self.phase {
+            Phase::Leaving { since } => (Way::Out, since),
+            Phase::Shown { since } => (Way::In, since),
+            Phase::Waiting | Phase::Closed => return None,
         };
-        let (effect, since, is_leaving) = match self.phase {
-            Phase::Leaving { since } => (transition.exit, since, true),
-            Phase::Shown { since } => (transition.enter, since, false),
-            Phase::Waiting | Phase::Closed => return Appearance::SETTLED,
-        };
+        let passage = Passage::of(&self.state, way)?;
         let passed = cx.background_executor().now().duration_since(since);
-        let part = passed.as_secs_f32() / duration(effect).as_secs_f32().max(0.001);
-        if part >= 1. && !is_leaving {
-            return Appearance::SETTLED;
+        let part = passed.as_secs_f32() / passage.duration.as_secs_f32().max(0.001);
+        if part >= 1. && way == Way::In {
+            return None;
         }
         window.request_animation_frame();
-        let missing = if is_leaving {
-            ease(part)
-        } else {
-            1. - ease(part)
-        };
-        let is_rtl = self.state.environment().is_rtl();
-        Appearance::new(effect.motion, missing, reach, home, is_rtl)
+        Some((passage, way, part))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use airship_layout::model::{HorizontalPosition, VerticalPosition};
     use gpui::size;
 
     use super::*;
 
-    const TOP: Position = Position {
-        horizontal: HorizontalPosition::Center,
-        vertical: VerticalPosition::Top,
-    };
-
+    /// The curves of CSS at these parts of the time, worked out apart from this code.
     #[test]
-    fn a_banner_slides_out_over_the_edge_it_sits_at() {
-        let slide = Motion::Slide { edge: None };
-        let reach = size(px(300.), px(80.));
-        let gone = Appearance::new(slide, 1., reach, TOP, false);
-        assert_eq!(gone.shift, point(px(0.), px(-80.)));
-        assert_eq!(gone.opacity, 1.);
+    fn a_scene_follows_the_curves_of_css() {
+        let rows = [
+            (0., 0., 0.),
+            (0.25, 0.0935, 0.3781),
+            (0.5, 0.3154, 0.6846),
+            (0.75, 0.6219, 0.9065),
+            (1., 1., 1.),
+            (7., 1., 1.),
+        ];
+        for (part, there, gone) in rows {
+            assert!((Way::In.there(part) - there).abs() < 0.0005, "in at {part}");
+            let left = 1. - Way::Out.there(part);
+            assert!((left - gone).abs() < 0.0005, "out at {part}");
+        }
     }
 
     #[test]
@@ -157,8 +293,8 @@ mod tests {
             horizontal: HorizontalPosition::Start,
             vertical: VerticalPosition::Center,
         });
-        let reach = size(px(300.), px(80.));
-        let half = Appearance::new(Motion::Slide { edge }, 0.5, reach, TOP, true);
+        let window = size(px(300.), px(80.));
+        let half = Appearance::of_modal(Motion::Slide { edge }, 0.5, true, window, true);
         assert_eq!(half.shift, point(px(150.), px(0.)));
     }
 }

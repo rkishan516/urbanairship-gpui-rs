@@ -15,6 +15,8 @@ mod input;
 mod label;
 mod pager;
 
+pub(crate) use container::can_scroll;
+
 use std::sync::Arc;
 
 use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};

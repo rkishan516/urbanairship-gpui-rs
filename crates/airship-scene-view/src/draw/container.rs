@@ -53,6 +53,9 @@ impl SceneView {
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
             }
+            if !slot.height.is_known() && can_scroll(&item.view) {
+                slot.shrink = Shrink::ToRoom;
+            }
             let outside = slot.around(item.margin).width;
             let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
                 continue;
@@ -90,8 +93,8 @@ impl SceneView {
         }
         let mut inside = slot.within_wrapper();
         inside.corners = Sides::without_margin(margin, self.is_rtl()).corners(slot.corners);
-        if slot.shrink == Shrink::ToNothing {
-            inside.shrink = Shrink::ToNothing;
+        if matches!(slot.shrink, Shrink::ToNothing | Shrink::ToRoom) {
+            inside.shrink = slot.shrink;
         }
         let child = self.draw(view, inside, window, cx)?;
         let wrapper = slot.around(margin).apply(div().flex());

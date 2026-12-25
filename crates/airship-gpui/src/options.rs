@@ -300,8 +300,8 @@ impl Options {
         self
     }
 
-    /// The window widths at which messages change to their medium and large designs. They are
-    /// 1024 and 1920 by default, as in the web SDK.
+    /// The lengths of the longer side of the window at which messages change to their medium and
+    /// large designs. They are 1024 and 1920 by default, as in the web SDK.
     pub fn display_breakpoints(mut self, breakpoints: Breakpoints) -> Self {
         self.hooks.breakpoints = breakpoints;
         self

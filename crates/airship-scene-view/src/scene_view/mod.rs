@@ -254,7 +254,7 @@ impl SceneView {
         };
         self.previous_focus = window.focused(cx);
         self.meet_text_model(window, cx);
-        let takes_focus = self.is_modal();
+        let takes_focus = self.takes_window();
         cx.defer_in(window, move |this, window, cx| {
             cx.emit(SceneViewEvent::Displayed);
             this.apply(SceneEvent::Displayed, window, cx);
@@ -296,7 +296,7 @@ impl SceneView {
 
     /// Takes focus back when the focused control inside the scene disappears.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.phase, Phase::Shown { .. }) || !self.is_modal() {
+        if !matches!(self.phase, Phase::Shown { .. }) || !self.takes_window() {
             return;
         }
         let target = window.focus_lost_restore_target(cx);
@@ -305,7 +305,7 @@ impl SceneView {
     }
 
     fn restore_focus(&mut self, window: &mut Window, cx: &mut App) {
-        if !self.is_modal() && !self.focus.contains_focused(window, cx) {
+        if !self.takes_window() && !self.focus.contains_focused(window, cx) {
             return;
         }
         let is_elsewhere = window.focused(cx).is_some_and(|focused| {

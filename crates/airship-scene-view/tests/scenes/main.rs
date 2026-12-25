@@ -17,6 +17,7 @@ mod host_style;
 mod inference;
 mod modal;
 mod pagers;
+mod presentations;
 mod sample;
 mod scrolling;
 mod support;
