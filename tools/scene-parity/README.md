@@ -109,7 +109,7 @@ With any limit and a tree, `compare.py` also ends with 1 when an image, a checkb
 
 With any limit and a tree, `compare.py` also ends with 1 when the letters of a text lie more than 2 pixels off, or have another shape because they are bold, italic or of another font. They have another shape when more than 15 percent of their ink lies elsewhere in the other picture. That was measured with 95 texts that the Web SDK and `scene_shot` drew alike, in labels and on dark and light buttons, from 13 to 28 pixels and in three fonts. They lay at most 1 pixel off, with at most 12 percent of the ink elsewhere. The same words in bold or italic gave 17 percent or more, in all of 101 texts.
 
-The limit of 32 comes from two scenes, `modal.json` and `dropdown-survey.json`. The ink of a text that both sides painted in the same colour was at most 23 off there, in a dropdown whose arrow the two draw differently. In the labels it was 0 off.
+The limit of 32 was measured with 150 texts that the Web SDK and `scene_shot` painted in the same colour, dark on light and light on dark, in labels and buttons and in three fonts, and with 11 scenes of the fixtures. The ink was at most 17 off in labels and buttons, and 24 in a dropdown, whose arrow the two draw differently. `scene_shot` smooths its letters in thirds of a pixel, which gives them coloured edges. `compare.py` takes the hue from three pixels of a row together, where these edges cancel out. Letters whose real colour was 40 off in one channel were over the limit in 73 of 75 texts, and 30 and 31 off in the other two. With 60 they were 49 off or more in all 75.
 
 ## Draw many scenes
 

@@ -342,6 +342,29 @@ class Pictures(unittest.TestCase):
         )
         self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
 
+    def test_the_coloured_edges_of_letters_are_not_their_ink(self):
+        """One program smooths a stroke in thirds of a pixel, the other in whole ones."""
+        def strokes(ink, *edges):
+            return picture(*[
+                (36 + 6 * stroke + at, 24, 1, 7, tuple(
+                    round(255 + part * (channel - 255)) for part, channel in zip(edge, ink)))
+                for stroke in range(8) for at, edge in enumerate(edges)
+            ])
+        in_thirds = ((0, 0, 1 / 3), (2 / 3, 1, 2 / 3), (1 / 3, 0, 0))
+        in_whole = ((1 / 9,) * 3, (7 / 9,) * 3, (1 / 9,) * 3)
+        shown = self.save("tree.json", tree(("button", 30, 16, 60, 24, True)))
+        limits = ("--reference-tree", shown, "--max-ink-distance", "32")
+        dark, brown = (0x1B, 0x2A, 0x38), (0x60, 0x2A, 0x10)
+
+        code, report, err = self.compare(
+            strokes(dark, *in_whole), strokes(dark, *in_thirds), *limits)
+        self.assertEqual(code, 0, err)
+
+        code, report, err = self.compare(
+            strokes(dark, *in_whole), strokes(brown, *in_thirds), *limits)
+        self.assertEqual(code, 1)
+        self.assertIn('the ink of button "text" is', err)
+
     YELLOW, DARK, RED, BLUE = (255, 255, 0), (32, 32, 32), (255, 0, 0), (0, 0, 255)
 
     def marked(self, words=DARK, marked=DARK, behind=YELLOW, link=None):
@@ -359,9 +382,10 @@ class Pictures(unittest.TestCase):
 
         code, report, _err = self.compare(self.marked(), self.marked(), *limits)
         self.assertEqual((code, report["verdict"]), (0, "within"))
+        # The mean of three pixels is rounded, so the ink may be one step off.
         self.assertEqual(
             [(node["kind"], node["reference"]) for node in report["ink"]["texts"]],
-            [("label", "#202020"), ("mark", "#202020")],
+            [("label", "#202020"), ("mark", "#20201f")],
         )
 
         for name, candidate, fault in (

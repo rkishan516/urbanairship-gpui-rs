@@ -55,6 +55,7 @@ MARK_EDGE = 1
 # The ink is the mean of this share of the pixels of a text, those furthest from what is under
 # it. The other pixels are the soft edges of the letters.
 INK_SHARE = 0.1
+ROW_MEAN = ImageFilter.Kernel((3, 3), (0, 0, 0, 1, 1, 1, 0, 0, 0))
 # Differences are gathered in cells of this many pixels each way. Cells that touch are one
 # cluster, so specks closer than this always are.
 CELL = 8
@@ -481,29 +482,52 @@ def letters_in(area, tolerance):
     return inked.filter(ImageFilter.MaxFilter(2 * TEXT_MARGIN + 1))
 
 
-def ink_of(area, tolerance, holes=()):
-    """The colour of the letters in an area, or None when all of it has one colour. The first
-    value says whether the area can be judged: under the letters there has to be a flat colour."""
-    ground = flat_ground(area, holes)
-    if ground is None:
-        return False, None
-    inked = sorted(
-        ((apart(colour, ground), count, colour)
-         for count, colour in colours_in(area, holes)
-         if apart(colour, ground) > tolerance),
-        reverse=True,
-    )
-    if not inked:
-        return True, None
-    wanted = math.ceil(INK_SHARE * sum(count for _distance, count, _colour in inked))
+def mean_of_most(colours, wanted, by):
+    """The mean colour of the pixels that lie furthest off."""
     left, total = wanted, [0, 0, 0]
-    for _distance, count, colour in inked:
+    for _distance, count, colour in sorted(
+            ((by(colour), count, colour) for count, colour in colours), reverse=True):
         taken = min(count, left)
         total = [value + taken * channel for value, channel in zip(total, colour)]
         left -= taken
         if not left:
             break
-    return True, tuple(round(value / wanted) for value in total)
+    return [value / (wanted - left) for value in total]
+
+
+def ink_of(area, tolerance, holes=()):
+    """The colour of the letters in an area, or None when all of it has one colour. The first
+    value says whether the area can be judged: under the letters there has to be a flat colour.
+
+    Letters that are smoothed in thirds of a pixel have coloured edges, which cancel out over
+    three pixels of a row. That mean tells the hue, but it is too faint. The channel in which the
+    letters are furthest from the ground tells how strong the ink is."""
+    ground = flat_ground(area, holes)
+    if ground is None:
+        return False, None
+    letters = Image.new("RGB", (area.width + 4, area.height + 4), ground)
+    letters.paste(area, (2, 2))
+    for left, top, right, bottom in holes:
+        letters.paste(ground, (left + 2, top + 2, right + 2, bottom + 2))
+    inked = [(count, colour) for count, colour in colours_in(letters)
+             if apart(colour, ground) > tolerance]
+    if not inked:
+        return True, None
+    wanted = math.ceil(INK_SHARE * sum(count for count, _colour in inked))
+    # Of two that are as far off, the one that is so in all channels is in the middle of a stroke.
+    faint = mean_of_most(
+        colours_in(letters.filter(ROW_MEAN)), wanted,
+        lambda colour: (apart(colour, ground), sum(map(abs, map(int.__sub__, colour, ground)))))
+    hue = [value - below for value, below in zip(faint, ground)]
+    side = max(range(3), key=lambda channel: abs(hue[channel]))
+    if not hue[side]:
+        plain = mean_of_most(inked, wanted, lambda colour: apart(colour, ground))
+        return True, tuple(map(round, plain))
+    strong = mean_of_most(inked, wanted,
+                          lambda colour: (colour[side] - ground[side]) * hue[side])
+    scale = (strong[side] - ground[side]) / hue[side]
+    return True, tuple(min(max(round(below + scale * value), 0), 255)
+                       for below, value in zip(ground, hue))
 
 
 def texts_of(trees):
