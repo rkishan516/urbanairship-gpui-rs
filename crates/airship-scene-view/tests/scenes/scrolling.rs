@@ -235,3 +235,18 @@ fn space_belongs_to_the_control_that_has_the_focus(cx: &mut TestAppContext) {
     }
     assert_eq!(gone_after(&mut scene, "pagedown"), 256., "in a text");
 }
+
+/// GPUI makes pixels of the lines with the height of a line of text in the
+/// window, here 26 pixels. Windows sends three lines for a notch.
+#[gpui::test]
+fn a_notch_of_the_wheel_scrolls_three_lines(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal(2000.));
+    let middle = scene.at("scroll").center();
+    scene.wheel_lines(middle, point(0., -3.));
+    assert_eq!(gone(&mut scene), 78.);
+    scene.wheel_lines(middle, point(0., 1.));
+    assert_eq!(gone(&mut scene), 52.);
+
+    scene.wheel(middle, point(px(0.), px(-7.)));
+    assert_eq!(gone(&mut scene), 59., "a trackpad counts in pixels");
+}

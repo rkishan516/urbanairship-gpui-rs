@@ -535,3 +535,15 @@ fn is_inside(quad: &Quad, at: Point<ScaledPixels>) -> bool {
             x >= 0. || y >= 0. || x * x + y * y <= radius * radius
         })
 }
+
+impl Scene<'_> {
+    /// Turns the wheel of a mouse, which counts in lines.
+    pub fn wheel_lines(&mut self, position: Point<Pixels>, by: Point<f32>) {
+        self.cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Lines(by),
+            ..Default::default()
+        });
+        self.cx.run_until_parked();
+    }
+}
