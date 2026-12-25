@@ -12,7 +12,7 @@ use gpui::{
 use super::image::Picture;
 use super::{Frame, Name, filling, hugs, part_id};
 use crate::event::SceneViewEvent;
-use crate::scene_view::SceneView;
+use crate::scene_view::{SceneView, Under, note_front};
 use crate::services::{HostNeed, HostView, VideoPlayer};
 use crate::style::Slot;
 
@@ -199,7 +199,8 @@ impl SceneView {
             Some(description) => format!("{words}: {description}").into(),
             None => words.clone(),
         };
-        let button = Button::new(part_id(view.id, "way_out"))
+        let button = Button::new(part_id(view.id, "way_out"));
+        let button = note_front(button, view.id, Under::Control, cx)
             .debug_selector(|| "way_out".into())
             .aria_label(name)
             .focus_ring(FocusRing::Auto)

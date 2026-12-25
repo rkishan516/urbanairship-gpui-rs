@@ -185,7 +185,7 @@ impl SceneView {
             .items_center()
             .w_full()
             .when(!hugs(slot.height), |row| row.h_full())
-            // A press in a field selects text. It is no gesture of the pager.
+            // A press in a field selects text. It does not drag the banner.
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .children(children);
         let mut children = vec![row.into_any_element()];

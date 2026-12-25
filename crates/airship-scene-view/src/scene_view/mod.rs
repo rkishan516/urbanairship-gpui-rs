@@ -25,6 +25,7 @@ use gpui::{
 use clock::Clock;
 pub(crate) use page_drag::{SLIDE, Track};
 use pager_gesture::PagerPress;
+pub(crate) use pager_gesture::{Under, note_front};
 
 use crate::check::can_display;
 use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
@@ -92,8 +93,11 @@ pub struct SceneView {
     previous_focus: Option<FocusHandle>,
     pub(crate) banner: BannerMotion,
     /// Whether a control or a pager keeps the press that is under way from the
-    /// pager or the banner behind it.
+    /// banner behind it.
     pub(crate) is_press_taken: bool,
+    /// The view in front where the left button just went down or came up, and
+    /// what it is to a pager. In a browser it is the target of the event.
+    pub(crate) front: Option<(NodeId, Under)>,
     pager_press: Option<PagerPress>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
@@ -172,6 +176,7 @@ impl SceneView {
             previous_focus: None,
             banner: BannerMotion::default(),
             is_press_taken: false,
+            front: None,
             pager_press: None,
             scrolls: HashMap::new(),
             radials: HashMap::new(),

@@ -3,12 +3,70 @@
 use std::mem;
 use std::time::Instant;
 
-use airship_layout::model::{AccessibilityActionKind, GestureKind, NodeId, Pager, View, ViewKind};
+use airship_layout::model::{
+    AccessibilityActionKind, GestureKind, MediaType, NodeId, Pager, View, ViewKind,
+};
 use airship_layout::scene::{SceneEvent, Swipe};
-use gpui::{Bounds, Context, Pixels, Point, Task, Window};
+use gpui::{
+    Bounds, Context, InteractiveElement, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    Task, Window,
+};
 
 use super::SceneView;
 use super::page_drag::{HOLD, PageDrag, Pointer, RESISTANCE, Track};
+use crate::draw::is_control;
+
+/// What the pointer is on, as the pager behind it sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Under {
+    /// The page itself. A press can drag it, hold it, swipe it and tap it.
+    Page,
+    /// A control on the page. A tap is for the control alone.
+    Control,
+    /// A field on the page. A drag to the side is for the field as well.
+    Field,
+    /// Something over the pager, or a page of the web. It keeps the whole press.
+    Elsewhere,
+}
+
+impl Under {
+    pub(crate) fn of(view: &View) -> Self {
+        match &view.kind {
+            ViewKind::TextInput(_) | ViewKind::Dropdown(_) => Self::Field,
+            ViewKind::WebView(_) => Self::Elsewhere,
+            // The players of these sites are pages of the web.
+            ViewKind::Media(it)
+                if matches!(it.media_type, MediaType::Youtube | MediaType::Vimeo) =>
+            {
+                Self::Elsewhere
+            }
+            _ if is_control(view) => Self::Control,
+            _ => Self::Page,
+        }
+    }
+}
+
+/// Makes `element` tell the scene that the left button went down or came up on
+/// it. The view in front is the first one to say so.
+pub(crate) fn note_front<E: InteractiveElement>(
+    element: E,
+    node: NodeId,
+    under: Under,
+    cx: &mut Context<SceneView>,
+) -> E {
+    let note = move |this: &mut SceneView| {
+        this.front.get_or_insert((node, under));
+    };
+    element
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, _, _| note(this)),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseUpEvent, _, _| note(this)),
+        )
+}
 
 /// A press on the pages of a pager.
 pub(super) struct PagerPress {
@@ -40,6 +98,22 @@ fn pointer(position: Point<Pixels>, area: Bounds<Pixels>, time: Instant) -> Poin
 }
 
 impl SceneView {
+    /// What the pointer is on, for a pager that it is on as well.
+    fn under_pointer(&self, pager: NodeId) -> Under {
+        let Some((node, mut under)) = self.front else {
+            return Under::Page;
+        };
+        for view in self.state.with_parents(node) {
+            if view.id == pager {
+                return under;
+            }
+            if under == Under::Page {
+                under = Under::of(view);
+            }
+        }
+        Under::Elsewhere
+    }
+
     pub(crate) fn press_pager(
         &mut self,
         node: NodeId,
@@ -47,10 +121,16 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let under = self.under_pointer(node);
+        // A pager on a page of this one has heard of the press first.
+        if under == Under::Elsewhere || self.pager_press.is_some() {
+            return;
+        }
+        self.is_press_taken = true;
         let now = cx.background_executor().now();
         let area = self.pagers.entry(node).or_default().area.get();
         let (width, height) = (area.size.width.into(), area.size.height.into());
-        let can_turn = self.state.can_swipe(node);
+        let can_turn = under != Under::Field && self.state.can_swipe(node);
         let mut hold = Hold::No;
         if self.can_be_held(node) {
             let _until = cx.spawn_in(window, async move |this, cx| {
@@ -166,8 +246,7 @@ impl SceneView {
         self.apply(SceneEvent::PagerSwiped { pager: node, swipe }, window, cx);
     }
 
-    /// The button came up on the pager, and nothing on the page kept that for
-    /// itself.
+    /// The button came up on the pager, and no link took that for itself.
     pub(crate) fn tap_pager(
         &mut self,
         node: NodeId,
@@ -178,8 +257,8 @@ impl SceneView {
         let Some(press) = self.pager_press.take_if(|it| it.pager == node) else {
             return;
         };
-        let now = cx.background_executor().now();
-        if !press.drag.is_tap(pointer(position, press.area, now)) {
+        let up = pointer(position, press.area, cx.background_executor().now());
+        if self.under_pointer(node) != Under::Page || !press.drag.is_tap(up) {
             return;
         }
         let at = position - press.area.origin;

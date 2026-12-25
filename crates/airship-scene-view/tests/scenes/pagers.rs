@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 use crate::sample::*;
 use crate::support::{Host, Scene, full, layout};
 
-fn three() -> Vec<Value> {
+pub fn three() -> Vec<Value> {
     ["one", "two", "three"]
         .map(|name| page(name, json!({})))
         .into()
 }
 
-fn turner(identifier: &str, behavior: &str) -> Value {
+pub fn turner(identifier: &str, behavior: &str) -> Value {
     button(
         identifier,
         json!({ "button_click": [behavior], "enabled": [behavior] }),
@@ -23,14 +23,14 @@ fn turner(identifier: &str, behavior: &str) -> Value {
 }
 
 /// `view` in the size in which the pages of the Web SDK were measured.
-fn measured(view: Value) -> AirshipLayout {
+pub fn measured(view: Value) -> AirshipLayout {
     let placement = json!({ "size": { "width": 432, "height": 448 } });
     layout(&modal(placement, json!({}), view))
 }
 
 /// How far the label is from the left side of the pager. The window of the tests
 /// draws two dots for each px, so places are cut to the half px.
-fn left_of(scene: &mut Scene<'_>, text: &'static str) -> f32 {
+pub fn left_of(scene: &mut Scene<'_>, text: &'static str) -> f32 {
     f32::from(scene.at(text).left() - scene.at("pages").left())
 }
 
@@ -43,7 +43,7 @@ fn slide_of(scene: &mut Scene<'_>, text: &'static str) -> [f32; 4] {
 }
 
 /// The page that stands in the pager, once nothing moves.
-fn shown(scene: &mut Scene<'_>) -> Vec<&'static str> {
+pub fn shown(scene: &mut Scene<'_>) -> Vec<&'static str> {
     scene.wait(0.6);
     let pages = scene.at("pages");
     ["one text", "two text", "three text"]
@@ -52,13 +52,26 @@ fn shown(scene: &mut Scene<'_>) -> Vec<&'static str> {
         .collect()
 }
 
-/// The gestures that were reported, "page" for a drag that turned the page.
-fn gestures_of(scene: &mut Scene<'_>) -> Vec<String> {
+/// Three gestures of a pager that do nothing but report.
+pub fn every_gesture() -> Value {
+    json!([
+        { "type": "hold", "identifier": "hold", "press_behavior": {}, "release_behavior": {} },
+        { "type": "swipe", "identifier": "up", "direction": "up", "behavior": {} },
+        { "type": "tap", "identifier": "tap", "location": "any", "behavior": {} },
+    ])
+}
+
+/// The buttons and gestures that were reported, "page" for a drag that turned the page.
+pub fn reported(scene: &mut Scene<'_>) -> Vec<String> {
     let reports = scene.reports().into_iter();
-    let names = reports.filter_map(|report| match report[0].as_str()? {
-        "in_app_page_swipe" => Some("page".to_string()),
-        "in_app_gesture" => report[1]["gesture_identifier"].as_str().map(Into::into),
-        _ => None,
+    let names = reports.filter_map(|report| {
+        let name = match report[0].as_str()? {
+            "in_app_page_swipe" => return Some("page".to_owned()),
+            "in_app_gesture" => &report[1]["gesture_identifier"],
+            "in_app_button_tap" => &report[1]["button_identifier"],
+            _ => return None,
+        };
+        name.as_str().map(Into::into)
     });
     names.collect()
 }
@@ -536,11 +549,6 @@ fn a_story_closes_by_a_swipe_down(cx: &mut TestAppContext) {
 /// What a press comes to can be more than one thing, in the order of the Web SDK.
 #[gpui::test]
 fn a_press_can_turn_the_page_and_hold_it_and_swipe(cx: &mut TestAppContext) {
-    let gestures = json!([
-        { "type": "hold", "identifier": "hold", "press_behavior": {}, "release_behavior": {} },
-        { "type": "swipe", "identifier": "up", "direction": "up", "behavior": {} },
-        { "type": "tap", "identifier": "tap", "location": "any", "behavior": {} },
-    ]);
     type Way = (&'static [(f32, f32, u64)], &'static [&'static str]);
     let ways: [Way; 7] = [
         (&[(5., 0., 100)], &["tap"]),
@@ -557,13 +565,13 @@ fn a_press_can_turn_the_page_and_hold_it_and_swipe(cx: &mut TestAppContext) {
     ];
     for (way, expected) in ways {
         let mut cx = cx.clone();
-        let view = tour(json!({ "gestures": gestures }), three(), vec![]);
+        let view = tour(json!({ "gestures": every_gesture() }), three(), vec![]);
         let mut scene = Scene::settled(&mut cx, measured(view));
         scene.take_events();
         let start = scene.at("pages").bottom_right() - point(px(56.), px(4.));
         let end = scene.pull(start, way);
         scene.release(end);
-        assert_eq!(gestures_of(&mut scene), expected, "{way:?}");
+        assert_eq!(reported(&mut scene), expected, "{way:?}");
     }
 }
 
@@ -581,22 +589,6 @@ fn a_story_stands_still_while_nobody_can_see_it(cx: &mut TestAppContext) {
     });
     scene.wait(2.);
     assert_eq!(shown(&mut scene), ["two text"]);
-}
-
-#[gpui::test]
-fn a_control_on_a_page_keeps_its_press(cx: &mut TestAppContext) {
-    let first = json!({
-        "identifier": "one",
-        "view": list("vertical", vec![sized(json!(300), json!(200), setter("tick", "a", json!(1)))]),
-    });
-    let mut pages = three();
-    pages[0] = first;
-    let mut scene = Scene::open(cx, full(with_state(tour(json!({}), pages, vec![]))));
-    let start = scene.at("tick").center();
-    scene.drag(start, point(px(-200.), px(0.)));
-    scene.wait(0.4);
-    assert!(scene.has("tick"));
-    assert!(!scene.has("two text"));
 }
 
 #[gpui::test]

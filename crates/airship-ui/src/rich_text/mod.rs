@@ -234,10 +234,20 @@ impl RenderOnce for RichText {
                 // clicked. The links in it can.
                 let down = pressed.clone();
                 let away = pressed.clone();
+                let end = pressed.clone();
                 let under = drawn.clone();
                 base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
                     let link = under.link_at(event.position);
                     down.update(cx, |pressed, cx| set_pressed(pressed, link, cx));
+                })
+                // What is around the text can keep the release, as at the end of a drag.
+                .capture_any_mouse_up(move |event, window, cx| {
+                    if event.button == MouseButton::Left {
+                        let end = end.clone();
+                        window.defer(cx, move |_, cx| {
+                            end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
+                        });
+                    }
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
                     away.update(cx, |pressed, cx| set_pressed(pressed, None, cx));

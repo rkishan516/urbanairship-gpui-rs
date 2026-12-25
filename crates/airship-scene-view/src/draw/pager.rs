@@ -116,9 +116,7 @@ impl SceneView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        if !std::mem::replace(&mut this.is_press_taken, true) {
-                            this.press_pager(node, event.position, window, cx);
-                        }
+                        this.press_pager(node, event.position, window, cx);
                     }),
                 )
                 .on_mouse_up(
@@ -290,7 +288,9 @@ impl SceneView {
 }
 
 /// Keeps where the pager is, and follows the pointer all over the window.
-/// Listens all the time, because a press and its end can come in one frame.
+/// Listens all the time, because a press and its end can come in one frame. It
+/// belongs after the pages: a control on them has to see the release, or it still
+/// waits for it after a drag.
 fn follow_pointer(
     node: NodeId,
     area: Rc<Cell<Bounds<Pixels>>>,
@@ -309,7 +309,10 @@ fn follow_pointer(
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                 pressed
-                    .update(cx, |this, cx| this.end_press(window, cx))
+                    .update(cx, |this, cx| {
+                        this.front = None;
+                        this.end_press(window, cx);
+                    })
                     .ok();
             }
         });
@@ -332,6 +335,7 @@ fn follow_pointer(
             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                 released
                     .update(cx, |this, cx| {
+                        this.front = None;
                         this.release_pager(node, event.position, window, cx);
                     })
                     .ok();

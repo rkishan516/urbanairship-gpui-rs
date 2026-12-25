@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::{Frame, Name, filling, graphic, hugs, identifier, part_id};
-use crate::scene_view::SceneView;
+use crate::scene_view::{SceneView, Under, note_front};
 use crate::style::{self, Slot};
 
 const SWITCH_WIDTH: f32 = 48.;
@@ -195,7 +195,7 @@ impl SceneView {
         id: ElementId,
         cx: &mut Context<Self>,
     ) -> Button {
-        Button::new(id)
+        note_front(Button::new(id), node, Under::Control, cx)
             .role(Role::RadioButton)
             .aria_label(score.to_string())
             .debug_selector(|| format!("score-{score}"))

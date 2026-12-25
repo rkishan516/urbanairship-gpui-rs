@@ -119,6 +119,21 @@ A press on a pager can also be a gesture that the scene waits for:
 - A press that drags the pages is no tap, and holds the page only if it already did. It can still be a swipe up or
   down. The scene then hears of the page first, of the end of the hold next, and of the swipe last.
 
+The view in front, under the pointer, decides what a press can be:
+
+| In front | Drags the pages | Holds the page, swipes up or down | Taps the page |
+| --- | --- | --- | --- |
+| the page and what it shows. Also words and boxes that have a tap of their own, videos, custom views and the gaps between the numbers of a `score` | yes | yes | yes |
+| a button, a checkbox, a radio button, a toggle, a number of a `score`. Also a disabled one | yes | yes | no |
+| a `text_input` or `dropdown_input` | no | yes | no |
+| a view over the pager, a `web_view`, a YouTube or Vimeo video | no | no | no |
+
+- The end of a drag of the pages presses nothing. Any other press on a button still presses it, whatever else it was,
+  if it ends on the button.
+- For a tap it counts where the button of the mouse comes up. A press that begins on a control and ends beside it taps
+  the page, and one that begins beside it and ends on it does nothing.
+- A view of the host keeps a press for itself if it stops the event.
+
 ## Focus rings
 
 Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints them.

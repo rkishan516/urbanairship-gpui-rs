@@ -16,6 +16,7 @@ mod host;
 mod host_style;
 mod inference;
 mod modal;
+mod page_presses;
 mod pagers;
 mod presentations;
 mod rings;
