@@ -17,7 +17,7 @@ use airship_scene_view::{
 };
 use airship_ui::{ImageLoader, Scheme};
 use futures::{FutureExt, future::BoxFuture};
-use gpui::{AnyView, App, AppContext, Entity, Global, SharedString, Window};
+use gpui::{AnyView, App, AppContext, Entity, EntityId, Global, SharedString, WeakEntity, Window};
 use serde_json::{Map, Value};
 
 use crate::{options::SceneExtensions, sdk::Sdk};
@@ -103,9 +103,32 @@ pub(crate) fn layout_of(message: &InAppMessage) -> Result<AirshipLayout, String>
         .ok_or_else(|| "the app draws messages of this kind itself".into())
 }
 
+/// The message that a scene shows, for a view of the app inside it.
+///
+/// An HTML page can show the name and the extras of its message, for example.
+#[derive(Clone)]
+pub struct ShownMessage {
+    pub details: MessageDetails,
+    /// Reports go out under the message. The scene sends its own ones by itself.
+    pub session: SceneSession,
+}
+
+#[derive(Default)]
+struct ShownMessages(HashMap<EntityId, ShownMessage>);
+
+impl Global for ShownMessages {}
+
+/// The message that `scene` shows. `None` for a scene that the app opened without the SDK.
+///
+/// A [`HostView`] names its scene.
+pub fn message_of(scene: &WeakEntity<SceneView>, cx: &App) -> Option<ShownMessage> {
+    let shown = cx.try_global::<ShownMessages>()?;
+    shown.0.get(&scene.entity_id()).cloned()
+}
+
 pub(crate) fn open(
     layout: Arc<AirshipLayout>,
-    message: &MessageDetails,
+    message: ShownMessage,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SceneView> {
@@ -119,7 +142,7 @@ pub(crate) fn open(
     });
     let user = airship.channel().id();
     let user = user.as_ref().map_or("", |id| id.as_str());
-    let mut options = SceneOptions::new(format!("{}:{user}", message.id), window);
+    let mut options = SceneOptions::new(format!("{}:{user}", message.details.id), window);
     let locale = airship.locale().get();
     options.environment.direction = direction(&locale);
     options.environment.locale = locale.to_string();
@@ -128,7 +151,14 @@ pub(crate) fn open(
         options.environment.dark_mode = scheme == Scheme::Dark;
         options.follows_appearance = false;
     }
-    cx.new(|cx| SceneView::new(layout, options, services, window, cx))
+    let scene = cx.new(|cx| SceneView::new(layout, options, services, window, cx));
+    let id = scene.entity_id();
+    cx.default_global::<ShownMessages>().0.insert(id, message);
+    cx.observe_release(&scene, move |_, cx| {
+        cx.default_global::<ShownMessages>().0.remove(&id);
+    })
+    .detach();
+    scene
 }
 
 pub(crate) fn direction(locale: &Locale) -> LayoutDirection {

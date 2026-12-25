@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::{
-    scene,
+    scene::{self, ShownMessage},
     sdk::{self, AirshipExt, Sdk},
 };
 
@@ -198,9 +198,14 @@ impl Slot {
         cx: &mut Context<Self>,
     ) -> Result<Showing, String> {
         let layout = scene::layout_of(&message.message.message)?;
-        let view = scene::open(Arc::new(layout), &message.message.details, window, cx);
+        let session = cx.airship().scenes().embedded_session(&message);
+        let shown = ShownMessage {
+            details: message.message.details.clone(),
+            session: session.clone(),
+        };
+        let view = scene::open(Arc::new(layout), shown, window, cx);
         Ok(Showing {
-            session: cx.airship().scenes().embedded_session(&message),
+            session,
             _events: cx.subscribe_in(&view, window, Self::follow),
             message,
             view,

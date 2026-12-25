@@ -17,7 +17,7 @@ use airship_push::ActionSubject as Subject;
 use serde_json::{Map, Value};
 
 use crate::{
-    actions::{ActionContext, Actions, SceneOrigin},
+    actions::{ActionContext, ActionOutcome, Actions, SceneOrigin},
     audience::{Audience, AudienceChange},
     navigation::Links,
 };
@@ -141,14 +141,25 @@ impl SceneSession {
 
     /// Runs actions in the background.
     pub fn run_actions(&self, actions: &Map<String, Value>, context: &LayoutContext) {
+        // They run on without the future, which only carries their outcomes.
+        drop(self.run_actions_for_outcomes(actions, context));
+    }
+
+    /// Like [`Self::run_actions`], and tells how each action ended.
+    ///
+    /// They run to their end even if the returned future is dropped.
+    pub fn run_actions_for_outcomes(
+        &self,
+        actions: &Map<String, Value>,
+        context: &LayoutContext,
+    ) -> impl Future<Output = Vec<(String, ActionOutcome)>> + Send + use<> {
         let origin = SceneOrigin {
             reporter: self.reporter.clone(),
             layout: context.to_json(),
         };
         let is_user_interaction = context.cause == Cause::User;
         let context = ActionContext::of_scene(is_user_interaction, origin);
-        // They run on without the future, which only carries their outcomes.
-        drop(self.scenes.actions.run(actions, context));
+        self.scenes.actions.run(actions, context)
     }
 
     /// Stores the answers of a form as attributes. Returns the first failure.

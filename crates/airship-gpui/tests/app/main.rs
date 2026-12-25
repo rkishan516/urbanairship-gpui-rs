@@ -5,6 +5,7 @@
 
 mod embedded;
 mod forms;
+mod hosted;
 mod inference;
 mod lifecycle;
 mod messages;
