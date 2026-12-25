@@ -5,7 +5,11 @@
 //! the process when it happens during a paint. So a web view is made from the body of a task,
 //! under a hidden window that GPUI does not know, and moves into the GPUI window afterwards.
 
-use std::{cell::OnceCell, error::Error, path::PathBuf};
+use std::{
+    cell::{Cell, OnceCell},
+    error::Error,
+    path::PathBuf,
+};
 
 use tao::{
     dpi::LogicalSize,
@@ -20,6 +24,8 @@ use super::start;
 
 thread_local! {
     static EVENT_LOOP: OnceCell<EventLoop<()>> = const { OnceCell::new() };
+    /// Whether the message that ends the app came while a web view was made.
+    static QUITS: Cell<bool> = const { Cell::new(false) };
 }
 
 /// A web view that is still in its hidden window.
@@ -54,6 +60,10 @@ pub(crate) fn make(
     data_directory: Option<PathBuf>,
     configure: impl for<'a> FnOnce(WebViewBuilder<'a>) -> WebViewBuilder<'a>,
 ) -> Result<Hatchling, Box<dyn Error>> {
+    if QUITS.get() {
+        // The tasks that wait to make a web view still run, and each would hold the app again.
+        return Err("the app quits".into());
+    }
     if let Some(directory) = &data_directory {
         start::check(directory).map_err(|error| {
             format!(
@@ -79,6 +89,7 @@ pub(crate) fn make(
             .build_as_child(&nursery);
         if let Err(wry::Error::WebView2Error(webview2_com::Error::TaskCanceled)) = &made {
             // The app quits. The wait for the browser took the message that says so.
+            QUITS.set(true);
             let_browser_start(data_directory, &nursery);
             PostQuitMessage(0);
         }
@@ -89,7 +100,8 @@ pub(crate) fn make(
     })
 }
 
-/// How long an app that quits waits for a browser that it has started.
+/// How long an app that quits waits for a browser that it has started, however many web views it
+/// was about to make.
 const LAST_WAIT_MS: u32 = 10_000;
 
 /// Returns when the browser runs. The library starts it as a program that stands still at first,
