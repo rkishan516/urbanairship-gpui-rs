@@ -278,7 +278,7 @@ fn escaped(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod wired;
+pub(crate) mod wired;
 
 #[cfg(test)]
 mod tests {

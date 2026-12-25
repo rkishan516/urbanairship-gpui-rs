@@ -3,6 +3,8 @@
 mod card;
 mod cards;
 #[cfg(windows)]
+pub(crate) mod location;
+#[cfg(windows)]
 mod toast;
 
 use std::{mem, sync::Arc};

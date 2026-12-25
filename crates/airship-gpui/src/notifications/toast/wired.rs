@@ -63,7 +63,7 @@ impl Transport for Network {
     }
 }
 
-struct World {
+pub(crate) struct World {
     server: MockServer,
     clock: TestClock,
     runtime: Runtime,
@@ -72,7 +72,7 @@ struct World {
 }
 
 impl World {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let runtime = Runtime::new().unwrap();
         let start = runtime.run(async { Ok(MockServer::start().await.unwrap()) });
         Self {
@@ -89,7 +89,7 @@ impl World {
         format!("{}/images/{picture}.png", self.server.url())
     }
 
-    fn options(&self) -> Options {
+    pub(crate) fn options(&self) -> Options {
         let credential = Credential::Token(self.server.token().into());
         let config = Config::builder(self.server.app_key(), credential)
             .site(Site::Custom(self.server.url().parse().unwrap()))
