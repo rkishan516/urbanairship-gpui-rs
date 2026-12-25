@@ -39,7 +39,8 @@ pub use modal::{DismissReason, Modal};
 #[doc(hidden)]
 pub use presses::track_presses;
 pub use remote_image::{
-    ImageError, ImageFit, ImageLoader, ImageState, LoadedImage, RemoteImage, RemoteImageEvent,
+    ImageError, ImageFit, ImageLoader, ImageState, LoadedImage, PlacedImage, RemoteImage,
+    RemoteImageEvent,
 };
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 pub use round_clip::{RoundClip, paint_picture, round_clip};

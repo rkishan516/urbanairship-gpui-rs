@@ -318,3 +318,15 @@ fn a_layer_that_is_partly_clear_mixes_in_part(cx: &mut TestAppContext) {
     // Halfway between the grey and what multiply makes of it.
     assert_eq!(seen(&mut scene), Some(rgb(0x806050).into()));
 }
+
+#[gpui::test]
+fn a_colour_does_not_cover_the_gradient_that_it_mixes_with(cx: &mut TestAppContext) {
+    let stop = |color: &str, at: f64| json!({ "color": hex(color), "position": at });
+    let gradient = json!({ "stops": [stop("#3399CC", 0.), stop("#FFFFFF", 1.)] });
+    let layers = [
+        json!({ "type": "gradient", "gradient": gradient }),
+        color("#FF8040", json!({ "blend_mode": "multiply" })),
+    ];
+    let mut scene = Scene::open(cx, boxed(json!(layers)));
+    assert_ne!(seen(&mut scene), Some(rgb(0xFF8040).into()));
+}

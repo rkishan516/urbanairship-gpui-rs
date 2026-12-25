@@ -1,19 +1,17 @@
 //! The layers behind the content of a view.
 
 use airship_layout::model::{
-    Background, BackgroundFill, BlendMode, Gradient, MediaType, NodeId, Rgba,
+    Background, BackgroundFill, BackgroundMedia, BlendMode, Gradient, MediaType, NodeId, Rgba,
 };
 use airship_ui::round_clip;
 use gpui::{AnyElement, Context, Div, Pixels, Window, canvas, div, prelude::*, px};
 
 use super::blend;
+use super::composite::{Fill, Layer};
 use super::gradient::Ramp;
 use super::image::Picture;
 use crate::scene_view::SceneView;
 use crate::style::{self, SQUARE, Slot};
-
-/// Where the images of a backdrop count from, among the images of its view.
-const FIRST_IMAGE: usize = 1000;
 
 /// Which way the content of a view goes from where it starts.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,6 +35,9 @@ pub(super) struct Travel {
 type Reach = (Pixels, Pixels);
 
 const WITHIN: Reach = (px(0.), px(0.));
+
+/// Where a layer lies on its view.
+pub(super) type Place = (Way, Reach);
 
 impl Travel {
     /// Where a layer that takes `factor` of the way lies. Both distances are
@@ -90,7 +91,14 @@ fn mixing(drawn: &[(usize, &Background)]) -> usize {
     last.map_or(0, |last| last + 2)
 }
 
-fn area(way: Way, (start, end): Reach) -> Div {
+fn place(background: &Background, travel: Option<Travel>) -> Place {
+    match (travel, background.parallax) {
+        (Some(travel), Some(parallax)) => (travel.way, travel.reach(parallax.factor as f32)),
+        _ => (Way::Down, WITHIN),
+    }
+}
+
+fn area((way, (start, end)): Place) -> Div {
     let area = div().absolute();
     match way {
         Way::Down => area.left_0().right_0().top(start).bottom(end),
@@ -127,39 +135,32 @@ impl SceneView {
         if drawn.iter().any(|(_, it)| self.is_opaque(it)) {
             layers.extend(self.cover_marker(slot.corners, 0.));
         }
-        let plain = match self.mix_colors(mixed) {
-            Some(color) => {
-                let layer = style::round(area(Way::Down, WITHIN), slot.corners);
-                layers.push(round_clip(layer.bg(style::hsla(color))).into_any_element());
-                plain
-            }
-            None => &drawn,
-        };
-        for &(index, background) in plain {
-            let (way, reach) = match (travel, background.parallax) {
-                (Some(travel), Some(parallax)) => {
-                    (travel.way, travel.reach(parallax.factor as f32))
-                }
-                _ => (Way::Down, WITHIN),
+        if !mixed.is_empty() {
+            let layer = style::round(area((Way::Down, WITHIN)), slot.corners);
+            let layer = match self.mix_colors(mixed) {
+                Some(color) => layer.bg(style::hsla(color)),
+                None => layer.child(self.draw_mix(node, mixed, travel, cx)),
             };
+            layers.push(round_clip(layer).into_any_element());
+        }
+        for &(index, background) in plain {
+            let place = place(background, travel);
             // The corners of a longer layer are outside of the view, whose own
             // round corners cut it.
-            let corners = if reach == WITHIN {
+            let corners = if place.1 == WITHIN {
                 slot.corners
             } else {
                 SQUARE
             };
-            let layer = style::round(area(way, reach), corners);
+            let layer = style::round(area(place), corners);
             let layer = match &background.fill {
                 BackgroundFill::Color { color } => layer.bg(style::hsla(self.state.color(color))),
                 BackgroundFill::Gradient { gradient } => {
                     layer.child(self.draw_gradient((node, index), gradient))
                 }
                 BackgroundFill::Media(media) => {
-                    let url = self.state.background_url(node, media).to_owned();
-                    let picture = Picture::new(url, media.media_fit, media.position, self.is_rtl());
-                    let picture = picture.filling(corners);
-                    layer.child(self.draw_picture((node, FIRST_IMAGE + index), picture, cx))
+                    let picture = self.background_picture(node, media).filling(corners);
+                    layer.child(self.draw_picture((node, index), picture, cx))
                 }
             };
             layers.push(round_clip(layer.opacity(opacity(background))).into_any_element());
@@ -180,8 +181,8 @@ impl SceneView {
             }
     }
 
-    /// The one colour that layers of plain colours make together. A colour
-    /// looks the same wherever its layer has moved to.
+    /// The one colour that layers make together if all of them are plain
+    /// colours. A colour looks the same wherever its layer has moved to.
     fn mix_colors(&self, mixed: &[(usize, &Background)]) -> Option<Rgba> {
         let mut below = blend::CLEAR;
         for (_, layer) in mixed {
@@ -191,12 +192,51 @@ impl SceneView {
             let above = blend::paint(self.state.color(color), opacity(layer));
             below = blend::over(layer.blend_mode)(below, above);
         }
-        (!mixed.is_empty()).then(|| blend::color(below))
+        Some(blend::color(below))
+    }
+
+    /// The picture that layers make together, none of which is drawn by itself.
+    fn draw_mix(
+        &mut self,
+        node: NodeId,
+        mixed: &[(usize, &Background)],
+        travel: Option<Travel>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let layers = mixed.iter().map(|&(index, background)| Layer {
+            fill: match &background.fill {
+                BackgroundFill::Color { color } => {
+                    Fill::Color(blend::paint(self.state.color(color), 1.))
+                }
+                BackgroundFill::Gradient { gradient } => Fill::Gradient(self.ramp(gradient)),
+                BackgroundFill::Media(media) => {
+                    let picture = self.background_picture(node, media);
+                    Fill::Image(self.kept_image((node, index), &picture, cx))
+                }
+            },
+            mode: background.blend_mode,
+            opacity: opacity(background),
+            place: place(background, travel),
+        });
+        let layers = layers.collect();
+        let (first, _) = mixed[0];
+        let composite = self.composites.entry((node, first)).or_default();
+        composite.draw(layers)
+    }
+
+    fn background_picture(&self, node: NodeId, media: &BackgroundMedia) -> Picture {
+        let url = self.state.background_url(node, media).to_owned();
+        Picture::new(url, media.media_fit, media.position, self.is_rtl())
     }
 
     fn draw_gradient(&mut self, key: (NodeId, usize), gradient: &Gradient) -> AnyElement {
-        let ramp = self.ramp(gradient);
-        self.composites.entry(key).or_default().draw(ramp)
+        let layer = Layer {
+            fill: Fill::Gradient(self.ramp(gradient)),
+            mode: BlendMode::Normal,
+            opacity: 1.,
+            place: (Way::Down, WITHIN),
+        };
+        self.composites.entry(key).or_default().draw(vec![layer])
     }
 
     fn ramp(&self, gradient: &Gradient) -> Ramp {

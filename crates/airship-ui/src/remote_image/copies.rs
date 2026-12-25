@@ -32,7 +32,7 @@ impl Copies {
 
     /// What to draw on `drawn` pixels of the screen: the smallest copy that has at
     /// least as many, and those after it.
-    fn for_size(&self, drawn: Size<f32>) -> &[Arc<RenderImage>] {
+    pub fn for_size(&self, drawn: Size<f32>) -> &[Arc<RenderImage>] {
         let is_enough = |copy: &Arc<RenderImage>| {
             let size = size_in(copy, 0);
             size.width >= drawn.width && size.height >= drawn.height

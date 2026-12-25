@@ -81,11 +81,7 @@ impl SceneView {
         picture: Picture,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let kept = self.images.get(&key).map(|it| &it.picture);
-        if kept != Some(&picture) {
-            self.keep_picture(key, &picture, cx);
-        }
-        let image = self.images[&key].entity.clone();
+        let image = self.kept_image(key, &picture, cx);
         if picture.holds_page {
             if image.read(cx).state() != ImageState::Loading {
                 if self.held_media.remove(&key.0) {
@@ -96,6 +92,20 @@ impl SceneView {
             }
         }
         image.into_any_element()
+    }
+
+    /// The image of a picture, for what draws it in its own way.
+    pub(super) fn kept_image(
+        &mut self,
+        key: (NodeId, usize),
+        picture: &Picture,
+        cx: &mut Context<Self>,
+    ) -> Entity<RemoteImage> {
+        let kept = self.images.get(&key).map(|it| &it.picture);
+        if kept != Some(picture) {
+            self.keep_picture(key, picture, cx);
+        }
+        self.images[&key].entity.clone()
     }
 
     fn keep_picture(&mut self, key: (NodeId, usize), picture: &Picture, cx: &mut Context<Self>) {
