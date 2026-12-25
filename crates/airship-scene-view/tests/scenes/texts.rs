@@ -38,11 +38,60 @@ fn line(scene: &mut Scene<'_>) -> (f32, f32, f32) {
     (left, right, width)
 }
 
+/// The lines under the rows of a text, from its first row.
+fn rows(scene: &mut Scene<'_>) -> Vec<(f32, f32)> {
+    let (lines, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+    let ends = |it: gpui::Bounds<gpui::ScaledPixels>| {
+        (it.left().as_f32() / scale, it.right().as_f32() / scale)
+    };
+    lines.iter().map(|line| ends(line.bounds)).collect()
+}
+
+/// A label that takes more than one row.
+fn long(alignment: Option<&str>) -> Value {
+    let text = "a text of words that is a good deal longer than one row of the window is wide, \
+        so that it goes on in a second row and then ends"
+        .repeat(3);
+    json!({ "type": "label", "text": text, "text_appearance": appearance(alignment) })
+}
+
 #[gpui::test]
-fn a_label_that_states_no_alignment_is_at_the_start(cx: &mut TestAppContext) {
+fn one_row_that_states_no_alignment_is_in_the_middle(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(column(vec![underlined(None)])));
     let (left, right, width) = line(&mut scene);
-    assert!(left <= 1. && right < width / 2., "{left} to {right}");
+    assert!(
+        (left - (width - right)).abs() <= 1.,
+        "{left} to {right} of {width}"
+    );
+}
+
+#[gpui::test]
+fn rows_that_state_no_alignment_are_at_the_start(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, full(column(vec![long(None)])));
+    let rows = rows(&mut scene);
+    assert!(
+        rows.len() > 1 && rows.iter().all(|it| it.0 <= 1.),
+        "{rows:?}"
+    );
+}
+
+#[gpui::test]
+fn rows_in_a_button_that_state_no_alignment_are_in_the_middle(cx: &mut TestAppContext) {
+    let button = json!({
+        "type": "button_layout", "identifier": "go", "view": column(vec![long(None)]),
+    });
+    let mut scene = Scene::open(cx, full(column(vec![button])));
+    let width = scene.at("panel").size.width.as_f32();
+    let rows = rows(&mut scene);
+    assert!(rows.len() > 1, "{rows:?}");
+    for (left, right) in rows {
+        assert!(
+            (left - (width - right)).abs() <= 1.,
+            "{left} to {right} of {width}"
+        );
+    }
 }
 
 #[gpui::test]

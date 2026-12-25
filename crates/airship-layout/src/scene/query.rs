@@ -101,6 +101,14 @@ impl SceneState {
         }
     }
 
+    /// Whether the view is part of what a button shows.
+    pub fn is_in_button(&self, node: NodeId) -> bool {
+        self.up_from(node).skip(1).any(|it| {
+            let view = self.nodes.get(&it).map(|it| &it.view.kind);
+            matches!(view, Some(ViewKind::Button(_)))
+        })
+    }
+
     /// Whether `parent` gives its place on screen to `child` at the moment.
     fn is_presented_by(&self, parent: NodeId, child: NodeId) -> bool {
         match self.nodes.get(&parent).map(|it| &it.view.kind) {

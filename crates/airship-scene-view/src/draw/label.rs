@@ -82,6 +82,9 @@ impl SceneView {
         let children = self.draw_words(view.id, &content, &text, slot, words, cx);
         let mut frame = Frame::column(children);
         frame.layout = self.words_layout(&appearance, cx);
+        if appearance.alignment.is_none() && self.state.is_in_button(view.id) {
+            frame.layout = frame.layout.text_center();
+        }
         match label.accessibility_role {
             Some(LabelRole::Heading { level }) => {
                 frame.role = Role::Heading;
@@ -98,7 +101,9 @@ impl SceneView {
         self.frame(view, slot, frame, cx)
     }
 
-    /// The style of a row with words and icons in it.
+    /// The style of a row with words and icons in it. When the layout states no
+    /// alignment, words that leave room beside them are in the middle, and the
+    /// rows of a text that fills the width are at the start.
     pub(super) fn words_layout(
         &self,
         appearance: &TextAppearance,
@@ -106,9 +111,9 @@ impl SceneView {
     ) -> StyleRefinement {
         let layout = self.text_style(appearance, cx).flex().items_center();
         let layout = match appearance.alignment {
-            Some(TextAlignment::Center) => layout.justify_center(),
+            Some(TextAlignment::Center) | None => layout.justify_center(),
             Some(TextAlignment::End) => layout.justify_end(),
-            Some(TextAlignment::Start) | None => layout.justify_start(),
+            Some(TextAlignment::Start) => layout.justify_start(),
         };
         if self.is_rtl() {
             layout.flex_row_reverse()
