@@ -7,7 +7,7 @@ use airship_layout::report::Resolution;
 use airship_scene_view::{SceneOptions, SceneView};
 use airship_ui::{Button, Modal};
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, Render, Role,
+    Context, Entity, FocusHandle, IntoElement, Modifiers, MouseButton, Render, Role,
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};

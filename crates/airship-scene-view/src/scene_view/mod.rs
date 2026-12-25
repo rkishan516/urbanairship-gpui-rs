@@ -107,6 +107,8 @@ pub struct SceneView {
     /// The press that is under way, for each pager that it is on. The inner one
     /// comes first.
     pager_presses: Vec<PagerPress>,
+    /// Starts the holds of the press that is under way.
+    hold_due: Option<Task<()>>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) composites: HashMap<(NodeId, usize), Composite>,
@@ -180,6 +182,7 @@ impl SceneView {
             is_press_taken: false,
             front: None,
             pager_presses: Vec::new(),
+            hold_due: None,
             scrolls: HashMap::new(),
             composites: HashMap::new(),
             images: HashMap::new(),
