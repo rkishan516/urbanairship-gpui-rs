@@ -262,6 +262,8 @@ Until then the view itself takes no tap. What is inside it still does, as on the
   or dismisses sets the length of the page, and so its story progress. Other pages show progress 0.
   Its outcomes come from `outcomes`, or else from `behaviors` and `actions` (an object or a list).
   `button_click` and `state_actions` directly in the entry do nothing, as on web.
+  A `delay` can have a fraction, and every action runs. In tests of Web SDK 2.25.2 only delays of 0 and
+  1 ran, those of 0.3, 0.5, 0.9, 1.5 and 2.5 never did.
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
@@ -411,6 +413,15 @@ of the pager, the display of the form, the display of the scene, the page view. 
 completes a pager, the completion goes out first and the view after everything else of that moment.
 This also holds when the page's own state actions satisfy `pager_completions[]`. Web 2.25.2 does the
 same.
+
+Events of one moment can come in another order than on web, where it is not always the same either.
+Seen on Web 2.25.2:
+- A trigger that turns the page at open: the view of the second page can come before the display of the
+  scene. Here it comes after it.
+- A trigger that dismisses and sets another one off: the actions of the second can run before the rest
+  of the first. Here each list of outcomes runs to its end first.
+- A button whose step goes past the last page and so closes the scene: the tap can come after the
+  resolution and the summary. Here it comes first.
 
 However a scene ends, by a button that
 dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it
