@@ -598,7 +598,7 @@ mod sharing {
 
     use super::{OFFER, name_of, offer_for, open_deals_behind_gpui, world_of};
     use crate::{
-        places::{Folder, Tab},
+        places::{Folder, Tab, story},
         support::{App, way_out},
     };
 
@@ -897,7 +897,9 @@ mod sharing {
 
     #[gpui::test]
     fn a_message_moves_on_when_the_window_that_shows_it_closes(cx: &mut TestAppContext) {
-        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        let mut offer = offer_for("side_note");
+        offer["message"]["display"]["layout"]["view"] = story();
+        let mut app = world_of([offer]).launch(cx);
         // The app keeps this view, but shows it in another window.
         let moved = app.window.update(side_note);
         let content = moved.clone();
@@ -915,7 +917,9 @@ mod sharing {
         app.finish();
         assert!(app.sees(OFFER));
         assert!(moved.read_with(&app.window, |view, _| view.message().is_none()));
-        app.settle();
+        app.wait(12);
+        app.until_events("in_app_page_view", 3);
+        app.until_events("in_app_resolution", 1);
         assert_eq!(app.count("in_app_display"), 1);
     }
 }
