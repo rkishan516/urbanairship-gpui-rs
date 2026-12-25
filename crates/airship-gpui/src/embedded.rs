@@ -10,7 +10,7 @@ use gpui::{
 use crate::{
     presence::{Presence, Present, presence_marker},
     sdk::AirshipExt,
-    slot::{Content, Slot, is_same, slot},
+    slot::{Content, DrawnOnce, Slot, is_same, slot},
 };
 
 type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -78,7 +78,7 @@ impl EmbeddedView {
             let view = cx.entity_id();
             let slot = slot.clone();
             subscriptions.push(cx.on_release_in(window, move |_, window, cx| {
-                slot.update(cx, |slot, cx| slot.forget(view, window, cx));
+                slot.update(cx, |slot, cx| slot.left_page(view, window, cx));
             }));
         }
         let mut this = Self {
@@ -193,7 +193,9 @@ impl Render for EmbeddedView {
         let takes_height =
             matches!(&content, Content::Scene(it) if it.read(cx).takes_height_from_host());
         let content = match content {
-            Content::Scene(scene) => Some(scene.into_any_element()),
+            Content::Scene(scene) => {
+                (self.slot.clone()).map(|slot| DrawnOnce::new(slot, view, scene).into_any_element())
+            }
             Content::KeptBack => None,
             Content::Placeholder => self.placeholder.as_ref().map(|draw| draw(window, cx)),
         };

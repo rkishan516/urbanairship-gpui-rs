@@ -591,8 +591,8 @@ mod sharing {
         set_custom_view_delegate,
     };
     use gpui::{
-        AnyView, AppContext, Canvas, Context, Entity, IntoElement, ParentElement, Render,
-        TestAppContext, Window, canvas, div,
+        AnyView, AppContext, Canvas, Context, Div, Entity, IntoElement, ParentElement, Render,
+        Styled, TestAppContext, Window, canvas, div, prelude::FluentBuilder, px,
     };
     use serde_json::{Value, json};
 
@@ -602,11 +602,20 @@ mod sharing {
         support::{App, way_out},
     };
 
-    /// How often a page painted the message and a placeholder in one frame.
-    #[derive(Debug, Default, PartialEq)]
+    /// What a page painted in one frame.
+    #[derive(Debug, Clone, Default, PartialEq)]
     struct Frame {
-        messages: usize,
+        /// The columns with the message.
+        messages: Vec<usize>,
         placeholders: usize,
+    }
+
+    /// Puts the content into the left column, 0, or into the right one, 1.
+    fn column(nth: usize, content: impl IntoElement) -> Div {
+        div()
+            .w(px(100.))
+            .when(nth == 1, |column| column.left(px(100.)))
+            .child(content)
     }
 
     /// The frames of a page. The bounds of an element tell only of the last one.
@@ -614,25 +623,28 @@ mod sharing {
     struct Film(Rc<RefCell<Vec<Frame>>>);
 
     impl Film {
-        fn on_paint(&self, act: impl FnOnce(&mut Vec<Frame>) + 'static) -> Canvas<()> {
+        fn on_paint(&self, act: impl FnOnce(&mut Vec<Frame>, usize) + 'static) -> Canvas<()> {
             let frames = self.0.clone();
             canvas(
                 |_, _, _| {},
-                move |_, (), _, _| act(&mut frames.borrow_mut()),
+                move |bounds, (), _, _| {
+                    let column = usize::from(bounds.left() >= px(100.));
+                    act(&mut frames.borrow_mut(), column);
+                },
             )
         }
 
         /// The first element of the page.
         fn new_frame(&self) -> Canvas<()> {
-            self.on_paint(|frames| frames.push(Frame::default()))
+            self.on_paint(|frames, _| frames.push(Frame::default()))
         }
 
         fn message(&self) -> Canvas<()> {
-            self.on_paint(|frames| frames.last_mut().unwrap().messages += 1)
+            self.on_paint(|frames, column| frames.last_mut().unwrap().messages.push(column))
         }
 
         fn placeholder(&self) -> Canvas<()> {
-            self.on_paint(|frames| frames.last_mut().unwrap().placeholders += 1)
+            self.on_paint(|frames, _| frames.last_mut().unwrap().placeholders += 1)
         }
 
         /// The frames since the last call.
@@ -695,18 +707,26 @@ mod sharing {
     /// A page with two tabs. Each has a view of its own for the message, and the app keeps both.
     struct Tabs {
         views: [Entity<EmbeddedView>; 2],
+        /// In the order of the page.
         open: Vec<usize>,
+        /// How the app draws a tab that is not open.
+        closed: Tab,
         film: Film,
     }
 
     impl Render for Tabs {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let open = self.open.iter().map(|tab| self.views[*tab].clone());
-            div().child(self.film.new_frame()).children(open)
+            let view = |tab: usize| column(tab, self.views[tab].clone());
+            let hidden =
+                (0..2).filter(|tab| self.closed == Tab::Hidden && !self.open.contains(tab));
+            div()
+                .child(self.film.new_frame())
+                .children(self.open.iter().copied().map(view))
+                .child(div().hidden().children(hidden.map(view)))
         }
     }
 
-    fn add_tabs(app: &mut App, film: &Film) -> Entity<Tabs> {
+    fn add_tabs(app: &mut App, closed: Tab, film: &Film) -> Entity<Tabs> {
         app.add_view(|window, cx| {
             let mut view = || {
                 let film = film.clone();
@@ -719,6 +739,7 @@ mod sharing {
             cx.new(|_| Tabs {
                 views,
                 open: vec![0],
+                closed,
                 film: film.clone(),
             })
         })
@@ -735,23 +756,42 @@ mod sharing {
         film.take()
     }
 
-    #[gpui::test]
-    fn a_message_moves_from_tab_to_tab_without_a_placeholder(cx: &mut TestAppContext) {
+    /// While a tab is open, every frame has the message, and none has it twice.
+    fn the_message_follows_the_open_tab(closed: Tab, cx: &mut TestAppContext) {
         let film = Film::default();
         let mut app = launch(&film, cx);
-        let tabs = add_tabs(&mut app, &film);
+        let tabs = add_tabs(&mut app, closed, &film);
         open_deals(&mut app, &film);
-        for open in [&[1][..], &[0], &[], &[1], &[], &[0]] {
+        for open in [&[1][..], &[0], &[], &[1], &[]] {
+            let frame = Frame {
+                messages: open.to_vec(),
+                placeholders: 0,
+            };
+            let frames = turn(&mut app, &tabs, open);
+            assert_eq!(frames, vec![frame; frames.len().max(1)]);
+        }
+        // The first tab keeps the message when the second one opens, also above it.
+        for open in [&[0, 1][..], &[0], &[1, 0], &[0], &[0, 1]] {
             let frames = turn(&mut app, &tabs, open);
             assert!(
-                frames.iter().all(|frame| frame.placeholders == 0),
+                frames.iter().all(|frame| frame.messages == [0]),
                 "tabs {open:?}: {frames:?}"
             );
-            assert_eq!(app.sees(OFFER), !open.is_empty());
+            assert_eq!(frames.last().unwrap().placeholders, open.len() - 1);
         }
         app.click(OFFER);
         app.until_events("in_app_resolution", 1);
         assert_eq!(app.count("in_app_display"), 1);
+    }
+
+    #[gpui::test]
+    fn a_message_follows_the_open_tab_while_the_app_leaves_the_others_out(cx: &mut TestAppContext) {
+        the_message_follows_the_open_tab(Tab::Left, cx);
+    }
+
+    #[gpui::test]
+    fn a_message_follows_the_open_tab_while_the_app_hides_the_others(cx: &mut TestAppContext) {
+        the_message_follows_the_open_tab(Tab::Hidden, cx);
     }
 
     /// A page with the places `shelf` and `ledge`.
@@ -759,16 +799,19 @@ mod sharing {
 
     impl Render for Shelves {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let places = ["shelf", "ledge"].map(|name| {
+            let place = |name| {
                 let film = self.0.clone();
                 EmbeddedPlace::new(name).placeholder(move |_, _| film.placeholder())
-            });
-            div().child(self.0.new_frame()).children(places)
+            };
+            div()
+                .child(self.0.new_frame())
+                .child(column(0, place("shelf")))
+                .child(column(1, place("ledge")))
         }
     }
 
     #[gpui::test]
-    fn a_message_moves_from_place_to_place_without_a_placeholder(cx: &mut TestAppContext) {
+    fn a_message_moves_from_place_to_place_within_a_frame(cx: &mut TestAppContext) {
         let film = Film::default();
         let mut app = launch(&film, cx);
         let put_it_on = |app: &mut App, place: &'static str| {
@@ -781,13 +824,13 @@ mod sharing {
         open_deals(&mut app, &film);
 
         put_it_on(&mut app, "ledge");
-        // The place without an id draws its own.
+        // The placeholder is that of the shelf, which has no id any more.
+        let frame = Frame {
+            messages: vec![1],
+            placeholders: 1,
+        };
         let frames = film.take();
-        assert!(
-            frames.iter().all(|frame| frame.placeholders == 1),
-            "{frames:?}"
-        );
-        assert!(app.sees(OFFER));
+        assert_eq!(frames, vec![frame; frames.len().max(1)]);
         app.settle();
         assert_eq!(app.count("in_app_display"), 1);
     }
