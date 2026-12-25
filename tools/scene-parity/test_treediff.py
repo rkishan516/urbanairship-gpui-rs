@@ -1,0 +1,462 @@
+"""What treediff.py says about two geometry trees.
+
+    python -I -m unittest discover -s tools/scene-parity -p "test_treediff.py"
+"""
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import treediff
+
+HERE = Path(__file__).resolve().parent
+
+
+def node(kind, text, x, y, w, h, **members):
+    is_text = kind in ("label", "button")
+    made = {
+        "path": members.pop("path", "0"),
+        "kind": kind,
+        "text": text,
+        "x": x,
+        "y": y,
+        "w": w,
+        "h": h,
+        "color": "#ffffffff" if is_text else None,
+        "background": None,
+        "font_family": "Arial" if is_text else None,
+        "font_size": 16 if is_text else None,
+        "font_weight": 400 if is_text else None,
+        "radius": 0,
+        "opacity": 1,
+        "visible": True,
+    }
+    made.update(members)
+    return made
+
+
+def tree(*nodes, **top):
+    return {"viewport": {"w": 480, "h": 640}, "nodes": list(nodes), **top}
+
+
+def modal(**title):
+    """A modal as both tools would write it. `title` changes members of its heading."""
+    return tree(
+        node("shade", None, 0, 0, 480, 640, background="#00000080"),
+        node("container", None, 60, 128, 360, 384, background="#ffffffff", radius=8),
+        {**node("label", "Welcome", 80, 150, 320, 28), **title},
+        node("label", "Thanks for booking.", 80, 190, 320, 40),
+        node("button", "Continue", 80, 440, 320, 48, background="#0044ccff", radius=4),
+    )
+
+
+class Trees(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="treediff-test-")
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def write(self, name, content):
+        path = self.folder / name
+        text = content if isinstance(content, str) else json.dumps(content)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def run_on(self, reference, candidate, *options):
+        """The exit code, the report that went to standard output, and standard error."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = treediff.main([str(reference), str(candidate), *options])
+        report = json.loads(out.getvalue()) if out.getvalue().strip() else None
+        return code, report, err.getvalue()
+
+    def diff(self, reference, candidate, *options):
+        return self.run_on(
+            self.write("reference.json", reference), self.write("candidate.json", candidate),
+            *options,
+        )
+
+    def differences(self, reference, candidate, *options):
+        """For each pair that differs, its text or kind and what differs in it."""
+        _code, report, _err = self.diff(reference, candidate, *options)
+        return {
+            pair["text"] or pair["kind"]: pair["differences"] for pair in report["differing"]
+        }
+
+    def test_two_trees_that_say_the_same_are_the_same(self):
+        code, report, _err = self.diff(modal(), modal())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["verdict"], "same")
+        self.assertEqual(report["differing"], [])
+        self.assertEqual(report["only_reference"], [])
+        self.assertEqual(report["only_candidate"], [])
+        self.assertEqual(report["nodes"], {"reference": 5, "candidate": 5, "paired": 5})
+
+    def test_a_node_at_another_place_is_reported_with_the_distance(self):
+        code, report, _err = self.diff(modal(), modal(x=84, y=150.5))
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["verdict"], "different")
+        self.assertEqual(len(report["differing"]), 1)
+        pair = report["differing"][0]
+        self.assertEqual((pair["kind"], pair["text"]), ("label", "Welcome"))
+        self.assertEqual(pair["differences"], {"x": {"reference": 80, "candidate": 84, "by": 4}})
+
+    def test_a_node_of_another_size_is_reported(self):
+        self.assertEqual(
+            self.differences(modal(), modal(w=300, h=31)),
+            {"Welcome": {
+                "w": {"reference": 320, "candidate": 300, "by": -20},
+                "h": {"reference": 28, "candidate": 31, "by": 3},
+            }},
+        )
+
+    def test_the_tolerance_for_places_comes_from_the_command_line(self):
+        moved = modal(x=84)
+
+        self.assertEqual(self.diff(modal(), moved, "--tolerance", "4")[0], 0)
+        self.assertEqual(self.diff(modal(), moved, "--tolerance", "3.5")[0], 1)
+
+    def test_another_colour_of_the_text_is_reported(self):
+        self.assertEqual(
+            self.differences(modal(), modal(color="#fffffeff")),
+            {"Welcome": {"color": {"reference": "#ffffffff", "candidate": "#fffffeff", "by": 1}}},
+        )
+        self.assertEqual(
+            self.diff(modal(), modal(color="#fffffeff"), "--colour-tolerance", "1")[0], 0
+        )
+
+    def test_colours_are_the_same_however_they_are_spelled(self):
+        self.assertEqual(self.diff(modal(color="#FFFFFF"), modal(color="#ffffffff"))[0], 0)
+
+    def test_another_background_is_reported_and_so_is_one_that_is_missing(self):
+        reference = tree(node("button", "Continue", 80, 440, 320, 48, background="#0044ccff"))
+        other = tree(node("button", "Continue", 80, 440, 320, 48, background="#0044ddff"))
+        none = tree(node("button", "Continue", 80, 440, 320, 48, background=None))
+
+        self.assertEqual(
+            self.differences(reference, other),
+            {"Continue": {
+                "background": {"reference": "#0044ccff", "candidate": "#0044ddff", "by": 17}
+            }},
+        )
+        self.assertEqual(
+            self.differences(reference, none),
+            {"Continue": {"background": {"reference": "#0044ccff", "candidate": None}}},
+        )
+
+    def test_the_first_font_of_each_list_is_compared(self):
+        listed = modal(font_family='"Geo", casual, sans-serif')
+
+        self.assertEqual(self.diff(listed, modal(font_family="geo"))[0], 0)
+        self.assertEqual(
+            self.differences(listed, modal(font_family="casual")),
+            {"Welcome": {"font_family": {"reference": "geo", "candidate": "casual"}}},
+        )
+
+    def test_another_size_or_weight_of_the_text_is_reported(self):
+        self.assertEqual(
+            self.differences(modal(font_size=20, font_weight="700"), modal(font_size=18)),
+            {"Welcome": {
+                "font_size": {"reference": 20, "candidate": 18, "by": -2},
+                "font_weight": {"reference": 700, "candidate": 400, "by": -300},
+            }},
+        )
+        self.assertEqual(self.diff(modal(font_weight="400"), modal(font_weight=400))[0], 0)
+        self.assertEqual(self.diff(modal(font_size=16.4), modal())[0], 0)
+
+    def test_another_radius_or_opacity_is_reported(self):
+        self.assertEqual(
+            self.differences(modal(radius=6, opacity=0.5), modal()),
+            {"Welcome": {
+                "radius": {"reference": 6, "candidate": 0, "by": -6},
+                "opacity": {"reference": 0.5, "candidate": 1, "by": 0.5},
+            }},
+        )
+
+    def test_what_one_side_could_not_read_is_counted_and_is_not_a_difference(self):
+        unread = modal(opacity=None, radius=None, color=None, font_size=None)
+
+        code, report, _err = self.diff(modal(), unread)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            report["not_compared"], {"color": 1, "font_size": 1, "radius": 1, "opacity": 1}
+        )
+
+    def test_a_node_that_one_side_lacks_is_reported(self):
+        more = modal()
+        more["nodes"].append(node("label", "Terms apply", 80, 500, 320, 16))
+
+        code, report, _err = self.diff(more, modal())
+        self.assertEqual(code, 1)
+        self.assertEqual([lone["text"] for lone in report["only_reference"]], ["Terms apply"])
+        self.assertEqual(report["only_candidate"], [])
+        self.assertEqual(report["only_reference"][0]["x"], 80)
+
+        code, report, _err = self.diff(modal(), more)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["only_reference"], [])
+        self.assertEqual([lone["text"] for lone in report["only_candidate"]], ["Terms apply"])
+
+    def test_nodes_are_paired_by_their_text_when_the_order_differs(self):
+        reordered = modal()
+        reordered["nodes"].insert(1, reordered["nodes"].pop(4))
+
+        code, report, _err = self.diff(modal(), reordered)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["nodes"]["paired"], 5)
+        self.assertEqual([pair["text"] for pair in report["out_of_order"]], ["Continue"])
+
+    def test_two_nodes_that_changed_places_are_paired_by_their_text(self):
+        reference = tree(
+            node("button", "Yes", 80, 400, 150, 48), node("button", "No", 250, 400, 150, 48)
+        )
+        candidate = tree(
+            node("button", "No", 80, 400, 150, 48), node("button", "Yes", 250, 400, 150, 48)
+        )
+
+        code, report, _err = self.diff(reference, candidate)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["only_reference"] + report["only_candidate"], [])
+        self.assertEqual(
+            {pair["text"]: pair["differences"] for pair in report["differing"]},
+            {
+                "Yes": {"x": {"reference": 80, "candidate": 250, "by": 170}},
+                "No": {"x": {"reference": 250, "candidate": 80, "by": -170}},
+            },
+        )
+
+    def test_a_node_that_moved_up_into_the_place_of_another_is_still_itself(self):
+        reference = tree(
+            node("label", "One", 80, 100, 320, 20), node("label", "Two", 80, 130, 320, 20)
+        )
+        candidate = tree(node("label", "Two", 80, 100, 320, 20))
+
+        code, report, _err = self.diff(reference, candidate)
+
+        self.assertEqual(code, 1)
+        self.assertEqual([lone["text"] for lone in report["only_reference"]], ["One"])
+        self.assertEqual(
+            {pair["text"]: pair["differences"] for pair in report["differing"]},
+            {"Two": {"y": {"reference": 130, "candidate": 100, "by": -30}}},
+        )
+
+    def test_two_texts_at_two_places_are_two_nodes(self):
+        reference = tree(node("label", "Alpha", 80, 100, 320, 20))
+        candidate = tree(node("label", "Beta", 80, 300, 320, 20))
+
+        code, report, _err = self.diff(reference, candidate)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["differing"], [])
+        self.assertEqual([lone["text"] for lone in report["only_reference"]], ["Alpha"])
+        self.assertEqual([lone["text"] for lone in report["only_candidate"]], ["Beta"])
+
+    def test_nodes_with_the_same_text_are_paired_in_their_order(self):
+        reference = tree(
+            node("label", "Yes", 10, 10, 50, 20), node("label", "Yes", 10, 110, 50, 20)
+        )
+        candidate = tree(
+            node("label", "Yes", 10, 10, 50, 20), node("label", "Yes", 10, 140, 50, 20)
+        )
+
+        code, report, _err = self.diff(reference, candidate)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [pair["differences"] for pair in report["differing"]],
+            [{"y": {"reference": 110, "candidate": 140, "by": 30}}],
+        )
+
+    def test_how_a_text_is_broken_into_lines_does_not_matter(self):
+        reference = tree(node("label", "  Thanks for\n   booking. ", 80, 190, 320, 40))
+        candidate = tree(node("label", "Thanks for booking.", 80, 190, 320, 40))
+
+        self.assertEqual(self.diff(reference, candidate)[0], 0)
+
+    def test_another_text_at_the_same_place_is_one_node_with_another_text(self):
+        reference = tree(node("button", "Close", 400, 20, 40, 40))
+        candidate = tree(node("button", "Dismiss", 401, 20, 40, 40))
+
+        code, report, _err = self.diff(reference, candidate)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["only_reference"], [])
+        self.assertEqual(
+            [pair["differences"] for pair in report["differing"]],
+            [{"text": {"reference": "Close", "candidate": "Dismiss"}}],
+        )
+
+    def test_of_several_alike_the_one_at_the_same_place_is_the_pair(self):
+        reference = tree(
+            node("container", None, 0, 0, 480, 100, background="#ffffffff"),
+            node("container", None, 60, 128, 360, 384, background="#ffffffff"),
+        )
+        candidate = tree(node("container", None, 60, 128, 360, 384, background="#ffffffff"))
+
+        code, report, _err = self.diff(reference, candidate)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["differing"], [])
+        self.assertEqual([lone["y"] for lone in report["only_reference"]], [0])
+
+    def test_a_node_that_paints_after_its_children_is_still_paired(self):
+        frame_first = tree(
+            node("container", None, 60, 128, 360, 384), node("label", "Welcome", 80, 150, 320, 28)
+        )
+        frame_last = tree(
+            node("label", "Welcome", 80, 150, 320, 28), node("container", None, 60, 128, 360, 384)
+        )
+
+        for reference, candidate in ((frame_first, frame_last), (frame_last, frame_first)):
+            with self.subTest(reference=[each["kind"] for each in reference["nodes"]]):
+                code, report, _err = self.diff(reference, candidate)
+
+                self.assertEqual(code, 0)
+                self.assertEqual(report["nodes"]["paired"], 2)
+                self.assertEqual([pair["kind"] for pair in report["out_of_order"]], ["container"])
+
+    def test_kinds_that_a_tree_cannot_tell_apart_are_paired(self):
+        reference = tree(
+            node("icon", None, 400, 20, 24, 24), node("indicator", None, 200, 600, 80, 12)
+        )
+        pictures = [node("image", None, 400, 20, 24, 24), node("image", None, 200, 600, 80, 12)]
+
+        code, report, _err = self.diff(reference, tree(*pictures))
+        self.assertEqual(code, 1)
+        self.assertEqual([lone["kind"] for lone in report["only_reference"]], ["icon", "indicator"])
+        self.assertEqual([lone["kind"] for lone in report["only_candidate"]], ["image", "image"])
+
+        told = tree(*pictures, written_as={"icon": "image", "indicator": "image"})
+        code, report, _err = self.diff(reference, told)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["nodes"]["paired"], 2)
+        self.assertEqual(
+            [(pair["reference_kind"], pair["candidate_kind"]) for pair in report["kinds_not_told"]],
+            [("icon", "image"), ("indicator", "image")],
+        )
+
+    def test_a_kind_that_a_tree_leaves_out_is_not_missed_in_it(self):
+        reference = tree(
+            node("pager", None, 60, 128, 360, 384), node("label", "Welcome", 80, 150, 320, 28)
+        )
+        label = node("label", "Welcome", 80, 150, 320, 28)
+
+        code, report, _err = self.diff(reference, tree(label))
+        self.assertEqual(code, 1)
+        self.assertEqual([lone["kind"] for lone in report["only_reference"]], ["pager"])
+
+        code, report, _err = self.diff(reference, tree(label, left_out=["pager"]))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["only_reference"], [])
+        self.assertEqual([lone["kind"] for lone in report["left_out"]], ["pager"])
+
+    def test_a_hidden_node_that_one_side_lacks_is_listed_apart(self):
+        more = modal()
+        more["nodes"].append(node("label", "Page two", 560, 150, 320, 28, visible=False))
+
+        code, report, _err = self.diff(more, modal())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["only_reference"], [])
+        self.assertEqual([lone["text"] for lone in report["hidden_only_reference"]], ["Page two"])
+
+    def test_a_node_that_only_one_side_calls_visible_is_listed_apart(self):
+        code, report, _err = self.diff(modal(visible=False), modal())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["differing"], [])
+        self.assertEqual(
+            [(pair["text"], pair["reference"], pair["candidate"]) for pair in report["visible"]],
+            [("Welcome", False, True)],
+        )
+
+    def test_trees_of_windows_of_another_size_are_different(self):
+        small = modal()
+        small["viewport"] = {"w": 360, "h": 500}
+
+        code, report, _err = self.diff(modal(), small)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["verdict"], "different")
+        self.assertEqual(
+            report["viewport"],
+            {"reference": {"w": 480, "h": 640}, "candidate": {"w": 360, "h": 500}, "same": False},
+        )
+
+    def test_members_that_the_contract_does_not_name_are_left_alone(self):
+        extra = modal(role="heading", line_height=30, border={"width": 1, "color": "#000000ff"})
+        extra["sources"] = {"order": "as painted"}
+
+        self.assertEqual(self.diff(extra, modal())[0], 0)
+
+    def test_a_file_that_is_missing_or_is_no_tree_is_refused(self):
+        good = self.write("good.json", modal())
+        cases = {
+            "missing": self.folder / "none.json",
+            "not json": self.write("broken.json", "{"),
+            "no nodes": self.write("flat.json", {"viewport": {"w": 480, "h": 640}}),
+            "no viewport": self.write("bare.json", {"nodes": []}),
+            "node without a kind": self.write(
+                "kindless.json", {"viewport": {"w": 480, "h": 640}, "nodes": [{"text": "a"}]}
+            ),
+        }
+        for name, bad in cases.items():
+            for reference, candidate in ((bad, good), (good, bad)):
+                with self.subTest(name=name, bad_is_reference=reference is bad):
+                    code, report, err = self.run_on(reference, candidate)
+                    self.assertEqual(code, 2)
+                    self.assertIsNone(report)
+                    self.assertIn(bad.name, err)
+
+    def test_the_report_goes_to_a_file_when_one_is_named(self):
+        reference = self.write("reference.json", modal())
+        candidate = self.write("candidate.json", modal(x=90))
+        report = self.folder / "deep" / "report.json"
+
+        done = subprocess.run(
+            [sys.executable, "-I", str(HERE / "treediff.py"), str(reference), str(candidate),
+             "--out", str(report)],
+            capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(done.stdout, "")
+        written = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(written["verdict"], "different")
+        self.assertEqual(written["reference"], str(reference))
+        self.assertIn("1 of 5 pairs differ", done.stderr)
+
+    def test_a_piped_report_holds_every_text(self):
+        wave = "Welcome \U0001F44B"
+        reference = self.write("reference.json", modal(text=wave))
+        candidate = self.write("candidate.json", modal(text=wave, x=90))
+
+        done = subprocess.run(
+            [sys.executable, "-I", str(HERE / "treediff.py"), str(reference), str(candidate)],
+            capture_output=True, timeout=60,
+        )
+
+        self.assertEqual(done.returncode, 1, done.stderr)
+        report = json.loads(done.stdout.decode("utf-8"))
+        self.assertEqual([pair["text"] for pair in report["differing"]], [wave])
+
+    def test_an_option_that_does_not_exist_is_refused(self):
+        code, report, err = self.diff(modal(), modal(), "--tolerence", "3")
+
+        self.assertEqual(code, 2)
+        self.assertIsNone(report)
+        self.assertIn("--tolerence", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

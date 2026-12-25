@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "presentation": {
+    "type": "modal",
+    "default_placement": {
+      "size": {"width": "100%", "height": "100%"},
+      "position": {"horizontal": "center", "vertical": "center"}
+    }
+  },
+  "view": {
+    "type": "container",
+    "background_color": {
+      "default": {"type": "hex", "hex": "#FFFFFF", "alpha": 1},
+      "selectors": [
+        {"platform": "web", "dark_mode": true, "color": {"type": "hex", "hex": "#102030", "alpha": 1}}
+      ]
+    },
+    "items": [
+      {
+        "position": {"horizontal": "center", "vertical": "top"},
+        "margin": {"top": 100},
+        "size": {"width": "auto", "height": "auto"},
+        "view": {
+          "type": "label",
+          "text": "[Read more](https://example.com/more?user=user-1)",
+          "text_appearance": {
+            "font_size": 20,
+            "alignment": "center",
+            "color": {"default": {"type": "hex", "hex": "#4060C0", "alpha": 1}}
+          }
+        }
+      },
+      {
+        "position": {"horizontal": "center", "vertical": "bottom"},
+        "margin": {"bottom": 100},
+        "size": {"width": 200, "height": 48},
+        "view": {
+          "type": "label_button",
+          "identifier": "offer",
+          "background_color": {"default": {"type": "hex", "hex": "#4060C0", "alpha": 1}},
+          "actions": {"open_external_url_action": "https://example.com/offer?user=user-1"},
+          "label": {
+            "type": "label",
+            "text": "See the offer",
+            "text_appearance": {
+              "font_size": 16,
+              "alignment": "center",
+              "color": {"default": {"type": "hex", "hex": "#FFFFFF", "alpha": 1}}
+            }
+          }
+        }
+      }
+    ]
+  }
+}
