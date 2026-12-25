@@ -190,7 +190,7 @@ impl Links {
     }
 
     /// The whole URL for a relative one, if the app has said where the user is.
-    fn from_page(&self, url: &str) -> Option<String> {
+    fn join_to_page(&self, url: &str) -> Option<String> {
         if Url::parse(url) != Err(ParseError::RelativeUrlWithoutBase) {
             return None;
         }
@@ -201,11 +201,11 @@ impl Links {
     pub async fn open(&self, url: &str, is_user_interaction: bool) -> Result<()> {
         let handler = self.0.handler.read().clone();
         let base = handler.as_ref().and_then(|handler| handler.base_url());
-        let from_page = match base {
+        let whole = match base {
             Some(_) => None,
-            None => self.from_page(url),
+            None => self.join_to_page(url),
         };
-        let url = from_page.as_deref().unwrap_or(url);
+        let url = whole.as_deref().unwrap_or(url);
         if let Some(handler) = &handler
             && handler.open_url(url, is_user_interaction).await
         {
