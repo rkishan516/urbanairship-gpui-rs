@@ -838,3 +838,13 @@ pub fn focused_name(cx: &mut VisualTestContext) -> String {
         words => words.to_owned(),
     }
 }
+
+impl Scene<'_> {
+    /// Whether a link was opened. Leaves the events for others to read.
+    pub fn has_opened_url(&self) -> bool {
+        let events = self.events.borrow();
+        events
+            .iter()
+            .any(|event| matches!(event, SceneViewEvent::OpenUrl(_)))
+    }
+}

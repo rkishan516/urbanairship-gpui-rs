@@ -7,6 +7,7 @@ use airship_layout::model::{
     AccessibilityActionKind, Direction, GestureKind, MediaType, NodeId, Pager, View, ViewKind,
 };
 use airship_layout::scene::{SceneEvent, SceneState, Swipe};
+use airship_ui::DrawnText;
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled, Task, Window, canvas, px,
@@ -68,14 +69,30 @@ pub(crate) fn note_front<E: InteractiveElement>(
         )
 }
 
+/// Makes a release on a link in `words` no tap of the page. It has to come after [`note_front`],
+/// because GPUI asks the last listener first.
+pub(crate) fn note_link<E: InteractiveElement>(
+    element: E,
+    node: NodeId,
+    words: DrawnText,
+    cx: &mut Context<SceneView>,
+) -> E {
+    element.on_mouse_up(
+        MouseButton::Left,
+        cx.listener(move |this, event: &MouseUpEvent, _, _| {
+            if words.is_on_link(event.position) {
+                this.front.get_or_insert((node, Under::Control));
+            }
+        }),
+    )
+}
+
 /// A press on the pages of a pager. A press on a page that holds another pager
 /// is one for each of the two, and each judges it for itself.
 pub(super) struct PagerPress {
     pager: NodeId,
     /// Where the pager was when the press began.
     area: Bounds<Pixels>,
-    /// What the press began on.
-    under: Under,
     drag: PageDrag,
     hold: Hold,
 }
@@ -188,10 +205,23 @@ impl SceneView {
         self.pager_presses.push(PagerPress {
             pager: node,
             area,
-            under,
             drag: PageDrag::new(pointer(start, area, now), width, height, sides),
             hold,
         });
+    }
+
+    /// Whether `node` is on a page that waits for presses. A browser lets nothing be dragged
+    /// away from there.
+    pub(crate) fn is_on_pages(&self, node: NodeId) -> bool {
+        let mut parents = self.state.with_parents(node);
+        parents.any(|view| match &view.kind {
+            ViewKind::Pager(pager) => self.takes_presses(view.id, pager),
+            _ => false,
+        })
+    }
+
+    pub(crate) fn takes_presses(&self, node: NodeId, pager: &Pager) -> bool {
+        self.state.can_swipe(node) || !pager.gestures.is_empty()
     }
 
     fn start_hold(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
@@ -330,7 +360,7 @@ impl SceneView {
             }
         }
         for press in taps {
-            self.tap(&press, press.under, position, window, cx);
+            self.tap(&press, Under::Page, position, window, cx);
         }
         cx.notify();
     }

@@ -143,7 +143,7 @@ The view in front, under the pointer, decides what a press can be:
 | In front | Drags the pages | Holds the page, swipes up or down | Taps the page |
 | --- | --- | --- | --- |
 | the page and what it shows. Also words and boxes that have a tap of their own, videos, custom views and the gaps between the numbers of a `score` | yes | yes | yes |
-| a button, a checkbox, a radio button, a toggle, a number of a `score`. Also a disabled one | yes | yes | no |
+| a button, a checkbox, a radio button, a toggle, a number of a `score`, also a disabled one, and a link | yes | yes | no |
 | a `text_input` or `dropdown_input` | no | yes | no |
 | a view over the pager, a `web_view`, a YouTube or Vimeo video | no | no | no |
 
@@ -151,6 +151,8 @@ The view in front, under the pointer, decides what a press can be:
   if it ends on the button.
 - For a tap it counts where the button of the mouse comes up. A press that begins on a control and ends beside it taps
   the page, and one that begins beside it and ends on it does nothing.
+- A link on the pages opens if the press begins and ends on it and does not drag the pages, so up to 8 px. Pages that
+  cannot be dragged but wait for a gesture open it after any way.
 - A view of the host keeps a press for itself if it stops the event.
 - A video file with controls keeps the mouse where `airship-webview` plays it. On the web a press on it counts for
   the page too.
@@ -164,7 +166,7 @@ A press on a page that holds another pager is on both. Each judges it for itself
   Those towards the previous page move the outer one, from every page. This was measured from left to right only.
 - A `scroll_layout` that scrolls sideways keeps the drags to a side as long as it can scroll there.
 - After a drag, the pagers around the one that was dragged can still take the press for a tap or a hold. For those on
-  its pages it is no tap.
+  its pages it is no tap. What the press began on does not matter to them.
 
 ## Selecting text
 
@@ -173,7 +175,8 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 
 - Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
   an empty line in between. The text of a label button is left out.
-- A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
+- A drag selects nothing if it starts on a button or a link. Off the pages of a pager, a link
+  that is dragged 3 px does not open.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
   select there.
 - A banner whose text is dragged stays where it is.

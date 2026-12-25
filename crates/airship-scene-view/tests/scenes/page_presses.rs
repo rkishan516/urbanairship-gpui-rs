@@ -52,7 +52,7 @@ fn press_on(
     press_at(scene, start, way)
 }
 
-fn press_at(scene: &mut Scene<'_>, start: Point<Pixels>, way: Way) -> (f32, String) {
+fn press_at(scene: &mut Scene<'_>, start: Point<Pixels>, way: &[(f32, f32, u64)]) -> (f32, String) {
     scene.take_events();
     let end = scene.pull(start, way);
     let by = left_of(scene, "one text");
@@ -337,4 +337,70 @@ fn a_drag_from_a_link_leaves_it_as_it_was(cx: &mut TestAppContext) {
     scene.pull(beside, &[]);
     scene.release(on_link);
     assert_eq!(scene.urls(), [] as [&str; 0]);
+}
+
+const LINKED: &str = "[terms](https://example.com/terms)";
+
+/// `count` pages. The first has a link above its words.
+fn linked(pager: Value, count: usize) -> AirshipLayout {
+    let mut pages = three();
+    pages.truncate(count);
+    let words = vec![label(LINKED), label("one text")];
+    pages[0] = json!({ "identifier": "one", "view": column(words) });
+    measured(tour(pager, pages, vec![]))
+}
+
+/// Whether the press opens a link, and what it reports.
+fn press_link(
+    scene: &mut Scene<'_>,
+    start: Point<Pixels>,
+    way: &[(f32, f32, u64)],
+) -> (bool, String) {
+    scene.take_events();
+    let end = scene.pull(start, way);
+    scene.release(end);
+    (scene.has_opened_url(), reported(scene).join(" "))
+}
+
+#[gpui::test]
+fn a_link_opens_up_to_where_a_drag_of_the_page_begins(cx: &mut TestAppContext) {
+    let gestures = every_gesture();
+    let some = || json!({ "gestures": gestures });
+    let fixed = json!({ "gestures": gestures, "disable_swipe": true });
+    for (pager, count, opens_up_to) in [
+        (some(), 3, 7.),
+        (json!({}), 3, 7.),
+        // No page can be dragged, and no link either.
+        (fixed, 3, 20.),
+        (some(), 1, 20.),
+        // Nothing waits for a press, so the browser drags the link.
+        (json!({}), 1, 2.),
+    ] {
+        for by in [0., 2., 5., 7., 9., 20.] {
+            let mut cx = cx.clone();
+            let mut scene = Scene::settled(&mut cx, linked(pager.clone(), count));
+            let start = scene.at(LINKED).origin + point(px(4.), px(8.));
+            let (opens, reports) =
+                press_link(&mut scene, start, &[(by / 2., 0., 50), (by, 0., 50)]);
+            let what = format!("{by} px, {count} pages, {pager}");
+            assert_eq!((opens, &*reports), (by <= opens_up_to, ""), "{what}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_press_that_ends_on_a_link_does_not_tap_the_page(cx: &mut TestAppContext) {
+    // From inside the link to 3 px below it, and back.
+    let ways: [(f32, Way, &str); 3] = [
+        (-3., &[(0., 6., 100)], "tap"),
+        (3., &[(0., -6., 100)], ""),
+        (-3., LONG, "hold"),
+    ];
+    for (from, way, expected) in ways {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, linked(json!({ "gestures": every_gesture() }), 3));
+        let start = scene.at(LINKED).bottom_left() + point(px(10.), px(from));
+        let (opens, reports) = press_link(&mut scene, start, way);
+        assert_eq!((opens, &*reports), (way == LONG, expected), "from {from}");
+    }
 }

@@ -27,7 +27,7 @@ use clock::Clock;
 use effects::told;
 pub(crate) use page_drag::{SLIDE, Track};
 use pager_gesture::PagerPress;
-pub(crate) use pager_gesture::{Under, note_front};
+pub(crate) use pager_gesture::{Under, note_front, note_link};
 pub(crate) use selection::{PressOn, Texts};
 
 use crate::check::can_display;

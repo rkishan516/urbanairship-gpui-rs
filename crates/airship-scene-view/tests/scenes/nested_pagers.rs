@@ -35,6 +35,18 @@ fn between(view: Value) -> Value {
     tour(json!({}), pages, vec![])
 }
 
+/// What the drag began on does not matter to the pager around the one that was dragged.
+#[gpui::test]
+fn a_drag_from_a_button_is_a_tap_for_the_pager_around(cx: &mut TestAppContext) {
+    let ok = json!({ "identifier": "in1", "view": button("ok", json!({})) });
+    let inner = tour(json!({}), vec![ok, page("in2", json!({}))], vec![]);
+    let mut scene = Scene::settled(cx, measured(around(gestures_of("o"), inner)));
+    let start = scene.at("ok").center();
+    let end = scene.pull(start, &[(-12., 0., 60)]);
+    scene.release(end);
+    assert_eq!(reported(&mut scene), ["o-tap"]);
+}
+
 /// The words of every page that is in view.
 fn in_view(scene: &mut Scene<'_>) -> Vec<&'static str> {
     let texts = ["zero text", "in1 text", "in2 text", "in3 text", "two text"];

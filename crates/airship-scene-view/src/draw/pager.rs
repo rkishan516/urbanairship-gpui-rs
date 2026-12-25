@@ -134,7 +134,7 @@ impl SceneView {
         let node = view.id;
         let layers_move = backdrop::moves(&pager.backgrounds);
         let pages = pages.child(keep_area(area, layers_move));
-        let takes_presses = self.state.can_swipe(node) || !pager.gestures.is_empty();
+        let takes_presses = self.takes_presses(node, pager);
         let pages = pages.when(takes_presses, |pages| {
             pages
                 .on_mouse_down(
