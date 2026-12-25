@@ -17,7 +17,7 @@ mod pager;
 
 use std::sync::Arc;
 
-use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
+use airship_layout::model::{NodeId, ToggleLayoutKind, View, ViewKind};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, round_clip};
 use gpui::{
@@ -260,8 +260,6 @@ impl SceneView {
     /// behind does not take it for a gesture.
     fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
-        let gives_way =
-            matches!(&view.kind, ViewKind::Button(it) if it.tap_effect == TapEffect::Default);
         Button::new(part_id(node, "view"))
             .role(if role == Role::Group {
                 Role::Button
@@ -270,11 +268,6 @@ impl SceneView {
             })
             .disabled(!self.state.is_enabled(node))
             .focus_ring(self.focus_ring())
-            .when(gives_way, |button| {
-                button
-                    .hover(|style| style.opacity(0.9))
-                    .active(|style| style.opacity(0.7))
-            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);

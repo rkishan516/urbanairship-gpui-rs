@@ -106,6 +106,19 @@ fn a_disabled_button_does_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_button_keeps_its_look_under_the_pointer(cx: &mut TestAppContext) {
+    let red = json!({ "background_color": hex("#FF0000") });
+    let mut scene = Scene::settled(cx, full(column(vec![button("go", red)])));
+    let at_rest = scene.background_of("go");
+    assert_eq!(at_rest, Some(gpui::rgb(0xFF0000).into()));
+    let middle = scene.at("go").center();
+    scene.hover(middle);
+    assert_eq!(scene.background_of("go"), at_rest);
+    scene.start_drag(middle, Default::default());
+    assert_eq!(scene.background_of("go"), at_rest, "while it is held");
+}
+
+#[gpui::test]
 fn a_link_in_a_label_opens_its_address(cx: &mut TestAppContext) {
     let view = column(vec![label("[Read more](https://example.com/more)")]);
     let mut scene = Scene::open(cx, full(view));

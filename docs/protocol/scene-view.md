@@ -53,7 +53,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
 | `stack_image_view` | images, icons and shapes over each other |
 | `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
-| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. A pressed button fades unless its tap effect is `none`. |
+| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. |
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
