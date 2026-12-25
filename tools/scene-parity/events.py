@@ -7,13 +7,14 @@ CASE is a file as in tools/scene-parity/events/, which are all run when none is 
     {"scene": {...} or the path of a scene file, beside which it lies,
      "runs": {"<name>": [steps of a flow once the scene is on screen]}}
 
-Every run is done twice, by drive.mjs in the browser and by scene_shot in a window, each against
-a mock server of its own. The in-app events that reached the two servers are compared: how many
-there are, their order, all their fields with their types, and when they came. Ids that are new in
-every run count as equal when both sides have one and repeat it in the same places. What comes after
-the last step on both sides, or there on one side and never on the other, is left out, because the
-window closes then and the page does not. A run without any event on both sides compares nothing and
-did not work. DIR/events.json holds the events and what differs.
+Every run is done twice, by drive.mjs in the browser and by scene_shot in a window, each against a
+mock server of its own. The in-app events that reached the two servers are compared: how many there
+are, their order, all their fields with their types, and when they came. Two events that one side
+has in the same millisecond have no order. Ids that are new in every run count as equal when both
+sides have one and repeat it in the same places. What comes after the last step on both sides, or
+there on one side and never on the other, is left out, because the window closes then and the page
+does not. A run without any event on both sides compares nothing and did not work. DIR/events.json
+holds the events and what differs.
 
 A time counts from the step of the flow that came before, because the two runners need different
 times to find a button. The events at the opening count from the first of them. An event within the
@@ -32,6 +33,7 @@ The exit code is 0 when nothing differs, 1 when something does, and 2 when a run
 """
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -225,6 +227,44 @@ def fields_that_differ(web, here, by_events, tolerance_ms, ids):
             yield f"{name} is {json.dumps(web[path])} on web and {json.dumps(here[path])} here"
 
 
+def data_unlike(web, here):
+    """How many values differ of those that every run has alike."""
+    web, here = ({path: json.dumps(value) for path, value in leaves(side)
+                  if tuple(EACH if isinstance(part, int) else part for part in path)
+                  not in RUN_IDS | MACHINE | TIMES} for side in (web, here))
+    return sum(web.get(path) != here.get(path) for path in web.keys() | here.keys())
+
+
+def in_order_of(web, here):
+    """The events of `here` in the order of `web`, or None when they have another order. Events
+    that one of the sides has in the same millisecond have none."""
+    left, places = list(range(len(here))), []
+    for event in web:
+        place = next((at for at in left if here[at]["type"] == event["type"]), None)
+        if place is None:
+            return None
+        left.remove(place)
+        places.append(place)
+    if left:
+        return None
+
+    def are_together(one, other):
+        return (web[one]["ms"] == web[other]["ms"]
+                or here[places[one]]["ms"] == here[places[other]]["ms"])
+
+    pairs = list(itertools.combinations(range(len(web)), 2))
+    for one, other in pairs:
+        if web[one]["type"] == web[other]["type"] and are_together(one, other):
+            theirs = [web[at]["data"] for at in (one, other)]
+            ours = [here[places[at]]["data"] for at in (one, other)]
+            if (sum(map(data_unlike, theirs, reversed(ours)))
+                    < sum(map(data_unlike, theirs, ours))):
+                places[one], places[other] = places[other], places[one]
+    if any(places[one] > places[other] and not are_together(one, other) for one, other in pairs):
+        return None
+    return [here[at] for at in places]
+
+
 def form_first(events):
     """The events with the display of a form before that of the scene when they are neighbours."""
     events = list(events)
@@ -243,14 +283,16 @@ def compared(web, here, tolerance_ms=TOLERANCE_MS):
     if not web and not here:
         raise Refusal("there is nothing to compare, because neither side reports an event")
     told, ids = [], SameIds()
-    order = [[event["type"] for event in side] for side in (web, here)]
-    if order[0] != order[1]:
-        said = (f"web reports {', '.join(order[0]) or 'nothing'}; "
-                f"here come {', '.join(order[1]) or 'none'}")
-        web, here = form_first(web), form_first(here)
-        if [event["type"] for event in web] != [event["type"] for event in here]:
+    ordered = in_order_of(web, here)
+    if ordered is None:
+        order = [", ".join(event["type"] for event in side) for side in (web, here)]
+        said = f"web reports {order[0] or 'nothing'}; here come {order[1] or 'none'}"
+        web = form_first(web)
+        ordered = in_order_of(web, form_first(here))
+        if ordered is None:
             return [said]
         told.append(Passing(said))
+    here = ordered
     for index, (theirs, ours) in enumerate(zip(web, here)):
         name = f"{index + 1} {theirs['type']}"
         after = [{**dict(event.get("also", [])), event["step"]: event["after_ms"]}
