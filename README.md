@@ -358,7 +358,18 @@ fn menu() -> impl IntoElement {
 }
 ```
 
-The page is left out where the layer is, so a layer that lets the app shine through shows the window there and not the page. A shadow ends at the edge of the layer.
+The page is left out where the layer is, so a layer that lets the app shine through shows the window there and not the page. A shadow ends at the edge of the layer. A layer that is to lie over a modal message has to be `deferred` with a priority above 1000.
+
+A plain colour that lets a page through, such as the shade behind a message or a half-transparent background in a scene, is drawn by the page itself. This has limits:
+
+- The page takes no clicks where the colour is.
+- Text or a button on top of the colour stands in a rectangle without the page.
+- Where the page itself is transparent, and in the bars beside a video, the colour shows twice.
+- A page that is still loading gets the colour when it has loaded.
+- Gradients and pictures that let a page through do not show over it.
+- The close button of an HTML message keeps its colour.
+
+GPUI and the browser share a thread. While a web view is made, animations go on, but tasks that your app runs in the foreground wait. That took about a second on a busy computer, and up to three for the first web view.
 
 `cargo run -p airship-webview --example web_content` opens a window with a button for each kind. The sample `video` needs a video file as second argument.
 
@@ -637,7 +648,7 @@ Not there:
 
 - Region triggers, AI inference in scenes, and dropdowns with several choices.
 - Pushes at the moment they are sent, while the app is not running. They show at the next start unless their time to live is over.
-- A web view and video playback on macOS and Linux. There a video or web view in a scene is a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`. On Windows the crate `airship-webview` shows them inside the window, except for a video behind the content of a scene.
+- A web view and video playback on macOS and Linux. There a video or web view in a scene is a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`. On Windows the crate `airship-webview` shows them inside the window, except for a video behind the content of a scene. What does not show over a page is [above](#web-pages-and-videos).
 - The action `rate_app_action`. The SDK skips it like an unknown action.
 - The Message Center, which the Web SDK does not have either.
 - APIs that only mean something in a browser, such as service workers, the secure bridge, AMP, and plugin loading.
@@ -686,6 +697,22 @@ What users see:
 - Forms have no heading and no success message of their own.
 - All subscription modals share one memory of when they were shown, unless you give them ids.
 
+Web pages and videos, with the crate `airship-webview`:
+
+- Buttons and texts that a scene puts over a page or a video show. So does what the SDK itself draws over the window. Your own layers need `airship_gpui::over_pages` for that.
+- The shade of a modal message also darkens the page of an embedded one.
+- Pages and videos have the round corners of their frame, and tab reaches them.
+- A video in a video controller starts by itself and without sound, whatever its own options say.
+- A video without controls leaves the mouse to the scene. A video stands still while its story is paused.
+- The colors of a video file differ by up to 4 of 255.
+- A page opens the user's browser only after a click or a key of the user in it. `window.close()` does nothing.
+- An HTML message whose address your allow list denies does not count as displayed.
+- An HTML message closes when its browser ends or cannot start.
+- If your app quits while a web view is being made, it waits for the browser. That takes about two seconds, and never more than ten.
+- An action that a page runs with a callback gives its error to the callback, and sends no event of the scene.
+- Your own web view and video player in `WebContent::extensions` are asked where the crate cannot show any.
+- Logs leave out the query of an address.
+
 Code that no longer compiles:
 
 - `SceneOptions::follows_appearance` is gone.
@@ -693,6 +720,10 @@ Code that no longer compiles:
 - `TagGroupMutation` is a struct with `set` and `change` instead of an enum.
 - `SpanStyle` and `RunStyle` have new fields. Add `..Default::default()` where you build one.
 - `Transition::enter` and `Transition::exit` are an `Option<TransitionEffect>`, and `ModalPlacement` has the new field `web`.
+- `HostView::Web` and `VideoPlayer` have the new field `place`. `VideoPlayer` also has `fit`, `position`, and `is_held`.
+- `HostNeed::WebView` carries the address of the page.
+- `PageEnvironment` has new fields, and `PageRequest` has the new variant `RunAction`.
+- `HostPlace::covers` also gives the layers over the window. If you cut your own web view, read it once the frame is over, and show `HostPlace::shades` in your page.
 
 ## Tests
 
@@ -700,7 +731,7 @@ Code that no longer compiles:
 cargo test --workspace
 ```
 
-The tests use GPUI's test platform and the mock server. They open no windows, and connect only to your own computer. One more test shows web pages and videos in a real window. It needs Windows with the WebView2 runtime, runs on a desktop of its own that you do not see, and takes a minute: `cargo test -p airship-webview --test desktop -- --ignored`. The Rust examples in this file are part of the tests, so they compile.
+The tests use GPUI's test platform and the mock server. They open no windows, and connect only to your own computer. One more test shows web pages and videos in a real window. It needs Windows with the WebView2 runtime, runs on a desktop of its own that you do not see, and takes one to two minutes: `cargo test -p airship-webview --test desktop -- --ignored`. The Rust examples in this file are part of the tests, so they compile.
 
 ## License
 
