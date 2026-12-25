@@ -243,6 +243,128 @@ fn a_press_on_a_scroll_bar_is_one_on_the_page(cx: &mut TestAppContext) {
     }
 }
 
+/// A banner over the lower part of the window that the user can drag out.
+fn low_banner(pager: Value, pages: Vec<Value>) -> Value {
+    banner("bottom", json!({}), tour(pager, pages, vec![]))
+}
+
+/// What a press on the middle of the banner reports.
+fn press_banner(cx: &TestAppContext, banner: &Value, way: Way) -> String {
+    let mut cx = cx.clone();
+    let mut scene = Scene::settled(&mut cx, layout(banner));
+    let middle = scene.at("panel").center();
+    scene.take_events();
+    let end = scene.pull(middle, way);
+    scene.release(end);
+    reported(&mut scene).join(" ")
+}
+
+/// The distances are those of the Web SDK. A banner takes the press once and for all.
+#[gpui::test]
+fn a_banner_that_is_dragged_takes_the_press_from_its_pages(cx: &mut TestAppContext) {
+    let gestures = every_gesture();
+    let some = json!({ "gestures": gestures });
+    let fixed = json!({ "gestures": gestures, "disable_swipe": true });
+    let mut banner = low_banner(some.clone(), three());
+    banner["presentation"]["default_placement"]["swipe_to_dismiss"] = json!(false);
+    assert_eq!(press_banner(cx, &banner, &[(0., 20., 60)]), "tap");
+    let ways: [(&Value, Way, &str); 21] = [
+        (&some, &[(0., 5., 60)], "tap"),
+        (&some, &[(0., 7., 60)], "tap"),
+        (&some, &[(0., -7., 60)], "tap"),
+        (&some, &[(0., 7., 60), (0., 0., 60)], "tap"),
+        (&some, &[(0., 7., 60), (0., 7., 600)], "hold"),
+        (&some, &[(0., 8., 60)], ""),
+        (&some, &[(0., -8., 60)], ""),
+        (&some, &[(0., 8., 60), (0., 0., 60)], ""),
+        (&some, &[(0., 20., 60)], ""),
+        (&some, &[(0., 20., 60), (0., 0., 60)], ""),
+        (&some, &[(0., 20., 60), (0., 20., 700)], ""),
+        (&some, &[(0., 20., 60), (0., 0., 60), (0., 0., 600)], ""),
+        (&some, &[(0., 0., 600), (0., 20., 60)], ""),
+        (&some, UP, ""),
+        // Whichever was first has the press.
+        (&some, &[(0., 20., 60), (-150., 20., 60)], ""),
+        (&some, &[(-150., 0., 60), (-150., 20., 60)], "page"),
+        // To the side a banner goes nowhere.
+        (&fixed, &[(7., 0., 60)], "tap"),
+        (&fixed, &[(20., 0., 60)], "tap"),
+        (&fixed, &[(29., 0., 60)], "tap"),
+        (&fixed, &[(0., 0., 600), (20., 0., 60)], "hold"),
+        (&fixed, &[(0., 20., 60)], ""),
+    ];
+    let mut wrong = Vec::new();
+    for (pager, way, expected) in ways {
+        let reports = press_banner(cx, &low_banner(pager.clone(), three()), way);
+        if reports != expected {
+            wrong.push(format!("{way:?}: {reports}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The Web SDK leaves the story still for ever. That is one difference. What else the release
+/// would do is as in the Web SDK: nothing.
+#[gpui::test]
+fn a_story_goes_on_when_its_banner_takes_the_press(cx: &mut TestAppContext) {
+    for (release, goes_on) in [
+        (json!(["pager_resume"]), true),
+        (json!(["pager_next"]), false),
+        (json!(["dismiss"]), false),
+    ] {
+        let mut cx = cx.clone();
+        let hold = json!([{
+            "type": "hold", "identifier": "hold",
+            "press_behavior": { "behaviors": ["pager_pause"] },
+            "release_behavior": { "behaviors": release },
+        }]);
+        let pages = ["one", "two", "three"].map(|name| page(name, lasts(2.)));
+        let banner = low_banner(json!({ "gestures": hold }), pages.into());
+        let mut scene = Scene::settled(&mut cx, layout(&banner));
+        let middle = scene.at("panel").center();
+        scene.take_events();
+        let end = scene.pull(middle, &[(0., 0., 600), (0., 20., 60)]);
+        scene.release(end);
+        assert_eq!(reported(&mut scene), [] as [&str; 0], "{release}");
+        scene.wait(2.);
+        assert!(!scene.is_dismissed(), "{release}");
+        assert_eq!(scene.has("two text"), goes_on, "{release}");
+    }
+}
+
+#[gpui::test]
+fn no_link_opens_when_its_banner_takes_the_press(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    let some = json!({ "gestures": every_gesture() });
+    let fixed = json!({ "gestures": every_gesture(), "disable_swipe": true });
+    let ways: [(&Value, Way, bool); 11] = [
+        (&some, &[(0., 0., 60)], true),
+        (&some, &[(0., 6., 60)], true),
+        (&some, &[(0., 7., 60), (0., 0., 60)], true),
+        (&some, &[(7., 0., 60)], true),
+        (&fixed, &[(20., 0., 60)], true),
+        (&some, &[(0., 8., 60)], false),
+        (&some, &[(0., 12., 60)], false),
+        (&some, &[(0., 20., 60)], false),
+        (&some, &[(0., 8., 60), (0., 0., 60)], false),
+        (&some, &[(0., 20., 60), (0., 0., 60)], false),
+        (&some, &[(0., 20., 60), (0., 5., 60)], false),
+    ];
+    for (pager, way, opens) in ways {
+        let mut cx = cx.clone();
+        let mut pages = three();
+        let words = vec![label(LINKED), label("one text")];
+        pages[0] = json!({ "identifier": "one", "view": column(words) });
+        let mut scene = Scene::settled(&mut cx, layout(&low_banner(pager.clone(), pages)));
+        let start = scene.at(LINKED).origin + point(px(4.), px(8.));
+        let answer = press_link(&mut scene, start, way);
+        if answer != (opens, String::new()) {
+            wrong.push(format!("{way:?}: {answer:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[gpui::test]
 fn a_banner_stays_while_its_pages_turn(cx: &mut TestAppContext) {
     for pager in [json!({}), json!({ "gestures": every_gesture() })] {

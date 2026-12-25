@@ -67,6 +67,16 @@ impl SceneView {
             _ => {}
         }
         effects.extend(self.state.apply(event));
+        self.follow_state(effects, window, cx);
+    }
+
+    /// Carries out `effects` after the state has changed.
+    pub(super) fn follow_state(
+        &mut self,
+        effects: Vec<SceneEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.perform(effects, window, cx);
         self.end_lost_presses(window, cx);
         self.plan_tick(cx);

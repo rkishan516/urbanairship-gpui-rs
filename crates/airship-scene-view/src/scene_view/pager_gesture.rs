@@ -4,9 +4,11 @@ use std::mem;
 use std::time::Instant;
 
 use airship_layout::model::{
-    AccessibilityActionKind, Direction, GestureKind, MediaType, NodeId, Pager, View, ViewKind,
+    AccessibilityActionKind, Direction, GestureKind, MediaType, NodeId, Outcome, Pager, View,
+    ViewKind,
 };
-use airship_layout::scene::{SceneEvent, SceneState, Swipe};
+use airship_layout::report::Report;
+use airship_layout::scene::{SceneEffect, SceneEvent, SceneState, Swipe};
 use airship_ui::{BarPress, DrawnText};
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
@@ -355,6 +357,12 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.banner.has_taken_press() {
+            // To the pages and their links the button never comes up.
+            cx.stop_propagation();
+            self.let_go_of_banner(false, window, cx);
+            return;
+        }
         if self.pager_presses.is_empty() {
             return;
         }
@@ -473,6 +481,43 @@ impl SceneView {
             }
             cx.notify();
         }
+    }
+
+    pub(crate) fn is_dragging_pages(&self) -> bool {
+        self.pager_presses.iter().any(|it| it.drag.is_dragging())
+    }
+
+    /// Ends the presses, because the banner around the pagers follows the pointer from now on.
+    /// They were no gestures then. The Web SDK runs no release of a hold either, but it leaves a
+    /// story that the hold has paused still for ever.
+    pub(crate) fn give_up_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for press in mem::take(&mut self.pager_presses) {
+            if !matches!(press.hold, Hold::Runs) || !self.resumes_on_release(press.pager) {
+                continue;
+            }
+            let mut effects = self.catch_up(cx.background_executor().now());
+            let released = self.state.apply(SceneEvent::PagerHeld {
+                pager: press.pager,
+                is_pressed: false,
+            });
+            let is_gesture = |it: &SceneEffect| {
+                matches!(it, SceneEffect::Report { report, .. }
+                    if matches!(report, Report::GesturePerformed(_)))
+            };
+            effects.extend(released.into_iter().filter(|it| !is_gesture(it)));
+            self.follow_state(effects, window, cx);
+        }
+    }
+
+    fn resumes_on_release(&self, node: NodeId) -> bool {
+        let gestures = self.pager_model(node).map_or(&[][..], |it| &it.gestures);
+        gestures.iter().any(|it| match &it.kind {
+            GestureKind::Hold { release, .. } => {
+                let mut outcomes = release.iter();
+                outcomes.any(|it| matches!(it, Outcome::PagerPlayback { .. }))
+            }
+            _ => false,
+        })
     }
 
     /// Forgets the presses. Returns what the scene has yet to hear of them.

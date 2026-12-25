@@ -18,6 +18,8 @@ use crate::style;
 /// Above the page of the host, below its modals.
 const PRIORITY: usize = 900;
 const SLOP: Pixels = px(6.);
+/// From here on a press is for the banner alone, and for nothing on it.
+const TAKES_PRESS: Pixels = px(8.);
 /// A drag over this much of the banner, or this far, dismisses it.
 const DISMISS_PART: f32 = 0.35;
 const DISMISS_DISTANCE: Pixels = px(80.);
@@ -39,6 +41,14 @@ struct Press {
     /// The edge where the banner sits.
     home: Position,
     has_moved: bool,
+    is_taken: bool,
+}
+
+impl BannerMotion {
+    /// Whether the press is for the banner alone.
+    pub fn has_taken_press(&self) -> bool {
+        self.press.as_ref().is_some_and(|it| it.is_taken)
+    }
 }
 
 impl SceneView {
@@ -104,6 +114,7 @@ impl SceneView {
                         start: event.position,
                         home,
                         has_moved: false,
+                        is_taken: false,
                     });
                     this.banner.released = None;
                     cx.notify();
@@ -182,7 +193,7 @@ impl SceneView {
                     scene
                         .update(cx, |this, cx| {
                             if is_down {
-                                this.drag_banner(event.position, can_drag, home, cx);
+                                this.drag_banner(event.position, can_drag, home, window, cx);
                             } else {
                                 this.let_go_of_banner(false, window, cx);
                             }
@@ -210,9 +221,11 @@ impl SceneView {
         position: Point<Pixels>,
         can_drag: bool,
         home: Position,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let can_drag = can_drag && !self.is_selecting();
+        let is_free = !self.is_dragging_pages();
         let Some(press) = &mut self.banner.press else {
             return;
         };
@@ -227,6 +240,10 @@ impl SceneView {
         } else {
             moved.y / 5.
         };
+        if is_free && !press.is_taken && moved.y.abs() >= TAKES_PRESS {
+            press.is_taken = true;
+            self.give_up_presses(window, cx);
+        }
         cx.notify();
     }
 
