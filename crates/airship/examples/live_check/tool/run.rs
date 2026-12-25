@@ -1,0 +1,746 @@
+//! One run: the SDK set up as an app sets it up, the steps of the flow, and an orderly end.
+
+use std::{
+    collections::BTreeSet,
+    fs,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use airship::{
+    Airship, Config, CoreContext, Credential, CustomEvent, DisplayType, Locale, Runtime,
+    ScheduleState, ScheduleStatus, Storage,
+};
+use airship_core::{FileStorage, ReqwestTransport, SystemClock};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+use super::{
+    flow::{Action, Awaited, Flow, Settings, Step},
+    out::Output,
+    project::{self, Project},
+    record::{Exchange, Recorder, Stopwatch},
+    stage::{Arrival, DelegateCall, Stage},
+};
+
+pub const RESULT: &str = "result.json";
+const RUNNER: &str = "gpui-headless";
+/// How long one call into the SDK may take.
+const CALL_LIMIT: Duration = Duration::from_secs(60);
+/// The SDK is idle when nothing was sent or answered for this long. Analytics gathers what it
+/// reports for half a second, so a window of that length could end just before a report
+/// leaves.
+const QUIET: Duration = Duration::from_millis(750);
+const POLL: Duration = Duration::from_millis(25);
+const LOOK_LIMIT: Duration = Duration::from_secs(2);
+/// How long the SDK may take to send what it still holds when the run ends.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
+const SETTLE_LIMIT: Duration = Duration::from_secs(2);
+const LANDING_LIMIT: Duration = Duration::from_secs(3);
+const RELEASE_LIMIT: Duration = Duration::from_secs(5);
+
+/// What a run did. Its members are the members of `result.json`.
+#[derive(Serialize)]
+pub struct Report {
+    pub flow: String,
+    pub runner: &'static str,
+    pub site: String,
+    pub steps: Vec<StepReport>,
+    pub saved: Map<String, Value>,
+    pub delegate_calls: Vec<DelegateCall>,
+    /// The steps that ran and failed.
+    pub failed: usize,
+    /// A required step failed, and the steps after it did not run.
+    pub stopped: bool,
+    /// The messages that the SDK handed over for display, which is where a window would have
+    /// drawn them.
+    pub ready_to_display: Vec<Arrival>,
+    pub embedded: Vec<Embedded>,
+    pub schedules: Vec<Schedule>,
+    /// What the SDK sent on its own before the first step began.
+    pub before_first_step: Vec<Exchange>,
+    /// What it sent after the last step was over, while it shut down.
+    pub after_last_step: Vec<Exchange>,
+    pub shutdown: Shutdown,
+    pub storage: Install,
+    pub requests: Counts,
+    pub project: Served,
+    pub files: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct StepReport {
+    pub index: usize,
+    pub op: String,
+    pub ok: bool,
+    pub ms: u64,
+    pub skipped: bool,
+    pub error: Option<String>,
+    pub note: Option<String>,
+    /// When the step began.
+    pub t_ms: u64,
+    /// The requests that started from the start of this step to the start of the next one.
+    pub requests: Vec<Exchange>,
+}
+
+/// A message that the SDK put into an embedded view.
+#[derive(Debug, Clone, Serialize)]
+pub struct Embedded {
+    /// When the tool saw it there. It looks after each step.
+    pub t_ms: u64,
+    pub embedded_id: String,
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub display_type: DisplayType,
+    pub priority: i64,
+}
+
+/// A schedule as the engine of the SDK told of it. The tool asks after each step, so a state
+/// that came and went within one step is not among those seen.
+#[derive(Debug, Clone, Serialize)]
+pub struct Schedule {
+    pub id: String,
+    pub name: Option<String>,
+    pub group: Option<String>,
+    pub state: ScheduleState,
+    pub states_seen: Vec<ScheduleState>,
+    pub execution_count: u64,
+    pub priority: i64,
+    pub is_listed: bool,
+    /// False when the engine had let go of it by the end of the run.
+    pub is_in_engine: bool,
+}
+
+#[derive(Serialize)]
+pub struct Shutdown {
+    pub ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Install {
+    /// Whether the state of the SDK stays for the next run.
+    pub kept: bool,
+    pub dir: Option<String>,
+    /// A fresh install that could not be removed.
+    pub left_on_disk: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Counts {
+    pub started: usize,
+    pub without_answer: usize,
+    /// Requests that the SDK tried to make after the recording was closed. They were not
+    /// sent.
+    pub refused_after_end: u64,
+}
+
+/// What the project serves, in numbers.
+#[derive(Serialize)]
+pub struct Served {
+    pub remote_data_answers: usize,
+    pub automations: usize,
+    pub messages: usize,
+    pub can_display: usize,
+    pub cannot_display: Vec<Unshown>,
+}
+
+#[derive(Serialize)]
+pub struct Unshown {
+    pub id: String,
+    pub name: Option<String>,
+    pub why: String,
+}
+
+/// Runs the flow. An error means that the tool could not run it or could not write what it
+/// found. A step that fails is not an error: the report tells of it.
+pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result<Report, String> {
+    let home = Home::open(storage)?;
+    let files = FileStorage::open(home.dir());
+    let files = Arc::new(files.map_err(|error| format!("cannot open the storage: {error}"))?);
+    let config = config(&flow.settings)?;
+    let cannot_start = |error: airship::Error| format!("cannot start the SDK: {error}");
+    let runtime = Runtime::new().map_err(cannot_start)?;
+    let sender = ReqwestTransport::new().map_err(cannot_start)?;
+
+    let watch = Stopwatch::start();
+    let recorder = Recorder::new(Arc::new(sender), output, watch)?;
+    let stage = Stage::new(watch);
+    let storage: Arc<dyn Storage> = files.clone();
+    let core = CoreContext::with_services(
+        config,
+        runtime,
+        Arc::new(SystemClock),
+        storage,
+        Arc::new(recorder.clone()),
+        Locale::system(),
+    );
+    let renderer = stage.renderer();
+    let airship = Airship::builder_with(core.map_err(cannot_start)?)
+        .renderer(move |_| renderer)
+        .build()
+        .map_err(cannot_start)?;
+    // What an app does when it starts: a custom message without a delegate would be given up,
+    // and an app with a window is in the foreground.
+    let delegate = stage.custom_message_delegate();
+    airship.in_app().set_custom_message_delegate(Some(delegate));
+    airship.start();
+    airship.foreground();
+
+    let mut run = Run {
+        airship,
+        recorder: &recorder,
+        stage: &stage,
+        watch,
+        saved: Map::new(),
+        schedules: Vec::new(),
+        listed: BTreeSet::new(),
+        embedded: Vec::new(),
+        places: (0, BTreeSet::new()),
+    };
+    let mut steps = Vec::new();
+    // How many requests had started when each step began.
+    let mut starts = Vec::new();
+    let mut stopped_at = None;
+    for (index, step) in flow.steps.iter().enumerate() {
+        starts.push(recorder.started());
+        let t_ms = watch.ms();
+        let begun = Instant::now();
+        let done = match stopped_at {
+            Some(at) => Done::not_run(at),
+            None => run.step(step).await,
+        };
+        let ms = millis(begun.elapsed());
+        if stopped_at.is_none() {
+            run.look().await;
+        }
+        if !done.ok && step.is_required {
+            stopped_at.get_or_insert(index);
+        }
+        steps.push(StepReport {
+            index,
+            op: step.op.clone(),
+            ok: done.ok,
+            ms,
+            skipped: done.skipped,
+            error: done.error,
+            note: done.note,
+            t_ms,
+            requests: Vec::new(),
+        });
+    }
+    let ended = recorder.started();
+    run.look().await;
+
+    // The messages that are up leave, and no other one takes their place: the SDK is to end
+    // as it stood when the last step was over.
+    let Run {
+        airship,
+        saved,
+        schedules,
+        listed,
+        embedded,
+        ..
+    } = run;
+    airship.in_app().pause();
+    stage.close();
+    let is_executing = |schedules: Vec<ScheduleStatus>| {
+        let mut states = schedules.iter().map(|it| it.state);
+        states.any(|state| state == ScheduleState::Executing)
+    };
+    let settling = Instant::now();
+    while settling.elapsed() < SETTLE_LIMIT {
+        let asked = tokio::time::timeout(LOOK_LIMIT, airship.in_app().schedules()).await;
+        if !asked.is_ok_and(|schedules| schedules.is_ok_and(is_executing)) {
+            break;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+    let begun = Instant::now();
+    let shut = airship.shutdown(SHUTDOWN_LIMIT).await;
+    let shutdown = Shutdown {
+        ms: millis(begun.elapsed()),
+        error: shut.err().map(|error| error.to_string()),
+    };
+    let mut notes = flow.notes.clone();
+    // The answers that are on their way belong into the recording, and the storage has to be
+    // free for the next run on it. Both take until the tasks of the SDK have ended.
+    let has_landed = until(LANDING_LIMIT, || recorder.in_flight() == 0).await;
+    let is_released = || Arc::strong_count(&files) == 1 && recorder.holders() == 1;
+    if !(has_landed && until(RELEASE_LIMIT, is_released).await) {
+        notes.push(format!(
+            "parts of the SDK were still at work {} s after it shut down",
+            (LANDING_LIMIT + RELEASE_LIMIT).as_secs()
+        ));
+    }
+    recorder.finish()?;
+    drop(files);
+
+    let exchanges = recorder.exchanges();
+    let between = |from: u64, to: u64| {
+        let within = exchanges
+            .iter()
+            .filter(move |it| from < it.seq && it.seq <= to);
+        within.cloned().collect::<Vec<_>>()
+    };
+    for (index, step) in steps.iter_mut().enumerate() {
+        let to = starts.get(index + 1).copied().unwrap_or(ended);
+        step.requests = between(starts[index], to);
+    }
+    let mut project = project::read(&recorder.listings());
+    project.mark_accepted(&listed);
+    let mut written = vec![super::record::FILE.to_owned()];
+    written.extend(project.write(output)?);
+    written.push(RESULT.to_owned());
+    let refused = recorder.refused();
+    if refused > 0 {
+        notes.push(format!(
+            "the SDK tried {refused} more requests after the recording was closed, and they \
+             were not sent"
+        ));
+    }
+    Ok(Report {
+        flow: flow.name.clone(),
+        runner: RUNNER,
+        site: flow.settings.site_label.clone(),
+        failed: steps.iter().filter(|it| !it.ok && !it.skipped).count(),
+        stopped: stopped_at.is_some(),
+        steps,
+        saved,
+        delegate_calls: stage.delegate_calls(),
+        ready_to_display: stage.arrivals(),
+        embedded,
+        schedules,
+        before_first_step: between(0, starts.first().copied().unwrap_or(ended)),
+        after_last_step: between(ended, u64::MAX),
+        shutdown,
+        storage: home.close().await,
+        requests: Counts {
+            started: exchanges.len(),
+            without_answer: exchanges.iter().filter(|it| it.status.is_none()).count(),
+            refused_after_end: refused,
+        },
+        project: Served::of(&project),
+        files: written,
+        notes,
+    })
+}
+
+fn config(settings: &Settings) -> Result<Config, String> {
+    let credential = Credential::Token(settings.token.clone());
+    let mut config = Config::builder(settings.app_key.clone(), credential);
+    config = config.site(settings.site.clone());
+    if let Some(version) = &settings.app_version {
+        config = config.app_version(version.clone());
+    }
+    if let Some(features) = &settings.enabled_features {
+        config = config.enabled_features(features.clone());
+    }
+    if let Some(is_enabled) = settings.is_in_app_enabled {
+        config = config.in_app_automation_enabled(is_enabled);
+    }
+    if let Some(starts_paused) = settings.starts_paused {
+        config = config.start_in_paused_state(starts_paused);
+    }
+    let refused = |error| format!("the SDK refuses the configuration: {error}");
+    config.build().map_err(refused)
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Waits until `is_there` holds, for `limit` at most, and says whether it came to hold.
+async fn until(limit: Duration, is_there: impl Fn() -> bool) -> bool {
+    let begun = Instant::now();
+    while !is_there() {
+        if begun.elapsed() >= limit {
+            return false;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+    true
+}
+
+/// One call into the SDK, with the error in words.
+async fn within<T>(call: impl Future<Output = airship::Result<T>>) -> Result<T, String> {
+    match tokio::time::timeout(CALL_LIMIT, call).await {
+        Ok(answer) => answer.map_err(|error| error.to_string()),
+        Err(_) => Err(format!(
+            "the SDK gave no answer within {} s",
+            CALL_LIMIT.as_secs()
+        )),
+    }
+}
+
+/// How a step ended.
+struct Done {
+    ok: bool,
+    skipped: bool,
+    error: Option<String>,
+    note: Option<String>,
+}
+
+impl Done {
+    fn of(acted: Result<Option<String>, String>) -> Self {
+        Self {
+            ok: acted.is_ok(),
+            skipped: false,
+            note: acted.as_ref().ok().cloned().flatten(),
+            error: acted.err(),
+        }
+    }
+
+    fn skipped(why: &str) -> Self {
+        Self {
+            ok: true,
+            skipped: true,
+            error: None,
+            note: Some(why.to_owned()),
+        }
+    }
+
+    fn not_run(stopped_at: usize) -> Self {
+        Self {
+            ok: false,
+            skipped: true,
+            error: None,
+            note: Some(format!("not run: step {stopped_at} had to work")),
+        }
+    }
+}
+
+struct Run<'a> {
+    airship: Airship,
+    recorder: &'a Recorder,
+    stage: &'a Stage,
+    watch: Stopwatch,
+    saved: Map<String, Value>,
+    schedules: Vec<Schedule>,
+    /// Every schedule that the engine listed at some time.
+    listed: BTreeSet<String>,
+    embedded: Vec<Embedded>,
+    /// The embedded views that remote data names, and how many answers that was read from.
+    places: (usize, BTreeSet<String>),
+}
+
+impl Run<'_> {
+    async fn step(&mut self, step: &Step) -> Done {
+        match &step.action {
+            Action::Window => Done::skipped("needs a window"),
+            action => Done::of(self.act(action).await),
+        }
+    }
+
+    /// Does what the step says and returns a note for the table.
+    async fn act(&mut self, action: &Action) -> Result<Option<String>, String> {
+        let sdk = &self.airship;
+        let text = |error: airship::Error| error.to_string();
+        match action {
+            Action::PrivacyEnable(features) => {
+                sdk.privacy()
+                    .enable(features.iter().copied())
+                    .map_err(text)?;
+                return Ok(Some(self.enabled()));
+            }
+            Action::PrivacyDisable(features) => {
+                sdk.privacy()
+                    .disable(features.iter().copied())
+                    .map_err(text)?;
+                return Ok(Some(self.enabled()));
+            }
+            Action::DataCollection(is_enabled) => {
+                sdk.set_data_collection_enabled(*is_enabled).map_err(text)?;
+                return Ok(Some(self.enabled()));
+            }
+            Action::Create => {
+                let id = within(sdk.create()).await?;
+                return Ok(Some(format!("channel {id}")));
+            }
+            Action::ContactReset => within(sdk.contact().reset()).await?,
+            Action::ContactIdentify(id) => within(sdk.contact().identify(id)).await?,
+            Action::ContactAttributes { set, remove } => {
+                let mut edit = sdk.contact().edit_attributes();
+                for (name, value) in set {
+                    edit = edit.set(name, value.clone());
+                }
+                for name in remove {
+                    edit = edit.remove(name);
+                }
+                edit.apply().map_err(text)?;
+            }
+            Action::LocaleSet(locale) => sdk.locale().set(locale.clone()).map_err(text)?,
+            Action::ChannelTags {
+                group,
+                set,
+                add,
+                remove,
+            } => {
+                let mut edit = sdk.channel().edit_tags();
+                if let Some(tags) = set {
+                    edit = edit.set(group, tags.iter().cloned());
+                }
+                if !add.is_empty() {
+                    edit = edit.add(group, add.iter().cloned());
+                }
+                if !remove.is_empty() {
+                    edit = edit.remove(group, remove.iter().cloned());
+                }
+                edit.apply().map_err(text)?;
+            }
+            Action::ChannelId { save_as } => {
+                let id = sdk.channel().id().ok_or("there is no channel")?;
+                self.saved.insert(save_as.clone(), json!(id.as_str()));
+                return Ok(Some(id.to_string()));
+            }
+            Action::Paused(true) => sdk.in_app().pause(),
+            Action::Paused(false) => sdk.in_app().resume(),
+            Action::DisplayDelegate { is_ready } => {
+                let delegate = self.stage.display_delegate(*is_ready);
+                sdk.in_app().set_display_delegate(Some(delegate));
+            }
+            Action::Screen(name) => within(sdk.track_screen(name)).await?,
+            Action::Event {
+                name,
+                value,
+                properties,
+            } => {
+                let mut event = CustomEvent::new(name.clone());
+                if let Some(value) = value {
+                    event = event.value(*value);
+                }
+                if !properties.is_empty() {
+                    event = event.properties(properties.clone());
+                }
+                within(sdk.analytics().track(event)).await?;
+            }
+            Action::Wait(time) => tokio::time::sleep(*time).await,
+            Action::WaitFor { what, timeout } => return self.wait_for(*what, *timeout).await,
+            Action::Window => {}
+        }
+        Ok(None)
+    }
+
+    fn enabled(&self) -> String {
+        let enabled = self.airship.privacy().enabled();
+        if enabled.is_empty() {
+            return "nothing is enabled".to_owned();
+        }
+        let names: Vec<&str> = enabled.iter().map(|feature| feature.as_str()).collect();
+        format!("enabled: {}", names.join(", "))
+    }
+
+    async fn wait_for(&mut self, what: Awaited, limit: Duration) -> Result<Option<String>, String> {
+        let begun = Instant::now();
+        let is_there = || match what {
+            // The quiet time counts from the start of the wait at the earliest, so that what
+            // the step before set off is seen leaving.
+            Awaited::Idle => {
+                let quiet = self.recorder.quiet();
+                quiet.is_some_and(|quiet| quiet.min(begun.elapsed()) >= QUIET)
+            }
+            Awaited::Scene => self.stage.is_occupied(),
+            Awaited::NoScene => !self.stage.is_occupied(),
+        };
+        if until(limit, is_there).await {
+            let on_stage = self.stage.up().join(", ");
+            return Ok((what == Awaited::Scene).then(|| format!("on stage: {on_stage}")));
+        }
+        let ms = limit.as_millis();
+        Err(match what {
+            Awaited::Idle => format!(
+                "the SDK was not idle within {ms} ms: {} requests are without an answer",
+                self.recorder.in_flight()
+            ),
+            Awaited::NoScene => format!(
+                "an in-app message was still up after {ms} ms: {}",
+                self.stage.up().join(", ")
+            ),
+            Awaited::Scene => {
+                self.look().await;
+                format!(
+                    "no in-app message came up within {ms} ms ({})",
+                    self.states()
+                )
+            }
+        })
+    }
+
+    /// Where the schedules stand, for the reader who wonders why nothing came up.
+    fn states(&self) -> String {
+        let known: Vec<&Schedule> = self.schedules.iter().filter(|it| it.is_in_engine).collect();
+        if known.is_empty() {
+            return "the engine of the SDK has no schedule".to_owned();
+        }
+        let states: BTreeSet<&str> = known.iter().map(|it| state_name(it.state)).collect();
+        let counted = states.into_iter().map(|state| {
+            let count = known.iter().filter(|it| state_name(it.state) == state);
+            format!("{} {state}", count.count())
+        });
+        format!("schedules: {}", counted.collect::<Vec<_>>().join(", "))
+    }
+
+    /// Notes how far each schedule got and what the embedded views hold.
+    async fn look(&mut self) {
+        let asked = tokio::time::timeout(LOOK_LIMIT, self.airship.in_app().schedules()).await;
+        if let Ok(Ok(statuses)) = asked {
+            for schedule in &mut self.schedules {
+                schedule.is_in_engine = false;
+            }
+            for status in statuses {
+                self.listed.insert(status.id.clone());
+                let known = self.schedules.iter().position(|it| it.id == status.id);
+                let at = known.unwrap_or(self.schedules.len());
+                if known.is_none() {
+                    self.schedules.push(Schedule::first_seen(&status));
+                }
+                self.schedules[at].update(status);
+            }
+        }
+        let answers = self.recorder.listings();
+        if answers.len() != self.places.0 {
+            self.places = (answers.len(), project::read(&answers).embedded_ids());
+        }
+        for place in &self.places.1 {
+            let shelf = self.airship.embedded().messages(place);
+            for held in shelf.borrow().iter() {
+                let message = &held.message;
+                let is_same =
+                    |it: &Embedded| it.embedded_id == *place && it.id == message.details.id;
+                if self.embedded.iter().any(is_same) {
+                    continue;
+                }
+                self.embedded.push(Embedded {
+                    t_ms: self.watch.ms(),
+                    embedded_id: place.clone(),
+                    id: message.details.id.clone(),
+                    name: message.details.name.clone(),
+                    display_type: message.message.display_type,
+                    priority: message.priority,
+                });
+            }
+        }
+    }
+}
+
+impl Schedule {
+    fn first_seen(status: &ScheduleStatus) -> Self {
+        Self {
+            id: status.id.clone(),
+            name: None,
+            group: None,
+            state: status.state,
+            states_seen: Vec::new(),
+            execution_count: 0,
+            priority: 0,
+            is_listed: false,
+            is_in_engine: false,
+        }
+    }
+
+    fn update(&mut self, status: ScheduleStatus) {
+        if !self.states_seen.contains(&status.state) {
+            self.states_seen.push(status.state);
+        }
+        self.name = status.name;
+        self.group = status.group;
+        self.state = status.state;
+        self.execution_count = status.execution_count;
+        self.priority = status.priority;
+        self.is_listed = status.is_listed;
+        self.is_in_engine = true;
+    }
+}
+
+/// The name of a state as `result.json` has it.
+pub fn state_name(state: ScheduleState) -> &'static str {
+    match state {
+        ScheduleState::Idle => "idle",
+        ScheduleState::Triggered => "triggered",
+        ScheduleState::Prepared => "prepared",
+        ScheduleState::Executing => "executing",
+        ScheduleState::Paused => "paused",
+        ScheduleState::Finished => "finished",
+    }
+}
+
+impl Served {
+    fn of(project: &Project) -> Self {
+        let messages = project
+            .automations
+            .iter()
+            .filter(|it| it.can_display.is_some());
+        let (shown, unshown): (Vec<_>, Vec<_>) =
+            messages.partition(|it| it.can_display == Some(true));
+        Self {
+            remote_data_answers: project.listings.len(),
+            automations: project.automations.len(),
+            messages: shown.len() + unshown.len(),
+            can_display: shown.len(),
+            cannot_display: unshown
+                .into_iter()
+                .map(|it| Unshown {
+                    id: it.id.clone(),
+                    name: it.name.clone(),
+                    why: it.why_not.clone().unwrap_or_default(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Where the SDK keeps its state during a run.
+enum Home {
+    /// The directory that the caller named. It stays.
+    Kept(PathBuf),
+    /// A directory of this run only: a fresh install.
+    Fresh(tempfile::TempDir),
+}
+
+impl Home {
+    fn open(storage: Option<&Path>) -> Result<Self, String> {
+        match storage {
+            Some(dir) => Ok(Self::Kept(dir.to_owned())),
+            None => {
+                let dir = tempfile::Builder::new().prefix("live-check-").tempdir();
+                let dir = dir.map_err(|error| format!("cannot make a directory: {error}"))?;
+                Ok(Self::Fresh(dir))
+            }
+        }
+    }
+
+    fn dir(&self) -> &Path {
+        match self {
+            Self::Kept(dir) => dir,
+            Self::Fresh(dir) => dir.path(),
+        }
+    }
+
+    /// Removes a fresh install. The SDK may take a moment to let go of its files.
+    async fn close(self) -> Install {
+        let dir = match self {
+            Self::Kept(dir) => {
+                return Install {
+                    kept: true,
+                    dir: Some(dir.display().to_string()),
+                    left_on_disk: None,
+                };
+            }
+            Self::Fresh(dir) => dir,
+        };
+        let is_gone = || match fs::remove_dir_all(dir.path()) {
+            Ok(()) => true,
+            Err(_) => !dir.path().exists(),
+        };
+        let is_removed = until(RELEASE_LIMIT, is_gone).await;
+        Install {
+            kept: false,
+            dir: None,
+            left_on_disk: (!is_removed).then(|| dir.path().display().to_string()),
+        }
+    }
+}
