@@ -216,14 +216,17 @@ Before you build on this, check these two points:
 
 If you have another way to receive Web Push messages, implement `PushTransport` and pass it to `Options::push_transport`.
 
-Pushes arrive only while the app runs. `Options::notifications` says who shows them:
+Pushes arrive while the app runs. One that is sent while it does not run waits at the push server and shows at the next start, unless its time to live is over by then. `Options::notifications` says who shows them:
 
 | `Notifications` | Shown by |
 | --- | --- |
-| `InApp` (default) | Cards in the corner of the window. They wait while the window is hidden or another app is in front |
+| `Automatic` (default) | The operating system on Windows, under the name of your program. Cards in the window everywhere else |
+| `InApp` | Cards in the corner of the window. They wait while the window is hidden or another app is in front |
 | `System { app_id, app_name }` | The operating system. `system_notifications` is short for it |
 | `SystemSharedWithApp` | The operating system, for an app that sends notifications of its own |
 | `App` | Your code, which follows `airship.push().events()` |
+
+On Windows a notification shows the icon, the image, and up to five buttons of the push, and makes the sound of the system. Windows shows only the notifications of an app it knows. So before the first one the SDK writes the name of your app to `Software\Classes\AppUserModelId` in the registry of the user. An app in a package gets the cards from `Automatic`.
 
 Cards leave after eight seconds in view, unless the push requires an interaction. `Options::notification_position` moves them to another edge or corner. F6 takes the keyboard to the cards and back, wherever `FocusScope` moves it with tab. For another key, bind the action `FocusNotifications`.
 
@@ -245,6 +248,8 @@ fn ask_for_notifications(cx: &mut App) -> Entity<OptInPrompt> {
 ```
 
 Render the returned entity anywhere in the window. `airship.push().opt_out().await` turns notifications off again.
+
+On Windows, `airship.push().notification_permission()` says whether the user turned your app's notifications off in the settings. The SDK also sets a delegate for `Permission::Location` there. It asks the system for consent when something requests the permission, for example a button in a scene. A delegate of your own takes its place.
 
 ## Scenes and in-app automation
 
@@ -504,10 +509,10 @@ The notes in [docs/protocol](docs/protocol) describe what the SDK sends and expe
 | | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Built and tested | Yes | No | No |
-| System notifications | Text and buttons | Only from an app bundle, untested | Untested |
+| System notifications | Text, pictures, buttons, and sound | Only from an app bundle, untested | Untested |
 
-- System notifications carry a title, a text, and buttons. GPUI has no image, sound, or badge for them.
-- On Windows the SDK does not learn that a notification was dismissed.
+- On macOS and Linux, for an app in a package on Windows, and with `SystemSharedWithApp`, GPUI sends the system notifications. They carry a title, a text, and buttons, and the SDK does not learn that one was dismissed.
+- On Windows a notification leaves SVG and AVIF pictures out, and a click on one that an earlier run of the app left reaches nobody.
 - GPUI has no share sheet. Text that a message shares goes to the clipboard, unless `Options::on_share` does something else.
 
 ## Limits
@@ -522,7 +527,7 @@ Unconfirmed against Airship's service:
 Not there:
 
 - Region triggers, AI inference in scenes, and dropdowns with several choices.
-- Pushes while the app is not running.
+- Pushes at the moment they are sent, while the app is not running. They show at the next start unless their time to live is over.
 - A web view and video playback. A video or web view in a scene becomes a button that opens it in the browser, and an HTML message is not shown. Your app can supply both through `SceneExtensions`.
 - The action `rate_app_action`. The SDK skips it like an unknown action.
 - The Message Center, which the Web SDK does not have either.
