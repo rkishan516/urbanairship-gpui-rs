@@ -366,6 +366,11 @@ async fn experiments_leave_some_messages_alone() {
             json!({"message_type": "receipt"}),
             json!({"message_exclusions": [{"message_type": {"value": {"equals": "receipt"}}}]}),
         ),
+        // A message without a type is a transactional one.
+        (
+            json!({}),
+            json!({"message_exclusions": [{"message_type": {"value": {"equals": "transactional"}}}]}),
+        ),
         (
             categories,
             json!({"message_exclusions": [{"campaigns": campaign}]}),
