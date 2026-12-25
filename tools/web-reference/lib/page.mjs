@@ -77,10 +77,27 @@ window.__webref = { ready: true, loader: 'the script has not arrived' };
 `;
 }
 
-/**
- * The calls of the Web SDK behind each op. Each function runs inside the page, so it can use
- * nothing but its two arguments and the page's globals.
- */
+// The functions of `SDK_OPS` run inside the page, so they can use nothing but their two arguments
+// and the page's globals. That goes for the ones that two ops share too.
+
+const editTags = async (sdk, step) => {
+  const editor = await (step.op.startsWith('contact.') ? sdk.contact : sdk.channel).editTags();
+  for (const [group, edit] of Object.entries(step.groups ?? { [step.group]: step })) {
+    if (edit.set) editor.set(group, edit.set);
+    if (edit.add) editor.add(group, edit.add);
+    if (edit.remove) editor.remove(group, edit.remove);
+  }
+  return editor.apply();
+};
+
+const editAttributes = async (sdk, step) => {
+  const editor = await (step.op.startsWith('contact.') ? sdk.contact : sdk.channel).editAttributes();
+  for (const [name, value] of Object.entries(step.set ?? {})) editor.set(name, value);
+  for (const name of step.remove ?? []) editor.remove(name);
+  return editor.apply();
+};
+
+/** The calls of the Web SDK behind each op. */
 export const SDK_OPS = {
   'privacy.enable': (sdk, step) => sdk.privacyManager.enable(...step.features),
   'privacy.disable': (sdk, step) => sdk.privacyManager.disable(...step.features),
@@ -88,18 +105,21 @@ export const SDK_OPS = {
   create: (sdk) => sdk.create(),
   'contact.reset': (sdk) => sdk.contact.reset(),
   'contact.identify': (sdk, step) => sdk.contact.identify(step.id),
-  'contact.attributes': async (sdk, step) => {
-    const editor = await sdk.contact.editAttributes();
-    for (const [name, value] of Object.entries(step.set ?? {})) editor.set(name, value);
-    for (const name of step.remove ?? []) editor.remove(name);
+  'contact.tags': editTags,
+  'contact.attributes': editAttributes,
+  'contact.subscriptions': (sdk, step) => {
+    const editor = sdk.contact.subscriptions.edit();
+    for (const list of step.subscribe ?? []) editor.subscribe(list, step.scope);
+    for (const list of step.unsubscribe ?? []) editor.unsubscribe(list, step.scope);
     return editor.apply();
   },
   'locale.set': (sdk, step) => sdk.locale.set({ language: step.language, country: step.country }),
-  'channel.tags': async (sdk, step) => {
-    const editor = await sdk.channel.editTags();
-    if (step.set) editor.set(step.group, step.set);
-    if (step.add) editor.add(step.group, step.add);
-    if (step.remove) editor.remove(step.group, step.remove);
+  'channel.tags': editTags,
+  'channel.attributes': editAttributes,
+  'channel.subscriptions': (sdk, step) => {
+    const editor = sdk.channel.subscriptions.edit();
+    for (const list of step.subscribe ?? []) editor.subscribe(list);
+    for (const list of step.unsubscribe ?? []) editor.unsubscribe(list);
     return editor.apply();
   },
   'channel.id': (sdk) => sdk.channel.id(),
@@ -126,8 +146,26 @@ export const SDK_OPS = {
     });
   },
   screen: (sdk, step) => sdk.analytics.trackScreen(step.name),
-  event: (sdk, step) =>
-    new sdk.CustomEvent(step.name, step.value ?? undefined, step.properties ?? undefined).track(),
+  event: (sdk, step) => {
+    const event = new sdk.CustomEvent(step.name, step.value ?? undefined, step.properties ?? undefined);
+    if (step.transaction_id !== undefined) event.transactionId = step.transaction_id;
+    if (step.interaction_type !== undefined) event.interactionType = step.interaction_type;
+    if (step.interaction_id !== undefined) event.interactionId = step.interaction_id;
+    return event.track();
+  },
+  identifiers: (sdk, step) => {
+    const editor = sdk.analytics.associatedIdentifiers.edit();
+    for (const [key, value] of Object.entries(step.add ?? {})) editor.add(key, value);
+    for (const key of step.remove ?? []) editor.remove(key);
+    return editor.apply();
+  },
+  'flag.get': (sdk, step) => sdk.components.featureFlags.get(step.name),
+  'flag.interaction': async (sdk, step) => {
+    const flag = await sdk.components.featureFlags.get(step.name);
+    return sdk.components.featureFlags.trackInteraction(flag);
+  },
+  'preference_center.list': (sdk) => sdk.components.preferenceCenters.list(),
+  'preference_center.get': (sdk, step) => sdk.components.preferenceCenters.get(step.id),
 };
 
 /**

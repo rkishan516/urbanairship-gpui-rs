@@ -236,14 +236,23 @@ A recording holds the time zone and the locale of the machine the browser ran on
 | `create` | | `create` |
 | `contact.reset` | | `contact.reset` |
 | `contact.identify` | `id` | `contact.identify` |
+| `contact.tags` | as `channel.tags` | `contact.editTags` |
 | `contact.attributes` | `set`, `remove` | `contact.editAttributes` |
+| `contact.subscriptions` | `scope`, `subscribe`, `unsubscribe` | `contact.subscriptions.edit` |
 | `locale.set` | `language`, `country` | `locale.set` |
-| `channel.tags` | `group`, and `set`, `add` or `remove` | `channel.editTags` |
+| `channel.tags` | `group`, and `set`, `add` or `remove`, or `groups` | `channel.editTags` |
+| `channel.attributes` | `set`, `remove` | `channel.editAttributes` |
+| `channel.subscriptions` | `subscribe`, `unsubscribe` | `channel.subscriptions.edit` |
 | `channel.id` | `save_as` | `channel.id`, kept under `saved` in the result |
 | `iaa.paused` | `value` | `setPaused` |
 | `iaa.display_delegate` | `ready` | `setDisplayDelegate`, whose readiness callback answers `ready` |
 | `screen` | `name` | `analytics.trackScreen` |
-| `event` | `name`, `value`, `properties` | `new CustomEvent(...)` and `track` |
+| `event` | `name`, `value`, `properties`, `transaction_id`, `interaction_type`, `interaction_id` | `new CustomEvent(...)` and `track` |
+| `identifiers` | `add`, `remove` | `analytics.associatedIdentifiers.edit` |
+| `flag.get` | `name` | `featureFlags.get` |
+| `flag.interaction` | `name` | `featureFlags.get` and `trackInteraction` |
+| `preference_center.list` | | `preferenceCenters.list` |
+| `preference_center.get` | `id` | `preferenceCenters.get` |
 | `wait` | `ms` | |
 | `wait_for` | `what`, `timeout_ms` | `idle`, `scene` or `no_scene` |
 | `shot` | `name` | |
@@ -259,6 +268,10 @@ A recording holds the time zone and the locale of the machine the browser ran on
 - An unknown op stops the run with an error that names it. This tool finds it before the browser starts.
 - A failed step does not stop the run unless it has `"required": true`. `create` is always required.
 - Mouse and key input is synthetic input inside the headless page. Nothing touches the real pointer or keyboard.
+
+`groups` edits several groups in one edit, `{ "device": { "set": ["desktop"] }, "loyalty": { "add": ["gold"] } }`. `subscribe` and `unsubscribe` are lists of list ids.
+
+`live_check` does not know `contact.tags`, `contact.subscriptions`, `channel.attributes`, `channel.subscriptions`, `identifiers`, `flag.get`, `flag.interaction`, `preference_center.list` and `preference_center.get` yet, nor the member `groups` and the members of `event` after `properties`.
 
 A point is `[x, y]` in pixels from the top left corner of the viewport.
 

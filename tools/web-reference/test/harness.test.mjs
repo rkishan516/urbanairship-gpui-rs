@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { API_HOSTS, browserArguments, chooseTargets, keepRegionFromPage, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
-import { harnessPage, readStylesheet } from '../lib/page.mjs';
+import { harnessPage, readStylesheet, SDK_OPS } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -407,6 +407,99 @@ test('a wheel step needs the point it turns over, and its amounts are numbers', 
     assert.match(error.message, /step 2 \(wheel\): "dy" is not a number/);
     return true;
   });
+});
+
+/** Every call that an op makes, in words. An object of the SDK answers each call with itself. */
+async function callsOf(op, step) {
+  const calls = [];
+  const recorder = (path) =>
+    new Proxy(function () {}, {
+      get: (_, name) => (name === 'then' ? undefined : recorder(path ? `${path}.${name}` : name)),
+      set: (_, name, value) => {
+        calls.push(`${path}.${name} = ${JSON.stringify(value)}`);
+        return true;
+      },
+      apply: (_, __, args) => {
+        calls.push(`${path}(${args.map((arg) => (typeof arg === 'function' ? 'the answer' : JSON.stringify(arg))).join(', ')})`);
+        return recorder(path);
+      },
+      construct: (_, args) => {
+        calls.push(`new ${path}(${args.map((arg) => JSON.stringify(arg)).join(', ')})`);
+        return recorder('event');
+      },
+    });
+  await SDK_OPS[op](recorder(''), { op, ...step });
+  return calls;
+}
+
+test('an edit of tags names one group, or several groups in one edit', async () => {
+  assert.deepEqual(await callsOf('channel.tags', { group: 'device', set: ['b', 'a'] }), [
+    'channel.editTags()',
+    'channel.editTags.set("device", ["b","a"])',
+    'channel.editTags.apply()',
+  ]);
+  assert.deepEqual(
+    await callsOf('contact.tags', { groups: { loyalty: { add: ['gold'], remove: ['silver'] }, device: { set: [] } } }),
+    [
+      'contact.editTags()',
+      'contact.editTags.add("loyalty", ["gold"])',
+      'contact.editTags.remove("loyalty", ["silver"])',
+      'contact.editTags.set("device", [])',
+      'contact.editTags.apply()',
+    ],
+  );
+  assert.throws(() => resolveFlow(flowWith([{ op: 'contact.tags', set: ['a'] }]), {}), /needs either "group", or "groups"/);
+});
+
+test('attributes and subscription lists are edited on the channel and on the contact', async () => {
+  assert.deepEqual(await callsOf('channel.attributes', { set: { city: 'Lisbon' }, remove: ['seat'] }), [
+    'channel.editAttributes()',
+    'channel.editAttributes.set("city", "Lisbon")',
+    'channel.editAttributes.remove("seat")',
+    'channel.editAttributes.apply()',
+  ]);
+  assert.deepEqual(await callsOf('channel.subscriptions', { subscribe: ['news'], unsubscribe: ['offers'] }), [
+    'channel.subscriptions.edit()',
+    'channel.subscriptions.edit.subscribe("news")',
+    'channel.subscriptions.edit.unsubscribe("offers")',
+    'channel.subscriptions.edit.apply()',
+  ]);
+  assert.deepEqual(await callsOf('contact.subscriptions', { scope: 'app', subscribe: ['news'], unsubscribe: ['offers'] }), [
+    'contact.subscriptions.edit()',
+    'contact.subscriptions.edit.subscribe("news", "app")',
+    'contact.subscriptions.edit.unsubscribe("offers", "app")',
+    'contact.subscriptions.edit.apply()',
+  ]);
+});
+
+test('an event carries the fields that the step has, and identifiers are an edit of their own', async () => {
+  assert.deepEqual(await callsOf('event', { name: 'app_opened', value: null }), ['new CustomEvent("app_opened", , )', 'event.track()']);
+  assert.deepEqual(
+    await callsOf('event', { name: 'fare_bought', value: 9.5, properties: { seat: '4A' }, transaction_id: 't-1', interaction_type: 'cart', interaction_id: 'c-1' }),
+    [
+      'new CustomEvent("fare_bought", 9.5, {"seat":"4A"})',
+      'event.transactionId = "t-1"',
+      'event.interactionType = "cart"',
+      'event.interactionId = "c-1"',
+      'event.track()',
+    ],
+  );
+  assert.deepEqual(await callsOf('identifiers', { add: { crm: '42' }, remove: ['old'] }), [
+    'analytics.associatedIdentifiers.edit()',
+    'analytics.associatedIdentifiers.edit.add("crm", "42")',
+    'analytics.associatedIdentifiers.edit.remove("old")',
+    'analytics.associatedIdentifiers.edit.apply()',
+  ]);
+});
+
+test('feature flags and preference centers are asked for by name', async () => {
+  assert.deepEqual(await callsOf('flag.get', { name: 'quick_rebook' }), ['components.featureFlags.get("quick_rebook")']);
+  assert.deepEqual(await callsOf('flag.interaction', { name: 'quick_rebook' }), [
+    'components.featureFlags.get("quick_rebook")',
+    'components.featureFlags.trackInteraction(the answer)',
+  ]);
+  assert.deepEqual(await callsOf('preference_center.list', {}), ['components.preferenceCenters.list()']);
+  assert.deepEqual(await callsOf('preference_center.get', { id: 'tidewater' }), ['components.preferenceCenters.get("tidewater")']);
 });
 
 test('a site that is neither eu, us nor a URL is refused', () => {
