@@ -1431,6 +1431,7 @@ mod selectors {
             airship,
             server: world.server,
             clock: world.clock,
+            requests: world.requests,
             page,
             window,
         };
