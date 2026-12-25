@@ -436,3 +436,40 @@ fn a_scene_larger_than_the_window_is_cut_where_the_web_sdk_cuts_it(cx: &mut Test
         scene.cx.update(|window, _| window.remove_window());
     }
 }
+
+/// In the Web SDK the page and the focus stay, and nothing glides.
+#[gpui::test]
+fn a_scene_keeps_what_the_user_did_when_the_window_changes(cx: &mut TestAppContext) {
+    let place = |width, height| json!({ "size": { "width": width, "height": height } });
+    let landscape = json!({ "placement_selectors": [
+        { "orientation": "landscape", "placement": place(json!("80%"), json!("50%")) },
+    ] });
+    let below = vec![
+        button("go", json!({ "button_click": ["pager_next"] })),
+        text_input("note", "text", json!({})),
+        submit(),
+    ];
+    let pages = vec![page("one", json!({})), page("two", json!({}))];
+    let view = merged(
+        form(vec![]),
+        json!({ "view": tour(json!({}), pages, below) }),
+    );
+    let modal = modal(place(json!(300), json!(200)), landscape, view);
+    let mut scene = Scene::open(cx, layout(&modal));
+    scene.resize_window(480., 640.);
+    scene.wait(1.);
+    scene.click("go");
+    scene.wait(1.);
+    scene.fill("note", "typed");
+    let focused = scene.focused();
+    for (window, panel) in [([900., 600.], [90., 720.]), ([480., 640.], [90., 300.])] {
+        scene.resize_window(window[0], window[1]);
+        let at = scene.at("panel");
+        assert_eq!([at.left(), at.size.width], panel.map(px));
+        assert_eq!(scene.at("two text").left(), at.left());
+        assert_eq!(scene.focused(), focused);
+    }
+    scene.click("send");
+    let answers = scene.answers().to_string();
+    assert!(answers.contains("typed"), "{answers}");
+}
