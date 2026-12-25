@@ -756,13 +756,14 @@ mod sharing {
         film.take()
     }
 
-    /// While a tab is open, every frame has the message, and none has it twice.
-    fn the_message_follows_the_open_tab(closed: Tab, cx: &mut TestAppContext) {
+    /// Every open tab shows its copy. A tab that opens again shows it at once.
+    fn each_open_tab_shows_the_message(closed: Tab, cx: &mut TestAppContext) {
         let film = Film::default();
         let mut app = launch(&film, cx);
         let tabs = add_tabs(&mut app, closed, &film);
         open_deals(&mut app, &film);
-        for open in [&[1][..], &[0], &[], &[1], &[]] {
+        assert_eq!(turn(&mut app, &tabs, &[1]).last().unwrap().messages, [1]);
+        for open in [&[0][..], &[1], &[], &[1], &[], &[0, 1], &[0], &[1, 0]] {
             let frame = Frame {
                 messages: open.to_vec(),
                 placeholders: 0,
@@ -770,28 +771,30 @@ mod sharing {
             let frames = turn(&mut app, &tabs, open);
             assert_eq!(frames, vec![frame; frames.len().max(1)]);
         }
-        // The first tab keeps the message when the second one opens, also above it.
-        for open in [&[0, 1][..], &[0], &[1, 0], &[0], &[0, 1]] {
-            let frames = turn(&mut app, &tabs, open);
-            assert!(
-                frames.iter().all(|frame| frame.messages == [0]),
-                "tabs {open:?}: {frames:?}"
-            );
-            assert_eq!(frames.last().unwrap().placeholders, open.len() - 1);
-        }
+        app.until_events("in_app_display", 2);
         app.click(OFFER);
         app.until_events("in_app_resolution", 1);
-        assert_eq!(app.count("in_app_display"), 1);
+        app.finish();
+        let closed = Frame {
+            messages: Vec::new(),
+            placeholders: 2,
+        };
+        assert_eq!(film.take().last(), Some(&closed));
+        app.settle();
+        assert_eq!(app.count("in_app_display"), 2);
+        assert_eq!(app.count("in_app_resolution"), 1);
     }
 
     #[gpui::test]
-    fn a_message_follows_the_open_tab_while_the_app_leaves_the_others_out(cx: &mut TestAppContext) {
-        the_message_follows_the_open_tab(Tab::Left, cx);
+    fn each_open_tab_shows_the_message_while_the_app_leaves_the_others_out(
+        cx: &mut TestAppContext,
+    ) {
+        each_open_tab_shows_the_message(Tab::Left, cx);
     }
 
     #[gpui::test]
-    fn a_message_follows_the_open_tab_while_the_app_hides_the_others(cx: &mut TestAppContext) {
-        the_message_follows_the_open_tab(Tab::Hidden, cx);
+    fn each_open_tab_shows_the_message_while_the_app_hides_the_others(cx: &mut TestAppContext) {
+        each_open_tab_shows_the_message(Tab::Hidden, cx);
     }
 
     /// A page with the places `shelf` and `ledge`.
@@ -811,7 +814,7 @@ mod sharing {
     }
 
     #[gpui::test]
-    fn a_message_moves_from_place_to_place_within_a_frame(cx: &mut TestAppContext) {
+    fn a_message_in_another_place_is_another_display(cx: &mut TestAppContext) {
         let film = Film::default();
         let mut app = launch(&film, cx);
         let put_it_on = |app: &mut App, place: &'static str| {
@@ -825,14 +828,12 @@ mod sharing {
 
         put_it_on(&mut app, "ledge");
         // The placeholder is that of the shelf, which has no id any more.
-        let frame = Frame {
-            messages: vec![1],
-            placeholders: 1,
-        };
         let frames = film.take();
-        assert_eq!(frames, vec![frame; frames.len().max(1)]);
+        assert!(frames.iter().all(|frame| frame.placeholders == 1));
+        assert_eq!(frames.last().unwrap().messages, [1]);
+        app.until_events("in_app_display", 2);
         app.settle();
-        assert_eq!(app.count("in_app_display"), 1);
+        assert_eq!(app.count("in_app_display"), 2);
     }
 
     #[gpui::test]
@@ -847,7 +848,7 @@ mod sharing {
     }
 
     #[gpui::test]
-    fn a_message_waits_for_all_views_while_none_is_on_the_page(cx: &mut TestAppContext) {
+    fn a_message_is_in_all_views_whether_the_app_draws_them_or_not(cx: &mut TestAppContext) {
         let mut app = world_of([offer_for("side_note")]).launch(cx);
         let first = app.add_view(side_note);
         app.open_screen("deals");
@@ -870,9 +871,8 @@ mod sharing {
         assert!(app.sees(OFFER));
         let names = [&first, &second]
             .map(|view| view.read_with(&app.window, |view, _| name_of(view.message())));
-        assert_eq!(names, [None, Some("deals".into())]);
-        app.settle();
-        assert_eq!(app.count("in_app_display"), 1);
+        assert_eq!(names, [Some("deals".into()), Some("deals".into())]);
+        app.until_events("in_app_display", 2);
     }
 
     struct Shelf;
@@ -895,32 +895,173 @@ mod sharing {
         assert!(app.sees(OFFER));
     }
 
+    /// A message of two pages. The first has the button `next`, and the second closes it.
+    fn two_pages(name: &'static str) -> Value {
+        let next = json!({
+            "type": "label_button",
+            "identifier": NEXT,
+            "button_click": ["pager_next"],
+            "label": {
+                "type": "label", "text": "Next", "text_appearance": { "font_size": 16 },
+            },
+        });
+        let mut message = offer_for("side_note");
+        message["id"] = json!(name);
+        message["product_id"] = json!("in_app_message");
+        message["message"]["name"] = json!(name);
+        message["message"]["display"]["layout"]["view"] = json!({
+            "type": "pager_controller",
+            "identifier": "tour",
+            "view": { "type": "pager", "items": [
+                { "identifier": "one", "view": next },
+                { "identifier": "two", "view": way_out(json!({})) },
+            ] },
+        });
+        message
+    }
+
+    const NEXT: &str = "next";
+
+    fn reported(events: &[Value], path: &str) -> Value {
+        events
+            .iter()
+            .map(|it| it["data"].pointer(path).cloned())
+            .collect()
+    }
+
     #[gpui::test]
-    fn a_message_moves_on_when_the_window_that_shows_it_closes(cx: &mut TestAppContext) {
+    fn views_with_one_id_show_a_copy_each_of_one_message(cx: &mut TestAppContext) {
+        let mut app = world_of([two_pages("tour")]).launch(cx);
+        let views = [(); 2].map(|()| app.add_view(side_note));
+        app.open_screen("deals");
+        let shown = app.until_events("in_app_display", 2);
+        let is_first = "/context/display/is_first_display";
+        assert_eq!(reported(&shown, is_first), json!([true, false]));
+        let pages = app.until_events("in_app_page_view", 2);
+        assert_eq!(reported(&pages, "/viewed_count"), json!([1, 2]));
+
+        app.click(NEXT);
+        app.settle();
+        assert!(app.sees(OFFER) && app.sees(NEXT), "each has its own page");
+        app.until_events("in_app_pager_completed", 1);
+
+        app.click(OFFER);
+        app.until_gone(NEXT);
+        assert!(!app.sees(OFFER));
+        for view in &views {
+            assert!(view.read_with(&app.window, |view, _| view.message().is_none()));
+        }
+        let summaries = app.until_events("in_app_pager_summary", 1);
+        let seen = &summaries[0]["data"]["viewed_pages"];
+        let seen: Vec<_> = (seen.as_array().unwrap().iter())
+            .map(|page| &page["page_identifier"])
+            .collect();
+        assert_eq!(seen, ["one", "one", "two"]);
+        app.until("metered usage", |app| app.server.metered_usage().pop());
+        app.settle();
+        for (kind, count) in [
+            ("in_app_display", 2),
+            ("in_app_pager_completed", 1),
+            ("in_app_resolution", 1),
+            ("in_app_pager_summary", 1),
+        ] {
+            assert_eq!(app.count(kind), count, "{kind}");
+        }
+        assert_eq!(app.server.metered_usage().len(), 1);
+        app.assert_no_violations();
+    }
+
+    #[gpui::test]
+    fn closing_a_message_in_one_window_closes_it_in_all(cx: &mut TestAppContext) {
+        let mut app = world_of([two_pages("first"), two_pages("second")]).launch(cx);
+        let here = app.add_view(side_note);
+        let (there, other) = cx.add_window_view(|window, cx| Folder {
+            content: side_note(window, cx),
+            tab: Tab::Open,
+        });
+        let there = there.read_with(other, |folder, _| folder.content.clone());
+        app.open_screen("deals");
+        app.until_events("in_app_display", 2);
+        let names = |app: &App| {
+            [&here, &there].map(|view| view.read_with(&app.window, |it, _| name_of(it.message())))
+        };
+        let [first, same] = names(&app);
+        assert!(first.is_some() && first == same);
+
+        app.click(NEXT);
+        app.finish();
+        app.click(OFFER);
+        app.finish();
+        let [second, same] = names(&app);
+        assert!(second.is_some() && second == same && second != first);
+        let shown = app.until_events("in_app_display", 4);
+        let is_first = "/context/display/is_first_display";
+        assert_eq!(
+            reported(&shown, is_first),
+            json!([true, false, true, false])
+        );
+        app.settle();
+        assert_eq!(app.count("in_app_resolution"), 1);
+    }
+
+    #[gpui::test]
+    fn a_message_goes_on_when_the_window_of_one_copy_closes(cx: &mut TestAppContext) {
         let mut offer = offer_for("side_note");
         offer["message"]["display"]["layout"]["view"] = story();
         let mut app = world_of([offer]).launch(cx);
-        // The app keeps this view, but shows it in another window.
-        let moved = app.window.update(side_note);
-        let content = moved.clone();
-        let (_, other) = cx.add_window_view(|_, _| Folder {
-            content,
+        let (_, other) = cx.add_window_view(|window, cx| Folder {
+            content: side_note(window, cx),
             tab: Tab::Open,
         });
         app.add_view(side_note);
         app.open_screen("deals");
-        app.until(OFFER, |_| other.debug_bounds(OFFER));
-        app.until_events("in_app_display", 1);
-        assert!(!app.sees(OFFER));
+        app.until_events("in_app_display", 2);
 
         other.update(|window, _| window.remove_window());
         app.finish();
         assert!(app.sees(OFFER));
-        assert!(moved.read_with(&app.window, |view, _| view.message().is_none()));
+        app.settle();
+        assert_eq!(app.count("in_app_resolution"), 0);
         app.wait(12);
-        app.until_events("in_app_page_view", 3);
         app.until_events("in_app_resolution", 1);
-        assert_eq!(app.count("in_app_display"), 1);
+        assert_eq!(app.count("in_app_display"), 2);
+    }
+
+    #[gpui::test]
+    fn a_new_view_starts_anew_and_goes_on_with_the_history(cx: &mut TestAppContext) {
+        let mut app = world_of([two_pages("tour")]).launch(cx);
+        app.add_view(side_note);
+        app.open_screen("deals");
+        app.until_seen(NEXT);
+        app.click(NEXT);
+        app.until_seen(OFFER);
+        app.until_events("in_app_pager_completed", 1);
+
+        app.leave_page();
+        app.finish();
+        app.add_view(side_note);
+        app.until_seen(NEXT);
+        let views = app.until_events("in_app_page_view", 3);
+        assert_eq!(
+            reported(&views, "/page_identifier"),
+            json!(["one", "two", "one"])
+        );
+        assert_eq!(reported(&views, "/viewed_count"), json!([1, 1, 2]));
+        assert_eq!(reported(&views, "/completed"), json!([false, true, true]));
+        let shown = app.until_events("in_app_display", 2);
+        let context = |key| reported(&shown, &format!("/context/display/{key}"));
+        assert_eq!(context("is_first_display"), json!([true, false]));
+        let sessions = context("trigger_session_id");
+        assert_eq!(sessions[0], sessions[1]);
+
+        app.click(NEXT);
+        app.until_seen(OFFER);
+        app.click(OFFER);
+        let summaries = app.until_events("in_app_pager_summary", 1);
+        let seen = &summaries[0]["data"]["viewed_pages"];
+        assert_eq!(seen.as_array().unwrap().len(), 4);
+        assert_eq!(app.count("in_app_pager_completed"), 1);
+        assert_eq!(app.count("in_app_resolution"), 1);
     }
 }
 
@@ -1166,19 +1307,20 @@ mod selectors {
     }
 
     #[gpui::test]
-    fn the_first_of_two_places_with_one_name_shows_the_message(cx: &mut TestAppContext) {
+    fn places_with_one_name_show_a_copy_each(cx: &mut TestAppContext) {
         let mut app = world_of([offer_for("side_note")]).launch(cx);
         app.add_view(|_, cx| cx.new(|_| Pair));
         set(&mut app, "shelf", "side_note");
         app.open_screen("deals");
         app.until_seen(OFFER);
-        assert!(!app.sees("empty-first") && app.sees("empty-second"));
+        app.until_events("in_app_display", 2);
+        assert!(!app.sees("empty-first") && !app.sees("empty-second"));
 
         app.click(OFFER);
         app.until_events("in_app_resolution", 1);
         app.until_seen("empty-first");
         assert!(app.sees("empty-second"));
-        assert_eq!(app.count("in_app_display"), 1);
+        assert_eq!(app.count("in_app_display"), 2);
     }
 
     /// A list whose rows are as high as the first one, which has the place `shelf`. It keeps
