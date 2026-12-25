@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { API_HOSTS, browserArguments, chooseTargets, keepRegionFromPage, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
+import { API_HOSTS, browserArguments, chooseTargets, keepRegionFromPage, outcomeOf, parseArguments, quietFor, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { harnessPage, readStylesheet, SDK_OPS } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
@@ -531,6 +531,29 @@ test('a flow that shows one scene stops when the scene does not come', () => {
     const wait = loadFlow(file, README_ENV).steps.find((step) => step.op === 'wait_for' && step.what === 'scene');
     assert.equal(wait.required, true, file);
   }
+});
+
+const finished = (members) => ({ flow: 'made up', steps: [{ index: 0, op: 'create', ok: true, skipped: false }], requests: 3, blocked: [], harness_errors: [], error: null, profile_left: null, ...members });
+
+test('a run in which the harness lost a request does not end with 0 and says what was lost', () => {
+  const lost = { t_ms: 10, where: 'sending POST /warp9/ to the mock', error: 'connect ECONNREFUSED 127.0.0.1:4010' };
+  const { code, text } = outcomeOf(finished({ harness_errors: [lost] }), { out: 'out', strict: false });
+  assert.equal(code, 1);
+  assert.match(text, /harness error: sending POST \/warp9\/ to the mock: connect ECONNREFUSED/);
+});
+
+test('the errors of the harness are printed up to a number and the rest is counted', () => {
+  const lost = Array.from({ length: 40 }, (_, at) => ({ t_ms: at, where: `request ${at}`, error: 'refused' }));
+  const { text } = outcomeOf(finished({ harness_errors: lost }), { out: 'out', strict: false });
+  assert.equal(text.match(/harness error:/g).length, 5);
+  assert.match(text, /35 more harness errors/);
+});
+
+test('a failed step ends the run with 1 only when it was required or the run is strict', () => {
+  const failed = { index: 1, op: 'click', ok: false, skipped: false, error: 'no control' };
+  const skipped = { index: 2, op: 'shot', ok: false, skipped: true };
+  const code = (steps, strict) => outcomeOf(finished({ steps }), { out: 'out', strict }).code;
+  assert.deepEqual([code([], true), code([failed], false), code([failed], true), code([failed, skipped], false)], [0, 0, 1, 1]);
 });
 
 test('the desktop flow makes the options the desktop app passes', () => {

@@ -86,7 +86,7 @@ AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE
   --out out --strict --mock http://127.0.0.1:8400
 ```
 
-The exit code is 0 when the run finished, 1 when the harness failed, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1. The commands here use it, because a run in which a click found nothing recorded something else than the flow says.
+The exit code is 0 when the run finished, 1 when the harness failed or lost a request, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1. The errors of the harness stand in the printed summary and under `harness_errors` in `result.json`. The commands here use `--strict`, because a run in which a click found nothing recorded something else than the flow says.
 
 ### What the tool does
 

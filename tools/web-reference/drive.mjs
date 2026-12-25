@@ -1013,6 +1013,28 @@ async function run(options) {
 
 let stopBrowser = null;
 
+// A dead mock server fails every request that follows, and the first ones say what is wrong.
+const SHOWN_HARNESS_ERRORS = 5;
+
+/** What the end of a run prints and the exit code it gives. */
+export function outcomeOf(report, { out, strict }) {
+  const failed = report.steps.filter((step) => !step.ok && !step.skipped);
+  const skipped = report.steps.filter((step) => step.skipped);
+  const lost = report.harness_errors;
+  const lines = [
+    `${report.flow}: ${report.steps.length - failed.length - skipped.length} of ${report.steps.length} steps passed, ${report.requests} requests, ${report.blocked.length} blocked`,
+    ...failed.map((step) => `  step ${step.index} ${step.op} failed: ${step.error}`),
+    ...(skipped.length ? [`  ${skipped.length} steps were not run`] : []),
+    ...(report.error ? [`  error: ${report.error}`] : []),
+    ...lost.slice(0, SHOWN_HARNESS_ERRORS).map(({ where, error }) => `  harness error: ${where}: ${error}`),
+    ...(lost.length > SHOWN_HARNESS_ERRORS ? [`  ${lost.length - SHOWN_HARNESS_ERRORS} more harness errors are in result.json`] : []),
+    ...(report.profile_left ? [`  Windows still holds the browser profile ${report.profile_left}. The next run into this directory removes it`] : []),
+    `  outputs in ${out}`,
+  ];
+  const isBroken = report.error || skipped.length > 0 || lost.length > 0;
+  return { text: `${lines.join('\n')}\n`, code: isBroken || (strict && failed.length > 0) ? 1 : 0 };
+}
+
 async function main() {
   let options;
   try {
@@ -1040,19 +1062,9 @@ async function main() {
     return error instanceof UsageError ? 2 : 1;
   }
   const { report, out } = outcome;
-  const failed = report.steps.filter((step) => !step.ok && !step.skipped);
-  const skipped = report.steps.filter((step) => step.skipped);
-  const lines = [
-    `${report.flow}: ${report.steps.length - failed.length - skipped.length} of ${report.steps.length} steps passed, ${report.requests} requests, ${report.blocked.length} blocked`,
-    ...failed.map((step) => `  step ${step.index} ${step.op} failed: ${step.error}`),
-    ...(skipped.length ? [`  ${skipped.length} steps were not run`] : []),
-    ...(report.error ? [`  error: ${report.error}`] : []),
-    ...(report.profile_left ? [`  Windows still holds the browser profile ${report.profile_left}. The next run into this directory removes it`] : []),
-    `  outputs in ${out}`,
-  ];
-  process.stdout.write(`${lines.join('\n')}\n`);
-  if (report.error || skipped.length > 0) return 1;
-  return options.strict && failed.length > 0 ? 1 : 0;
+  const { text, code } = outcomeOf(report, { out, strict: options.strict });
+  process.stdout.write(text);
+  return code;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
