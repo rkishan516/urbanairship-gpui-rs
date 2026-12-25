@@ -662,7 +662,7 @@ Errors and data:
 - Nothing is fetched before your app asks for a channel. Until then flags and preference centers fail with `Error::MissingChannel`.
 - Edits of tags, attributes, and lists go out half a second after the last one. `Airship::shutdown` sends them at once.
 - A start within five minutes of the last one uses the stored messages, flags, and preference centers.
-- Sessions are reported only if analytics is on when the app starts. Switching analytics on or off sends no registration.
+- A session is reported only if analytics is on when the app starts. If there is no channel yet, analytics has to be on when the channel is created, and the report carries that time. Switching analytics on or off sends no registration.
 - Tags, attributes, and lists that your app edits right before `identify` or `contact.reset` go to the contact they were made for. The Web SDK sends them to the next one.
 
 Events of scenes:
