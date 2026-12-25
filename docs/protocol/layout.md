@@ -373,6 +373,9 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   comes within the usual second and changes with its answers. Web 2.25.2 calls an `immediate` form beside
   a page that turns by itself `valid` with the first edit, and leaves it so also when a required field is
   emptied again.
+- A page action that still waits for its delay does not hold the answers back here. On Web 2.25.2 the
+  verdict of an `on_demand` form comes only after it, so that with an action after 5 s the answers go out
+  after more than 5 s, or not at all if the user closes the scene before that.
 - Forms whose second ends at the same moment go out in the order of the layout, whichever button was
   pressed first, and a form inside another one before that one. The answers of such a form are then
   part of those of the form around it. Web 2.25.2 loses them if both end at once.
