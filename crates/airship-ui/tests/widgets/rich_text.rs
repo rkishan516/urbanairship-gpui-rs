@@ -595,6 +595,52 @@ fn a_text_is_as_high_as_its_rows_at_each_scale_of_the_display(cx: &mut TestAppCo
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
+#[gpui::test]
+fn a_text_has_as_many_rows_at_each_width_whatever_its_line_height(cx: &mut TestAppContext) {
+    const WORDS: &str = "Tell us what you think of the new delivery times and get a voucher";
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (0., 0.),
+        |(width, line), _, _| {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .text_size(px(FONT))
+                .line_height(px(*line))
+                .child(
+                    div()
+                        .w(px(*width))
+                        .child(RichText::new("text", [span(WORDS)])),
+                )
+                .child(div().debug_selector(|| "below".into()).size(px(LINE)))
+                .into_any_element()
+        },
+    );
+    let mut wrong = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for width in 60..240 {
+            let mut rows = |line: f32| {
+                stage.update(cx, |stage, cx| {
+                    stage.state = (width as f32, line);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let below = cx.debug_bounds("below").expect("the box is drawn");
+                (f32::from(below.origin.y) / line).round()
+            };
+            let (part, whole) = (rows(19.2), rows(20.));
+            if part != whole {
+                wrong.push(format!(
+                    "{scale}: {width} px, {part} rows instead of {whole}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
 /// Both ways to measure a text agree, the exact one and the one for a row of whole pixels.
 #[gpui::test]
 fn a_line_break_at_the_end_adds_no_row(cx: &mut TestAppContext) {
