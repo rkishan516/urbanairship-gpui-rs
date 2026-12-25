@@ -131,3 +131,32 @@ fn shared_text_goes_to_the_clipboard(cx: &mut TestAppContext) {
     app.until_seen("airship-notice");
     app.until_gone("airship-notice");
 }
+
+#[gpui::test]
+fn a_closed_window_counts_the_time_up_to_its_end(cx: &mut TestAppContext) {
+    let mut app = World::with_scene("deals", way_out(json!({}))).launch(cx);
+    let (_page, other) = open_page(cx);
+    app.window.update(|window, _| window.activate_window());
+    let opened = app.window.executor().now();
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    let seen = app.window.executor().now();
+    app.wait(2);
+    let closed = app.window.executor().now();
+    app.window.update(|window, _| window.remove_window());
+    app.window = other;
+    let resolutions = app.until_events("in_app_resolution", 1);
+    let resolution = &resolutions[0]["data"]["resolution"];
+    let display_time: f64 = resolution["display_time"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let least = closed.duration_since(seen).as_secs_f64();
+    let most = closed.duration_since(opened).as_secs_f64();
+    assert!(least >= 2., "{least}");
+    assert!(
+        (least - 0.001..most + 0.001).contains(&display_time),
+        "{display_time} is not between {least} and {most}"
+    );
+}

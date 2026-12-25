@@ -23,6 +23,21 @@ pub(super) struct Clock {
     timer: Option<Task<()>>,
 }
 
+impl Clock {
+    /// The time since the last call, which the state has yet to hear of.
+    fn pass(&mut self, now: Instant) -> Duration {
+        let Some(told) = &mut self.told else {
+            return Duration::ZERO;
+        };
+        now.duration_since(std::mem::replace(told, now))
+    }
+
+    /// Lets the clock stand still, and returns what it still has to tell.
+    pub fn stop(&mut self, now: Instant) -> Duration {
+        std::mem::take(self).pass(now)
+    }
+}
+
 impl SceneView {
     /// Starts or stops the clock. It stands still while nobody can see the
     /// scene, and while the user holds a banner or has the keyboard in it. The
@@ -76,10 +91,7 @@ impl SceneView {
 
     /// Tells the state about the time since it last heard of it.
     pub(super) fn catch_up(&mut self, now: Instant) -> Vec<SceneEffect> {
-        let Some(told) = &mut self.clock.told else {
-            return Vec::new();
-        };
-        let passed = now.duration_since(std::mem::replace(told, now));
+        let passed = self.clock.pass(now);
         if passed.is_zero() {
             return Vec::new();
         }

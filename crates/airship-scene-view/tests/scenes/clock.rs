@@ -2,6 +2,7 @@
 
 use airship_layout::report::Resolution;
 use airship_layout::scene::{AsyncViewError, InputVerdict};
+use airship_scene_view::SceneViewEvent;
 use gpui::TestAppContext;
 use serde_json::{Value, json};
 
@@ -163,4 +164,24 @@ fn time_off_the_page_does_not_count(cx: &mut TestAppContext) {
     assert!(scene.has("one text"));
     scene.wait(0.5);
     assert!(scene.has("two text") && !scene.has("one text"));
+}
+
+/// The app keeps the view, and the time up to the end of its window counts.
+#[gpui::test]
+fn time_without_a_window_does_not_count(cx: &mut TestAppContext) {
+    let size = json!({ "width": "100%", "height": "100%" });
+    let mut scene = Scene::open(cx, layout(&embedded(size, label("Hello"))));
+    let view = scene.view.clone();
+    scene.wait(3.05);
+    view.update(scene.cx, |view, _| view.window_closed());
+    scene.wait(60.);
+    view.update_in(scene.cx, |view, window, cx| {
+        view.set_on_page(true, window, cx);
+    });
+    scene.wait(1.);
+    let events = view.update(scene.cx, |view, cx| view.end(cx));
+    let Some(SceneViewEvent::Report { report, .. }) = events.first() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(report.body()["resolution"]["display_time"], "4.050");
 }

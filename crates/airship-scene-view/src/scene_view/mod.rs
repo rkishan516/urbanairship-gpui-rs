@@ -16,8 +16,8 @@ use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::Scheme;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, Focusable, IntoElement, MouseDownEvent, Render,
-    ScrollHandle, Subscription, Task, Window, div,
+    AnyElement, App, BackgroundExecutor, Context, FocusHandle, Focusable, IntoElement,
+    MouseDownEvent, Render, ScrollHandle, Subscription, Task, Window, div,
 };
 
 use clock::Clock;
@@ -112,6 +112,7 @@ pub struct SceneView {
     pub(crate) later: Vec<SceneEvent>,
 
     clock: Clock,
+    executor: BackgroundExecutor,
     /// Whether the last frame has a progress bar that moves with the time.
     pub(crate) draws_progress: bool,
     animation_end: Option<Task<()>>,
@@ -188,6 +189,7 @@ impl SceneView {
             pagers: HashMap::new(),
             later: Vec::new(),
             clock: Clock::default(),
+            executor: cx.background_executor().clone(),
             draws_progress: false,
             animation_end: None,
             departure: None,
@@ -239,6 +241,9 @@ impl SceneView {
             return Vec::new();
         }
         let mut effects = self.catch_up(cx.background_executor().now());
+        for event in std::mem::take(&mut self.later) {
+            effects.extend(self.state.apply(event));
+        }
         effects.extend(self.state.apply(SceneEvent::Gone));
         self.phase = Phase::Closed;
         self.clock = Clock::default();
@@ -261,7 +266,9 @@ impl SceneView {
     /// [`set_on_page`](Self::set_on_page) when another window shows it.
     pub fn window_closed(&mut self) {
         self.is_on_page = false;
-        self.clock = Clock::default();
+        let untold = self.clock.stop(self.executor.now());
+        // What follows from the time shows with the next frame.
+        self.later.push(SceneEvent::Tick(untold));
     }
 
     pub(crate) fn take_press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
