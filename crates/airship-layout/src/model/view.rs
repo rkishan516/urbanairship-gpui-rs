@@ -302,6 +302,15 @@ impl View {
             child.walk(visit);
         }
     }
+
+    /// Whether it comes down to nothing but views that this version cannot read.
+    pub fn is_blank(&self) -> bool {
+        let children = self.children();
+        if children.is_empty() {
+            return matches!(self.kind, ViewKind::Unsupported(_));
+        }
+        children.iter().all(|child| child.is_blank())
+    }
 }
 
 impl<'de> Deserialize<'de> for View {

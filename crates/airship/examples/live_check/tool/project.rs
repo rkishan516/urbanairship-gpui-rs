@@ -410,9 +410,11 @@ impl Verdict {
             Presentation::Embedded(_) => "embedded",
         };
         self.presentation = Some(presentation.to_owned());
+        let is_blank = layout.view.is_blank();
         let mut obstacles = Vec::new();
         layout.view.walk(&mut |view: &View| {
             let (obstacle, need) = match &view.kind {
+                ViewKind::Unsupported(it) if !it.is_known && !is_blank => return,
                 ViewKind::Unsupported(it) => {
                     let (kind, reason) = (&it.view_type, &it.reason);
                     let obstacle = format!("the view type {kind} is not supported ({reason})");
@@ -827,8 +829,8 @@ mod tests {
     #[test]
     fn what_is_in_the_way_of_a_message_is_named_once() {
         let views = json!({"type": "linear_layout", "direction": "vertical", "items": [
-            {"size": {"width": "auto", "height": "auto"}, "view": {"type": "hologram"}},
-            {"size": {"width": "auto", "height": "auto"}, "view": {"type": "hologram"}},
+            {"size": {"width": "auto", "height": "auto"}, "view": {"type": "label_button"}},
+            {"size": {"width": "auto", "height": "auto"}, "view": {"type": "label_button"}},
             {"size": {"width": "auto", "height": "auto"},
              "view": {"type": "custom_view", "name": "seat_map"}},
         ]});
@@ -837,12 +839,34 @@ mod tests {
 
         assert_eq!(scene.can_display, Some(false));
         let why = scene.why_not.unwrap();
-        assert_eq!(why.matches("the view type hologram").count(), 1, "{why}");
+        assert_eq!(
+            why.matches("the view type label_button").count(),
+            1,
+            "{why}"
+        );
         assert!(
             why.contains("the custom view seat_map is not provided"),
             "{why}"
         );
         assert_eq!(scene.needs_from_app, ["custom view seat_map"]);
+    }
+
+    #[test]
+    fn an_unknown_view_is_in_the_way_only_where_the_scene_has_nothing_else() {
+        let unknown = json!({"type": "hologram"});
+        let size = json!({"width": "auto", "height": "auto"});
+        let label = json!({"type": "label", "text": "Hello", "text_appearance": {"font_size": 14}});
+        let views = json!({"type": "linear_layout", "direction": "vertical", "items": [
+            {"size": size, "view": unknown},
+            {"size": size, "view": label},
+        ]});
+
+        let alone = one(schedule(layout(unknown)));
+        let beside_a_label = one(schedule(layout(views)));
+
+        assert_eq!(alone.can_display, Some(false));
+        assert_eq!(beside_a_label.can_display, Some(true));
+        assert_eq!(beside_a_label.why_not, None);
     }
 
     #[test]

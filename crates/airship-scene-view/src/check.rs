@@ -63,10 +63,11 @@ pub fn can_display(
     layout: &AirshipLayout,
     services: &dyn SceneServices,
 ) -> Result<(), NotDisplayable> {
+    let is_blank = layout.view.is_blank();
     let mut obstacles = Vec::new();
     layout.view.walk(&mut |view: &View| {
         let obstacle = match &view.kind {
-            ViewKind::Unsupported(it) if !it.is_known && shows_something(&layout.view) => return,
+            ViewKind::Unsupported(it) if !it.is_known && !is_blank => return,
             ViewKind::Unsupported(it) => Obstacle::Unsupported {
                 view_type: it.view_type.clone(),
                 reason: it.reason.clone(),
@@ -95,12 +96,4 @@ pub fn can_display(
     } else {
         Err(NotDisplayable { obstacles })
     }
-}
-
-fn shows_something(view: &View) -> bool {
-    let children = view.children();
-    if children.is_empty() {
-        return !matches!(view.kind, ViewKind::Unsupported(_));
-    }
-    children.iter().any(|child| shows_something(child))
 }

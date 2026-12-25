@@ -308,7 +308,8 @@ and one that was left alone does not replace it.
 
 Submitting emits, in this order where present, the form result report, `SetAttributes` and
 `RegisterChannels`. The report has the `valid` fields. One that was left empty is in it as `""` or
-`[]`, but an email address or a phone number is left out. `email_registration` and
+`[]`, but an email address or a phone number is left out. A text goes out as it was typed, also as an
+attribute, and spaces alone count as an answer. `email_registration` and
 `locales[].registration` say how to register; `registration_overrides.email[]` can change that by state.
 A valid form without any answer is submitted too, one without any field is not.
 
