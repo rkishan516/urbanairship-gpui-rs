@@ -17,14 +17,20 @@ use winsafe::{EnumWindows, GetCurrentProcessId, HPROCESS, HPROCESSLIST, HWND, Sy
 
 /// Where a browser keeps its data when the app names `directory`. `None` when nobody names one.
 pub(super) fn profile(directory: Option<&Path>) -> io::Result<Option<PathBuf>> {
-    // With this variable WebView2 does not look at what the app names.
-    let of_the_machine = env::var_os("WEBVIEW2_USER_DATA_FOLDER").filter(|it| !it.is_empty());
+    // With this variable WebView2 does not look at what the app names, not even when it is empty.
+    let of_the_machine = env::var_os("WEBVIEW2_USER_DATA_FOLDER");
     let Some(directory) = of_the_machine.as_deref().map(Path::new).or(directory) else {
         return Ok(None);
     };
-    // WebView2 takes a relative path from the program, not from the current directory.
-    let program = env::current_exe()?;
-    path::absolute(program.with_file_name(directory).join("EBWebView")).map(Some)
+    let mut program = env::current_exe()?;
+    let directory = if directory.as_os_str().is_empty() {
+        program.as_mut_os_string().push(".WebView2");
+        program
+    } else {
+        // WebView2 takes a relative path from the program, not from the current directory.
+        program.with_file_name(directory)
+    };
+    path::absolute(directory.join("EBWebView")).map(Some)
 }
 
 /// Whether a browser can write to `profile`, which is made if it is not there.

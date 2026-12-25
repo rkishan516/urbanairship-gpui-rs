@@ -2,7 +2,7 @@
 //! of a page shows, and what happens when the browser is gone.
 
 use std::{
-    fs, mem,
+    env, fs, mem,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
@@ -661,6 +661,44 @@ pub async fn a_page_needs_no_directory_that_the_browser_does_not_use(
     shows_a_page_with(run, ours, &unusable).await
 }
 
+/// The directory that WebView2 takes when nobody names one.
+fn beside_the_program() -> Result<PathBuf, String> {
+    let mut program = env::current_exe().map_err(|error| error.to_string())?;
+    program.as_mut_os_string().push(".WebView2");
+    Ok(program)
+}
+
+pub async fn a_message_closes_without_the_directory_beside_the_program(
+    run: &mut Run<'_>,
+    ours: &Server,
+) -> Outcome {
+    let beside = beside_the_program()?;
+    fs::create_dir_all(&beside).map_err(|error| error.to_string())?;
+    rights(&beside, &["/deny", "*S-1-1-0:(OI)(CI)(W)"])?;
+    let usable = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webview-desktop");
+    let outcome = closes_without_a_browser(run, ours, &usable, SHORT, false).await;
+    all_browsers_end(run).await?;
+    rights(&beside, &["/remove:d", "*S-1-1-0"])?;
+    let _ = fs::remove_dir_all(beside);
+    outcome
+}
+
+pub async fn a_page_shows_with_the_directory_beside_the_program(
+    run: &mut Run<'_>,
+    ours: &Server,
+) -> Outcome {
+    let beside = beside_the_program()?;
+    let unusable = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let outcome = shows_a_page_with(run, ours, &unusable).await;
+    let is_used = beside.join("EBWebView").is_dir();
+    run.close()?;
+    all_browsers_end(run).await?;
+    // A program that looks for viruses may still hold a file of it.
+    let _ = fs::remove_dir_all(beside);
+    outcome?;
+    check("the browser keeps its data beside the program", is_used)
+}
+
 pub async fn a_page_shows_where_nothing_may_be_deleted(
     run: &mut Run<'_>,
     ours: &Server,
@@ -720,13 +758,12 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
     rights(&closed, &["/deny", "*S-1-1-0:(OI)(CI)(W)"])?;
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
 
-    let short = Duration::from_secs(5);
     // A browser that starts holds the app until it gives up. Only the one that finds out about the
     // long path by itself has to.
     for (what, directory, limit, may_start) in [
-        ("a file", file.clone(), short, false),
-        ("below a file", file.join("inner"), short, false),
-        ("closed", closed, short, false),
+        ("a file", file.clone(), SHORT, false),
+        ("below a file", file.join("inner"), SHORT, false),
+        ("closed", closed, SHORT, false),
         (
             "too long",
             too_long(&nowhere),
@@ -734,28 +771,43 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
             true,
         ),
     ] {
-        all_browsers_end(run).await?;
-        run.stage(|stage, _, cx| {
-            let content = WebContent::new(cx).data_directory(directory);
-            stage.services = Rc::new(Services(content));
-        })?;
-        let started = apart::watch_for_a_browser();
-        run.open(json!({ "html": html(&ours.page("never", "")) }))?;
-        let began = Instant::now();
-        run.until("the message closed", |run| run.told("Dismissed"))
-            .await?;
-        let took = began.elapsed();
-        eprintln!("{what}: {took:?}");
-        check(&format!("{what}: closed after {took:?}"), took < limit)?;
-        let has_started = started.load(Ordering::Relaxed);
-        check(
-            &format!("{what}: a browser starts: {has_started}"),
-            has_started == may_start,
-        )?;
-        let left = apart::browsers();
-        check(&format!("{what}: {left:?} stay"), left.is_empty())?;
+        closes_without_a_browser(run, ours, &directory, limit, may_start)
+            .await
+            .map_err(|error| format!("{what}: {error}"))?;
     }
     Ok(())
+}
+
+/// How long a message may take to close when no browser had to find out that it cannot start.
+const SHORT: Duration = Duration::from_secs(5);
+
+async fn closes_without_a_browser(
+    run: &mut Run<'_>,
+    ours: &Server,
+    directory: &Path,
+    limit: Duration,
+    may_start: bool,
+) -> Outcome {
+    all_browsers_end(run).await?;
+    run.stage(|stage, _, cx| {
+        let content = WebContent::new(cx).data_directory(directory);
+        stage.services = Rc::new(Services(content));
+    })?;
+    let started = apart::watch_for_a_browser();
+    run.open(json!({ "html": html(&ours.page("never", "")) }))?;
+    let began = Instant::now();
+    run.until("the message closed", |run| run.told("Dismissed"))
+        .await?;
+    let took = began.elapsed();
+    eprintln!("closed after {took:?}");
+    check(&format!("closed after {took:?}"), took < limit)?;
+    let has_started = started.load(Ordering::Relaxed);
+    check(
+        &format!("a browser starts: {has_started}"),
+        has_started == may_start,
+    )?;
+    let left = apart::browsers();
+    check(&format!("{left:?} stay"), left.is_empty())
 }
 
 /// The app can use a browser of its own for something else, which asks the user something while the

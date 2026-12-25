@@ -127,6 +127,16 @@ pub fn run(name: &str, variables: &[(&str, &str)]) {
     assert!(told.contains("1 passed"), "{told}");
 }
 
+/// Runs the ignored test `name` of this program once more, on the same desktop, with a variable
+/// that is set and empty. The command line of Windows cannot set one.
+pub fn run_again_with_empty(name: &str, variable: &str) {
+    let ended = Command::new(std::env::current_exe().expect("the test program"))
+        .args([name, "--exact", "--ignored", "--nocapture"])
+        .env(variable, "")
+        .status();
+    assert!(ended.is_ok_and(|it| it.success()), "the inner run failed");
+}
+
 /// The process id, the one of its parent, and the file name of each program that runs.
 fn programs() -> Vec<(u32, u32, String)> {
     let mut list = w::HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None)

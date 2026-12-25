@@ -69,6 +69,21 @@ fn pages_show_with_the_browser_data_of_the_machine() {
     }
 }
 
+/// An empty one is not a missing one: WebView2 then takes the directory beside the program.
+#[test]
+#[ignore = "needs the WebView2 runtime"]
+fn pages_show_with_an_empty_name_for_the_browser_data() {
+    let name = "pages_show_with_an_empty_name_for_the_browser_data";
+    let variable = "WEBVIEW2_USER_DATA_FOLDER";
+    if !apart::is_apart() {
+        apart::run(name, &[]);
+    } else if std::env::var_os(variable).is_some_and(|it| it.is_empty()) {
+        in_a_window(play_beside);
+    } else {
+        apart::run_again_with_empty(name, variable);
+    }
+}
+
 fn in_a_window(
     play: impl AsyncFnOnce(Rc<Services>, &Server, &Server, &mut AsyncApp) -> Outcome + 'static,
 ) {
@@ -151,6 +166,21 @@ async fn play_elsewhere(
     let window = open_window(services, cx).await?;
     let mut run = Run { window, cx };
     case!(hosted::a_page_needs_no_directory_that_the_browser_does_not_use(&mut run, ours));
+    Ok(())
+}
+
+async fn play_beside(
+    services: Rc<Services>,
+    ours: &Server,
+    _: &Server,
+    cx: &mut AsyncApp,
+) -> Outcome {
+    let window = open_window(services, cx).await?;
+    let mut run = Run { window, cx };
+    case!(hosted::a_message_closes_without_the_directory_beside_the_program(&mut run, ours));
+    case!(hosted::a_page_shows_with_the_directory_beside_the_program(
+        &mut run, ours
+    ));
     Ok(())
 }
 
