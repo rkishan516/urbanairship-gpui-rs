@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::pagers::{every_gesture, left_of, measured, reported, shown, three, turner};
 use crate::sample::*;
-use crate::support::{Host, Scene};
+use crate::support::{Host, Scene, layout};
 
 /// Three pages. The first has `thing` in its lower 100 px.
 fn pages_with(thing: Value) -> Vec<Value> {
@@ -202,6 +202,68 @@ fn a_drag_of_the_page_changes_no_answer(cx: &mut TestAppContext) {
         scene.wait(0.6);
         scene.click_at(start);
         assert_ne!(is_on(&mut scene), off, "{thing}");
+    }
+}
+
+#[gpui::test]
+fn a_hold_on_a_switch_turns_it(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, form_of(pages_with(switch())));
+    let on_switch = scene.at("pages").bottom_left() + point(px(216.), px(-50.));
+    assert_eq!(press_at(&mut scene, on_switch, LONG).1, "hold");
+    assert_eq!(scene.named("News")["toggled"], "True");
+}
+
+/// The bar scrolls all the same. A drag to the side is for the bar alone.
+#[gpui::test]
+fn a_press_on_a_scroll_bar_is_one_on_the_page(cx: &mut TestAppContext) {
+    let lines = (0..60).map(|line| label(&format!("line {line}")));
+    let lines = [label("one text")].into_iter().chain(lines).collect();
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": column(lines) });
+    let mut pages = three();
+    pages[0] = json!({ "identifier": "one", "view": scroll });
+    let far: Way = &[(-20., 0., 60), (-150., 0., 60), (-200., 0., 60)];
+    for (from, way, expected) in [
+        (100., SHORT, "tap"),
+        (100., LONG, "hold"),
+        (100., &[(0., 20., 100)], "tap"),
+        (100., &[(-50., 0., 100)], ""),
+        (100., far, ""),
+        (400., UP, "up"),
+    ] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, form_of(pages.clone()));
+        let start = scene.at("scrollbar").origin + point(px(7.), px(from));
+        assert_eq!(
+            press_at(&mut scene, start, way),
+            (0., expected.into()),
+            "{way:?}"
+        );
+        scene.wait(0.6);
+        assert!(scene.has("line 1"), "{way:?}");
+    }
+}
+
+#[gpui::test]
+fn a_banner_stays_while_its_pages_turn(cx: &mut TestAppContext) {
+    for pager in [json!({}), json!({ "gestures": every_gesture() })] {
+        let mut cx = cx.clone();
+        let banner = banner("bottom", json!({}), tour(pager.clone(), three(), vec![]));
+        let mut scene = Scene::settled(&mut cx, layout(&banner));
+        let panel = scene.at("panel");
+        scene.drag(panel.center(), point(px(-150.), px(0.)));
+        scene.wait(0.6);
+        assert_eq!(shown(&mut scene), ["two text"], "{pager}");
+        scene.click_at(panel.center());
+        scene.wait(0.6);
+        assert_eq!(scene.at("panel"), panel, "{pager}");
+        // The banner and its pages follow one drag, each its own way.
+        scene.drag(panel.center(), point(px(-150.), px(20.)));
+        assert_eq!(scene.at("panel").top(), panel.top() + px(20.), "{pager}");
+        assert_eq!(shown(&mut scene), ["three text"], "{pager}");
+        assert_eq!(scene.at("panel"), panel, "{pager}");
+        scene.drag(panel.center(), point(px(100.), px(60.)));
+        scene.wait(0.6);
+        assert!(scene.is_dismissed(), "{pager}");
     }
 }
 

@@ -104,8 +104,7 @@ pub struct SceneView {
     /// had it before that one follows, because that scene can be gone first.
     previous_focus: Vec<FocusHandle>,
     pub(crate) banner: BannerMotion,
-    /// Whether a control or a pager keeps the press that is under way from the
-    /// banner behind it.
+    /// Whether a control keeps the press that is under way from the banner behind it.
     pub(crate) is_press_taken: bool,
     /// The view in front where the left button just went down or came up, and
     /// what it is to a pager. In a browser it is the target of the event.

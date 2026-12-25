@@ -7,7 +7,7 @@ use airship_layout::model::{
     AccessibilityActionKind, Direction, GestureKind, MediaType, NodeId, Pager, View, ViewKind,
 };
 use airship_layout::scene::{SceneEvent, SceneState, Swipe};
-use airship_ui::DrawnText;
+use airship_ui::{BarPress, DrawnText};
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Styled, Task, Window, canvas, px,
@@ -188,7 +188,6 @@ impl SceneView {
             return;
         }
         self.note_press(PressOn::Pager);
-        self.is_press_taken = true;
         let now = cx.background_executor().now();
         let area = self.pagers.entry(node).or_default().area.get();
         let (width, height) = (area.size.width.into(), area.size.height.into());
@@ -210,13 +209,44 @@ impl SceneView {
         });
     }
 
+    /// A press on the bar of a scroll layout is also one on the pages that the layout is on. The
+    /// bar keeps the moves in between, so it drags no page.
+    pub(crate) fn press_bar(
+        &mut self,
+        node: NodeId,
+        press: BarPress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.front = Some((node, Under::Page));
+        let pagers: Vec<_> = self.pagers_around(node).collect();
+        match press {
+            BarPress::Down(position) => {
+                for pager in pagers {
+                    self.press_pager(pager, position, window, cx);
+                }
+            }
+            BarPress::Up(position) => {
+                self.release_pagers(position, window, cx);
+                for pager in pagers {
+                    self.tap_pager(pager, position, window, cx);
+                }
+            }
+        }
+    }
+
     /// Whether `node` is on a page that waits for presses. A browser lets nothing be dragged
     /// away from there.
     pub(crate) fn is_on_pages(&self, node: NodeId) -> bool {
-        let mut parents = self.state.with_parents(node);
-        parents.any(|view| match &view.kind {
-            ViewKind::Pager(pager) => self.takes_presses(view.id, pager),
-            _ => false,
+        self.pagers_around(node).next().is_some()
+    }
+
+    /// The pagers around `node` that wait for presses, the inner ones first.
+    fn pagers_around(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let parents = self.state.with_parents(node);
+        parents.filter_map(|view| match &view.kind {
+            ViewKind::Pager(pager) => self.takes_presses(view.id, pager).then_some(view.id),
+            _ => None,
         })
     }
 
@@ -339,9 +369,11 @@ impl SceneView {
             })
             .collect();
         let mut taps = Vec::new();
-        if let Some(dragged) = presses.iter().position(|it| it.drag.is_dragging()) {
+        let dragged = presses.iter().position(|it| it.drag.is_dragging());
+        let is_drag = dragged.is_some();
+        if let Some(dragged) = dragged {
             // Nothing on the page takes the end of a drag for a click, but the
-            // pagers around it can still take it for a tap.
+            // pagers around it can still take it for a tap, and a banner can leave.
             cx.stop_propagation();
             taps = presses.split_off(dragged + 1);
         } else {
@@ -361,6 +393,9 @@ impl SceneView {
         }
         for press in taps {
             self.tap(&press, Under::Page, position, window, cx);
+        }
+        if is_drag {
+            self.let_go_of_banner(false, window, cx);
         }
         cx.notify();
     }

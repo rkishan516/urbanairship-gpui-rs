@@ -145,6 +145,7 @@ The view in front, under the pointer, decides what a press can be:
 | the page and what it shows. Also words and boxes that have a tap of their own, videos, custom views and the gaps between the numbers of a `score` | yes | yes | yes |
 | a button, a checkbox, a radio button, a toggle, a number of a `score`, also a disabled one, and a link | yes | yes | no |
 | a `text_input` or `dropdown_input` | no | yes | no |
+| a scroll bar, which scrolls all the same | no | yes | yes |
 | a view over the pager, a `web_view`, a YouTube or Vimeo video | no | no | no |
 
 - The end of a drag of the pages presses nothing. Any other press on a button still presses it, whatever else it was,
@@ -154,6 +155,9 @@ The view in front, under the pointer, decides what a press can be:
 - A link on the pages opens if the press begins and ends on it and does not drag the pages, so up to 8 px. Pages that
   cannot be dragged but wait for a gesture open it after any way.
 - A view of the host keeps a press for itself if it stops the event.
+- A banner with pages follows a drag up and down while its pages follow it to the side. One drag can turn a page and
+  close the banner.
+- A press goes on outside the window, and when the window loses the focus.
 - A video file with controls keeps the mouse where `airship-webview` plays it. On the web a press on it counts for
   the page too.
 

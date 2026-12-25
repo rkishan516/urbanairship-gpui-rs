@@ -211,12 +211,16 @@ impl SceneView {
         } else {
             (Axis::Horizontal, Way::Right)
         };
+        let node = view.id;
         let region = ScrollArea::new(part_id(view.id, "scroll"), axis, &state, window, cx)
             .fill_height(inside.height.is_known())
             .rtl(self.is_rtl())
             .bar_width(self.host_style.scrollbar_width)
             .bar_colors(self.host_style.scrollbar_colors)
             .focus_ring(scroll_ring())
+            .on_bar(cx.listener(move |this, press, window, cx| {
+                this.press_bar(node, *press, window, cx);
+            }))
             .when_some(child, ScrollArea::child);
         let handle = state.handle().clone();
         let travel = Travel {
