@@ -334,10 +334,13 @@ class Pictures(unittest.TestCase):
 
         code, report, err = self.compare(self.letters(dark), self.letters(red), *limits)
         self.assertEqual((code, report["verdict"]), (1, "above"))
+        word = {"x": 34, "y": 22, "w": 24, "h": 9, "elsewhere": 0,
+                "reference": "#1a1a1a", "candidate": "#ff0000", "distance": 229}
         self.assertEqual(
             report["ink"]["texts"],
             [{"kind": "label", "text": "text", "x": 30, "y": 20, "w": 40, "h": 12,
               "letters": {"off": 0, "elsewhere": 0},
+              "words": {"count": 1, "worst_elsewhere": word, "worst_distance": word},
               "reference": "#1a1a1a", "candidate": "#ff0000", "distance": 229}],
         )
         self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
@@ -628,6 +631,31 @@ class Pictures(unittest.TestCase):
                 )
                 self.assertEqual(code, 0, err)
 
+    def test_a_ring_of_two_colours_is_held_against_the_same_line_of_the_other(self):
+        """The focus ring of a browser: a dark line between two light ones."""
+        def ringed(dark=(16, 16, 16), by=0, light=WHITE):
+            def around(room, colour):
+                return (40 - room + by, 30 - room, 60 + 2 * room, 30 + 2 * room, colour)
+            return picture((20, 10, 100, 70, (90, 90, 90)), around(4, light), around(3, dark),
+                           around(1, light), around(0, (90, 90, 90)))
+
+        shown = self.save("tree.json", tree(("container", 40, 30, 60, 30, True)))
+        for name, other, code, said in (
+            ("itself", ringed(), 0, None),
+            ("a pixel further", ringed(by=1), 0, None),
+            ("another dark line", ringed(dark=(200, 16, 16)), 1, "is 184 off (#101010, #c81010)"),
+            ("other light lines", ringed(light=(255, 200, 40)), 1,
+             "is 215 off (#ffffff, #ffc828)"),
+        ):
+            with self.subTest(name=name):
+                found, _report, err = self.compare(
+                    ringed(), other, "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+
+                self.assertEqual(found, code, err)
+                if said:
+                    self.assertIn(said, err)
+
     def test_a_small_control_or_picture_that_shows_something_else_is_above(self):
         """Its pixels are a small share of the picture and a large one of the node."""
         def box(*blocks):
@@ -671,6 +699,32 @@ class Pictures(unittest.TestCase):
 
         self.assertLess(report["pictures"][0]["share"], 0.02, err)
 
+    def test_a_mark_that_no_node_names_is_above(self):
+        shown = self.save("tree.json", tree(("label", 24, 12, 40, 12, True)))
+        bar = (90, 20, 9, 40)
+        for one, other, place in (
+            (picture((60, 50, 6, 6, (0, 120, 215))), picture(), (60, 50, 6, 6)),
+            (picture(), picture((60, 50, 6, 6, (0, 120, 215))), (60, 50, 6, 6)),
+            (picture((*bar, (128, 128, 128))), picture((*bar, (190, 128, 128))), bar),
+        ):
+            with self.subTest(place=place):
+                code, report, err = self.compare(
+                    one, other, "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+                self.assertEqual(code, 1, err)
+                x, y, w, h = place
+                self.assertIn(f"something else is drawn in {w}x{h} at {x},{y}", err)
+                self.assertEqual([[mark[side] for side in "xywh"] for mark in report["marks"]],
+                                 [list(place)])
+
+    def test_a_block_one_pixel_off_is_no_mark(self):
+        shown = self.save("tree.json", tree(("label", 24, 12, 40, 12, True)))
+        code, report, err = self.compare(
+            picture((60, 40, 20, 20, (0, 120, 215))), picture((61, 41, 20, 20, (0, 120, 215))),
+            "--reference-tree", shown, "--max-ink-distance", "32",
+        )
+        self.assertEqual((code, report["marks"]), (0, []), err)
+
     def test_words_over_a_picture_are_not_part_of_it(self):
         shown = self.save("tree.json", tree(
             ("image", 20, 10, 80, 60, True), ("label", 30, 20, 40, 20, True),
@@ -713,6 +767,43 @@ class Pictures(unittest.TestCase):
 
         self.assertEqual(code, 0, err)
         self.assertEqual(report["ink"]["texts"][0]["letters"], {"off": 1, "elsewhere": 0})
+
+    def words(self, changed=None, ink=(0, 0, 0), width=1, lean=0, strokes=4):
+        """A picture with a long label of three lines. One of its words may be another one, and
+        0 strokes leave it out."""
+        drawn = []
+        for word in range(36):
+            is_changed = word == changed
+            left, top = 24 + 24 * (word % 12), 20 + 16 * (word // 12)
+            for stroke in range(strokes if is_changed else 4):
+                for row in range(10):
+                    drawn.append((
+                        left + 4 * stroke + (lean * (9 - row) // 9 if is_changed else 0),
+                        top + row, width if is_changed else 1, 1, ink if is_changed else (0, 0, 0)))
+        made = Image.new("RGB", (320, 80), WHITE)
+        for x, y, w, h, colour in drawn:
+            made.paste(colour, (x, y, x + w, y + h))
+        return made
+
+    def test_one_word_of_a_long_label_that_is_another_is_above(self):
+        shown = self.save("tree.json", tree(("label", 22, 18, 290, 48, True)))
+        limits = ("--reference-tree", shown, "--max-ink-distance", "32")
+        place = 'the word at 142, 34 of label "text"'
+        for changed, message in (
+            ({"strokes": 0}, f"the ink of {place} is 255 off (#000000, no ink)"),
+            ({"ink": (90, 0, 0)}, f"the ink of {place} is 90 off (#000000, #5a0000)"),
+            ({"width": 2}, f"the letters of {place} have another shape: "),
+            ({"lean": 3}, f"the letters of {place} have another shape: "),
+        ):
+            with self.subTest(changed=changed):
+                code, report, err = self.compare(
+                    self.words(), self.words(changed=17, **changed), *limits)
+
+                self.assertEqual(code, 1, err)
+                self.assertEqual([message in it for it in report["above"]], [True], err)
+
+        code, _report, err = self.compare(self.words(), self.words(changed=17), *limits)
+        self.assertEqual(code, 0, err)
 
     def test_the_letters_at_the_top_of_a_high_input_are_judged(self):
         shown = self.save("tree.json", tree(("input", 22, 12, 76, 56, True)))

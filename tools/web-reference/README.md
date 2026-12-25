@@ -345,7 +345,7 @@ This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `ar
     "font_weight": 700, "radius": 0, "opacity": 1 } ] }
 ```
 
-The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read is `null`. The nodes are in drawing order.
+The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read, or that the kind does not have, is `null`. The `text` of a control without an accessible name is empty. The nodes are in drawing order.
 
 The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on. The other formatted parts are no nodes. A link that begins and ends on different lines is as wide as its words, without the blank at the end of a line.
 
@@ -355,7 +355,7 @@ The tool walks the elements the SDK added to the page, shadow roots and same-ori
 
 `visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out.
 
-`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius.
+`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius. A radius of more than half the shorter side is written as that half, because the browser draws no more. A button that draws no words has `color` null, also when it has a name that is read out.
 
 ## What was measured
 
