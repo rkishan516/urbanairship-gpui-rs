@@ -38,7 +38,7 @@ fn a_click_on_a_message_closes_it_and_reaches_the_server(cx: &mut TestAppContext
 
 #[gpui::test]
 fn older_messages_are_drawn_too(cx: &mut TestAppContext) {
-    let mut app = World::new().launch(cx);
+    let mut app = World::with_samples().launch(cx);
     app.track("booking_confirmed");
     app.until_seen("shade");
     app.until("picture", |app| {

@@ -35,7 +35,15 @@ pub struct World {
 }
 
 impl World {
+    /// Without messages. A story among them would open at some moment and take the keyboard.
     pub fn new() -> Self {
+        let world = Self::with_samples();
+        world.set_messages(json!([]));
+        world
+    }
+
+    /// With the messages that the server has by itself.
+    pub fn with_samples() -> Self {
         let runtime = Runtime::new().unwrap();
         let start = runtime.run(async { Ok(MockServer::start().await.unwrap()) });
         Self {
