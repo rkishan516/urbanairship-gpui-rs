@@ -48,7 +48,7 @@ fn an_immediate_form_enables_submit_once_it_is_answered() {
 
 #[test]
 fn a_form_reports_its_display_once() {
-    let mut stage = Stage::waiting(form("immediate", vec![submit()]));
+    let mut stage = Stage::waiting(form("immediate", vec![text("name", "text", false)]));
     stage.send(SceneEvent::Displayed);
     assert_eq!(
         stage.take_reports(),

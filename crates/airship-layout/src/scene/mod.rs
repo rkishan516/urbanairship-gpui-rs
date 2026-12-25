@@ -170,6 +170,7 @@ impl SceneState {
             SceneEvent::Tick(elapsed) => self.tick(elapsed),
             SceneEvent::EnvironmentChanged(host) => {
                 self.environment = self.layout.environment(host);
+                self.forget_unseen_fields();
             }
             SceneEvent::Tapped(node) => self.tap(node),
             SceneEvent::LinkTapped(url) => self.effects.push(SceneEffect::OpenUrl(url)),
@@ -203,6 +204,7 @@ impl SceneState {
             }
             SceneEvent::TextInferenceChanged { is_available } => {
                 self.text_inference = Some(is_available);
+                self.forget_unseen_fields();
             }
             SceneEvent::TextInferred { request, output } => self.text_inferred(request, output),
             SceneEvent::AsyncViewLoaded {
@@ -316,13 +318,7 @@ impl SceneState {
                 has_changed = true;
             }
         }
-        for form in 0..self.forms.len() {
-            let it = &self.forms[form];
-            if !it.is_child && !it.is_display_reported && self.is_shown(it.node) {
-                self.report_form_display(form);
-                has_changed = true;
-            }
-        }
+        has_changed |= self.refresh_displayed_forms(None);
         for view in 0..self.async_views.len() {
             let it = &self.async_views[view];
             if it.phase == AsyncViewPhase::Idle && self.is_shown(it.node) {
@@ -366,13 +362,11 @@ impl SceneState {
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {
         let pager = origin.scope.pager.or(self.latest_pager);
-        let own_form = origin.scope.form.map(|it| self.reporting_form(it));
-        let form = own_form.or(self.latest_form);
         LayoutContext {
             cause: self.cause,
             pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
             button_identifier: origin.button.clone(),
-            form: form.map(|it| self.form_context(it)),
+            form: self.latest_form.map(|it| self.form_context(it)),
         }
     }
 

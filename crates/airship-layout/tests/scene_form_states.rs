@@ -7,21 +7,12 @@ mod support;
 
 use airship_layout::model::AttributeValue;
 use airship_layout::scene::{FieldStatus, FormStatus, InputVerdict, SceneEffect, SceneEvent};
-use serde_json::{Map, Value, json};
-use support::form::{checkbox, form, form_result, radio, score, sms, submit, text, toggle};
+use serde_json::{Value, json};
+use support::form::{
+    MODES, answers, check, checkbox, form, form_result, form_status, radio, ran, save, score, sms,
+    submit, text, toggle, tour, traced, with,
+};
 use support::stage::{Stage, button, column, label, setter, with_state};
-
-const MODES: [&str; 2] = ["on_demand", "immediate"];
-
-/// A button that validates the form, and one that hands it in. The status of the
-/// form switches neither off.
-fn check() -> Value {
-    button("check", json!({ "button_click": ["form_validate"] }))
-}
-
-fn save() -> Value {
-    button("save", json!({ "button_click": ["form_submit"] }))
-}
 
 fn choices(identifier: &str, required: bool, options: &[&str]) -> Value {
     json!({
@@ -55,34 +46,6 @@ fn toggle_layout(identifier: &str, required: bool) -> Value {
     })
 }
 
-fn with(mut view: Value, extra: Value) -> Value {
-    let Value::Object(extra) = extra else {
-        panic!("not an object");
-    };
-    view.as_object_mut().unwrap().extend(extra);
-    view
-}
-
-/// Lets a view leave a trace of its validation signals, see [`ran`].
-fn traced(view: Value) -> Value {
-    let name = view["identifier"].as_str().unwrap().to_owned();
-    let trace = |signal: &str| json!({ "actions": { "ran": format!("{name} {signal}") } });
-    with(
-        view,
-        json!({
-            "on_edit": trace("edit"), "on_valid": trace("valid"), "on_error": trace("error"),
-        }),
-    )
-}
-
-/// The signals that ran since the last look, in their order.
-fn ran(stage: &mut Stage) -> Vec<String> {
-    let names = stage.take_actions().into_iter();
-    names
-        .map(|it| it["ran"].as_str().unwrap().to_owned())
-        .collect()
-}
-
 /// What Airship is told since the last look, and whether the context calls the
 /// form handed in. A tap goes by the name of its button.
 fn told(stage: &mut Stage) -> Vec<(String, bool)> {
@@ -100,18 +63,8 @@ fn told(stage: &mut Stage) -> Vec<(String, bool)> {
         .collect()
 }
 
-fn form_status(stage: &Stage, inside: &str) -> FormStatus {
-    stage.scene.form_status(stage.id(inside)).unwrap()
-}
-
 fn field_status(stage: &Stage, name: &str) -> FieldStatus {
     stage.scene.field_status(stage.id(name)).unwrap()
-}
-
-/// What the state says of the answers of the form around `inside`.
-fn answers(stage: &Stage, inside: &str) -> Map<String, Value> {
-    let data = &stage.state(inside)["$forms"]["current"]["data"];
-    data["children"].as_object().unwrap().clone()
 }
 
 fn choose_score(stage: &mut Stage, name: &str, score: i64) {
@@ -122,21 +75,6 @@ fn choose_score(stage: &mut Stage, name: &str, score: i64) {
 fn choose_option(stage: &mut Stage, name: &str, index: usize) {
     let dropdown = stage.id(name);
     stage.send(SceneEvent::OptionSelected { dropdown, index });
-}
-
-/// Two pages, and buttons that turn them.
-fn tour(first: Value, second: Value) -> Value {
-    json!({
-        "type": "pager_controller", "identifier": "tour",
-        "view": column(vec![
-            json!({ "type": "pager", "items": [
-                { "identifier": "one", "view": first },
-                { "identifier": "two", "view": second },
-            ] }),
-            button("next", json!({ "button_click": ["pager_next"] })),
-            button("back", json!({ "button_click": ["pager_previous"] })),
-        ]),
-    })
 }
 
 /// One input of every kind.

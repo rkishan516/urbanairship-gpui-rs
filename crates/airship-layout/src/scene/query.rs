@@ -76,6 +76,12 @@ impl SceneState {
         visibility.default != is_inverted
     }
 
+    /// Whether the view and everything around it is switched on, on whatever page
+    /// it is. The Web SDK builds all pages of a pager at once.
+    pub(super) fn is_built(&self, node: NodeId) -> bool {
+        self.up_from(node).all(|it| self.is_visible(it))
+    }
+
     /// Whether the view and everything around it is visible and on a page that
     /// shows.
     pub fn is_shown(&self, node: NodeId) -> bool {

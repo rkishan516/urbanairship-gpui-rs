@@ -275,6 +275,10 @@ The host gets the number as it was typed.
 In a pager without `branching`, the fields of every page up to the current one count, also of pages that
 a jump left out. With `branching` only the pages on the way taken count.
 
+A field that `visibility` switches off, itself or a view around it, is no part of its form until it is
+switched on for the first time. After that it stays and keeps its answer. It runs `on_valid` and
+`on_error` only while it is on, and once more when it comes back to a form with a verdict.
+
 Two fields of a form should not share an identifier. If they do, one that the user changed counts,
 and one that was left alone does not replace it.
 
@@ -334,10 +338,14 @@ does, and reports them with it. View state never has `registration` or `ai_infer
 The page view goes out before the completion it causes. A dismissal reports the resolution, then a
 summary for each pager. A timeout has no summaries.
 
+A form reports its display when it has its first field, on whatever page. One inside another form
+goes first. A form that was switched off itself reports it again when it comes back. A form without any
+field never does.
+
 The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
-and `form {identifier, submitted, type, response_type}`. What happens in a form without a `submit` of
-its own names the form around it. The button of a tap is only in `LayoutContext::button_identifier`,
-because web does not send it.
+and `form {identifier, submitted, type, response_type}`. The form is the one that was displayed or
+handed in last, also for a tap inside another one, as on web. The button of a tap is only in
+`LayoutContext::button_identifier`, because web does not send it.
 
 ## Content that loads later
 

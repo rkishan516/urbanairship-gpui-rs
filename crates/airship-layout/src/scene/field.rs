@@ -28,6 +28,9 @@ pub(super) struct Field {
     pub settled_at: Duration,
     /// The view that carries the handlers. Absent for a child form.
     pub node: Option<NodeId>,
+    /// Whether its view was switched on at least once. Until then the field is
+    /// no part of its form.
+    pub has_joined: bool,
     /// What the input asks of the app's model. Only number, text and
     /// multiline inputs of a form ask.
     pub ai_inference: Option<AiInference>,
@@ -159,6 +162,7 @@ impl Field {
             check: Check::Idle,
             settled_at: Duration::ZERO,
             node: None,
+            has_joined: false,
             ai_inference: None,
             inference: Inference::Idle,
             answered: None,
