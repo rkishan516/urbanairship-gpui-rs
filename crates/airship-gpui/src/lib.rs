@@ -81,10 +81,10 @@
 //! }
 //! ```
 //!
-//! Pushes arrive only while the app runs. Without `system_notifications` they are cards in the
-//! window, see [`Notifications`]. F6 moves the keyboard to the cards and back, wherever
-//! [`FocusScope`](ui::FocusScope) moves it with tab. [`FocusNotifications`] is the action, for
-//! another key.
+//! Pushes arrive only while the app runs. By default they are notifications of the system on
+//! Windows and cards in the window elsewhere, see [`Notifications`]. F6 moves the keyboard to the
+//! cards and back, wherever [`FocusScope`](ui::FocusScope) moves it with tab.
+//! [`FocusNotifications`] is the action, for another key.
 //!
 //! # Using the SDK
 //!

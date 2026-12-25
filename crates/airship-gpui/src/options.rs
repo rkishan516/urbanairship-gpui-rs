@@ -53,7 +53,6 @@ pub enum Notifications {
     /// which the user can see it counts: a push that comes while the window is hidden or another
     /// app is in front waits. The time starts again when the pointer or the keyboard was on the
     /// cards. There are at most 20, and the oldest gives way.
-    #[default]
     InApp,
     /// The system. The id and the name tell it which app they come from. On macOS the app has
     /// to run from a bundle.
@@ -67,6 +66,19 @@ pub enum Notifications {
     SystemSharedWithApp,
     /// The app, which follows [`Push::events`](crate::Push::events).
     App,
+    /// The system where the SDK reaches it without help from the app, and the cards of
+    /// [`InApp`](Self::InApp) everywhere else. A browser shows a push as a notification of the
+    /// system, so this is the default.
+    ///
+    /// Today the system is Windows, for an app outside a package. The notifications come under
+    /// the name of the program. Windows shows only those of an app it knows, so before the first
+    /// one the SDK writes that name to `Software\Classes\AppUserModelId` in the registry of the
+    /// user. [`System`](Self::System) gives the id and the name instead. Both draw the icon, the
+    /// image and the buttons of the push, and the notification makes the sound of the system.
+    ///
+    /// On GPUI's test platform nothing reaches the system, and the cards stand in.
+    #[default]
+    Automatic,
 }
 
 /// The few words that this crate says itself.
