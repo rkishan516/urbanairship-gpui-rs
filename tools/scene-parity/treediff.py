@@ -284,12 +284,13 @@ def pair_up(reference, candidate, room):
 
     # The same kind at the same place, whatever the text.
     near = sorted(
-        ((overlap(reference.rects[a], candidate.rects[b]), a, b)
+        ((overlap(reference.rects[a], candidate.rects[b]),
+          not are_filled_alike(reference, a, candidate, b), a, b)
          for a in free_reference for b in free_candidate
          if reference.kinds[a] == candidate.kinds[b]),
-        key=lambda entry: (-entry[0], entry[1], entry[2]),
+        key=lambda entry: (-entry[0], *entry[1:]),
     )
-    for share, a, b in near:
+    for share, _, a, b in near:
         if share >= SAME_PLACE and a in free_reference and b in free_candidate:
             found.append((a, b, False))
             free_reference.remove(a)
@@ -332,21 +333,31 @@ def may_pair(reference, a, candidate, b):
             or overlap(one, other) >= SAME_PLACE)
 
 
+def are_filled_alike(reference, a, candidate, b):
+    """Whether both have a fill or both have none. The lines of a focus ring lie at the place of
+    the box they surround, and only the fill tells them from it."""
+    one, other = (colour(side.nodes[at].get("background"))
+                  for side, at in ((reference, a), (candidate, b)))
+    return (one is None) == (other is None)
+
+
 def in_order(reference, candidate):
     """The most pairs of equal kind and text that keep the order of both sides. Among equally
-    many, the most with a text, then the ones whose rectangles lie closest."""
+    many, the most with a text, then the most that are filled alike, then the ones whose rectangles
+    lie closest."""
     rows, columns = len(reference.nodes), len(candidate.nodes)
-    nothing = (0, 0, 0.0)
+    nothing = (0, 0, 0, 0.0)
     best = [[nothing] * (columns + 1) for _ in range(rows + 1)]
     step = [[None] * (columns + 1) for _ in range(rows + 1)]
     for a in range(rows - 1, -1, -1):
         for b in range(columns - 1, -1, -1):
             choices = []
             if may_pair(reference, a, candidate, b):
-                count, texts, near = best[a + 1][b + 1]
+                count, texts, alike, near = best[a + 1][b + 1]
                 gained = (
                     count + 1,
                     texts + (1 if reference.texts[a] else 0),
+                    alike + are_filled_alike(reference, a, candidate, b),
                     near + closeness(reference.rects[a], candidate.rects[b]),
                 )
                 choices.append((gained, "pair"))

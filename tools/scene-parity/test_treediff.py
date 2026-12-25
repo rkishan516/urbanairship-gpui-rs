@@ -501,6 +501,17 @@ class Trees(unittest.TestCase):
                 self.assertEqual((code, [it["in"] for it in report["rings"]]), (0, ["both"]), err)
                 self.assertIn("1 focus ring in both, whose look compare.py judges", err)
 
+    def test_the_lines_around_a_card_are_not_taken_for_the_card(self):
+        page = {"x": 40, "y": 0, "w": 400, "h": 640}
+        card = node("container", None, *page.values(), background="#000000ff", radius=11)
+        lines = [node("container", None, 40 - by, -by, 400 + 2 * by, 640 + 2 * by, radius=4)
+                 for by in (2, 0)]
+        web = {**tree(card), "rings": [{**page, **AUTO}]}
+        code, report, err = self.diff(web, tree(*lines, card))
+        self.assertEqual((code, [it["in"] for it in report["rings"]]), (0, ["both"]), err)
+        code, _, err = self.diff(web, tree(*lines, {**card, "background": "#303030ff"}))
+        self.assertEqual(code, 1, err)
+
     def test_a_focus_ring_excuses_no_other_box(self):
         for outline, rooms, left in (
             (AUTO, (3, 2, 1), ["q3"]), (AUTO, (3,), ["q3"]), (OF_THE_PAGE, (4, 2), ["q2"]),
