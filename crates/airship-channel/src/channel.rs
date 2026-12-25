@@ -32,6 +32,13 @@ impl Channel {
         state.channel.id.is_some() || state.channel.wanted
     }
 
+    /// Also true while a channel that the server lost is being replaced.
+    pub(crate) fn exists(&self) -> bool {
+        let state = self.engine().state();
+        let channel = &state.channel;
+        channel.id.is_some() || (channel.wanted && channel.lost)
+    }
+
     /// Waits until the channel exists. Does not create it.
     pub async fn wait_for_id(&self) -> Result<ChannelId> {
         self.engine()

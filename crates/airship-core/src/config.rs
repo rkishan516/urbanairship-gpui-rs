@@ -115,7 +115,8 @@ pub struct Config {
     pub request_timeout: Duration,
     /// When true, a custom event that is tracked while there is no channel waits for one and is
     /// sent then. When false, tracking it fails with `Error::MissingChannel`, as the Web SDK
-    /// refuses a custom event while no channel is registered.
+    /// refuses a custom event while no channel is registered. An event waits in both cases while
+    /// the SDK replaces a channel that the server lost.
     pub custom_events_wait_for_channel: bool,
 }
 
@@ -182,7 +183,8 @@ impl ConfigBuilder {
         remote_data_refresh_interval: Duration,
         request_timeout: Duration,
         /// Lets a custom event that is tracked while there is no channel wait for one. Without
-        /// it the event is refused with `Error::MissingChannel`, as on the web.
+        /// it the event is refused with `Error::MissingChannel`, as on the web, unless the SDK is
+        /// replacing a channel that the server lost.
         custom_events_wait_for_channel: bool,
     }
 
