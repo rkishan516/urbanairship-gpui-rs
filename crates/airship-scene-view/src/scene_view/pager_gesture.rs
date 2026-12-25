@@ -4,11 +4,10 @@ use std::mem;
 use std::time::Instant;
 
 use airship_layout::model::{
-    AccessibilityActionKind, Direction, GestureKind, MediaType, NodeId, Outcome, Pager, View,
-    ViewKind,
+    AccessibilityActionKind, Direction, GestureKind, MediaType, NodeId, Outcome, Pager,
+    PagerPlayback, View, ViewKind,
 };
-use airship_layout::report::Report;
-use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
+use airship_layout::scene::{SceneEvent, SceneState};
 use airship_ui::{BarPress, DrawnText};
 use gpui::{
     App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
@@ -106,7 +105,7 @@ enum Hold {
     /// It will if it goes on. The pager has a gesture for that.
     Waits { _until: Task<()> },
     /// The scene knows of it.
-    Runs,
+    Runs { has_paused: bool },
 }
 
 impl PagerPress {
@@ -126,7 +125,7 @@ impl PagerPress {
 
 /// What the end of `hold` is to the scene.
 fn released(pager: NodeId, hold: &Hold) -> Option<SceneEvent> {
-    matches!(hold, Hold::Runs).then_some(SceneEvent::PagerHeld {
+    matches!(hold, Hold::Runs { .. }).then_some(SceneEvent::PagerHeld {
         pager,
         is_pressed: false,
     })
@@ -280,14 +279,26 @@ impl SceneView {
     }
 
     fn start_hold(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        let was_paused = self.is_paused(node);
         if let Some(press) = self.press_on(node) {
-            press.hold = Hold::Runs;
+            press.hold = Hold::Runs { has_paused: false };
             let event = SceneEvent::PagerHeld {
                 pager: node,
                 is_pressed: true,
             };
             self.apply(event, window, cx);
+            let is_paused = self.is_paused(node);
+            // The press is over if the hold has closed the scene.
+            if let Some(press) = self.press_on(node) {
+                press.hold = Hold::Runs {
+                    has_paused: is_paused && !was_paused,
+                };
+            }
         }
+    }
+
+    fn is_paused(&self, node: NodeId) -> bool {
+        self.state.pager(node).is_some_and(|it| it.is_paused)
     }
 
     fn press_on(&mut self, node: NodeId) -> Option<&mut PagerPress> {
@@ -466,22 +477,15 @@ impl SceneView {
     }
 
     /// Ends the presses, because the banner around the pagers follows the pointer from now on.
-    /// They were no gestures then. The Web SDK runs no release of a hold either, but it leaves a
-    /// story that the hold has paused still for ever.
+    /// They were no gestures then, and no release of a hold runs. The Web SDK leaves a story that
+    /// the hold has paused still for ever. Here it goes on if the release would let it.
     pub(crate) fn give_up_presses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for press in mem::take(&mut self.pager_presses) {
-            let end = released(press.pager, &press.hold);
-            let Some(end) = end.filter(|_| self.resumes_on_release(press.pager)) else {
-                continue;
-            };
-            let mut effects = self.catch_up(cx.background_executor().now());
-            let is_gesture = |it: &SceneEffect| {
-                matches!(it, SceneEffect::Report { report, .. }
-                    if matches!(report, Report::GesturePerformed(_)))
-            };
-            let ended = self.state.apply(end).into_iter();
-            effects.extend(ended.filter(|it| !is_gesture(it)));
-            self.follow_state(effects, window, cx);
+            let pager = press.pager;
+            let has_paused = matches!(press.hold, Hold::Runs { has_paused: true });
+            if has_paused && self.resumes_on_release(pager) {
+                self.apply(SceneEvent::PagerResumed(pager), window, cx);
+            }
         }
     }
 
@@ -490,7 +494,10 @@ impl SceneView {
         gestures.iter().any(|it| match &it.kind {
             GestureKind::Hold { release, .. } => {
                 let mut outcomes = release.iter();
-                outcomes.any(|it| matches!(it, Outcome::PagerPlayback { .. }))
+                outcomes.any(|it| {
+                    matches!(it, Outcome::PagerPlayback { command }
+                        if *command != PagerPlayback::Pause)
+                })
             }
             _ => false,
         })

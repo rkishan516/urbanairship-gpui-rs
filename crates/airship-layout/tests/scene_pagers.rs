@@ -652,6 +652,75 @@ fn vertical_swipes_and_holds_run_gestures() {
     );
 }
 
+/// The host has taken the pointer for something else.
+#[test]
+fn a_story_goes_on_without_the_release_of_its_hold() {
+    let mut pages = pager(vec![page("one", ends_after(2.0)), plain("two")]);
+    pages["gestures"] = json!([gesture(
+        "hold",
+        json!({
+            "type": "hold",
+            "press_behavior": { "behaviors": ["pager_pause"] },
+            "release_behavior": { "behaviors": ["pager_resume", "dismiss"] },
+        })
+    )]);
+    let mut stage = Stage::new(controller(pages, vec![]));
+    let node = stage.id("pager");
+    stage.send(SceneEvent::PagerHeld {
+        pager: node,
+        is_pressed: true,
+    });
+    stage.wait(5.0);
+    assert_eq!(page_of(&stage), 0);
+    stage.take();
+    stage.send(SceneEvent::PagerResumed(node));
+    assert_eq!(stage.take(), []);
+    stage.wait(2.0);
+    assert_eq!(page_of(&stage), 1);
+    assert!(stage.scene.is_open());
+}
+
+/// Each sets a value and closes the scene. Both count, and what waits for both values runs once.
+#[test]
+fn events_of_one_press_count_together() {
+    let tap = |key: &str| {
+        gesture(
+            key,
+            json!({ "type": "swipe", "direction": key, "outcomes": [
+                { "type": "state_action", "action": { "type": "set", "key": key, "value": true } },
+                { "type": "dismiss" },
+            ] }),
+        )
+    };
+    let equals = |key: &str| json!({ "scope": [key], "value": { "equals": true } });
+    let mut pages = pager(vec![plain("one")]);
+    pages["gestures"] = json!([tap("up"), tap("down")]);
+    let mut view = controller(pages, vec![]);
+    view["state_triggers"] = json!([{
+        "identifier": "both",
+        "trigger_when_state_matches": { "and": [equals("up"), equals("down")] },
+        "on_trigger": { "outcomes": [{ "type": "airship_action", "actions": { "a": 1 } }] },
+    }]);
+    let mut stage = Stage::new(with_state(view));
+    stage.take();
+    let pager = stage.id("pager");
+    let swiped = [Swipe::Up, Swipe::Down].map(|swipe| SceneEvent::PagerSwiped { pager, swipe });
+    let effects = stage.scene.apply_all(swiped);
+    let happened: Vec<_> = effects
+        .iter()
+        .filter_map(|it| match it {
+            SceneEffect::Report { report, .. } if report.event_type() == "in_app_gesture" => report
+                .body()["gesture_identifier"]
+                .as_str()
+                .map(str::to_owned),
+            SceneEffect::RunActions { .. } => Some("actions".to_owned()),
+            SceneEffect::Dismiss { .. } => Some("end".to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(happened, ["up", "down", "end", "actions"]);
+}
+
 /// Asks for a pet, then shows the page for it, then the end.
 #[test]
 fn a_page_offers_commands_to_assistive_technology() {

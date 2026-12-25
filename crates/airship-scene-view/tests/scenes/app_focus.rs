@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use airship_layout::report::Resolution;
 use airship_scene_view::{SceneOptions, SceneView};
-use airship_ui::Button;
+use airship_ui::{Button, Modal};
 use gpui::{
-    Context, Entity, IntoElement, Modifiers, MouseButton, Render, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px,
+    Context, Entity, FocusHandle, IntoElement, Modifiers, MouseButton, Render, Role,
+    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +18,11 @@ use crate::support::{Host, focused_name, layout};
 /// Buttons of an app around some scenes.
 struct App {
     has_field: bool,
+    /// Shows a field that the app has the handle of.
+    has_extra: bool,
+    extra: FocusHandle,
+    /// Shows a dialog of the app over everything.
+    has_sheet: bool,
     scenes: Vec<Entity<SceneView>>,
     /// A scene of another window that this one tells about.
     watched: Option<Entity<SceneView>>,
@@ -43,8 +48,13 @@ impl Render for App {
             .child(own("Home"))
             .children(self.has_field.then(|| own("Field")))
             .child(own("Send"))
+            .children(self.has_extra.then(|| {
+                let field = div().id("Extra").role(Role::Button).aria_label("Extra");
+                field.track_focus(&self.extra).w(px(80.)).h(px(30.))
+            }))
             .children(slots.map(|scene| div().w(px(400.)).h(px(100.)).child(scene)))
             .child(own("Last"))
+            .children((self.has_sheet).then(|| Modal::new("sheet").child(own("Sheet"))))
     }
 }
 
@@ -57,10 +67,13 @@ struct Desk<'a> {
 impl<'a> Desk<'a> {
     fn new(cx: &'a mut TestAppContext) -> Self {
         cx.update(airship_scene_view::init);
-        let (app, cx) = cx.add_window_view(|window, _| {
+        let (app, cx) = cx.add_window_view(|window, cx| {
             window.activate_window();
             App {
                 has_field: true,
+                has_extra: false,
+                extra: cx.focus_handle(),
+                has_sheet: false,
                 scenes: vec![],
                 watched: None,
             }
@@ -119,6 +132,19 @@ impl<'a> Desk<'a> {
         self.cx.run_until_parked();
     }
 
+    fn change(&mut self, change: impl FnOnce(&mut App)) {
+        self.app.update(self.cx, |app, cx| {
+            change(app);
+            cx.notify();
+        });
+        self.wait();
+    }
+
+    fn blur(&mut self) {
+        self.cx.update(|window, cx| window.blur(cx));
+        self.wait();
+    }
+
     /// The app takes all scenes away at once.
     fn remove_all(&mut self) {
         self.app.update(self.cx, |app, cx| {
@@ -170,6 +196,8 @@ fn low(view: Value) -> Value {
 }
 
 type Present = fn(Value) -> Value;
+
+const KINDS: [(&str, Present); 3] = [("story", slot), ("dialog", dialog), ("banner", low)];
 
 const PAIRS: [(&str, Present, Present); 7] = [
     ("two stories", slot, slot),
@@ -262,10 +290,222 @@ fn a_scene_that_closes_leaves_the_user_where_they_are(cx: &mut TestAppContext) {
     }
 }
 
+/// The app gets the focus back when the scene closes, not again when it drops the view.
+#[gpui::test]
+fn a_scene_that_has_closed_moves_the_focus_no_more(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        for moves_on in [false, true] {
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let scene = desk.open(&present(story("a")));
+            desk.dismiss(std::slice::from_ref(&scene));
+            desk.wait();
+            assert_eq!(desk.stop(), "Field", "{kind}");
+            drop(scene);
+            desk.app.clone().update_in(desk.cx, |app, window, cx| {
+                window.blur(cx);
+                if moves_on {
+                    app.has_extra = true;
+                    window.focus(&app.extra, cx);
+                }
+                app.scenes.clear();
+                cx.notify();
+            });
+            desk.wait();
+            let expected = if moves_on { "Extra" } else { "null" };
+            assert_eq!(desk.stop(), expected, "{kind}");
+        }
+    }
+}
+
+/// The user is in the app, which drops the scene and moves on to a new field in one go.
+#[gpui::test]
+fn a_scene_that_goes_leaves_a_new_field_the_focus(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (kind, present) in [KINDS[0], KINDS[2]] {
+        for (when, closes, is_kept) in [
+            ("open", false, false),
+            ("closed", true, false),
+            ("closed and kept for a while", true, true),
+        ] {
+            let mut cx = cx.clone();
+            let mut desk = Desk::new(&mut cx);
+            let mut scene = Some(desk.open(&present(story("a"))));
+            desk.click("Home");
+            if closes {
+                desk.dismiss(&[scene.clone().unwrap()]);
+                desk.wait();
+            }
+            if is_kept {
+                desk.remove_all();
+            } else {
+                scene = None;
+            }
+            desk.app.clone().update_in(desk.cx, |app, window, cx| {
+                app.has_extra = true;
+                window.focus(&app.extra, cx);
+                app.scenes.clear();
+                drop(scene);
+                cx.notify();
+            });
+            desk.wait();
+            let stop = desk.stop();
+            if stop != "Extra" {
+                wrong.push(format!("{kind}, {when}: {stop}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The user has left the field while a story was open, and another scene comes and goes.
+#[gpui::test]
+fn a_scene_forgets_the_place_that_the_user_has_left(cx: &mut TestAppContext) {
+    let mut wrong = Vec::new();
+    for (kind, present) in KINDS {
+        for (goes_to, expected) in [(None, "null"), (Some("Home"), "Home")] {
+            for closes_story_first in [false, true] {
+                let (mut cx, mut other) = (cx.clone(), cx.clone());
+                let mut desk = Desk::new(&mut cx);
+                // The same in another window, where the user stays in the field.
+                let mut calm = Desk::new(&mut other);
+                let calm_story = calm.open(&slot(story("c")));
+                let story_a = desk.open(&slot(story("a")));
+                (0..4).for_each(|_| desk.wait());
+                desk.click("Home");
+                if goes_to.is_none() {
+                    desk.blur();
+                }
+                let scene = desk.open(&present(story("b")));
+                let mut scenes = [scene, story_a];
+                if closes_story_first {
+                    scenes.reverse();
+                }
+                for scene in scenes {
+                    desk.close(scene);
+                }
+                calm.close(calm_story);
+                let stops = (desk.stop(), calm.stop());
+                if stops != (expected.to_owned(), "Field".to_owned()) {
+                    wrong.push(format!(
+                        "{kind}, to {goes_to:?}, story first: {closes_story_first}: {stops:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[gpui::test]
+fn a_dialog_of_the_app_between_two_scenes_keeps_the_place_of_the_first(cx: &mut TestAppContext) {
+    for (kind, first) in [KINDS[0], KINDS[2]] {
+        let mut cx = cx.clone();
+        let mut desk = Desk::new(&mut cx);
+        let below = desk.open(&first(story("a")));
+        desk.change(|app| app.has_sheet = true);
+        let sheet = desk.stop();
+        let above = desk.open(&dialog(story("b")));
+        assert_ne!(desk.stop(), sheet, "{kind}");
+        desk.close(above);
+        assert_eq!(desk.stop(), sheet, "{kind}");
+        desk.change(|app| app.has_sheet = false);
+        desk.close(below);
+        assert_eq!(desk.stop(), "Field", "{kind}");
+    }
+}
+
+/// The user was in a field that has gone since, and not in the one from before.
+#[gpui::test]
+fn the_place_from_before_the_last_one_is_no_replacement(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let mut cx = cx.clone();
+        let mut desk = Desk::new(&mut cx);
+        let _below = desk.open(&slot(story("a")));
+        desk.change(|app| app.has_extra = true);
+        desk.app
+            .clone()
+            .update_in(desk.cx, |app, window, cx| window.focus(&app.extra, cx));
+        let above = desk.open(&present(story("b")));
+        desk.change(|app| app.has_extra = false);
+        desk.close(above);
+        let stop = desk.stop();
+        assert!(!["Field", "null"].contains(&&*stop), "{kind}: {stop}");
+    }
+}
+
+/// The app keeps the view.
+#[gpui::test]
+fn a_scene_that_is_not_drawn_any_more_gives_the_focus_back(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let mut cx = cx.clone();
+        let mut desk = Desk::new(&mut cx);
+        let kept = desk.open(&present(story("a")));
+        desk.remove_all();
+        assert_eq!(desk.stop(), "Field", "{kind}");
+        desk.blur();
+        drop(kept);
+        desk.wait();
+        assert_eq!(desk.stop(), "null", "{kind}, dropped");
+    }
+}
+
+#[gpui::test]
+fn a_scene_that_moves_leaves_the_focus_to_the_window_it_was_in(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let (mut first, mut second) = (cx.clone(), cx.clone());
+        let mut one = Desk::new(&mut first);
+        let mut two = Desk::new(&mut second);
+        let scene = one.open(&present(story("a")));
+        one.app.update(one.cx, |app, cx| {
+            app.scenes.clear();
+            cx.notify();
+        });
+        two.change(|app| app.scenes.push(scene.clone()));
+        one.wait();
+        assert_eq!(one.stop(), "Field", "{kind}");
+        two.close(scene);
+        assert_eq!(
+            (one.stop(), two.stop()),
+            ("Field".into(), "Field".into()),
+            "{kind}"
+        );
+    }
+}
+
+#[gpui::test]
+fn two_windows_that_drop_their_scenes_at_once_have_the_focus_back(cx: &mut TestAppContext) {
+    for (kind, present) in KINDS {
+        let (mut first, mut second) = (cx.clone(), cx.clone());
+        let mut one = Desk::new(&mut first);
+        let mut two = Desk::new(&mut second);
+        // The test keeps the scenes, so only that nothing draws them is their end.
+        let _kept = [
+            one.open(&present(story("a"))),
+            two.open(&present(story("b"))),
+        ];
+        let apps = [one.app.clone(), two.app.clone()];
+        cx.update(|cx| {
+            for app in apps {
+                app.update(cx, |app, cx| {
+                    app.scenes.clear();
+                    cx.notify();
+                });
+            }
+        });
+        one.wait();
+        two.wait();
+        assert_eq!(
+            (one.stop(), two.stop()),
+            ("Field".into(), "Field".into()),
+            "{kind}"
+        );
+    }
+}
+
 /// The app closes all scenes in one go, or takes them away.
 fn close_at_once(first: usize, cx: &mut TestAppContext) {
     let mut wrong = Vec::new();
-    let kinds: [(&str, Present); 3] = [("story", slot), ("dialog", dialog), ("banner", low)];
     let orders = [
         [0, 1, 2],
         [0, 2, 1],
@@ -274,9 +514,9 @@ fn close_at_once(first: usize, cx: &mut TestAppContext) {
         [2, 0, 1],
         [2, 1, 0],
     ];
-    let (a, first) = kinds[first];
-    for (b, second) in kinds {
-        for (c, third) in kinds {
+    let (a, first) = KINDS[first];
+    for (b, second) in KINDS {
+        for (c, third) in KINDS {
             for has_field in [true, false] {
                 for order in orders.map(Some).into_iter().chain([None]) {
                     let mut cx = cx.clone();

@@ -181,15 +181,28 @@ impl SceneState {
     /// `SceneEvent::Gone` only time goes by, with all that follows from it, and
     /// after that nothing happens.
     pub fn apply(&mut self, event: SceneEvent) -> Vec<SceneEffect> {
-        let is_heard = match &self.life {
-            Life::Open => true,
-            Life::Leaving { .. } => matches!(event, SceneEvent::Tick(_) | SceneEvent::Gone),
-            Life::Over => false,
-        };
+        self.apply_all([event])
+    }
+
+    /// Applies events that one act of the user is, such as a tap on a pager that is on a page of
+    /// another one. What follows from them runs after the last of them, so each counts, also if
+    /// one closes the scene.
+    pub fn apply_all(&mut self, events: impl IntoIterator<Item = SceneEvent>) -> Vec<SceneEffect> {
+        let mut is_heard = false;
+        for event in events {
+            let is_for_now = match &self.life {
+                Life::Open => true,
+                Life::Leaving { .. } => matches!(event, SceneEvent::Tick(_) | SceneEvent::Gone),
+                Life::Over => false,
+            };
+            if is_for_now {
+                is_heard = true;
+                self.cause = event.cause();
+                self.event_began_at = self.clock;
+                self.handle(event);
+            }
+        }
         if is_heard {
-            self.cause = event.cause();
-            self.event_began_at = self.clock;
-            self.handle(event);
             self.run_to_rest();
             for (view, origin) in std::mem::take(&mut self.completing_views) {
                 self.report(Report::PageViewed(view), &origin);
@@ -229,6 +242,7 @@ impl SceneState {
             SceneEvent::PagerSwiped { pager, swipe } => self.swipe_pager(pager, swipe),
             SceneEvent::PagerTapped { pager, x, y } => self.tap_pager(pager, x, y),
             SceneEvent::PagerHeld { pager, is_pressed } => self.hold_pager(pager, is_pressed),
+            SceneEvent::PagerResumed(pager) => self.resume_pager(pager),
             SceneEvent::PageAccessibilityAction { pager, index } => {
                 self.run_page_accessibility_action(pager, index);
             }

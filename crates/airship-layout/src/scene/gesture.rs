@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use super::SceneState;
+use super::outcome::{Origin, Step, Work};
 use super::protocol::Swipe;
 use crate::model::{
-    Gesture, GestureKind, NodeId, Outcome, PagerStep, SwipeDirection, TapLocation, View, ViewKind,
+    Gesture, GestureKind, NodeId, Outcome, PagerPlayback, PagerStep, SwipeDirection, TapLocation,
+    View, ViewKind,
 };
 use crate::predicate::applies;
 use crate::report::{Interaction, Report};
@@ -136,13 +138,31 @@ impl SceneState {
         }
     }
 
+    pub(super) fn resume_pager(&mut self, node: NodeId) {
+        if let Some((_, index)) = self.pager_view(node) {
+            self.pagers[index].run_playback(PagerPlayback::Resume);
+        }
+    }
+
     fn perform(&mut self, node: NodeId, gesture: &Gesture, outcomes: &[Outcome]) {
         let origin = self.origin(node);
         let performed = Report::GesturePerformed(Interaction {
             identifier: gesture.identifier.clone(),
             reporting_metadata: gesture.reporting_metadata.clone(),
         });
-        self.enqueue_report(performed, &origin);
+        self.enqueue_gesture(performed, &origin);
         self.enqueue(outcomes, &origin);
+    }
+
+    /// Reports before the outcomes that already wait. Those are of the same press, and the Web SDK
+    /// reports all gestures of a press before it runs anything.
+    fn enqueue_gesture(&mut self, performed: Report, origin: &Origin) {
+        let mut waiting = self.queue.iter();
+        let first = waiting.position(|it| matches!(it.step, Step::Run(_)));
+        let report = Work {
+            step: Step::Report(performed),
+            origin: origin.clone(),
+        };
+        self.queue.insert(first.unwrap_or(self.queue.len()), report);
     }
 }
