@@ -1,7 +1,7 @@
 //! How pictures fill their boxes, and what is drawn around them.
 
 use airship_layout::model::AirshipLayout;
-use gpui::{TestAppContext, point, px};
+use gpui::{Pixels, Size, TestAppContext, point, px, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -23,6 +23,10 @@ fn media(extra: Value) -> Value {
 fn alone(view: Value) -> AirshipLayout {
     let size = json!({ "size": { "width": 100, "height": 40 } });
     layout(&modal(size, json!({}), view))
+}
+
+fn size_of(width: f32, height: f32) -> Size<Pixels> {
+    size(px(width), px(height))
 }
 
 /// `view` with a green background and a blue line of four points around it.
@@ -70,4 +74,23 @@ fn a_picture_has_no_line_around_it(cx: &mut TestAppContext) {
         line(cx, json!({ "type": "stack_image_view", "items": items })),
         BLUE
     );
+}
+
+#[gpui::test]
+fn a_picture_with_only_a_height_is_as_wide_as_its_proportions_say(cx: &mut TestAppContext) {
+    for parent in ["row", "column", "container"] {
+        let size = json!({ "width": "auto", "height": 30 });
+        let item = json!({ "view": media(json!({})), "size": size });
+        let view = match parent {
+            "row" => json!({ "type": "linear_layout", "direction": "horizontal", "items": [item] }),
+            "column" => {
+                json!({ "type": "linear_layout", "direction": "vertical", "items": [item] })
+            }
+            _ => json!({ "type": "container", "items": [merged(item, json!({
+                "position": { "horizontal": "start", "vertical": "top" }
+            }))] }),
+        };
+        let mut scene = Scene::settled(cx, alone(view));
+        assert_eq!(scene.at("image").size, size_of(30., 30.), "{parent}");
+    }
 }

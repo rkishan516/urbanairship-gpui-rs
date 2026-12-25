@@ -123,8 +123,9 @@ type Placeholder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// It cannot refer to anything outside its own file, and one that would take very
 /// long to draw fails. Text uses the fonts of the computer.
 ///
-/// Size the box with [`set_style`](Self::set_style). With only a width, or none,
-/// the height follows the proportions of the image.
+/// Size the box with [`set_style`](Self::set_style). With only a width or only a
+/// height, the other follows the proportions of the image. With none, the box has
+/// the size of the image, or the width of its parent if that is less.
 pub struct RemoteImage {
     url: SharedString,
     loader: ImageLoader,
@@ -362,8 +363,9 @@ impl Render for RemoteImage {
 
         let natural = picture.loaded.natural_size;
         let style = root.style();
-        if style.size.height.is_none() && style.aspect_ratio.is_none() {
-            if style.size.width.is_none() {
+        let has_both = style.size.width.is_some() && style.size.height.is_some();
+        if !has_both && style.aspect_ratio.is_none() {
+            if style.size.width.is_none() && style.size.height.is_none() {
                 style.size.width = Some(natural.width.into());
                 style
                     .max_size
