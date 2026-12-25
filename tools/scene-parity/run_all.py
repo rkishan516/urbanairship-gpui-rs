@@ -190,6 +190,8 @@ def run_scene(name, scene, options, binaries, running, port):
             environment.update(values)
             command += ["--mock", values["AIRSHIP_SITE"], "--styles-from", str(scene),
                         "--flow", str(options.flow or HERE / "scene-flow.json")]
+            if options.embedded:
+                command += ["--embedded", options.embedded]
         else:
             command += ["--scene", str(scene)]
             if options.flow:
@@ -343,6 +345,9 @@ def arguments(argv):
                         help="keep downloaded images here and use them again (not with --mock)")
     parser.add_argument("--mock", action="store_true",
                         help="serve each scene from a mock server and draw it with the SDK")
+    parser.add_argument("--embedded", metavar="ID,WxH",
+                        help="with --mock: a place of this size in the top left corner of every "
+                             "window, where the SDK shows the embedded scenes of this embedded id")
     parser.add_argument("--base-port", type=int, default=0, metavar="N",
                         help="the port of the first mock server, the next scene gets the next "
                              "port (0: each takes a free one)")
@@ -372,6 +377,8 @@ def main(argv=None):
             raise Refusal(f"--jobs {options.jobs} is not a number of windows")
         if options.mock and options.image_cache:
             raise Refusal("--image-cache does not go with --mock, where the SDK loads the images")
+        if options.embedded and not options.mock:
+            raise Refusal("--embedded goes with --mock, else the window is the place")
         scene_shot = options.bin or os.environ.get("SCENE_SHOT_BIN")
         for file in filter(None, (options.flow, scene_shot, options.mock_bin)):
             if not Path(file).is_file():

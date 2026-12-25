@@ -116,6 +116,8 @@ python tools/scene-parity/run_all.py --out target/scene-parity/all --image-cache
 
 Each scene gets the folder `target/scene-parity/all/<name>/gpui`. The contact sheets `sheet-1.png`, `sheet-2.png` and so on show every picture with the name of its scene, and `run_all.json` says how each run went. The four `html-*` messages are web pages, which `scene_shot` cannot draw, so this command ends with exit code 1 and names them.
 
+An embedded scene shows only in a place of the app. To compare one, give `scene_shot --mock` and `drive.mjs` the same place, for example `--embedded "pager 100pct x 200pt,480x300"`. The part before the last comma is the `embedded_id` of the scene file. `run_all.py --mock` takes the option too, and gives every window this place.
+
 To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server.
 
 ## Exit codes
@@ -144,6 +146,8 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --viewport WxH      the size of the window in pixels at scale 1 (480x640)
   --background RGB    the colour behind the scene (#1f2329)
   --color-scheme NAME light or dark (light)
+  --embedded ID,WxH   with --mock: a place of this size in the top left corner of the window,
+                      where the SDK shows the embedded scenes of this embedded id
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
   --styles-from FILE  with --mock: the scene file the mock serves, for `declared` in trees
   --hide-urls         write only the scheme of an address into result.json
@@ -346,7 +350,7 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - The pictures are drawn at scale 1 whatever the scale of the display is, but only a display at scale 1 has been tried.
 - The Web SDK does not show messages whose `display_type` is `modal`, `banner` or `fullscreen`, so there is nothing to compare them with.
 - `scene_shot` has no web view. The `wait_for` step of an `html` message fails and gives this reason.
-- An embedded scene has no place in the window of a `--mock` run. Draw it with `--scene`.
+- With `--embedded` the place has a size and nothing else. The Web SDK cuts off a scene that is higher than its place, and `EmbeddedView` leaves that to the app, so the two pictures of such a scene differ.
 - The mock server reads only a message or a layout, and it refuses a scene file that is an object around one of them. Draw such a file with `--scene` too.
 - The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
 - `scene_shot` gives a page indicator its whole place and lists each dot as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.

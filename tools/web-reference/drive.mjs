@@ -26,6 +26,8 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --background COLOR   the page background (default #1f2329)
   --host-css FILE      a stylesheet for the page, as an app that hosts the SDK has one
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
+  --embedded ID,WxH    a place of this size in the top left corner of the page, where the SDK shows
+                       the embedded scenes of this embedded id
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --language TAG       the browser's only language, like en-US (default: what the system is set to)
@@ -144,6 +146,12 @@ export function parseArguments(argv) {
         const match = value().match(/^([a-z][\w:.-]*)=(.*)$/is);
         if (!match) throw new UsageError('--html-attr looks like NAME=VALUE');
         options.htmlAttributes[match[1].toLowerCase()] = match[2];
+        break;
+      }
+      case '--embedded': {
+        const match = value().match(/^(.+),([1-9]\d*)x([1-9]\d*)$/s);
+        if (!match) throw new UsageError('--embedded looks like ID,480x200');
+        options.embedded = { id: match[1], width: Number(match[2]), height: Number(match[3]) };
         break;
       }
       case '--viewport': {
@@ -394,6 +402,7 @@ async function run(options) {
     background: options.background,
     host_css: options.hostCss ?? null,
     html_attributes: options.htmlAttributes,
+    embedded: options.embedded ?? null,
     color_scheme: options.colorScheme,
     language: options.language ?? null,
     sdk_options: sdkOptions(flow.config, options.sdkOptions),
@@ -419,8 +428,8 @@ async function run(options) {
   writeFileSync(traceFile, '');
   const trace = (text) => appendFileSync(traceFile, `${redact.text(`${String(since()).padStart(6)} ${text}`)}\n`);
 
-  const { background, htmlAttributes } = options;
-  const page = harnessPage({ scriptUrl, options: report.sdk_options, background, hostCss, htmlAttributes });
+  const { background, htmlAttributes, embedded } = options;
+  const page = harnessPage({ scriptUrl, options: report.sdk_options, background, hostCss, htmlAttributes, embedded });
   const served = new Map();
   if (options.pushWorker !== undefined) served.set(WORKER_PATH, { type: 'text/javascript', body: readFileSync(options.pushWorker), omitted: 'push worker' });
   served.set(new URL(options.page, options.origin).pathname, { type: 'text/html', body: Buffer.from(page), omitted: 'harness page' });

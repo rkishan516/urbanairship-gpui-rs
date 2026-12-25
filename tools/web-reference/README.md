@@ -38,6 +38,8 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --background COLOR   the page background (default #1f2329)
   --host-css FILE      a stylesheet for the page, as an app that hosts the SDK has one
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
+  --embedded ID,WxH    a place of this size in the top left corner of the page, where the SDK shows
+                       the embedded scenes of this embedded id
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --language TAG       the browser's only language, like en-US (default: what the system is set to)
@@ -105,6 +107,8 @@ Once the processes have ended, the next run into the same output directory also 
 The harness page loads the SDK the way Airship's documented snippet does, from `https://aswpsdkeu.com/notify/v2/ua-sdk.min.js` for site `eu` or `https://aswpsdkus.com/notify/v2/ua-sdk.min.js` for site `us`. The page has no real host. The tool answers every request to the page's origin itself through the DevTools Fetch domain, so `--origin http://tauri.localhost` works without any server. A path, a query and a fragment in `--origin` are where the page is loaded, for example `--origin "http://localhost:8080/shop/shoes?size=9#top"`. They are part of that one argument because Git Bash on Windows rewrites an argument that starts with a slash.
 
 `--host-css` and `--html-attr` let the page stand for the page of an app that hosts the SDK, for example `--host-css app.css --html-attr data-theme=dark --html-attr class=desktop`. The stylesheet comes after the page's own styles and before the SDK starts. The tool serves no other file of the app. A relative address in the stylesheet gets a 404, and another host needs `--allow-host`. A `data:` URL works.
+
+An embedded scene shows only on a page that has a place for its embedded id. `--embedded "home banner,480x200"` puts an element of that size in the top left corner of the page and gives it to the SDK with `sdk.components.embeddedViews.create(element, "home banner")`, before the first step of the flow. `scene_shot --mock` has the same option for the same place. The id may hold commas, because the size begins after the last one. When the SDK does not take the element, the SDK's start fails with its reason.
 
 The page is the only entry in the browser's history, as in an app window. With an entry before it, the browser would take a wide turn of the wheel to the left as the gesture to go back, and the page would be gone.
 
@@ -319,7 +323,7 @@ A promise of the SDK that has not settled after `--pending-after` is noted on th
 
 With `--hide-urls`, `url` is only the scheme, for example `https`, and `null` for an address that names none. The option changes nothing else. The recording, the trees and the outlines still name the addresses in the scene.
 
-This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `color_scheme`, `sdk_options`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
+This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `embedded`, `color_scheme`, `sdk_options`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
 
 ### Tree
 

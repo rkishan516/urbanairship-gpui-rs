@@ -232,6 +232,37 @@ function windowOfPage(sdk = () => {}) {
   return { window, reported };
 }
 
+test('a page with a place for embedded scenes gives it to the SDK before the flow gets the SDK', async () => {
+  const { embedded } = parseArguments(['--flow', 'f', '--out', 'o', '--embedded', 'home, "top" </script>,300x120']);
+  assert.deepEqual(embedded, { id: 'home, "top" </script>', width: 300, height: 120 });
+  const page = pageWith({ embedded });
+  assert.ok(page.includes('<div data-harness="place" style="width: 300px; height: 120px"></div>'), page);
+
+  const place = {};
+  const calls = [];
+  const window = {};
+  const document = { createElement: () => ({}), head: { appendChild() {} }, querySelector: (selector) => selector === '[data-harness=place]' && place };
+  runInNewContext(page.match(/<script data-harness>(.*?)<\/script>/s)[1], { window: Object.assign(window, { addEventListener() {} }), document });
+  const sdk = { components: { embeddedViews: { create: async (...given) => calls.push(given) } } };
+  window.UA._async_setup(() => sdk);
+  assert.equal(await window.UA, sdk);
+  assert.deepEqual(calls, [[place, 'home, "top" </script>']]);
+});
+
+test('a place that the SDK does not take is an error of the SDK\'s start', async () => {
+  const window = { addEventListener() {} };
+  const document = { createElement: () => ({}), head: { appendChild() {} }, querySelector: () => ({}) };
+  const page = pageWith({ embedded: { id: 'home', width: 300, height: 120 } });
+  runInNewContext(page.match(/<script data-harness>(.*?)<\/script>/s)[1], { window, document });
+  window.UA._async_setup(() => ({ components: { embeddedViews: { create: () => { throw new Error('no such place'); } } } }));
+  await assert.rejects(() => window.UA, /no such place/);
+});
+
+test('a page without a place has none', () => {
+  assert.equal(parseArguments(['--flow', 'f', '--out', 'o']).embedded, undefined);
+  assert.ok(!pageWith({}).includes('place'), pageWith({}));
+});
+
 test('an address that the SDK opens is reported from the time its script is asked for, and nothing opens', () => {
   const { window, reported } = windowOfPage((page) => page.open('https://tidewater.example/deals', '_blank'));
   assert.equal(window.open('mailto:desk@tidewater.example'), null);
@@ -303,13 +334,16 @@ test('arguments that cannot be run are refused with the reason', () => {
   refused(['--flow', 'f', '--out', 'o', '--html-attr', 'hidden'], /--html-attr looks like NAME=VALUE/);
   refused(['--flow', 'f', '--out', 'o', '--html-attr', '=dark'], /--html-attr looks like NAME=VALUE/);
   refused(['--flow', 'f', '--out', 'o', '--html-attr', 'a><b=dark'], /--html-attr looks like NAME=VALUE/);
+  for (const place of ['home', '300x120', ',300x120', 'home,300', 'home,0x120', 'home,300x120px']) {
+    refused(['--flow', 'f', '--out', 'o', '--embedded', place], /--embedded looks like ID,480x200/);
+  }
   refused(['--flow', 'f', '--out', 'o', '--fast'], /unknown argument --fast/);
 });
 
 test('the usage names every argument the tool reads', () => {
   const flags = [
     '--flow', '--out', '--mock', '--live', '--site', '--origin', '--background', '--viewport', '--color-scheme',
-    '--host-css', '--html-attr', '--allow-host', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--hide-urls',
+    '--host-css', '--html-attr', '--embedded', '--allow-host', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--hide-urls',
     '--strict',
   ];
   for (const flag of flags) assert.ok(USAGE.includes(flag), flag);

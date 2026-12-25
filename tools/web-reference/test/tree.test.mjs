@@ -83,6 +83,16 @@ function treeOf(roots, viewport = { w: 480, h: 640 }) {
 
 const WHITE = { backgroundColor: 'rgb(255, 255, 255)' };
 
+test('the tree holds what the SDK draws into the place of the page, and not the place itself', () => {
+  const scene = el('div', [0, 0, 240, 60], { style: WHITE }, [el('span', [16, 16, 200, 20], { text: 'Welcome aboard' })]);
+  const place = el('div', [0, 0, 480, 200], { attrs: { 'data-harness': 'place' }, style: { backgroundColor: 'rgb(1, 2, 3)' } }, [scene]);
+  const tree = treeOf([el('script', [0, 0, 0, 0], { attrs: { 'data-harness': '' } }), place]);
+  assert.deepEqual(tree.nodes.map((node) => [node.kind, node.text, node.x, node.y, node.w, node.h]), [
+    ['container', null, 0, 0, 240, 60],
+    ['label', 'Welcome aboard', 16, 16, 200, 20],
+  ]);
+});
+
 test('the parts of a scene are named by the kinds of the contract, in the order they are drawn', () => {
   const tree = treeOf([
     el('div', [0, 0, 480, 0], { attrs: { class: '_ua-reset' } }, [

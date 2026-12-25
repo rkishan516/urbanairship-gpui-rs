@@ -11,7 +11,7 @@ use std::{
 
 use airship_core::{ReqwestTransport, Runtime};
 use airship_gpui::{
-    AirshipLayer, Config,
+    AirshipLayer, Config, EmbeddedView,
     layout::model::AirshipLayout,
     scene_view::{
         self, FocusRing, HostStyle, SceneOptions, SceneServices, SceneView, SceneViewEvent,
@@ -407,7 +407,12 @@ impl Run {
             Subject::Mock(_) => window
                 .update(cx, |_, window, cx| {
                     let layer = cx.new(|cx| AirshipLayer::new(window, cx));
-                    stage.update(cx, |stage, cx| stage.show(Content::Layer(layer), cx));
+                    let embedded = plan.args.embedded.clone().map(|place| {
+                        let view = cx.new(|cx| EmbeddedView::new(&place.id, window, cx));
+                        (place, view)
+                    });
+                    let content = Content::Layer { layer, embedded };
+                    stage.update(cx, |stage, cx| stage.show(content, cx));
                 })
                 .map_err(|error| format!("the window closed: {error}"))?,
             Subject::Scene { layout, .. } => {
@@ -768,6 +773,7 @@ impl Run {
             delegate_calls,
             source,
             viewport: json!(viewport),
+            embedded: self.plan.args.embedded,
             background: format!("#{red:02x}{green:02x}{blue:02x}"),
             color_scheme: color_scheme.name(),
             scale: Scale {

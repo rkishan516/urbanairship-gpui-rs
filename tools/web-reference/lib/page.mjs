@@ -30,13 +30,21 @@ function reportOpened() {
  * The page that loads the SDK. The loader does what Airship's documented snippet does: it puts a
  * promise with an `_async_setup` method under `window.UA`, then adds an async script element to
  * the head. The SDK script calls `_async_setup` with a function that takes the options and gives
- * back the SDK, and the promise resolves to it.
+ * back the SDK, and the promise resolves to it. With `embedded` the page has a place for the
+ * messages of that embedded id, and the promise resolves once the SDK has taken it.
  */
-export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttributes }) {
+export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttributes, embedded }) {
   if (!COLOR.test(background)) throw new Error(`"${background}" is not a colour this page accepts`);
   const json = (value) => JSON.stringify(value).replaceAll('<', '\\u003c');
   const attributes = Object.entries({ lang: 'en', ...htmlAttributes })
     .map(([name, value]) => ` ${name}="${value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`);
+  const place = embedded ? `<div data-harness="place" style="width: ${embedded.width}px; height: ${embedded.height}px"></div>\n` : '';
+  const placed = embedded
+    ? `Promise.resolve(setup(options)).then(async function (sdk) {
+      await sdk.components.embeddedViews.create(document.querySelector('[data-harness=place]'), ${json(embedded.id)});
+      return sdk;
+    })`
+    : 'setup(options)';
   return `<!doctype html>
 <html${attributes.join('')}>
 <head>
@@ -47,7 +55,7 @@ export function harnessPage({ scriptUrl, options, background, hostCss, htmlAttri
 <style>${hostCss.replace(/<\/(?=style)/gi, '<\\/')}</style>
 </head>
 <body>
-<script data-harness>
+${place}<script data-harness>
 window.__webref = { ready: true, loader: 'the script has not arrived' };
 (${reportOpened})();
 (function (name, src, options) {
@@ -57,7 +65,7 @@ window.__webref = { ready: true, loader: 'the script has not arrived' };
   });
   ready._async_setup = function (setup) {
     window.__webref.loader = 'the script asked for the options';
-    try { settle(null, setup(options)); } catch (error) { settle(error); }
+    try { settle(null, ${placed}); } catch (error) { settle(error); }
   };
   window[name] = ready;
   var script = document.createElement('script');
@@ -186,7 +194,8 @@ export function pageLibrary() {
   /** The elements the SDK added to the page: everything in the body that the harness did not put there. */
   const roots = () =>
     [...document.body.children, ...[...document.documentElement.children].filter((el) => el !== document.head && el !== document.body)]
-      .filter((el) => !NOT_DRAWN.has(el.tagName) && !el.hasAttribute('data-harness'));
+      .flatMap((el) => (el.hasAttribute('data-harness') ? [...el.children] : [el]))
+      .filter((el) => !NOT_DRAWN.has(el.tagName));
 
   let canvas;
   const colour = (value) => {

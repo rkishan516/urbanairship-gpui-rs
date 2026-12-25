@@ -5,6 +5,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use url::Url;
 
+use crate::args::Embedded;
+
 pub const RUNNER: &str = "gpui-window";
 
 /// Members that hold an address. It may lack a scheme, and then only the member tells it from any
@@ -31,6 +33,8 @@ pub struct RunResult {
 
     pub source: Value,
     pub viewport: Value,
+    /// The place in the window for embedded scenes, if it has one.
+    pub embedded: Option<Embedded>,
     pub background: String,
     pub color_scheme: &'static str,
     pub scale: Scale,
@@ -227,6 +231,7 @@ mod tests {
             }],
             source: json!({"mock": "http://127.0.0.1:4010/?t=s3cret-token-1"}),
             viewport: json!({"w": 480, "h": 640}),
+            embedded: None,
             background: "#1f2329".into(),
             color_scheme: "light",
             scale: Scale {

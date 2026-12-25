@@ -29,6 +29,9 @@ REPO = HERE.parents[1]
 FIXTURES = REPO / "crates" / "airship-layout" / "tests" / "fixtures"
 MODAL = FIXTURES / "scenes" / "modal.json"
 BANNER = FIXTURES / "scenes" / "banner.json"
+# An embedded scene as wide as its place and 200 pixels high.
+EMBEDDED = FIXTURES / "scenes" / "pager-100pct-by-200pt.json"
+EMBEDDED_ID = "pager 100pct x 200pt"
 # A link, a button with an address, and another background in the dark.
 LINKS = HERE / "testdata" / "links.json"
 # The middle of its link, which has no rectangle in the tree.
@@ -221,6 +224,26 @@ class RunAll(unittest.TestCase):
         code, said = self.run_all(MODAL)
         self.assertEqual(code, 0, said)
         self.assertEqual(with_sdk, self.pixels("modal/gpui/open.png"))
+
+    @needs_mock_server
+    def test_with_a_mock_server_an_embedded_scene_is_in_the_middle_of_its_place(self):
+        code, said = self.run_all("--mock", "--mock-bin", MOCK_SERVER, EMBEDDED,
+                                  "--embedded", f"{EMBEDDED_ID},400x300")
+
+        self.assertEqual(code, 0, said)
+        folder = self.out / EMBEDDED.stem / "gpui"
+        tree = json.loads((folder / "tree-open.json").read_text(encoding="utf-8"))
+        page = next(node for node in tree["nodes"] if node["kind"] == "container")
+        self.assertEqual([page[side] for side in "xywh"], [2, 52, 396, 196],
+                         "the scene without its border of 2 pixels")
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["embedded"], {"id": EMBEDDED_ID, "width": 400, "height": 300})
+
+    def test_a_place_for_embedded_scenes_goes_with_the_mock_only(self):
+        code, said = self.run_all(EMBEDDED, "--embedded", f"{EMBEDDED_ID},400x300")
+
+        self.assertEqual(code, 2)
+        self.assertIn("--embedded goes with --mock", said)
 
     @needs_mock_server
     def test_with_a_mock_server_the_picture_waits_for_the_images_too(self):

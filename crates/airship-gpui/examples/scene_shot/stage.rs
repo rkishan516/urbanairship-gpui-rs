@@ -1,19 +1,19 @@
 //! The window, and what it shows behind the scene.
 
 use airship_gpui::{
-    AirshipLayer,
+    AirshipLayer, EmbeddedView,
     layout::model::Presentation,
     scene_view::SceneView,
     ui::{FocusScope, track_presses},
 };
 use gpui::{
-    App, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Rgba,
-    Role, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowKind, WindowOptions, div,
-    point, prelude::FluentBuilder, px, size,
+    App, Bounds, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    Rgba, Role, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowKind,
+    WindowOptions, div, point, prelude::FluentBuilder, px, size,
 };
 
 use crate::{
-    args::{Font, Viewport},
+    args::{Embedded, Font, Viewport},
     tree::ANCHOR,
 };
 
@@ -29,7 +29,10 @@ pub enum Content {
         place: Place,
     },
     /// Whatever the SDK shows.
-    Layer(Entity<AirshipLayer>),
+    Layer {
+        layer: Entity<AirshipLayer>,
+        embedded: Option<(Embedded, Entity<EmbeddedView>)>,
+    },
 }
 
 /// Where a scene goes.
@@ -92,7 +95,13 @@ impl Render for Stage {
                 };
                 Some(holder.child(view.clone()).into_any_element())
             }
-            Content::Layer(layer) => Some(layer.clone().into_any_element()),
+            Content::Layer { layer, .. } => Some(layer.clone().into_any_element()),
+        };
+        let place = match &self.content {
+            Content::Layer { embedded, .. } => {
+                embedded.as_ref().map(|(place, view)| within(place, view))
+            }
+            _ => None,
         };
         div()
             .id("stage")
@@ -105,8 +114,26 @@ impl Render for Stage {
                 stage.font_family(font.family).text_size(px(font.size))
             })
             .child(track_presses())
+            .children(place)
             .children(content)
     }
+}
+
+/// The place in the corner of the window, with the view in the middle of its height as an element
+/// of a page has it. A view that is higher begins at the top.
+fn within(place: &Embedded, view: &Entity<EmbeddedView>) -> Div {
+    let room = || div().flex_1();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(px(place.width as f32))
+        .h(px(place.height as f32))
+        .flex()
+        .flex_col()
+        .child(room())
+        .child(view.clone())
+        .child(room())
 }
 
 /// A window of the size of the viewport in the bottom right corner of the main display. It has
