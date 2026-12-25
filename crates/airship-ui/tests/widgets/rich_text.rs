@@ -547,6 +547,32 @@ fn many_short_texts_are_as_high_together_as_in_a_browser(cx: &mut TestAppContext
     assert_eq!(under(311.95), Some(0));
 }
 
+/// The row is as high as the large letters need it, which is 55.1875 device pixels at 23 px.
+#[gpui::test]
+fn rows_of_mixed_sizes_are_as_high_together_as_in_a_browser(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| DrawnText::default(),
+        |drawn, _, _| {
+            let text = |ix: usize| {
+                let mut large = span("large");
+                large.style.size = Some(px(23.));
+                RichText::new(("text", ix), [span("small "), large])
+            };
+            div()
+                .text_size(px(11.))
+                .line_height(relative(1.2))
+                .children((0..20).map(text))
+                .child(text(20).track_text(drawn))
+                .into_any_element()
+        },
+    );
+    let drawn = stage.read_with(cx, |stage, _| stage.state.clone());
+    let under = |y: f32| drawn.place_at(point(px(1.), px(y))).expect("a row").under;
+    assert_eq!(under(551.8), None);
+    assert_eq!(under(551.95), Some(0));
+}
+
 /// GPUI would round the 3.6 device pixels to 4.
 #[gpui::test]
 fn raised_text_is_at_a_part_of_a_pixel(cx: &mut TestAppContext) {

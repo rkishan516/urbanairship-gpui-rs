@@ -253,18 +253,7 @@ impl Flow {
     }
 
     pub(super) fn size(&self) -> Size<Pixels> {
-        // GPUI rounds up to whole pixels, and a sum of many fractions of a pixel
-        // is a little too large.
-        size(
-            self.size.width.ceil(),
-            (self.size.height - px(0.01)).max(px(0.)),
-        )
-    }
-
-    /// How many rows there are, if each is as high as the line height of the text.
-    pub(super) fn even_rows(&self, source: &Source) -> Option<usize> {
-        let is_even = |row: &Row| (row.height - source.line_height).abs() < px(0.01);
-        self.rows.iter().all(is_even).then_some(self.rows.len())
+        size(self.size.width.ceil(), self.size.height)
     }
 
     /// The link under a position relative to the top left of the text.
@@ -448,6 +437,16 @@ impl Row {
 }
 
 impl Source {
+    /// Whether every row is a whole number of device pixels high, whichever words are in it.
+    pub(super) fn has_whole_rows(&self, window: &Window) -> bool {
+        let is_whole = |length: Pixels| {
+            let length = length.as_f32() * window.scale_factor();
+            (length - length.round()).abs() < 0.001
+        };
+        let mut level = self.runs.iter().filter(|run| run.raise == px(0.));
+        is_whole(self.line_height) && level.all(|run| is_whole(run.line_height))
+    }
+
     fn run_at(&self, offset: usize) -> &Run {
         self.runs
             .iter()
