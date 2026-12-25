@@ -374,6 +374,18 @@ async fn without_a_vapid_key_there_is_no_push() {
     app.finish().await;
 }
 
+#[tokio::test]
+async fn an_opt_out_shows_at_once() {
+    let world = World::new().await;
+    let app = world.launch();
+    app.create_channel().await;
+    let (app, _events) = app.subscribed().await;
+    let told = app.airship.push().opt_out();
+    assert!(!app.airship.push().is_opted_in());
+    app.wait_for(told).await.unwrap();
+    app.finish().await;
+}
+
 /// The web resolves true or false. Here an error says why the server does not know yet.
 #[tokio::test]
 async fn an_opt_out_tells_whether_the_server_knows_and_only_register_ends_it() {

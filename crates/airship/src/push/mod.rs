@@ -135,7 +135,8 @@ impl Push {
 
     /// False while the push feature is disabled.
     pub fn is_opted_in(&self) -> bool {
-        self.0.channel.is_opted_in()
+        // The channel hears of an opt-out a moment later.
+        self.0.channel.is_opted_in() && !self.has_opted_out()
     }
 
     /// Whether the user opted in once and has opted out since. False for one who never chose.
