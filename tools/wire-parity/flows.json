@@ -8,7 +8,7 @@
     {
       "name": "desktop",
       "covers": "the start of a desktop app that switches analytics on after create, with a scene",
-      "runs": ["../web-reference/flows/desktop-flow.json"],
+      "runs": ["flows/desktop.json"],
       "scene": "../web-reference/flows/desktop-scene.json",
       "scene_event": "app_opened"
     },

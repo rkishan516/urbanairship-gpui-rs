@@ -131,23 +131,10 @@
     ],
     "desktop": [
       {
-        "endpoint": "GET /api/remote-data-contact/web/{uuid}",
-        "part": "request",
-        "kind": "only_right",
-        "reason": "live_check waits after create, so the listing of the first contact is fetched before the flow resets it. drive.mjs resets it before that request."
-      },
-      {
-        "endpoint": "GET /api/remote-data-contact/web/{uuid}",
-        "part": "query",
-        "kind": "value",
-        "path": "country",
-        "reason": "The additional listing of the first contact shifts the pairs, so one with the country US is compared with one with GB. Both SDKs send the last one with GB."
-      },
-      {
         "endpoint": "GET /api/remote-data/app/{app_key}/web/",
         "part": "request",
         "kind": "order",
-        "reason": "live_check waits after create, so the first listing is fetched before the flow resets the contact."
+        "reason": "live_check waits after each step, so the listings after contact.reset are fetched before the flow names a user. drive.mjs goes straight on."
       },
       {
         "endpoint": "POST /audience-check",
