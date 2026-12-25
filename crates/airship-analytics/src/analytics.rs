@@ -280,14 +280,8 @@ impl Recorder {
     /// Refuses when analytics are off. They cannot be turned off while the guard lives.
     pub fn require_enabled(&self) -> Result<ReentrantMutexGuard<'_, ()>> {
         let recording = self.recording.lock();
-        let privacy = &self.core.privacy;
-        if privacy.is_enabled(Feature::Analytics) {
-            Ok(recording)
-        } else if privacy.chosen().is_empty() {
-            Err(Error::DataCollectionDisabled)
-        } else {
-            Err(Error::AnalyticsDisabled)
-        }
+        self.core.privacy.require(Feature::Analytics)?;
+        Ok(recording)
     }
 
     /// Discards what was collected under a choice that is no longer among `chosen`. A remote

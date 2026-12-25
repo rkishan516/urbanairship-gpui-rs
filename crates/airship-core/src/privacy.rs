@@ -186,13 +186,16 @@ impl PrivacyManager {
         self.enabled().contains(&feature)
     }
 
-    /// Fails with `DataCollectionDisabled` while no feature at all is chosen, and with
-    /// `FeatureDisabled` while others are but this one is not in effect.
+    /// Fails with `DataCollectionDisabled` while no feature at all is chosen. While others are but
+    /// this one is not in effect, fails with `AnalyticsDisabled` for analytics and with
+    /// `FeatureDisabled` for any other feature.
     pub fn require(&self, feature: Feature) -> Result<()> {
         if self.is_enabled(feature) {
             Ok(())
         } else if self.chosen().is_empty() {
             Err(Error::DataCollectionDisabled)
+        } else if feature == Feature::Analytics {
+            Err(Error::AnalyticsDisabled)
         } else {
             Err(Error::FeatureDisabled(feature))
         }

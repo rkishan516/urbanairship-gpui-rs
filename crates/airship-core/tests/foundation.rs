@@ -123,7 +123,7 @@ async fn privacy_choices_survive_a_restart() {
     let restarted = harness_with(test_config(), h.storage.clone());
     assert_eq!(
         restarted.context.privacy.require(Feature::Analytics),
-        Err(Error::FeatureDisabled(Feature::Analytics))
+        Err(Error::AnalyticsDisabled)
     );
     assert_eq!(restarted.context.privacy.require(Feature::Push), Ok(()));
 }
@@ -509,7 +509,7 @@ fn one_check_covers_every_error_for_disabled_reporting() {
         assert!(error.is_reporting_disabled(), "{error:?}");
     }
     let others = [
-        Error::FeatureDisabled(Feature::Analytics),
+        Error::FeatureDisabled(Feature::Push),
         Error::MissingChannel,
         Error::Validation("too long".into()),
         Error::UserDeniedPermission,
