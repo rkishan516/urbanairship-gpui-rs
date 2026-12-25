@@ -225,24 +225,28 @@ impl SceneView {
     }
 
     /// The border to draw around `view`. As in the Web SDK, a picture takes only
-    /// its corners from it.
+    /// its corners from it, and a toggle layout nothing.
     fn line(&self, view: &View) -> Option<&Border> {
         use ButtonContent::{Image, Stack};
         let is_picture = matches!(view.kind, ViewKind::Media(_))
             || matches!(button_content(view), Some(Image { .. } | Stack { .. }));
-        self.state.border(view.id).filter(|_| !is_picture)
+        let border = self.state.border(view.id);
+        border.filter(|_| !is_picture && !is_toggle_layout(view))
     }
 
     /// The colour to fill `view` with. The Web SDK leaves that of a stack in a
-    /// button out.
+    /// button and that of a toggle layout out.
     fn fill(&self, view: &View) -> Option<Hsla> {
         let is_stack = matches!(button_content(view), Some(ButtonContent::Stack { .. }));
-        let color = self.state.background_color(view.id).filter(|_| !is_stack);
+        let color = self.state.background_color(view.id);
+        let color = color.filter(|_| !is_stack && !is_toggle_layout(view));
         color.map(style::hsla)
     }
 
     fn corners(&self, view: &View, slot: Slot) -> CornerRadius {
-        let own = self.state.border(view.id).map(|border| border.corners());
+        let own = self.state.border(view.id);
+        let own = own.filter(|_| !is_toggle_layout(view));
+        let own = own.map(|border| border.corners());
         let Some(own) = own else {
             return slot.corners;
         };
@@ -331,12 +335,13 @@ impl SceneView {
     /// Content comes after it, so that a host view inside is not under it.
     fn cover(&self, view: &View, slot: Slot) -> Option<AnyElement> {
         let background = self.state.background_color(view.id);
+        let background = background.filter(|_| !is_toggle_layout(view));
         let mark = if shows_itself(view) {
             Some(Mark::Cover)
         } else {
             background.and_then(mark_of)
         };
-        let border = self.state.border(view.id);
+        let border = self.line(view);
         let border = border.and_then(|it| it.stroke_width).unwrap_or(0.);
         self.cover_marker(mark?, self.corners(view, slot), border)
     }
@@ -535,6 +540,10 @@ fn require<E: StatefulInteractiveElement>(element: E) -> E {
 /// The slot of something that is as large as the frame around it.
 fn filling(slot: Slot) -> Slot {
     slot.within_wrapper()
+}
+
+fn is_toggle_layout(view: &View) -> bool {
+    matches!(view.kind, ViewKind::ToggleLayout(_))
 }
 
 /// Whether an element with this extent takes part in sizing its parent.

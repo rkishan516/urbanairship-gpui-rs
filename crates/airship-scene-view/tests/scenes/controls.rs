@@ -389,14 +389,110 @@ fn a_switch_is_a_figure_at_the_start_of_its_box(cx: &mut TestAppContext) {
         assert_eq!(parts(&mut scene, "news", 0xAAAAAA), []);
         scene.at("news").size
     };
+    // The figure stands on the baseline of a row, whose room for descenders is below it.
     let auto = [json!("auto"), json!("auto")];
     let own = expect(auto, LayoutDirection::LeftToRight, 0.);
-    assert_eq!(own, size(px(32.), px(32.)));
+    assert_eq!(own.width, px(32.));
+    assert!((own.height - px(35.2)).abs() < px(0.3), "{own:?}");
     let large = [json!(60), json!(40)];
     expect(large.clone(), LayoutDirection::LeftToRight, 0.);
     expect(large, LayoutDirection::RightToLeft, 28.);
     let small = [json!(30), json!(20)];
     expect(small, LayoutDirection::LeftToRight, 0.);
+}
+
+/// The sizes are those of the Web SDK 2.25.2, where the mark also covers what is below the item.
+#[gpui::test]
+fn the_mark_of_a_toggle_is_a_square_as_wide_as_its_item(cx: &mut TestAppContext) {
+    let auto = || json!("auto");
+    for ([width, height], item, side) in [
+        ([json!(40), json!(20)], [40., 20.], 40.),
+        ([json!(20), json!(40)], [20., 40.], 20.),
+        ([json!(40), auto()], [40., 24.], 40.),
+        ([auto(), json!(40)], [24., 40.], 24.),
+        ([auto(), auto()], [24., 24.], 24.),
+    ] {
+        let toggle = sized(width, height, option("toggle", "news"));
+        let below = sized(json!(60), json!(60), empty("#FFFFFF"));
+        let layout = full(form(vec![list("vertical", vec![toggle, below])]));
+        let mut scene = Scene::settled(cx, layout);
+        assert_eq!(scene.at("news").size, size(px(item[0]), px(item[1])));
+        let marks = scene.boxes("news", 0xDDDDDD);
+        assert_eq!(marks, [[0., 0., side, side]], "in {item:?}");
+    }
+}
+
+/// The Web SDK 2.25.2 draws these in a square of 100 units, of which the figure takes 32.
+#[gpui::test]
+fn a_checkbox_that_looks_like_a_switch_grows_with_its_item(cx: &mut TestAppContext) {
+    let auto = || json!("auto");
+    for (kind, controller) in [
+        ("checkbox", "checkbox_controller"),
+        ("radio_input", "radio_input_controller"),
+    ] {
+        for ([width, height], item, left, unit) in [
+            ([auto(), auto()], [300., 300.], 0., 3.),
+            ([json!("50%"), auto()], [150., 150.], 0., 1.5),
+            ([json!(50), auto()], [50., 50.], 0., 0.5),
+            ([auto(), json!(50)], [50., 50.], 0., 0.5),
+            ([json!(100), json!(50)], [100., 50.], 25., 0.5),
+        ] {
+            let look = merged(option(kind, "a"), json!({ "style": switch()["style"] }));
+            let choices = list("vertical", vec![sized(width, height, look)]);
+            let choices = json!({ "type": controller, "identifier": "chosen", "view": choices });
+            let choices = sized(json!(300), json!(400), choices);
+            let mut scene = Scene::settled(cx, full(form(vec![list("vertical", vec![choices])])));
+            assert_eq!(scene.at("a").size, size(px(item[0]), px(item[1])), "{kind}");
+            let places = |scene: &mut Scene<'_>, color| {
+                let parts = parts(scene, "a", color).into_iter();
+                parts.map(|part| part.place).collect::<Vec<_>>()
+            };
+            let place =
+                |x: f32, y, width, height| [left + x * unit, y * unit, width * unit, height * unit];
+            let ring = place(0., 6., 20., 20.);
+            let bar = place(18., 10., 14., 12.);
+            assert_eq!(places(&mut scene, 0xAAAAAA), [ring, bar], "{kind}");
+            scene.click("a");
+            let bar = place(0., 10., 14., 12.);
+            let thumb = place(12., 6., 20., 20.);
+            assert_eq!(places(&mut scene, 0x00AA00), [bar, thumb], "{kind}");
+        }
+    }
+}
+
+/// The Web SDK leaves both out, and the border takes no room.
+#[gpui::test]
+fn a_toggle_layout_has_no_background_and_no_border(cx: &mut TestAppContext) {
+    let look = json!({
+        "background_color": hex("#0000FF"),
+        "border": { "stroke_width": 4, "stroke_color": hex("#FF0000") },
+    });
+    let inner = sized(json!(50), json!(20), empty("#00AA00"));
+    let inner = json!({ "type": "container", "items": [inner] });
+    let toggle = |kind: &str, extra: Value| {
+        let toggle = json!({ "type": kind, "identifier": "own", "view": inner });
+        merged(merged(toggle, look.clone()), extra)
+    };
+    let within =
+        |kind: &str, view: Value| json!({ "type": kind, "identifier": "chosen", "view": view });
+    let value = json!({ "reporting_value": "a" });
+    for view in [
+        toggle("basic_toggle_layout", json!({})),
+        within(
+            "checkbox_controller",
+            toggle("checkbox_toggle_layout", value.clone()),
+        ),
+        within(
+            "radio_input_controller",
+            toggle("radio_input_toggle_layout", value.clone()),
+        ),
+    ] {
+        let view = sized(json!(50), json!(20), view);
+        let mut scene = Scene::settled(cx, full(form(vec![list("vertical", vec![view])])));
+        assert_eq!(scene.boxes("own", 0x0000FF), [[0.; 4]; 0]);
+        assert_eq!(parts(&mut scene, "own", 0xFF0000), []);
+        assert_eq!(scene.boxes("own", 0x00AA00), [[0., 0., 50., 20.]]);
+    }
 }
 
 /// As on the web, where the look decides for all but radio buttons.
@@ -463,17 +559,15 @@ fn an_input_that_is_off_is_pale(cx: &mut TestAppContext) {
     ];
     let views = views.map(|view| merged(view, blue.clone()));
     let mut scene = Scene::open(cx, asked(column(views.into())));
-    let names = [
-        "news", "agree", "Agree", "name", "size", "rating", "score-1",
-    ];
+    let names = ["news", "Agree", "name", "size", "rating", "score-1"];
     let strengths = |scene: &mut Scene<'_>| {
         names.map(|name| scene.background_of(name).unwrap().as_solid().unwrap().a)
     };
     scene.wait(0.5);
-    assert_eq!(strengths(&mut scene), [1.; 7]);
+    assert_eq!(strengths(&mut scene), [1.; 6]);
     scene.click("send");
     scene.wait(1.5);
-    assert_eq!(strengths(&mut scene), [0.38; 7]);
+    assert_eq!(strengths(&mut scene), [0.38; 6]);
 }
 
 /// A score with numbers from 0 to 2, unless `style` says otherwise.
