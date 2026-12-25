@@ -126,16 +126,14 @@ impl SceneView {
         if under == Under::Elsewhere || self.pager_press.is_some() {
             return;
         }
-        if self.is_dragged_by_pointer(node) {
-            self.note_press(PressOn::Pager);
-        }
+        self.note_press(PressOn::Pager);
         self.is_press_taken = true;
         let now = cx.background_executor().now();
         let area = self.pagers.entry(node).or_default().area.get();
         let (width, height) = (area.size.width.into(), area.size.height.into());
         let can_turn = under != Under::Field && self.state.can_swipe(node);
         let mut hold = Hold::No;
-        if self.has_gesture(node, |kind| matches!(kind, GestureKind::Hold { .. })) {
+        if self.can_be_held(node) {
             let _until = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(HOLD).await;
                 this.update_in(cx, |this, window, cx| this.start_hold(node, window, cx))
@@ -339,14 +337,10 @@ impl SceneView {
         }
     }
 
-    /// Whether a drag on the pager does something, so that it selects no text.
-    fn is_dragged_by_pointer(&self, node: NodeId) -> bool {
-        self.state.can_swipe(node)
-            || self.has_gesture(node, |kind| matches!(kind, GestureKind::Swipe { .. }))
-    }
-
-    fn has_gesture(&self, node: NodeId, is: impl Fn(&GestureKind) -> bool) -> bool {
-        self.pager_model(node)
-            .is_some_and(|pager| pager.gestures.iter().any(|it| is(&it.kind)))
+    fn can_be_held(&self, node: NodeId) -> bool {
+        self.pager_model(node).is_some_and(|pager| {
+            let mut gestures = pager.gestures.iter();
+            gestures.any(|it| matches!(it.kind, GestureKind::Hold { .. }))
+        })
     }
 }

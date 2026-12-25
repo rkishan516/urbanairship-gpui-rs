@@ -149,7 +149,8 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 - Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
   an empty line in between. The text of a label button is left out.
 - A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
-- A pager with several pages turns when it is dragged, so its text is selected with clicks.
+- A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still
+  select there.
 - A banner whose text is dragged stays where it is.
 - `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
 
