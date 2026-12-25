@@ -26,34 +26,53 @@ struct Pen {
     width: f32,
     /// Ends and corners are round, else straight and pointed.
     is_round: bool,
+    opacity: f32,
 }
 
 const THIN: Pen = Pen {
     width: 1.5,
     is_round: true,
+    opacity: 1.,
 };
 const CHEVRON: Pen = Pen {
     width: 2.25,
-    is_round: true,
+    ..THIN
 };
 const CHECK: Pen = Pen {
     width: 1.9,
     is_round: false,
+    opacity: 1.,
 };
-const ARROW: Pen = Pen {
-    width: 2.,
-    is_round: false,
+const ARROW: Pen = Pen { width: 2., ..CHECK };
+const SPINNER: Pen = Pen { width: 3., ..THIN };
+const TRACK: Pen = Pen {
+    opacity: 0.25,
+    ..SPINNER
 };
 
 enum Mark {
     /// Lines of one stroke do not add up where they cross, which shows in a
     /// colour that lets something through.
     Stroke(Pen, &'static [Step]),
+    /// A stroke that goes round and round.
+    Spin(Pen, &'static [Step]),
     /// Leaves out what lies inside two of its outlines.
     Fill(&'static [Step]),
 }
 
-use Mark::{Fill, Stroke};
+use Mark::{Fill, Spin, Stroke};
+
+impl Mark {
+    /// The pen of a stroke, the steps, and how far they are turned after this part
+    /// of a round.
+    fn after(&self, turn: f32) -> (Option<&Pen>, &'static [Step], f32) {
+        match self {
+            Stroke(pen, steps) => (Some(pen), steps, 0.),
+            Spin(pen, steps) => (Some(pen), steps, turn),
+            Fill(steps) => (None, steps, 0.),
+        }
+    }
+}
 
 const UNITS: f32 = 24.;
 
@@ -110,24 +129,21 @@ fn marks(icon: IconName) -> &'static [Mark] {
                 Line(10.05, 16.95),
             ],
         )],
-        IconName::ExclamationmarkCircleFill => &[Fill(&[
-            Circle(12., 12., 10.),
-            Move(11., 6.),
-            Line(13., 6.),
-            Line(13., 13.5),
-            Line(11., 13.5),
-            Close,
-            Circle(12., 16.8, 1.3),
-        ])],
-        IconName::ProgressSpinner => &[Stroke(
-            ARROW,
-            &[
-                Move(12., 3.),
-                Arc(9., true, 21., 12.),
-                Arc(9., true, 12., 21.),
-                Arc(9., true, 3., 12.),
-            ],
-        )],
+        IconName::ExclamationmarkCircleFill => &[
+            Stroke(THIN, &[Circle(12., 12., 11.25)]),
+            Fill(&[
+                Move(10., 3.5),
+                Line(14., 3.5),
+                Line(13.5, 15.),
+                Line(10.5, 15.),
+                Close,
+                Circle(12., 18.75, 1.75),
+            ]),
+        ],
+        IconName::ProgressSpinner => &[
+            Stroke(TRACK, &[Circle(12., 12., 9.5)]),
+            Spin(SPINNER, &[Move(12., 2.5), Arc(9.5, true, 14.94, 21.03)]),
+        ],
         IconName::Asterisk => &[Stroke(
             THIN,
             &[
@@ -579,7 +595,12 @@ pub(super) struct Glyph {
 }
 
 impl Glyph {
-    /// Draws the icon as large as fits, in the middle of `area`.
+    pub fn spins(self) -> bool {
+        marks(self.icon).iter().any(|mark| matches!(mark, Spin(..)))
+    }
+
+    /// Draws the icon as large as fits, in the middle of `area`. What spins has done
+    /// `turn` of a round.
     pub fn paint(self, area: Bounds<Pixels>, turn: f32, window: &mut Window) {
         let side = area.size.width.min(area.size.height) * self.scale;
         if side <= px(0.) {
@@ -588,36 +609,34 @@ impl Glyph {
         let unit = side / UNITS;
         let origin = area.center() - point(side / 2., side / 2.);
         let is_mirrored = self.is_rtl && follows_reading_direction(self.icon);
-        let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
-        let place = |x: f32, y: f32| -> Point<Pixels> {
-            let x = if is_mirrored { UNITS - x } else { x };
-            let (x, y) = (x - UNITS / 2., y - UNITS / 2.);
-            let (x, y) = (x * cos - y * sin, x * sin + y * cos);
-            origin + point(unit * (x + UNITS / 2.), unit * (y + UNITS / 2.))
-        };
         let arc = |path: &mut PathBuilder, radius: f32, is_clockwise: bool, end| {
             let radii = point(unit * radius, unit * radius);
             path.arc_to(radii, px(0.), false, is_clockwise != is_mirrored, end);
         };
         for mark in marks(self.icon) {
-            let (mut path, steps) = match mark {
-                Stroke(Pen { width, is_round }, steps) => {
-                    let (line_cap, line_join) = if *is_round {
-                        (LineCap::Round, LineJoin::Round)
-                    } else {
-                        (LineCap::Butt, LineJoin::Miter)
-                    };
-                    let style = PathStyle::Stroke(StrokeOptions {
-                        line_width: f32::from(unit * *width),
-                        line_cap,
-                        line_join,
-                        ..Default::default()
-                    });
-                    (PathBuilder::default().with_style(style), steps)
-                }
-                Fill(steps) => (PathBuilder::fill(), steps),
+            let (pen, steps, turn) = mark.after(turn);
+            let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+            let place = |x: f32, y: f32| -> Point<Pixels> {
+                let x = if is_mirrored { UNITS - x } else { x };
+                let (x, y) = (x - UNITS / 2., y - UNITS / 2.);
+                let (x, y) = (x * cos - y * sin, x * sin + y * cos);
+                origin + point(unit * (x + UNITS / 2.), unit * (y + UNITS / 2.))
             };
-            for step in *steps {
+            let mut path = PathBuilder::fill();
+            if let Some(pen) = pen {
+                let (line_cap, line_join) = if pen.is_round {
+                    (LineCap::Round, LineJoin::Round)
+                } else {
+                    (LineCap::Butt, LineJoin::Miter)
+                };
+                path = path.with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: f32::from(unit * pen.width),
+                    line_cap,
+                    line_join,
+                    ..Default::default()
+                }));
+            }
+            for step in steps {
                 match *step {
                     Move(x, y) => path.move_to(place(x, y)),
                     Line(x, y) => path.line_to(place(x, y)),
@@ -637,7 +656,8 @@ impl Glyph {
                 }
             }
             if let Ok(path) = path.build() {
-                window.paint_path(path, self.color);
+                let opacity = pen.map_or(1., |pen| pen.opacity);
+                window.paint_path(path, self.color.opacity(opacity));
             }
         }
     }
@@ -657,8 +677,9 @@ mod tests {
     const SIDE: u32 = 208;
 
     /// An icon as `resvg` draws it. GPUI lets nobody look at a path.
-    fn picture(icon: IconName) -> Pixmap {
-        let paths: String = marks(icon).iter().map(path).collect();
+    fn picture(icon: IconName, turn: f32) -> Pixmap {
+        let marks = marks(icon).iter();
+        let paths: String = marks.map(|mark| path(mark, turn)).collect();
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIDE}" height="{SIDE}"
                 viewBox="-1 -1 26 26">{paths}</svg>"#
@@ -669,21 +690,22 @@ mod tests {
         picture
     }
 
-    fn path(mark: &Mark) -> String {
-        let (look, steps) = match mark {
-            Stroke(Pen { width, is_round }, steps) => {
-                let (cap, join) = if *is_round {
+    fn path(mark: &Mark, turn: f32) -> String {
+        let (pen, steps, turn) = mark.after(turn);
+        let look = match pen {
+            Some(pen) => {
+                let (cap, join) = if pen.is_round {
                     ("round", "round")
                 } else {
                     ("butt", "miter")
                 };
-                let look = format!(
-                    r#"fill="none" stroke="black" stroke-width="{width}"
+                let Pen { width, opacity, .. } = pen;
+                format!(
+                    r#"fill="none" stroke="black" stroke-width="{width}" opacity="{opacity}"
                         stroke-linecap="{cap}" stroke-linejoin="{join}""#
-                );
-                (look, steps)
+                )
             }
-            Fill(steps) => (r#"fill-rule="evenodd""#.to_owned(), steps),
+            None => r#"fill-rule="evenodd""#.to_owned(),
         };
         let steps = steps.iter().map(|step| match *step {
             Move(x, y) => format!("M{x} {y}"),
@@ -699,7 +721,8 @@ mod tests {
             }
             Close => "Z".to_owned(),
         });
-        format!(r#"<path {look} d="{}"/>"#, steps.collect::<String>())
+        let (steps, degrees) = (steps.collect::<String>(), turn * 360.);
+        format!(r#"<path {look} transform="rotate({degrees} 12 12)" d="{steps}"/>"#)
     }
 
     /// Edges of the ink (left, top, right, bottom) and its area, both in units,
@@ -709,6 +732,12 @@ mod tests {
         (IconName::Checkmark, [0.1, 3.5, 23.9, 20.6], 60.8),
         (IconName::ForwardArrow, [3.3, 6.5, 20.5, 17.6], 55.8),
         (IconName::BackArrow, [3.8, 6.5, 20.4, 17.6], 54.4),
+        (
+            IconName::ExclamationmarkCircleFill,
+            [0.0, 0.0, 24.0, 24.0],
+            155.5,
+        ),
+        (IconName::ProgressSpinner, [1.0, 1.0, 23.0, 23.0], 111.1),
         (IconName::Asterisk, [3.8, 3.0, 20.2, 21.0], 77.1),
         (IconName::AsteriskCircleFill, [1.8, 1.8, 22.2, 22.2], 285.1),
         (IconName::Star, [1.5, 1.5, 22.5, 21.7], 104.1),
@@ -751,7 +780,7 @@ mod tests {
         for (icon, edges, area) in ON_THE_WEB {
             let mut ink = 0.;
             let mut seen = [UNITS, UNITS, 0., 0.];
-            for (index, pixel) in picture(*icon).pixels().iter().enumerate() {
+            for (index, pixel) in picture(*icon, 0.).pixels().iter().enumerate() {
                 let strength = f32::from(pixel.alpha()) / 255.;
                 ink += strength / (PIXELS_PER_UNIT * PIXELS_PER_UNIT);
                 if strength > 0.1 {
@@ -771,5 +800,40 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// How strong the ink of the spinner is on its ring, clockwise from the top.
+    fn on_the_ring(picture: &Pixmap, degrees: f32) -> f32 {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let pixel =
+            |from_middle: f32| ((UNITS / 2. + 9.5 * from_middle + FREE) * PIXELS_PER_UNIT) as u32;
+        let pixel = picture.pixel(pixel(sin), pixel(-cos)).unwrap();
+        f32::from(pixel.alpha()) / 255.
+    }
+
+    #[test]
+    fn a_spinner_is_a_pale_ring_with_almost_half_of_it_in_the_full_colour() {
+        let spinner = picture(IconName::ProgressSpinner, 0.);
+        for degrees in [0., 80., 160.] {
+            assert_eq!(on_the_ring(&spinner, degrees), 1., "at {degrees}");
+        }
+        for degrees in [180., 260., 340.] {
+            let pale = on_the_ring(&spinner, degrees);
+            assert!((pale - 0.25).abs() < 0.01, "{pale} at {degrees}");
+        }
+    }
+
+    #[test]
+    fn a_spinner_turns_clockwise_and_other_icons_stand_still() {
+        for icon in IconName::ALL {
+            let stands_still = picture(*icon, 0.) == picture(*icon, 0.25);
+            assert_eq!(stands_still, *icon != IconName::ProgressSpinner, "{icon:?}");
+        }
+        let is_strong = |turn| {
+            let spinner = picture(IconName::ProgressSpinner, turn);
+            [45., 135., 225., 315.].map(|degrees| on_the_ring(&spinner, degrees) == 1.)
+        };
+        assert_eq!(is_strong(0.), [true, true, false, false]);
+        assert_eq!(is_strong(0.25), [false, true, true, false]);
     }
 }

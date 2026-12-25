@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use airship_layout::model::{Binding, CornerRadius, Icon, IconName, Shape, ShapeKind};
+use airship_layout::model::{Binding, CornerRadius, Icon, Shape, ShapeKind};
 use airship_layout::scene::SceneState;
 use gpui::{
     Animation, AnimationExt, AnyElement, BorderStyle, Bounds, Corners, ElementId, Hsla,
@@ -13,7 +13,7 @@ use gpui::{
 use super::icon::Glyph;
 use crate::style::{hsla, points};
 
-const SPINNER_TURN: Duration = Duration::from_millis(1000);
+const SPINNER_TURN: Duration = Duration::from_millis(750);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Outline {
@@ -78,9 +78,9 @@ pub(super) fn binding(binding: &Binding, state: &SceneState) -> Vec<Layer> {
 
 /// The layers over each other, filling the parent.
 pub(super) fn stack(id: impl Into<ElementId>, layers: Vec<Layer>) -> AnyElement {
-    let spins = layers.iter().any(
-        |layer| matches!(layer, Layer::Glyph(glyph) if glyph.icon == IconName::ProgressSpinner),
-    );
+    let spins = layers
+        .iter()
+        .any(|layer| matches!(layer, Layer::Glyph(glyph) if glyph.spins()));
     let area = div().absolute().inset_0();
     let picture = move |turn: f32| {
         let layers = layers.clone();
