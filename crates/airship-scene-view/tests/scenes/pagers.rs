@@ -668,6 +668,47 @@ fn spacing_is_between_the_dots_and_at_both_ends(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn the_look_of_an_indicator_is_around_its_dots(cx: &mut TestAppContext) {
+    let look = json!({
+        "spacing": 4,
+        "background_color": hex("#00FF00"),
+        "border": { "stroke_width": 2, "stroke_color": hex("#112233"), "radius": 6 },
+    });
+    for (width, height, bounds, dot) in [
+        (
+            json!(200),
+            json!(40),
+            [92., 160., 116., 40.],
+            [98., 162., 32.],
+        ),
+        (
+            json!("100%"),
+            json!("auto"),
+            [92., 164., 116., 36.],
+            [98., 166., 32.],
+        ),
+        (
+            json!(200),
+            json!(24),
+            [110., 176., 80., 24.],
+            [116., 178., 20.],
+        ),
+    ] {
+        let mut scene = Scene::settled(cx, over(three(), [width, height], dots(look.clone())));
+        assert_eq!(scene.boxes("panel", 0x00FF00), [bounds]);
+        let [left, top, side] = dot;
+        assert_eq!(scene.boxes("panel", 0xFF0000), [[left, top, side, side]]);
+    }
+    // Dots without enough room give way, but the space between them does not.
+    for (spacing, bounds) in [(4, [120., 160., 60., 40.]), (40, [68., 160., 164., 40.])] {
+        let look = merged(look.clone(), json!({ "spacing": spacing }));
+        let narrow = over(three(), [json!(60), json!(40)], dots(look));
+        let mut scene = Scene::settled(cx, narrow);
+        assert_eq!(scene.boxes("panel", 0x00FF00), [bounds]);
+    }
+}
+
 /// Bars that are red as far as the page has come and blue where it has not.
 fn bars(style: Value) -> Value {
     let base = json!({

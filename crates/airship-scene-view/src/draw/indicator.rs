@@ -2,7 +2,7 @@ use airship_layout::model::{PagerIndicator, StoryIndicator, StorySource, StorySt
 use gpui::{AnyElement, Context, div, prelude::*, px, relative};
 
 use super::{Frame, Name, graphic, hugs, part_id};
-use crate::scene_view::SceneView;
+use crate::scene_view::{SceneView, Under, note_front};
 use crate::style::{self, Slot};
 
 /// A dot is as high as its view, but never higher than this.
@@ -35,7 +35,10 @@ impl SceneView {
                 .min_w_0()
                 .map(|area| {
                     if has_height {
-                        area.h_full().max_h(px(LARGEST_DOT)).aspect_ratio(1.)
+                        area.h_full()
+                            .max_h(px(LARGEST_DOT))
+                            .max_w(px(LARGEST_DOT))
+                            .aspect_ratio(1.)
                     } else {
                         area.size(px(LARGEST_DOT))
                     }
@@ -43,19 +46,37 @@ impl SceneView {
                 .child(graphic::stack(id, layers))
                 .into_any_element()
         });
-        let mut frame = Frame::column(dots.collect());
-        let layout = frame
-            .layout
+        let border = self.state.border(view.id);
+        let corners = border.map_or(style::SQUARE, |it| it.corners());
+        let line = border.and_then(|it| it.stroke_width).unwrap_or(0.);
+        // The dots give way to what is around them, but the gaps do not.
+        let least = spacing * (count + 1) as f32 + style::points(line * 2.);
+        let around = div()
+            .id(part_id(view.id, "dots"))
+            .debug_selector(|| "dots".into())
+            .relative()
+            .flex()
+            .map(|dots| {
+                if self.is_rtl() {
+                    dots.flex_row_reverse()
+                } else {
+                    dots.flex_row()
+                }
+            })
             .items_start()
-            .justify_center()
+            .min_w(least)
+            .when(has_height, |dots| dots.h_full())
             .gap_x(spacing)
             .px(spacing);
-        frame.layout = if self.is_rtl() {
-            layout.flex_row_reverse()
-        } else {
-            layout.flex_row()
-        };
+        let around = note_front(around, view.id, Under::of(view), cx);
+        let around = self
+            .with_look(around, view, corners)
+            .children(self.cover(view, slot.with_corners(style::SQUARE)))
+            .children(dots);
+        let mut frame = Frame::column(vec![around.into_any_element()]);
+        frame.layout = frame.layout.flex_row().justify_center().items_start();
         frame.name = Name::Inside;
+        frame.is_bare = true;
         self.frame(view, slot, frame, cx)
     }
 

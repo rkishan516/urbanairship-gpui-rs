@@ -66,6 +66,8 @@ struct Frame {
     toggled: Option<bool>,
     /// Makes the border paler than the layout has it.
     border_opacity: f32,
+    /// Whether a part of the content has the look of the view and takes the pointer in its place.
+    is_bare: bool,
     children: Vec<AnyElement>,
 }
 
@@ -89,6 +91,7 @@ impl Frame {
             level: None,
             toggled: None,
             border_opacity: 1.,
+            is_bare: false,
             children,
         }
     }
@@ -272,7 +275,12 @@ impl SceneView {
 
     /// Gives `element` the size, border, background and shadow of `view`.
     fn dress<E: Styled>(&self, element: E, view: &View, slot: Slot) -> E {
-        let mut element = style::round(slot.apply(element), self.corners(view, slot));
+        self.with_look(slot.apply(element), view, self.corners(view, slot))
+    }
+
+    /// Gives `element` the border, background and shadow of `view`.
+    fn with_look<E: Styled>(&self, element: E, view: &View, corners: CornerRadius) -> E {
+        let mut element = style::round(element, corners);
         if let Some(color) = self.fill(view) {
             element = element.bg(color);
         }
@@ -287,6 +295,14 @@ impl SceneView {
         element
     }
 
+    fn dress_frame<E: Styled>(&self, element: E, view: &View, slot: Slot, is_bare: bool) -> E {
+        if is_bare {
+            slot.apply(element)
+        } else {
+            self.dress(element, view, slot)
+        }
+    }
+
     /// The outer element of a view: its look, its name for assistive
     /// technology, and its click if it has one.
     fn frame(
@@ -297,7 +313,8 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selector = selector(view);
-        let cover = self.cover(view, slot);
+        let is_bare = frame.is_bare;
+        let cover = self.cover(view, slot).filter(|_| !is_bare);
         let name = match frame.name {
             Name::Inside => None,
             Name::Description => self.description(view.id),
@@ -315,7 +332,7 @@ impl SceneView {
                 })
                 .map(|mut button| {
                     button.style().refine(&frame.layout);
-                    self.dress(button.relative(), view, slot)
+                    self.dress_frame(button.relative(), view, slot, is_bare)
                 })
                 .children(cover)
                 .children(frame.children)
@@ -327,11 +344,14 @@ impl SceneView {
             .debug_selector(|| selector)
             .relative();
         element.style().refine(&frame.layout);
-        let mut element = self.dress(element, view, slot);
+        let mut element = self.dress_frame(element, view, slot, is_bare);
         if let Some(color) = &mut element.style().border_color {
             *color = color.opacity(frame.border_opacity);
         }
-        let element = note_front(element, view.id, Under::of(view), cx)
+        let element = element
+            .when(!is_bare, |element| {
+                note_front(element, view.id, Under::of(view), cx)
+            })
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
