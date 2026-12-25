@@ -125,9 +125,6 @@ impl Slot {
         outcome: DisplayOutcome,
         cx: &mut Context<Self>,
     ) {
-        if is_in(&message, &self.closed) {
-            return;
-        }
         message.dismiss(outcome);
         self.closed.push(message);
         self.refresh(cx);
