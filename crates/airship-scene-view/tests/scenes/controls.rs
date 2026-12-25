@@ -133,6 +133,19 @@ fn a_translated_label_shows_the_words_of_the_host(cx: &mut TestAppContext) {
     assert_eq!(scene.names_of("Dialog"), ["Guten Tag"]);
 }
 
+/// As browsers read it out.
+#[gpui::test]
+fn a_heading_that_names_no_level_is_of_the_second(cx: &mut TestAppContext) {
+    let heading = json!({ "accessibility_role": { "type": "heading" } });
+    let texts = vec![label("Today"), merged(label("News"), heading)];
+    let mut scene = Scene::open(cx, full(column(texts)));
+    assert_eq!(scene.names_of("Dialog"), ["News"]);
+    let spoken = scene.spoken().into_iter();
+    let levels = spoken.filter(|node| node["role"] == "Heading");
+    let levels: Vec<_> = levels.map(|node| node["level"].clone()).collect();
+    assert_eq!(levels, [2]);
+}
+
 #[gpui::test]
 fn checkboxes_choose_several_up_to_a_limit(cx: &mut TestAppContext) {
     let mut scene = Scene::open(

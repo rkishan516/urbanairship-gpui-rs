@@ -63,7 +63,15 @@ pub struct LabelOverrides {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LabelRole {
-    Heading { level: u8 },
+    /// Two if the layout names no level, as browsers read it out.
+    Heading {
+        #[serde(default = "second_level")]
+        level: u8,
+    },
+}
+
+fn second_level() -> u8 {
+    2
 }
 
 /// An icon at the edge of a text, which stays put while the text wraps.
