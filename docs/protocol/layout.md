@@ -19,8 +19,9 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
-- Refuse a message whose `unsupported_views()` is not empty if showing a part of it is worse than
-  showing none. Such a view renders as nothing.
+- `unsupported_views()` lists the views that this version cannot show. If the type of one is unknown
+  (`is_known` is false), leave its place empty and show the rest, as web does. Refuse the message if a
+  view of a known type cannot be read. Web shows nothing of most of those.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,

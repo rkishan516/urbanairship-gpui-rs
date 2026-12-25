@@ -69,7 +69,7 @@ GPUI has neither web views nor videos. `SceneServices::provides` says which of t
 Without one:
 
 - `can_display` refuses an HTML in-app message, because only a web view can offer the bridge that closes
-  it. The same goes for a custom view and for a view type that `airship-layout` does not know.
+  it. The same goes for a custom view.
 - A `web_view` in a scene becomes a button that opens the page in the browser.
 - A video becomes a button that opens it. A background video is left out.
 
@@ -89,4 +89,5 @@ Without one:
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a line at most 100 scores |
+| Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |

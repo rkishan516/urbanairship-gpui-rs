@@ -122,6 +122,22 @@ fn items_take_the_columns_that_they_name(cx: &mut TestAppContext) {
 
 /// A row in which an item names its column stays as it is.
 #[gpui::test]
+fn an_item_of_an_unknown_type_keeps_its_cell(cx: &mut TestAppContext) {
+    let mut items = items(&["a", "b", "c"]);
+    let unknown = json!({ "type": "hologram" });
+    items.insert(1, sized(json!("100%"), json!(30), unknown));
+    expect_places(
+        cx,
+        grid(json!({ "columns": columns(3) }), items),
+        &[
+            ("a", [0., 0., 100., 30.]),
+            ("b", [200., 0., 100., 30.]),
+            ("c", [0., 30., 100., 30.]),
+        ],
+    );
+}
+
+#[gpui::test]
 fn every_row_that_is_not_full_goes_where_the_grid_says(cx: &mut TestAppContext) {
     let config = |position: &str| {
         json!({

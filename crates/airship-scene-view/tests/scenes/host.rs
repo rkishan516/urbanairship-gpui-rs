@@ -10,7 +10,9 @@ use airship_layout::scene::AsyncViewError;
 use airship_scene_view::{
     HostView, NotDisplayable, Obstacle, SceneViewEvent, VideoPlayer, can_display,
 };
-use gpui::{AnyView, Context, IntoElement, Render, TestAppContext, Window, div, prelude::*};
+use gpui::{
+    AnyView, Context, Hsla, IntoElement, Render, TestAppContext, Window, div, prelude::*, px, rgb,
+};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -122,6 +124,80 @@ fn only_layouts_within_the_deepest_view_show(cx: &mut TestAppContext) {
     assert!(scene.has("Deep"));
     let refused = can_display(&nested(View::MAX_DEPTH + 1), &Host::default());
     assert_eq!(refused.unwrap_err().obstacles.len(), 1);
+}
+
+/// A view of a type that is known nowhere, with content that is.
+fn hologram() -> Value {
+    json!({ "type": "hologram", "background_color": hex("#FF0000"), "view": label("Inside") })
+}
+
+/// As on the web, where everything else stays where it is.
+#[gpui::test]
+fn a_view_of_an_unknown_type_leaves_its_place_empty(cx: &mut TestAppContext) {
+    let nameless = json!({ "background_color": hex("#FF0000"), "view": label("Inside") });
+    let rows = [
+        (20, label("Before")),
+        (40, hologram()),
+        (50, nameless),
+        (20, label("After")),
+    ];
+    let rows = rows.map(|(height, view)| sized(json!("100%"), json!(height), view));
+    let layout = full(list("vertical", rows.to_vec()));
+    assert_eq!(can_display(&layout, &Host::default()), Ok(()));
+    let mut scene = Scene::open(cx, layout);
+    scene.wait(0.5);
+    assert!(!scene.has("Inside"));
+    assert_eq!(scene.at("After").top() - scene.at("Before").top(), px(110.));
+    let red = Hsla::from(rgb(0xFF0000));
+    let painted = scene.cx.update(|window, _| window.painted_quads());
+    assert!(!painted.iter().any(|quad| quad.background == red.into()));
+}
+
+#[gpui::test]
+fn a_page_of_an_unknown_type_is_turned_like_any_other(cx: &mut TestAppContext) {
+    let unknown = page("second", json!({ "view": hologram() }));
+    let pages = vec![page("first", json!({})), unknown, page("third", json!({}))];
+    let next = button("next", json!({ "button_click": ["pager_next"] }));
+    let mut scene = Scene::open(cx, full(tour(json!({}), pages, vec![next])));
+    scene.click("next");
+    scene.wait(1.);
+    assert!(!scene.has("first text") && !scene.has("Inside"));
+    scene.click("next");
+    scene.wait(1.);
+    assert!(scene.has("third text"));
+    let reports = scene.reports().into_iter();
+    let views = reports.filter(|it| it[0] == "in_app_page_view");
+    let seen: Vec<_> = views.map(|it| it[1]["page_identifier"].clone()).collect();
+    assert_eq!(seen, ["first", "second", "third"]);
+}
+
+#[gpui::test]
+fn a_scene_without_any_known_view_is_refused(_: &mut TestAppContext) {
+    let around = |kind: &str| json!({ "type": kind, "identifier": "it", "view": hologram() });
+    for view in [
+        hologram(),
+        around("state_controller"),
+        around("button_layout"),
+        column(vec![hologram(), hologram()]),
+    ] {
+        let refused = can_display(&full(view), &Host::default()).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "the view type hologram is not supported (unknown view type hologram)"
+        );
+    }
+}
+
+/// The web shows nothing of such a scene either.
+#[gpui::test]
+fn a_known_view_that_cannot_be_read_stops_the_display(_: &mut TestAppContext) {
+    let wordless = json!({ "type": "label_button", "identifier": "wordless" });
+    let views = vec![label("Beside"), hologram(), wordless];
+    let refused = can_display(&full(column(views)), &Host::default()).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the view type label_button is not supported (missing field `label`)"
+    );
 }
 
 #[gpui::test]

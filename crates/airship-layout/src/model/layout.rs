@@ -112,7 +112,7 @@ impl AirshipLayout {
         serde_json::from_value(value).map_err(|error| LayoutError::Malformed(error.to_string()))
     }
 
-    /// The views that render as nothing because this version cannot read them.
+    /// The views whose place stays empty because this version cannot read them.
     pub fn unsupported_views(&self) -> Vec<&Unsupported> {
         let mut found = Vec::new();
         self.view.walk(&mut |view| {

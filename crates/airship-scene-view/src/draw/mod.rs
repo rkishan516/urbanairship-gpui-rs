@@ -133,7 +133,7 @@ impl SceneView {
             ViewKind::Score(it) => self.draw_score(view, it, slot, cx),
             ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
             ViewKind::Dropdown(it) => self.draw_dropdown(view, it, slot, window, cx),
-            ViewKind::Unsupported(_) => return None,
+            ViewKind::Unsupported(_) => slot.apply(div()).into_any_element(),
         })
     }
 
