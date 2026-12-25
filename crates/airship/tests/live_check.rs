@@ -512,6 +512,101 @@ async fn it_refuses_to_start_without_a_variable_the_flow_names() {
     assert!(!run.path("result.json").exists());
 }
 
+/// Runs the desktop flow with the token and the value of `name` in each other's variables. The
+/// tool has to refuse that for the sake of `member`.
+async fn with_the_token_in(name: &'static str, member: &str) {
+    let bench = Bench::new().await;
+
+    let run = bench
+        .run_with(&flow_file("desktop-flow.json"), &[], |env| {
+            let value = env.insert(name, TOKEN.to_owned()).unwrap();
+            env.insert("AIRSHIP_TOKEN", value);
+        })
+        .await;
+
+    assert!(!run.printed.contains(TOKEN), "{}", run.printed);
+    assert!(!run.written().contains(TOKEN));
+    assert_eq!(run.code, 2, "{}", run.printed);
+    assert!(run.printed.contains(member), "{}", run.printed);
+    assert_eq!(run.written(), "");
+    assert_eq!(bench.server.requests().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_in_the_variable_of_the_site_is_refused_and_not_told() {
+    with_the_token_in("AIRSHIP_SITE", "`site`").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_in_the_variable_of_the_app_key_is_refused_and_not_told() {
+    with_the_token_in("AIRSHIP_APP_KEY", "`app_key`").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_that_is_not_the_token_of_the_config_is_not_told() {
+    let bench = Bench::new().await;
+    let without = json!({
+        "config": {"app_key": "${AIRSHIP_APP_KEY}", "site": "${AIRSHIP_TOKEN}"},
+        "steps": [],
+    });
+    let other = json!({
+        "config": {"app_key": "${AIRSHIP_APP_KEY}", "token": "another", "site": "us"},
+        "steps": [{"op": "wait_for", "what": "${AIRSHIP_TOKEN}"}],
+    });
+
+    for flow in [without, other] {
+        let path = bench.work.path().join("flow.json");
+        fs::write(&path, flow.to_string()).unwrap();
+        let run = bench.run(&path, &[]).await;
+
+        assert_eq!(run.code, 2, "{}", run.printed);
+        assert!(!run.printed.contains(TOKEN), "{}", run.printed);
+        assert_eq!(run.written(), "");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_variable_with_a_credential_is_sent_but_not_written_down() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "credentials",
+        json!(["contacts", "tags_and_attributes"]),
+        json!([
+            {"op": "create"},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "contact.attributes", "set": {
+                "one": "${API_SECRET}",
+                "two": "${test_password}",
+                "three": "${OLD_TOKEN_2}",
+                "four": "${TINY_TOKEN}",
+            }},
+        ]),
+    );
+    let credentials = [
+        ("API_SECRET", "secret-0123456789"),
+        ("test_password", "password-0123456"),
+        ("OLD_TOKEN_2", "old-token-0123456"),
+    ];
+
+    let run = bench
+        .run_with(&flow, &[], |env| {
+            env.extend(credentials.map(|(name, value)| (name, value.to_owned())));
+            env.insert("TINY_TOKEN", "tiny".to_owned());
+        })
+        .await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    let requests = bench.server.requests();
+    let sent: String = requests.iter().map(|it| it.body.to_string()).collect();
+    for (_, value) in credentials {
+        assert!(sent.contains(value), "{value} did not reach the server");
+        assert!(!run.written().contains(value), "{value} is in a file");
+        assert!(!run.printed.contains(value), "{value} is printed");
+    }
+    // A short value could be part of ordinary text.
+    assert!(run.written().contains("tiny"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_op_stops_the_run_before_anything_is_sent() {
     let bench = Bench::new().await;

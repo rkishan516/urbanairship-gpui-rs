@@ -451,7 +451,9 @@ mod tests {
     impl Bench {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let output = Output::prepare(dir.path(), Secret::of_token(TOKEN)).unwrap();
+            let secret = Secret::default();
+            secret.learn_token(TOKEN);
+            let output = Output::prepare(dir.path(), secret).unwrap();
             let server = Arc::new(Server::default());
             let recorder = Recorder::new(server.clone(), &output, Stopwatch::start()).unwrap();
             Self {

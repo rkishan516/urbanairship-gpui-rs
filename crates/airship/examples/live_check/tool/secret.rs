@@ -9,6 +9,8 @@ pub const CONTACT_TOKEN: &str = "<contact-token>";
 
 /// A shorter value could be part of ordinary text, and removing it would damage the output.
 const SHORTEST_LEARNED: usize = 16;
+/// An environment variable with one of these in its name holds a credential.
+const CREDENTIALS: [&str; 3] = ["TOKEN", "SECRET", "PASSWORD"];
 
 /// The credentials of a run, in every spelling they may be written in.
 #[derive(Clone, Default)]
@@ -20,17 +22,28 @@ struct Form {
 }
 
 impl Secret {
-    pub fn of_token(token: &str) -> Self {
-        let secret = Self::default();
-        secret.add(token, TOKEN);
-        secret
+    /// The app token is removed however short it is.
+    pub fn learn_token(&self, token: &str) {
+        self.add(token, TOKEN);
+    }
+
+    /// Learns the value of an environment variable if the name says that it is a credential.
+    pub fn learn_variable(&self, name: &str, value: &str) {
+        let name = name.to_ascii_uppercase();
+        if CREDENTIALS.iter().any(|it| name.contains(it)) {
+            self.learn(value, TOKEN);
+        }
     }
 
     /// A contact token is a bearer credential like the SDK token, but the server issues it
     /// while the run is under way.
     pub fn learn_contact_token(&self, token: &str) {
-        if token.len() >= SHORTEST_LEARNED {
-            self.add(token, CONTACT_TOKEN);
+        self.learn(token, CONTACT_TOKEN);
+    }
+
+    fn learn(&self, value: &str, stands_in: &'static str) {
+        if value.len() >= SHORTEST_LEARNED {
+            self.add(value, stands_in);
         }
     }
 
@@ -114,9 +127,15 @@ fn encoded(value: &str, is_form: bool, is_upper: bool) -> String {
 mod tests {
     use super::*;
 
+    fn of_token(token: &str) -> Secret {
+        let secret = Secret::default();
+        secret.learn_token(token);
+        secret
+    }
+
     #[test]
     fn a_token_is_removed_in_every_spelling() {
-        let secret = Secret::of_token("a b/\"c\"+d");
+        let secret = of_token("a b/\"c\"+d");
 
         assert_eq!(secret.clean("x a b/\"c\"+d y"), "x <token> y");
         assert_eq!(secret.clean(r#"{"t":"a b/\"c\"+d"}"#), r#"{"t":"<token>"}"#);
@@ -128,14 +147,14 @@ mod tests {
     #[test]
     fn what_was_put_in_is_not_cleaned_again() {
         // A token that is part of its own stand-in must not loop or nest.
-        let secret = Secret::of_token("token");
+        let secret = of_token("token");
 
         assert_eq!(secret.clean("token token"), "<token> <token>");
     }
 
     #[test]
     fn bytes_that_are_no_text_are_cleaned_too() {
-        let secret = Secret::of_token("s3cret-value");
+        let secret = of_token("s3cret-value");
         let mut bytes = vec![0xff, 0xfe];
         bytes.extend_from_slice(b"s3cret-value");
         bytes.push(0xff);
@@ -147,7 +166,7 @@ mod tests {
 
     #[test]
     fn a_contact_token_is_learned_unless_it_is_too_short_to_be_one() {
-        let secret = Secret::of_token("app-token");
+        let secret = of_token("app-token");
         secret.learn_contact_token("contact-token-0123456789");
         secret.learn_contact_token("ok");
 
@@ -155,6 +174,23 @@ mod tests {
             secret.clean("ok: contact-token-0123456789 and app-token"),
             "ok: <contact-token> and <token>"
         );
+    }
+
+    #[test]
+    fn a_variable_is_learned_when_its_name_says_credential_and_its_value_is_long() {
+        let secret = Secret::default();
+        secret.learn_variable("MY_TOKEN_2", "value-of-token-1");
+        secret.learn_variable("api_secret", "value-of-secret-");
+        secret.learn_variable("Db_Password", "value-of-password");
+        secret.learn_variable("OTHER_TOKEN", "fifteen-letters");
+        secret.learn_variable("TEST_USER", "value-of-the-user");
+
+        assert_eq!(
+            secret.clean("value-of-token-1 value-of-secret- value-of-password"),
+            "<token> <token> <token>"
+        );
+        let ordinary = "fifteen-letters value-of-the-user";
+        assert_eq!(secret.clean(ordinary), ordinary);
     }
 
     #[test]

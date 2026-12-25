@@ -38,8 +38,10 @@ pub async fn cli(
     env: impl Fn(&str) -> Option<String>,
     out: &mut dyn Write,
 ) -> u8 {
-    let mut console = Console::new(out);
-    match check(args, &env, &mut console).await {
+    // Made before the flow is read: an error in the flow may repeat what a variable holds.
+    let secret = Secret::default();
+    let mut console = Console::new(out, secret.clone());
+    match check(args, &env, secret, &mut console).await {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(error) => {
@@ -53,6 +55,7 @@ pub async fn cli(
 async fn check(
     args: impl IntoIterator<Item = String>,
     env: &dyn Fn(&str) -> Option<String>,
+    secret: Secret,
     console: &mut Console<'_>,
 ) -> Result<bool, String> {
     let Some(args) = Args::read(args)? else {
@@ -61,9 +64,7 @@ async fn check(
     };
     let text = fs::read_to_string(&args.flow)
         .map_err(|error| format!("cannot read {}: {error}", args.flow.display()))?;
-    let flow = flow::parse(&text, env)?;
-    let secret = Secret::of_token(&flow.settings.token);
-    console.guard(secret.clone());
+    let flow = flow::parse(&text, env, &secret)?;
     // Only now, so that a flow that is refused leaves the directory as it was.
     let output = Output::prepare(&args.out, secret)?;
     console.line(format!(

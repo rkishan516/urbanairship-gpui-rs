@@ -29,6 +29,8 @@ All configuration comes from the `config` of the flow, which names environment v
 
 If a variable that the flow names is not set or is empty, the tool names the variable and does not start. It sends nothing and leaves the output directory as it was.
 
+The tool does not start either when the value for the app key or for the site has the wrong form. It does not repeat that value, because the token may stand in the wrong variable.
+
 The tool never prints the app token and never writes it to a file. [What the tool removes](#what-the-tool-removes) has the rules.
 
 | Exit code | Meaning |
@@ -156,7 +158,7 @@ A flow is a JSON object with a `name`, a `config`, and a list of `steps`. Each s
 
 | Member of `config` | Value |
 | --- | --- |
-| `app_key` | The app key. Required |
+| `app_key` | The app key, which has 22 characters of `A-Z`, `a-z`, `0-9`, `_`, and `-`. Required |
 | `token` | The app token. Required |
 | `site` | `eu`, `us`, or the `http` or `https` address of a mock server. Required |
 | `app_version` | The version of the app that the SDK reports. The SDK's default is `0.0.0` |
@@ -242,10 +244,10 @@ The file has one JSON object on each line and one line for each request, in the 
 
 ### What the tool removes
 
-These rules apply to the recording, to every other file, and to everything that the tool prints.
+These rules apply to the recording, to every other file, and to everything that the tool prints, including the error for a flow that it refuses.
 
 - The value of an `authorization` header becomes `<redacted>`.
-- Every occurrence of the app token becomes `<token>`, also where the token is escaped for JSON or percent-encoded.
+- Every occurrence of the app token becomes `<token>`, also where the token is escaped for JSON or percent-encoded. The value of a variable becomes `<token>` too when the flow names the variable, the name contains `TOKEN`, `SECRET`, or `PASSWORD`, and the value has 16 characters or more.
 - The server answers an identify request with a token for the contact. From that answer on, every occurrence of that token becomes `<contact-token>`. The tool learns a token from the top-level member `token` of a JSON answer, if the value has 16 characters or more.
 
 ### `result.json`

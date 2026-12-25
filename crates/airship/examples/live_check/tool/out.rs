@@ -103,16 +103,8 @@ pub struct Console<'a> {
 }
 
 impl<'a> Console<'a> {
-    pub fn new(out: &'a mut dyn Write) -> Self {
-        Self {
-            out,
-            secret: Secret::default(),
-        }
-    }
-
-    /// From now on, what is printed is cleaned of this.
-    pub fn guard(&mut self, secret: Secret) {
-        self.secret = secret;
+    pub fn new(out: &'a mut dyn Write, secret: Secret) -> Self {
+        Self { out, secret }
     }
 
     pub fn line(&mut self, text: impl AsRef<str>) {
