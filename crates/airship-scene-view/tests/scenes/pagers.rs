@@ -9,7 +9,7 @@ use gpui::{TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Host, Scene, full, layout};
+use crate::support::{BROWSER_RING, Host, Scene, full, layout};
 
 pub fn three() -> Vec<Value> {
     ["one", "two", "three"]
@@ -707,6 +707,34 @@ fn the_look_of_an_indicator_is_around_its_dots(cx: &mut TestAppContext) {
         let mut scene = Scene::settled(cx, narrow);
         assert_eq!(scene.boxes("panel", 0x00FF00), [bounds]);
     }
+}
+
+#[gpui::test]
+fn a_click_on_a_dot_puts_the_focus_and_its_ring_there(cx: &mut TestAppContext) {
+    let below = vec![
+        dots(json!({ "spacing": 6 })),
+        button("send", json!({})),
+        button("last", json!({})),
+    ];
+    let mut scene = Scene::open(cx, full(tour(json!({}), three(), below)));
+    for dot in ["dot 1", "dot 0", "dot 1"] {
+        scene.click(dot);
+        assert_eq!(scene.lines_around(dot), BROWSER_RING, "{dot}");
+        assert_eq!(shown(&mut scene), ["one text"]);
+    }
+    assert_eq!(scene.lines_around("dot 0"), []);
+    scene.press("enter");
+    assert_eq!(scene.lines_around("dot 1"), BROWSER_RING);
+    scene.press("tab");
+    assert_eq!(scene.stop(), "send label");
+    assert_eq!(scene.lines_around("dot 1"), []);
+    // The tab key passes the dots by, and the space between them has no ring.
+    assert!(!scene.round().contains(&String::new()));
+    let gap = scene.at("dot 1").origin - point(px(3.), px(-3.));
+    scene.click_at(gap);
+    assert_eq!(scene.lines_around("dots"), []);
+    scene.press("tab");
+    assert_eq!(scene.stop(), "send label");
 }
 
 /// Bars that are red as far as the page has come and blue where it has not.

@@ -1,5 +1,6 @@
 use airship_layout::model::{PagerIndicator, StoryIndicator, StorySource, StoryStyle, View};
-use gpui::{AnyElement, Context, div, prelude::*, px, relative};
+use airship_ui::{FocusRing, focus_ring_layer};
+use gpui::{AnyElement, Context, Corners, ElementId, Window, div, prelude::*, px, relative};
 
 use super::{Frame, Name, graphic, hugs, part_id};
 use crate::scene_view::{SceneView, Under, note_front};
@@ -16,6 +17,7 @@ impl SceneView {
         view: &View,
         indicator: &PagerIndicator,
         slot: Slot,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let position = self.state.pager(view.id);
@@ -29,8 +31,17 @@ impl SceneView {
                 &indicator.bindings.unselected
             };
             let layers = graphic::binding(binding, &self.state);
-            let id = (part_id(view.id, "dot"), dot.to_string());
+            let id: ElementId = (part_id(view.id, "dot"), dot.to_string()).into();
+            // A click puts the focus here, but the tab key does not. The ring shows either way.
+            let key = (id.clone(), "focus");
+            let focus = window.use_keyed_state(key, cx, |_, cx| cx.focus_handle());
+            let focus = focus.read(cx).clone();
+            let is_marked = focus.is_focused(window);
+            let ring =
+                is_marked.then(|| focus_ring_layer(FocusRing::Auto, Corners::default(), px(0.)));
             div()
+                .track_focus(&focus)
+                .debug_selector(|| format!("dot {dot}"))
                 .relative()
                 .min_w_0()
                 .map(|area| {
@@ -44,8 +55,10 @@ impl SceneView {
                     }
                 })
                 .child(graphic::stack(id, layers))
+                .children(ring)
                 .into_any_element()
         });
+        let dots: Vec<AnyElement> = dots.collect();
         let border = self.state.border(view.id);
         let corners = border.map_or(style::SQUARE, |it| it.corners());
         let line = border.and_then(|it| it.stroke_width).unwrap_or(0.);
@@ -54,6 +67,8 @@ impl SceneView {
         let around = div()
             .id(part_id(view.id, "dots"))
             .debug_selector(|| "dots".into())
+            .focusable()
+            .tab_stop(false)
             .relative()
             .flex()
             .map(|dots| {

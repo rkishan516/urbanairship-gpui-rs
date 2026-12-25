@@ -147,7 +147,7 @@ impl SceneView {
             ViewKind::CustomView(it) => self.draw_custom_view(view, it, slot, window, cx),
             ViewKind::Empty => self.frame_around(view, slot, None, cx),
             ViewKind::Pager(it) => self.draw_pager(view, it, slot, window, cx),
-            ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, cx),
+            ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, window, cx),
             ViewKind::StoryIndicator(it) => self.draw_story_indicator(view, it, slot, cx),
             ViewKind::PagerController(it) => {
                 let content = self.draw_wrapped(view, &it.view, slot, window, cx)?;
