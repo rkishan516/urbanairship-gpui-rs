@@ -32,10 +32,11 @@ pub struct Tracked {
     pub operation_id: String,
 }
 
-/// When something happened, and to whom.
+/// When and where something happened, and to whom.
 #[derive(Debug, Clone)]
 pub(crate) struct Moment {
     pub now_ms: i64,
+    pub url: Option<String>,
     pub contact: Option<ContactId>,
 }
 
@@ -142,8 +143,9 @@ impl Analytics {
     }
 
     /// Where the user is, as an address. A custom event that names no interaction id reports
-    /// the last address given here, as the Web SDK reports the address of the page. Kept for
-    /// this run only, whatever the privacy choices are.
+    /// the last address given here before [`track`](Self::track) was called. The Web SDK takes
+    /// the address of the page a little earlier, when the event is made. Kept for this run only,
+    /// whatever the privacy choices are.
     pub fn set_url(&self, url: impl Into<String>) {
         self.recorder.presence.lock().url = Some(url.into());
     }
@@ -215,11 +217,13 @@ impl Analytics {
         self.recorder.core.runtime.run(flush).await
     }
 
-    /// Taken when the app calls, because recording may happen after the contact has changed.
+    /// Taken when the app calls, because recording may happen after the contact or the address
+    /// has changed.
     pub(crate) fn moment(&self) -> Moment {
         let recorder = &self.recorder;
         Moment {
             now_ms: recorder.core.clock.now_ms(),
+            url: recorder.presence.lock().url.clone(),
             contact: recorder.identity.current_contact_id(),
         }
     }
@@ -343,8 +347,7 @@ impl Recorder {
         if !waits && self.identity.current_channel_id().is_none() {
             return Err(Error::MissingChannel);
         }
-        let url = self.presence.lock().url.clone();
-        let mut data = event.data(url.as_deref());
+        let mut data = event.data(now.url.as_deref());
         if let Some(send_id) = self.session(now).send_id {
             data.insert("conversion_send_id".into(), send_id.into());
         }

@@ -482,6 +482,19 @@ async fn a_custom_event_names_the_last_reported_url_as_its_interaction() {
 }
 
 #[tokio::test]
+async fn a_custom_event_names_the_url_from_which_it_was_tracked() {
+    let f = Fixture::new();
+    f.analytics.set_url("app://shop/orders");
+    let tracked = f.analytics.track(CustomEvent::new("ordered"));
+    let leave = async { f.analytics.set_url("app://shop/help") };
+    let (tracked, ()) = tokio::join!(tracked, leave);
+    tracked.unwrap();
+    f.deliver().await;
+    let orders = Some("\"app://shop/orders\"");
+    assert_eq!(interactions(&f)[0].2.as_deref(), orders);
+}
+
+#[tokio::test]
 async fn an_interaction_type_alone_is_sent_alone_while_no_url_was_reported() {
     let f = Fixture::new();
     let event = CustomEvent::new("typed").interaction_type("promo");
