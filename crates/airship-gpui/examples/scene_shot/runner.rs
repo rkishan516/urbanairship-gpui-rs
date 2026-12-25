@@ -643,12 +643,19 @@ impl Run {
 
         let dump = self.read_tree(cx).await?;
         let same_moment = dump.unreadable == 0 && self.in_window(cx, take)?? == picture;
+        let page_font = self.plan.args.font.as_ref().map(|font| font.family.clone());
+        let mut styles = self.plan.styles.clone();
+        self.in_window(cx, |window, _| {
+            for style in &mut styles {
+                style.rows = shot::rows_of(style, page_font.as_deref(), window);
+            }
+        })?;
         let tree = Tree::build(
             viewport,
             &dump,
             &picture.quads,
             &picture.glyphs,
-            &self.plan.styles,
+            &styles,
             background,
             same_moment,
         )?;

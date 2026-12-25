@@ -5,12 +5,15 @@
 
 use std::path::Path;
 
-use gpui::{App, Bounds, Hsla, ScaledPixels, Window};
+use airship_gpui::ui::text_baseline;
+use gpui::{
+    App, Bounds, FontStyle, FontWeight, Hsla, ScaledPixels, SharedString, Window, font, px,
+};
 use image::{RgbImage, RgbaImage};
 
 use crate::{
     args::Viewport,
-    tree::{Corners, Glyph, PaintedQuad, QuadPart, Rect},
+    tree::{Corners, Glyph, PaintedQuad, QuadPart, Rect, Rows, TextStyle},
 };
 
 pub const METHOD: &str = "the window is drawn again at scale 1 and that frame is read back from \
@@ -85,6 +88,41 @@ pub fn save(image: &RgbImage, file: &Path) -> Result<(), String> {
     image
         .save_with_format(file, image::ImageFormat::Png)
         .map_err(|error| format!("{} could not be written: {error}", file.display()))
+}
+
+/// How high a row of a text is where the file asks for no height, in parts of the font size.
+const LINE_HEIGHT: f64 = 1.2;
+
+/// What a text of the scene is written with. The first family of the file counts, or that of the
+/// page when the file names none. `None` when this computer does not have it, because another
+/// font then stands in for it.
+pub fn rows_of(style: &TextStyle, page_font: Option<&str>, window: &Window) -> Option<Rows> {
+    if style.line_height.is_some() {
+        return None;
+    }
+    let family = style.font_family.as_deref().or(page_font)?;
+    let mut wanted = font(SharedString::from(family.to_owned()));
+    wanted.weight = FontWeight(style.font_weight? as f32);
+    if style.is_italic {
+        wanted.style = FontStyle::Italic;
+    }
+    let fonts = window.text_system();
+    let id = fonts.resolve_font(&wanted);
+    if fonts.get_font_for_id(id)?.family != wanted.family {
+        return None;
+    }
+    let size = style.font_size?;
+    let height = size * LINE_HEIGHT;
+    let in_pixels = px(size as f32);
+    let below = |letter| {
+        let bounds = fonts.typographic_bounds(id, in_pixels, letter).ok()?;
+        Some((letter, -f64::from(bounds.origin.y)))
+    };
+    Some(Rows {
+        height,
+        baseline: f64::from(text_baseline(&wanted, in_pixels, px(height as f32), window)),
+        below: style.text.chars().filter_map(below).collect(),
+    })
 }
 
 fn rect_of(bounds: Bounds<ScaledPixels>, scale: f64) -> Rect {
