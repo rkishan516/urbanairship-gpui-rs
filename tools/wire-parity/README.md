@@ -60,7 +60,7 @@ Without a `FLOW` it runs every flow that is not left out, in about six minutes. 
 
 - Both clients must speak one language, because it is part of many requests. The tool asks this SDK first and starts the browser with the same.
 - The comparison replaces ids and times. That an id is the right one, for example that an edit goes to the contact it was made for, has to be read in the recordings.
-- When the tool ends, also by Ctrl+C, it has ended its browsers and servers. When the tool itself is killed, they stay.
+- When the tool ends, also by Ctrl+C, it has ended its browsers and servers. When the tool itself is killed, they stay. The profiles are then in `DIR/kept`. End the browser as [tools/web-reference](../web-reference/README.md#what-the-tool-does) describes, with the name of a folder in `kept`, and `airship-mock-server` by its process id, which `Get-Process airship-mock-server` lists.
 
 ## Tests
 

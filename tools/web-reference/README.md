@@ -92,6 +92,16 @@ The exit code is 0 when the run finished, 1 when the harness failed or lost a re
 
 It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id when the run ends, also after a failure or an interrupt.
 
+When something kills `drive.mjs` itself, such as the time limit of a CI job, the browser goes on without a window and the folder `.edge-profile-*` stays in the output directory. To clean up on Windows, end the processes that name this folder and then delete it:
+
+```powershell
+$name = '.edge-profile-1234-1798173230000'
+Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" | Where-Object CommandLine -like "*$name*" |
+	ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+```
+
+Once the processes have ended, the next run into the same output directory also deletes the folder.
+
 The harness page loads the SDK the way Airship's documented snippet does, from `https://aswpsdkeu.com/notify/v2/ua-sdk.min.js` for site `eu` or `https://aswpsdkus.com/notify/v2/ua-sdk.min.js` for site `us`. The page has no real host. The tool answers every request to the page's origin itself through the DevTools Fetch domain, so `--origin http://tauri.localhost` works without any server. A path, a query and a fragment in `--origin` are where the page is loaded, for example `--origin "http://localhost:8080/shop/shoes?size=9#top"`. They are part of that one argument because Git Bash on Windows rewrites an argument that starts with a slash.
 
 `--host-css` and `--html-attr` let the page stand for the page of an app that hosts the SDK, for example `--host-css app.css --html-attr data-theme=dark --html-attr class=desktop`. The stylesheet comes after the page's own styles and before the SDK starts. The tool serves no other file of the app. A relative address in the stylesheet gets a 404, and another host needs `--allow-host`. A `data:` URL works.
