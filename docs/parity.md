@@ -13,8 +13,8 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 130 |
-| different | 44 |
+| yes | 129 |
+| different | 45 |
 | no | 3 |
 | no, browser only | 7 |
 | All | 184 |
@@ -197,7 +197,7 @@ The Web SDK calls this part `InAppAutomationManager`.
 | `setDisplayDelegate()` | `InAppAutomation::set_display_delegate` | different | The delegate is asked again about a message that it held back. The Web SDK asks once. See the next row |
 | `InAppDisplayDelegate` `isMessageReadyToDisplay`, `messageWillDisplay`, `messageFinishedDisplaying` | `DisplayDelegate` `is_ready_to_display`, `will_display`, `finished_display` | different | The delegate is asked when it is the turn of the message. After a no it is asked again after 15 seconds, and at once when a pause ends, another message closes, the screen changes, the app comes to the front, or the app calls `InAppAutomation::notify_display_conditions_changed`. On the web a no stands until the page loads again |
 | `InAppAutomationDetails`, `InAppCampaigns` | `MessageDetails` | yes | `message_type` is an `Option`, and `None` when the schedule names no type |
-| `setCustomViewDelegate()`, `InAppCustomViewDelegate.onCustomViewShown()` | `airship_gpui::set_custom_view_delegate`, `CustomViewDelegate::custom_view_shown` | yes | The app can set one delegate at a time, whenever it likes. It returns a GPUI view. A property that is no text comes as its JSON text. A custom view that nobody draws is an empty place in its message. `Options::require_custom_views` holds back such messages instead |
+| `setCustomViewDelegate()`, `InAppCustomViewDelegate.onCustomViewShown()` | `airship_gpui::set_custom_view_delegate`, `CustomViewDelegate::custom_view_shown` | different | The app can set one delegate at a time, whenever it likes. It returns a GPUI view. A property that is no text comes as its JSON text, and the Web SDK gives the typed value. A custom view that nobody draws is an empty place in its message. `Options::require_custom_views` holds back such messages instead |
 | `InAppCustomViewHandler.destroy()` | Dropping the view | yes | |
 | `LedgerConfig`, `BaseLedgerEvent`, `ExecutionLedgerEvent`, `TriggeredLedgerEvent` | Evaluated inside the SDK | yes | An app cannot read them |
 | `ExclusionRule`, `ExclusionSet`, `SelfExclusionRule`, `SelfExclusionSet` | Evaluated inside the SDK | yes | The rules follow the mobile SDKs |
