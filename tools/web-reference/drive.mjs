@@ -73,6 +73,7 @@ const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: true, flatten: t
 // A body above this size is recorded as its length and hash, so that a picture does not fill the file.
 const LARGEST_RECORDED_BODY = 256 * 1024;
 const SETTLE_LIMIT_MS = 3000;
+const TARGET_WAIT_MS = 3000;
 
 class UsageError extends Error {}
 
@@ -671,6 +672,30 @@ async function run(options) {
       await sleep(30);
     }
   };
+  /** Waits for the transitions that will end. One that never ends does not hold a step up. */
+  const motionEnds = async () => {
+    const began = Date.now();
+    let settled = false;
+    while (!settled && Date.now() - began < SETTLE_LIMIT_MS) {
+      settled = (await inPage('moving')) === 0;
+      if (!settled) await sleep(30);
+    }
+    return { settled, ms: Date.now() - began };
+  };
+  /**
+   * The control a step acts on. The step before may have started a page change, and the control
+   * is then still sliding in. A person waits for it, and so does the step, up to `timeout_ms`.
+   */
+  const targetOf = async (step, find, missing) => {
+    const deadline = Date.now() + (step.timeout_ms ?? TARGET_WAIT_MS);
+    for (;;) {
+      await motionEnds();
+      const found = await find();
+      if (found.found) return found;
+      if (Date.now() >= deadline) throw new Error(missing(found));
+      await sleep(50);
+    }
+  };
   const mouse = async (x, y) => {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
@@ -714,15 +739,8 @@ async function run(options) {
     },
     shot: async (step) => {
       if (!/^[A-Za-z0-9._-]+$/.test(step.name)) throw new Error(`"${step.name}" is not a name a file can have here`);
-      // A picture taken in the middle of a transition differs from run to run, so the shot waits
-      // for the transitions that will end. One that never ends does not hold it up.
-      const began = Date.now();
-      let settled = step.settle === false;
-      while (!settled && Date.now() - began < SETTLE_LIMIT_MS) {
-        settled = (await inPage('moving')) === 0;
-        if (!settled) await sleep(30);
-      }
-      const settledAfter = Date.now() - began;
+      // A picture taken in the middle of a transition differs from run to run.
+      const { settled, ms: settledAfter } = step.settle === false ? { settled: false, ms: 0 } : await motionEnds();
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       const bytes = Buffer.from(data, 'base64');
       const size = pngSize(bytes);
@@ -749,18 +767,20 @@ async function run(options) {
       return undefined;
     },
     click: async (step) => {
-      const target = await inPage('clickTarget', step.text, step.index ?? 0);
-      if (!target.found) {
-        throw new Error(`no control "${step.text}" (${target.count} found). On screen: ${target.controls.map((name) => `"${name}"`).join(', ') || 'none'}`);
-      }
+      const target = await targetOf(
+        step,
+        () => inPage('clickTarget', step.text, step.index ?? 0),
+        (last) => `no control "${step.text}" (${last.count} found). On screen: ${last.controls.map((name) => `"${name}"`).join(', ') || 'none'}`,
+      );
       await mouse(target.x, target.y);
       return target;
     },
     type: async (step) => {
-      const target = await inPage('fieldTarget', step.label);
-      if (!target.found) {
-        throw new Error(`no field "${step.label}". Fields on screen: ${JSON.stringify(target.fields)}`);
-      }
+      const target = await targetOf(
+        step,
+        () => inPage('fieldTarget', step.label),
+        (last) => `no field "${step.label}". Fields on screen: ${JSON.stringify(last.fields)}`,
+      );
       await mouse(target.x, target.y);
       await send('Input.insertText', { text: step.text });
       return target;

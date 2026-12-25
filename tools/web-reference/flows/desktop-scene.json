@@ -1,0 +1,444 @@
+{
+  "version": 1,
+  "presentation": {
+    "type": "modal",
+    "dismiss_on_touch_outside": false,
+    "default_placement": {
+      "size": {
+        "width": "90%",
+        "height": "70%",
+        "max_width": 520,
+        "max_height": 560
+      },
+      "position": {
+        "horizontal": "center",
+        "vertical": "center"
+      },
+      "shade_color": {
+        "default": {
+          "type": "hex",
+          "hex": "#000000",
+          "alpha": 0.5
+        }
+      },
+      "border": {
+        "radius": 12
+      },
+      "background_color": {
+        "default": {
+          "type": "hex",
+          "hex": "#FFFFFF",
+          "alpha": 1
+        }
+      }
+    }
+  },
+  "view": {
+    "type": "form_controller",
+    "identifier": "signup",
+    "response_type": "user_feedback",
+    "submit": "submit_event",
+    "view": {
+      "type": "pager_controller",
+      "identifier": "signup_pages",
+      "view": {
+        "type": "container",
+        "items": [
+          {
+            "size": {
+              "width": "100%",
+              "height": "100%"
+            },
+            "position": {
+              "horizontal": "center",
+              "vertical": "center"
+            },
+            "view": {
+              "type": "pager",
+              "disable_swipe": true,
+              "items": [
+                {
+                  "identifier": "welcome",
+                  "view": {
+                    "type": "scroll_layout",
+                    "direction": "vertical",
+                    "view": {
+                      "type": "linear_layout",
+                      "direction": "vertical",
+                      "items": [
+                        {
+                          "size": {
+                            "width": "100%",
+                            "height": "auto"
+                          },
+                          "margin": {
+                            "top": 56,
+                            "bottom": 0,
+                            "start": 24,
+                            "end": 24
+                          },
+                          "view": {
+                            "type": "label",
+                            "text": "Welcome aboard",
+                            "text_appearance": {
+                              "font_size": 24,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#1B2A38",
+                                  "alpha": 1
+                                }
+                              },
+                              "alignment": "start",
+                              "styles": [
+                                "bold"
+                              ],
+                              "font_families": [
+                                "sans-serif"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "size": {
+                            "width": "100%",
+                            "height": "auto"
+                          },
+                          "margin": {
+                            "top": 12,
+                            "bottom": 0,
+                            "start": 24,
+                            "end": 24
+                          },
+                          "view": {
+                            "type": "label",
+                            "text": "Leave your address and we write to you when the timetable changes.",
+                            "text_appearance": {
+                              "font_size": 15,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#1B2A38",
+                                  "alpha": 1
+                                }
+                              },
+                              "alignment": "start",
+                              "styles": [],
+                              "font_families": [
+                                "sans-serif"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "size": {
+                            "width": "100%",
+                            "height": 48
+                          },
+                          "margin": {
+                            "top": 32,
+                            "bottom": 48,
+                            "start": 24,
+                            "end": 24
+                          },
+                          "view": {
+                            "type": "label_button",
+                            "identifier": "continue",
+                            "reporting_metadata": {
+                              "button": "continue"
+                            },
+                            "button_click": [
+                              "pager_next"
+                            ],
+                            "background_color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#0B6E4F",
+                                "alpha": 1
+                              }
+                            },
+                            "border": {
+                              "radius": 8,
+                              "stroke_width": 0
+                            },
+                            "label": {
+                              "type": "label",
+                              "text": "Continue",
+                              "text_appearance": {
+                                "font_size": 16,
+                                "color": {
+                                  "default": {
+                                    "type": "hex",
+                                    "hex": "#FFFFFF",
+                                    "alpha": 1
+                                  }
+                                },
+                                "alignment": "center",
+                                "styles": [
+                                  "bold"
+                                ],
+                                "font_families": [
+                                  "sans-serif"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "identifier": "address",
+                  "view": {
+                    "type": "scroll_layout",
+                    "direction": "vertical",
+                    "view": {
+                      "type": "linear_layout",
+                      "direction": "vertical",
+                      "items": [
+                        {
+                          "size": {
+                            "width": "100%",
+                            "height": "auto"
+                          },
+                          "margin": {
+                            "top": 56,
+                            "bottom": 0,
+                            "start": 24,
+                            "end": 24
+                          },
+                          "view": {
+                            "type": "label",
+                            "text": "Email",
+                            "text_appearance": {
+                              "font_size": 17,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#1B2A38",
+                                  "alpha": 1
+                                }
+                              },
+                              "alignment": "start",
+                              "styles": [
+                                "bold"
+                              ],
+                              "font_families": [
+                                "sans-serif"
+                              ]
+                            },
+                            "labels": {
+                              "type": "labels",
+                              "view_id": "email",
+                              "view_type": "text_input"
+                            }
+                          }
+                        },
+                        {
+                          "size": {
+                            "width": "100%",
+                            "height": 44
+                          },
+                          "margin": {
+                            "top": 8,
+                            "bottom": 0,
+                            "start": 24,
+                            "end": 24
+                          },
+                          "view": {
+                            "type": "text_input",
+                            "identifier": "email",
+                            "input_type": "email",
+                            "place_holder": "name@example.com",
+                            "required": true,
+                            "content_description": "Email",
+                            "text_appearance": {
+                              "font_size": 15,
+                              "color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#1B2A38",
+                                  "alpha": 1
+                                }
+                              },
+                              "alignment": "start",
+                              "styles": [],
+                              "font_families": [
+                                "sans-serif"
+                              ]
+                            },
+                            "border": {
+                              "radius": 8,
+                              "stroke_width": 1,
+                              "stroke_color": {
+                                "default": {
+                                  "type": "hex",
+                                  "hex": "#C5CED6",
+                                  "alpha": 1
+                                }
+                              }
+                            },
+                            "background_color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#FFFFFF",
+                                "alpha": 1
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "size": {
+                            "width": "100%",
+                            "height": 48
+                          },
+                          "margin": {
+                            "top": 32,
+                            "bottom": 48,
+                            "start": 24,
+                            "end": 24
+                          },
+                          "view": {
+                            "type": "label_button",
+                            "identifier": "send",
+                            "reporting_metadata": {
+                              "button": "send"
+                            },
+                            "button_click": [
+                              "form_submit",
+                              "dismiss"
+                            ],
+                            "background_color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#0B6E4F",
+                                "alpha": 1
+                              }
+                            },
+                            "border": {
+                              "radius": 8,
+                              "stroke_width": 0
+                            },
+                            "label": {
+                              "type": "label",
+                              "text": "Send",
+                              "text_appearance": {
+                                "font_size": 16,
+                                "color": {
+                                  "default": {
+                                    "type": "hex",
+                                    "hex": "#FFFFFF",
+                                    "alpha": 1
+                                  }
+                                },
+                                "alignment": "center",
+                                "styles": [
+                                  "bold"
+                                ],
+                                "font_families": [
+                                  "sans-serif"
+                                ]
+                              }
+                            },
+                            "enabled": [
+                              "form_validation"
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "size": {
+              "width": "100%",
+              "height": 10
+            },
+            "margin": {
+              "bottom": 16
+            },
+            "position": {
+              "horizontal": "center",
+              "vertical": "bottom"
+            },
+            "view": {
+              "type": "pager_indicator",
+              "spacing": 6,
+              "border": {
+                "radius": 8
+              },
+              "bindings": {
+                "selected": {
+                  "shapes": [
+                    {
+                      "type": "ellipse",
+                      "aspect_ratio": 1,
+                      "scale": 1,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#1B2A38",
+                          "alpha": 1
+                        }
+                      }
+                    }
+                  ]
+                },
+                "unselected": {
+                  "shapes": [
+                    {
+                      "type": "ellipse",
+                      "aspect_ratio": 1,
+                      "scale": 1,
+                      "color": {
+                        "default": {
+                          "type": "hex",
+                          "hex": "#1B2A38",
+                          "alpha": 0.4
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "size": {
+              "width": 48,
+              "height": 48
+            },
+            "position": {
+              "horizontal": "end",
+              "vertical": "top"
+            },
+            "view": {
+              "type": "image_button",
+              "identifier": "close",
+              "button_click": [
+                "dismiss"
+              ],
+              "content_description": "Close",
+              "image": {
+                "type": "icon",
+                "icon": "close",
+                "color": {
+                  "default": {
+                    "type": "hex",
+                    "hex": "#1B2A38",
+                    "alpha": 1
+                  }
+                },
+                "scale": 0.5
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
