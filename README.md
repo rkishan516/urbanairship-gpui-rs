@@ -151,7 +151,7 @@ fn save_choices(airship: &Airship) -> airship_gpui::Result<()> {
 }
 ```
 
-The channel and the contact have the same editors. `apply` stores the change and returns. The SDK sends it in the background, and tries again when the network is back.
+The channel and the contact have the same editors. `apply` stores the change and returns. The SDK sends it in the background, together with the edits that follow within half a second, and tries again when the network is back.
 
 ## Custom events and screens
 
@@ -195,7 +195,7 @@ async fn shows_new_checkout(airship: Airship) -> airship_gpui::Result<bool> {
 
 `flag.data` holds the variables of the flag. Call `track_interaction` when the user meets the feature.
 
-Create the channel before you ask for a flag. Without one, `get` fails with `Error::MissingChannel` for a flag that depends on the channel or the contact.
+Create the channel before you ask for a flag or a preference center. Without one, both fail with `Error::MissingChannel`.
 
 ## Push notifications
 
@@ -546,7 +546,7 @@ fn with_cart(options: Options) -> Options {
 
 This one needs the crates `async-trait` and `serde_json`. If `before_start` returns an error, the SDK does not start, and `init` returns that error.
 
-An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel`, and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`. A relative URL starts from the address that you gave to `Airship::set_url`. Without one, your handler gets it as it is, and the system cannot open it.
+An action that opens a URL uses the system's browser. To open some URLs in your app instead, return true from `Options::on_open_url`. Only `http`, `https`, `mailto`, `tel`, and `sms` URLs reach the system. Your handler sees all of them, so it can deal with a scheme such as `myshop:`. `airship::is_plain_web_link` says whether an address is an `http` or `https` page without a user name or a password. A relative URL starts from the address that you gave to `Airship::set_url`. Without one, your handler gets it as it is, and the system cannot open it.
 
 For an app with its own routes there is `RouterNavigation::new(base, navigate)`. Install it with `airship.set_navigation_handler(Some(Arc::new(router)))`. It takes the place of `Options::on_open_url`, because there is one handler. `navigate` gets the path below `base` with its query and fragment, and returns a future of a `Result`. The SDK waits for it. When it fails, or when the URL is not below `base`, the SDK opens the URL in the system's browser. A relative URL starts from `base`. The SDK logs the error that `navigate` returns, so leave the query out of it.
 
@@ -655,6 +655,10 @@ Errors and data:
 - With `disable_analytics`, `set_data_collection_enabled(true)` fails and turns nothing on.
 - `Analytics::is_enabled` is false until there is a channel.
 - After `Airship::set_url`, relative URLs reach your handler as whole URLs, and custom events without an interaction id carry that address.
+- Nothing is fetched before your app asks for a channel. Until then flags and preference centers fail with `Error::MissingChannel`.
+- Edits of tags, attributes, and lists go out half a second after the last one. `Airship::shutdown` sends them at once.
+- A start within five minutes of the last one uses the stored messages, flags, and preference centers.
+- Sessions are reported only if analytics is on when the app starts. Switching analytics on or off sends no registration.
 
 What users see:
 
@@ -672,6 +676,8 @@ What users see:
 Code that no longer compiles:
 
 - `SceneOptions::follows_appearance` is gone.
+- Tags, attributes, and lists that your app edits right before `identify` or `contact.reset` go to the contact they were made for. The Web SDK sends them to the next one.
+- `TagGroupMutation` is a struct with `set` and `change` instead of an enum.
 - `SpanStyle` and `RunStyle` have new fields. Add `..Default::default()` where you build one.
 - `Transition::enter` and `Transition::exit` are an `Option<TransitionEffect>`, and `ModalPlacement` has the new field `web`.
 
