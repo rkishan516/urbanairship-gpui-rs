@@ -142,7 +142,7 @@ fn a_phone_number_has_a_country(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(form(vec![phone, submit()])));
     let country = scene.named("Country code");
     assert_eq!(country["value"], "US +1");
-    scene.press("down down enter");
+    scene.press("down");
     let country = scene.named("Country code");
     assert_eq!(country["value"], "FR +33");
     scene.press("tab");

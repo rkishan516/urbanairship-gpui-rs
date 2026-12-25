@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+mod keys;
 
 use gpui::{
     AccessibleAction, Action, Anchor, App, Bounds, Context, EventEmitter, FocusHandle, Focusable,
@@ -10,53 +10,74 @@ use gpui::{
 
 use crate::{
     focus::{clickable, disable, shown_on_focus},
-    keys,
+    keys::bind,
     over_pages::over_pages,
     rich_text::plain_text,
 };
+use keys::{CLOSED_PAGE, Step, TypeAhead, step};
 
 actions!(
     airship_ui,
     [
         /// Opens the options of the focused select.
         OpenOptions,
-        /// Closes the options without choosing.
+        /// Closes the options and chooses the one that the keys led to.
         CloseOptions,
         /// Chooses the highlighted option.
         ChooseOption,
-        NextOption,
-        PreviousOption,
-        FirstOption,
-        LastOption
+        /// Opens the options, or goes on with what the user types.
+        TypeSpace,
     ]
 );
+
+/// Chooses another option, or highlights it if the options are open.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = airship_ui, no_json)]
+struct StepOption(Step);
+
+/// A key that the open list takes without doing anything.
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = airship_ui, no_json)]
+struct Ignore;
 
 const CONTEXT: &str = "AirshipSelect";
 
 pub(crate) fn bind_keys(cx: &mut App) {
-    let closed: [(&str, Box<dyn Action>); 4] = [
-        ("enter", Box::new(OpenOptions)),
-        ("space", Box::new(OpenOptions)),
-        ("down", Box::new(OpenOptions)),
-        ("up", Box::new(OpenOptions)),
+    let both: [(&str, Box<dyn Action>); 7] = [
+        ("space", Box::new(TypeSpace)),
+        ("down", Box::new(StepOption(Step::Next))),
+        ("up", Box::new(StepOption(Step::Previous))),
+        ("pagedown", Box::new(StepOption(Step::PageDown))),
+        ("pageup", Box::new(StepOption(Step::PageUp))),
+        ("home", Box::new(StepOption(Step::First))),
+        ("end", Box::new(StepOption(Step::Last))),
     ];
-    keys::bind(&format!("{CONTEXT} && options == closed"), closed, cx);
-    let open: [(&str, Box<dyn Action>); 6] = [
+    bind(CONTEXT, both, cx);
+    let closed: [(&str, Box<dyn Action>); 6] = [
+        ("enter", Box::new(OpenOptions)),
+        ("f4", Box::new(OpenOptions)),
+        ("alt-down", Box::new(OpenOptions)),
+        ("alt-up", Box::new(OpenOptions)),
+        ("right", Box::new(StepOption(Step::Next))),
+        ("left", Box::new(StepOption(Step::Previous))),
+    ];
+    bind(&format!("{CONTEXT} && options == closed"), closed, cx);
+    let open: [(&str, Box<dyn Action>); 8] = [
         ("enter", Box::new(ChooseOption)),
         ("escape", Box::new(CloseOptions)),
-        ("down", Box::new(NextOption)),
-        ("up", Box::new(PreviousOption)),
-        ("home", Box::new(FirstOption)),
-        ("end", Box::new(LastOption)),
+        ("tab", Box::new(CloseOptions)),
+        ("shift-tab", Box::new(CloseOptions)),
+        ("alt-down", Box::new(CloseOptions)),
+        ("alt-up", Box::new(CloseOptions)),
+        ("right", Box::new(Ignore)),
+        ("left", Box::new(Ignore)),
     ];
-    keys::bind(&format!("{CONTEXT} && options == open"), open, cx);
+    bind(&format!("{CONTEXT} && options == open"), open, cx);
 }
 
 /// The [`deferred`] priority that the options draw at, above modals and toasts.
 const OPTIONS_PRIORITY: usize = 1100;
 const MAX_OPTIONS_HEIGHT: Pixels = px(280.);
-/// A pause this long starts a new search by typing.
-const TYPING_PAUSE: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectOption {
@@ -121,24 +142,34 @@ pub enum SelectEvent {
 struct Open {
     /// The row that enter chooses.
     highlighted: Option<usize>,
+    /// The row that the keys led to, which closing chooses. The mouse only highlights.
+    reached: Option<usize>,
     scroll: ScrollHandle,
 }
 
-struct Typed {
-    text: String,
-    at: Instant,
+impl Open {
+    /// How many rows page up and page down go.
+    fn page(&self) -> usize {
+        let Some(row) = self.scroll.bounds_for_item(0) else {
+            return CLOSED_PAGE;
+        };
+        let in_view = (self.scroll.bounds().size.height / row.size.height).round() as usize;
+        in_view.saturating_sub(1)
+    }
 }
 
 /// A drop-down that picks one of many options.
 ///
-/// The options open below the control, or above it if there is no room. Besides
-/// the arrow keys, typing the start of a label finds an option.
+/// The options open below the control, or above it if there is no room. The keys
+/// do what they do in a browser on Windows: while the options are closed, an
+/// arrow or the first letters of a label choose at once. While they are open,
+/// they highlight, and escape, tab or a press elsewhere chooses what they led to.
 pub struct Select {
     focus: FocusHandle,
     options: Vec<SelectOption>,
     selected: Option<usize>,
     open: Option<Open>,
-    typed: Typed,
+    typed: TypeAhead,
     placeholder: SharedString,
     label: Option<SharedString>,
     disabled: bool,
@@ -164,10 +195,7 @@ impl Select {
             options,
             selected: None,
             open: None,
-            typed: Typed {
-                text: String::new(),
-                at: cx.background_executor().now(),
-            },
+            typed: TypeAhead::default(),
             placeholder: SharedString::default(),
             label: None,
             disabled: false,
@@ -283,16 +311,19 @@ impl Select {
     fn open(&mut self, cx: &mut Context<Self>) {
         self.open = Some(Open {
             highlighted: None,
+            reached: None,
             scroll: ScrollHandle::new(),
         });
-        self.typed.text.clear();
-        self.highlight(self.selected.map_or(0, |option| self.row_of(option)), cx);
+        if let Some(row) = self.chosen_row() {
+            self.go_to(row, cx);
+        }
+        cx.notify();
     }
 
+    /// Closes the options and chooses the one that the keys led to.
     fn close(&mut self, cx: &mut Context<Self>) {
-        if self.open.take().is_some() {
-            cx.notify();
-        }
+        let reached = self.open.as_ref().and_then(|open| open.reached);
+        self.choose(reached, cx);
     }
 
     /// How many rows stand above the options.
@@ -304,14 +335,38 @@ impl Select {
         option + self.rows_above()
     }
 
-    fn highlight(&mut self, row: usize, cx: &mut Context<Self>) {
-        let Some(last) = self.row_of(self.options.len()).checked_sub(1) else {
-            return;
+    /// The row of the choice. While no option is chosen, the row that says so is.
+    fn chosen_row(&self) -> Option<usize> {
+        match self.selected {
+            Some(option) => Some(self.row_of(option)),
+            None => self.clearable.then_some(0),
+        }
+    }
+
+    /// Where the keys lead: to a highlight in the open list, else to a choice.
+    fn go_to(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some(open) = &mut self.open else {
+            return self.choose(Some(row), cx);
         };
-        if let Some(open) = &mut self.open {
-            open.highlighted = Some(row.min(last));
-            open.scroll.scroll_to_item(row.min(last));
-            cx.notify();
+        open.highlighted = Some(row);
+        open.reached = Some(row);
+        open.scroll.scroll_to_item(row);
+        cx.notify();
+    }
+
+    /// The row that the next key starts from.
+    fn current_row(&self) -> Option<usize> {
+        match &self.open {
+            Some(open) => open.highlighted,
+            None => self.chosen_row(),
+        }
+    }
+
+    fn step(&mut self, StepOption(key): &StepOption, _: &mut Window, cx: &mut Context<Self>) {
+        let count = self.row_of(self.options.len());
+        let page = self.open.as_ref().map_or(CLOSED_PAGE, Open::page);
+        if let Some(row) = step(self.current_row(), *key, count, page) {
+            self.go_to(row, cx);
         }
     }
 
@@ -321,11 +376,14 @@ impl Select {
 
     /// Chooses what this row of the list stands for.
     fn choose(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
-        self.close(cx);
+        if self.open.take().is_some() {
+            cx.notify();
+        }
         let Some(row) = row else { return };
         let option = row.checked_sub(self.rows_above());
         if option != self.selected {
             self.selected = option;
+            cx.notify();
             cx.emit(SelectEvent::Changed);
         }
     }
@@ -368,29 +426,27 @@ impl Select {
         if typed.chars().any(char::is_control) {
             return;
         }
+        self.type_letters(typed, cx);
+        cx.stop_propagation();
+    }
+
+    fn type_letters(&mut self, letters: &str, cx: &mut Context<Self>) {
+        let clear = self.clearable.then(|| self.placeholder.to_string());
+        let options = self.options.iter().map(|option| option.name().to_string());
+        let names: Vec<String> = clear.into_iter().chain(options).collect();
         let now = cx.background_executor().now();
-        if now.duration_since(self.typed.at) > TYPING_PAUSE {
-            self.typed.text.clear();
+        let found = self.typed.find(letters, self.current_row(), &names, now);
+        if let Some(row) = found {
+            self.go_to(row, cx);
         }
-        if self.typed.text.is_empty() && typed == " " {
-            // Closed, space is bound to opening, so here the options are open.
-            self.choose(self.highlighted(), cx);
-            cx.stop_propagation();
-            return;
-        }
-        if self.open.is_none() {
+    }
+
+    fn type_space(&mut self, _: &TypeSpace, _: &mut Window, cx: &mut Context<Self>) {
+        if self.typed.is_going_on(cx.background_executor().now()) {
+            self.type_letters(" ", cx);
+        } else if self.open.is_none() {
             self.open(cx);
         }
-        self.typed.at = now;
-        self.typed.text.push_str(&typed.to_lowercase());
-        let found = self
-            .options
-            .iter()
-            .position(|option| option.name().to_lowercase().starts_with(&self.typed.text));
-        if let Some(found) = found {
-            self.highlight(self.row_of(found), cx);
-        }
-        cx.stop_propagation();
     }
 
     fn render_options(&self, open: &Open, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -404,11 +460,7 @@ impl Select {
         let clear = self.clearable.then_some([&self.placeholder; 2]);
         let of_options = self.options.iter().map(|it| [it.name(), &it.label]);
         let texts = clear.into_iter().chain(of_options);
-        // While no option is chosen, the row that says so is.
-        let chosen = match self.selected {
-            Some(option) => Some(self.row_of(option)),
-            None => self.clearable.then_some(0),
-        };
+        let chosen = self.chosen_row();
         let rows = texts.enumerate().map(|(ix, [name, label])| {
             let highlighted = open.highlighted == Some(ix);
             let row = div()
@@ -572,14 +624,9 @@ impl Render for Select {
         .on_action(
             cx.listener(|select, _: &ChooseOption, _, cx| select.choose(select.highlighted(), cx)),
         )
-        .on_action(cx.listener(|select, _: &NextOption, _, cx| {
-            select.highlight(select.highlighted().map_or(0, |ix| ix + 1), cx)
-        }))
-        .on_action(cx.listener(|select, _: &PreviousOption, _, cx| {
-            select.highlight(select.highlighted().unwrap_or(0).saturating_sub(1), cx)
-        }))
-        .on_action(cx.listener(|select, _: &FirstOption, _, cx| select.highlight(0, cx)))
-        .on_action(cx.listener(|select, _: &LastOption, _, cx| select.highlight(usize::MAX, cx)))
+        .on_action(cx.listener(Self::step))
+        .on_action(cx.listener(Self::type_space))
+        .on_action(|_: &Ignore, _, _| {})
         .children(shown_on_focus(&self.focus, window))
         .when_some(self.open.as_ref(), |root, open| {
             root.child(self.render_options(open, cx))
