@@ -83,7 +83,7 @@ Both SDKs get the scene from the mock server here, as an app gets it from Airshi
 	cargo run -p airship-gpui --example scene_shot -- --mock $AIRSHIP_SITE \
 		--flow tools/scene-parity/scene-flow.json \
 		--styles-from crates/airship-layout/tests/fixtures/scenes/modal.json --out $RUN/gpui
-	node tools/web-reference/drive.mjs --mock $AIRSHIP_SITE \
+	node tools/web-reference/drive.mjs --strict --mock $AIRSHIP_SITE \
 		--flow tools/scene-parity/scene-flow.json --out $RUN/web
 	```
 

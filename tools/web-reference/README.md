@@ -61,7 +61,7 @@ cargo run -p airship-mock-server -- --port 8400 --record out/mock-requests.jsonl
 
 AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu TEST_USER=user-1 \
   node tools/web-reference/drive.mjs --flow tools/web-reference/flows/desktop-flow.json \
-  --out out --mock http://127.0.0.1:8400
+  --out out --strict --mock http://127.0.0.1:8400
 ```
 
 A scene run shows one scene file and takes a picture of it:
@@ -72,7 +72,7 @@ cargo run -p airship-mock-server -- --port 8400 \
 
 AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu \
   node tools/web-reference/drive.mjs --flow tools/web-reference/flows/scene.json \
-  --out out --mock http://127.0.0.1:8400
+  --out out --strict --mock http://127.0.0.1:8400
 ```
 
 The pointer flow uses the mouse and the keyboard on a scene with two pages and takes a picture after each step, so the pictures show what turns the page. At the end it clicks a link and a button on the second page, and `opened` in `result.json` holds the address of each:
@@ -83,10 +83,10 @@ cargo run -p airship-mock-server -- --port 8400 \
 
 AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu \
   node tools/web-reference/drive.mjs --flow tools/web-reference/flows/pointer-flow.json \
-  --out out --mock http://127.0.0.1:8400
+  --out out --strict --mock http://127.0.0.1:8400
 ```
 
-The exit code is 0 when the run finished, 1 when the harness failed, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1.
+The exit code is 0 when the run finished, 1 when the harness failed, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1. The commands here use it, because a run in which a click found nothing recorded something else than the flow says.
 
 ### What the tool does
 

@@ -526,6 +526,13 @@ test('the flows of this directory load and use only ops that the other tools hav
   }
 });
 
+test('a flow that shows one scene stops when the scene does not come', () => {
+  for (const file of [join(HERE, '..', 'flows', 'scene.json'), join(HERE, '..', '..', 'scene-parity', 'scene-flow.json')]) {
+    const wait = loadFlow(file, README_ENV).steps.find((step) => step.op === 'wait_for' && step.what === 'scene');
+    assert.equal(wait.required, true, file);
+  }
+});
+
 test('the desktop flow makes the options the desktop app passes', () => {
   const flow = loadFlow(join(HERE, '..', 'flows', 'desktop-flow.json'), README_ENV);
   assert.equal(flow.steps.length, 24);
