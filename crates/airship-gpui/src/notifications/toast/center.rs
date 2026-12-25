@@ -418,6 +418,7 @@ mod tests {
 
     use std::{
         collections::HashSet,
+        io::Cursor,
         process,
         sync::{Arc, Mutex, MutexGuard},
         thread::{self, JoinHandle, sleep},
@@ -425,6 +426,7 @@ mod tests {
     };
 
     use futures::channel::oneshot;
+    use image::ImageFormat;
 
     use super::super::ToastButton;
     use super::*;
@@ -671,8 +673,13 @@ mod tests {
             buttons: vec![button("seat", "Pick a seat"), button("later", "Later")],
             ..quiet("The 9:40 is boarding")
         };
+        // A kind that a browser shows and Windows itself may not.
+        let mut icon = Cursor::new(Vec::new());
+        image::load_from_memory(ICON)
+            .and_then(|it| it.write_to(&mut icon, ImageFormat::WebP))
+            .unwrap();
         let pictures = Pictures {
-            icon: Some(ICON.to_vec()),
+            icon: Some(icon.into_inner()),
             image: Some(IMAGE.to_vec()),
         };
         machine.show("airship:sailing", "boarding", toast, pictures);
