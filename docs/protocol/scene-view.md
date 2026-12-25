@@ -151,6 +151,8 @@ The view in front, under the pointer, decides what a press can be:
 - For a tap it counts where the button of the mouse comes up. A press that begins on a control and ends beside it taps
   the page, and one that begins beside it and ends on it does nothing.
 - A view of the host keeps a press for itself if it stops the event.
+- A video file with controls keeps the mouse where `airship-webview` plays it. On the web a press on it counts for
+  the page too.
 
 ## Selecting text
 
