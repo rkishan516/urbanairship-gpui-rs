@@ -274,6 +274,10 @@ Until then the view itself takes no tap. What is inside it still does, as on the
   path ahead ends where it would repeat itself. `page_count` is reported as -1, and
   `pager_completions[]` say when it is complete.
   Without it, showing the last page completes it.
+- Several page steps at once, in one list of outcomes, are one turn, as on web. Only the page they end
+  on is viewed. The pages in between are not in the summary, and their actions do not run. Steps that
+  end where they began view nothing. Coming to the last page on the way completes a pager without
+  `branching`. When the last step closes the scene, the page before it is not viewed either.
 
 ### Triggers at open
 

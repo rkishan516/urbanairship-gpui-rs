@@ -257,6 +257,139 @@ fn a_step_past_the_last_page_can_dismiss_or_start_over() {
     assert_eq!(dismissals(&stage.effects), 1);
 }
 
+/// A tour whose `go` button runs `outcomes`. Every page but the first says when its actions run.
+fn tour_that_goes(pages: usize, outcomes: Value) -> Stage {
+    let ends = |name: &str| json!([{ "type": "airship_action", "actions": { name: true } }]);
+    let others = (1..pages).map(|it| {
+        let name = format!("p{}", it + 1);
+        let started = format!("{name} started");
+        let automated = json!([{ "identifier": name, "delay": 0, "outcomes": ends(&started) }]);
+        let extra = json!({ "display_outcomes": ends(&name), "automated_actions": automated });
+        page(&name, extra)
+    });
+    let pages = std::iter::once(plain("p1")).chain(others).collect();
+    let go = button(
+        "go",
+        json!({ "event_handlers": [{ "type": "tap", "outcomes": outcomes }] }),
+    );
+    let mut stage = Stage::new(controller(pager(pages), vec![go]));
+    stage.wait(1.0);
+    stage.take();
+    stage
+}
+
+fn steps(directions: &[&str]) -> Value {
+    let step = |it: &&str| json!({ "type": "pager_step_navigation", "direction": it, "boundary_behavior": "ignore" });
+    directions.iter().map(step).collect()
+}
+
+/// What a tap on `go` reports, as `type page`, and the actions it runs.
+fn tap_go(stage: &mut Stage) -> (Vec<String>, Vec<String>) {
+    stage.tap("go");
+    let actions = stage
+        .effects
+        .iter()
+        .filter_map(|it| match it {
+            SceneEffect::RunActions { actions, .. } => Some(actions.keys().cloned()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let reports = stage.take_reports();
+    let named = reports.iter().filter_map(|it| {
+        let page = it[1]["page_identifier"].as_str()?;
+        Some(format!("{} {page}", it[0].as_str()?))
+    });
+    (named.collect(), actions)
+}
+
+fn pages_of_the_summary(stage: &mut Stage) -> Vec<(String, String)> {
+    stage.wait(2.0);
+    stage.send(SceneEvent::Gone);
+    let reports = stage.take_reports();
+    let summary = reports.iter().find(|it| it[0] == "in_app_pager_summary");
+    let pages = summary.unwrap()[1]["viewed_pages"].as_array().unwrap();
+    let text = |it: &Value| it.as_str().unwrap().to_owned();
+    pages
+        .iter()
+        .map(|it| (text(&it["page_identifier"]), text(&it["display_time"])))
+        .collect()
+}
+
+/// Played on Web SDK 2.25.2.
+#[test]
+fn several_steps_at_once_view_only_the_page_they_end_on() {
+    let view = "in_app_page_view";
+    let completed = "in_app_pager_completed";
+    let cases = [
+        (4, vec!["next", "next"], vec![format!("{view} p3")], "p3"),
+        (
+            5,
+            vec!["next", "next", "next"],
+            vec![format!("{view} p4")],
+            "p4",
+        ),
+        (
+            3,
+            vec!["next", "next"],
+            vec![format!("{completed} p3"), format!("{view} p3")],
+            "p3",
+        ),
+        // The second step has nowhere to go.
+        (
+            2,
+            vec!["next", "next"],
+            vec![format!("{completed} p2"), format!("{view} p2")],
+            "p2",
+        ),
+        // The last page counts as reached, though the steps went on from it.
+        (
+            3,
+            vec!["next", "next", "previous"],
+            vec![format!("{completed} p2"), format!("{view} p2")],
+            "p2",
+        ),
+        // The user never left the page, but the tour did come to its end.
+        (4, vec!["next", "previous"], vec![], "p1"),
+        (
+            2,
+            vec!["next", "previous"],
+            vec![format!("{completed} p1")],
+            "p1",
+        ),
+    ];
+    for (pages, directions, reports, end) in cases {
+        let mut stage = tour_that_goes(pages, steps(&directions));
+        let what = format!("{directions:?} of {pages} pages");
+        let actions = match end {
+            "p1" => vec![],
+            _ => vec![end.to_owned(), format!("{end} started")],
+        };
+        assert_eq!(tap_go(&mut stage), (reports, actions), "{what}");
+        let viewed = match end {
+            "p1" => vec![("p1".to_owned(), "3.000".to_owned())],
+            _ => vec![
+                ("p1".to_owned(), "1.000".to_owned()),
+                (end.to_owned(), "2.000".to_owned()),
+            ],
+        };
+        assert_eq!(pages_of_the_summary(&mut stage), viewed, "{what}");
+    }
+}
+
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_step_that_closes_the_scene_leaves_the_page_before_it_unseen() {
+    let mut outcomes = steps(&["next", "next"]);
+    outcomes[1]["boundary_behavior"] = "dismiss".into();
+    let mut stage = tour_that_goes(2, outcomes);
+    stage.lingers = true;
+    assert_eq!(tap_go(&mut stage), (vec![], vec![]));
+    assert!(!stage.scene.is_open());
+    let viewed = pages_of_the_summary(&mut stage);
+    assert_eq!(viewed.len(), 1, "{viewed:?}");
+}
+
 #[test]
 fn a_story_turns_its_pages_and_ends() {
     let pages = pager(vec![

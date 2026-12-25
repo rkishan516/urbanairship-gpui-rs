@@ -402,10 +402,7 @@ impl SceneState {
         }
         let mut has_changed = false;
         for pager in 0..self.pagers.len() {
-            if !self.pagers[pager].is_page_announced && self.is_shown(self.pagers[pager].node) {
-                self.announce_page(pager);
-                has_changed = true;
-            }
+            has_changed |= self.refresh_page(pager);
         }
         // The pages around a form are reported before it.
         if self.queue.is_empty() {
