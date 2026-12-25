@@ -3,8 +3,9 @@
 //! A web view is a child window of the GPUI window. It covers what GPUI draws, and GPUI
 //! neither moves nor clips it. So an element moves it to its own bounds, leaves of it what
 //! GPUI would show of an element there, and hides it in a frame that does not paint it. Where
-//! the scene paints something over it, it gets a hole: the button in it shows and takes the
-//! mouse. What lies behind the web view in the scene shows around the button, not the page.
+//! the scene or the window paints something over it, it gets a hole: the button in it shows and
+//! takes the mouse. What lies behind the web view shows around the button, not the page. A
+//! plain colour that lets the page through is no hole: the page shows it itself.
 
 use std::{
     cell::{Cell, RefCell},
@@ -27,6 +28,7 @@ use wry::{
 use crate::{
     guest::{self, Arrival, Keyboard},
     outline::{Area, Outline},
+    shade::{self, Shade},
 };
 
 /// How often a web view looks whether its browser still runs.
@@ -40,6 +42,11 @@ pub(crate) struct Web {
     placed: Cell<Option<Placement>>,
     /// `None` while all of it shows.
     outline: RefCell<Option<Outline>>,
+    /// What its page shows above all else.
+    shades: RefCell<Vec<Shade>>,
+    /// Whether a shade lies over all of it.
+    is_shaded: Cell<bool>,
+    ignores_mouse: Cell<bool>,
     /// How many elements paint it.
     painted: Cell<usize>,
     /// What it loads when it shows for the first time.
@@ -76,6 +83,9 @@ impl Web {
             windows,
             placed: Cell::new(None),
             outline: RefCell::default(),
+            shades: RefCell::default(),
+            is_shaded: Cell::new(false),
+            ignores_mouse: Cell::new(false),
             painted: Cell::new(0),
             address: Cell::new(address),
             keyboard: Cell::default(),
@@ -99,8 +109,40 @@ impl Web {
 
     /// Lets the mouse through to what GPUI draws at the same place.
     pub(crate) fn ignore_mouse(&self) {
+        self.ignores_mouse.set(true);
+        self.enable();
+    }
+
+    /// A window that is not enabled gets no mouse. The GPUI window under it does.
+    fn enable(&self) {
         if let Some((_, child)) = &self.windows {
-            child.EnableWindow(false);
+            child.EnableWindow(!self.ignores_mouse.get() && !self.is_shaded.get());
+        }
+    }
+
+    /// Lets nobody press the page while a shade lies over all of it.
+    fn set_shaded(&self, is_shaded: bool) {
+        if self.is_shaded.replace(is_shaded) == is_shaded {
+            return;
+        }
+        if is_shaded {
+            self.release_keyboard();
+        }
+        self.enable();
+    }
+
+    fn show_shades(&self, shades: Vec<Shade>) {
+        if *self.shades.borrow() != shades {
+            self.run(&shade::script(&shades));
+            *self.shades.borrow_mut() = shades;
+        }
+    }
+
+    /// Another page is in the web view, which knows nothing of the shades.
+    pub(crate) fn loaded(&self) {
+        let shades = self.shades.borrow();
+        if !shades.is_empty() {
+            self.run(&shade::script(&shades));
         }
     }
 
@@ -172,9 +214,17 @@ impl Web {
         (self.on_painted)(is_shown);
     }
 
-    /// The top left corner in the GPUI window.
-    pub(crate) fn origin(&self) -> Option<Point<Pixels>> {
-        self.placed.get().map(|placed| placed.bounds.origin)
+    /// The point of the web view that is nearest to `point`, which counts from its top left
+    /// corner, in the GPUI window.
+    pub(crate) fn nearest(&self, point: Point<Pixels>) -> Option<Point<Pixels>> {
+        let bounds = self.placed.get()?.bounds;
+        let end = bounds.bottom_right();
+        Some((bounds.origin + point).max(&bounds.origin).min(&end))
+    }
+
+    /// Whether the keyboard came to the page and has not left it.
+    pub(crate) fn is_entered(&self) -> bool {
+        self.keyboard.get().is_inside()
     }
 
     /// The element around the web view has focus.
@@ -294,34 +344,46 @@ impl Drop for Painted {
     }
 }
 
-/// Whether a web view leaves out what the scene paints over it.
+/// What a web view leaves out.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Holes {
-    Cut,
-    Unwanted,
+    /// All that is painted over it.
+    Covers,
+    /// Only what lies over its scene, and nothing of the scene.
+    Layers,
 }
 
 /// Puts a web view where this element is.
 pub(crate) struct Surface {
     web: Rc<Web>,
     name: &'static str,
-    place: Option<HostPlace>,
+    place: HostPlace,
     holes: Holes,
+    shows_shades: bool,
 }
 
 /// `name` tells the surfaces of one view apart. `place` is the place in the scene that the web
-/// view fills.
+/// view is in.
 pub(crate) fn surface(
     web: &Rc<Web>,
     name: &'static str,
-    place: Option<&HostPlace>,
+    place: &HostPlace,
     holes: Holes,
 ) -> Surface {
     Surface {
         web: web.clone(),
         name,
-        place: place.cloned(),
+        place: place.clone(),
         holes,
+        shows_shades: true,
+    }
+}
+
+impl Surface {
+    /// For a web view over another one, which shows the shades of both.
+    pub(crate) fn without_shades(mut self) -> Self {
+        self.shows_shades = false;
+        self
     }
 }
 
@@ -386,20 +448,25 @@ impl Element for Surface {
         let visible = bounds.intersect(&window.content_mask().bounds);
         let scale = window.scale_factor();
         let (web, place, holes) = (self.web.clone(), self.place.clone(), self.holes);
+        let shows_shades = self.shows_shades;
         // What covers the web view is painted after it.
         window.defer(cx, move |_, _| {
-            let place = place.as_ref();
-            let shape = place.and_then(HostPlace::shape);
-            let covers = match holes {
-                Holes::Cut => place.map(HostPlace::covers),
-                Holes::Unwanted => None,
+            let (covers, shades) = match holes {
+                Holes::Covers => (place.covers(), place.shades()),
+                Holes::Layers => (place.layers(), place.layer_shades()),
             };
+            // Something smaller than the place, such as a button in it, does not have its shape.
+            let shape = place.shape().filter(|shape| shape.bounds == bounds);
             let patch = HostPatch {
                 bounds,
                 visible,
                 corners: shape.map_or_else(Corners::default, |shape| shape.corners),
             };
-            web.cut(Outline::of(&patch, &covers.unwrap_or_default(), scale));
+            web.cut(Outline::of(&patch, &covers, scale));
+            web.set_shaded(shade::covers(&patch, &shades));
+            if shows_shades {
+                web.show_shades(Shade::of(&patch, &shades));
+            }
         });
         let web = self.web.clone();
         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {

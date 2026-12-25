@@ -143,13 +143,13 @@ fn rows_limit_and_font_size_decide_the_height(cx: &mut TestAppContext) {
     // "small " leaves no room for 90 px of large text, whose row is three times as high.
     assert_eq!(height(cx), px(LINE + 3. * LINE));
     set(cx, |page| page.spans = Vec::new());
-    assert_eq!(height(cx), px(LINE));
+    assert_eq!(height(cx), px(0.));
 }
 
 #[gpui::test]
 fn a_box_around_a_text_is_as_large_as_the_text(cx: &mut TestAppContext) {
     for (words, width, height) in [
-        ("", 0., 17.),
+        ("", 0., 0.),
         ("a", 6., 17.),
         ("a\nb\nc", 6., 50.5),
         ("some words", 60., 17.),
@@ -554,4 +554,124 @@ fn raised_text_is_at_a_part_of_a_pixel(cx: &mut TestAppContext) {
     let under = |y: f32| drawn.place_at(point(px(1.), px(y))).expect("a row").under;
     assert_eq!(under(3.1), None);
     assert_eq!(under(3.3), Some(0));
+}
+
+#[gpui::test]
+fn a_text_is_as_high_as_its_rows_at_each_scale_of_the_display(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (0, 0.),
+        |(rows, line), _, _| {
+            let text = RichText::new("text", [span(&vec!["words"; *rows].join("\n"))]);
+            div()
+                .flex()
+                .flex_col()
+                .text_size(px(FONT))
+                .line_height(px(*line))
+                .child(text)
+                .child(div().debug_selector(|| "below".into()).size(px(LINE)))
+                .into_any_element()
+        },
+    );
+    let mut wrong = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for line in [16.8, 18., 19.2, 20., 21., 48.] {
+            for rows in 1..=26 {
+                stage.update(cx, |stage, cx| {
+                    stage.state = (rows, line);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let below = cx.debug_bounds("below").expect("the box is drawn");
+                let height = f32::from(below.origin.y);
+                if (height - rows as f32 * line).abs() > 1.5 / scale {
+                    let high = height / line;
+                    wrong.push(format!("{scale}: {rows} rows of {line} px are {high:.1}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+#[gpui::test]
+fn a_text_has_as_many_rows_at_each_width_whatever_its_line_height(cx: &mut TestAppContext) {
+    const WORDS: &str = "Tell us what you think of the new delivery times and get a voucher";
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (0., 0.),
+        |(width, line), _, _| {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .text_size(px(FONT))
+                .line_height(px(*line))
+                .child(
+                    div()
+                        .w(px(*width))
+                        .child(RichText::new("text", [span(WORDS)])),
+                )
+                .child(div().debug_selector(|| "below".into()).size(px(LINE)))
+                .into_any_element()
+        },
+    );
+    let mut wrong = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for width in 60..240 {
+            let mut rows = |line: f32| {
+                stage.update(cx, |stage, cx| {
+                    stage.state = (width as f32, line);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let below = cx.debug_bounds("below").expect("the box is drawn");
+                (f32::from(below.origin.y) / line).round()
+            };
+            let (part, whole) = (rows(19.2), rows(20.));
+            if part != whole {
+                wrong.push(format!(
+                    "{scale}: {width} px, {part} rows instead of {whole}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// Both ways to measure a text agree, the exact one and the one for a row of whole pixels.
+#[gpui::test]
+fn a_line_break_at_the_end_adds_no_row(cx: &mut TestAppContext) {
+    for line in [16.8, 20.] {
+        for (words, rows) in [
+            ("", 0.),
+            (" ", 1.),
+            ("\n", 1.),
+            ("\n\n", 2.),
+            ("one\n", 1.),
+            ("one\n\n", 2.),
+            ("\none", 2.),
+            ("one\n\ntwo", 3.),
+        ] {
+            let (_, cx) = stage(
+                cx,
+                move |_, _| (words, line),
+                |(words, line), _, _| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_size(px(FONT))
+                        .line_height(px(*line))
+                        .child(RichText::new("text", [span(words)]))
+                        .child(div().debug_selector(|| "below".into()).size(px(LINE)))
+                        .into_any_element()
+                },
+            );
+            let below = cx.debug_bounds("below").expect("the box is drawn");
+            let height = f32::from(below.origin.y);
+            assert!((height - rows * line).abs() <= 0.5, "{words:?}: {height}");
+        }
+    }
 }

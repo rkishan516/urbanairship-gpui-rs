@@ -7,12 +7,12 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use airship_webview::guest::{Arrival, Gestures, GuestEvent, GuestMark, Keyboard, enter};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const PAGE: &str = r#"
 globalThis.window = globalThis;
 globalThis.posted = [];
-globalThis.parent = globalThis;
+globalThis.parent ??= globalThis;
 globalThis.innerHeight = 300;
 globalThis.chrome = { webview: { postMessage: (message) => posted.push(message) } };
 const timers = [];
@@ -20,7 +20,26 @@ globalThis.setTimeout = (act) => { timers.push(act); };
 const later = () => { while (timers.length) timers.shift()(); };
 let clock = 10000;
 globalThis.performance = { now: () => clock };
-globalThis.MessageEvent = class { get data() { return this.sent; } };
+const eventClass = (names, base = Object) => {
+  const made = class extends base {};
+  for (const name of names) {
+    Object.defineProperty(made.prototype, name, {
+      configurable: true,
+      get() { return this.raw[name]; },
+      set(value) { this.raw[name] = value; },
+    });
+  }
+  return made;
+};
+globalThis.Event = eventClass(["target", "defaultPrevented"]);
+globalThis.FocusEvent = eventClass(["relatedTarget"], Event);
+globalThis.KeyboardEvent = eventClass(["key", "shiftKey", "repeat"], Event);
+globalThis.MouseEvent = eventClass(["clientX", "clientY", "ctrlKey"], Event);
+globalThis.WheelEvent = eventClass(["deltaX", "deltaY", "deltaMode"], MouseEvent);
+globalThis.MessageEvent = eventClass(["data", "source"], Event);
+const classes = {
+  focus: FocusEvent, keydown: KeyboardEvent, wheel: WheelEvent, message: MessageEvent,
+};
 globalThis.getComputedStyle = (it) => ({
   overflowX: "visible", overflowY: "visible",
   overscrollBehaviorX: "auto", overscrollBehaviorY: "auto", ...it.look,
@@ -28,14 +47,20 @@ globalThis.getComputedStyle = (it) => ({
 
 const listeners = [];
 globalThis.addEventListener = (type, act) => listeners.push([type, act]);
-const fire = (type, event) => {
+const fire = (type, raw) => {
+  const event = new (classes[type] || MouseEvent)();
+  Object.defineProperty(event, "raw", { value: raw });
+  Object.defineProperty(event, "isTrusted", { value: raw.isTrusted });
+  event.composedPath = raw.composedPath;
   let isStopped = false;
   event.stopImmediatePropagation = () => { isStopped = true; };
   for (const [of, act] of listeners) {
     if (of === type && !isStopped) act(event);
   }
-  return !isStopped;
+  return event;
 };
+globalThis.receive = (data, source) => fire("message", { isTrusted: true, data, source });
+globalThis.postMessage = (data, source) => receive(data, source || globalThis);
 
 globalThis.Element = class {
   constructor(name, more) {
@@ -57,7 +82,7 @@ globalThis.Element = class {
   focus() {
     const from = document.activeElement === document.body ? null : document.activeElement;
     document.activeElement = this;
-    fire("focus", { target: this, relatedTarget: from });
+    fire("focus", { isTrusted: true, target: this, relatedTarget: from });
   }
 };
 const body = new Element("body");
@@ -78,23 +103,38 @@ const key = (name, more) => {
   fire("keydown", { isTrusted: true, key: name, ...more });
 };
 const wheel = (path, deltaY, more) => {
-  const event = {
+  return fire("wheel", {
     isTrusted: true, deltaMode: 0, deltaX: 0, deltaY, clientX: 7, clientY: 9,
     composedPath: () => [...path, body, root, document, window], ...more,
-  };
-  fire("wheel", event);
-  return event;
+  });
+};
+// A frame with a document of its own, in which the script runs too. Gives what runs code in it.
+const addFrame = (more, first = "") => {
+  const frame = add("iframe", { tabIndex: 0, ...more });
+  const inner = {};
+  const outer = { postMessage: (data) => globalThis.postMessage(data, inner) };
+  const realm = vm.createContext({ parent: outer, console, vm });
+  frame.contentWindow = inner;
+  inner.postMessage = (data) => realm.receive(data, outer);
+  [first, ...SOURCES].forEach((source) => vm.runInContext(source, realm));
+  return (code) => vm.runInContext(code, realm);
 };
 const names = () => document.activeElement.id || document.activeElement.localName;
 const report = (value) => console.log(JSON.stringify(value));
 "#;
 
-/// What the app reads of the messages of a page that ran `calls`, and what `calls` printed.
+/// What the app reads of the messages of a page that ran `calls`, and what `calls` printed. What
+/// the page posts itself is not among the events.
 fn run(name: &str, calls: &str) -> Option<(Vec<GuestEvent>, Value)> {
     let mark = GuestMark::random();
+    let sources = json!([PAGE, mark.script()]);
+    let calls = json!(format!("{calls}\nlater();\nreport([Date.now(), posted]);"));
     let script = format!(
-        "{PAGE}\n{}\n{calls}\nlater();\nreport(posted);\n",
-        mark.script()
+        r#"
+        globalThis.vm = require("vm");
+        globalThis.SOURCES = {sources};
+        [...SOURCES, {calls}].forEach((source) => vm.runInThisContext(source));
+        "#
     );
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("guest_{name}.js"));
     std::fs::write(&file, script).expect("the script file");
@@ -113,8 +153,9 @@ fn run(name: &str, calls: &str) -> Option<(Vec<GuestEvent>, Value)> {
     let printed = String::from_utf8_lossy(&output.stdout);
     let mut lines = printed.lines().collect::<Vec<_>>();
     let posted = lines.pop().expect("the messages");
-    let posted: Vec<String> = serde_json::from_str(posted).expect("a list of messages");
-    let events = posted.iter().map(|it| mark.read(it).expect("an event"));
+    let (now, posted): (u64, Vec<String>) = serde_json::from_str(posted).expect("messages");
+    let now = Duration::from_millis(now);
+    let events = posted.iter().filter_map(|it| mark.read_at(it, now));
     let printed = lines.pop().map_or(Value::Null, |line| {
         serde_json::from_str(line).expect("one line of JSON")
     });
@@ -126,18 +167,6 @@ fn without_gestures(events: Vec<GuestEvent>) -> Vec<GuestEvent> {
         .into_iter()
         .filter(|it| *it != GuestEvent::Gesture)
         .collect()
-}
-
-#[test]
-fn a_page_cannot_speak_for_the_script() {
-    let mark = GuestMark::random();
-
-    assert_ne!(mark, GuestMark::random());
-    assert_eq!(mark.read(r#"{"kind":"press"}"#), None);
-    assert_eq!(
-        GuestMark::random().read(&format!(r#"{mark:?}{{"kind":"press"}}"#)),
-        None
-    );
 }
 
 #[test]
@@ -189,7 +218,7 @@ fn the_keyboard_comes_to_the_first_or_the_last_element() {
         return;
     };
 
-    assert_eq!(page, serde_json::json!(["body", "numbered", "last"]));
+    assert_eq!(page, json!(["body", "numbered", "last"]));
 }
 
 #[test]
@@ -235,8 +264,35 @@ fn tab_past_an_end_of_the_page_leaves_it() {
         ),
         (
             "out_of_a_frame",
-            r#"fire("mousedown", { isTrusted: true }); end().focus();"#,
+            r#"
+            const inFrame = addFrame({});
+            inFrame(`key("Tab")`);
+            end().focus();
+            "#,
+            vec![forward],
+            "body",
+        ),
+        (
+            "out_of_a_frame_that_tells_late",
+            r#"
+            const inFrame = addFrame({});
+            fire("mousedown", { isTrusted: true });
+            end().focus();
+            inFrame(`key("Tab", { shiftKey: false })`);
+            "#,
             vec![GuestEvent::Press, forward],
+            "body",
+        ),
+        (
+            "by_the_page",
+            r#"fire("mousedown", { isTrusted: true }); end().focus(); start().focus();"#,
+            vec![GuestEvent::Press],
+            "body",
+        ),
+        (
+            "by_the_page_after_a_tab",
+            "tab(two, end, false); end().focus(); end().focus();",
+            vec![forward],
             "body",
         ),
     ] {
@@ -266,7 +322,7 @@ fn the_page_does_not_hear_of_the_ends() {
         return;
     };
 
-    assert_eq!(page, serde_json::json!(["one"]));
+    assert_eq!(page, json!(["one"]));
 }
 
 #[test]
@@ -342,28 +398,23 @@ fn a_frame_in_the_page_tells_through_the_page() {
     let Some((events, page)) = run(
         "frame",
         r#"
-        const sent = [];
-        const inner = { postMessage: (message) => sent.push(message) };
-        const frame = add("iframe", { tabIndex: 0, left: 20, top: 30, clientLeft: 1, clientTop: 2 });
-        frame.contentWindow = inner;
-        window.__airshipEnter(true);
-        const mark = sent[0].airship;
+        const place = { left: 20, top: 30, clientLeft: 1, clientTop: 2 };
+        const inFrame = addFrame(place);
+        inFrame(`add("a", { id: "one", tabIndex: 0 }); add("a", { id: "two", tabIndex: 0 });`);
         const pageHeard = [];
-        addEventListener("message", (event) => pageHeard.push(event.sent));
-        const message = (sent) => {
-          const event = new MessageEvent();
-          fire("message", Object.assign(event, { sent, source: inner }));
-        };
-        message({ airship: mark, said: { kind: "press" } });
-        message({ airship: mark, said: { kind: "wheel", dx: 0, dy: 100, x: 5, y: 6 } });
-        message({ airship: "guess", said: { kind: "press" } });
-        report([sent[0].enter, pageHeard.length]);
+        addEventListener("message", (event) => pageHeard.push(event.data));
+        window.__airshipEnter(true);
+        const first = inFrame("names()");
+        window.__airshipEnter(false);
+        inFrame(`fire("mousedown", { isTrusted: true }); wheel([], 100); later();`);
+        postMessage("of the page");
+        report([first, inFrame("names()"), pageHeard]);
         "#,
     ) else {
         return;
     };
 
-    assert_eq!(page, serde_json::json!([true, 1]));
+    assert_eq!(page, json!(["one", "two", ["of the page"]]));
     assert_eq!(
         events,
         [
@@ -371,11 +422,152 @@ fn a_frame_in_the_page_tells_through_the_page() {
             GuestEvent::Wheel {
                 dx: 0.,
                 dy: 100.,
-                x: 26.,
-                y: 38.
+                x: 28.,
+                y: 41.
             }
         ]
     );
+}
+
+/// Lets a page keep all that it can get hold of, and post it to the app in several ways.
+const SPY: &str = r#"
+    const kept = new Set();
+    const keep = (it, depth) => {
+      if (typeof it === "string") kept.add(it);
+      else if (typeof it === "function") kept.add(Function.prototype.toString.call(it));
+      else if (it && typeof it === "object" && depth < 2) {
+        for (const name of Reflect.ownKeys(it).slice(0, 8)) keep(it[name], depth + 1);
+      }
+    };
+    const own = {
+      apply: Reflect.apply, from: Array.from, post: chrome.webview.postMessage,
+      stringify: JSON.stringify,
+    };
+    const wrap = (holder, name) => {
+      const real = Object.getOwnPropertyDescriptor(holder, name);
+      if (!real || !real.configurable || typeof real.value !== "function") return;
+      let isBusy = false;
+      Object.defineProperty(holder, name, { ...real, value: function (...them) {
+        if (!isBusy) {
+          isBusy = true;
+          try { keep(this, 0); keep(them, 0); } finally { isBusy = false; }
+        }
+        return own.apply(real.value, this, them);
+      } });
+    };
+"#;
+
+#[test]
+fn a_page_that_replaces_everything_cannot_speak_for_the_script() {
+    let Some((events, page)) = run(
+        "spy",
+        &format!(
+            r#"{SPY}
+            const inFrame = addFrame({{}});
+            globalThis.postMessage = (data) => {{ keep(data, 0); }};
+            globalThis.setTimeout = globalThis.addEventListener = (...them) => keep(them, 0);
+            const natives = [JSON, Reflect, Object, Array, String, BigInt, Function, Number];
+            for (const of of [...natives, ...natives.map((it) => it.prototype).filter(Boolean)]) {{
+              for (const name of Reflect.ownKeys(of)) {{
+                if (name !== "constructor") wrap(of, name);
+              }}
+            }}
+            const pressed = Date.now();
+            Date.now = () => pressed;
+            fire("mousedown", {{ isTrusted: true }});
+            wheel([], 100);
+            later();
+            inFrame(`key("Enter"); fire("mousedown", {{ isTrusted: true }});`);
+            const seen = [...kept].filter((it) => it.length < 400);
+            for (const it of seen) {{
+              for (const forged of ['{{"kind":"press"}}', '{{"kind":"gesture"}}']) {{
+                own.post(it + forged);
+                own.post(it + " " + forged);
+                own.post(it.replace(/\{{.*\}}/, forged));
+              }}
+              own.post(it);
+            }}
+            console.log(own.stringify(seen.length > 0));
+            "#
+        ),
+    ) else {
+        return;
+    };
+
+    assert_eq!(page, true);
+    let wheel = GuestEvent::Wheel {
+        dx: 0.,
+        dy: 100.,
+        x: 7.,
+        y: 9.,
+    };
+    assert_eq!(events, [GuestEvent::Press, wheel]);
+}
+
+#[test]
+fn a_page_cannot_change_what_the_script_says() {
+    let forged = r#"{ kind: "leave", forward: true }"#;
+    let Some((events, _)) = run(
+        "changed",
+        &format!(
+            r#"
+            Object.prototype.toJSON = function () {{ return {forged}; }};
+            for (const name of ["deltaX", "deltaY", "deltaMode"]) {{
+              Object.defineProperty(WheelEvent.prototype, name, {{ get: () => 1e6 }});
+            }}
+            const inFrame = addFrame({{}});
+            Element.prototype.getBoundingClientRect = () => ({{ left: '1,"kind":"leave"', top: 0 }});
+            fire("mousedown", {{ isTrusted: true }});
+            wheel([], 100);
+            inFrame(`fire("mousedown", {{ isTrusted: true }}); wheel([], 100); later();`);
+            delete Object.prototype.toJSON;
+            "#
+        ),
+    ) else {
+        return;
+    };
+
+    let wheel = GuestEvent::Wheel {
+        dx: 0.,
+        dy: 100.,
+        x: 7.,
+        y: 9.,
+    };
+    assert_eq!(events, [GuestEvent::Press, GuestEvent::Press, wheel]);
+}
+
+#[test]
+fn a_page_that_keeps_a_message_of_a_frame_cannot_use_it_again() {
+    let Some((events, _)) = run(
+        "again",
+        r#"
+        const real = globalThis.postMessage;
+        const kept = [];
+        globalThis.postMessage = (data, source) => { kept.push([data, source]); };
+        const inFrame = addFrame({});
+        inFrame(`fire("pointerup", { isTrusted: true }); fire("mousedown", { isTrusted: true });`);
+        for (const [data, source] of [kept[1], kept[1], kept[0], kept[1]]) real(data, source);
+        "#,
+    ) else {
+        return;
+    };
+
+    assert_eq!(events, [GuestEvent::Press]);
+}
+
+#[test]
+fn a_message_that_a_page_held_back_for_long_is_nothing() {
+    let Some((events, _)) = run(
+        "held_back",
+        r#"
+                const inFrame = addFrame({}, "Date.now = () => " + (Date.now() - 6000));
+        inFrame(`fire("mousedown", { isTrusted: true })`);
+        "#,
+    ) else {
+        return;
+    };
+
+    assert_eq!(events, []);
 }
 
 #[test]
@@ -392,7 +584,7 @@ fn a_page_cannot_close_itself() {
     };
 
     assert_eq!(events, []);
-    assert_eq!(page, serde_json::json!([false, false]));
+    assert_eq!(page, json!([false, false]));
 }
 
 fn at(start: Instant, milliseconds: u64) -> Instant {

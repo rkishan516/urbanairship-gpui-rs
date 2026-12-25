@@ -321,6 +321,18 @@ impl ContactRecord {
         self.last_identity_op().map_or(&self.id, |op| op.contact)
     }
 
+    /// The contact whose stored content the user may see. That is the current one also while
+    /// queued identifies only name its user again.
+    pub fn reader_id(&self) -> &ContactId {
+        let user = self.named_user.as_ref().map(|user| &user.id);
+        let mut ops = self.ops.iter().filter_map(IdentityOp::of);
+        if ops.all(|op| op.named_user.is_some() && op.named_user == user) {
+            &self.id
+        } else {
+            self.latest_id()
+        }
+    }
+
     /// Returns false if the contact is already, or is about to be, `named_user`.
     pub fn queue_identify(
         &mut self,

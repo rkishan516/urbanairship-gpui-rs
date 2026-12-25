@@ -10,6 +10,8 @@ use gpui::{
     ease_out_quint, point, prelude::*, px,
 };
 
+use crate::over_pages::over_pages;
+
 /// The [`deferred`] priority that toasts draw at, below modals.
 const TOAST_PRIORITY: usize = 900;
 /// Above a modal, and below the open list of a select field.
@@ -245,23 +247,23 @@ impl Render for Toast {
                 toast.is_hovered = *is_hovered;
                 toast.run_or_pause(window, cx);
             }))
-            .child(self.content.clone())
-            .with_animation(
-                slide,
-                Animation::new(self.options.slide.max(SHORTEST_SLIDE)),
-                move |content, time| {
-                    let shown = match from {
-                        None => ease_out_quint()(time),
-                        Some(from) => from * (1. - time * time),
-                    };
-                    progress.set(shown);
-                    let away = distance * (1. - shown);
-                    match edge {
-                        ToastEdge::Top => content.top(-away),
-                        ToastEdge::Bottom => content.top(away),
-                    }
-                },
-            );
+            .child(self.content.clone());
+        let content = over_pages("layer", content).with_animation(
+            slide,
+            Animation::new(self.options.slide.max(SHORTEST_SLIDE)),
+            move |content, time| {
+                let shown = match from {
+                    None => ease_out_quint()(time),
+                    Some(from) => from * (1. - time * time),
+                };
+                progress.set(shown);
+                let away = distance * (1. - shown);
+                match edge {
+                    ToastEdge::Top => content.top(-away),
+                    ToastEdge::Bottom => content.top(away),
+                }
+            },
+        );
         let layer = div()
             .on_children_prepainted(move |bounds, _, cx| {
                 let height = bounds.first().map(|bounds| bounds.size.height + margin);

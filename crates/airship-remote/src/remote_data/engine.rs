@@ -66,12 +66,17 @@ impl Engine {
             engine.app.state.lock().record = Some(record);
         }
         if engine.contact_source_enabled() {
+            let current = engine.identity.reader_contact_id();
             let mut state = engine.contact.state.lock();
             state.record = stored(&engine.core, RemoteDataSource::Contact);
             state.contact_id = state
                 .record
                 .as_ref()
                 .and_then(|record| record.info.contact_id.clone());
+            // The last run may have ended between a change of contact and the end of its listing.
+            if current.is_some() && state.contact_id != current {
+                engine.drop_contact_record(state);
+            }
         }
         engine.publish();
         Ok(engine)
@@ -156,20 +161,29 @@ impl Engine {
 
     /// Fetches `source` if it is due. The app record, once there is one, outlives any failure.
     pub async fn refresh(&self, source: RemoteDataSource) -> Result<()> {
+        let _turn = self.source(source).in_flight.lock().await;
+        loop {
+            if let Some(result) = self.attempt(source).await {
+                return result;
+            }
+        }
+    }
+
+    /// `None` if the contact changed meanwhile, and the listing of the new one is to be fetched.
+    async fn attempt(&self, source: RemoteDataSource) -> Option<Result<()>> {
         let slot = self.source(source);
-        let _turn = slot.in_flight.lock().await;
         if source == RemoteDataSource::Contact && !self.contact_source_enabled() {
             self.drop_contact_record(slot.state.lock());
-            return Ok(());
+            return Some(Ok(()));
         }
         if !self.may_fetch() {
-            return Err(Error::DataCollectionDisabled);
+            return Some(Err(Error::DataCollectionDisabled));
         }
         if !self.identity.is_channel_expected() {
-            return Err(Error::MissingChannel);
+            return Some(Err(Error::MissingChannel));
         }
         if let Some(error) = slot.state.lock().backing_off(self.core.clock.now_ms()) {
-            return Err(error);
+            return Some(Err(error));
         }
         let settled = match source {
             RemoteDataSource::App => {
@@ -181,10 +195,13 @@ impl Engine {
             }
             RemoteDataSource::Contact => self.settle_contact(MAX_WAIT).await,
         };
-        let demand = slot.state.lock().begin();
+        let (demand, contact_id) = {
+            let mut state = slot.state.lock();
+            (state.begin(), state.contact_id.clone())
+        };
         if settled.is_ok() && !self.is_due(source) {
             slot.state.lock().recovered();
-            return Ok(());
+            return Some(Ok(()));
         }
         let result = match settled {
             Ok(()) => self.fetch(source).await,
@@ -193,15 +210,17 @@ impl Engine {
         .and_then(|record| self.keep(record, demand));
         if let Err(error) = &result {
             tracing::debug!(%error, ?source, "remote data refresh failed");
-            slot.state
-                .lock()
-                .failed(error.clone(), self.core.clock.now_ms());
+            let mut state = slot.state.lock();
+            if contact_id.is_some() && state.contact_id != contact_id && state.may_ask_again() {
+                return None;
+            }
+            state.failed(error.clone(), self.core.clock.now_ms());
         }
         if source == RemoteDataSource::App {
             self.first_refresh_ended.store(true, Ordering::Release);
         }
         self.publish();
-        result
+        Some(result)
     }
 
     /// Holds the state for the whole step, so a contact change or an opt-out comes either before

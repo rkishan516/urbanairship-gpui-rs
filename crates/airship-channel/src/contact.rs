@@ -63,6 +63,12 @@ impl Contact {
         Some(engine.state().contact.latest_id().clone())
     }
 
+    pub(crate) fn reader_id(&self) -> Option<ContactId> {
+        let engine = self.engine();
+        engine.core.privacy.require(Feature::Contacts).ok()?;
+        Some(engine.state().contact.reader_id().clone())
+    }
+
     /// What the server calls the contact that [`Self::latest_id`] returned earlier.
     pub(crate) async fn settled_id(&self, id: &ContactId) -> Result<Option<ContactId>> {
         self.engine()

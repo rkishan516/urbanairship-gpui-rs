@@ -71,25 +71,31 @@
         "part": "request",
         "kind": "value",
         "path": "path[3]",
-        "reason": "An attribute that the app removes right before contact.reset is removed from the user who signs out. The Web SDK removes it from the new contact, and the user keeps it."
+        "right": "<uuid 2>",
+        "body": {"attributes": [{"action": "remove", "key": "email"}]},
+        "reason": "An attribute that the app removes right before contact.reset is removed from the user who signs out. The Web SDK removes it from the new contact, and the user keeps it. <uuid 2> is the user who signs out."
       },
       {
         "endpoint": "PUT /api/channels/sdk/batch/{uuid}",
         "part": "body",
         "kind": "extra",
         "path": "$.tags.set",
+        "right": {"device": []},
         "reason": "A tag group that is set to an empty list is emptied. The Web SDK sends {\"tags\":{}}, which names no group."
       },
       {
         "endpoint": "PUT /api/channels/sdk/batch/{uuid}",
         "part": "status",
         "kind": "value",
+        "left": 400,
+        "right": 200,
         "reason": "The mock server refuses the {\"tags\":{}} of the Web SDK."
       },
       {
         "endpoint": "POST /audience-check",
         "part": "request",
         "kind": "only_right",
+        "times": 1,
         "reason": "This SDK checks a message that waits to be shown again for the contact who comes after the reset. The Web SDK does not ask again."
       }
     ],
@@ -115,12 +121,18 @@
         "part": "headers",
         "kind": "missing",
         "path": "if-modified-since",
-        "reason": "This SDK keeps the listing of the current contact only, so that nothing about a user who left stays on the disk. The Web SDK keeps one for each contact."
+        "about": "<uuid 2>",
+        "times": 1,
+        "reason": "This SDK keeps the listing of the current contact only, so that nothing about a user who left stays on the disk. The Web SDK keeps one for each contact. <uuid 2> is the user who returns."
       },
       {
         "endpoint": "GET /api/remote-data-contact/web/{uuid}",
         "part": "status",
         "kind": "value",
+        "left": 304,
+        "right": 200,
+        "about": "<uuid 2>",
+        "times": 1,
         "reason": "The listing comes in full for a user who returns, because the request has no If-Modified-Since."
       }
     ],

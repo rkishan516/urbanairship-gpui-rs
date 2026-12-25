@@ -6,7 +6,7 @@ use std::time::Duration;
 use airship_layout::scene::{AsyncViewError, InputVerdict, SceneEffect, SceneEvent};
 use futures::future::{Either, select};
 use futures::pin_mut;
-use gpui::{Context, Window};
+use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 
 use super::SceneView;
 use crate::event::SceneViewEvent;
@@ -117,12 +117,24 @@ impl SceneView {
         self.next_job += 1;
         let job = cx.spawn_in(window, async move |this, cx| {
             let event = event.await;
-            this.update_in(cx, |this, window, cx| {
-                this.jobs.remove(&id);
-                this.apply(event, window, cx);
-            })
-            .ok();
+            this.update(cx, |this, _| this.jobs.remove(&id)).ok();
+            Self::arrive(&this, event, cx);
         });
         self.jobs.insert(id, job);
+    }
+
+    /// Applies what the scene waited for. A scene that the app keeps between two windows hears
+    /// of it in the next one.
+    pub(super) fn arrive(this: &WeakEntity<Self>, event: SceneEvent, cx: &mut AsyncWindowContext) {
+        let mut event = Some(event);
+        this.update_in(cx, |this, window, cx| {
+            if let Some(event) = event.take() {
+                this.apply(event, window, cx);
+            }
+        })
+        .ok();
+        if let Some(event) = event {
+            this.update(cx, |this, cx| this.apply_soon(event, cx)).ok();
+        }
     }
 }

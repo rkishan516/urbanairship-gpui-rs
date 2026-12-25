@@ -111,6 +111,15 @@ fn without_a_runtime(cx: &mut TestAppContext) {
 #[cfg(target_os = "windows")]
 #[gpui::test]
 fn the_app_still_quits_when_it_does_so_while_a_web_view_is_made(cx: &mut TestAppContext) {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread,
+        time::Duration,
+    };
+
     use winsafe::{MSG, PeekMessage, PostQuitMessage, co};
 
     let data = concat!(env!("CARGO_TARGET_TMPDIR"), "/webview-quit");
@@ -119,8 +128,21 @@ fn the_app_still_quits_when_it_does_so_while_a_web_view_is_made(cx: &mut TestApp
         return;
     }
     cx.update(|cx| content.prepare(PAGE, cx));
+    let is_over = Arc::new(AtomicBool::new(false));
+    let watch = thread::spawn({
+        let is_over = is_over.clone();
+        move || {
+            let mut has_started = false;
+            while !is_over.load(Ordering::Relaxed) {
+                has_started |= has_running_browser();
+                thread::sleep(Duration::from_millis(20));
+            }
+            has_started
+        }
+    });
     PostQuitMessage(0);
     cx.run_until_parked();
+    is_over.store(true, Ordering::Relaxed);
 
     let mut message = MSG::default();
     let mut quits = false;
@@ -128,6 +150,27 @@ fn the_app_still_quits_when_it_does_so_while_a_web_view_is_made(cx: &mut TestApp
         quits |= message.message == co::WM::QUIT;
     }
     assert!(quits);
+    // A browser that the app leaves behind before it runs can stay for ever.
+    assert!(watch.join().expect("the watch"), "the browser did not run");
+}
+
+/// Whether a browser that this program started has started programs of its own. It does so as
+/// soon as it runs.
+#[cfg(target_os = "windows")]
+fn has_running_browser() -> bool {
+    use winsafe::{GetCurrentProcessId, HPROCESSLIST, co};
+
+    let mut list = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None)
+        .expect("the programs");
+    let programs: Vec<_> = list
+        .iter_processes()
+        .flatten()
+        .filter(|it| it.szExeFile().eq_ignore_ascii_case("msedgewebview2.exe"))
+        .map(|it| (it.th32ProcessID, it.th32ParentProcessID))
+        .collect();
+    let own = GetCurrentProcessId();
+    let mut browsers = programs.iter().filter(|(_, parent)| *parent == own);
+    browsers.any(|(browser, _)| programs.iter().any(|(_, parent)| parent == browser))
 }
 
 #[test]

@@ -10,6 +10,7 @@ use super::blend;
 use super::composite::{Fill, Layer};
 use super::gradient::Ramp;
 use super::image::Picture;
+use crate::paint_order::{Mark, mark_of};
 use crate::scene_view::SceneView;
 use crate::style::{self, SQUARE, Slot};
 
@@ -132,9 +133,12 @@ impl SceneView {
         let drawn: Vec<_> = drawn.into_iter().filter(|it| is_drawn(it.1)).collect();
         let (mixed, plain) = drawn.split_at(mixing(&drawn));
         let mut layers = Vec::new();
-        if drawn.iter().any(|(_, it)| self.is_opaque(it)) {
-            layers.extend(self.cover_marker(slot.corners, 0.));
-        }
+        let mark = if drawn.iter().any(|(_, it)| self.is_opaque(it)) {
+            Some(Mark::Cover)
+        } else {
+            self.mix_colors(&drawn).and_then(mark_of)
+        };
+        layers.extend(mark.and_then(|mark| self.cover_marker(mark, slot.corners, 0.)));
         if !mixed.is_empty() {
             let layer = style::round(area((Way::Down, WITHIN)), slot.corners);
             let layer = match self.mix_colors(mixed) {

@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use airship_analytics::CustomEvent;
 use airship_core::{
-    Error,
+    Error, MemoryStorage,
+    clock::{Clock, iso8601},
     seams::{AnalyticsEvent, AppEvent, EventSink},
 };
 use common::{Fixture, WARP9, WEB_EVENTS, header, take};
@@ -272,6 +273,76 @@ async fn a_session_is_reported_when_it_starts() {
             },
         })
     );
+}
+
+/// As measured on the Web SDK, where a run begins with the creation of the channel.
+#[tokio::test]
+async fn a_session_without_a_channel_is_reported_as_of_the_channel() {
+    for minutes_between_runs in [1, 40] {
+        let mut storage = MemoryStorage::default();
+        for run in 0..2 {
+            let f = Fixture::restart(storage);
+            f.identity.channel.send_replace(None);
+            f.advance(run * minutes_between_runs * MINUTE).await;
+            f.analytics.app_init();
+            f.deliver().await;
+            assert!(f.sent(WEB_EVENTS).is_empty());
+            storage = f.harness.storage.clone();
+        }
+
+        let f = Fixture::restart(storage);
+        f.identity.channel.send_replace(None);
+        f.advance(2 * minutes_between_runs * MINUTE).await;
+        f.analytics.app_init();
+        f.analytics.foreground();
+        f.advance(Duration::from_secs(20)).await;
+        let created_at = iso8601(f.harness.clock.now_ms());
+        f.identity.channel.send_replace(Some("channel-1".into()));
+        f.advance(MINUTE).await;
+
+        let sent = f.sent(WEB_EVENTS);
+        assert_eq!(sent.len(), 1, "{minutes_between_runs} minutes between runs");
+        assert_eq!(sent[0]["occurred"], json!(created_at));
+        assert_eq!(sent[0]["session_id"], json!(f.analytics.session_id()));
+        assert_eq!(sent[0]["channel"]["channel_id"], "channel-1");
+
+        let next = Fixture::restart(f.harness.storage.clone());
+        next.advance((2 * minutes_between_runs + 2) * MINUTE).await;
+        next.analytics.app_init();
+        next.deliver().await;
+        assert!(next.sent(WEB_EVENTS).is_empty());
+    }
+}
+
+/// As measured on the Web SDK.
+#[tokio::test]
+async fn whether_a_session_is_reported_is_decided_when_the_channel_is_created() {
+    // The choices for analytics before the channel is created, and whether the session is reported.
+    let table: [(&[bool], bool); 3] = [(&[], true), (&[false], false), (&[false, true], true)];
+    for (choices, is_reported) in table {
+        let f = Fixture::new();
+        f.identity.channel.send_replace(None);
+        f.analytics.app_init();
+        for &choice in choices {
+            f.analytics.set_enabled(choice).unwrap();
+            f.advance(Duration::from_secs(1)).await;
+        }
+        f.identity.channel.send_replace(Some("channel-1".into()));
+        f.deliver().await;
+        f.analytics.set_enabled(true).unwrap();
+        f.analytics
+            .track(CustomEvent::new("app_opened"))
+            .await
+            .unwrap();
+        f.advance(MINUTE).await;
+
+        let session = json!(f.analytics.session_id());
+        assert!(session.is_string(), "{choices:?}");
+        assert_eq!(f.sent(WARP9)[0]["data"]["session_id"], session);
+        let sent = f.sent(WEB_EVENTS);
+        assert_eq!(sent.len(), usize::from(is_reported), "{choices:?}");
+        assert!(sent.iter().all(|event| event["session_id"] == session));
+    }
 }
 
 /// As measured on the Web SDK.
@@ -575,4 +646,37 @@ async fn a_reported_url_over_the_limit_is_shortened_like_an_interaction_id() {
     assert_eq!(id.len(), 230 + 3 + 20 + 2);
     assert!(id.starts_with(&format!("\"{}...", &url[..230])), "{id}");
     assert_eq!(sent[1].2, sent[0].2);
+}
+
+/// As measured on the Web SDK.
+#[tokio::test]
+async fn a_session_that_was_not_reported_when_the_channel_was_created_is_not_reported_later() {
+    for is_off_from_the_start in [false, true] {
+        let first = Fixture::new();
+        first.identity.channel.send_replace(None);
+        if is_off_from_the_start {
+            first.analytics.app_init();
+            first.deliver().await;
+        }
+        let f = Fixture::restart(first.harness.storage.clone());
+        f.identity.channel.send_replace(None);
+        if is_off_from_the_start {
+            f.analytics.set_enabled(false).unwrap();
+        }
+        f.analytics.app_init();
+        f.analytics.set_enabled(false).unwrap();
+        f.advance(Duration::from_secs(1)).await;
+        f.identity.channel.send_replace(Some("channel-1".into()));
+        f.advance(MINUTE).await;
+
+        let next = Fixture::restart(f.harness.storage.clone());
+        next.advance(3 * MINUTE).await;
+        next.analytics.set_enabled(true).unwrap();
+        next.analytics.app_init();
+        next.deliver().await;
+        assert!(
+            next.sent(WEB_EVENTS).is_empty(),
+            "off from the start: {is_off_from_the_start}"
+        );
+    }
 }

@@ -177,11 +177,8 @@ impl Pairs {
 /// The start of a group that wins over emphasis.
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
-    /// A link or a coloured span, which only its end tells apart. There is no
-    /// link around a link.
-    Bracket {
-        can_link: bool,
-    },
+    /// A link or a coloured span, which only its end tells apart.
+    Bracket,
     Highlight,
     Superscript,
     Subscript,
@@ -228,7 +225,7 @@ impl<'a> Parser<'a> {
             {
                 self.at += 2;
             }
-            '[' => self.open("[", Group::Bracket { can_link: true }),
+            '[' => self.open("[", Group::Bracket),
             ']' => self.take_bracket_end(),
             'h' | 'w' if self.take_plain_url() => {}
             _ => self.take_text(next),
@@ -333,10 +330,16 @@ impl<'a> Parser<'a> {
 
     /// Styles everything after the opener. False when that is nothing.
     fn close_at(&mut self, opener: usize, apply: impl Fn(&mut RunStyle)) -> bool {
-        let start = self.openers[opener].piece;
-        if start + 1 == self.pieces.len() {
-            return false;
+        let is_empty = self.openers[opener].piece + 1 == self.pieces.len();
+        if !is_empty {
+            self.take_group(opener, apply);
         }
+        !is_empty
+    }
+
+    /// Takes the opener out of the text and styles everything after it.
+    fn take_group(&mut self, opener: usize, apply: impl Fn(&mut RunStyle)) {
+        let start = self.openers[opener].piece;
         self.resolve_emphasis(start + 1);
         self.pieces[start].run.text.clear();
         for piece in &mut self.pieces[start + 1..] {
@@ -344,27 +347,23 @@ impl<'a> Parser<'a> {
         }
         self.openers.truncate(opener);
         self.sealed = self.pieces.len();
-        true
     }
 
     fn take_bracket_end(&mut self) {
         let last = self
             .openers
             .iter()
-            .rposition(|it| matches!(it.group, Group::Bracket { .. }));
+            .rposition(|it| it.group == Group::Bracket);
         if let Some(opener) = last {
             let after = beginning(&self.rest()[1..]);
-            let can_link = self.openers[opener].group == Group::Bracket { can_link: true };
-            if can_link
-                && let Some((url, length)) = link_target(after)
-                && self.close_at(opener, |style| style.link = url.clone())
-            {
-                self.at += 1 + length;
-                for opener in &mut self.openers {
-                    if let Group::Bracket { can_link } = &mut opener.group {
-                        *can_link = false;
+            if let Some((url, length)) = link_target(after) {
+                // A link without words is still a link, and shows nothing.
+                self.take_group(opener, |style| {
+                    if style.link.is_none() {
+                        style.link.clone_from(&url);
                     }
-                }
+                });
+                self.at += 1 + length;
                 return;
             }
             if let Some((name, length)) = color_name(after)
@@ -384,10 +383,7 @@ impl<'a> Parser<'a> {
     fn take_plain_url(&mut self) -> bool {
         let rest = self.rest();
         let before = self.source[..self.at].chars().next_back();
-        let is_inside_brackets = self
-            .openers
-            .iter()
-            .any(|it| matches!(it.group, Group::Bracket { .. }));
+        let is_inside_brackets = self.openers.iter().any(|it| it.group == Group::Bracket);
         if is_inside_brackets
             || before.is_some_and(char::is_alphanumeric)
             || !PLAIN_URL_STARTS.iter().any(|it| rest.starts_with(it))

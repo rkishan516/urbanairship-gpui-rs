@@ -500,6 +500,59 @@ mod tests {
         assert_eq!(on_the_card(&image, cx), [1152.]);
     }
 
+    /// GPUI itself keeps what a frame draws, so the view that is left is not on the page.
+    #[gpui::test]
+    fn a_picture_stays_on_the_card_until_its_last_view_goes(cx: &mut TestAppContext) {
+        struct Page {
+            views: Vec<Entity<RemoteImage>>,
+            is_shown: bool,
+        }
+
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().children(
+                    self.is_shown
+                        .then(|| self.views.clone())
+                        .into_iter()
+                        .flatten(),
+                )
+            }
+        }
+
+        let picture = decode(PHOTO.to_vec()).expect("the photo is fine");
+        let copies: Vec<_> = picture.copies.iter().cloned().collect();
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            let loader: ImageLoader = Arc::new(|_| async { Ok(PHOTO.to_vec()) }.boxed());
+            let views = [picture.clone(), picture].map(|picture| {
+                cx.new(|cx| {
+                    let url = "https://example.com/photo";
+                    let mut image = RemoteImage::loaded(url, picture, loader.clone(), cx);
+                    image.set_style(|style| style.w(px(480.)), cx);
+                    image
+                })
+            });
+            Page {
+                views: views.into(),
+                is_shown: true,
+            }
+        });
+        let mut after = |change: fn(&mut Page)| {
+            page.update(cx, |page, cx| {
+                change(page);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            page.update_in(cx, |_, window, _| {
+                let is_there =
+                    |copy: &&Arc<gpui::RenderImage>| window.has_image_frame_atlas_entry(copy.id, 0);
+                copies.iter().filter(is_there).count()
+            })
+        };
+        assert_eq!(after(|page| page.is_shown = false), 1);
+        assert_eq!(after(|page| page.views.truncate(1)), 1);
+        assert_eq!(after(|page| page.views.clear()), 0);
+    }
+
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
 

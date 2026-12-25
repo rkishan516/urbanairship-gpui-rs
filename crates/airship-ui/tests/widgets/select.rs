@@ -303,3 +303,30 @@ fn a_screen_reader_finds_the_row_that_takes_the_choice_back(cx: &mut TestAppCont
         .expect("accessibility is on");
     assert_eq!(tree.matches(r#""selected": true"#).count(), 1, "{tree}");
 }
+
+/// As in a browser, whose control is as high without words as with them.
+#[gpui::test]
+fn a_select_keeps_its_height_without_words(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |window, cx| {
+            let options = [
+                SelectOption::new("none", ""),
+                SelectOption::new("one", "One"),
+            ];
+            cx.new(|cx| Select::new(options.into(), window, cx))
+        },
+        |select, _, _| {
+            let trigger = div().debug_selector(|| "select".into());
+            trigger.w(px(200.)).child(select.clone()).into_any_element()
+        },
+    );
+    let select = stage.read_with(cx, |stage, _| stage.state.clone());
+    let heights = ["none", "one"].map(|value| {
+        select.update_in(cx, |select, _, cx| select.set_selected(Some(value), cx));
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("select").expect("the select is drawn");
+        bounds.size.height
+    });
+    assert_eq!(heights[0], heights[1]);
+}

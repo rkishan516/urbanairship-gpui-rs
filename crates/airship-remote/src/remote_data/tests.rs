@@ -5,7 +5,9 @@ use std::{
 };
 
 use airship_core::{
-    Feature, HttpRequest, HttpResponse, MemoryStorage, PARITY_VERSION, Storage, SystemClock,
+    Config, Feature, HttpRequest, HttpResponse, MemoryStorage, PARITY_VERSION, Storage,
+    SystemClock,
+    config::Credential,
     seams::AppEvent,
     testing::{TEST_EPOCH_MS, TestHarness, harness, harness_with, json_response, test_config},
 };
@@ -53,7 +55,7 @@ pub(super) fn serve_with_contact(harness: &TestHarness) {
     harness.transport.set_handler(answer_with_contact);
 }
 
-fn answer_with_contact(request: &HttpRequest) -> airship_core::Result<HttpResponse> {
+pub(super) fn answer_with_contact(request: &HttpRequest) -> airship_core::Result<HttpResponse> {
     if request.url.contains(APP_PATH) {
         return listing(json!([payload(
             "app_config",
@@ -412,24 +414,22 @@ async fn content_of_the_previous_contact_disappears_at_once() {
 }
 
 #[tokio::test]
-async fn a_listing_that_arrives_for_the_previous_contact_is_dropped() {
+async fn a_listing_that_arrives_for_the_previous_contact_makes_way_for_the_new_one_at_once() {
     let harness = harness();
-    let remote = remote_data(&harness);
-    let slot: Arc<Mutex<Option<RemoteData>>> = Arc::new(Mutex::new(Some(remote.clone())));
+    let identity = FakeIdentity::new();
+    let remote = RemoteData::new(harness.context.clone(), identity.clone()).unwrap();
+    let to_switch = Mutex::new(Some(remote.clone()));
     harness.transport.set_handler(move |request| {
-        if request.url.contains(APP_PATH) {
-            return listing(json!([payload(
-                "app_config",
-                json!({ "fetch_contact_remote_data": true })
-            )]));
-        }
-        if let Some(remote) = slot.lock().take() {
+        if request.url.contains("contact-1")
+            && let Some(remote) = to_switch.lock().take()
+        {
+            *identity.contact_id.lock() = "contact-2".into();
             remote.contact_changed(&"contact-2".into());
         }
-        listing(json!([payload("personal", json!({}))]))
+        answer_with_contact(request)
     });
     remote.latest().await.unwrap();
-    assert_eq!(types(&remote), ["app_config"]);
+    assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
 }
 
 #[tokio::test]
@@ -644,6 +644,23 @@ async fn contact_content_is_deleted_during_the_opt_out() {
 }
 
 #[tokio::test]
+async fn a_stored_listing_is_shown_only_to_the_contact_it_is_for() {
+    for (contact, shown, is_kept) in [
+        ("contact-1", &["app_config", "for_contact_1"][..], true),
+        ("contact-2", &["app_config"][..], false),
+    ] {
+        let storage = storage_with_contact_content().await;
+        let next = harness_with(test_config(), storage.clone());
+        serve_with_contact(&next);
+        let identity = FakeIdentity::new();
+        *identity.contact_id.lock() = contact.into();
+        let remote = RemoteData::new(next.context.clone(), identity).unwrap();
+        assert_eq!(types(&remote), shown, "{contact}");
+        assert_eq!(is_contact_content_kept(&storage), is_kept, "{contact}");
+    }
+}
+
+#[tokio::test]
 async fn contact_content_left_by_an_earlier_run_is_deleted_without_contacts() {
     let storage = storage_with_contact_content().await;
     let others = Feature::ALL
@@ -728,6 +745,32 @@ async fn airship_can_switch_features_off_and_on_again() {
     assert_eq!(second.context.privacy.enabled().len(), Feature::ALL.len());
     assert!(config.has_changed().unwrap());
     assert!(config.borrow_and_update().disabled_features.is_empty());
+}
+
+#[tokio::test]
+async fn the_stored_app_listing_counts_only_for_its_own_app_key() {
+    let first = harness();
+    serve(
+        &first,
+        "app_config",
+        json!({ "disabled_features": ["push"] }),
+    );
+    remote_data(&first).refresh().await.unwrap();
+
+    let other_app = Config::builder("other-app-key", Credential::Token("test-token".into()));
+    for (config, shown, is_push_on) in [
+        (test_config(), &["app_config"][..], false),
+        (other_app, &[][..], true),
+    ] {
+        let next = harness_with(config, first.storage.clone());
+        let privacy = &next.context.privacy;
+        restore_remote_switches(&next.context);
+        assert_eq!(privacy.is_enabled(Feature::Push), is_push_on);
+        let remote = remote_data(&next);
+        assert_eq!(types(&remote), shown);
+        assert_eq!(remote.watch().borrow().is_loaded, !is_push_on);
+        assert_eq!(privacy.is_enabled(Feature::Push), is_push_on);
+    }
 }
 
 #[tokio::test]

@@ -169,12 +169,14 @@ impl RichText {
     }
 }
 
-/// Text in the style around it, without a node for assistive technology.
+/// Text in the style around it, without a node for assistive technology. It has a row even
+/// without words, as the controls of a browser do.
 pub(crate) fn plain_text(
     text: SharedString,
     letter_spacing: Pixels,
     max_lines: Option<usize>,
 ) -> impl IntoElement {
+    let text = if text.is_empty() { " ".into() } else { text };
     RichTextElement {
         drawn: DrawnText::default(),
         text: text.clone(),

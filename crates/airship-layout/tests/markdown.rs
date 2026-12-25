@@ -215,20 +215,33 @@ fn a_link_with_a_scheme_that_runs_code_is_text() {
 }
 
 #[test]
-fn a_link_inside_link_text_is_the_link() {
+fn a_link_without_words_shows_nothing() {
+    for source in ["[](https://example.com)", "[](/docs \"title\")"] {
+        assert_eq!(parse(source), [], "{source}");
+    }
+    assert_eq!(parse("a[](https://example.com)b"), [text("ab")]);
+    assert_eq!(parse("a[](javascript:alert)b"), [text("ab")]);
+    assert_eq!(parse("**a[](/docs)b**"), [bold("ab")]);
+}
+
+#[test]
+fn a_link_inside_link_text_keeps_its_own_target() {
     assert_eq!(
-        parse("[a [b](https://x.com)](/y)"),
-        [text("[a "), linked("b", "https://x.com"), text("](/y)")]
+        parse("[a [b](https://x.com)](https://y.com)"),
+        [linked("a ", "https://y.com"), linked("b", "https://x.com")]
     );
+    assert_eq!(
+        parse("[a [](https://x.com) b](https://y.com)"),
+        [linked("a  b", "https://y.com")]
+    );
+    assert_eq!(parse("[[](https://x.com)](https://y.com)"), []);
     let depth = 2_000;
     let source = format!(
         "{}[b](https://x.com){}",
         "[a ".repeat(depth),
         "](/y)".repeat(depth)
     );
-    let runs = parse(&source);
-    assert_eq!(runs.len(), 3);
-    assert_eq!(runs[1], linked("b", "https://x.com"));
+    assert!(parse(&source).contains(&linked("b", "https://x.com")));
 }
 
 #[test]

@@ -175,7 +175,10 @@ The first run of the application begins a session, also while analytics is off. 
   `conversion_send_id`.
 
 The web event `session` goes out only if analytics is on at that moment. Switching it on later sends
-none, but the events carry the `session_id`. The session does not change while the application stays
+none, but the events carry the `session_id`. Here a start may come before the channel exists. Then
+the event waits for the channel: its `occurred` is the time the channel was created, and analytics
+has to be on then. Starts that never get a channel report nothing, however many there are, and the
+first one with a channel reports one session. The session does not change while the application stays
 open, also not after an hour in the background. Switching analytics off ends it. From then on events
 carry no `session_id`, until a start more than 30 minutes later. All of this was measured on the Web
 SDK 2.25.2.
