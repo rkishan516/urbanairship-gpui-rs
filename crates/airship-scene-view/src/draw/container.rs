@@ -147,7 +147,7 @@ impl SceneView {
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
             let mut slot = Slot::new(item.size, inside);
-            slot.shrink = shrink(slot, is_vertical);
+            slot.shrink = shrink(slot, &item.view, is_vertical);
             slot.align = item.position.map(|position| {
                 if is_vertical {
                     align(style::across(position.horizontal, is_rtl))
@@ -310,11 +310,12 @@ fn align(at: f32) -> AlignSelf {
 }
 
 /// How an item of a linear layout gives way.
-fn shrink(slot: Slot, is_vertical: bool) -> Shrink {
+fn shrink(slot: Slot, view: &View, is_vertical: bool) -> Shrink {
     let extent = if is_vertical { slot.height } else { slot.width };
     match extent {
         Extent::Points(_) => Shrink::Never,
         Extent::Part(_) => Shrink::First,
+        Extent::Hug if is_vertical && can_scroll(view) => Shrink::Second,
         Extent::Hug => Shrink::ToNothing,
     }
 }

@@ -109,15 +109,58 @@ fn a_column_in_a_column_passes_the_lack_of_room_on(cx: &mut TestAppContext) {
 fn nothing_gives_way_in_a_scroll_area(cx: &mut TestAppContext) {
     let mut inner = vec![hugged(label(&rows(1))); 60];
     inner[1] = hugged(red(label(&rows(1))));
-    let scroll = json!({
-        "type": "scroll_layout", "direction": "vertical", "view": list("vertical", inner),
-    });
     let items = vec![
         block(json!(100), "#0000FF"),
-        hugged(scroll),
+        hugged(scrolling(list("vertical", inner))),
         block(json!(140.8), "#FF0000"),
     ];
     assert_eq!(down(cx, items), [[117., 133.5], [499., 640.]]);
+}
+
+fn scrolling(view: Value) -> Value {
+    json!({ "type": "scroll_layout", "direction": "vertical", "view": view })
+}
+
+/// A text of 168 and a box of 40.8 leave 431 for 60 rows that scroll.
+#[gpui::test]
+fn what_scrolls_gives_way_before_a_text(cx: &mut TestAppContext) {
+    let items = vec![
+        hugged(red(label(&rows(10)))),
+        hugged(scrolling(label(&rows(60)))),
+        block(json!(40.8), "#FF0000"),
+    ];
+    assert_eq!(down(cx, items), [[0., 168.], [599., 640.]]);
+}
+
+/// The texts are 33.6 and 50.4 high, wherever the scroll area is.
+#[gpui::test]
+fn what_scrolls_inside_other_views_gives_way_before_a_text(cx: &mut TestAppContext) {
+    let inner = vec![
+        hugged(red(label(&rows(3)))),
+        hugged(scrolling(label(&rows(60)))),
+    ];
+    let stack = json!({ "type": "container", "items": [
+        merged(hugged(list("vertical", inner)), json!({ "position": {
+            "horizontal": "center", "vertical": "center",
+        } })),
+    ] });
+    let items = vec![
+        hugged(red(label(&rows(2)))),
+        hugged(stack),
+        block(json!(50), "#FF0000"),
+    ];
+    assert_eq!(down(cx, items), [[0., 33.5], [33.5, 84.], [590., 640.]]);
+}
+
+/// 50% of 640 becomes nothing, as the rows that scroll need all the room.
+#[gpui::test]
+fn a_part_of_the_height_gives_way_before_what_scrolls(cx: &mut TestAppContext) {
+    let items = vec![
+        hugged(red(label(&rows(2)))),
+        hugged(scrolling(label(&rows(60)))),
+        block(json!("50%"), "#FF0000"),
+    ];
+    assert_eq!(down(cx, items), [[0., 33.5]]);
 }
 
 /// 60 rows of 16.8 are 1008 high.

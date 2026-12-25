@@ -78,6 +78,8 @@ pub(crate) enum Shrink {
     ToNothing,
     /// To nothing, before anything else gives way.
     First,
+    /// To nothing, after [`Shrink::First`] and before the rest.
+    Second,
     /// To the room of the parent, for what hugs its content and scrolls it.
     ToRoom,
     Never,
@@ -175,11 +177,8 @@ impl Slot {
         let mut element = match self.shrink {
             Shrink::ToContent => element,
             Shrink::ToNothing => element.min_w_0().min_h_0(),
-            Shrink::First => {
-                let mut element = element.min_w_0().min_h_0();
-                element.style().flex_shrink = Some(SHRINKS_FIRST);
-                element
-            }
+            Shrink::First => shrinking(element, SHRINKS_FIRST),
+            Shrink::Second => shrinking(element, SHRINKS_SECOND),
             Shrink::ToRoom => element.min_h_0().max_h_full(),
             Shrink::Never => element.flex_none(),
         };
@@ -191,8 +190,16 @@ impl Slot {
     }
 }
 
+fn shrinking<E: Styled>(element: E, speed: f32) -> E {
+    let mut element = element.min_w_0().min_h_0();
+    element.style().flex_shrink = Some(speed);
+    element
+}
+
 /// How much faster than the others a part of the parent shrinks on the web.
 const SHRINKS_FIRST: f32 = 1e6;
+/// Far from both the first and the rest, which shrink at a speed of 1.
+const SHRINKS_SECOND: f32 = 1e3;
 
 pub(crate) const SQUARE: CornerRadius = CornerRadius {
     top_left: 0.,
