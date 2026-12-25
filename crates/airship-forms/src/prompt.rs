@@ -474,7 +474,7 @@ impl Face {
         let buttons = div().pt_1().flex().flex_wrap().justify_end().gap_2();
         let html = |id, string| {
             let base = Base::prompt(palette.accent);
-            Html::new(id, self.strings.get(string), base, Some(&self.open_url))
+            Html::new(id, self.strings.get(string), base, &self.open_url)
         };
         let texts = div()
             .flex_1()
@@ -530,8 +530,9 @@ impl Face {
             .rounded(skin.theme.corner_radius)
             .focus_ring(palette.text)
             .active(|style| style.opacity(0.7))
-            // A link inside a button would take the click from it.
-            .child(Html::new(id, label, Base::prompt(palette.accent), None))
+            .child(
+                Html::new(id, label, Base::prompt(palette.accent), &self.open_url).without_links(),
+            )
     }
 
     fn bell(&self, skin: &Skin, cx: &mut Context<Self>) -> Button {

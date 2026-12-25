@@ -38,7 +38,7 @@ impl Forms {
         email.theme = themes::forms();
         let form = subscription_form(both, window, cx);
         cx.subscribe(&form, |_, _, event, cx| match event {
-            SubscriptionEvent::Edited => {}
+            SubscriptionEvent::Edited | SubscriptionEvent::Dismissed => {}
             SubscriptionEvent::Registered(_) => say("The address joined the contact", cx),
             SubscriptionEvent::Failed(error) => complain(error, cx),
         })

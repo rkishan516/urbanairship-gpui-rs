@@ -7,6 +7,7 @@
 //! Call [`airship_ui::init`] once before any of them is shown.
 
 mod address;
+mod custom_view;
 mod environment;
 mod form;
 mod i18n;
@@ -20,9 +21,11 @@ mod theme;
 mod timing;
 
 pub use address::Country;
+pub use custom_view::CustomView;
 pub use environment::{Environment, OpenUrl};
-pub use form::{Registration, SubscriptionEvent, SubscriptionForm};
+pub use form::{FormField, Registration, SubscriptionEvent, SubscriptionForm};
 pub use i18n::Translations;
+pub use markup::Html;
 pub use modal::{Automatic, DisplayPredicate, ModalEvent, ModalOptions, SubscriptionModal};
 pub use options::{
     CommercialOptIn, EmailChannel, FormChannels, FormSize, PropertiesProvider, SmsChannel,

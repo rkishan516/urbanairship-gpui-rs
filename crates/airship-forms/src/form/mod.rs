@@ -14,9 +14,11 @@ use gpui::{
 
 use self::field::{Field, FieldKind};
 use crate::{
-    Environment, FormChannels, FormSize, FormString, Part, SubscriptionOptions,
-    SubscriptionServices, i18n::Strings, theme::Skin,
+    CustomView, Environment, FormChannels, FormSize, FormString, Html, Part, SubscriptionOptions,
+    SubscriptionServices, i18n::Strings, markup::Base, theme::Skin,
 };
+
+pub use self::field::FormField;
 
 /// An address that Airship now sends messages to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +43,9 @@ pub enum SubscriptionEvent {
     Registered(Registration),
     /// The form shows a message and keeps what the user typed.
     Failed(Error),
+    /// The user wants the form gone. Only a [`CustomView`] emits it, which closes the modal
+    /// around the form.
+    Dismissed,
 }
 
 enum Phase {
@@ -59,6 +64,7 @@ pub struct SubscriptionForm {
     environment: Environment,
     size: FormSize,
     skin: Skin,
+    view: Option<CustomView<Self>>,
     strings: Strings<FormString>,
     terms: SharedString,
     banner: Option<Entity<RemoteImage>>,
@@ -143,6 +149,7 @@ impl SubscriptionForm {
             environment,
             size: options.size,
             skin: Skin::new(Rc::new(options.theme), window),
+            view: options.view,
             strings,
             terms,
             banner,
@@ -171,6 +178,77 @@ impl SubscriptionForm {
     /// Whether the user tried to submit what the form holds now.
     pub(crate) fn was_submitted(&self) -> bool {
         self.was_submitted
+    }
+
+    /// A text of the form in the language of the user.
+    pub fn text(&self, string: FormString) -> Html {
+        let text = self.html(format!("{string:?}"), self.strings.get(string));
+        match string {
+            FormString::Submit | FormString::Submitting => text.without_links(),
+            _ => text,
+        }
+    }
+
+    fn html(&self, id: impl Into<SharedString>, markup: SharedString) -> Html {
+        let base = Base::form(self.skin.palette().accent);
+        Html::new(id, markup, base, &self.environment.open_url)
+    }
+
+    /// The fields that the user has to see, in their order.
+    pub fn fields(&self) -> impl Iterator<Item = FormField<'_>> {
+        self.fields.iter().map(|field| FormField::new(self, field))
+    }
+
+    /// The text that the user has to accept.
+    pub fn terms(&self) -> Html {
+        self.html("terms", self.terms.clone())
+    }
+
+    pub fn accepts_terms(&self) -> bool {
+        self.accepts_terms
+    }
+
+    /// Does nothing while a registration is under way and after it succeeded.
+    pub fn set_accepts_terms(&mut self, accepts: bool, cx: &mut Context<Self>) {
+        if matches!(self.phase, Phase::Editing) {
+            self.accepts_terms = accepts;
+            self.edited(None, cx);
+        }
+    }
+
+    /// Where the focus goes if the user submits without accepting the terms.
+    pub fn terms_focus(&self) -> &FocusHandle {
+        &self.terms_focus
+    }
+
+    /// Tells a user who submitted without accepting the terms to accept them.
+    pub fn terms_error(&self) -> Option<Html> {
+        let is_missing = self.was_submitted && !self.accepts_terms;
+        is_missing.then(|| self.text(FormString::TermsRequired))
+    }
+
+    /// What went wrong with the form as a whole.
+    pub fn problem(&self) -> Option<Html> {
+        self.problem.map(|problem| self.text(problem))
+    }
+
+    /// What a complete form says below its heading, if the app gave a text for that.
+    pub fn success_message(&self) -> Option<Html> {
+        let confirms = self.fields.iter().any(|field| {
+            let FieldKind::Email(channel) = &field.kind else {
+                return false;
+            };
+            field.registered && channel.is_double_opt_in()
+        });
+        let given = |string| Some(self.text(string)).filter(|text| !text.is_empty());
+        given(FormString::ConfirmMessage)
+            .filter(|_| confirms)
+            .or_else(|| given(FormString::SuccessMessage))
+    }
+
+    /// The picture that the texts name, if they name one.
+    pub fn banner(&self) -> Option<Entity<RemoteImage>> {
+        self.banner.clone()
     }
 
     /// Empties the form for another address. Does nothing while one is being registered.
@@ -275,7 +353,9 @@ impl SubscriptionForm {
             .filter(|_| self.problem == Some(FormString::MissingAddress));
         match wrong.or(missing) {
             Some(field) => field.focus(window, cx),
-            None => window.focus(&self.terms_focus, cx),
+            // A view of the app's own may have no control with this focus.
+            None if self.terms_focus.is_rendered(window) => window.focus(&self.terms_focus, cx),
+            None => {}
         }
     }
 

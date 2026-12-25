@@ -227,7 +227,7 @@ fn a_mistake_shows_in_the_border_of_a_restyled_field(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn texts_take_the_size_that_their_part_has(cx: &mut TestAppContext) {
-    let rows = ["heading-text-0", "terms-text-0", "footer-0"];
+    let rows = ["Heading-0", "terms-0", "Footer-0"];
     let heights = |cx: &mut VisualTestContext| rows.map(|row| bounds(cx, row).size.height);
     let small = heights(form(cx, Theme::default()));
     let theme = [Part::Heading, Part::Terms, Part::Footer]
@@ -248,7 +248,7 @@ fn spacing_and_sizes_are_free(cx: &mut TestAppContext) {
         .style(Part::Submit, |style, _| style.w(px(150.)));
     let cx = form(cx, theme);
     let [heading, field, terms, submit] =
-        ["heading-text-0", "email", "terms", "submit"].map(|part| bounds(cx, part));
+        ["Heading-0", "email", "terms", "submit"].map(|part| bounds(cx, part));
     assert_eq!(heading.left(), px(50.));
     assert_eq!(terms.top() - field.bottom(), px(30.));
     assert_eq!(submit.size.width, px(150.));
@@ -274,7 +274,7 @@ fn a_part_can_be_hidden(cx: &mut TestAppContext) {
         .style(Part::Close, |style, _| style.hidden())
         .style(Part::Footer, |style, _| style.hidden());
     let cx = modal(cx, theme);
-    assert!(cx.debug_bounds("footer-0").is_none());
+    assert!(cx.debug_bounds("Footer-0").is_none());
     assert!(cx.debug_bounds("close").is_none());
     // From the field to the terms and the button, and then round again.
     press(cx, "tab tab tab");

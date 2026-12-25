@@ -415,10 +415,7 @@ fn a_heading_shows_only_when_the_app_gives_one(cx: &mut TestAppContext) {
     let mut bare = options(email());
     bare.size = FormSize::Large;
     let page = open(cx, bare);
-    assert!(
-        page.cx.debug_bounds("heading-text-0").is_none(),
-        "none given"
-    );
+    assert!(page.cx.debug_bounds("Heading-0").is_none(), "none given");
     // Only the padding of the form stands above its first field.
     let host = page.cx.debug_bounds("host").unwrap();
     let field = page.cx.debug_bounds("email").unwrap();
@@ -431,7 +428,7 @@ fn a_heading_shows_only_when_the_app_gives_one(cx: &mut TestAppContext) {
 
     let text = FormText::new("Terms.").set(FormString::Heading, "Ten percent off");
     let page = open(cx, with_text(email(), text));
-    assert!(page.cx.debug_bounds("heading-text-0").is_some());
+    assert!(page.cx.debug_bounds("Heading-0").is_some());
     assert_eq!(names(page.cx, "Form"), ["Ten percent off"]);
 }
 
@@ -441,7 +438,7 @@ fn a_success_message_shows_only_when_the_app_gives_one(cx: &mut TestAppContext) 
     register(&mut page);
     assert!(says(page.cx, "You are signed up"));
     assert!(
-        page.cx.debug_bounds("success-text-0").is_none(),
+        page.cx.debug_bounds("SuccessMessage-0").is_none(),
         "none given"
     );
     assert_eq!(names(page.cx, "Status"), ["You are signed up"]);
@@ -449,7 +446,7 @@ fn a_success_message_shows_only_when_the_app_gives_one(cx: &mut TestAppContext) 
     let text = FormText::new("Terms.").set(FormString::SuccessMessage, "See you soon.");
     let mut page = open(cx, with_text(email(), text));
     register(&mut page);
-    assert!(page.cx.debug_bounds("success-text-0").is_some());
+    assert!(page.cx.debug_bounds("SuccessMessage-0").is_some());
     assert_eq!(names(page.cx, "Status"), ["See you soon."]);
 }
 
@@ -466,7 +463,7 @@ fn an_address_to_confirm_has_a_message_of_its_own_only_when_the_app_gives_one(
     let mut page = open(cx, options(double()));
     register(&mut page);
     assert!(
-        page.cx.debug_bounds("success-text-0").is_none(),
+        page.cx.debug_bounds("SuccessMessage-0").is_none(),
         "none given"
     );
 
@@ -578,7 +575,7 @@ fn paragraphs_and_lists_stand_where_a_browser_puts_them(cx: &mut TestAppContext)
     let mut row = |selector| page.cx.debug_bounds(selector).expect(selector);
     let is_near = |one: Pixels, other: Pixels| (one - other).abs() < px(0.5);
 
-    let [intro, first, second] = ["terms-text-0", "terms-text-1", "terms-text-2"].map(&mut row);
+    let [intro, first, second] = ["terms-0", "terms-1", "terms-2"].map(&mut row);
     assert!(
         is_near(first.left() - intro.left(), px(40.)),
         "the items of a list stand 40 pixels further in"
@@ -590,7 +587,7 @@ fn paragraphs_and_lists_stand_where_a_browser_puts_them(cx: &mut TestAppContext)
         "no room between items"
     );
 
-    let [one, two] = ["footer-0", "footer-1"].map(&mut row);
+    let [one, two] = ["Footer-0", "Footer-1"].map(&mut row);
     assert!(is_near(two.top() - one.bottom(), px(14.)));
     assert!(is_near(one.left(), two.left()));
 }

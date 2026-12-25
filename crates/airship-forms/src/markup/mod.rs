@@ -195,43 +195,56 @@ pub(crate) fn plain(markup: &str) -> SharedString {
     rows.collect::<Vec<_>>().join(" ").into()
 }
 
-/// A text as rows. Size, colour and font are those of the element around it.
+/// A text of a form or a prompt with its HTML. Size, colour and font are those of the element
+/// around it.
 #[derive(Clone, IntoElement)]
-pub(crate) struct Html {
-    id: &'static str,
+pub struct Html {
+    id: SharedString,
     markup: SharedString,
     base: Base,
     open_url: Option<OpenUrl>,
 }
 
 impl Html {
-    /// A link calls `open_url`. Without it a link is text like any other, because what cannot
-    /// be opened shall not look as if it could.
-    pub fn new(
-        id: &'static str,
+    pub(crate) fn new(
+        id: impl Into<SharedString>,
         markup: SharedString,
         base: Base,
-        open_url: Option<&OpenUrl>,
+        open_url: &OpenUrl,
     ) -> Self {
         Self {
-            id,
+            id: id.into(),
             markup,
-            base: Base {
-                link: base.link.filter(|_| open_url.is_some()),
-                ..base
-            },
-            open_url: open_url.cloned(),
+            base,
+            open_url: Some(open_url.clone()),
         }
     }
 
+    /// For a text inside a button, from which a link would take the click. What cannot be
+    /// opened shall not look as if it could.
+    pub(crate) fn without_links(mut self) -> Self {
+        self.base.link = None;
+        self.open_url = None;
+        self
+    }
+
+    /// The words alone, for the name of a button.
+    pub fn plain(&self) -> SharedString {
+        plain(&self.markup)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.markup.is_empty()
+    }
+
     fn row(&self, ix: usize, block: Block, size: Pixels) -> Div {
-        let id = self.id;
+        let id = self.id.clone();
         let row = div().mt(block.above).flex();
         if block.is_rule {
             let rule = div().flex_1().h(px(2.)).bg(rgb(0x808080));
             return row.pl(block.indent).child(rule);
         }
-        let text = RichText::new((id, ix), block.spans)
+        let text = RichText::new((id.clone(), ix), block.spans)
             .when_some(block.align, |text, align| text.text_align(align))
             .when_some(self.base.link, |text, link| text.focus_ring(link))
             .when_some(self.open_url.clone(), |text, open_url| {
@@ -246,7 +259,11 @@ impl Html {
             return row.child(text);
         }
         let sign = block.marker.map(|marker| {
-            RichText::new((SharedString::from(format!("{id}-sign")), ix), [marker]).flex_none()
+            RichText::new(
+                (SharedString::from(format!("{}-sign", self.id)), ix),
+                [marker],
+            )
+            .flex_none()
         });
         // A sign wider than the indent grows to the left, as on the web.
         let gutter = div()

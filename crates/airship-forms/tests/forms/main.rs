@@ -4,6 +4,7 @@
 
 mod form;
 mod modal;
+mod own_view;
 mod prompt;
 mod support;
 mod theme;

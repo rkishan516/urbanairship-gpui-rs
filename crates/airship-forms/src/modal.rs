@@ -263,10 +263,13 @@ impl SubscriptionModal {
     fn on_form_event(
         &mut self,
         _: Entity<SubscriptionForm>,
-        _: &SubscriptionEvent,
-        _: &mut Context<Self>,
+        event: &SubscriptionEvent,
+        cx: &mut Context<Self>,
     ) {
         self.schedule.user_reacted();
+        if *event == SubscriptionEvent::Dismissed {
+            self.close(cx);
+        }
     }
 
     fn on_form_change(&mut self, form: Entity<SubscriptionForm>, cx: &mut Context<Self>) {

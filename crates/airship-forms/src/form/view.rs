@@ -5,25 +5,22 @@ use gpui::{
     prelude::FluentBuilder, px, text,
 };
 
-use super::{
-    Phase, SubscriptionForm,
-    field::{Field, FieldKind},
-};
-use crate::{
-    FormSize, FormString, Part,
-    markup::{self, Base, Html},
-    theme::Skin,
-};
+use super::{FormField, SubscriptionForm};
+use crate::{FormSize, FormString, Html, Part, theme::Skin};
 
 impl Render for SubscriptionForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.skin.palette();
         let form = div()
             .id("subscription-form")
             .role(Role::Form)
             .aria_label(self.name())
             .track_focus(&self.focus)
-            .focus_scope()
+            .focus_scope();
+        if let Some(view) = &self.view {
+            return form.child(view.draw(self, window, cx));
+        }
+        let form = form
             .flex()
             .flex_col()
             .gap_3()
@@ -53,16 +50,16 @@ impl Render for SubscriptionForm {
 impl SubscriptionForm {
     /// What assistive technology calls the form: its heading, or its button if it has none.
     pub(crate) fn name(&self) -> SharedString {
-        let heading = markup::plain(&self.heading());
+        let heading = self.heading().plain();
         if heading.is_empty() {
-            markup::plain(&self.strings.get(FormString::Submit))
+            self.text(FormString::Submit).plain()
         } else {
             heading
         }
     }
 
-    fn heading(&self) -> SharedString {
-        self.strings.get(if self.is_complete() {
+    fn heading(&self) -> Html {
+        self.text(if self.is_complete() {
             FormString::SuccessHeading
         } else {
             FormString::Heading
@@ -80,7 +77,7 @@ impl SubscriptionForm {
     /// Nothing for a heading without words, as the web leaves out a heading it was not given.
     fn title(&self, part: Part) -> Option<Stateful<Div>> {
         let heading = self.heading();
-        let name = markup::plain(&heading);
+        let name = heading.plain();
         if name.is_empty() {
             return None;
         }
@@ -90,22 +87,12 @@ impl SubscriptionForm {
             .aria_label(name)
             .text_xl()
             .font_weight(FontWeight::SEMIBOLD);
-        let title = self.skin.part(part, title)?;
-        Some(title.child(self.html("heading-text", heading)))
+        Some(self.skin.part(part, title)?.child(heading))
     }
 
     fn success(&self) -> impl IntoElement {
-        let confirms = self.fields.iter().any(|field| {
-            let FieldKind::Email(channel) = &field.kind else {
-                return false;
-            };
-            field.registered && channel.is_double_opt_in()
-        });
-        let given = |string| Some(self.strings.get(string)).filter(|text| !text.is_empty());
-        let message = given(FormString::ConfirmMessage)
-            .filter(|_| confirms)
-            .or_else(|| given(FormString::SuccessMessage));
-        let said = message.as_deref().map(markup::plain);
+        let message = self.success_message();
+        let said = message.as_ref().map(Html::plain);
         div()
             .id("success")
             .debug_selector(|| "success".into())
@@ -116,39 +103,36 @@ impl SubscriptionForm {
             .flex_col()
             .gap_2()
             .children(self.title(Part::SuccessHeading))
-            .children(message.and_then(|it| self.muted(Part::SuccessMessage, "success-text", it)))
+            .children(message.and_then(|message| self.muted(Part::SuccessMessage, message)))
     }
 
     /// Puts the questions into the box of the form.
     fn ask(&self, form: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        // A list of countries leaves no room for the button.
         let is_beside = self.size == FormSize::Small
-            && matches!(self.fields.as_slice(), [field] if !field.has_country_choice());
+            && self.fields.len() == 1
+            && self.fields().all(|field| field.country().is_none());
         let submit = self.submit_button(cx);
         let (mut beside, below) = if is_beside {
             (submit, None)
         } else {
             (None, submit)
         };
-        let fields = self.fields.iter();
-        let fields: Vec<_> = fields.map(|it| self.field(it, beside.take())).collect();
-        let terms_error = self.was_submitted && !self.accepts_terms;
-        let terms_error = terms_error.then_some(FormString::TermsRequired);
-        let footer = Some(self.strings.get(FormString::Footer)).filter(|it| !it.is_empty());
+        let fields = self.fields().map(|it| self.row(&it, beside.take()));
+        let fields: Vec<_> = fields.collect();
+        let alert = |id, message: Option<Html>| message.and_then(|it| self.alert(id, it));
+        let footer = Some(self.text(FormString::Footer)).filter(|it| !it.is_empty());
         form.children(self.title(Part::Heading))
             .children(fields)
-            .children(self.terms(cx))
-            .children(terms_error.and_then(|error| self.error("terms-error", error)))
+            .children(self.checkbox(cx))
+            .children(alert("terms-error", self.terms_error()))
             .children(below)
-            .children(self.problem.and_then(|error| self.error("problem", error)))
-            .children(footer.and_then(|footer| self.muted(Part::Footer, "footer", footer)))
+            .children(alert("problem", self.problem()))
+            .children(footer.and_then(|footer| self.muted(Part::Footer, footer)))
     }
 
-    fn field(&self, field: &Field, submit: Option<Button>) -> Stateful<Div> {
+    fn row(&self, field: &FormField<'_>, submit: Option<Button>) -> Stateful<Div> {
         let id = field.id();
-        let country = match &field.kind {
-            FieldKind::Phone { country, .. } => country.clone(),
-            FieldKind::Email(_) => None,
-        };
         div()
             .id(id)
             .flex()
@@ -159,7 +143,7 @@ impl SubscriptionForm {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .children(country.map(|country| {
+                    .children(field.country().map(|country| {
                         div()
                             .debug_selector(|| "country".into())
                             .flex_none()
@@ -172,21 +156,21 @@ impl SubscriptionForm {
                             .debug_selector(move || id.into())
                             .flex_1()
                             .min_w_0()
-                            .child(field.input.clone()),
+                            .child(field.input()),
                     )
                     .children(submit),
             )
-            .children(field.error.and_then(|error| self.error("error", error)))
+            .children(field.error().and_then(|error| self.alert("error", error)))
     }
 
-    fn terms(&self, cx: &mut Context<Self>) -> Option<Toggle> {
+    fn checkbox(&self, cx: &mut Context<Self>) -> Option<Toggle> {
         let palette = self.skin.palette();
-        let terms = Toggle::checkbox("terms", self.accepts_terms)
+        let terms = Toggle::checkbox("terms", self.accepts_terms())
             .debug_selector(|| "terms".into())
-            .aria_label(markup::plain(&self.terms))
+            .aria_label(self.terms().plain())
             .items_start()
             .disabled(self.is_submitting())
-            .focus_handle(&self.terms_focus)
+            .focus_handle(self.terms_focus())
             .toggle_style(ToggleStyle {
                 size: px(18.),
                 on: palette.accent,
@@ -196,27 +180,22 @@ impl SubscriptionForm {
                 focus_ring: palette.accent,
                 corner_radius: px(4.),
             })
-            .on_change(cx.listener(|form, accepts: &bool, _, cx| {
-                form.accepts_terms = *accepts;
-                form.edited(None, cx);
-            }));
-        let text = self.html("terms-text", self.terms.clone());
-        let text = div().flex_1().min_w_0().mt(px(-2.)).child(text);
+            .on_change(cx.listener(|form, accepts, _, cx| form.set_accepts_terms(*accepts, cx)));
+        let text = div().flex_1().min_w_0().mt(px(-2.)).child(self.terms());
         Some(self.skin.part(Part::Terms, terms)?.child(text))
     }
 
     fn submit_button(&self, cx: &mut Context<Self>) -> Option<Button> {
         let palette = self.skin.palette();
-        let submitting = matches!(self.phase, Phase::Submitting);
-        let label = self.strings.get(if submitting {
+        let label = self.text(if self.is_submitting() {
             FormString::Submitting
         } else {
             FormString::Submit
         });
         let button = Button::new("submit")
             .debug_selector(|| "submit".into())
-            .aria_label(markup::plain(&label))
-            .disabled(submitting)
+            .aria_label(label.plain())
+            .disabled(self.is_submitting())
             .flex_none()
             .px_4()
             .py_2()
@@ -229,31 +208,22 @@ impl SubscriptionForm {
             .hover(self.skin.hovered(Part::HoveredSubmit, 0.9))
             .active(|style| style.opacity(0.75))
             .on_click(cx.listener(|form, _, window, cx| form.submit(window, cx)));
-        // A link inside a button would take the click from it.
-        let label = Html::new("submit-text", label, Base::form(palette.accent), None);
         Some(self.skin.part(Part::Submit, button)?.child(label))
     }
 
-    fn error(&self, id: &'static str, error: FormString) -> Option<Stateful<Div>> {
-        let message = self.strings.get(error);
+    fn alert(&self, id: &'static str, message: Html) -> Option<Stateful<Div>> {
         let alert = div()
             .id(id)
             .debug_selector(move || id.into())
             .role(Role::Alert)
             .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive))
-            .aria_label(markup::plain(&message))
+            .aria_label(message.plain())
             .text_color(self.skin.palette().error);
-        let alert = self.skin.part(Part::Error, alert)?;
-        Some(alert.child(self.html("error-text", message)))
+        Some(self.skin.part(Part::Error, alert)?.child(message))
     }
 
-    fn muted(&self, part: Part, id: &'static str, text: SharedString) -> Option<Div> {
+    fn muted(&self, part: Part, text: Html) -> Option<Div> {
         let row = div().text_color(self.skin.palette().muted);
-        Some(self.skin.part(part, row)?.child(self.html(id, text)))
-    }
-
-    fn html(&self, id: &'static str, markup: SharedString) -> Html {
-        let base = Base::form(self.skin.palette().accent);
-        Html::new(id, markup, base, Some(&self.environment.open_url))
+        Some(self.skin.part(part, row)?.child(text))
     }
 }
