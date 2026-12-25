@@ -368,6 +368,11 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   outside and a view that only dismisses. So a button that closes the scene within the second holds
   the answers back, unless the exit takes longer than the second. A verdict that would come just when
   the exit ends (`transition.out.duration_milliseconds`) does not come.
+- What the clock of a page does holds up an `on_demand` form, as on web: beside a story that turns more
+  often than once a second it gets no verdict. It never holds up an `immediate` form, whose verdict
+  comes within the usual second and changes with its answers. Web 2.25.2 calls an `immediate` form beside
+  a page that turns by itself `valid` with the first edit, and leaves it so also when a required field is
+  emptied again.
 - Forms whose second ends at the same moment go out in the order of the layout, whichever button was
   pressed first, and a form inside another one before that one. The answers of such a form are then
   part of those of the form around it. Web 2.25.2 loses them if both end at once.

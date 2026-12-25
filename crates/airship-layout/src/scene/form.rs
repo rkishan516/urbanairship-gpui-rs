@@ -305,12 +305,18 @@ impl SceneState {
     /// Lets the second of every validation in progress begin anew. On the web
     /// whatever happens in a scene does that: something is reported, an outcome
     /// runs, or the state changes. A verdict that is due already stays due.
+    ///
+    /// The clock of a page leaves an immediate form alone, which would otherwise
+    /// never be judged beside a story that turns faster than once a second.
     pub(super) fn restart_validations(&mut self) {
         // A late tick may come long after a field was judged.
         let settled_at = self.fields.iter().map(|it| it.settled_at);
         let just_settled = settled_at.filter(|at| *at > self.event_began_at).max();
         let now = just_settled.unwrap_or(self.clock);
         for form in 0..self.forms.len() {
+            if self.is_page_clock && self.forms[form].mode == ValidationMode::Immediate {
+                continue;
+            }
             if self.verdict_at(form).is_none_or(|at| at > now) {
                 self.forms[form].asked_at = now;
             }

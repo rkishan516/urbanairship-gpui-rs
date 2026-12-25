@@ -86,6 +86,8 @@ pub struct SceneState {
     clock: Duration,
     /// The clock before the event that is being handled.
     event_began_at: Duration,
+    /// The event is one in which the clock of a page ran an action.
+    is_page_clock: bool,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
     life: Life,
@@ -160,6 +162,7 @@ impl SceneState {
             cause: Cause::Scene,
             clock: Duration::ZERO,
             event_began_at: Duration::ZERO,
+            is_page_clock: false,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
             life: Life::Open,
@@ -191,6 +194,7 @@ impl SceneState {
     /// one closes the scene.
     pub fn apply_all(&mut self, events: impl IntoIterator<Item = SceneEvent>) -> Vec<SceneEffect> {
         let mut is_heard = false;
+        self.is_page_clock = false;
         for event in events {
             let is_for_now = match &self.life {
                 Life::Open => true,
@@ -299,9 +303,11 @@ impl SceneState {
             variables.expire(now);
         }
         self.retry_async_views();
+        let waiting = self.queue.len();
         for pager in 0..self.pagers.len() {
             self.advance_pager(pager, elapsed);
         }
+        self.is_page_clock = self.queue.len() > waiting;
         if self.banner_timeout().is_some_and(|at| at <= now) {
             self.dismiss(Resolution::TimedOut, false);
         }

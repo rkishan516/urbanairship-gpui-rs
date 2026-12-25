@@ -461,6 +461,37 @@ fn whatever_happens_restarts_the_second_of_an_immediate_form_too() {
     assert_eq!(form_status(&stage, "name"), FormStatus::Valid);
 }
 
+/// Beside a story that goes on for ever the second would never be over. The web
+/// lets the form be right at once then, and keeps it so when the user empties
+/// the field.
+#[test]
+fn a_page_that_turns_by_itself_does_not_hold_up_an_immediate_form() {
+    let turning = |identifier: &str| {
+        json!({ "identifier": identifier, "view": label(identifier, json!({})),
+            "automated_actions": [{ "identifier": "on", "delay": 0.4, "outcomes": [{
+                "type": "pager_step_navigation", "direction": "next", "boundary_behavior": "wrap",
+            }] }],
+        })
+    };
+    let story = json!({
+        "type": "pager_controller", "identifier": "story",
+        "view": { "type": "pager", "items": [turning("one"), turning("two")] },
+    });
+    let views = vec![form("immediate", vec![text("name", "text", true)]), story];
+    let mut stage = Stage::new(with_state(column(views)));
+    let mut verdict = |text: &str| {
+        stage.type_text("name", text);
+        let mut waited = 0;
+        while form_status(&stage, "name") == FormStatus::Validating && waited < 50 {
+            stage.wait(0.1);
+            waited += 1;
+        }
+        (form_status(&stage, "name"), waited)
+    };
+    assert_eq!(verdict("Ada"), (FormStatus::Valid, 10));
+    assert_eq!(verdict(""), (FormStatus::Invalid, 10));
+}
+
 /// The button is reported, which restarts the second, and the scene is gone
 /// before it is over. Other ways out leave the second alone.
 #[test]
