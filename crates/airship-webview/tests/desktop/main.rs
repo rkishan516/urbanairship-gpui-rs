@@ -42,7 +42,7 @@ const TITLE: &str = "Airship web content test";
 type Outcome = Result<(), String>;
 
 #[test]
-#[ignore = "needs the WebView2 runtime and takes a minute"]
+#[ignore = "needs the WebView2 runtime and takes minutes"]
 fn pages_and_videos_behave_in_a_window() {
     if apart::is_another_browser() {
         apart::ask_the_user();
