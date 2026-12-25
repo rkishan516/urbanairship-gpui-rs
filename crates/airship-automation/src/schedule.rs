@@ -15,7 +15,8 @@ use crate::{
     trigger::{Role, Trigger},
 };
 
-const TRANSACTIONAL: &str = "transactional";
+/// What a schedule that names no message type counts as.
+pub(crate) const TRANSACTIONAL: &str = "transactional";
 
 #[derive(Debug, Clone)]
 pub struct Schedule {
@@ -26,6 +27,8 @@ pub struct Schedule {
     pub triggers: Vec<Trigger>,
     pub active: TimeSpan,
     pub created_ms: i64,
+    /// When it was last edited. Of schedules with one priority the later edit runs first.
+    pub updated_ms: i64,
     pub limit: LimitRules,
     /// Groups whose schedules may share a limit with this one.
     pub shared_ids: Vec<String>,
@@ -45,7 +48,7 @@ pub struct Schedule {
     pub reporting_context: Option<Value>,
     pub product_id: Option<String>,
     pub metadata: Option<Value>,
-    pub message_type: String,
+    pub message_type: Option<String>,
     pub bypasses_holdouts: bool,
     pub frequency_constraint_ids: Vec<String>,
     pub additional_check: Option<AdditionalAudienceCheckOverrides>,
@@ -125,6 +128,7 @@ struct Wire {
     id: String,
     triggers: Vec<Value>,
     created: Option<String>,
+    last_updated: Option<String>,
     group: Option<String>,
     metadata: Option<Value>,
     priority: Option<f64>,
@@ -171,6 +175,7 @@ impl Schedule {
                 })
                 .transpose()
         };
+        let created_ms = date(wire.created)?.unwrap_or(listed_ms);
         let triggers = wire
             .triggers
             .iter()
@@ -194,7 +199,12 @@ impl Schedule {
                 start_ms: date(wire.start)?,
                 end_ms: date(wire.end)?,
             },
-            created_ms: date(wire.created)?.unwrap_or(listed_ms),
+            created_ms,
+            // It only breaks ties, so a date that cannot be read is no reason to refuse the item.
+            updated_ms: wire
+                .last_updated
+                .and_then(|date| parse_iso8601(&date))
+                .unwrap_or(created_ms),
             priority: wire.priority.unwrap_or(0.0) as i64,
             limit: LimitRules::new(
                 wire.limit.map(|limit| limit.max(0.0) as u64),
@@ -224,9 +234,7 @@ impl Schedule {
             reporting_context: wire.reporting_context,
             product_id: wire.product_id,
             metadata: wire.metadata,
-            message_type: wire
-                .message_type
-                .unwrap_or_else(|| TRANSACTIONAL.to_owned()),
+            message_type: wire.message_type,
             bypasses_holdouts: wire.bypass_holdout_groups.unwrap_or(false),
             frequency_constraint_ids: wire.frequency_constraint_ids.unwrap_or_default(),
             additional_check: wire.additional_audience_check_overrides,
@@ -291,9 +299,10 @@ mod tests {
         assert_eq!(schedule.priority, 0);
         assert_eq!(schedule.limit.limit, Some(1));
         assert_eq!(schedule.created_ms, 7);
+        assert_eq!(schedule.updated_ms, 7);
         assert_eq!(schedule.interval, Duration::ZERO);
         assert_eq!(schedule.miss_behavior, MissBehavior::Penalize);
-        assert_eq!(schedule.message_type, "transactional");
+        assert_eq!(schedule.message_type, None);
         assert_eq!(schedule.active, TimeSpan::default());
         assert!(!schedule.bypasses_holdouts);
         assert!(schedule.is_actions());

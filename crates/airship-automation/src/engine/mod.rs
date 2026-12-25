@@ -23,7 +23,6 @@ use tokio::{
     sync::{mpsc, oneshot},
     task::{AbortHandle, JoinSet},
 };
-use uuid::Uuid;
 
 use crate::{
     delay::{AppState, Surroundings},
@@ -111,6 +110,7 @@ struct Engine {
     additional_check: Option<AdditionalAudienceCheckConfig>,
     session: SessionState,
     version: store::AppVersion,
+    sessions: store::Sessions,
     surroundings: Surroundings,
     recent_events: RecentEvents,
     is_enabled: bool,
@@ -188,6 +188,7 @@ pub(crate) async fn run(parts: Parts) {
             new_version: version.new_one(),
         },
         version,
+        sessions: store::Sessions::load(&core),
         surroundings: Surroundings {
             app_state: AppState::Foreground,
             screen: None,
@@ -234,6 +235,9 @@ pub(crate) async fn run(parts: Parts) {
         }
         engine.turn();
         store::save(&engine.core, &engine.entries, &mut engine.dirty);
+        if engine.is_enabled {
+            engine.sessions.save(&engine.core);
+        }
 
         let nap = engine.nap();
         tokio::select! {
@@ -341,6 +345,7 @@ impl Engine {
             }
             AppEvent::Background => {
                 self.surroundings.app_state = AppState::Background;
+                self.sessions.leave(self.core.clock.now_ms());
                 self.session.session_id = None;
             }
             AppEvent::ScreenView { name } => {
@@ -355,8 +360,8 @@ impl Engine {
     }
 
     fn begin_session(&mut self) {
-        let session = &mut self.session.session_id;
-        session.get_or_insert_with(|| Uuid::new_v4().to_string());
+        let session = self.sessions.arrive(self.core.clock.now_ms());
+        self.session.session_id = Some(session);
     }
 
     fn observe(&mut self, event: TriggerEvent) {
