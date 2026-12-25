@@ -5,8 +5,9 @@
 REFERENCE is the picture that the Web SDK tool took and CANDIDATE the one that scene_shot took.
 DIR gets compare.json, difference.png and sheet.png, which shows reference, candidate and
 difference side by side. The exit code is 0 when no limit was passed, 1 when one was or the
-pictures are not of one size, and 2 when an input could not be read, in which case nothing is
-written. Without a limit on the command line nothing is judged and the exit code is 0.
+pictures are not of one size, and 2 when they could not be compared: a picture has one flat colour,
+or an input could not be read, in which case nothing is written. Without a limit on the command
+line nothing is judged and the exit code is 0.
 
 The distance of two pixels is the largest difference of their red, green and blue values, from
 0 to 255. A pixel differs when its distance is more than --tolerance.
@@ -403,7 +404,17 @@ def main(argv=None):
         not same_size or options.max_ink_distance is not None
         or any(limit is not None for _name, limit, _measured in limits)
     )
-    verdict = "above" if above else "within" if is_judged else "not judged"
+    blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
+             if picture.getcolors(maxcolors=1)]
+    not_compared = None
+    if blank:
+        not_compared = f"nothing is drawn in the {' and '.join(blank)}, which has one flat colour"
+    elif options.max_ink_distance is not None and ink["not_judged"] and not ink["texts"]:
+        not_compared = f"none of the {len(ink['not_judged'])} texts stands on a flat colour"
+    verdict = (
+        "not compared" if not_compared else "above" if above
+        else "within" if is_judged else "not judged"
+    )
 
     out = Path(options.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -438,6 +449,7 @@ def main(argv=None):
             "max_ink_distance": options.max_ink_distance,
         },
         "above": above,
+        "not_compared": not_compared,
         "verdict": verdict,
         "files": {"difference": "difference.png", "sheet": "sheet.png", "panels": panels},
     }
@@ -445,11 +457,11 @@ def main(argv=None):
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
     )
 
-    said = "; ".join(above) if above else f"{whole['share']:.2%} of {pixels} pixels differ"
+    said = not_compared or "; ".join(above) or f"{whole['share']:.2%} of {pixels} pixels differ"
     if verdict == "not judged":
         said += ", and no limit was given"
     print(f"compare: {verdict}: {said}", file=sys.stderr)
-    return 1 if above else 0
+    return 2 if not_compared else 1 if above else 0
 
 
 if __name__ == "__main__":

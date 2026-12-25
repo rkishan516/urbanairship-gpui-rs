@@ -353,6 +353,21 @@ pub struct Node {
     pub declared: Option<Declared>,
 }
 
+impl Node {
+    /// A shade is no scene yet, and neither is a box without a fill, which may be a focus ring.
+    pub fn shows_the_scene(&self) -> bool {
+        self.visible
+            && match self.kind {
+                Kind::Shade => false,
+                Kind::Container => self
+                    .background
+                    .as_deref()
+                    .is_some_and(|fill| !fill.ends_with("00")),
+                _ => true,
+            }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Declared {
     pub color: Option<String>,

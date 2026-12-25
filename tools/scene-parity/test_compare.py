@@ -103,6 +103,25 @@ class Pictures(unittest.TestCase):
         )
         self.assertEqual(report["clusters_total"], 1)
 
+    def test_a_picture_of_one_flat_colour_cannot_be_compared(self):
+        blank = Image.new("RGB", SIZE, STAGE)
+
+        for name, reference, candidate, side in (
+            ("both", blank, blank, "reference and candidate"),
+            ("reference", blank, picture(), "reference"),
+            ("candidate", picture(), blank, "candidate"),
+        ):
+            for limits in ((), ("--max-share", "1")):
+                with self.subTest(name=name, limits=limits):
+                    code, report, err = self.compare(reference, candidate, *limits)
+
+                    self.assertEqual(code, 2)
+                    self.assertEqual(report["verdict"], "not compared")
+                    self.assertIn(
+                        f"not compared: nothing is drawn in the {side}, which has one flat colour",
+                        err,
+                    )
+
     def test_without_a_limit_nothing_is_judged(self):
         code, report, _err = self.compare(picture(), picture((30, 20, 20, 10, (0, 0, 0))))
 
@@ -326,6 +345,17 @@ class Pictures(unittest.TestCase):
         self.assertEqual(len(report["ink"]["texts"]), 1)
         self.assertEqual([(node["y"], node["w"]) for node in report["ink"]["not_judged"]],
                          [(40, 40)])
+
+    def test_a_limit_of_the_ink_that_judged_no_text_is_no_pass(self):
+        over_a_picture = self.save("tree.json", tree(("label", 30, 40, 40, 12, True)))
+        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
+
+        code, report, err = self.compare(
+            photo, photo, "--reference-tree", over_a_picture, "--max-ink-distance", "32"
+        )
+
+        self.assertEqual((code, report["verdict"]), (2, "not compared"))
+        self.assertIn("not compared: none of the 1 texts stands on a flat colour", err)
 
     def test_a_tolerance_that_is_no_distance_is_refused(self):
         for tolerance in ("-1", "256"):

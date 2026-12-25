@@ -22,7 +22,7 @@ from unittest import mock
 from PIL import Image
 
 import run_all
-from test_scene_shot import modal_with_image, serve_slowly
+from test_scene_shot import layout, modal_with_image, serve_slowly
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -115,6 +115,22 @@ class RunAll(unittest.TestCase):
         self.assertGreater(len(place.crop((12, 12, 468, 40)).getcolors(1 << 16)), 1,
                            "the reason is written into the place")
         self.assertEqual(self.pixels("sheet-1.png", SECOND), self.pixels("modal/gpui/open.png"))
+
+    def test_a_picture_of_one_flat_colour_fails_the_run(self):
+        banner = {
+            "position": {"horizontal": "center", "vertical": "top"},
+            "size": {"width": "100%", "height": 100},
+            "background_color": {"default": {"hex": "#1f2329", "alpha": 1}},
+        }
+        scene = self.folder / "camouflaged.json"
+        scene.write_text(json.dumps(layout("banner", banner)), encoding="utf-8")
+
+        code, said = self.run_all(scene, "--background", "#1f2329")
+
+        report = self.report()
+        self.assertEqual((report["flat"], report["failed"]), (["camouflaged"], []))
+        self.assertEqual(code, 1, said)
+        self.assertIn("nothing to see in: camouflaged", said)
 
     def test_what_an_earlier_run_left_does_not_pass_for_this_run(self):
         earlier = self.out / "nothing" / "gpui"

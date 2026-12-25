@@ -398,6 +398,10 @@ def main(argv=None):
         return 2
 
     failed = [entry["name"] for entry in entries if entry["exit_code"] != 0]
+    flat = [entry["name"] for entry in entries if any(shot["flat"] for shot in entry["shots"])]
+    # A flow may take a picture after the scene has gone. That one is flat, and its tree is empty.
+    unseen = [entry["name"] for entry in entries
+              if any(shot["flat"] and shot["tree_nodes"] for shot in entry["shots"])]
     report = {
         "out": str(out),
         "source": "mock" if options.mock else "scene",
@@ -407,16 +411,16 @@ def main(argv=None):
         "jobs": options.jobs,
         "scenes": entries,
         "failed": failed,
-        "flat": [entry["name"] for entry in entries
-                 if any(shot["flat"] for shot in entry["shots"])],
+        "flat": flat,
         "sheets": sheets_of(entries, out, columns, rows, tile),
     }
     (out / "run_all.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
     )
     print(f"run_all: {len(entries) - len(failed)} of {len(entries)} scenes ran to the end"
-          + (f", not: {', '.join(failed)}" if failed else ""), file=sys.stderr)
-    return 1 if failed else 0
+          + (f", not: {', '.join(failed)}" if failed else "")
+          + (f"; nothing to see in: {', '.join(unseen)}" if unseen else ""), file=sys.stderr)
+    return 1 if failed or unseen else 0
 
 
 if __name__ == "__main__":

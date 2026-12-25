@@ -5,7 +5,8 @@
 REFERENCE is the tree-<name>.json that the Web SDK tool wrote and CANDIDATE the one that
 scene_shot wrote, though any two trees of the same format will do. The report is JSON, on
 standard output or in the file that --out names. The exit code is 0 when the trees say the
-same, 1 when they differ, and 2 when a tree could not be read, in which case there is no report.
+same, 1 when they differ, and 2 when they could not be compared: a tree has no node on show, or
+it could not be read, in which case there is no report.
 """
 
 import argparse
@@ -255,9 +256,21 @@ def compare_pair(reference, candidate, tolerance):
     return differences, unread
 
 
+def is_on_show(node):
+    return node.get("visible", True) is not False
+
+
+def shows_the_scene(node):
+    """A shade is no scene yet, and neither is a box without a fill, which may be a focus ring."""
+    if not is_on_show(node) or node.get("kind") == "shade":
+        return False
+    fill = colour(node.get("background"))
+    return node.get("kind") != "container" or (fill is not None and fill[3] > 0)
+
+
 def brief(node):
     told = {member: node.get(member) for member in ("path", "kind", "text", *PLACE)}
-    told["visible"] = node.get("visible", True) is not False
+    told["visible"] = is_on_show(node)
     return told
 
 
@@ -286,7 +299,7 @@ def compare(reference_tree, candidate_tree, tolerance):
             kinds_not_told.append(
                 {**named, "reference_kind": one["kind"], "candidate_kind": other["kind"]}
             )
-        seen = [node.get("visible", True) is not False for node in (one, other)]
+        seen = [is_on_show(node) for node in (one, other)]
         if seen[0] != seen[1]:
             visible.append({**named, "reference": seen[0], "candidate": seen[1]})
 
@@ -317,6 +330,10 @@ def compare(reference_tree, candidate_tree, tolerance):
     ]
     same_viewport = viewports[0] == viewports[1]
     is_same = same_viewport and not differing and not only_reference and not only_candidate
+    nothing_on_show = [
+        name for name, side in (("reference", reference), ("candidate", candidate))
+        if not any(map(shows_the_scene, side.nodes))
+    ]
     return {
         "tolerance": tolerance,
         "viewport": {"reference": viewports[0], "candidate": viewports[1], "same": same_viewport},
@@ -324,7 +341,8 @@ def compare(reference_tree, candidate_tree, tolerance):
             "reference": len(reference.nodes), "candidate": len(candidate.nodes),
             "paired": len(pairs),
         },
-        "verdict": "same" if is_same else "different",
+        "verdict": "not compared" if nothing_on_show else "same" if is_same else "different",
+        "nothing_on_show": nothing_on_show,
         "differing": differing,
         "only_reference": only_reference,
         "only_candidate": only_candidate,
@@ -390,6 +408,13 @@ def main(argv=None):
     else:
         sys.stdout.write(text)
 
+    if report["nothing_on_show"]:
+        print(
+            "treediff: not compared: no node is on show in the "
+            + " and ".join(report["nothing_on_show"]),
+            file=sys.stderr,
+        )
+        return 2
     print(
         f"treediff: {report['verdict']}: {len(report['differing'])} of "
         f"{report['nodes']['paired']} pairs differ, {len(report['only_reference'])} only in the "

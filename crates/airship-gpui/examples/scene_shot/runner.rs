@@ -36,7 +36,7 @@ use crate::{
     sdk::{self, Session},
     shot,
     stage::{self, Content, Place, Stage},
-    tree::{self, Located, TextStyle, Tree, UiaDump},
+    tree::{self, Located, Node, TextStyle, Tree, UiaDump},
     uia,
 };
 
@@ -613,6 +613,9 @@ impl Run {
             .map_err(|error| format!("{file} could not be written: {error}"))?;
         shot.tree = Some(file);
         shot.tree_nodes = tree.nodes.len();
+        if self.watch.borrow().is_on_screen() && !tree.nodes.iter().any(Node::shows_the_scene) {
+            return Err("a scene is on screen, and nothing of it is on show".into());
+        }
         Ok((after != picture.quads).then(|| {
             "the window changed while the geometry was read, so the tree may be of a later \
              moment than the picture"

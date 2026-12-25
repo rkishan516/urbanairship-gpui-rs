@@ -120,12 +120,12 @@ To run each scene through the whole SDK, add `--mock` and leave out `--image-cac
 
 | Program | 0 | 1 | 2 |
 | --- | --- | --- | --- |
-| `scene_shot` | every step went well, and the SDK sent what it had queued | a step failed, or the SDK did not send everything | the run did not start, and there is no `result.json` |
-| `run_all.py` | every scene ended with 0 | at least one scene did not | nothing ran |
-| `compare.py` | no limit was exceeded | a limit was exceeded, or the sizes differ | an input cannot be read, and nothing was written |
-| `treediff.py` | the trees say the same | the trees differ | a tree cannot be read, and there is no report |
+| `scene_shot` | every step went well, and the SDK sent what it had queued | a step failed, or the SDK did not send everything. A `shot` fails when a scene is on screen and shows nothing: no node but a shade, or boxes without a fill, is on show | the run did not start, and there is no `result.json` |
+| `run_all.py` | every scene ended with 0 | at least one scene did not, or a picture has one flat colour while its tree has nodes | nothing ran |
+| `compare.py` | no limit was exceeded | a limit was exceeded, or the sizes differ | the pictures could not be compared: one of them has one flat colour, or no text could be judged for `--max-ink-distance`. Or an input cannot be read, and nothing was written |
+| `treediff.py` | the trees say the same | the trees differ | the trees could not be compared: one of them shows nothing of a scene, only a shade, boxes without a fill, or no visible node. Or a tree cannot be read, and there is no report |
 
-Without a limit, `compare.py` judges nothing and ends with 0.
+Without a limit, `compare.py` judges nothing and ends with 0. The 2 of `compare.py` and `treediff.py` is never a pass. When the scene did not come up on either side, the two pictures and the two trees are equal and say nothing about the scene.
 
 ## `scene_shot` reference
 
@@ -313,13 +313,13 @@ With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_
 | `difference.png` | the reference in faint grey with every differing pixel in red, and a blue frame around each listed cluster |
 | `sheet.png` | the reference, the candidate and the difference side by side |
 
-In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text` and for `other`. The text is the rectangles of the visible labels, buttons, text inputs and dropdowns in the trees, with two pixels around them. `ink` lists the texts of the reference tree, or of the candidate tree when it is the only one, with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. `ink.not_judged` lists the texts that do not stand on a flat colour. `clusters` lists the places where the most pixels differ. `verdict` is `above` when a limit was exceeded, `within` when none was, and `not judged` without a limit.
+In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text` and for `other`. The text is the rectangles of the visible labels, buttons, text inputs and dropdowns in the trees, with two pixels around them. `ink` lists the texts of the reference tree, or of the candidate tree when it is the only one, with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. `ink.not_judged` lists the texts that do not stand on a flat colour. `clusters` lists the places where the most pixels differ. `verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
 
 ## `treediff.py` reference
 
 `treediff.py --help` lists the options with their defaults. The report goes to standard output or into the file that `--out` names.
 
-`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. What is left it pairs by equal kind when the two rectangles cover at least half of the larger one. The `verdict` is `same` when the viewports are equal, no pair differs and every visible node has a partner. Otherwise it is `different`.
+`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. What is left it pairs by equal kind when the two rectangles cover at least half of the larger one. The `verdict` is `same` when the viewports are equal, no pair differs and every visible node has a partner. It is `not compared` when a tree shows nothing of a scene, and `nothing_on_show` names that tree. Otherwise it is `different`.
 
 | Member of the report | Content |
 | --- | --- |

@@ -380,6 +380,28 @@ class Trees(unittest.TestCase):
             [("Welcome", False, True)],
         )
 
+    def test_a_tree_with_nothing_on_show_cannot_be_compared(self):
+        nothing = tree()
+        hidden = tree(node("label", "Page two", 560, 150, 320, 28, visible=False))
+        empty = tree(
+            node("shade", None, 0, 0, 480, 640, background="#00000080"),
+            node("container", None, 60, 128, 360, 384),
+            node("container", None, 60, 128, 360, 384, background="#ffffff00"),
+        )
+
+        for name, reference, candidate, side in (
+            ("both", nothing, nothing, "reference and candidate"),
+            ("reference", hidden, modal(), "reference"),
+            ("candidate", modal(), hidden, "candidate"),
+            ("a shade and boxes without a fill", empty, empty, "reference and candidate"),
+        ):
+            with self.subTest(name=name):
+                code, report, err = self.diff(reference, candidate)
+
+                self.assertEqual(code, 2)
+                self.assertEqual(report["verdict"], "not compared")
+                self.assertIn(f"not compared: no node is on show in the {side}", err)
+
     def test_trees_of_windows_of_another_size_are_different(self):
         small = modal()
         small["viewport"] = {"w": 360, "h": 500}
