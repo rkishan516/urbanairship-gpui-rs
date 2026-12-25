@@ -1,0 +1,338 @@
+# Web SDK reference tools
+
+Three tools that show what the real Airship Web SDK does, so that this SDK can be compared with it.
+
+- `drive.mjs` runs the unmodified Web SDK in headless Microsoft Edge, lets a flow file act as the app, and records what the SDK sends and shows.
+- `airship-mock-server --record FILE --scene FILE` answers the SDK and serves one scene of your choice.
+- `wirediff.mjs` compares two recordings of requests and lists what differs.
+
+The Web SDK script is Airship's property. The tools load it from Airship's CDN each run. They never store it, and a recording holds only its size and its SHA-256.
+
+## What you need
+
+- Node 24. The tools use its built-in `WebSocket`, `fetch` and test runner. There is no `package.json` and nothing to install.
+- Microsoft Edge. Set `WEB_REFERENCE_EDGE` to the browser's path when it is not in its usual place.
+- Network access to the SDK's script host. Everything else is answered locally in a mock run.
+
+## Tests
+
+```sh
+node --test "tools/web-reference/test/*.test.mjs"
+cargo test -p airship-mock-server
+```
+
+The Node tests need no browser and no network. They cover the arguments, the flow format, the routing of requests, the redaction, the tree of a screenshot and the comparison of recordings.
+
+## Drive the Web SDK
+
+```
+usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
+
+  --flow FILE          the flow to run
+  --out DIR            where the outputs go
+  --mock URL           answer the SDK's API requests from the mock server at URL
+  --live               let every request through and only record it
+  --site eu|us         which SDK script to load when the flow's site is a mock URL (default eu)
+  --origin URL         the origin of the page (default http://localhost:8080); a path, a query
+                       and a fragment in it are where the page is loaded
+  --background COLOR   the page background (default #1f2329)
+  --viewport WxH       the viewport in CSS pixels (default 480x640)
+  --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
+  --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
+  --sdk-options JSON   merged over the options the SDK is created with
+  --step-timeout MS    how long one step may take (default 30000)
+  --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
+  --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end)
+  --strict             exit with 1 when any step failed, not only a required one
+```
+
+The desktop flow against the mock, in two terminals:
+
+```sh
+cargo run -p airship-mock-server -- --port 8400 --record out/mock-requests.jsonl \
+  --scene tools/web-reference/flows/desktop-scene.json --scene-event app_opened
+
+AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu TEST_USER=user-1 \
+  node tools/web-reference/drive.mjs --flow tools/web-reference/flows/desktop-flow.json \
+  --out out --mock http://127.0.0.1:8400
+```
+
+A scene run shows one scene file and takes a picture of it:
+
+```sh
+cargo run -p airship-mock-server -- --port 8400 \
+  --scene crates/airship-layout/tests/fixtures/scenes/dropdown-survey.json
+
+AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu \
+  node tools/web-reference/drive.mjs --flow tools/web-reference/flows/scene.json \
+  --out out --mock http://127.0.0.1:8400
+```
+
+The exit code is 0 when the run finished, 1 when the harness failed, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1.
+
+### What the tool does
+
+It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id when the run ends, also after a failure or an interrupt.
+
+The harness page loads the SDK the way Airship's documented snippet does, from `https://aswpsdkeu.com/notify/v2/ua-sdk.min.js` for site `eu` or `https://aswpsdkus.com/notify/v2/ua-sdk.min.js` for site `us`. The page has no real host. The tool answers every request to the page's origin itself through the DevTools Fetch domain, so `--origin http://tauri.localhost` works without any server. A path, a query and a fragment in `--origin` are where the page is loaded, for example `--origin "http://localhost:8080/shop/shoes?size=9#top"`. They are part of that one argument because Git Bash on Windows rewrites an argument that starts with a slash.
+
+The SDK is created with the options of the flow's `config`, in this shape:
+
+```json
+{ "appKey": "...", "token": "...", "appVersion": "1.0.0",
+  "enabledFeatures": ["contacts", "tags_and_attributes"],
+  "components": { "inAppAutomation": { "enabled": true, "startInPausedState": true } },
+  "debug": false }
+```
+
+`--sdk-options` is merged over it, one level deep inside `components`.
+
+Every request of the page is intercepted. In a mock run it falls into one of these kinds.
+
+| Kind | What it is | What happens |
+| --- | --- | --- |
+| `page` | the page's own origin | answered by the tool, 200 at the page's path and 404 elsewhere |
+| `script` | a `GET` over https to the SDK's script host | let through |
+| `preflight` | a CORS preflight to an API host or to the mock | answered 204 with the headers a browser demands |
+| `api` | one of Airship's API hosts | the same method, path, query, headers and body go to the mock, and its answer goes to the page with CORS headers |
+| `mock` | the mock's own address, which remote data may name | sent to the mock in the same way |
+| `allowed` | a host named by `--allow-host` | let through |
+| `internal` | an address that is not http, such as a `data:` URL | let through |
+| `blocked` | anything else | failed, and listed under `blocked` in `result.json` |
+
+A mock run cannot send anything to Airship's API. Two locks see to that. The interception above answers or fails every HTTP request. The browser is also started with host resolver rules that resolve only the script host, the mock and the allowed hosts, which covers WebSockets and anything else the interception does not see. `--allow-host` refuses an API host.
+
+In a live run the tool still answers the page's own origin. Every other request goes through unchanged and is recorded as `script`, `api` or `other`.
+
+### What the SDK needs from a headless page
+
+Measured with Web SDK 2.25.2 in Edge 159.
+
+- A secure context. `http://localhost` is one. For any other `http:` origin the tool starts the browser with the flag that treats that origin as secure. No SDK code is changed.
+- A service worker script. The SDK registers `/push-worker.js` when it starts. The tool answers 404, the SDK logs an error to the console and carries on.
+- The debugger must resume every target it is offered. Otherwise the service worker stays paused and `window.UA` never resolves.
+- IndexedDB and `sessionStorage`. The new profile of each run has both.
+- Focus. A headless page has none, so the tool turns on focus emulation. A scene can then take the focus as it does in a window.
+
+### Outputs
+
+| File | Content |
+| --- | --- |
+| `requests.jsonl` | every request and its answer, in the recording format below |
+| `result.json` | the steps, the saved values, the delegate calls and the run's own facts |
+| `console.jsonl` | console messages and uncaught errors, `{t_ms, source, level, text, url, target}` |
+| `<name>.png` | the picture of a `shot` step, exactly the viewport's size |
+| `tree-<name>.json` | what the SDK drew at that moment, in the tree format below |
+| `dom-<name>.txt` | the elements the SDK added to the page, as an outline |
+| `harness.log` | what the tool did, with times |
+
+A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `click` or `type` waits up to 3 seconds for its target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
+
+## The mock server's flags
+
+```
+usage: airship-mock-server [--port N] [--record FILE] [--scene FILE [--scene-event NAME]]
+```
+
+`--record FILE` writes every request the mock handles to FILE in the recording format, with `recorder` set to `mock`.
+
+`--scene FILE` makes the scene the only in-app automation in remote data. One custom event named NAME, `show_scene` by default, triggers it. It has no audience condition, no delay and no frequency limit, and it may be shown again each time the event fires. The file is a message object with `display_type` and `display`, or a bare layout with `presentation` and `view`. Any other shape is refused at start.
+
+The mock prints its app key and its app token when it starts. Both are fixed made-up values.
+
+## Compare two recordings
+
+```
+usage: node wirediff.mjs LEFT RIGHT --out DIR [--allow FILE]
+```
+
+LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wirediff.txt` and `wirediff.json` to DIR and prints the text. It exits with 0 when no difference is open, 1 when differences remain that the allow list does not cover, and 2 when it could not run.
+
+- Requests are paired by method and path. A UUID, the app key and a number in a path become placeholders.
+- Page, script, preflight, blocked, allowed and internal lines and every `OPTIONS` request are left out.
+- Requests to the contact identify endpoint are paired by the type of their action, and push service messages by direction and message type.
+- `POST /warp9/`, `POST /api/web-events` and `POST /api/metered-usage` carry batches. Their entries are compared one by one, however they were split into requests. The Web SDK itself splits them differently from run to run.
+- Per endpoint the report lists requests only one side made, order differences, header names only one side sent, header values that differ, and body differences as JSON paths with the kinds `missing`, `extra`, `type` and `value`.
+- Values that always differ are normalised first. These are ids, times, time spans, the random value of a remote-data query, the SDK version, the user agent, the authorization value and the port of a local address. The report prints the whole table of rules.
+- Not compared are the host of a request, the headers and the body of an answer, and how many requests a batch endpoint got.
+
+An allow list is a JSON file. Each entry needs a reason and at least one of the other members, which narrow what it covers. A `*` in a member stands for any text.
+
+```json
+{ "allow": [
+  { "endpoint": "POST /api/web-channels", "part": "body", "kind": "missing",
+    "path": "$.channel.web.browser_version", "reason": "a desktop app has no browser" }
+] }
+```
+
+`part` is one of `request`, `status`, `query`, `headers`, `body`. `kind` is one of `only_left`, `only_right`, `order`, `missing`, `extra`, `type`, `value`. `path` is a JSON path into the body, or the name of a header or of a query parameter. An entry that matched nothing is listed in the report.
+
+## Formats
+
+### Recording
+
+One JSON object per line, one line per request, in the order the requests started.
+
+```json
+{ "seq": 1, "t_ms": 1153, "recorder": "web", "method": "POST",
+  "url": "https://aswpapieu.com/api/web-channels", "path": "/api/web-channels", "query": {},
+  "headers": { "authorization": "<redacted>", "content-type": "application/json" },
+  "body": { "channel": { "device_type": "web" } },
+  "status": 201, "response_headers": { "content-type": "application/json" },
+  "response_body": { "ok": true, "channel_id": "..." } }
+```
+
+- `seq` counts from 1. `t_ms` is the time since the recorder started. `recorder` is `web`, `gpui` or `mock`.
+- `url` is what the client sent. The mock writes its own URL there.
+- `query` is decoded. A repeated name keeps its last value. Header names are lower case.
+- A body is parsed JSON, `{"text": "..."}`, `{"base64": "..."}` or `null`. `status` is `null` when no answer came.
+- A message of the push service is a line with method `WS`.
+- The value of an `authorization` header becomes `"<redacted>"`. Every occurrence of the configured SDK token, anywhere in the line, becomes `"<token>"`.
+
+What the tools add to that:
+
+- `drive.mjs` adds `kind` (the table above) and `resource` (what the browser asked for) to each line.
+- `drive.mjs` writes `{"omitted": "sdk script", "bytes", "sha256"}` in place of the SDK script, `{"omitted": "harness page"}` in place of its own page, and `{"omitted": "large body", "bytes", "sha256"}` for a body above 256 KiB.
+- `drive.mjs` also keeps out a token that a server issues. A top-level text member `token` of an answer, 16 characters or longer, becomes `"<issued token>"` everywhere from then on. This is how the contact token stays out of a web recording.
+- The mock adds `direction` to `WS` lines and `violations` to a line whose request broke the protocol. The mock's recording still holds the contact token the mock itself made up. It is not a secret.
+
+A recording holds the time zone and the locale of the machine the browser ran on, since the SDK reports both. Replace them before you publish a recording.
+
+### Flow
+
+```json
+{ "name": "desktop-flow",
+  "config": { "app_key": "${AIRSHIP_APP_KEY}", "token": "${AIRSHIP_TOKEN}", "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0", "enabled_features": ["contacts", "tags_and_attributes"],
+    "in_app_automation": { "enabled": true, "start_paused": true } },
+  "steps": [ { "op": "create" }, { "op": "event", "name": "app_opened" } ] }
+```
+
+| Op | Members | Web SDK call |
+| --- | --- | --- |
+| `privacy.enable`, `privacy.disable` | `features` | `privacyManager.enable`, `disable` |
+| `data_collection` | `enabled` | `setDataCollectionEnabled` |
+| `create` | | `create` |
+| `contact.reset` | | `contact.reset` |
+| `contact.identify` | `id` | `contact.identify` |
+| `contact.attributes` | `set`, `remove` | `contact.editAttributes` |
+| `locale.set` | `language`, `country` | `locale.set` |
+| `channel.tags` | `group`, and `set`, `add` or `remove` | `channel.editTags` |
+| `channel.id` | `save_as` | `channel.id`, kept under `saved` in the result |
+| `iaa.paused` | `value` | `setPaused` |
+| `iaa.display_delegate` | `ready` | `setDisplayDelegate`, whose readiness callback answers `ready` |
+| `screen` | `name` | `analytics.trackScreen` |
+| `event` | `name`, `value`, `properties` | `new CustomEvent(...)` and `track` |
+| `wait` | `ms` | |
+| `wait_for` | `what`, `timeout_ms` | `idle`, `scene` or `no_scene` |
+| `shot` | `name` | |
+| `click` | `text`, `index` from 0 | |
+| `type` | `label`, `text` | |
+| `key` | `key` | `Escape`, `Enter`, `Tab`, `ArrowLeft`, `ArrowRight`, `Space` |
+
+- `${NAME}` is taken from the environment. The run does not start when one is missing.
+- `site` is `eu`, `us` or the base URL of a mock.
+- `idle` means that no request is in flight and none started for 500 ms.
+- An unknown op stops the run with an error that names it. This tool finds it before the browser starts.
+- A failed step does not stop the run unless it has `"required": true`. `create` is always required.
+- Mouse and key input is synthetic input inside the headless page. Nothing touches the real pointer or keyboard.
+
+Two ops exist only here, and a flow that uses one cannot be run by the other tools. `web.eval` has `expression`, the body of `async (sdk) => { ... }`, and an optional `save_as`. `web.click_at` has `x` and `y`, for what has no name, such as the shade around a modal.
+
+A promise of the SDK that has not settled after `--pending-after` is noted on the step as `pending`, and the run goes on. Setting the display delegate before `create` is such a call.
+
+### Result
+
+```json
+{ "flow": "desktop-flow", "runner": "web",
+  "steps": [ { "index": 0, "op": "create", "ok": true, "ms": 52, "skipped": false, "error": null, "note": null } ],
+  "saved": { "channel_id": "..." },
+  "delegate_calls": [ { "t_ms": 1473, "callback": "isMessageReadyToDisplay", "message_id": "...", "answer": true } ] }
+```
+
+This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `color_scheme`, `sdk_options`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
+
+### Tree
+
+```json
+{ "viewport": { "w": 480, "h": 640 },
+  "nodes": [ { "path": "0/0/0/1", "kind": "label", "text": "Welcome aboard", "x": 48, "y": 152, "w": 191.63, "h": 28.8,
+    "color": "#1b2a38ff", "background": null, "font_family": "sans-serif, \"sans-serif\"", "font_size": 24,
+    "font_weight": 700, "radius": 0, "opacity": 1 } ] }
+```
+
+The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read is `null`. The nodes are in drawing order.
+
+The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `placeholder`, `label`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `text_align` and `line_height`. The file also has `fonts`, the fonts the browser really drew with per computed font family.
+
+`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius.
+
+## What was measured
+
+Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhost:8080`, against the mock. Each line was seen in a run of this tool. The protocol itself is described in `docs/protocol/mock-server.md`.
+
+### Start and requests
+
+- The SDK works against the mock. The desktop flow passes all 24 steps with no violation and nothing blocked.
+- Nothing is sent to an API host before `create`. `create` resolves to an object with the channel id.
+- The API host for site `eu` is `aswpapieu.com`. The SDK ignores the API URLs that remote data names and keeps using that host. It does use the audience check URL from remote data as it stands.
+- Every API request comes with a preflight, since the calls are cross-origin and carry credentials.
+- With analytics off, a registration has `web_sdk_version` as the only member of `web` and no `app_version`. With analytics on at `create` it also has `app_version`, `user_agent_string`, `browser_name`, `browser_version` and `browser_type`, and the SDK sends a `session` web event. Enabling analytics later sent no registration update within 4 seconds.
+- Events are uploaded in batches, between half a second and a good second after they were recorded. A flow that turns data collection off sooner loses them. The desktop flow does that to the resolution of its scene.
+- Each time in-app automation goes from on to off, through the privacy manager or through data collection, the SDK logs one uncaught error that says so.
+- `setDataCollectionEnabled(false)` sends a registration update that clears the channel's tags and resets the contact. `setDataCollectionEnabled(true)` afterwards enables six features, not the ones that were on before.
+- After a reload the SDK starts from its stored channel by itself and keeps its session id.
+- The SDK created no cookie and no `localStorage` key. It created one `sessionStorage` key and three IndexedDB databases.
+
+### Privacy, events, push
+
+- `enabledFeatures` together with `dataCollectionOptInEnabled` keeps the SDK from starting. `window.UA` rejects and no API request is made.
+- With `dataCollectionOptInEnabled` alone, `create` rejects until a feature is enabled or data collection is turned on.
+- `track()` rejects before `create` and while analytics is off. Otherwise it resolves to nothing.
+- A custom event without an interaction gets the page URL as `interaction_id` and `url` as `interaction_type`.
+- Without push set up, `getNotificationPermission()` returns `"prompt"`. `channel.optOut()` resolves to nothing and sends a registration update with `opt_in` false.
+
+### In-app automation
+
+- Each of the three delegate callbacks gets one argument, the details of the message with `id` and `name` and, when the schedule has them, the campaigns, the message type and the extras. Readiness is asked first, the will-display callback follows within 3 ms, and the finished callback comes about 300 ms after the dismissal.
+- A message whose readiness callback answered false is not asked again within the page load. Nothing tried brought it back: 70 seconds of waiting, another event, a screen view, focus changes, pausing and resuming, another message shown in between. After a reload the SDK reports it as `interrupted` with a display time of zero, and a new trigger event asks again.
+- A message triggered while automation is paused is kept. It is shown about 100 ms after `setPaused(false)`.
+- The display interval is 0 by default. It counts from the end of the previous display.
+- A `url_match` trigger fires once per page load, from the address the page had when the SDK's script loaded. `history.pushState`, a hash change and `history.back()` do not fire it. Its predicate sees `source` (the whole address), `pathname`, `search` with its question mark, `hash` with its number sign, `search_params` as a list of values per name, and the groups that `path_groups` and `hash_groups` patterns such as `/shop/:item` capture. A `path_groups` pattern that does not fit the path keeps the trigger from firing.
+
+### Which messages are shown
+
+- Scenes are shown as a modal, a banner or embedded content, with pagers and forms.
+- Classic banners, modals, full-screen messages and HTML messages are not shown. The trigger fires and the audience check is made. Then the SDK logs one uncaught error and draws nothing, reports nothing and calls no delegate callback.
+- A video is a frame with the video site's embed address. A `web_view` is a frame with the URL as its source. A custom view is an empty box of the layout's size, handed to the custom view delegate.
+- A dropdown is a native single-choice select, reported as `single_choice`.
+- A text input with AI inference settings is shown as a plain text input. No request for an inference is made, and a pager that branches on its result stays on its page.
+- A scene whose image cannot be loaded is not shown.
+- A button whose label lacks its `type` member is drawn without text.
+
+### How a scene is drawn
+
+- In the page's own DOM, appended to the body. No shadow root and no frame. Styles come from style elements the SDK adds to the head.
+- A modal has a fixed container of the viewport's size with a very high stacking order, an element with `role="dialog"` and `aria-modal="true"`, a shade and the dialog box. A banner scene has `role="region"`.
+- Sizes are percentages of the viewport. 90% by 70% in 480x640 is a box of 432x448 at 24, 96.
+- The shade is the placement's `shade_color`. A placement without one has no shade.
+- A scene inherits the font of the page. A label without font families is drawn in the page's font, which is the browser's default serif on the harness page. `sans-serif` is Arial on Windows.
+- A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.
+- The current page of a pager takes the focus when a modal opens. Tab stays inside the modal. Escape dismisses a modal and not a banner. A click outside dismisses only when the layout says so. The arrow keys do not change the page.
+- Dark selectors of a layout follow the browser's colour scheme by default. `matchBrowserDarkMode: false` keeps the light colours.
+
+### Events of a scene
+
+- A scene with a pager and a form reports `in_app_page_view`, `in_app_form_display` and `in_app_display` when it opens, `in_app_button_tap` for a button, `in_app_pager_completed` when the last page is reached, `in_app_form_result` for a submitted form, and `in_app_resolution` with `in_app_pager_summary` about half a second after it closes. It also sends one `web_impression` to the metered usage endpoint.
+- Every dismissal of a shown scene is reported as `user_dismissed`. That includes a button with a dismiss or cancel behaviour and a banner whose time ran out.
+- A branching pager reports a `page_count` of -1 and no `in_app_pager_completed`.
+- The response type of a form's layout goes into `form_response_type` as it stands and is left out when the layout has none. The submitted form's own `response_type` is always `user_feedback`.
+- A text input for an email address is reported as `email_input`.
+
+## Limits
+
+- One browser and one platform were measured. Fonts and default sizes differ in other browsers.
+- Push was not measured. The harness page has no service worker script and no push subscription.
+- A blocked video frame shows the browser's own placeholder. `--allow-host` lets the video site through when a picture of the player is wanted.
+- The order of some neighbouring requests and of events inside one batch changes from run to run.
+- A browser profile is sometimes still locked by Windows when a run ends. The tool then leaves it, says so in `result.json` under `profile_left`, and removes it at the next run into the same directory.
