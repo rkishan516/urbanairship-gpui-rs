@@ -1,8 +1,8 @@
-use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase, Element, ElementId,
-    Entity, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
+    Entity, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size,
     StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window, fill, outline, point,
     px, relative, size,
@@ -12,7 +12,7 @@ use super::{
     LinkPress, SpanStyle, TextSpan,
     layout::{Flow, Mark, Run, Source, TextPlace},
 };
-use crate::focus::ring_around;
+use crate::{focus::ring_around, font_features};
 
 /// Where the words of a [`RichText`](super::RichText) were last drawn. All positions are in
 /// the window. Before the text is drawn it finds nothing.
@@ -95,11 +95,7 @@ impl RichTextElement {
     fn source(&self, window: &Window) -> Source {
         let mut base = window.text_style();
         let spacing = self.letter_spacing;
-        if spacing != px(0.) {
-            // Letters that are apart cannot be drawn as one.
-            let off = ["liga", "clig"].map(|it| (it.to_owned(), 0));
-            base.font_features = FontFeatures(Arc::new(off.into()));
-        }
+        base.font_features = font_features(&base.font_features, spacing);
         let mut end = 0;
         let mut runs: Vec<_> = self
             .spans

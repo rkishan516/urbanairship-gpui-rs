@@ -530,48 +530,45 @@ impl Source {
             rows.push(BrokenRow { range: line, width });
             return;
         };
+        // Without the spaces at its end. The row is measured as a whole, as a letter can be
+        // closer to the space beside it.
+        let solid = |range| self.width(self.trim_end(range), window);
+        let width = solid(line.clone());
+        if width <= limit {
+            rows.push(BrokenRow { range: line, width });
+            return;
+        }
         let mut row = line.start;
-        // The row's width with and without the spaces at its end.
-        let (mut full, mut solid) = (px(0.), px(0.));
         let mut chunk = line.start;
         for end in break_points(&self.text[line.clone()])
             .map(|end| line.start + end)
             .chain([line.end])
         {
-            let word = self.width(self.trim_end(chunk..end), window);
-            if chunk > row && full + word > limit {
+            if chunk > row && solid(row..end) > limit {
                 rows.push(BrokenRow {
                     range: row..chunk,
-                    width: solid,
+                    width: solid(row..chunk),
                 });
                 row = chunk;
-                full = px(0.);
             }
-            if word > limit {
+            if row == chunk && solid(chunk..end) > limit {
                 // A word wider than the row breaks anywhere.
-                for (ix, grapheme) in self.text[chunk..end].grapheme_indices(true) {
+                for (ix, grapheme) in self.text[self.trim_end(chunk..end)].grapheme_indices(true) {
                     let at = chunk + ix;
-                    let next = self.width(at..at + grapheme.len(), window);
-                    if at > row && full + next > limit {
+                    if at > row && self.width(row..at + grapheme.len(), window) > limit {
                         rows.push(BrokenRow {
                             range: row..at,
-                            width: full,
+                            width: self.width(row..at, window),
                         });
                         row = at;
-                        full = px(0.);
                     }
-                    full += next;
                 }
-                solid = full;
-            } else {
-                solid = full + word;
-                full += self.width(chunk..end, window);
             }
             chunk = end;
         }
         rows.push(BrokenRow {
+            width: solid(row..line.end),
             range: row..line.end,
-            width: solid,
         });
     }
 }

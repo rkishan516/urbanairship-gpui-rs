@@ -11,6 +11,8 @@ use super::{
     layout::{TextLayout, TextShape},
 };
 
+use crate::font_features;
+
 const CARET_WIDTH: Pixels = px(2.);
 /// How far letters may reach out of the first and the last row, in parts of
 /// its height. Many fonts are taller than a tight row.
@@ -30,7 +32,8 @@ pub(super) struct Prepaint {
 impl TextElement {
     fn shapes(&self, window: &Window, cx: &App) -> (TextShape, Option<TextShape>) {
         let input = self.0.read(cx);
-        let style = window.text_style();
+        let mut style = window.text_style();
+        style.font_features = font_features(&style.font_features, px(0.));
         let run = TextRun {
             len: 0,
             font: style.font(),

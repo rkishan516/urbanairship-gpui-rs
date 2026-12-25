@@ -71,3 +71,68 @@ fn a_field_with_a_width_keeps_it(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
     assert_eq!(width(&mut scene, "name"), 300.);
 }
+
+/// What the Web SDK draws 157.17 px wide in this font. Without pair kerning it is wider.
+#[cfg(windows)]
+const PAIRS: &str = "Ta Te VA To Ty AVATAR";
+
+/// A scene whose text is shaped with DirectWrite, in Segoe UI at 16 px.
+#[cfg(windows)]
+fn in_real_fonts(view: Value, check: impl FnOnce(&mut Scene<'_>)) {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let dispatcher = gpui::TestDispatcher::new(0);
+    let mut cx = TestAppContext::build_with_text_system(dispatcher, None, fonts);
+    check(&mut Scene::open(
+        &mut cx,
+        full(form(vec![list("vertical", vec![view])])),
+    ));
+    cx.quit();
+}
+
+/// How far the caret is from the left edge of the text in a field.
+#[cfg(windows)]
+fn caret(scene: &mut Scene<'_>, field: &'static str) -> f32 {
+    let left = scene.at(field).left().as_f32() + 5.;
+    let carets = scene.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let quads = window.painted_quads().into_iter();
+        let is_caret = |quad: &gpui::Quad| quad.bounds.size.width.as_f32() == 2. * scale;
+        let x = |quad: gpui::Quad| quad.bounds.origin.x.as_f32() / scale;
+        quads.filter(is_caret).map(x).collect::<Vec<_>>()
+    });
+    assert_eq!(carets.len(), 1, "{carets:?}");
+    carets[0] - left
+}
+
+#[cfg(windows)]
+#[test]
+fn pairs_of_letters_in_a_field_are_as_close_as_in_a_browser() {
+    let look = json!({ "text_appearance": { "color": hex("#000000"), "font_size": 16 } });
+    for kind in ["text", "text_multiline"] {
+        let field = sized(
+            json!(400),
+            json!("auto"),
+            text_input("name", kind, look.clone()),
+        );
+        in_real_fonts(field, |scene| {
+            scene.wait(0.5);
+            scene.fill("name", PAIRS);
+            let end = caret(scene, "name");
+            assert!((end - 157.17).abs() < 0.6, "{kind}: {end}");
+        });
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn pairs_of_letters_in_a_dropdown_are_as_close_as_in_a_browser() {
+    let dropdown = json!({
+        "type": "dropdown_input", "identifier": "size", "place_holder": PAIRS,
+        "text_appearance": { "color": hex("#000000") },
+        "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
+    });
+    in_real_fonts(auto(dropdown), |scene| {
+        let text = width(scene, "size") - 28.;
+        assert!((text - 157.17).abs() < 1.1, "{text}");
+    });
+}

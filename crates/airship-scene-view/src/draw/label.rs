@@ -8,10 +8,10 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::{LabelContent, SceneEvent};
-use airship_ui::{RichText, SpanStyle, TextSpan};
+use airship_ui::{RichText, SpanStyle, TextSpan, font_features};
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, Pixels, Role, SharedString, StyleRefinement, div, font,
-    prelude::*, relative, rgb,
+    AnyElement, Context, FontFeatures, FontWeight, Hsla, Pixels, Role, SharedString,
+    StyleRefinement, div, font, prelude::*, px, relative, rgb,
 };
 
 use super::{Frame, Name, graphic, hugs, part_id};
@@ -264,7 +264,8 @@ impl SceneView {
         let color = appearance.color.as_ref();
         let style = StyleRefinement::default()
             .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))))
-            .font_weight(weight(appearance));
+            .font_weight(weight(appearance))
+            .font_features(font_features(&FontFeatures::default(), px(0.)));
         let style = match (appearance.alignment, self.is_rtl()) {
             (Some(TextAlignment::Center), _) => style.text_center(),
             (Some(TextAlignment::End), false) | (Some(TextAlignment::Start) | None, true) => {

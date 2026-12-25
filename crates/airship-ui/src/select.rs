@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::{
     focus::{clickable, disable},
-    keys,
+    font_features, keys,
 };
 
 actions!(
@@ -499,7 +499,8 @@ impl Render for Select {
             .relative()
             .flex()
             .items_center()
-            .gap_2();
+            .gap_2()
+            .font_features(font_features(&window.text_style().font_features, px(0.)));
         root.style().refine(&self.style);
         let root = root.child(shown).child(chevron()).child(measure);
         if self.disabled {

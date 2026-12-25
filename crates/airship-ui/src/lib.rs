@@ -9,6 +9,7 @@ mod button;
 mod color;
 mod focus;
 mod focus_ring;
+mod font_features;
 mod keys;
 mod modal;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub use focus::FocusScope;
 #[doc(hidden)]
 pub use focus::is_focus_before_scope;
 pub use focus_ring::FocusRing;
+pub use font_features::font_features;
 pub use modal::{DismissReason, Modal};
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
