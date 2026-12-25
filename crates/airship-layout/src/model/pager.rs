@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::{Map, Value};
 
 use super::color::LayoutColor;
@@ -119,8 +119,16 @@ pub struct AutomatedAction {
     pub delay: f64,
     #[serde(default)]
     pub reporting_metadata: Option<Value>,
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "timed_outcomes")]
     pub outcomes: Outcomes,
+}
+
+/// The Web SDK reads neither of these keys of a button in an automated action.
+fn timed_outcomes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcomes, D::Error> {
+    let mut keys = Map::deserialize(deserializer)?;
+    keys.remove("button_click");
+    keys.remove("state_actions");
+    Outcomes::deserialize(Value::Object(keys)).map_err(D::Error::custom)
 }
 
 /// A command that a page or stacked image offers to assistive technology.

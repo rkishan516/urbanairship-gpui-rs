@@ -102,10 +102,13 @@ impl SceneState {
         }
 
         let triggers = 0..view.common.state_triggers.len();
+        let precedes_pager = scope
+            .pager
+            .is_some_and(|it| self.pagers[it].pages.is_empty());
         self.triggers.extend(triggers.map(|index| Trigger {
             node: view.id,
             index,
-            firings: 0,
+            precedes_pager,
             has_fired: false,
             seen_revision: 0,
         }));

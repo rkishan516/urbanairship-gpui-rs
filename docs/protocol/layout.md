@@ -49,10 +49,12 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 A banner's own timeout is counted by `Tick` and needs nothing from the host.
 
-`SceneEffect::Dismiss` starts the exit animation. Effects after it, such as actions, still count. Until
-`Gone` the scene listens to `Tick` alone. `Gone` returns the resolution and the pager summaries, as the
-web SDK sends them: when the scene has left the screen, and with the time that the animation took in
-`display_time`. Send it at once if the window closes or the app quits before that.
+`SceneEffect::Dismiss` starts the exit animation. As on web, everything that waits at that moment still
+runs, with the triggers it sets off: actions, state, page turns. Lifetimes of the state and automated
+actions go on too. A second dismissal changes nothing. Until `Gone` the scene listens to `Tick` alone.
+`Gone` returns the resolution and the pager summaries, as the web SDK sends them: when the scene has
+left the screen, and with the time that the animation took in `display_time`. Send it at once if the
+window closes or the app quits before that.
 
 ## Document
 
@@ -218,8 +220,9 @@ State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), 
 `{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` each time the state
 comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never
 fires, and after that it fires at the next change also if the state matched all along. What one tap sets
-and changes again does not count. Triggers that set each other off never end on web. Here each fires at
-most 8 times per event from outside.
+and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
+in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
+chain stops after 1000 rounds of triggers for one event from outside.
 
 ## Outcomes
 
@@ -257,6 +260,8 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 - Pages: `items[] {identifier, view, automated_actions, accessibility_actions, display_outcomes, branching}`.
 - An automated action has `identifier`, `delay` in seconds and outcomes. The first one that moves on
   or dismisses sets the length of the page, and so its story progress. Other pages show progress 0.
+  Its outcomes come from `outcomes`, or else from `behaviors` and `actions` (an object or a list).
+  `button_click` and `state_actions` directly in the entry do nothing, as on web.
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
@@ -269,6 +274,20 @@ Until then the view itself takes no tap. What is inside it still does, as on the
   path ahead ends where it would repeat itself. `page_count` is reported as -1, and
   `pager_completions[]` say when it is complete.
   Without it, showing the last page completes it.
+
+### Triggers at open
+
+A trigger can match the state that a scene starts with. A scene that it closes is still displayed
+first: `in_app_display`, then the resolution. Whether it turns a page depends on where it stands, as on
+web:
+
+| Trigger | Turns the page |
+| --- | --- |
+| before the pager in the document | never. Its other pager commands do nothing either |
+| after the pager or around it | at once. The page before it is not viewed |
+| in the page, or set off by another trigger | after the display. Both pages are viewed |
+
+A step back from the first page does nothing, whatever its `boundary_behavior`.
 
 ## Forms
 
@@ -326,7 +345,8 @@ A valid form without any answer is submitted too, one without any field is not.
 
 A form inside another one has its own status, at any depth. Submitting one leaves the others as they
 are, so a form with its own `submit` sends its answers before the form around it or after. The answers of
-a child form are lost when the form around it goes out first, as on the web.
+a child form are lost when the form around it goes out first, as on the web. A form whose only field is
+a child form that was not submitted waits for it. Web 2.25.2 sends an empty result.
 
 A `dropdown_input` holds one choice. Its `options` are a list, the name of a preset,
 `{"type": "preset", "preset"}`, or `{"options"}` with or without a `type`. `selection_mode` is not
@@ -387,6 +407,9 @@ However a scene ends, by a button that
 dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it
 resolves as `user_dismissed` without a `button_id`, followed by a summary for each pager. Web 2.25.2
 does the same.
+
+The first page of a pager inside a page is viewed when the user gets to it, and only then has the pager
+a summary. Web 2.25.2 reports both when the scene opens, also for a page that nobody saw.
 
 A form reports its display when it has its first field, on whatever page. One inside another form
 goes first. A form that was switched off itself reports it again when it comes back. A form without any

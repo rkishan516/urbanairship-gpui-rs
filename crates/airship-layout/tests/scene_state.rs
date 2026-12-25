@@ -5,6 +5,7 @@
 mod support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use airship_layout::environment::Environment;
 use airship_layout::model::{Rgba, ViewKind};
@@ -228,8 +229,139 @@ fn a_tap_that_closes_the_scene_still_fires_its_triggers() {
     assert_eq!(stage.take_actions().len(), 1);
 }
 
-/// Each step of a circle works out the whole form again. With 500 fields a
-/// thousand steps held the thread for 50 s.
+fn action(name: &str) -> Value {
+    json!({ "type": "airship_action", "actions": { name: true } })
+}
+
+fn set(key: &str, value: i32) -> Value {
+    json!({ "type": "state_action", "action": { "type": "set", "key": key, "value": value } })
+}
+
+fn when_state(matches: Value, outcomes: Value) -> Value {
+    json!({
+        "identifier": format!("{matches}"),
+        "trigger_when_state_matches": matches,
+        "on_trigger": { "outcomes": outcomes },
+    })
+}
+
+fn with_triggers(mut view: Value, triggers: Vec<Value>) -> Stage {
+    view["state_triggers"] = triggers.into();
+    Stage::waiting(with_state(view))
+}
+
+/// Everything since the last look: reports by type, and actions by name.
+fn take_told(stage: &mut Stage) -> Vec<String> {
+    let told = stage.take().into_iter().filter_map(|it| match it {
+        SceneEffect::Report { report, .. } => Some(report.event_type().to_owned()),
+        SceneEffect::RunActions { actions, .. } => {
+            Some(actions.keys().cloned().collect::<Vec<_>>().join("+"))
+        }
+        SceneEffect::Dismiss { .. } => Some("dismiss".to_owned()),
+        _ => None,
+    });
+    told.collect()
+}
+
+/// Played on Web SDK 2.25.2, which reports one end for each of these.
+#[test]
+fn what_follows_from_a_dismissal_still_runs() {
+    let dismiss = || json!({ "type": "dismiss" });
+    let is = |key: &str, value: i32| key_equals(key, json!(value));
+    let cases = [
+        (
+            "the rest of the list, and a trigger that it sets off",
+            vec![
+                when_state(
+                    is("x", 1),
+                    json!([dismiss(), action("one"), set("y", 1), action("two")]),
+                ),
+                when_state(is("y", 1), json!([action("three")])),
+            ],
+            vec!["dismiss", "one", "two", "three"],
+        ),
+        (
+            "a chain with more dismissals in it",
+            vec![
+                when_state(is("x", 1), json!([dismiss(), set("x", 2)])),
+                when_state(is("x", 2), json!([action("two"), dismiss(), set("x", 3)])),
+                when_state(is("x", 3), json!([action("three")])),
+            ],
+            vec!["dismiss", "two", "three"],
+        ),
+    ];
+    for (name, triggers, expected) in cases {
+        let mut stage = with_triggers(setter("go", "x", json!(1)), triggers);
+        stage.lingers = true;
+        stage.send(SceneEvent::Displayed);
+        stage.take();
+        stage.tap("go");
+        stage.send(SceneEvent::Gone);
+        let expected: Vec<_> = ["in_app_button_tap"]
+            .into_iter()
+            .chain(expected)
+            .chain(["in_app_resolution"])
+            .collect();
+        assert_eq!(take_told(&mut stage), expected, "{name}");
+    }
+}
+
+/// Played on Web SDK 2.25.2: a scene that closes itself at once was displayed.
+#[test]
+fn a_scene_that_a_trigger_closes_at_open_is_displayed_first() {
+    let closes = |set_off_by: Value| when_state(set_off_by, json!([{ "type": "dismiss" }]));
+    let is_new = json!({ "not": key_equals("x", json!(1)) });
+    let cases = [
+        vec![closes(is_new.clone())],
+        vec![
+            when_state(is_new, json!([set("x", 1)])),
+            closes(key_equals("x", json!(1))),
+        ],
+    ];
+    for triggers in cases {
+        let mut stage = with_triggers(label("words", json!({})), triggers);
+        assert!(stage.scene.is_open());
+        stage.send(SceneEvent::Displayed);
+        assert_eq!(
+            take_told(&mut stage),
+            ["in_app_display", "dismiss", "in_app_resolution"]
+        );
+    }
+}
+
+/// Played on Web SDK 2.25.2.
+#[test]
+fn time_still_changes_the_state_while_the_scene_leaves() {
+    let brief = json!({ "type": "state_action", "action": {
+        "type": "set", "key": "brief", "value": 1, "ttl_seconds": 0.3,
+    } });
+    let is_over = json!({ "and": [
+        key_equals("closed", json!(1)),
+        { "key": "brief", "value": { "is_present": false } },
+    ] });
+    let mut stage = with_triggers(
+        setter("go", "x", json!(1)),
+        vec![
+            when_state(
+                key_equals("x", json!(1)),
+                json!([brief, { "type": "dismiss" }, set("closed", 1)]),
+            ),
+            when_state(is_over, json!([action("over")])),
+        ],
+    );
+    stage.lingers = true;
+    stage.send(SceneEvent::Displayed);
+    stage.tap("go");
+    stage.take();
+    assert_eq!(
+        stage.scene.next_deadline(),
+        Some(Duration::from_millis(300))
+    );
+    stage.wait(0.3);
+    assert_eq!(take_told(&mut stage), ["over"]);
+}
+
+/// A circle never ends on the web. Here it stops where it has been before.
 #[test]
 fn triggers_that_cause_each_other_come_to_rest() {
     let flip = |from: i32, to: i32| {
@@ -247,7 +379,7 @@ fn triggers_that_cause_each_other_come_to_rest() {
     start["state_triggers"] = json!([flip(1, 2), flip(2, 1)]);
     let mut stage = Stage::new(with_state(start));
     stage.tap("start");
-    assert_eq!(stage.take_actions().len(), 16, "eight for each trigger");
+    assert_eq!(stage.take_actions().len(), 2, "once around");
     stage.wait(1.0);
     assert_eq!(stage.take_actions().len(), 0, "time does not wake them");
 }
@@ -267,6 +399,24 @@ fn a_long_chain_of_triggers_runs_to_its_end() {
     let mut stage = Stage::new(with_state(column(vec![start, end])));
     stage.tap("start");
     assert!(stage.is_visible("end"));
+}
+
+#[test]
+fn a_trigger_fires_as_often_as_a_chain_comes_past_it() {
+    let link = |it: i32| {
+        when_state(
+            key_equals("step", json!(it)),
+            json!([set("side", it % 2), set("step", it + 1)]),
+        )
+    };
+    let mut triggers = vec![when_state(
+        key_equals("side", json!(1)),
+        json!([action("odd")]),
+    )];
+    triggers.extend((0..40).map(link));
+    let mut stage = with_triggers(setter("start", "step", json!(0)), triggers);
+    stage.tap("start");
+    assert_eq!(stage.take_actions().len(), 20);
 }
 
 #[test]

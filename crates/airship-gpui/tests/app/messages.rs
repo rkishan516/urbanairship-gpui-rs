@@ -1,7 +1,7 @@
 use gpui::{Focusable, TestAppContext, px};
 use serde_json::json;
 
-use crate::support::{World, open_page, resolution_types, way_out};
+use crate::support::{App, World, open_page, resolution_types, scene_on_screen, way_out};
 
 #[gpui::test]
 fn a_click_on_a_message_closes_it_and_reaches_the_server(cx: &mut TestAppContext) {
@@ -160,4 +160,46 @@ fn a_closed_window_counts_the_time_up_to_its_end(cx: &mut TestAppContext) {
         (least - 0.001..most + 0.001).contains(&display_time),
         "{display_time} is not between {least} and {most}"
     );
+}
+
+/// Web SDK 2.25.2 reports such a scene the same way.
+#[gpui::test]
+fn a_scene_that_closes_itself_at_open_counts_as_one_display(cx: &mut TestAppContext) {
+    let world = World::new();
+    let is_new = json!({ "not": { "key": "seen", "value": { "equals": 1 } } });
+    let mut view = way_out(json!({}));
+    view["state_triggers"] = json!([{
+        "identifier": "at_open",
+        "trigger_when_state_matches": is_new,
+        "on_trigger": { "outcomes": [{ "type": "dismiss" }] },
+    }]);
+    let view = json!({ "type": "state_controller", "view": view });
+    let mut flash = scene_on_screen("deals", view);
+    flash["frequency_constraint_ids"] = json!(["twice"]);
+    let payload = json!({
+        "in_app_messages": [flash],
+        "frequency_constraints": [{ "id": "twice", "boundary": 2, "range": 1, "period": "days" }],
+    });
+    world
+        .server
+        .set_remote_data_payload("in_app_messages", payload);
+    let mut app = world.launch(cx);
+    let told = |app: &App| -> Vec<String> {
+        let events = app.server.events().into_iter();
+        let types = events.map(|it| it["type"].as_str().unwrap().to_owned());
+        types.filter(|it| it.starts_with("in_app_")).collect()
+    };
+    let once = ["in_app_display", "in_app_resolution"];
+
+    app.open_screen("deals");
+    app.until_events("in_app_resolution", 1);
+    app.until_it_can_show_again();
+    assert_eq!(told(&app), once);
+    app.open_screen("deals");
+    let resolutions = app.until_events("in_app_resolution", 2);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"; 2]);
+    app.until_it_can_show_again();
+    app.open_screen("deals");
+    app.settle();
+    assert_eq!(told(&app), [once, once].concat(), "its limit is two a day");
 }

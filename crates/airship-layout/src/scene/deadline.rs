@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use super::SceneState;
 use super::field::Field;
 use super::pager::Pager;
+use super::{Life, SceneState};
 use crate::model::Presentation;
 
 /// A delay that the server sent. One that is too long to count never ends.
@@ -21,7 +21,7 @@ impl SceneState {
     ///
     /// [`PagerPosition::progress`]: super::PagerPosition::progress
     pub fn next_deadline(&self) -> Option<Duration> {
-        if !self.is_open() {
+        if matches!(self.life, Life::Over) {
             return None;
         }
         let variables = self.variables.iter().filter_map(|it| it.next_expiry());
@@ -35,7 +35,7 @@ impl SceneState {
             .chain(checks)
             .chain(inferences)
             .chain(forms)
-            .chain(self.banner_timeout())
+            .chain(self.banner_timeout().filter(|_| self.is_open()))
             .map(|at| at.saturating_sub(self.clock));
         let pages = self
             .pagers

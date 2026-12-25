@@ -95,11 +95,6 @@ impl SceneState {
                 return;
             }
         };
-        // Actions listed after a dismissal still run. Nothing else has a
-        // scene left to act on.
-        if !self.is_open() && !matches!(outcome, Outcome::RunActions { .. }) {
-            return;
-        }
         match outcome {
             Outcome::RunActions { actions } => {
                 let actions = actions.resolve(self.environment.platform);

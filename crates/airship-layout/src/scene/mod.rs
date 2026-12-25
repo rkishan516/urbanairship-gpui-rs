@@ -14,6 +14,7 @@ mod form;
 mod gesture;
 mod inference;
 mod input;
+mod opening;
 mod outcome;
 mod pager;
 mod protocol;
@@ -22,7 +23,8 @@ mod tree;
 mod variables;
 mod video;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +47,7 @@ use async_view::AsyncView;
 use context::PredicateContext;
 use field::Field;
 use form::Form;
+use opening::Opening;
 use outcome::{Origin, Work};
 use pager::Pager;
 use tree::{Node, Scope};
@@ -54,7 +57,7 @@ use video::Videos;
 /// The state of one displayed layout.
 ///
 /// To continue a scene at its next display, for a layout with a `restore_id`,
-/// keep a clone from before the dismissal. A dismissed state takes no events.
+/// keep a clone from before the dismissal.
 #[derive(Debug, Clone)]
 pub struct SceneState {
     layout: Arc<AirshipLayout>,
@@ -84,6 +87,7 @@ pub struct SceneState {
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
     life: Life,
+    opening: Option<Opening>,
     next_request: u64,
     latest_pager: Option<usize>,
     latest_form: Option<usize>,
@@ -102,7 +106,10 @@ pub struct SceneState {
 enum Life {
     Open,
     /// Dismissed, and the host has not said yet that it is off the screen.
-    Leaving(Resolution),
+    Leaving {
+        resolution: Resolution,
+        cause: Cause,
+    },
     Over,
 }
 
@@ -110,19 +117,19 @@ enum Life {
 struct Trigger {
     node: NodeId,
     index: usize,
-    /// How often it fired since the last event from outside.
-    firings: usize,
+    /// The pager that it can turn comes later in the layout, or is in its view.
+    precedes_pager: bool,
     has_fired: bool,
     /// The revision of the state that it was last matched against.
     seen_revision: u64,
 }
 
-/// Work one event may cause. A guard against outcomes that cause each other.
+/// Work one event may cause before the triggers look again. A guard against
+/// outcomes that cause each other.
 const MAX_STEPS: usize = 1000;
-/// How often one event may fire the same trigger. Triggers that set each other
-/// off never end on the web, where each firing is a task of its own. Here the
-/// host waits for them.
-const MAX_FIRINGS: usize = 8;
+/// How often one event may set off triggers. A guard against more turns than a
+/// layout needs. A circle ends long before, see `refresh_triggers`.
+const MAX_ROUNDS: usize = 1000;
 /// Passes until derived state stops moving. Two or three are normal.
 const MAX_PASSES: usize = 32;
 
@@ -151,6 +158,7 @@ impl SceneState {
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
             life: Life::Open,
+            opening: Some(Opening::default()),
             next_request: 0,
             latest_pager: None,
             latest_form: None,
@@ -167,32 +175,28 @@ impl SceneState {
     }
 
     /// Moves the scene on. Between `SceneEffect::Dismiss` and
-    /// `SceneEvent::Gone` only time goes by, and after that nothing happens.
+    /// `SceneEvent::Gone` only time goes by, with all that follows from it, and
+    /// after that nothing happens.
     pub fn apply(&mut self, event: SceneEvent) -> Vec<SceneEffect> {
-        match (&self.life, event) {
-            (Life::Open, event) => {
-                self.cause = event.cause();
-                self.handle(event);
-                self.run_to_rest();
-                for (view, origin) in std::mem::take(&mut self.completing_views) {
-                    self.report(Report::PageViewed(view), &origin);
-                }
+        let is_heard = match &self.life {
+            Life::Open => true,
+            Life::Leaving { .. } => matches!(event, SceneEvent::Tick(_) | SceneEvent::Gone),
+            Life::Over => false,
+        };
+        if is_heard {
+            self.cause = event.cause();
+            self.handle(event);
+            self.run_to_rest();
+            for (view, origin) in std::mem::take(&mut self.completing_views) {
+                self.report(Report::PageViewed(view), &origin);
             }
-            (Life::Leaving(_), SceneEvent::Tick(elapsed)) => {
-                self.clock = self.clock.saturating_add(elapsed);
-            }
-            (Life::Leaving(resolution), SceneEvent::Gone) => {
-                let resolution = resolution.clone();
-                self.end(resolution);
-            }
-            (Life::Leaving(_) | Life::Over, _) => {}
         }
         std::mem::take(&mut self.effects)
     }
 
     fn handle(&mut self, event: SceneEvent) {
         match event {
-            SceneEvent::Gone => self.end(Resolution::UserDismissed),
+            SceneEvent::Gone => self.end(),
             SceneEvent::Displayed => {
                 let is_first = self.first_displayed_at.is_none();
                 self.first_displayed_at.get_or_insert(self.clock);
@@ -204,6 +208,7 @@ impl SceneState {
                     self.run_to_rest();
                 }
                 self.report(Report::Displayed, &Origin::default());
+                self.finish_opening();
             }
             SceneEvent::Tick(elapsed) => self.tick(elapsed),
             SceneEvent::EnvironmentChanged(host) => {
@@ -284,17 +289,26 @@ impl SceneState {
 
     /// Runs queued work, with derived state brought up to date in between.
     fn run_to_rest(&mut self) {
-        for trigger in &mut self.triggers {
-            trigger.firings = 0;
+        if matches!(self.life, Life::Over) {
+            return;
         }
         self.settle();
-        for _ in 0..MAX_STEPS {
+        let mut seen = HashSet::new();
+        for _ in 0..MAX_ROUNDS {
+            self.run_queue();
             // What a tap sets and changes again at once is of no interest to
             // the triggers. What it leaves behind is, also if it closes the
             // scene.
+            self.refresh_triggers(&mut seen);
             if self.queue.is_empty() {
-                self.refresh_triggers();
+                return;
             }
+        }
+        self.queue.clear();
+    }
+
+    fn run_queue(&mut self) {
+        for _ in 0..MAX_STEPS {
             let Some(work) = self.queue.pop_front() else {
                 return;
             };
@@ -307,9 +321,6 @@ impl SceneState {
     /// Brings everything that follows from something else up to date.
     fn settle(&mut self) {
         for _ in 0..MAX_PASSES {
-            if !self.is_open() {
-                return;
-            }
             let mut has_changed = self.refresh_contexts();
             has_changed |= self.refresh_pagers();
             has_changed |= self.refresh_checks();
@@ -326,7 +337,12 @@ impl SceneState {
     /// Fires the triggers whose state changed to what they wait for. One fires
     /// again after the state was different, or after its reset matched. While
     /// the reset matches it never fires.
-    fn refresh_triggers(&mut self) {
+    ///
+    /// Triggers that set each other off never end on the web, where each firing
+    /// is a task of its own. Here the host waits for them, so they stop when the
+    /// scene comes to a situation that is in `seen`.
+    fn refresh_triggers(&mut self, seen: &mut HashSet<u64>) {
+        let mut firing = Vec::new();
         for index in 0..self.triggers.len() {
             let trigger = &self.triggers[index];
             let node = trigger.node;
@@ -344,15 +360,33 @@ impl SceneState {
             let matches = |predicate: &Predicate| predicate.matches(state);
             let is_reset = rule.reset_when_state_matches.as_ref().is_some_and(matches);
             let is_on = !is_reset && matches(&rule.trigger_when_state_matches);
-            let fires = is_on && !trigger.has_fired && trigger.firings < MAX_FIRINGS;
-            if fires {
-                self.enqueue(&rule.on_trigger, &self.origin(node));
+            if is_on && !trigger.has_fired {
+                firing.push(index);
             }
             let trigger = &mut self.triggers[index];
             trigger.has_fired = is_on;
-            trigger.firings += usize::from(fires);
             trigger.seen_revision = revision;
         }
+        if !firing.is_empty() && seen.insert(self.situation(&firing)) {
+            self.fire(&firing);
+        }
+        self.begin_opening();
+    }
+
+    /// Stands for everything that decides what the `firing` triggers lead to.
+    fn situation(&self, firing: &[usize]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        firing.hash(&mut hasher);
+        for trigger in &self.triggers {
+            trigger.has_fired.hash(&mut hasher);
+        }
+        for context in &self.contexts {
+            context.state.hash(&mut hasher);
+        }
+        for pager in &self.pagers {
+            pager.place().hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// Things that happen when a view first comes on screen.
@@ -381,14 +415,26 @@ impl SceneState {
         has_changed
     }
 
+    /// Only the first dismissal counts.
     fn dismiss(&mut self, resolution: Resolution, cancel: bool) {
-        self.life = Life::Leaving(resolution);
-        self.effects.push(SceneEffect::Dismiss { cancel });
+        if self.is_open() {
+            self.life = Life::Leaving {
+                resolution,
+                cause: self.cause,
+            };
+            self.effects.push(SceneEffect::Dismiss { cancel });
+        }
     }
 
     /// Reports the end of the scene. Nothing comes after it.
-    fn end(&mut self, resolution: Resolution) {
-        self.life = Life::Over;
+    fn end(&mut self) {
+        let resolution = match std::mem::replace(&mut self.life, Life::Over) {
+            Life::Leaving { resolution, cause } => {
+                self.cause = cause;
+                resolution
+            }
+            Life::Open | Life::Over => Resolution::UserDismissed,
+        };
         let origin = Origin {
             button: match &resolution {
                 Resolution::ButtonClick { button_identifier } => Some(button_identifier.clone()),
