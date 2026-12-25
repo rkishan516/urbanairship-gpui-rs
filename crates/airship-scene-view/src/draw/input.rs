@@ -9,9 +9,8 @@ use airship_ui::{
     InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
 };
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
-    StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, point, prelude::*, px,
-    relative,
+    AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
+    StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, prelude::*, px, relative,
 };
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
@@ -36,6 +35,14 @@ impl Controls {
         let mut texts = self.texts.values();
         texts.any(|it| it.entity.focus_handle(cx).is_focused(window))
     }
+
+    /// Whether the keyboard is in the text field or in the list of `node`.
+    fn is_focused(&self, node: NodeId, window: &Window, cx: &App) -> bool {
+        let text = self.texts.get(&node).map(|it| it.entity.focus_handle(cx));
+        let select = self.selects.get(&node).map(|it| it.entity.focus_handle(cx));
+        let mut parts = text.into_iter().chain(select);
+        parts.any(|focus| focus.is_focused(window))
+    }
 }
 
 struct Control<T> {
@@ -48,7 +55,6 @@ struct Control<T> {
 #[derive(Debug, Clone, PartialEq)]
 struct Look {
     style: StyleRefinement,
-    focused: StyleRefinement,
     name: SharedString,
     placeholder: SharedString,
     placeholder_color: Hsla,
@@ -94,7 +100,8 @@ impl SceneView {
                     .into_any_element(),
             );
         }
-        self.frame_field(view, slot, children, cx)
+        let is_focused = self.controls.is_focused(view.id, window, cx);
+        self.frame_field(view, slot, children, is_focused, cx)
     }
 
     /// The countries of an SMS input, in front of the number.
@@ -159,7 +166,8 @@ impl SceneView {
                 None => SceneEvent::OptionCleared { dropdown: node },
             })
         });
-        self.frame_field(view, slot, vec![select], cx)
+        let is_focused = self.controls.is_focused(view.id, window, cx);
+        self.frame_field(view, slot, vec![select], is_focused, cx)
     }
 
     fn frame_field(
@@ -167,6 +175,7 @@ impl SceneView {
         view: &View,
         slot: Slot,
         children: Vec<AnyElement>,
+        is_focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_rtl = self.is_rtl();
@@ -185,6 +194,10 @@ impl SceneView {
         }
         let mut frame = Frame::column(children).with_role(Role::Group);
         frame.name = Name::Inside;
+        if is_focused {
+            // The Web SDK takes the ring off fields and shows the focus like this.
+            frame.border_opacity = 0.7;
+        }
         self.frame(view, slot, frame, cx)
     }
 
@@ -221,20 +234,12 @@ impl SceneView {
         let text = text.map_or(gpui::black(), |color| style::hsla(self.state.color(color)));
         let placeholder_color = appearance.place_holder_color.as_ref();
         let size = window.text_style().font_size.to_pixels(window.rem_size());
-        let ring = BoxShadow {
-            color: self.focus_ring(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            inset: true,
-        };
         Look {
             style: self
                 .text_look(appearance)
                 .text_size(size * self.text_scale() as f32)
                 .line_height(relative(LINE_HEIGHT))
                 .p(px(PADDING)),
-            focused: StyleRefinement::default().shadow(vec![ring]),
             name,
             placeholder,
             placeholder_color: placeholder_color
@@ -303,7 +308,6 @@ impl SceneView {
                     input.set_disabled(look.is_disabled, cx);
                 }
                 input.set_style(|_| look.style.clone(), cx);
-                input.set_focused_style(|_| look.focused.clone(), cx);
             });
             control.look = Some(look);
         }
@@ -321,7 +325,11 @@ impl SceneView {
         cx: &mut Context<Self>,
         chosen: impl Fn(Option<usize>) -> Option<SceneEvent> + 'static,
     ) -> AnyElement {
-        let ring = self.focus_ring();
+        let highlight = if self.state.environment().dark_mode {
+            hsla(0.58, 1., 0.7, 0.25)
+        } else {
+            hsla(0.6, 0.9, 0.45, 0.25)
+        };
         let control = self.controls.selects.entry(node).or_insert_with(|| {
             let entity = cx.new(|cx| Select::new(Vec::new(), window, cx));
             let changes =
@@ -360,12 +368,11 @@ impl SceneView {
                         placeholder: look.placeholder_color,
                         options: look.list_color,
                         options_border: look.placeholder_color.opacity(0.4),
-                        highlight: ring.opacity(0.25),
+                        highlight,
                     },
                     cx,
                 );
                 select.set_style(|_| look.style.clone(), cx);
-                select.set_focused_style(|_| look.focused.clone(), cx);
             });
             control.look = Some(look);
         }

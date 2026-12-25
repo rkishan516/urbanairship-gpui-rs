@@ -3,7 +3,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::SceneEvent;
-use airship_ui::Button;
+use airship_ui::{Button, FocusRing};
 use gpui::{
     AnyElement, Context, ElementId, MouseButton, Role, SharedString, Toggled, Window, div,
     prelude::*, px, white,
@@ -200,7 +200,7 @@ impl SceneView {
             .aria_label(score.to_string())
             .debug_selector(|| format!("score-{score}"))
             .disabled(!self.state.is_enabled(node))
-            .focus_ring(self.focus_ring())
+            .focus_ring(FocusRing::Auto)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
                 let event = SceneEvent::ScoreSelected { input: node, score };

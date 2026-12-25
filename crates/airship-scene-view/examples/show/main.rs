@@ -165,7 +165,6 @@ impl Stage {
 
     fn open(&mut self, request: &Request, window: &mut Window, cx: &mut Context<Self>) {
         let mut options = SceneOptions::new("example", window);
-        options.follows_appearance = false;
         options.environment.dark_mode = request.is_dark;
         if request.is_rtl {
             options.environment.direction = LayoutDirection::RightToLeft;

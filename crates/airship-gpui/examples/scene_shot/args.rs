@@ -15,12 +15,15 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --viewport WxH      the size of the window in pixels at scale 1 (480x640)
   --background RGB    the colour behind the scene (#1f2329)
   --color-scheme NAME light or dark (light)
+  --button-ring WIDTH,RGB,OFFSET
+                      the focus ring of buttons, as outline and outline-offset of a page (2,#5b5bd6,2)
+  --font FAMILY,SIZE  the font around the scene, as the body of a page sets it
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
   --styles-from FILE  with --mock: the scene file the mock serves, for the text styles in trees
   --hide-urls         write only the scheme of an address into result.json
   --uia-helper FILE   the script that reads the geometry (tools/scene-parity/uia_tree.ps1)";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Args {
     pub source: Source,
     pub flow: Option<PathBuf>,
@@ -28,6 +31,8 @@ pub struct Args {
     pub viewport: Viewport,
     pub background: [u8; 3],
     pub color_scheme: Scheme,
+    pub button_ring: Option<Ring>,
+    pub font: Option<Font>,
     pub image_cache: Option<PathBuf>,
     pub styles_from: Option<PathBuf>,
     pub hide_urls: bool,
@@ -48,6 +53,20 @@ pub enum Source {
 pub struct Viewport {
     pub w: u32,
     pub h: u32,
+}
+
+/// A line around a button, in pixels at scale 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ring {
+    pub width: f32,
+    pub color: [u8; 3],
+    pub offset: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Font {
+    pub family: String,
+    pub size: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +93,8 @@ impl Args {
         let mut viewport = Viewport { w: 480, h: 640 };
         let mut background = [0x1f, 0x23, 0x29];
         let mut color_scheme = Scheme::Light;
+        let mut button_ring = None;
+        let mut font = None;
         let mut image_cache = None;
         let mut styles_from = None;
         let mut hide_urls = false;
@@ -92,8 +113,10 @@ impl Args {
                 "--flow" => flow = Some(PathBuf::from(value()?)),
                 "--out" => out = Some(PathBuf::from(value()?)),
                 "--viewport" => viewport = viewport_of(&value()?)?,
-                "--background" => background = colour_of(&value()?)?,
+                "--background" => background = colour_of(&flag, &value()?)?,
                 "--color-scheme" => color_scheme = scheme_of(&value()?)?,
+                "--button-ring" => button_ring = Some(ring_of(&flag, &value()?)?),
+                "--font" => font = Some(font_of(&value()?)?),
                 "--image-cache" => image_cache = Some(PathBuf::from(value()?)),
                 "--styles-from" => styles_from = Some(PathBuf::from(value()?)),
                 "--hide-urls" => hide_urls = true,
@@ -131,6 +154,8 @@ impl Args {
             viewport,
             background,
             color_scheme,
+            button_ring,
+            font,
             image_cache,
             styles_from,
             hide_urls,
@@ -178,7 +203,7 @@ fn viewport_of(text: &str) -> Result<Viewport, String> {
     }
 }
 
-fn colour_of(text: &str) -> Result<[u8; 3], String> {
+fn colour_of(flag: &str, text: &str) -> Result<[u8; 3], String> {
     let digits = text.strip_prefix('#').unwrap_or(text);
     let value = u32::from_str_radix(digits, 16).ok();
     match value {
@@ -189,9 +214,35 @@ fn colour_of(text: &str) -> Result<[u8; 3], String> {
             Ok([red, green, blue])
         }
         _ => Err(format!(
-            "--background {text} is not a colour, for example #1f2329"
+            "{flag} {text} is not a colour, for example #1f2329"
         )),
     }
+}
+
+fn ring_of(flag: &str, text: &str) -> Result<Ring, String> {
+    let wrong = || format!("{flag} {text} is not a ring, for example 2,#5b5bd6,2");
+    let parts: Vec<_> = text.split(',').collect();
+    let [width, color, offset] = parts[..] else {
+        return Err(wrong());
+    };
+    Ok(Ring {
+        width: length_of(width).filter(|it| *it > 0.).ok_or_else(wrong)?,
+        color: colour_of(flag, color).map_err(|_| wrong())?,
+        offset: length_of(offset).ok_or_else(wrong)?,
+    })
+}
+
+fn font_of(text: &str) -> Result<Font, String> {
+    let font = text.rsplit_once(',').and_then(|(family, size)| {
+        let size = length_of(size).filter(|it| *it > 0.)?;
+        let family = family.to_owned();
+        (!family.is_empty()).then_some(Font { family, size })
+    });
+    font.ok_or_else(|| format!("--font {text} is not a font, for example Segoe UI,16"))
+}
+
+fn length_of(text: &str) -> Option<f32> {
+    text.parse().ok().filter(|it: &f32| it.is_finite())
 }
 
 fn scheme_of(text: &str) -> Result<Scheme, String> {
@@ -244,6 +295,26 @@ mod tests {
         assert_eq!(args.background, [255, 255, 255]);
         assert_eq!(args.color_scheme, Scheme::Dark);
         assert!(args.hide_urls);
+    }
+
+    #[test]
+    fn the_page_around_the_scene_has_a_ring_and_a_font() {
+        let scene = ["--scene", "a.json", "--out", "o"];
+        let args = parse(&scene).unwrap();
+        assert_eq!((args.button_ring, args.font), (None, None));
+
+        let styles = ["--button-ring", "2,#5b5bd6,-1.5", "--font", "Segoe UI,16"];
+        let args = parse(&[&scene[..], &styles[..]].concat()).unwrap();
+        let ring = Ring {
+            width: 2.,
+            color: [0x5b, 0x5b, 0xd6],
+            offset: -1.5,
+        };
+        let font = Font {
+            family: "Segoe UI".into(),
+            size: 16.,
+        };
+        assert_eq!((args.button_ring, args.font), (Some(ring), Some(font)));
     }
 
     #[test]
@@ -327,6 +398,18 @@ mod tests {
             (
                 vec!["--scene", "a", "--out", "o", "--color-scheme", "sepia"],
                 "sepia",
+            ),
+            (
+                vec!["--scene", "a", "--out", "o", "--button-ring", "2,red,1"],
+                "--button-ring 2,red,1",
+            ),
+            (
+                vec!["--scene", "a", "--out", "o", "--button-ring", "2,#112233"],
+                "2,#112233",
+            ),
+            (
+                vec!["--scene", "a", "--out", "o", "--font", "Arial"],
+                "Arial",
             ),
             (vec!["--scene", "a", "--out", "o", "--fast"], "--fast"),
             (vec!["--scene", "a", "--out"], "--out"),

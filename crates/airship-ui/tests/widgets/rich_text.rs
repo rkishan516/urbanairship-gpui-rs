@@ -1,10 +1,10 @@
-use airship_ui::{FocusScope, RichText, SpanStyle, TextSpan};
+use airship_ui::{FocusRing, FocusScope, RichText, SpanStyle, TextSpan};
 use gpui::{
     Entity, InteractiveElement, IntoElement, Modifiers, ParentElement, SharedString, Styled,
     TestAppContext, VisualTestContext, div, point, px, relative, rgb,
 };
 
-use crate::{Stage, outline_in_sight, press, stage};
+use crate::{Stage, press, stage};
 
 /// Every character is 6 px wide at this size in GPUI's test text system.
 const FONT: f32 = 10.;
@@ -202,26 +202,63 @@ fn text_that_fills_a_box_shows_the_rows_that_fit_in_the_middle(cx: &mut TestAppC
     assert_eq!(opened, ["first", "first", "second", "second"]);
 }
 
-#[gpui::test]
-fn the_outline_of_a_link_shows_where_a_box_around_the_text_cuts(cx: &mut TestAppContext) {
+/// The left, top, right and bottom of each box with a line around it, once the link of a text
+/// with this row height has the focus.
+fn ring_of_link(cx: &mut TestAppContext, text: &'static str, row: f32) -> Vec<[f32; 4]> {
     let (_, cx) = stage(
         cx,
-        |_, _| (),
-        |_, _, _| {
-            let text = RichText::new("text", [link("terms", "terms", false)]);
-            let text = text.focus_ring(gpui::red()).on_link(|_, _, _| {});
-            let tight = div().w(px(30.)).h(px(LINE)).overflow_hidden();
-            let page = div().size_full().p(px(20.)).focus_scope();
-            page.text_size(px(FONT))
-                .line_height(px(LINE))
-                .child(tight.debug_selector(|| "box".into()).child(text))
+        move |_, _| (text, row),
+        |&mut (text, row), _, _| {
+            let spans = [span("See "), link(text, "terms", false)];
+            div()
+                .focus_scope()
+                .w(px(60.))
+                .text_size(px(FONT))
+                .line_height(px(row))
+                .child(
+                    RichText::new("text", spans)
+                        .focus_ring(FocusRing::Auto)
+                        .on_link(|_, _, _| ()),
+                )
                 .into_any_element()
         },
     );
+    cx.update(|window, cx| window.focus_next(cx));
     press(cx, "tab");
-    let tight = cx.debug_bounds("box");
-    assert!(tight.is_some());
-    assert_eq!(outline_in_sight(cx, gpui::red()), tight);
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let mut boxes = Vec::new();
+        for quad in window.painted_quads() {
+            let area = quad.bounds;
+            let sides = [area.left(), area.top(), area.right(), area.bottom()];
+            let sides = sides.map(|side| side.as_f32() / scale);
+            if quad.border_color.a > 0. && !boxes.contains(&sides) {
+                boxes.push(sides);
+            }
+        }
+        boxes
+    })
+}
+
+#[gpui::test]
+fn the_ring_of_a_link_lies_around_its_letters(cx: &mut TestAppContext) {
+    // The letters are from x = 24 to x = 54.
+    let ring = [[21., 14., 57., 27.], [22., 15., 56., 26.]];
+    assert_eq!(ring_of_link(cx, "terms", 40.), ring);
+}
+
+#[gpui::test]
+fn a_link_in_two_distant_rows_has_two_rings(cx: &mut TestAppContext) {
+    let first = [[21., 14., 57., 27.], [22., 15., 56., 26.]];
+    let second = [[-3., 54., 39., 67.], [-2., 55., 38., 66.]];
+    let rings = [first, second].concat();
+    assert_eq!(ring_of_link(cx, "terms of use", 40.), rings);
+}
+
+/// The line around both rows is not a box.
+#[gpui::test]
+fn close_rows_of_a_link_have_no_rings_of_their_own(cx: &mut TestAppContext) {
+    assert!(ring_of_link(cx, "terms of use", 10.).is_empty());
 }
 
 fn marked(text: &str, bold: bool) -> TextSpan {

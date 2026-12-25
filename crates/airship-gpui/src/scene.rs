@@ -15,7 +15,7 @@ use airship::{
 use airship_scene_view::{
     HostNeed, HostStyle, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent,
 };
-use airship_ui::{ImageLoader, Scheme};
+use airship_ui::ImageLoader;
 use futures::{FutureExt, future::BoxFuture};
 use gpui::{AnyView, App, AppContext, Entity, Global, SharedString, Window};
 use serde_json::{Map, Value};
@@ -121,17 +121,14 @@ pub(crate) fn open(
     let user = user.as_ref().map_or("", |id| id.as_str());
     let mut options = SceneOptions::new(format!("{}:{user}", message.id), window);
     let locale = airship.locale().get();
-    options.environment.direction = direction(&locale);
+    let chosen = sdk.hooks.layout_direction;
+    options.environment.direction = chosen.unwrap_or_else(|| direction(&locale));
     options.environment.locale = locale.to_string();
     options.environment.breakpoints = sdk.hooks.breakpoints;
-    if let Some(scheme) = sdk.hooks.scheme {
-        options.environment.dark_mode = scheme == Scheme::Dark;
-        options.follows_appearance = false;
-    }
     cx.new(|cx| SceneView::new(layout, options, services, window, cx))
 }
 
-pub(crate) fn direction(locale: &Locale) -> LayoutDirection {
+fn direction(locale: &Locale) -> LayoutDirection {
     if RIGHT_TO_LEFT.contains(&locale.language()) {
         LayoutDirection::RightToLeft
     } else {

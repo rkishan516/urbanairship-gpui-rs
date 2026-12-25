@@ -14,7 +14,7 @@ pub struct HostStyle {
     /// inside, and the layouts that work as a checkbox, a radio button or a toggle. Label
     /// buttons, links and form controls keep [`FocusRing::Auto`].
     pub button_focus_ring: FocusRing,
-    /// Always use these colours. `None` follows the window. Read when a scene opens, so a change
-    /// counts for the next one.
+    /// Whether scenes are light or dark. `None` for what the window is when a scene opens. Read
+    /// only then, so a change counts for the next scene.
     pub scheme: Option<Scheme>,
 }

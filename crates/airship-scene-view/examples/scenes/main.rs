@@ -140,7 +140,6 @@ impl Picker {
             return;
         };
         let mut options = SceneOptions::new("example", window);
-        options.follows_appearance = false;
         options.environment.dark_mode = self.is_dark;
         let services = self.services.clone();
         let scene = cx.new(|cx| SceneView::new(layout.into(), options, services, window, cx));

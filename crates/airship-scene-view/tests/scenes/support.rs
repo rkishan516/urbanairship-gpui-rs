@@ -17,8 +17,8 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
     AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Quad, ScaledPixels, ScrollDelta, ScrollEvent, SharedString, Size,
-    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb, size,
+    MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta, ScrollEvent, SharedString,
+    Size, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 
@@ -549,5 +549,54 @@ impl Scene<'_> {
             ..Default::default()
         });
         self.cx.run_until_parked();
+    }
+}
+
+/// One line around a box: its colour, its width, and how far its outer edge is outside the box.
+pub type Line = (u32, f32, f32);
+
+/// The ring of a browser, the lowest line first.
+pub const BROWSER_RING: [Line; 2] = [(0xffffff, 2., 2.), (0x101010, 2., 1.)];
+
+impl Scene<'_> {
+    /// The lines that run around the box at the same distance on all sides, with round corners
+    /// and nothing in them.
+    pub fn lines_around(&mut self, selector: &'static str) -> Vec<Line> {
+        let bounds = self.at(selector);
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let bounds = bounds.scale(scale);
+            let mut lines = Vec::new();
+            for quad in window.painted_quads() {
+                let reach = bounds.origin.x - quad.bounds.origin.x;
+                let width = quad.border_widths.top.max(quad.border_widths.left);
+                let is_around = reach.as_f32().abs() <= 4. * scale
+                    && quad.bounds == bounds.dilate(reach)
+                    && quad.background.is_transparent();
+                if !is_around || width.as_f32() == 0. || quad.border_color.a == 0. {
+                    continue;
+                }
+                let color = u32::from(Rgba::from(quad.border_color)) >> 8;
+                let line = (color, width.as_f32() / scale, reach.as_f32() / scale);
+                // A line with round corners is painted in pieces.
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+            lines
+        })
+    }
+
+    /// Whether the line around some box shows at `position`.
+    pub fn shows_line_at(&mut self, position: Point<Pixels>) -> bool {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let mut quads = window.painted_quads().into_iter();
+            quads.any(|quad| {
+                quad.border_widths.top.as_f32() > 0.
+                    && quad.content_mask.bounds.contains(&at)
+                    && quad.bounds.contains(&at)
+            })
+        })
     }
 }

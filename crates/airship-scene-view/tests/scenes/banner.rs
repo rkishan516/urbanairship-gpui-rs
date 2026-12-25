@@ -147,7 +147,7 @@ fn the_app_stays_usable_beside_a_banner(cx: &mut TestAppContext) {
     assert!(!scene.is_dismissed(), "the key was for the app");
 }
 
-fn message(extra: Value) -> AirshipLayout {
+pub fn message(extra: Value) -> AirshipLayout {
     let display = json!({
         "heading": { "text": "Sale" }, "body": { "text": "Today only" }, "placement": "top",
         "buttons": [{

@@ -12,7 +12,7 @@ use airship_core::{CoreContext, Runtime, SystemClock, Transport};
 use airship_gpui::{
     Action, ActionContext, Airship, AttributeValue, Config, Credential, CustomEvent,
     DisplayDelegate, Feature, FeatureSet, Locale, MemoryStorage, MessageDetails, Options,
-    ScheduleState, Site, ui::Scheme,
+    ScheduleState, Site, scene_view::HostStyle,
 };
 use async_trait::async_trait;
 use futures::future::{Either, select};
@@ -188,7 +188,7 @@ impl Session {
     pub fn start(
         config: Config,
         transport: Arc<dyn Transport>,
-        scheme: Scheme,
+        style: HostStyle,
         started: Instant,
         asked: impl Fn(&'static str, Value) + Clone + 'static,
         cx: &mut App,
@@ -205,12 +205,17 @@ impl Session {
         .map_err(not_started)?;
         let (opened, shared) = (asked.clone(), asked);
         let options = Options::with_core(core)
-            .scheme(scheme)
+            .host_style(move |_, _| style)
             .on_open_url(move |url, is_clicked, _| {
                 opened("app_open_url", json!({"url": url, "clicked": is_clicked}));
                 true
             })
             .on_share(move |text, _| shared("app_share", json!({"text": text})));
+        // Not only scenes are light or dark.
+        let options = match style.scheme {
+            Some(scheme) => options.scheme(scheme),
+            None => options,
+        };
         let airship = airship_gpui::init(options, cx).map_err(not_started)?;
         airship
             .actions()
@@ -580,7 +585,15 @@ mod tests {
         let transport = MockTransport::new(|_| json_response(200, json!({})));
         let session = cx.update(|cx| {
             let asked = |_, _| {};
-            Session::start(config, transport, Scheme::Light, Instant::now(), asked, cx).unwrap()
+            Session::start(
+                config,
+                transport,
+                HostStyle::default(),
+                Instant::now(),
+                asked,
+                cx,
+            )
+            .unwrap()
         });
 
         let copy = Map::from_iter([("clipboard_action".to_owned(), json!("A text"))]);
