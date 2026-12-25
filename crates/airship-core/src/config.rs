@@ -17,6 +17,10 @@ pub enum Site {
     /// `apiUrl` is to the Web SDK: the custom domain whose reverse proxy passes all of its
     /// traffic on to Airship. A mock server is one too. [`ConfigBuilder::build`] refuses a URL
     /// with a path, because Airship does not support a proxy that only has part of a domain.
+    ///
+    /// Airship's support has to commit the custom domain to the project. Without that step Airship
+    /// can name another host in the URL of a deferred flag, a deferred message or an audience
+    /// check. No request goes there, because it would carry the app credential.
     Custom(Url),
 }
 
@@ -99,7 +103,9 @@ pub struct Config {
     pub data_collection_opt_in: bool,
     /// Features that are on before the user changes anything.
     pub enabled_features: FeatureSet,
-    /// Keeps `Feature::Analytics` off for good. Nothing can turn it on at runtime.
+    /// Keeps `Feature::Analytics` off for good. A call that would turn it on, alone or with other
+    /// features, fails with `Error::AnalyticsDisabled` and changes nothing.
+    /// `set_data_collection_enabled(true)` is such a call.
     pub disable_analytics: bool,
     pub in_app_automation_enabled: bool,
     pub start_in_paused_state: bool,
@@ -115,7 +121,8 @@ pub struct Config {
     pub request_timeout: Duration,
     /// When true, a custom event that is tracked while there is no channel waits for one and is
     /// sent then. When false, tracking it fails with `Error::MissingChannel`, as the Web SDK
-    /// refuses a custom event while no channel is registered.
+    /// refuses a custom event while no channel is registered. An event waits in both cases while
+    /// the SDK replaces a channel that the server lost.
     pub custom_events_wait_for_channel: bool,
 }
 
@@ -182,7 +189,8 @@ impl ConfigBuilder {
         remote_data_refresh_interval: Duration,
         request_timeout: Duration,
         /// Lets a custom event that is tracked while there is no channel wait for one. Without
-        /// it the event is refused with `Error::MissingChannel`, as on the web.
+        /// it the event is refused with `Error::MissingChannel`, as on the web, unless the SDK is
+        /// replacing a channel that the server lost.
         custom_events_wait_for_channel: bool,
     }
 

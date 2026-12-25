@@ -75,6 +75,10 @@ impl Identity for AirshipIdentity {
         self.channel.id()
     }
 
+    fn has_channel(&self) -> bool {
+        self.channel.exists()
+    }
+
     fn is_channel_expected(&self) -> bool {
         self.channel.is_expected()
     }

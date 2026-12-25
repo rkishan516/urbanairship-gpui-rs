@@ -50,7 +50,7 @@ Every request here is JSON and carries the app credential, except for two that c
 - `set_tags: true` with `tags` replaces the device tags. It is sent once in an update after the tags feature was turned off while the server may have known device tags, normally with an empty list. It also restores the tags on a channel that replaces another one. All other device tag changes go through the edit endpoint, as group `device`.
 - The payload is sent again when it differs from the last accepted one, and otherwise every 24 hours.
 - Unconfirmed: whether the server accepts `browser_name: "unknown"` and a missing `browser_version` for a client that is not a browser.
-- 409 to an update means the channel can no longer be used. A new one is created at once, as the Android SDK does. Any other refusal is not repeated until the payload changes or 24 hours pass.
+- 409 to an update means the channel can no longer be used. A new one is created at once, as the Android SDK does. Custom events tracked before it exists wait for it. Any other refusal is not repeated until the payload changes or 24 hours pass.
 - A creation that is accepted without `ok` or a channel id is repeated twice, then given up until the app asks for a channel again. Unconfirmed: when the server answers like this.
 - Unconfirmed: whether the server answers 409 or something else for a channel it has deleted.
 

@@ -89,6 +89,11 @@ pub struct AudienceOverrides {
 #[async_trait]
 pub trait Identity: Send + Sync + 'static {
     fn current_channel_id(&self) -> Option<ChannelId>;
+    /// Whether this installation has a channel. It still does while the SDK replaces one that the
+    /// server lost, although [`Self::current_channel_id`] is `None` then.
+    fn has_channel(&self) -> bool {
+        self.current_channel_id().is_some()
+    }
     /// Whether there is a channel, or one is being created. Without that, whoever waits for the
     /// channel or a contact may wait for as long as the app runs.
     fn is_channel_expected(&self) -> bool {
