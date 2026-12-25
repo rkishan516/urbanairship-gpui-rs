@@ -280,6 +280,7 @@ impl Render for RemoteImage {
         self.animate(cx);
         let mut root = div()
             .id("image")
+            .debug_selector(|| "image".into())
             .role(Role::Image)
             .when_some(self.alt.clone(), |root, alt| root.aria_label(alt))
             .relative()

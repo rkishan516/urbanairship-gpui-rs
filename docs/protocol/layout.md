@@ -140,8 +140,9 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
 
-Media fits: `center_inside` shows all of it, `center_crop` fills and crops, `fit_crop` fills and crops
-around `position`, `center` keeps the natural size.
+Media fits: `center_inside` shows all of it as large as its box allows, `center_crop` fills and crops,
+`fit_crop` fills and crops around `position`. `center` is the same as `center_inside` on web, and keeps
+the natural size on Android.
 
 `custom_view` properties reach a web app as strings; here they keep their JSON types.
 
