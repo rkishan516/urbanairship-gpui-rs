@@ -173,7 +173,7 @@ Beside its own keys, a predicate sees:
 | `$video.current` | `playing`, `muted`. Both true without a controller, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
 | `$grids.current.conditions` | the values that `grid_state` picked for the grid's width |
-| `$ai.current.text_input_inference` | always false here |
+| `$ai.current.text_input_inference` | absent until the host sends `TextInferenceChanged`, as on web. Then whether the app's model can be used. |
 | `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
 
 State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
@@ -256,6 +256,22 @@ and one that was left alone does not replace it.
 Submitting emits, in this order where present, the form result report, `SetAttributes` and
 `RegisterChannels`. `email_registration` and `locales[].registration` say how to register;
 `registration_overrides.email[]` can change that by state. A valid form without any answer is submitted too, with empty `children`.
+
+A `dropdown_input` holds one choice. Its `options` are a list, the name of a preset,
+`{"type": "preset", "preset"}`, or `{"options"}` with or without a `type`. `selection_mode` is not
+read. A dropdown that is not required starts with an entry that takes the answer back
+(`OptionCleared`). A cleared dropdown is reported as `single_choice` with the value `""`.
+
+A text input of type `text`, `text_multiline` or `number` inside a form may have `ai_inference`
+`{prompt, output_schema, additional_context?, subject_hints?}`. It does nothing until the host sends
+`TextInferenceChanged`, because Web SDK 2.25.2 does not read the key. After that the scene emits `InferFromText`
+2 s after the last keystroke, or at once when a button waits, and the host answers with
+`TextInferred`. The field then has `status.ai` in state, `{"status": "complete", "result"}` or
+`{"status": "failed"}`, and the form result has `ai_inference` beside the value of the field,
+`{"result": "success", "output"}` with only the parts of the output whose schema says
+`"x-ua-report-property": true` (no `output` when there is none), or `{"result": "failed"}`. An output
+that does not fit the schema counts as failed. Only a real answer is kept for its text. While the
+host says that the model cannot be used, the field is `failed` at once and the form does not wait.
 
 ## Reports
 
@@ -349,10 +365,10 @@ iOS has no default duration and a black modal. Media in a card reaches both side
   has 18 views on top of each other. The views around an async view count for its content too.
 - In immediate mode a field whose check failed keeps its error until the next try, and does not go
   back to pending.
-- Not supported: AI inference on text inputs (`ai_inference` is ignored), subscription list
-  controllers, orientation lock, dropdowns with several choices, markdown links around email
+- Not supported: subscription list controllers, orientation lock, markdown links around email
   addresses without `mailto:`.
 
 Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
 whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
-`AsyncViewError` handling of redirects.
+`AsyncViewError` handling of redirects; whether web reports a dropdown that was set back to its
+first entry as `single_choice` with the value `""` or leaves it out.
