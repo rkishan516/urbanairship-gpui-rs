@@ -340,18 +340,21 @@ impl SceneState {
             },
             ..Origin::default()
         };
-        let has_timed_out = resolution == Resolution::TimedOut;
+        // The web SDK reports every end of a scene like this, a button or a
+        // timeout too. Only the classic messages tell them apart.
+        let resolution = if self.layout.legacy.is_some() {
+            resolution
+        } else {
+            Resolution::UserDismissed
+        };
         let report = Report::Resolved {
             resolution,
             display_time: self.clock.saturating_sub(self.displayed_at),
         };
         self.report(report, &origin);
-        // The web SDK sends no summary for a message that timed out.
-        if !has_timed_out {
-            for pager in 0..self.pagers.len() {
-                if let Some(summary) = self.pagers[pager].summary(self.clock) {
-                    self.report(summary, &origin);
-                }
+        for pager in 0..self.pagers.len() {
+            if let Some(summary) = self.pagers[pager].summary(self.clock) {
+                self.report(summary, &origin);
             }
         }
         self.effects.push(SceneEffect::Dismiss { cancel });

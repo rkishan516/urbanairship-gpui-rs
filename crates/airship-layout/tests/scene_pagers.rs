@@ -137,7 +137,7 @@ fn a_summary_lists_the_pages_with_their_times() {
         [
             json!(["in_app_button_tap", { "button_identifier": "close" }]),
             json!(["in_app_resolution", { "resolution": {
-                "type": "button_click", "button_id": "close", "display_time": "3.750",
+                "type": "user_dismissed", "display_time": "3.750",
             } }]),
             json!(["in_app_pager_summary", {
                 "pager_identifier": "tour",
@@ -495,11 +495,55 @@ fn a_page_offers_commands_to_assistive_technology() {
     assert_eq!(page_of(&stage), 1);
 }
 
+/// Measured in the Web SDK 2.25.2, for a banner whose time ran out too.
 #[test]
-fn a_scene_that_timed_out_has_no_summary() {
-    let mut stage = Stage::new(controller(pager(vec![plain("one")]), vec![]));
-    stage.send(SceneEvent::DismissRequested(Resolution::TimedOut));
-    assert_eq!(stage.take_report_types(), ["in_app_resolution"]);
+fn however_a_scene_ends_it_reports_a_dismissal_and_a_summary() {
+    let close = |behavior| button("close", json!({ "button_click": [behavior] }));
+    let tapped = |stage: &mut Stage| stage.tap("close");
+    let asked =
+        |resolution| move |stage: &mut Stage| stage.send(SceneEvent::DismissRequested(resolution));
+    type End = Box<dyn FnOnce(&mut Stage)>;
+    let ends: Vec<(&str, Value, End)> = vec![
+        ("dismiss", close("dismiss"), Box::new(tapped)),
+        ("cancel", close("cancel"), Box::new(tapped)),
+        (
+            "past the last page",
+            close("pager_next_or_dismiss"),
+            Box::new(tapped),
+        ),
+        (
+            "Escape",
+            close("dismiss"),
+            Box::new(asked(Resolution::UserDismissed)),
+        ),
+        (
+            "time",
+            close("dismiss"),
+            Box::new(asked(Resolution::TimedOut)),
+        ),
+    ];
+    for (name, button, end) in ends {
+        let mut stage = Stage::new(controller(pager(vec![plain("one")]), vec![button]));
+        stage.wait(1.5);
+        end(&mut stage);
+        let mut reports = stage.take_reports();
+        reports.retain(|it| it[0] != "in_app_button_tap");
+        assert_eq!(
+            reports,
+            [
+                json!(["in_app_resolution", { "resolution": {
+                    "type": "user_dismissed", "display_time": "1.500",
+                } }]),
+                json!(["in_app_pager_summary", {
+                    "pager_identifier": "tour",
+                    "viewed_pages": [
+                        { "page_identifier": "one", "page_index": 0, "display_time": "1.500" },
+                    ],
+                }]),
+            ],
+            "{name}"
+        );
+    }
 }
 
 #[test]

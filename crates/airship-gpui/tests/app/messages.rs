@@ -27,7 +27,7 @@ fn a_click_on_a_message_closes_it_and_reaches_the_server(cx: &mut TestAppContext
     let taps = app.until_events("in_app_button_tap", 1);
     assert_eq!(taps[0]["data"]["button_identifier"], "see_deals");
     let resolutions = app.until_events("in_app_resolution", 1);
-    assert_eq!(resolution_types(&resolutions), ["button_click"]);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
     assert_eq!(app.server.events_of_type("in_app_display").len(), 1);
 
     app.open_screen("home");
@@ -76,7 +76,7 @@ fn closing_the_window_closes_the_message_in_it(cx: &mut TestAppContext) {
     let resolutions = app.until_events("in_app_resolution", 2);
     assert_eq!(
         resolution_types(&resolutions),
-        ["user_dismissed", "button_click"]
+        ["user_dismissed", "user_dismissed"]
     );
 }
 
@@ -92,7 +92,7 @@ fn a_message_waits_for_the_first_window(cx: &mut TestAppContext) {
     (app.page, app.window) = (page, window);
     app.click("see_deals");
     let resolutions = app.until_events("in_app_resolution", 1);
-    assert_eq!(resolution_types(&resolutions), ["button_click"]);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
 }
 
 #[gpui::test]

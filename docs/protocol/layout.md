@@ -205,8 +205,7 @@ not in list order, then actions. In `actions`, `platform_action_overrides.web` r
 null removes one.
 
 A button tap clears the focus, validates the form if any outcome needs it and stops when that fails,
-reports the tap, submits, and runs the rest. A dismissal by a button resolves as `button_click`, any
-other as `user_dismissed`. Form outcomes outside a button do nothing.
+reports the tap, submits, and runs the rest. Form outcomes outside a button do nothing.
 
 `enabled` lists what must hold: `form_validation`, `form_submission`, `pager_next`, `pager_previous`.
 
@@ -282,7 +281,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | Event | Body |
 | --- | --- |
 | `in_app_display` | `{}` |
-| `in_app_resolution` | `{"resolution": {"type": "button_click", "button_id": "b", "display_time": "1.200"}}`, or type `message_click`, `user_dismissed`, `timed_out` |
+| `in_app_resolution` | `{"resolution": {"type": "user_dismissed", "display_time": "1.200"}}`. Older messages also have `button_click` with a `button_id`, `message_click` and `timed_out` |
 | `in_app_button_tap`, `in_app_gesture`, `in_app_page_action` | `button_identifier`, `gesture_identifier`, `action_identifier`, each with an optional `reporting_metadata` |
 | `in_app_page_view` | `pager_identifier`, `page_identifier`, `page_index`, `page_count`, `viewed_count`, `completed`, `page_history[]` with the pages before this one, as in `viewed_pages` |
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
@@ -300,8 +299,10 @@ or the `registration` of the chosen country. Web 2.25.2 and Android add it too. 
 the inputs of a nested form, whose addresses it does not register. This registers them, as Android
 does, and reports them with it. View state never has `registration` or `ai_inference`.
 
-The page view goes out before the completion it causes. A dismissal reports the resolution, then a
-summary for each pager. A timeout has no summaries.
+The page view goes out before the completion it causes. However a scene ends, by a button that
+dismisses or cancels, a step past the last page, Escape, a press outside or the timeout of a banner, it
+resolves as `user_dismissed` without a `button_id`, followed by a summary for each pager. Web 2.25.2
+does the same.
 
 The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
 and `form {identifier, submitted, type, response_type}`. The button of a tap is only in

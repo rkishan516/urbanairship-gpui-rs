@@ -60,7 +60,7 @@ fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
     scene.wait(2.9);
     assert_eq!(resolution(&mut scene), None);
     scene.wait(0.2);
-    let expected = json!({ "type": "timed_out", "display_time": "3.000" });
+    let expected = json!({ "type": "user_dismissed", "display_time": "3.000" });
     assert_eq!(resolution(&mut scene), Some(expected));
     assert!(!scene.is_dismissed(), "it slides out first");
     scene.wait(0.5);

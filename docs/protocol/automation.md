@@ -302,14 +302,16 @@ current one. The members below are added next to `id`.
 
 A resolution is `{"type": "...", "display_time": "2.000"}`, in seconds with three decimals, as a string. Types are
 `button_click` (with `button_id`), `user_dismissed`, `timed_out`, `interrupted`, `control`,
-`message_click`, `variant_control` and `variant_miss`. The Android and iOS SDKs
+`message_click`, `variant_control` and `variant_miss`. Every scene that was shown ends as
+`user_dismissed`, as on web 2.25.2. Only older messages have `button_click`, `timed_out` and
+`message_click`. The Android and iOS SDKs
 send the last three, no web bundle names them, and whether the server takes them from web is
 unconfirmed. Those for messages nobody saw to
 their end (`interrupted`, `control` and the variant ones) have a time of `"0.000"` and carry no layout
 context.
 
 `in_app_pager_completed` follows the page view that completes the pager. One summary per pager
-follows the resolution, except after `timed_out`. A page in `viewed_pages` and `page_history` is
+follows the resolution. A page in `viewed_pages` and `page_history` is
 `{"page_identifier": "a", "page_index": 0, "display_time": "3.000"}`.
 
 ```json

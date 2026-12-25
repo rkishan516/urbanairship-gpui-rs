@@ -248,7 +248,7 @@ fn a_button_reports_then_acts_then_dismisses_the_scene() {
     assert_eq!(
         report.body(),
         json!({ "resolution": {
-            "type": "button_click", "button_id": "buy", "display_time": "2.500"
+            "type": "user_dismissed", "display_time": "2.500"
         } })
     );
     assert_eq!(effects[3], SceneEffect::Dismiss { cancel: false });
@@ -318,7 +318,7 @@ fn a_banner_times_out() {
     };
     assert_eq!(
         report.body(),
-        json!({ "resolution": { "type": "timed_out", "display_time": "7.000" } })
+        json!({ "resolution": { "type": "user_dismissed", "display_time": "7.000" } })
     );
     assert_eq!(effects[1], SceneEffect::Dismiss { cancel: false });
 }
