@@ -11,6 +11,7 @@ use gpui::{
 use super::{
     LinkPress, SpanStyle, TextSpan,
     layout::{Flow, Mark, Run, Source, TextPlace},
+    placement,
 };
 use crate::{focus_ring::FocusRing, font_features};
 
@@ -390,7 +391,7 @@ impl Element for RichTextElement {
             window.paint_quad(mark);
         }
         let words = flow.segments();
-        let words = words.map(|(at, line, height)| (bounds.origin + at, line, height));
+        let words = words.map(|(at, line)| (bounds.origin + at, line));
         match &self.selection {
             Some(selection) => {
                 let words: Vec<_> = words.collect();
@@ -424,9 +425,15 @@ impl Element for RichTextElement {
     }
 }
 
-type Words<'a> = (Point<Pixels>, &'a ShapedLine, Pixels);
+/// Where the baseline of a line starts, and the line.
+type Words<'a> = (Point<Pixels>, &'a ShapedLine);
 
-fn paint_words((origin, line, height): Words<'_>, window: &mut Window, cx: &mut App) {
+fn paint_words((start, line): Words<'_>, window: &mut Window, cx: &mut App) {
+    let scale = window.scale_factor();
+    let baseline = px(placement::painted(start.y.as_f32() * scale) / scale);
+    // In a row as high as this, GPUI puts the baseline at the ascent of the line.
+    let height = line.ascent + line.descent;
+    let origin = point(start.x, baseline - line.ascent);
     // A glyph that cannot be painted is skipped. The rest of the text still is.
     line.paint(origin, height, TextAlign::Left, None, window, cx)
         .ok();
@@ -462,8 +469,8 @@ fn paint_selected(
         }
         window.paint_quad(fill(area, selection.background));
         window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            for (at, line, height) in &row.words {
-                paint_words((origin + *at, line, *height), window, cx);
+            for (at, line) in &row.words {
+                paint_words((origin + *at, line), window, cx);
             }
         });
         top = area.bottom();

@@ -268,14 +268,14 @@ fn ring_of_link(cx: &mut TestAppContext, text: &'static str, row: f32) -> Vec<[f
 #[gpui::test]
 fn the_ring_of_a_link_lies_around_its_letters(cx: &mut TestAppContext) {
     // The letters are from x = 24 to x = 54.
-    let ring = [[21., 14., 57., 27.], [22., 15., 56., 26.]];
+    let ring = [[21., 10., 57., 30.], [22., 11., 56., 29.]];
     assert_eq!(ring_of_link(cx, "terms", 40.), ring);
 }
 
 #[gpui::test]
 fn a_link_in_two_distant_rows_has_two_rings(cx: &mut TestAppContext) {
-    let first = [[21., 14., 57., 27.], [22., 15., 56., 26.]];
-    let second = [[-3., 54., 39., 67.], [-2., 55., 38., 66.]];
+    let first = [[21., 10., 57., 30.], [22., 11., 56., 29.]];
+    let second = [[-3., 50., 39., 70.], [-2., 51., 38., 69.]];
     let rings = [first, second].concat();
     assert_eq!(ring_of_link(cx, "terms of use", 40.), rings);
 }
@@ -323,13 +323,12 @@ fn marks(cx: &mut VisualTestContext) -> Vec<[f32; 6]> {
     marks
 }
 
-/// The letters of the test font are 13 px high at this size, in a row of 20. They are 3 px too
-/// low, as that font gives its depth below the baseline as a negative number.
+/// The letters of the test font are 27 device pixels high at this size, in a row of 40.
 #[gpui::test]
 fn a_mark_is_as_high_as_the_letters_and_round_only_at_its_ends(cx: &mut TestAppContext) {
     let one = vec![span("a "), marked("bc ", false), marked("de", true)];
     let (_, cx) = page(cx, one, false);
-    assert_eq!(marks(cx), [[12., 6.5, 30., 13., 4., 4.]]);
+    assert_eq!(marks(cx), [[12., 3., 30., 13.5, 4., 4.]]);
 }
 
 /// As in a browser, the space at which the row breaks belongs to the mark.
@@ -338,8 +337,8 @@ fn a_mark_over_two_rows_has_its_corners_at_the_first_and_the_last_letter(cx: &mu
     let spans = vec![span("a "), marked("seventeen letters here", false)];
     let (_, cx) = page(cx, spans, false);
     let rows = [
-        [12., 6.5, 18. * 6., 13., 4., 0.],
-        [0., 26.5, 4. * 6., 13., 0., 4.],
+        [12., 3., 18. * 6., 13.5, 4., 0.],
+        [0., 23., 4. * 6., 13.5, 0., 4.],
     ];
     assert_eq!(marks(cx), rows);
 }
@@ -403,13 +402,34 @@ fn underlined(text: &str) -> TextSpan {
     TextSpan::new(text.to_owned(), style)
 }
 
+/// The baselines are at 23, 52, 80.5 and 109.5 px. The letters of the test font reach 1.025 of
+/// the size up and 0.275 down, and a pixel is two device pixels. GPUI draws the line 4 px above
+/// the baseline, as the font gives its depth as a negative number.
+#[gpui::test]
+fn the_rows_of_a_text_have_their_baselines_at_device_pixels(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let text = RichText::new("text", [underlined("a\nb\nc\nd")]);
+            let text = text.text_size(px(24.)).line_height(relative(1.2));
+            div()
+                .debug_selector(|| "text".into())
+                .child(text)
+                .into_any_element()
+        },
+    );
+    let tops: Vec<_> = lines(cx).0.into_iter().map(|line| line.0).collect();
+    assert_eq!(tops, [19., 48., 76.5, 105.5]);
+}
+
 /// A browser counts what it adds after the last character too.
 #[gpui::test]
 fn letter_spacing_makes_a_text_longer_by_as_much_for_each_character(cx: &mut TestAppContext) {
     let (stage, cx) = page(cx, vec![underlined("ten "), underlined("letter")], false);
     for (spacing, width) in [(0., 60.), (1., 70.), (-1., 50.), (0.5, 65.)] {
         set_spacing(&stage, spacing, cx);
-        assert_eq!(lines(cx), (vec![(15., width)], LINE), "{spacing}");
+        assert_eq!(lines(cx), (vec![(12., width)], LINE), "{spacing}");
     }
 }
 
