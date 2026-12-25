@@ -111,6 +111,8 @@ With any limit and a tree, `compare.py` also ends with 1 when the letters of a t
 
 `compare.py` judges each word of a text on its own too, because one word of a long label is too little of it to show in the whole. It reports the worst word with its place. A word has another shape when more than 17 percent of its ink lies elsewhere, and `--max-ink-distance` holds for its colour. In 645 words that the Web SDK and `scene_shot` drew alike none was told: at most 16.8 percent of the ink lay elsewhere, and the ink was at most 17 off. Then one word at a time was changed in 287 places. A missing word was told in all of them, and a colour 40 off or more in 756 of 757 trials. A bold word was told in 79 percent, an italic one in 82 percent.
 
+With `--max-ink-distance` and a tree, `compare.py` also ends with 1 when a mark that has no node is in one picture only or has another colour, such as a dot on the ground or the thumb of a scroll bar. The line gives its place and size. A mark is told from 5 by 5 pixels on. In 40 pairs of pictures of the Web SDK and `scene_shot` it named only the button of two scenes, which stood at another height because a text broke its lines at another word.
+
 The limit of 32 was measured with 150 texts that the Web SDK and `scene_shot` painted in the same colour, dark on light and light on dark, in labels and buttons and in three fonts, and with 11 scenes of the fixtures. The ink was at most 17 off in labels and buttons, and 24 in a dropdown, whose arrow the two draw differently. `scene_shot` smooths its letters in thirds of a pixel, which gives them coloured edges. `compare.py` takes the hue from three pixels of a row together, where these edges cancel out. Letters whose real colour was 40 off in one channel were over the limit in 73 of 75 texts, and 30 and 31 off in the other two. With 60 they were 49 off or more in all 75.
 
 ## Draw many scenes
@@ -307,7 +309,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
 | `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what was chosen or typed, else its name. A control without an accessible name has an empty text |
-| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there. A scroll bar has `null` for both, and only `compare.py` sees its colours |
+| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there. A scroll bar has `null` for both, and only `compare.py` sees the colour of its thumb |
 | `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
@@ -344,6 +346,8 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 
 `pictures` lists the images and the small controls. `share` is the part of the `pixels` of each that shows something else. A pixel does when it is more than 32 away from every colour that the other picture has there or one pixel around. An image is first smoothed by the mean of 3x3 pixels.
 
+`marks` lists the places outside the texts, the icons, the images and the small controls where at least 5 by 5 pixels show something else. `max` is the furthest that a pixel is off.
+
 `verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
 
 ## `treediff.py` reference
@@ -376,6 +380,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
 - `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size, weight or slant shows in the letters that `compare.py` judges. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
 - A detail that covers less than 2 percent of an image or of a small control can be missing without a word from `compare.py`.
+- A mark without a node that is less than 5 pixels wide or high can be missing, or have another colour, without a word from `compare.py`. `--max-other-share` still counts its pixels.
 - One bold or italic word in a text can pass without a word from `compare.py` when it is as wide as the plain one. A line through or under a single word is told from 24 pixels of length on. Words of less than 8 pixels are judged together with a neighbour.
 - The letters of a text that does not stand on one flat colour are not judged. The arrow of a dropdown is not judged on its own.
 - A wrong colour on less than half of a button counts as its letters. `--max-ink-distance` sees it, `--max-other-share` does not.

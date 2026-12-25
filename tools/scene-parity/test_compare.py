@@ -699,6 +699,32 @@ class Pictures(unittest.TestCase):
 
         self.assertLess(report["pictures"][0]["share"], 0.02, err)
 
+    def test_a_mark_that_no_node_names_is_above(self):
+        shown = self.save("tree.json", tree(("label", 24, 12, 40, 12, True)))
+        bar = (90, 20, 9, 40)
+        for one, other, place in (
+            (picture((60, 50, 6, 6, (0, 120, 215))), picture(), (60, 50, 6, 6)),
+            (picture(), picture((60, 50, 6, 6, (0, 120, 215))), (60, 50, 6, 6)),
+            (picture((*bar, (128, 128, 128))), picture((*bar, (190, 128, 128))), bar),
+        ):
+            with self.subTest(place=place):
+                code, report, err = self.compare(
+                    one, other, "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+                self.assertEqual(code, 1, err)
+                x, y, w, h = place
+                self.assertIn(f"something else is drawn in {w}x{h} at {x},{y}", err)
+                self.assertEqual([[mark[side] for side in "xywh"] for mark in report["marks"]],
+                                 [list(place)])
+
+    def test_a_block_one_pixel_off_is_no_mark(self):
+        shown = self.save("tree.json", tree(("label", 24, 12, 40, 12, True)))
+        code, report, err = self.compare(
+            picture((60, 40, 20, 20, (0, 120, 215))), picture((61, 41, 20, 20, (0, 120, 215))),
+            "--reference-tree", shown, "--max-ink-distance", "32",
+        )
+        self.assertEqual((code, report["marks"]), (0, []), err)
+
     def test_words_over_a_picture_are_not_part_of_it(self):
         shown = self.save("tree.json", tree(
             ("image", 20, 10, 80, 60, True), ("label", 30, 20, 40, 20, True),

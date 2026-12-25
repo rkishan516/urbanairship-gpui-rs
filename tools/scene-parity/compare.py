@@ -50,6 +50,9 @@ PICTURE_DISTANCE = 32
 # detailed picture smaller mix its pixels in different ways.
 PICTURE_MEAN = 1
 PICTURE_SHARE = 0.02
+# The smallest square of something else, outside all that is judged on its own, that is a mark. The
+# edge of a shape that lies a pixel off, and its corner with another curve, are thinner.
+MARK_SIDE = 5
 # Under a text that can be judged, one colour covers at least this share of the rectangle.
 FLAT_SHARE = 0.5
 # The edge of the mark behind some words is mixed with what is around it.
@@ -399,6 +402,29 @@ def faults_of_pictures(pictures):
     for node in pictures:
         if node["share"] > PICTURE_SHARE:
             yield f'{name_of(node)} shows something else in {node["share"]:.1%} of its pixels'
+
+
+def find_marks(trees, judged, reference, candidate):
+    """The spots where the pictures show something else and no node is there to be judged, such as
+    the thumb of a scroll bar."""
+    beyond = out_of_reach(reference, candidate, judged.size)
+    beyond.paste(0, judged)
+    draw = ImageDraw.Draw(beyond)
+    for tree in trees:
+        for _node, (x, y, w, h) in shown(tree, PICTURE_KINDS):
+            draw.rectangle((x - 1, y - 1, x + w, y + h), fill=0)
+    differs = beyond.point([0 if value <= PICTURE_DISTANCE else 255 for value in range(256)])
+    thick = differs.filter(ImageFilter.MinFilter(MARK_SIDE)).filter(
+        ImageFilter.MaxFilter(MARK_SIDE)
+    )
+    return find_clusters(beyond, thick, None, PICTURE_DISTANCE)
+
+
+def faults_of_marks(marks, max_ink_distance):
+    for mark in marks:
+        if max_ink_distance is not None and mark["max"] > max_ink_distance:
+            yield (f'something else is drawn in {mark["w"]}x{mark["h"]} at '
+                   f'{mark["x"]},{mark["y"]}, up to {mark["max"]} off')
 
 
 def inside(kind, place, picture):
@@ -843,8 +869,8 @@ def arguments(argv):
     parser.add_argument("--max-other-share", type=float, metavar="SHARE",
                         help="exit 1 when more than this share of the other pixels differs")
     parser.add_argument("--max-ink-distance", type=int, metavar="N",
-                        help="exit 1 when the colour of a text is further off than this, of 255, "
-                             "or only one picture has the text")
+                        help="exit 1 when the colour of a text or a mark is further off than this, "
+                             "of 255, or only one picture has it")
     parser.add_argument("--reference-tree", metavar="FILE",
                         help="the tree of the reference, which says where its text is")
     parser.add_argument("--candidate-tree", metavar="FILE",
@@ -890,7 +916,7 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = lines = small = None
+    text = drawings = lines = small = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         places = drawings_of(only_trees, size)
@@ -900,6 +926,7 @@ def main(argv=None):
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
         lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
         small = compare_pictures(only_trees, text, reference, candidate)
+        marks = find_marks(only_trees, ImageChops.lighter(text, icons), reference, candidate)
 
     pixels = size[0] * size[1]
     whole = told(pixels, measure(distance.histogram(), tolerance))
@@ -956,6 +983,7 @@ def main(argv=None):
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
         above.extend(faults_of_lines(lines, options.max_ink_distance))
         above.extend(faults_of_pictures(small))
+        above.extend(faults_of_marks(marks, options.max_ink_distance))
         above.extend(faults_of_letters(ink["texts"]))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
@@ -996,6 +1024,7 @@ def main(argv=None):
         "drawings": drawings,
         "lines": lines,
         "pictures": small,
+        "marks": marks,
         "clusters": listed,
         "clusters_total": len(clusters),
         "limits": {
