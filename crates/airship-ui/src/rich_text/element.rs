@@ -3,14 +3,15 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 use gpui::{
     App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point,
-    SharedString, StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window, outline,
-    px, size,
+    SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window,
+    outline, px, relative, size,
 };
 
 use super::{
     SpanStyle, TextSpan,
     layout::{Flow, Run, Source},
 };
+use crate::focus::ring_around;
 
 /// The text as last drawn, which clicks are looked up in.
 #[derive(Clone, Default)]
@@ -39,6 +40,7 @@ pub(super) struct RichTextElement {
     /// Every span with the index of its link.
     pub(super) spans: Vec<(TextSpan, Option<usize>)>,
     pub(super) max_lines: Option<usize>,
+    pub(super) fills_height: bool,
     pub(super) clickable: bool,
     /// A link to outline and the colour to do it in.
     pub(super) focused_link: Option<(usize, Hsla)>,
@@ -57,12 +59,15 @@ impl RichTextElement {
                 run(&base, &span.style, start..end, *link, window)
             })
             .collect();
+        let plain = run(&base, &SpanStyle::default(), 0..0, None, window);
+        let line_height = plain.line_height;
         if runs.is_empty() {
-            runs.push(run(&base, &SpanStyle::default(), 0..0, None, window));
+            runs.push(plain);
         }
         Source {
             text: self.text.clone(),
             runs,
+            line_height,
         }
     }
 }
@@ -110,7 +115,7 @@ fn run(
         style: style.to_run(range.len()),
         range,
         font_size: style.font_size.to_pixels(rem),
-        line_height: style.line_height_in_pixels(rem),
+        line_height: style.line_height.to_pixels(style.font_size, rem),
         link,
     }
 }
@@ -136,17 +141,24 @@ impl Element for RichTextElement {
     ) -> (LayoutId, Rc<Source>) {
         let source = Rc::new(self.source(window));
         let measured = source.clone();
-        let max_lines = self.max_lines;
-        let layout =
-            window.request_measured_layout(Style::default(), move |known, available, window, _| {
-                let width = known.width.or(match available.width {
-                    AvailableSpace::Definite(width) => Some(width),
-                    AvailableSpace::MinContent => Some(px(0.)),
-                    AvailableSpace::MaxContent => None,
-                });
-                let content = Flow::new(&measured, width, max_lines, window).size();
-                size(known.width.unwrap_or(content.width), content.height)
+        let (max_lines, fills_height) = (self.max_lines, self.fills_height);
+        let mut style = Style::default();
+        if fills_height {
+            style.size.height = relative(1.).into();
+        }
+        let layout = window.request_measured_layout(style, move |known, available, window, _| {
+            let width = known.width.or(match available.width {
+                AvailableSpace::Definite(width) => Some(width),
+                AvailableSpace::MinContent => Some(px(0.)),
+                AvailableSpace::MaxContent => None,
             });
+            let area = size(width, known.height.filter(|_| fills_height));
+            let content = Flow::new(&measured, area, max_lines, window).size();
+            size(
+                known.width.unwrap_or(content.width),
+                known.height.unwrap_or(content.height),
+            )
+        });
         (layout, source)
     }
 
@@ -159,8 +171,10 @@ impl Element for RichTextElement {
         window: &mut Window,
         _: &mut App,
     ) -> Vec<Hitbox> {
-        let mut flow = Flow::new(source, Some(bounds.size.width), self.max_lines, window);
-        flow.align(window.text_style().text_align, bounds.size.width);
+        let Size { width, height } = bounds.size;
+        let area = size(Some(width), self.fills_height.then_some(height));
+        let mut flow = Flow::new(source, area, self.max_lines, window);
+        flow.align(window.text_style().text_align, width);
         let hitboxes = if self.clickable {
             flow.link_bounds(source)
                 .into_iter()
@@ -220,7 +234,8 @@ impl Element for RichTextElement {
         if let Some((focused, color)) = self.focused_link {
             for (link, area) in flow.link_bounds(source) {
                 if link == focused {
-                    let ring = (area + bounds.origin).dilate(px(1.));
+                    let visible = window.content_mask().bounds;
+                    let ring = ring_around(area + bounds.origin, px(1.), visible);
                     window.paint_quad(outline(ring, color, Default::default()));
                 }
             }

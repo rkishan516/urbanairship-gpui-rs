@@ -25,6 +25,8 @@ pub(super) struct Run {
 pub(super) struct Source {
     pub(super) text: SharedString,
     pub(super) runs: Vec<Run>,
+    /// How high a row without any style of its own is.
+    pub(super) line_height: Pixels,
 }
 
 /// Part of a row in one font size.
@@ -59,12 +61,17 @@ struct BrokenRow {
 }
 
 impl Flow {
+    /// Breaks the text at the width of `area`. If a height is given, the rows that
+    /// fit are in the middle of it, and one row is there in any case.
     pub(super) fn new(
         source: &Source,
-        width: Option<Pixels>,
+        area: Size<Option<Pixels>>,
         max_lines: Option<usize>,
         window: &Window,
     ) -> Self {
+        let Size { width, height } = area;
+        let fitting = height.map(|it| ((it + TOLERANCE) / source.line_height).max(1.) as usize);
+        let max_lines = fitting.into_iter().chain(max_lines).min();
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
         let mut start = 0;
@@ -91,29 +98,25 @@ impl Flow {
             };
             flow.push(source, row, segments);
         }
+        if let Some(height) = height {
+            let above = ((height - flow.size.height) / 2.).max(px(0.));
+            flow.rows.iter_mut().for_each(|row| row.y += above);
+        }
         flow
     }
 
     fn push(&mut self, source: &Source, row: BrokenRow, segments: Vec<Segment>) {
-        let empty = source.run_at(row.range.start).line_height;
-        let baseline = segments
-            .iter()
-            .map(|s| s.baseline)
-            .fold(px(0.), Pixels::max);
-        let below = segments
-            .iter()
-            .map(|segment| segment.line_height - segment.baseline)
-            .fold(px(0.), Pixels::max);
-        let height = if segments.is_empty() {
-            empty
-        } else {
-            baseline + below
+        let above = segments.iter().map(|it| it.baseline).reduce(Pixels::max);
+        let below = segments.iter().map(|it| it.line_height - it.baseline);
+        let height = match above.zip(below.reduce(Pixels::max)) {
+            Some((above, below)) => above + below,
+            None => source.run_at(row.range.start).line_height,
         };
         let shaped = width_of(&segments);
         self.rows.push(Row {
             y: self.size.height,
             height,
-            baseline,
+            baseline: above.unwrap_or_default(),
             width: shaped,
             indent: px(0.),
             segments,
@@ -134,7 +137,9 @@ impl Flow {
     }
 
     pub(super) fn size(&self) -> Size<Pixels> {
-        size(self.size.width.ceil(), self.size.height)
+        // GPUI rounds up to whole pixels, and a sum of many fractions of a pixel
+        // is a little too large.
+        size(self.size.width.ceil(), self.size.height - px(0.01))
     }
 
     /// The link under a position relative to the top left of the text.

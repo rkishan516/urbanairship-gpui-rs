@@ -10,7 +10,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Role, Window, canvas, deferred, div, prelude::*, px,
 };
 
-use super::{Panel, ease, over_window, room_within};
+use super::{Panel, Room, ease, over_window};
 use crate::scene_view::{Phase, SceneView};
 use crate::style;
 
@@ -77,7 +77,10 @@ impl SceneView {
             background: placement.background_color.clone(),
             shadow: placement.shadow.clone(),
             has_height: true,
-            room: Some(room_within(viewport, margin)),
+            room: Some(Room {
+                window: viewport,
+                margin,
+            }),
         };
         let is_tappable = self.state.is_message_tappable();
         let is_open = matches!(self.phase, Phase::Shown { .. });

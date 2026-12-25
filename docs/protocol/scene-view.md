@@ -24,7 +24,9 @@ out `SceneEffect`s.
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 
 A modal and a banner are laid out in the window, wherever the host renders the entity. They come and go
-over 300 ms unless the layout names a transition, which may take 3 s at most.
+over 300 ms unless the layout names a transition, which may take 3 s at most. The shade of a modal
+fades in and out whatever the transition is, also while the modal slides, as in the Android and iOS
+SDKs.
 
 The clock sleeps until `SceneState::next_deadline`, so a scene that waits for the user draws nothing.
 While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden, while the
@@ -35,17 +37,19 @@ A scene does not wait forever for the host. A page goes on without an image or a
 check of an address and an async view are given up after 60 s.
 
 A modal or banner is never larger than the window without its margin, whatever `min_width` and
-`min_height` say.
+`min_height` say. A percentage of the window is what the box takes of it with its margin, as for an item
+of a container: `width: 50%` with margins of 10 and 30 in a window 1000 wide is 460 wide. The same goes
+for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS SDKs count the same way.
 
 ## View types
 
 | `type` | Drawn as |
 | --- | --- |
 | `container` | a grid of one cell, so that every item lies in it and an `auto` height is that of the tallest |
-| `linear_layout` | a flex row or column. Rows turn round in RTL. |
+| `linear_layout` | a flex row or column. Rows turn round in RTL. Like a container, it cuts off what does not fit, as on the web. |
 | `scroll_layout` | an `overflow_scroll` element with a focus stop and arrow keys once it overflows |
 | `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
-| `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. |
+| `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
 | `stack_image_view` | images, icons and shapes over each other |
 | `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
@@ -54,12 +58,23 @@ A modal or banner is never larger than the window without its margin, whatever `
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
 | `pager` | the page, and during a drag or a turn its neighbour. Turning takes 300 ms, a swipe needs 60 px or 20% of a narrow pager. |
-| `pager_indicator`, `story_indicator` | shapes and bars that read out their numbers |
+| `pager_indicator`, `story_indicator` | shapes and bars that read out their numbers. A dot is at most 32 px high. The bars of a story are equal and lie in a row, whatever its `direction` and `sizing` say, as on the web. |
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
 
-Disabled and required controls say so to assistive technology. A page is read out when the pager turns to it.
+Disabled and required controls say so to assistive technology.
 A wrong input is read out once the user changed it, or once an `on_demand` form was checked.
+
+What a screen reader is told by itself, as Windows UI Automation raises it for a window that is not in front:
+
+| When | Told |
+| --- | --- |
+| A modal opens | the opening of a dialog that has the first text of the scene as its name |
+| A pager turns | one polite status with the words of the page in reading order. "2 / 3" comes before them where a `pager_indicator` or `story_indicator` of the same `pager_controller` has `automated_accessibility_actions` with `announce`. The page that a scene opens with is not told. |
+| A label with `is_accessibility_alert` appears, or its text changes | its `content_description`, or else its text, at once |
+| A wrong input | "Invalid input", at once |
+
+The example `show` and the script `listen.ps1` beside it tell these for any layout file.
 
 Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
 
@@ -77,14 +92,16 @@ Without one:
 
 | Topic | Here |
 | --- | --- |
-| Rounded clipping | GPUI clips to rectangles, so a parent hands its corners to the children that reach them. A child that crosses a corner some other way is not cut, for example while it scrolls. |
+| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A gradient, a border and a shadow are not cut while their box lies across the edge of the round container. A box that ends beside a corner gets a round corner of its own that fits inside. Text and the app's own views are not cut. |
 | Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
 | Pager with an `auto` height | as high as the current page |
 | Text | no kerning control. Raised and lowered text is only smaller. A highlight has square corners. |
 | Generic font names | `serif` and `monospace` become a common font of the system, `sans-serif` the font of the window |
-| Images | no blend modes and no parallax. An image in its natural size is cut at a box of known height, and else shrinks to the width of its parent. |
+| Images | An image in its natural size is cut at a box of known height, and else shrinks to the width of its parent. |
+| Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
-| Explode transition | fades and comes a little out of its corner, without scaling |
+| Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
+| Explode transition | fades and comes a little out of its corner, without scaling. The Android and iOS SDKs bring the scene in from that corner across the whole window and do not fade it. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |

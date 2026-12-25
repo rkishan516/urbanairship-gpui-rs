@@ -2,17 +2,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View};
+use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, BoxShadow, Context, Div, FocusHandle, KeyDownEvent,
     KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, accesskit::Live, canvas, div,
     point, prelude::*, px, relative,
 };
 
+use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
 use crate::presentation::ease;
 use crate::scene_view::{Press, SceneView, Wheel};
-use crate::style::{Extent, Slot};
+use crate::style::{Extent, SQUARE, Slot};
 
 pub(crate) const SLIDE: Duration = Duration::from_millis(300);
 
@@ -75,12 +76,22 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let inside = self.inside(view, slot);
-        let mut children = self.draw_backdrops(view.id, &pager.backgrounds, inside, cx);
         let position = self.state.pager(view.id);
         let page = position.as_ref().map_or(0, |it| it.page);
         let place = position.as_ref().map_or(0, |it| it.index);
         let count = position.as_ref().map_or(0, |it| it.path.len());
         let (offset, other) = self.move_pages(view.id, (page, place), window, cx);
+        let travel = self.travel_of_pages(view.id, place, count, offset);
+        let mut children =
+            self.draw_backdrops_along(view.id, &pager.backgrounds, inside, Some(travel), cx);
+        // Pages on their way meet with square corners. The corners of the pager
+        // cut them where they pass.
+        let is_moving = offset != px(0.) || other.is_some();
+        let inside = if is_moving {
+            inside.with_corners(SQUARE)
+        } else {
+            inside
+        };
 
         let focus = self.pager_focus(view.id, window, cx);
         let motion = self.pagers.entry(view.id).or_default();
@@ -95,7 +106,7 @@ impl SceneView {
             .min_h_0()
             .w_full()
             .when(inside.height.is_known(), |pages| pages.h_full())
-            .child(measure(area));
+            .child(measure(area, backdrop::moves(&pager.backgrounds)));
         if let Some((other, at)) = other
             && let Some(item) = pager.items.get(other)
         {
@@ -144,10 +155,6 @@ impl SceneView {
         };
         let pages = pages.when(count > 1, |pages| {
             pages
-                // A screen reader then reads what comes with a new page.
-                .when(has_turned, |pages| {
-                    pages.a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
-                })
                 .role(Role::Group)
                 .aria_label(format!("{} / {count}", place + 1))
                 .track_focus(&focus.tab_stop(true))
@@ -179,9 +186,43 @@ impl SceneView {
                 })
         });
         children.push(pages.into_any_element());
+        if has_turned && count > 1 {
+            children.extend(self.draw_page_news(view.id, pager, page, place, count));
+        }
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+
+    /// One sentence about the page that came, for a screen reader. Were the
+    /// pages a live region, everything on a new page would be read out for
+    /// itself, in no order.
+    fn draw_page_news(
+        &self,
+        node: NodeId,
+        pager: &Pager,
+        page: usize,
+        place: usize,
+        count: usize,
+    ) -> Option<AnyElement> {
+        let words = pager.items.get(page).map(|item| self.spoken(&item.view));
+        let words = words.filter(|words| !words.is_empty());
+        let number = asks_for_number(&self.state.layout().view, node)
+            .then(|| format!("{} / {count}", place + 1));
+        let news = match (number, words) {
+            (Some(number), Some(words)) => format!("{number}. {words}"),
+            (Some(number), None) => number,
+            (None, Some(words)) => words.to_string(),
+            (None, None) => return None,
+        };
+        let news = div()
+            .id(part_id(node, "news"))
+            .absolute()
+            .size(px(0.))
+            .role(Role::Status)
+            .aria_label(news)
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite));
+        Some(news.into_any_element())
     }
 
     fn pager_focus(
@@ -200,6 +241,29 @@ impl SceneView {
             focus
         });
         focus.clone()
+    }
+
+    /// How far the pages have gone from the first one, a width for each page.
+    fn travel_of_pages(
+        &mut self,
+        node: NodeId,
+        place: usize,
+        count: usize,
+        offset: Pixels,
+    ) -> Travel {
+        let width = self.pagers.entry(node).or_default().area.get().size.width;
+        // Pages go to the left for the next one, and to the right where reading
+        // goes from right to left.
+        let (way, back) = if self.is_rtl() {
+            (Way::Left, -offset)
+        } else {
+            (Way::Right, offset)
+        };
+        Travel {
+            way,
+            gone: width * place as f32 - back,
+            range: width * count.saturating_sub(1) as f32,
+        }
     }
 
     /// How far the page is from its place right now, and the page next to it
@@ -296,11 +360,49 @@ fn listen_for_gestures(
         }))
 }
 
-fn measure(area: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
-    canvas(move |bounds, _, _| area.set(bounds), |_, _, _, _| {})
+/// Keeps where the pager is. With `layers_move` it draws the pager once more
+/// when it got another width, for which its layers are not drawn yet.
+fn measure(area: Rc<Cell<Bounds<Pixels>>>, layers_move: bool) -> impl IntoElement {
+    let keep = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
+        if area.replace(bounds).size.width != bounds.size.width && layers_move {
+            window.request_animation_frame();
+        }
+    };
+    canvas(keep, |_, _, _, _| {})
         .absolute()
         .top_0()
         .left_0()
         .w(relative(1.))
         .h(relative(1.))
+}
+
+/// Whether an indicator of the pager's controller has the action that reads
+/// the number of a page out.
+fn asks_for_number(root: &View, pager: NodeId) -> bool {
+    fn controller_of<'a>(
+        view: &'a View,
+        pager: NodeId,
+        above: Option<&'a View>,
+    ) -> Option<&'a View> {
+        if view.id == pager {
+            return above;
+        }
+        let above = match view.kind {
+            ViewKind::PagerController(_) => Some(view),
+            _ => above,
+        };
+        let mut children = view.children().into_iter();
+        children.find_map(|child| controller_of(child, pager, above))
+    }
+    fn asks(view: &View) -> bool {
+        match &view.kind {
+            ViewKind::PagerIndicator(it) => !it.automated_accessibility_actions.is_empty(),
+            ViewKind::StoryIndicator(it) => !it.automated_accessibility_actions.is_empty(),
+            // Its indicators are its own.
+            ViewKind::PagerController(_) => false,
+            _ => view.children().into_iter().any(|child| asks(child)),
+        }
+    }
+    controller_of(root, pager, None)
+        .is_some_and(|controller| controller.children().into_iter().any(|child| asks(child)))
 }

@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
-    KeyContext, Modifiers, ParentElement, StatefulInteractiveElement, Styled, Window, actions, div,
-    px,
+    AccessibleAction, Action, App, BorderStyle, Bounds, ClickEvent, ElementId, FocusHandle, Hsla,
+    InteractiveElement, KeyContext, Modifiers, ParentElement, Pixels, Refineable,
+    StatefulInteractiveElement, Style, Styled, Window, actions, canvas, point, px, quad,
+    transparent_black,
 };
 
 use crate::keys;
@@ -273,14 +274,43 @@ pub(crate) fn with_focus_ring<E: ParentElement + Styled>(
     if !focus.is_focused(window) || !window.last_input_was_keyboard() {
         return element;
     }
-    let mut ring = div()
-        .absolute()
-        .top(px(-3.))
-        .left(px(-3.))
-        .right(px(-3.))
-        .bottom(px(-3.))
-        .border_2()
-        .border_color(color);
-    ring.style().corner_radii = element.style().corner_radii.clone();
-    element.child(ring)
+    let mut style = Style::default();
+    style.corner_radii.refine(&element.style().corner_radii);
+    let ring = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let ring = ring_around(bounds, px(3.), window.content_mask().bounds);
+            let radii = style.corner_radii.to_pixels(window.rem_size());
+            window.paint_quad(quad(
+                ring,
+                radii.clamp_radii_for_quad_size(ring.size),
+                transparent_black(),
+                px(2.),
+                color,
+                BorderStyle::Solid,
+            ));
+        },
+    );
+    element.child(ring.absolute().inset_0())
+}
+
+/// The outer edge of the ring of a control at `bounds`. It is at this distance from
+/// the control, or as far as `visible` leaves room, so that a box around the control
+/// does not cut the ring off.
+pub(crate) fn ring_around(
+    bounds: Bounds<Pixels>,
+    distance: Pixels,
+    visible: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let far = bounds.dilate(distance);
+    Bounds::from_corners(
+        point(
+            visible.left().clamp(far.left(), bounds.left()),
+            visible.top().clamp(far.top(), bounds.top()),
+        ),
+        point(
+            visible.right().clamp(bounds.right(), far.right()),
+            visible.bottom().clamp(bounds.bottom(), far.bottom()),
+        ),
+    )
 }

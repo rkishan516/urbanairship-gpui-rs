@@ -1,0 +1,174 @@
+//! Where the words of a label and of a button are drawn.
+
+use gpui::TestAppContext;
+use serde_json::{Value, json};
+
+use crate::sample::*;
+use crate::support::{Scene, full};
+
+fn appearance(alignment: Option<&str>) -> Value {
+    let mut appearance = json!({
+        "font_size": 14, "color": hex("#000000"), "styles": ["underlined"],
+    });
+    if let Some(alignment) = alignment {
+        appearance["alignment"] = json!(alignment);
+    }
+    appearance
+}
+
+fn underlined(alignment: Option<&str>) -> Value {
+    json!({ "type": "label", "text": "Hello", "text_appearance": appearance(alignment) })
+}
+
+/// The left and the right end of the line under the only underlined words,
+/// and the width of the window. Words are not painted without a screen, the
+/// line under them is.
+fn line(scene: &mut Scene<'_>) -> (f32, f32, f32) {
+    let width = scene.at("panel").size.width.as_f32();
+    let (lines, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+    assert_eq!(lines.len(), 1, "one text is underlined: {lines:?}");
+    let left = lines[0].bounds.left().as_f32() / scale;
+    let right = lines[0].bounds.right().as_f32() / scale;
+    assert!(
+        right - left > 10.,
+        "the words have a width: {left} to {right}"
+    );
+    (left, right, width)
+}
+
+#[gpui::test]
+fn a_label_that_states_no_alignment_is_in_the_middle(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, full(column(vec![underlined(None)])));
+    let (left, right, width) = line(&mut scene);
+    assert!(
+        (left - (width - right)).abs() <= 1.,
+        "{left} to {right} of {width}"
+    );
+}
+
+#[gpui::test]
+fn a_label_is_where_its_alignment_says(cx: &mut TestAppContext) {
+    let mut scene = Scene::open(cx, full(column(vec![underlined(Some("start"))])));
+    let (left, right, width) = line(&mut scene);
+    assert!(left <= 1. && right < width / 2., "{left} to {right}");
+
+    let mut scene = Scene::open(cx, full(column(vec![underlined(Some("end"))])));
+    let (left, right, width) = line(&mut scene);
+    assert!(
+        left > width / 2. && width - right <= 1.,
+        "{left} to {right}"
+    );
+
+    let mut scene = Scene::open(cx, full(column(vec![underlined(Some("center"))])));
+    let (left, right, width) = line(&mut scene);
+    assert!(
+        (left - (width - right)).abs() <= 1.,
+        "{left} to {right} of {width}"
+    );
+}
+
+#[gpui::test]
+fn the_words_of_a_button_that_states_no_alignment_are_in_the_middle(cx: &mut TestAppContext) {
+    let label = json!({ "type": "label", "text": "Hello", "text_appearance": appearance(None) });
+    let button = json!({
+        "type": "label_button", "identifier": "go", "label": label,
+    });
+    let mut scene = Scene::open(cx, full(column(vec![button])));
+    let (left, right, width) = line(&mut scene);
+    assert!(
+        (left - (width - right)).abs() <= 1.,
+        "{left} to {right} of {width}"
+    );
+}
+
+/// Characters are 6 points wide in tests, and a row is 12 high.
+fn small(text: &str, look: Value) -> Value {
+    let style = json!({ "font_size": 10, "color": hex("#000000"), "styles": ["underlined"] });
+    json!({ "type": "label", "text": text, "text_appearance": merged(style, look) })
+}
+
+/// How high a label of these lines is, and how far below its top the line
+/// under the first words is.
+fn height(cx: &mut TestAppContext, text: &str, look: Value) -> (f32, f32) {
+    let mut scene = Scene::open(cx, full(column(vec![small(text, look)])));
+    let area = scene.at(Box::leak(text.to_owned().into_boxed_str()));
+    let line = scene.cx.update(|window, _| {
+        let line = window.painted_underlines()[0].bounds.top();
+        line.as_f32() / window.scale_factor()
+    });
+    (area.size.height.as_f32(), line - area.top().as_f32())
+}
+
+#[gpui::test]
+fn a_row_of_words_is_as_high_as_on_the_web(cx: &mut TestAppContext) {
+    let (one, _) = height(cx, "Hello", json!({}));
+    let (ten, _) = height(cx, &["Hello"; 10].join("\n"), json!({ "font_size": 14 }));
+    assert_eq!([one, ten], [12., 168.]);
+}
+
+#[gpui::test]
+fn a_line_height_adds_its_room_below_the_words(cx: &mut TestAppContext) {
+    let mut look = |multiplier: f32| {
+        let look = json!({ "line_height_multiplier": multiplier });
+        height(cx, "Hello\nyou", look)
+    };
+    let (single, words) = look(1.);
+    assert_eq!(single, 20.);
+    assert_eq!(look(1.5), (30., words));
+    assert_eq!(look(3.), (60., words));
+}
+
+/// The lines under the words that show of `view` in a box of 100 by `height`
+/// points: how far each is below the top of the box, and how long it is.
+fn rows_in(cx: &mut TestAppContext, height: u32, view: &Value) -> Vec<(f32, f32)> {
+    let item = sized(json!(100), json!(height), view.clone());
+    let scene = Scene::open(cx, full(list("vertical", vec![item])));
+    let (lines, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+    let mut rows: Vec<(f32, f32)> = Vec::new();
+    for line in lines {
+        let seen = line.bounds.intersect(&line.content_mask.bounds);
+        let (top, length) = (seen.top().as_f32(), seen.size.width.as_f32());
+        match rows.last_mut() {
+            // The three dots have a line of their own.
+            Some(row) if row.0 == top / scale => row.1 += length / scale,
+            _ if !seen.is_empty() => rows.push((top / scale, length / scale)),
+            _ => {}
+        }
+    }
+    rows
+}
+
+#[gpui::test]
+fn a_label_of_a_stated_height_shows_the_rows_that_fit(cx: &mut TestAppContext) {
+    let label = small("first\nsecond\nthird", json!({}));
+    let button = json!({ "type": "label_button", "identifier": "go", "label": label });
+    let whole = sized(json!("100%"), json!("100%"), label.clone());
+    let middle = json!({ "horizontal": "center", "vertical": "center" });
+    let boxed =
+        json!({ "type": "container", "items": [merged(whole, json!({ "position": middle }))] });
+    let (_, words) = height(cx, "first", json!({}));
+
+    for view in [&label, &button, &boxed] {
+        let two = [(words + 3., 30.), (words + 15., 42.)];
+        assert_eq!(
+            rows_in(cx, 30, view),
+            two,
+            "the second row ends in three dots"
+        );
+        let three = [(words + 2., 30.), (words + 14., 36.), (words + 26., 30.)];
+        assert_eq!(rows_in(cx, 40, view), three);
+        assert_eq!(rows_in(cx, 8, view), [], "the line is below the box");
+    }
+}
+
+#[gpui::test]
+fn a_row_higher_than_its_label_starts_at_the_top(cx: &mut TestAppContext) {
+    let high = json!({ "line_height_multiplier": 3 });
+    let (_, words) = height(cx, "first", high.clone());
+    let label = small("first\nsecond", high);
+    assert_eq!(rows_in(cx, 20, &label), [(words, 36.)]);
+}

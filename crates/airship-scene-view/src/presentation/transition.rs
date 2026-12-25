@@ -58,6 +58,9 @@ pub(crate) fn exit_duration(state: &SceneState) -> Duration {
 pub(super) struct Appearance {
     pub opacity: f32,
     pub shift: Point<Pixels>,
+    /// How much of the shade behind a modal shows. It fades however the scene
+    /// moves, as the Android and iOS SDKs have it.
+    pub shade: f32,
 }
 
 impl Appearance {
@@ -67,6 +70,7 @@ impl Appearance {
             x: px(0.),
             y: px(0.),
         },
+        shade: 1.,
     };
 
     /// `missing` goes from 1, not there at all, to 0.
@@ -76,19 +80,17 @@ impl Appearance {
             let y = style::down(position.vertical) * 2. - 1.;
             point(size.width * x, size.height * y)
         };
-        match motion {
-            Motion::Fade => Self {
-                opacity: 1. - missing,
-                ..Self::SETTLED
-            },
-            Motion::Slide { edge } => Self {
-                opacity: 1.,
-                shift: toward(edge.unwrap_or(home)) * missing,
-            },
-            Motion::Explode { corner } => Self {
-                opacity: 1. - missing,
-                shift: toward(corner) * (missing * EXPLODE_SHIFT),
-            },
+        let (opacity, shift) = match motion {
+            Motion::Fade => (1. - missing, Self::SETTLED.shift),
+            Motion::Slide { edge } => (1., toward(edge.unwrap_or(home)) * missing),
+            Motion::Explode { corner } => {
+                (1. - missing, toward(corner) * (missing * EXPLODE_SHIFT))
+            }
+        };
+        Self {
+            opacity,
+            shift,
+            shade: 1. - missing,
         }
     }
 }

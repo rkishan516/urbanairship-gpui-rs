@@ -121,6 +121,23 @@ deferred(
 
 If the host renders nothing of the SDK, open a window of your own instead.
 
+## Round corners
+
+- A content mask is a rectangle. `overflow_hidden` on a div with round corners cuts its children
+  at the square box, so they show in its corners. (T)
+- A div computes its style again when it paints. An element that wraps it can change
+  `style().corner_radii` or `style().background` in `paint`, when it knows where it lies. (T)
+- `window.paint_quad(fill(outline, color).corner_radii(radii))` inside
+  `window.with_content_mask(Some(ContentMask { bounds }), ..)` paints the part of a round box that
+  is in `bounds`. That is the exact shape of a fill that lies across a round corner. (T)
+- `window.paint_image(bounds, image_bounds, corner_radii, ..)` rounds the visible `bounds`, not
+  `image_bounds`. (S)
+- `window.with_element_opacity` is private. `paint_quad` applies the opacity of the elements around
+  it, so a fill painted by hand needs only the element's own opacity. (S)
+- `airship_ui::round_clip(div)` does this. Its own round outline cuts the wrapped boxes, buttons
+  and `RemoteImage`s inside it, and the outlines around it cut it. Text is not cut. A gradient, a
+  border and a shadow follow the corners only while the box lies wholly inside the outline's bounds.
+
 ## Extra windows
 
 ```rust
@@ -277,11 +294,18 @@ div().id("save").role(Role::Button).on_click(..).child(gpui::text!("Save changes
   | Call | Effect on Windows and macOS (S) |
   | --- | --- |
   | `set_disabled()`, `set_required()`, `set_modal()` | reported |
-  | `set_live(Live::Polite)` | reads the element and what is in it when it appears or its name changes. Children inherit it. |
+  | `set_live(Live::Polite)` | reads the element when it appears or its name changes. Children inherit it, and on Windows each child with a name raises an event of its own, in no order (W). Name the element and keep named elements out of it. |
   | `set_hidden()` | leaves out the element and everything in it, so it cannot hide the app around a dialog |
   | `set_invalid(..)`, `set_error_message(..)` | none. Show a `Role::Alert` with `set_live(Live::Assertive)`. |
 
 - `Role::Status` and `Role::Alert` alone announce nothing. Add `set_live`. (S)
+- A live region without a name raises no event by itself on Windows. Only what has a name in it
+  does. (S)
+- The Invoke pattern of Windows UI Automation brings a window that is not in front to the front
+  and gives it the keyboard (W). A script that only listens must press keys inside the app, as
+  `crates/airship-scene-view/examples/show` does with `Window::dispatch_keystroke`.
+- A focused element is clicked when enter or space is released after it was pressed, so a script
+  sends a `KeyUpEvent` after `Window::dispatch_keystroke`. (W)
 - `debug_a11y_tree_json` leaves these states out. `src/probe.rs` reads them in a test. (T)
 - A disabled control also needs its click handler and tab stop removed. Keep `.track_focus(..)` on a
   control that has focus when it is turned off, or the keyboard loses its place. (T)

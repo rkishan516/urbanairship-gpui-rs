@@ -4,10 +4,11 @@ use airship_layout::model::{
     Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
 };
 use gpui::{
-    AlignSelf, AnyElement, BoxShadow, Context, KeyDownEvent, ScrollHandle, StyleRefinement, Window,
-    div, point, prelude::*, px,
+    AlignSelf, AnyElement, BoxShadow, Context, KeyDownEvent, Pixels, ScrollHandle, StyleRefinement,
+    Window, div, point, prelude::*, px,
 };
 
+use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Shrink, Sides, Slot};
@@ -55,6 +56,7 @@ impl SceneView {
             if gives_height == Some(item.view.id) && slot.is_whole_width() {
                 slot.corners = parent.corners;
             }
+            let outside = slot.around(item.margin).width;
             let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
                 continue;
             };
@@ -64,10 +66,15 @@ impl SceneView {
             } else {
                 cell.col_start(1).row_start(1).min_w_0().min_h_0()
             };
+            let cell = match outside {
+                // A child that is too wide shows its start, wherever it is placed.
+                Extent::Points(width) if !is_rtl => cell.min_w(px(width)),
+                _ => cell,
+            };
             children.push(cell.into_any_element());
         }
         let mut frame = Frame::column(children);
-        frame.layout = StyleRefinement::default().grid().grid_cols(1).grid_rows(1);
+        frame.layout = style::clip(StyleRefinement::default().grid().grid_cols(1).grid_rows(1));
         self.frame(view, slot, frame, cx)
     }
 
@@ -154,7 +161,7 @@ impl SceneView {
             children.extend(self.draw_item(&item.view, slot, item.margin, window, cx));
         }
 
-        let layout = StyleRefinement::default().flex().items_center();
+        let layout = style::clip(StyleRefinement::default().flex().items_center());
         let spacing = style::points(linear.spacing.max(0.));
         let mut frame = Frame::column(children);
         frame.layout = match (is_vertical, is_rtl) {
@@ -192,6 +199,15 @@ impl SceneView {
             spread_radius: px(2.),
             inset: true,
         };
+        let along = move |offset: gpui::Point<Pixels>| {
+            if is_vertical { offset.y } else { offset.x }
+        };
+        let travel = Travel {
+            way: if is_vertical { Way::Down } else { Way::Right },
+            gone: -along(handle.offset()),
+            range: along(handle.max_offset()),
+        };
+        let layers = handle.clone();
         let region = div()
             .id(part_id(view.id, "scroll"))
             .flex()
@@ -218,8 +234,13 @@ impl SceneView {
                 }
             })
             .children(child);
-        let mut children = self.draw_backdrops(view.id, &scroll.backgrounds, inside, cx);
+        let mut children =
+            self.draw_backdrops_along(view.id, &scroll.backgrounds, inside, Some(travel), cx);
         children.push(region.into_any_element());
+        if backdrop::moves(&scroll.backgrounds) {
+            let range = move || along(layers.max_offset());
+            children.push(backdrop::draw_again_if(move || range() != travel.range));
+        }
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)

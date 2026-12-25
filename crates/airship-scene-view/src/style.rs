@@ -5,7 +5,9 @@ use airship_layout::model::{
     VerticalPosition,
 };
 use airship_layout::scene::SceneState;
-use gpui::{AlignSelf, BoxShadow, Hsla, Pixels, Styled, point, px, relative};
+use gpui::{
+    AlignSelf, BoxShadow, Hsla, Overflow, Pixels, StyleRefinement, Styled, point, px, relative,
+};
 
 pub(crate) fn hsla(color: Rgba) -> Hsla {
     gpui::Rgba {
@@ -287,13 +289,62 @@ pub(crate) fn place<E: Styled>(row: E, position: Position, is_rtl: bool) -> E {
     }
 }
 
+/// Cuts what does not fit. The view still takes the room that its content needs.
+pub(crate) fn clip(mut layout: StyleRefinement) -> StyleRefinement {
+    layout.overflow.x = Some(Overflow::Clip);
+    layout.overflow.y = Some(Overflow::Clip);
+    layout
+}
+
 pub(crate) fn shadow(shadow: &Shadow, state: &SceneState) -> Option<BoxShadow> {
     let shadow = shadow.resolve(state.environment())?;
     Some(BoxShadow {
         color: hsla(state.color(&shadow.color)),
         offset: point(points(shadow.offset_x), points(shadow.offset_y)),
-        blur_radius: points(shadow.blur_radius.max(0.)),
+        // GPUI blurs with this as the standard deviation, which is half of what
+        // a layout states, as CSS does.
+        blur_radius: points(shadow.blur_radius.max(0.) / 2.),
         spread_radius: points(shadow.radius),
         inset: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use airship_layout::environment::Environment;
+    use airship_layout::model::AirshipLayout;
+    use serde_json::json;
+
+    use super::*;
+
+    /// A layout states a blur as CSS does, as twice the standard deviation.
+    /// GPUI blurs with its blur radius as the standard deviation: a blur of 40
+    /// came out at 39.6 points in a window, where a browser draws 20.7.
+    #[test]
+    fn a_shadow_is_as_soft_as_css_makes_it() {
+        let black = json!({ "default": { "type": "hex", "hex": "#000000", "alpha": 1 } });
+        let layout: AirshipLayout = serde_json::from_value(json!({
+            "version": 1,
+            "presentation": { "type": "embedded", "embedded_id": "home", "default_placement": {
+                "size": { "width": "100%", "height": "100%" },
+            } },
+            "view": { "type": "empty_view" },
+        }))
+        .expect("a layout");
+        let state = SceneState::new(Arc::new(layout), Environment::default(), "seed");
+        let stated: Shadow = serde_json::from_value(json!({ "selectors": [{ "shadow": {
+            "box_shadow": {
+                "color": black, "radius": 3, "blur_radius": 40, "offset_x": 1, "offset_y": 2,
+            },
+        } }] }))
+        .expect("a shadow");
+
+        let drawn = shadow(&stated, &state).expect("a shadow for the web");
+
+        assert_eq!(drawn.blur_radius, px(20.));
+        assert_eq!(drawn.spread_radius, px(3.));
+        assert_eq!(drawn.offset, point(px(1.), px(2.)));
+    }
 }

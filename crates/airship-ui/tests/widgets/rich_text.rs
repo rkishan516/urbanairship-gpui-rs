@@ -4,7 +4,7 @@ use gpui::{
     TestAppContext, VisualTestContext, div, point, px, relative,
 };
 
-use crate::{Stage, press, stage};
+use crate::{Stage, outline_in_sight, press, stage};
 
 /// Every character is 6 px wide at this size in GPUI's test text system.
 const FONT: f32 = 10.;
@@ -148,4 +148,75 @@ fn a_word_wider_than_the_box_breaks(cx: &mut TestAppContext) {
     let (_, cx) = page(cx, vec![span(&"x".repeat(45))], false);
     let bounds = cx.debug_bounds("text").expect("the text is drawn");
     assert_eq!(bounds.size.height, px(3. * LINE));
+}
+
+#[gpui::test]
+fn a_row_is_as_high_as_the_line_height_says(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let lines = |name: &'static str, size: f32, line: f32| {
+                let text = RichText::new(name, [span(&["a"; 10].join("\n"))]);
+                let text = text.text_size(px(size)).line_height(relative(line));
+                div().debug_selector(|| name.into()).child(text)
+            };
+            let page = div().child(lines("usual", 14., 1.2));
+            page.child(lines("tight", 10., 0.5)).into_any_element()
+        },
+    );
+    let heights = ["usual", "tight"].map(|name| {
+        let text = cx.debug_bounds(name).expect("the text is drawn");
+        text.size.height
+    });
+    assert_eq!(heights, [px(168.), px(50.)]);
+}
+
+#[gpui::test]
+fn text_that_fills_a_box_shows_the_rows_that_fit_in_the_middle(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| Vec::new(),
+        |_, _, cx| {
+            let rows = ["first\n", "second\n", "third"].map(|it| link(it, it.trim(), false));
+            let text = RichText::new("text", rows)
+                .fill_height()
+                .on_link(cx.listener(|stage, link: &SharedString, _, _| {
+                    stage.state.push(link.clone());
+                }));
+            div()
+                .h(px(50.))
+                .text_size(px(FONT))
+                .line_height(px(LINE))
+                .child(text)
+                .into_any_element()
+        },
+    );
+    for y in [3., 7., 23., 27., 43., 47.] {
+        cx.simulate_click(point(px(10.), px(y)), Modifiers::none());
+    }
+    let opened: Vec<SharedString> = stage.read_with(cx, |stage, _| stage.state.clone());
+    assert_eq!(opened, ["first", "first", "second", "second"]);
+}
+
+#[gpui::test]
+fn the_outline_of_a_link_shows_where_a_box_around_the_text_cuts(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let text = RichText::new("text", [link("terms", "terms", false)]);
+            let text = text.focus_ring(gpui::red()).on_link(|_, _, _| {});
+            let tight = div().w(px(30.)).h(px(LINE)).overflow_hidden();
+            let page = div().size_full().p(px(20.)).focus_scope();
+            page.text_size(px(FONT))
+                .line_height(px(LINE))
+                .child(tight.debug_selector(|| "box".into()).child(text))
+                .into_any_element()
+        },
+    );
+    press(cx, "tab");
+    let tight = cx.debug_bounds("box");
+    assert!(tight.is_some());
+    assert_eq!(outline_in_sight(cx, gpui::red()), tight);
 }

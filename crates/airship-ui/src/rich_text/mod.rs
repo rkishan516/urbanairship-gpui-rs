@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div, hsla, prelude::FluentBuilder, px,
+    Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
 };
 
 use crate::focus::{clickable, control_focus};
@@ -57,8 +57,10 @@ pub struct RichText {
     base: Stateful<Div>,
     spans: Vec<TextSpan>,
     max_lines: Option<usize>,
+    fills_height: bool,
     focus_ring: Hsla,
     on_link: Option<LinkHandler>,
+    alert: Option<SharedString>,
 }
 
 impl RichText {
@@ -69,8 +71,10 @@ impl RichText {
             id,
             spans: spans.into_iter().collect(),
             max_lines: None,
+            fills_height: false,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
             on_link: None,
+            alert: None,
         }
     }
 
@@ -80,9 +84,25 @@ impl RichText {
         self
     }
 
+    /// Makes the element as high as the box around it. The rows that fit are in the
+    /// middle of it, and the text ends in an ellipsis if there are more. One row
+    /// shows in any case.
+    pub fn fill_height(mut self) -> Self {
+        self.base = self.base.h_full();
+        self.fills_height = true;
+        self
+    }
+
     /// The outline colour of a link with keyboard focus.
     pub fn focus_ring(mut self, color: Hsla) -> Self {
         self.focus_ring = color;
+        self
+    }
+
+    /// Makes the text an alert. A screen reader says `name` at once when the
+    /// text appears, and again when `name` changes.
+    pub fn alert(mut self, name: impl Into<SharedString>) -> Self {
+        self.alert = Some(name.into());
         self
     }
 
@@ -147,12 +167,18 @@ impl RenderOnce for RichText {
             text: text.clone(),
             spans,
             max_lines: self.max_lines,
+            fills_height: self.fills_height,
             clickable: self.on_link.is_some(),
             focused_link,
         };
         self.base
-            .role(Role::Label)
-            .aria_value(text)
+            .map(|base| match self.alert {
+                Some(name) => base
+                    .role(Role::Alert)
+                    .aria_label(name)
+                    .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive)),
+                None => base.role(Role::Label).aria_value(text),
+            })
             .when_some(self.on_link, |base, on_link| {
                 // `on_click` would tell assistive technology that the whole text can be
                 // clicked. The links in it can.

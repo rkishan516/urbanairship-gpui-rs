@@ -14,11 +14,12 @@ use gpui::{
     prelude::*, relative,
 };
 
-use super::{Frame, Name, graphic, part_id};
+use super::{Frame, Name, graphic, hugs, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
-const LINE_HEIGHT: f64 = 1.25;
+/// How high a row is in parts of the font size, unless the layout says it.
+const LINE_HEIGHT: f64 = 1.2;
 
 /// Raised and lowered text. GPUI has no baseline shift, so it is only smaller.
 const SHIFTED_SIZE: f64 = 0.7;
@@ -65,7 +66,12 @@ impl SceneView {
         let content = self.state.label(view.id, label);
         let text = self.words(&content.refs, content.text);
         let appearance = content.appearance.clone();
-        let children = self.draw_words(view.id, &content, &text, cx);
+        let alert = label.is_accessibility_alert.then(|| {
+            let described = self.description(view.id);
+            described.unwrap_or_else(|| self.plain(view.id, &content, &text))
+        });
+        let is_alert = alert.is_some();
+        let children = self.draw_words(view.id, &content, &text, slot, alert, cx);
         let mut frame = Frame::column(children);
         frame.layout = self.words_layout(&appearance, cx);
         match label.accessibility_role {
@@ -76,6 +82,10 @@ impl SceneView {
                     Name::Else(self.plain(view.id, &self.state.label(view.id, label), &text));
             }
             None => frame.role = Role::Label,
+        }
+        // The text has the name then. With a second one it would be read twice.
+        if is_alert {
+            frame.name = Name::Inside;
         }
         self.frame(view, slot, frame, cx)
     }
@@ -88,9 +98,11 @@ impl SceneView {
     ) -> StyleRefinement {
         let layout = self.text_style(appearance, cx).flex().items_center();
         let layout = match appearance.alignment {
-            Some(TextAlignment::Center) => layout.justify_center(),
+            // A label that states none is centred, as on Android and iOS. A
+            // text field is not, so the text style leaves it at the start.
+            Some(TextAlignment::Center) | None => layout.justify_center().text_center(),
             Some(TextAlignment::End) => layout.justify_end(),
-            Some(TextAlignment::Start) | None => layout.justify_start(),
+            Some(TextAlignment::Start) => layout.justify_start(),
         };
         if self.is_rtl() {
             layout.flex_row_reverse()
@@ -99,12 +111,15 @@ impl SceneView {
         }
     }
 
-    /// The text of a label between its icons.
+    /// The text of a label between its icons, for a label or button in `slot`.
+    /// A screen reader says `alert` when the text appears.
     pub(super) fn draw_words(
         &self,
         node: NodeId,
         content: &LabelContent<'_>,
         text: &str,
+        slot: Slot,
+        alert: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let runs = self.label_runs.read(node, content, text);
@@ -115,13 +130,27 @@ impl SceneView {
         let has_link = spans.iter().any(|span| span.style.link.is_some());
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
-            .focus_ring(self.focus_ring());
+            .focus_ring(self.focus_ring())
+            .when_some(alert, RichText::alert);
         if has_link {
             words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
                 this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
             }));
         }
         let size = self.font_size(content.appearance);
+        // What a layout adds to the height of a row goes below the words.
+        let raised = (line_height(content.appearance) - 1.) / 2. * size;
+        if content.appearance.line_height_multiplier.is_some() && raised > 0. {
+            words = words.top(style::points(-raised));
+        }
+        let words = if hugs(slot.height) {
+            words.into_any_element()
+        } else {
+            let mut area = div().min_w_0().h_full().child(words.fill_height());
+            area.style()
+                .refine(&style::clip(StyleRefinement::default()));
+            area.into_any_element()
+        };
         let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
             let icon = icon?;
             let glyph = graphic::Layer::Glyph(graphic::glyph(&icon.icon, &self.state));
@@ -137,11 +166,7 @@ impl SceneView {
         };
         let start = icon("icon_start", content.icon_start, true);
         let end = icon("icon_end", content.icon_end, false);
-        start
-            .into_iter()
-            .chain([words.into_any_element()])
-            .chain(end)
-            .collect()
+        start.into_iter().chain([words]).chain(end).collect()
     }
 
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {
@@ -193,18 +218,12 @@ impl SceneView {
         appearance: &TextAppearance,
         cx: &mut Context<Self>,
     ) -> StyleRefinement {
-        let multiplier = appearance.line_height_multiplier.unwrap_or(1.);
-        let line_height = LINE_HEIGHT * multiplier.clamp(0.1, 10.);
         let color = appearance.color.as_ref();
         let style = StyleRefinement::default()
             .text_size(style::points(self.font_size(appearance)))
-            .line_height(relative(line_height as f32))
+            .line_height(relative(line_height(appearance) as f32))
             .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))));
-        let style = match appearance.font_weight {
-            Some(weight) => style.font_weight(FontWeight(weight.clamp(100., 900.) as f32)),
-            None if appearance.has(TextStyle::Bold) => style.font_weight(FontWeight::BOLD),
-            None => style.font_weight(FontWeight::NORMAL),
-        };
+        let style = style.font_weight(weight(appearance));
         let style = match (appearance.alignment, self.is_rtl()) {
             (Some(TextAlignment::Center), _) => style.text_center(),
             (Some(TextAlignment::End), false) | (Some(TextAlignment::Start) | None, true) => {
@@ -329,11 +348,47 @@ fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedS
     })
 }
 
+/// How high a row is in parts of the font size.
+fn line_height(appearance: &TextAppearance) -> f64 {
+    let multiplier = appearance.line_height_multiplier;
+    multiplier.map_or(LINE_HEIGHT, |it| it.clamp(0.1, 10.))
+}
+
+/// A weight of 0 is none, as in the Android SDK.
+fn weight(appearance: &TextAppearance) -> FontWeight {
+    match appearance.font_weight.filter(|weight| *weight != 0.) {
+        Some(weight) => FontWeight(weight.clamp(100., 900.) as f32),
+        None if appearance.has(TextStyle::Bold) => FontWeight::BOLD,
+        None => FontWeight::NORMAL,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    fn weight_of(appearance: Value) -> FontWeight {
+        let appearance: TextAppearance = serde_json::from_value(appearance).expect("a look");
+        weight(&appearance)
+    }
+
+    #[test]
+    fn a_font_weight_of_zero_says_nothing() {
+        assert_eq!(weight_of(json!({ "font_weight": 0 })), FontWeight::NORMAL);
+        let bold = json!({ "font_weight": 0, "styles": ["bold"] });
+        assert_eq!(weight_of(bold), FontWeight::BOLD);
+    }
+
+    #[test]
+    fn a_font_weight_wins_over_bold() {
+        let light = json!({ "font_weight": 300, "styles": ["bold"] });
+        assert_eq!(weight_of(light), FontWeight(300.));
+        assert_eq!(weight_of(json!({ "font_weight": 2000 })), FontWeight(900.));
+        assert_eq!(weight_of(json!({ "styles": ["bold"] })), FontWeight::BOLD);
+        assert_eq!(weight_of(json!({})), FontWeight::NORMAL);
+    }
 
     fn label(markdown: Value) -> Label {
         serde_json::from_value(json!({ "markdown": markdown })).expect("a label")

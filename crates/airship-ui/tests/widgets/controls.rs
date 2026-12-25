@@ -5,7 +5,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-use crate::{Stage, click, focus, press, stage};
+use crate::{Stage, click, focus, outline_in_sight, press, stage};
 
 #[derive(Default)]
 struct Controls {
@@ -271,4 +271,23 @@ fn a_key_chord_of_the_app_can_end_with_tab(cx: &mut TestAppContext) {
     press(cx, "ctrl-k tab");
     assert!(cx.update(|window, cx| window.focused(cx).is_none()));
     assert_eq!(cx.read_global(|keys: &OwnKeys, _| keys.0), 1);
+}
+
+#[gpui::test]
+fn the_focus_ring_shows_where_the_control_fills_a_box_that_cuts(cx: &mut TestAppContext) {
+    let (_, cx) = stage(
+        cx,
+        |_, _| (),
+        |_, _, _| {
+            let button = Button::new("save").size_full().focus_ring(gpui::red());
+            let tight = div().w(px(100.)).h(px(30.)).overflow_hidden();
+            let page = div().size_full().p(px(20.)).focus_scope();
+            page.child(tight.child(button.debug_selector(|| "save".into())))
+                .into_any_element()
+        },
+    );
+    press(cx, "tab");
+    let button = cx.debug_bounds("save");
+    assert!(button.is_some());
+    assert_eq!(outline_in_sight(cx, gpui::red()), button);
 }
