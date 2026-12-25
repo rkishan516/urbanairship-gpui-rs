@@ -660,6 +660,29 @@ fn a_page_turned_after_the_dismissal_is_still_viewed() {
     );
 }
 
+fn step(direction: &str, boundary: &str) -> Value {
+    json!({
+        "type": "pager_step_navigation",
+        "direction": direction,
+        "boundary_behavior": boundary,
+    })
+}
+
+/// Played on Web SDK 2.25.2, which looks at the boundary only on the way on.
+#[test]
+fn a_step_back_from_the_first_page_does_nothing() {
+    for boundary in ["ignore", "dismiss", "wrap"] {
+        let back = button("back", json!({ "outcomes": [step("previous", boundary)] }));
+        let mut stage = Stage::new(controller(
+            pager(vec![plain("one"), plain("two")]),
+            vec![back],
+        ));
+        stage.tap("back");
+        assert!(stage.scene.is_open(), "{boundary}");
+        assert_eq!(page_of(&stage), 0, "{boundary}");
+    }
+}
+
 #[test]
 fn an_indicator_reads_the_position_of_its_pager() {
     let mut view = controller(pager(vec![plain("one"), plain("two")]), vec![next()]);

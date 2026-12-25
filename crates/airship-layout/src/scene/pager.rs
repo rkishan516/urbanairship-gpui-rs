@@ -431,15 +431,11 @@ impl SceneState {
         };
         match at_boundary {
             _ if self.pagers[index].beside(direction).is_some() => self.step(index, direction),
+            // The web SDK looks at the boundary only on the way on.
+            _ if direction == PagerStep::Previous => {}
             AtBoundary::Ignore => {}
             AtBoundary::Dismiss => self.dismiss(origin.resolution(), false),
-            AtBoundary::Wrap => self.jump_pager(
-                index,
-                match direction {
-                    PagerStep::Next => PagerEnd::Start,
-                    PagerStep::Previous => PagerEnd::End,
-                },
-            ),
+            AtBoundary::Wrap => self.jump_pager(index, PagerEnd::Start),
         }
     }
 
