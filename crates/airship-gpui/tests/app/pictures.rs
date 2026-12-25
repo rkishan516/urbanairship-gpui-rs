@@ -56,7 +56,7 @@ fn a_message_waits_for_its_picture(cx: &mut TestAppContext) {
         "deals",
         story(&[picture(&harbor)])
     )]));
-    let answer_takes = Duration::from_secs(2);
+    let answer_takes = Duration::from_secs(5);
     world.server.delay_next(HARBOR, 1, answer_takes);
     let mut app = world.launch(cx);
 
