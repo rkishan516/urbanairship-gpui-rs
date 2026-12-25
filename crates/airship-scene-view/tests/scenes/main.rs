@@ -9,6 +9,7 @@ mod boxes;
 mod clock;
 mod controls;
 mod corners;
+mod depth;
 mod embedded;
 mod fixtures;
 mod forms;

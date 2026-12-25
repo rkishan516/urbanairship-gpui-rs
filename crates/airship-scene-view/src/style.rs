@@ -282,6 +282,17 @@ pub(crate) fn open_edges(size: Size, margin: Margin, is_rtl: bool) -> Edges<Pixe
     }
 }
 
+/// These edges of a view with its margin, counted from the view without it.
+pub(crate) fn less(edges: Edges<Pixels>, margin: Margin, is_rtl: bool) -> Edges<Pixels> {
+    let (left, right) = left_and_right(margin, is_rtl);
+    Edges {
+        top: edges.top - points(margin.top),
+        bottom: edges.bottom - points(margin.bottom),
+        left: edges.left - points(left),
+        right: edges.right - points(right),
+    }
+}
+
 /// Pulls the wrapper of a view over its surroundings where `margin` is negative.
 /// A side that is a part of the parent stays as it is, as on the web.
 pub(crate) fn pull<E: Styled>(element: E, slot: Slot, margin: Margin, is_rtl: bool) -> E {

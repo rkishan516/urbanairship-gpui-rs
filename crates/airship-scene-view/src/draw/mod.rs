@@ -16,6 +16,7 @@ mod indicator;
 mod input;
 mod label;
 mod list;
+mod nest;
 mod pager;
 mod rows;
 mod squares;
@@ -140,7 +141,7 @@ impl SceneView {
             ViewKind::IconView(_) => self.draw_icon(view, slot, cx),
             ViewKind::WebView(it) => self.draw_web_view(view, it, slot, window, cx),
             ViewKind::CustomView(it) => self.draw_custom_view(view, it, slot, window, cx),
-            ViewKind::Empty => self.frame(view, slot, Frame::column(Vec::new()), cx),
+            ViewKind::Empty => self.frame_around(view, slot, None, cx),
             ViewKind::Pager(it) => self.draw_pager(view, it, slot, window, cx),
             ViewKind::PagerIndicator(it) => self.draw_pager_indicator(view, it, slot, cx),
             ViewKind::StoryIndicator(it) => self.draw_story_indicator(view, it, slot, cx),
@@ -166,7 +167,7 @@ impl SceneView {
             ViewKind::Score(it) => self.draw_score(view, it, slot, cx),
             ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
             ViewKind::Dropdown(it) => self.draw_dropdown(view, it, slot, window, cx),
-            ViewKind::Unsupported(_) => slot.apply(div()).into_any_element(),
+            ViewKind::Unsupported(_) => empty(slot),
         };
         Some(self.as_list_item(view, element))
     }
@@ -192,7 +193,18 @@ impl SceneView {
         }
         let inside = self.inside(view, slot);
         let child = self.draw(child, inside, window, cx);
-        Some(self.frame(view, slot, Frame::column(child.into_iter().collect()), cx))
+        Some(self.frame_around(view, slot, child, cx))
+    }
+
+    /// Its caller draws `child`, and a [`Frame`] there would be on the stack below each view.
+    fn frame_around(
+        &mut self,
+        view: &View,
+        slot: Slot,
+        child: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.frame(view, slot, Frame::column(child.into_iter().collect()), cx)
     }
 
     /// The slot of a child that fills the frame of `view`.
@@ -417,6 +429,10 @@ impl SceneView {
     fn text_scale(&self) -> f64 {
         self.state.environment().text_scale
     }
+}
+
+fn empty(slot: Slot) -> AnyElement {
+    slot.apply(div()).into_any_element()
 }
 
 fn button_content(view: &View) -> Option<&ButtonContent> {

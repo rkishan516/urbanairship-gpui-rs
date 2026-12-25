@@ -4,12 +4,10 @@
 //! those below, but also from the elements around, that follow drags and note presses.
 
 use std::cell::{Cell, RefCell};
-use std::panic::Location;
 use std::rc::{Rc, Weak};
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, CursorStyle, DispatchPhase, Edges, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseButton,
+    Bounds, ContentMask, CursorStyle, DispatchPhase, Edges, Hitbox, HitboxBehavior, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, Window, point,
 };
 
@@ -40,15 +38,9 @@ pub struct Layers {
 impl Layers {
     /// The next layer, over those before. It leaves the presses in `open_edges` to them. With
     /// `resets_cursor` it hides their mouse cursors.
-    pub fn layer(
-        &mut self,
-        element: AnyElement,
-        open_edges: Edges<Pixels>,
-        resets_cursor: bool,
-    ) -> Layer {
+    pub fn layer(&mut self, open_edges: Edges<Pixels>, resets_cursor: bool) -> Layer {
         let is_lowest = !std::mem::replace(&mut self.has_lowest, true);
         Layer {
-            element,
             open_edges,
             token: self.token.clone(),
             is_lowest,
@@ -57,10 +49,10 @@ impl Layers {
     }
 }
 
-/// One of some [`Layers`]. It lies where its element would.
+/// One of some [`Layers`]. The element that has it tells it where it is, before it prepaints and
+/// paints what is in the layer.
 #[doc(hidden)]
 pub struct Layer {
-    element: AnyElement,
     open_edges: Edges<Pixels>,
     token: Rc<()>,
     is_lowest: bool,
@@ -92,55 +84,17 @@ fn forget() {
     TAKEN_IN.with_borrow_mut(|taken_in| *taken_in = Weak::new());
 }
 
-impl Element for Layer {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Hitbox>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.element.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Hitbox> {
-        let hitbox = self.resets_cursor.then(|| {
+impl Layer {
+    /// What hides the mouse cursors below, if the layer does so.
+    pub fn insert_hitbox(&self, bounds: Bounds<Pixels>, window: &mut Window) -> Option<Hitbox> {
+        self.resets_cursor.then(|| {
             let area = without(self.open_edges, bounds);
             window.insert_hitbox(area, HitboxBehavior::Normal)
-        });
-        self.element.prepaint(window, cx);
-        hitbox
+        })
     }
 
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        hitbox: &mut Option<Hitbox>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    /// Follows the presses of the frame that is painted now.
+    pub fn listen(&self, bounds: Bounds<Pixels>, hitbox: Option<&Hitbox>, window: &mut Window) {
         if let Some(hitbox) = hitbox {
             window.set_cursor_style(CursorStyle::Arrow, hitbox);
         }
@@ -176,6 +130,5 @@ impl Element for Layer {
                 }
             }
         });
-        self.element.paint(window, cx);
     }
 }

@@ -1,6 +1,6 @@
 //! The view tree.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -41,10 +41,15 @@ impl NodeId {
     }
 }
 
+type Undecoded = Vec<(NodeId, Map<String, Value>)>;
+
 thread_local! {
     /// How many views are around the one that is being decoded. The lossy
     /// decoders start afresh for every value, so it cannot travel along.
     static DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// The children of the view that is being decoded, by the views that stand in for them. None
+    /// while no view is.
+    static CHILDREN: RefCell<Option<Undecoded>> = const { RefCell::new(None) };
 }
 
 #[derive(Debug, Clone)]
@@ -253,6 +258,26 @@ impl View {
         }
     }
 
+    /// A child is decoded once its parent is, and an empty view stands in for it until then. The
+    /// decoders of the fields around it take up to 30 KB from the stack in a debug build, which
+    /// would add up from view to view.
+    fn now_or_later(object: Map<String, Value>) -> Self {
+        CHILDREN
+            .with_borrow_mut(|children| match children {
+                Some(children) => {
+                    let id = NodeId::next();
+                    children.push((id, object));
+                    Ok(Self {
+                        id,
+                        common: Common::default(),
+                        kind: ViewKind::Empty,
+                    })
+                }
+                None => Err(object),
+            })
+            .unwrap_or_else(Self::from_object)
+    }
+
     /// The direct children in layout order.
     pub fn children(&self) -> Vec<&Arc<View>> {
         match &self.kind {
@@ -315,7 +340,7 @@ impl View {
 
 impl<'de> Deserialize<'de> for View {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Map::deserialize(deserializer).map(Self::from_object)
+        Map::deserialize(deserializer).map(Self::now_or_later)
     }
 }
 
@@ -323,9 +348,62 @@ impl ViewKind {
     fn from_object(object: Map<String, Value>) -> Self {
         let depth = DEPTH.get();
         DEPTH.set(depth + 1);
-        let kind = Self::decode_object(object, depth);
+        let outside = CHILDREN.replace(Some(Vec::new()));
+        let mut kind = Self::decode_object(object, depth);
+        let children = CHILDREN.replace(None).unwrap_or_default();
+        kind.decode_children(children);
+        CHILDREN.set(outside);
         DEPTH.set(depth);
         kind
+    }
+
+    /// Puts the children into the places of the views that stand in for them.
+    fn decode_children(&mut self, mut children: Undecoded) {
+        for view in self.children_mut() {
+            let child = children.iter().position(|(id, _)| *id == view.id);
+            if let Some(child) = child {
+                *view = Arc::new(View::from_object(children.swap_remove(child).1));
+            }
+        }
+    }
+
+    /// What [`View::children`] has.
+    fn children_mut(&mut self) -> Vec<&mut Arc<View>> {
+        match self {
+            Self::Container(it) => it.items.iter_mut().map(|it| &mut it.view).collect(),
+            Self::LinearLayout(it) => it.items.iter_mut().map(|it| &mut it.view).collect(),
+            Self::Grid(it) => {
+                let edges = it.header.iter_mut().chain(&mut it.footer);
+                edges.chain(&mut it.items).map(|it| &mut it.view).collect()
+            }
+            Self::Pager(it) => it.items.iter_mut().map(|it| &mut it.view).collect(),
+            Self::ScrollLayout(it) => vec![&mut it.view],
+            Self::Button(it) => it.content.view_mut().into_iter().collect(),
+            Self::PagerController(it) => vec![&mut it.view],
+            Self::FormController(it) => vec![&mut it.view],
+            Self::StateController(it) => vec![&mut it.view],
+            Self::VideoController(it) => vec![&mut it.view],
+            Self::AsyncViewController(it) => vec![&mut it.placeholder],
+            Self::CheckboxController(it) => vec![&mut it.view],
+            Self::RadioController(it) | Self::ScoreController(it) => vec![&mut it.view],
+            Self::ToggleLayout(it) => vec![&mut it.view],
+            Self::Media(_)
+            | Self::Label(_)
+            | Self::StackImageView(_)
+            | Self::IconView(_)
+            | Self::WebView(_)
+            | Self::CustomView(_)
+            | Self::Empty
+            | Self::PagerIndicator(_)
+            | Self::StoryIndicator(_)
+            | Self::Checkbox(_)
+            | Self::RadioInput(_)
+            | Self::Toggle(_)
+            | Self::Score(_)
+            | Self::TextInput(_)
+            | Self::Dropdown(_)
+            | Self::Unsupported(_) => Vec::new(),
+        }
     }
 
     fn decode_object(object: Map<String, Value>, depth: usize) -> Self {

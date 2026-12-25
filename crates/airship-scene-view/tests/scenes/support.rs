@@ -55,6 +55,8 @@ pub struct Host {
     pub host_style: Cell<HostStyle>,
     /// How often the scene asked for the style since the last time.
     pub style_questions: Cell<usize>,
+    /// Hears of each text that the scene asks the host for.
+    pub on_translate: Option<Box<dyn Fn()>>,
 }
 
 /// What the model of the app was asked, and the way to answer by hand.
@@ -100,6 +102,9 @@ impl SceneServices for Host {
     }
 
     fn translate(&self, key: &str) -> Option<SharedString> {
+        if let Some(hear) = &self.on_translate {
+            hear();
+        }
         self.words.get(key).copied().map(SharedString::from)
     }
 

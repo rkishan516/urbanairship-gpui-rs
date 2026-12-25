@@ -5,7 +5,7 @@ use airship_layout::model::{
     ItemConfig, NodeId, PercentHeightBasis, Position, VerticalPosition, View,
 };
 use airship_layout::scene::SceneEvent;
-use gpui::{AnyElement, Context, Window, canvas, div, point, prelude::*};
+use gpui::{AnyElement, Context, StyleRefinement, Window, canvas, point, prelude::*};
 
 use super::rows::{Cell, Part, Row, RowHeight, Rows};
 use super::{Frame, hugs};
@@ -262,11 +262,13 @@ impl SceneView {
             slot.height = Extent::Part(1.);
         }
         let content = self.draw_item(&item.view, slot, item.margin, window, cx)?;
-        let content = style::place(div().flex().w_full(), item.position, self.is_rtl())
-            .when(part.is_some(), |cell| cell.h_full())
-            .child(content);
+        let cell = StyleRefinement::default().flex().w_full();
+        let mut cell = style::place(cell, item.position, self.is_rtl());
+        if part.is_some() {
+            cell = cell.h_full();
+        }
         Some(Cell {
-            content: content.into_any_element(),
+            content: content.within(cell).finish(),
             left,
             width,
             down: style::down(item.position.vertical),

@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
+    Container, ContainerItem, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View,
+    ViewKind,
 };
 use airship_ui::{FocusRing, Layers, ScrollArea, ScrollState};
 use gpui::{
-    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, div, prelude::*, px, rgb,
+    AlignSelf, Along, AnyElement, Axis, Context, StyleRefinement, Window, prelude::*, px, rgb,
 };
 
 use super::backdrop::{self, Travel, Way};
+use super::nest::Nest;
 use super::{Frame, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Shrink, Sides, Slot};
@@ -60,26 +62,34 @@ impl SceneView {
             if !slot.height.is_known() && can_scroll(&item.view) {
                 slot.shrink = Shrink::ToRoom;
             }
-            let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
-                continue;
-            };
-            let open_edges = style::open_edges(item.size, item.margin, is_rtl);
-            let child = layers.layer(child, open_edges, !self.is_in_what_is_tapped());
-            let cell = style::place(div().flex(), item.position, is_rtl).child(child);
-            let cell = if follows {
-                cell.absolute().inset_0()
+            let mut open_edges = style::open_edges(item.size, item.margin, is_rtl);
+            let is_padded = can_pad(slot, item.margin, is_rtl);
+            let child = if is_padded {
+                open_edges = style::less(open_edges, item.margin, is_rtl);
+                let sides = Sides::without_margin(item.margin, is_rtl);
+                let inside = slot.with_corners(sides.corners(slot.corners));
+                self.draw(&item.view, inside, window, cx).map(Nest::new)
             } else {
-                cell.col_start(1).row_start(1).min_w_0().min_h_0()
+                self.draw_item(&item.view, slot, item.margin, window, cx)
             };
-            let cell = match slot.width {
-                // A child that is too wide shows its start, wherever it is placed.
-                Extent::Points(width) if !is_rtl => {
-                    cell.min_w(px(width) + style::points(item.margin.start + item.margin.end))
-                }
-                _ => cell,
-            };
-            children.push(cell.into_any_element());
+            let Some(child) = child else { continue };
+            let layer = layers.layer(open_edges, !self.is_in_what_is_tapped());
+            let mut cell = cell_of(item, slot, follows, is_rtl);
+            if is_padded {
+                cell = style::pad(cell, item.margin, is_rtl);
+            }
+            children.push(child.into_layer(layer).within(cell).finish());
         }
+        self.frame_of_container(view, slot, children, cx)
+    }
+
+    fn frame_of_container(
+        &mut self,
+        view: &View,
+        slot: Slot,
+        children: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut frame = Frame::column(children);
         frame.layout = style::clip(StyleRefinement::default().grid().grid_cols(1).grid_rows(1));
         self.frame(view, slot, frame, cx)
@@ -94,9 +104,9 @@ impl SceneView {
         margin: Margin,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Nest> {
         if !style::has_margin(margin) {
-            return self.draw(view, slot, window, cx);
+            return self.draw(view, slot, window, cx).map(Nest::new);
         }
         let mut inside = slot.within_wrapper();
         inside.corners = Sides::without_margin(margin, self.is_rtl()).corners(slot.corners);
@@ -104,13 +114,7 @@ impl SceneView {
             inside.shrink = slot.shrink;
         }
         let child = self.draw(view, inside, window, cx)?;
-        let wrapper = slot.around(margin).apply(div().flex());
-        let wrapper = style::pull(wrapper, slot, margin, self.is_rtl());
-        Some(
-            style::pad(wrapper, margin, self.is_rtl())
-                .child(child)
-                .into_any_element(),
-        )
+        Some(with_margin(child, slot, margin, self.is_rtl()))
     }
 
     pub(super) fn draw_linear(
@@ -180,16 +184,28 @@ impl SceneView {
             let Some(child) = self.draw_item(&item.view, slot, item.margin, window, cx) else {
                 continue;
             };
-            children.push(if can_overlap {
+            let child = if can_overlap {
                 let open_edges = style::open_edges(item.size, item.margin, is_rtl);
-                let resets_cursor = !self.is_in_what_is_tapped();
-                let layer = layers.layer(child, open_edges, resets_cursor);
-                layer.into_any_element()
+                child.into_layer(layers.layer(open_edges, !self.is_in_what_is_tapped()))
             } else {
                 child
-            });
+            };
+            children.push(child.finish());
         }
 
+        self.frame_of_linear(view, linear, slot, children, cx)
+    }
+
+    fn frame_of_linear(
+        &mut self,
+        view: &View,
+        linear: &LinearLayout,
+        slot: Slot,
+        children: Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_vertical = linear.direction == Direction::Vertical;
+        let is_rtl = self.is_rtl();
         let layout = style::clip(StyleRefinement::default().flex().items_center());
         let spacing = style::points(linear.spacing.max(0.));
         let mut frame = Frame::column(children);
@@ -258,6 +274,51 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+}
+
+/// Puts `margin` around a view that is drawn for the inside of `slot`.
+fn with_margin(child: AnyElement, slot: Slot, margin: Margin, is_rtl: bool) -> Nest {
+    let wrapper = slot.around(margin).apply(StyleRefinement::default().flex());
+    let wrapper = style::pull(wrapper, slot, margin, is_rtl);
+    Nest::new(child).within(style::pad(wrapper, margin, is_rtl))
+}
+
+/// Whether the margin of an item can be the padding of its cell. That saves the box that would
+/// otherwise carry the margin.
+fn can_pad(slot: Slot, margin: Margin, is_rtl: bool) -> bool {
+    let Margin {
+        top,
+        bottom,
+        start,
+        end,
+    } = margin;
+    let is_simple = |extent| match extent {
+        Extent::Hug => true,
+        Extent::Part(part) => part == 1.,
+        Extent::Points(_) => !is_rtl,
+    };
+    [top, bottom, start, end].iter().all(|side| *side >= 0.)
+        && is_simple(slot.width)
+        && is_simple(slot.height)
+}
+
+/// The one cell of the grid that a container is, for `item`. One that `follows` takes no part in
+/// the size of the cell.
+fn cell_of(item: &ContainerItem, slot: Slot, follows: bool, is_rtl: bool) -> StyleRefinement {
+    let cell = StyleRefinement::default().flex();
+    let cell = style::place(cell, item.position, is_rtl);
+    let cell = if follows {
+        cell.absolute().inset_0()
+    } else {
+        cell.col_start(1).row_start(1).min_w_0().min_h_0()
+    };
+    match slot.width {
+        // A child that is too wide shows its start, wherever it is placed.
+        Extent::Points(width) if !is_rtl => {
+            cell.min_w(px(width) + style::points(item.margin.start + item.margin.end))
+        }
+        _ => cell,
     }
 }
 

@@ -207,6 +207,13 @@ impl ButtonContent {
             Self::Image { .. } | Self::Stack { .. } => None,
         }
     }
+
+    pub(super) fn view_mut(&mut self) -> Option<&mut Arc<View>> {
+        match self {
+            Self::Label { label: view } | Self::Layout { view, .. } => Some(view),
+            Self::Image { .. } | Self::Stack { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

@@ -104,14 +104,37 @@ impl Cell {
     }
 }
 
+/// How high the cells of a row are for themselves.
+///
+/// A grid in a cell is laid out from within this, so it keeps the stack low: no iterator is
+/// around the call.
+fn natural_heights(row: &mut Row, window: &mut Window, cx: &mut App) -> Vec<f32> {
+    let mut heights = Vec::new();
+    for cell in &mut row.cells {
+        heights.push(cell.lay_out(AvailableSpace::MinContent, window, cx));
+    }
+    heights
+}
+
 impl Rows {
     fn lay_out(&mut self, window: &mut Window, cx: &mut App) -> Vec<Measured> {
-        let mut tallest_row = Basis::default();
         let mut natural = Vec::new();
         for row in &mut self.rows {
-            let cells = row.cells.iter_mut();
-            let cells = cells.map(|cell| cell.lay_out(AvailableSpace::MinContent, window, cx));
-            let cells: Vec<f32> = cells.collect();
+            natural.push(natural_heights(row, window, cx));
+        }
+        self.settle(natural, window, cx)
+    }
+
+    /// Gives the rows and the cells their heights. `natural` are those of the cells.
+    fn settle(
+        &mut self,
+        natural: Vec<Vec<f32>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<Measured> {
+        let mut tallest_row = Basis::default();
+        let mut rows = Vec::new();
+        for (row, cells) in self.rows.iter().zip(natural) {
             let basis = Basis {
                 height: cells.iter().copied().fold(0., f32::max),
                 is_known: row.cells.iter().any(|cell| cell.part.is_none()),
@@ -119,9 +142,9 @@ impl Rows {
             if row.height == RowHeight::OfTallestRow {
                 tallest_row = tallest_row.with(basis);
             }
-            natural.push((basis, cells));
+            rows.push((basis, cells));
         }
-        let rows = self.rows.iter_mut().zip(natural);
+        let rows = self.rows.iter_mut().zip(rows);
         rows.map(|(row, (basis, natural))| {
             let basis = match row.height {
                 RowHeight::Given(height) => Basis {
@@ -231,8 +254,10 @@ impl Element for Rows {
         window: &mut Window,
         cx: &mut App,
     ) {
-        for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
-            cell.content.paint(window, cx);
+        for row in &mut self.rows {
+            for cell in &mut row.cells {
+                cell.content.paint(window, cx);
+            }
         }
     }
 }
