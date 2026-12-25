@@ -22,6 +22,27 @@ pub enum PageRequest {
     SetNamedUser(Option<String>),
 }
 
+/// The page that a web view shows, noted when the page begins.
+///
+/// Asking the web view later, when a command of the page is read, could give the page that came
+/// after it, and that one may have more rights.
+#[derive(Debug, Clone, Default)]
+pub struct Visit {
+    address: Option<String>,
+}
+
+impl Visit {
+    /// The page at `address` takes the place of the one before, and its scripts run from now on.
+    pub fn began(&mut self, address: String) {
+        self.address = Some(address);
+    }
+
+    /// The address of the page that goes to another one now. `None` before the first page.
+    pub fn source(&self) -> Option<&str> {
+        self.address.as_deref()
+    }
+}
+
 /// Decides for the pages of one app.
 #[derive(Debug, Clone, Default)]
 pub struct PageRules {
@@ -45,13 +66,22 @@ impl PageRules {
             .then(|| bridge::page_script(url, environment))
     }
 
-    /// What `message` asks for. `source` is the address of the document that posted it.
+    /// What `message` asks for. `source` is the address of the document that posted it. An
+    /// answer runs in that document only.
     pub fn requests(&self, source: &str, message: &str) -> Vec<PageRequest> {
         if !self.uses_bridge(source) {
             return Vec::new();
         }
         let commands = bridge::parse_command(message).unwrap_or_default();
-        commands.into_iter().flat_map(requests_of).collect()
+        let requests = commands.into_iter().flat_map(requests_of);
+        requests
+            .map(|request| match request {
+                PageRequest::Answer(script) => {
+                    PageRequest::Answer(bridge::only_in(source, &script))
+                }
+                other => other,
+            })
+            .collect()
     }
 
     fn uses_bridge(&self, url: &str) -> bool {

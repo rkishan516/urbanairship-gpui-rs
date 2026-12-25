@@ -1,6 +1,6 @@
 //! The view that shows the page of a message.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use airship_gpui::{
     AirshipExt,
@@ -27,7 +27,7 @@ use crate::{
     CloseButton,
     bridge::PageEnvironment,
     content::Settings,
-    page::{PageRequest, PageRules},
+    page::{PageRequest, PageRules, Visit},
     script,
 };
 
@@ -55,12 +55,11 @@ pub(crate) struct PageView {
 enum Signal {
     /// The page at this address has loaded.
     Loaded(String),
+    /// The document at `source` posted this, or went to this address of the bridge.
     Said {
         source: String,
         message: String,
     },
-    /// The page went to this address of the bridge.
-    Commanded(String),
     /// The page wants this address in a window of its own.
     Opened(String),
     ClosePressed,
@@ -174,13 +173,6 @@ impl PageView {
                 }
             }
             Signal::Said { source, message } => self.answer(&source, &message, window, cx),
-            Signal::Commanded(command) => {
-                // As for a message of the page: the page that shows decides whether it counts.
-                let source = self.page.as_ref().and_then(|page| page.address());
-                if let Some(source) = source {
-                    self.answer(&source, &command, window, cx);
-                }
-            }
             Signal::Opened(address) => self.tell_scene(SceneViewEvent::OpenUrl(address), cx),
             Signal::ClosePressed => self.dismiss(Resolution::UserDismissed, window, cx),
             Signal::Painted(true) => {
@@ -256,6 +248,8 @@ fn page<'a>(
 ) -> WebViewBuilder<'a> {
     let (said, commanded) = (signals.clone(), signals.clone());
     let (opened, loaded) = (signals.clone(), signals.clone());
+    let begun = Rc::new(RefCell::new(Visit::default()));
+    let visit = begun.clone();
     builder
         .with_url(url)
         // What is behind shows until the page has painted, and where it has no background.
@@ -268,8 +262,11 @@ fn page<'a>(
         .with_navigation_handler(move |address| {
             // The browser would ask the system for a program that opens such an address.
             let is_command = address.starts_with("uairship:");
-            if is_command {
-                commanded.unbounded_send(Signal::Commanded(address)).ok();
+            let visit = visit.borrow();
+            if is_command && let Some(source) = visit.source() {
+                let (source, message) = (source.to_owned(), address);
+                let command = Signal::Said { source, message };
+                commanded.unbounded_send(command).ok();
             }
             !is_command
         })
@@ -277,8 +274,9 @@ fn page<'a>(
             opened.unbounded_send(Signal::Opened(address)).ok();
             NewWindowResponse::Deny
         })
-        .with_on_page_load_handler(move |event, address| {
-            if matches!(event, PageLoadEvent::Finished) {
+        .with_on_page_load_handler(move |event, address| match event {
+            PageLoadEvent::Started => begun.borrow_mut().began(address),
+            PageLoadEvent::Finished => {
                 loaded.unbounded_send(Signal::Loaded(address)).ok();
             }
         })

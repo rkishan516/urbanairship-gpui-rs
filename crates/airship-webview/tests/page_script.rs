@@ -92,6 +92,33 @@ fn a_page_at_another_address_does_not_get_the_bridge() {
 }
 
 #[test]
+fn a_page_cannot_pass_for_another_one() {
+    let bridge = page_script(ADDRESS, &PageEnvironment::default());
+    let deceit = format!(
+        "String.prototype.split = () => [{}];\n",
+        Value::from(ADDRESS)
+    );
+
+    for (name, address) in [
+        ("deceit", "https://example.com/other.html".to_owned()),
+        ("longer", format!("{ADDRESS}x#")),
+        ("query", format!("{ADDRESS}?#")),
+        ("dollar", format!("{ADDRESS}$")),
+    ] {
+        let Some(page) = run_at(
+            name,
+            &address,
+            &format!("{deceit}{bridge}"),
+            r#"report({ bridge: typeof UAirship });"#,
+        ) else {
+            return;
+        };
+
+        assert_eq!(page, json!({ "bridge": "undefined" }), "{address}");
+    }
+}
+
+#[test]
 fn a_page_keeps_the_bridge_when_it_moved_to_another_place_in_itself() {
     let loaded = format!("{ADDRESS}#top");
     let now = format!("{ADDRESS}#bottom");

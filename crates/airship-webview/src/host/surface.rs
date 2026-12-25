@@ -75,11 +75,6 @@ impl Web {
         }
     }
 
-    /// The address of the page it shows.
-    pub(crate) fn address(&self) -> Option<String> {
-        self.view.url().ok()
-    }
-
     /// Lets the mouse through to what GPUI draws at the same place.
     pub(crate) fn ignore_mouse(&self) {
         if let Some((_, child)) = &self.windows {

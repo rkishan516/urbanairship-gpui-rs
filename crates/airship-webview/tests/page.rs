@@ -4,7 +4,7 @@ use airship_gpui::layout::report::Resolution;
 use airship_webview::{
     UrlAllowList,
     bridge::{self, PageEnvironment},
-    page::{PageRequest, PageRules},
+    page::{PageRequest, PageRules, Visit},
 };
 use serde_json::{Map, Value, json};
 
@@ -77,6 +77,19 @@ fn the_calls_of_a_page_that_is_not_on_the_list_do_not_count() {
 }
 
 #[test]
+fn a_command_belongs_to_the_page_that_showed_when_it_was_given() {
+    let mut visit = Visit::default();
+    assert_eq!(visit.source(), None);
+
+    visit.began(OTHER.into());
+    let given = visit.source().map(str::to_owned);
+    visit.began(ALLOWED.into());
+
+    assert_eq!(given.as_deref(), Some(OTHER));
+    assert_eq!(visit.source(), Some(ALLOWED));
+}
+
+#[test]
 fn what_is_not_a_command_asks_for_nothing() {
     assert_eq!(rules().requests(ALLOWED, "hello"), []);
     assert_eq!(rules().requests(ALLOWED, "https://example.com/close"), []);
@@ -116,7 +129,10 @@ fn an_action_with_a_callback_runs_and_the_page_hears_of_it() {
         rules().requests(ALLOWED, call),
         [
             PageRequest::RunActions(actions(json!({ "add_tags_action": "a" }))),
-            PageRequest::Answer(bridge::action_finished("ua-cb-1", None)),
+            PageRequest::Answer(bridge::only_in(
+                ALLOWED,
+                &bridge::action_finished("ua-cb-1", None)
+            )),
         ],
     );
 }
@@ -127,9 +143,9 @@ fn an_action_whose_argument_is_not_json_does_not_run_and_the_page_hears_why() {
 
     assert_eq!(
         rules().requests(ALLOWED, call),
-        [PageRequest::Answer(bridge::action_finished(
-            "ua-cb-2",
-            Some("Unable to decode arguments payload"),
+        [PageRequest::Answer(bridge::only_in(
+            ALLOWED,
+            &bridge::action_finished("ua-cb-2", Some("Unable to decode arguments payload")),
         ))],
     );
 }
