@@ -310,6 +310,11 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
 - A form starts as `pending_validation`. A button that validates or submits makes it `validating`. The
   verdict comes 1 s later, or 1 s after the last text is settled, and only then the button goes on. It
   is `valid`, `invalid`, or `error` when a check could not be carried out.
+- That second begins anew with whatever happens in the scene, as on web: a report, an outcome that runs,
+  a new page, an edit in another form, or a value of the state that changes or expires. What leads to
+  nothing does not count, such as another press of the same button, and neither do Escape, a press
+  outside and a view that only dismisses. So a button that closes the scene within the second holds
+  the answers back, unless the exit takes longer than the second.
 - With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
   `pending_validation`, and a button that was waiting does nothing more.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.

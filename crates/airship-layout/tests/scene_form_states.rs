@@ -6,6 +6,7 @@
 mod support;
 
 use airship_layout::model::AttributeValue;
+use airship_layout::report::Resolution;
 use airship_layout::scene::{FieldStatus, FormStatus, InputVerdict, SceneEffect, SceneEvent};
 use serde_json::{Value, json};
 use support::form::{
@@ -339,6 +340,176 @@ fn every_button_that_waits_goes_on_and_a_form_goes_out_once() {
         stage.take_report_types(),
         ["in_app_form_result", "in_app_button_tap"]
     );
+}
+
+/// A form with a button that hands it in, and beside it whatever else a user
+/// or the time can set off.
+fn busy_scene() -> Value {
+    let tapped = |name: &str, handler: Value| {
+        label(
+            name,
+            json!({ "event_handlers": [with(handler, json!({ "type": "tap" }))] }),
+        )
+    };
+    let set =
+        |ttl: Option<f64>| json!({ "type": "set", "key": "seen", "value": 1, "ttl_seconds": ttl });
+    let event = json!({ "type": "airship_action", "actions": { "ran": "it" } });
+    let step = json!({ "type": "pager_step_navigation", "direction": "previous", "boundary_behavior": "ignore" });
+    let turn = json!([{ "identifier": "turn", "delay": 0.5, "outcomes": [] }]);
+    let mut pages = tour(
+        label("first page", json!({})),
+        label("second page", json!({})),
+    );
+    pages["view"]["items"][0]["view"]["items"][1]["automated_actions"] = turn;
+    let other = with(
+        form(
+            "on_demand",
+            vec![
+                text("note", "text", false),
+                button("check other", json!({ "button_click": ["form_validate"] })),
+            ],
+        ),
+        json!({ "identifier": "other" }),
+    );
+    with_state(column(vec![
+        form(
+            "on_demand",
+            vec![text("name", "text", false), check(), save()],
+        ),
+        button("idle", json!({})),
+        tapped("nothing", json!({})),
+        tapped("event", json!({ "outcomes": [event] })),
+        tapped("stay", json!({ "state_actions": [set(None)] })),
+        tapped("fade", json!({ "state_actions": [set(Some(0.5))] })),
+        other,
+        pages,
+        tapped("edge", json!({ "outcomes": [step] })),
+        button("bye", json!({ "button_click": ["dismiss"] })),
+    ]))
+}
+
+/// Measured on the Web SDK with something done 0.5 to 0.7 seconds after the
+/// tap that hands the form in.
+#[test]
+fn whatever_happens_in_the_scene_restarts_the_second_of_a_validation() {
+    let begin = || {
+        let mut stage = Stage::new(busy_scene());
+        stage.lingers = true;
+        stage
+    };
+    let handed_in_after = |stage: &mut Stage| {
+        for tenths in 1..=30 {
+            stage.wait(0.1);
+            if stage
+                .take_report_types()
+                .contains(&"in_app_form_result".into())
+            {
+                return f64::from(tenths) / 10.;
+            }
+        }
+        panic!("not handed in");
+    };
+    for (tapped, seconds) in [
+        ("idle", 1.0),
+        ("event", 1.0),
+        ("stay", 1.0),
+        ("edge", 1.0),
+        ("check other", 1.0),
+        // The new page has an automated action after another half second.
+        ("next", 1.5),
+        // Nothing comes of these.
+        ("nothing", 0.5),
+        ("save", 0.5),
+        ("check", 0.5),
+        ("first page", 0.5),
+    ] {
+        let mut stage = begin();
+        stage.tap("save");
+        stage.wait(0.5);
+        stage.tap(tapped);
+        assert_eq!(handed_in_after(&mut stage), seconds, "{tapped}");
+    }
+
+    let mut stage = begin();
+    stage.tap("save");
+    stage.wait(0.5);
+    stage.type_text("note", "a");
+    assert_eq!(handed_in_after(&mut stage), 1.0, "an edit in another form");
+
+    // The time alone: a value that expires, and an automated action that does
+    // nothing but be reported.
+    for armed in ["fade", "next"] {
+        let mut stage = begin();
+        stage.tap(armed);
+        stage.tap("save");
+        assert_eq!(handed_in_after(&mut stage), 1.5, "{armed}");
+    }
+}
+
+#[test]
+fn whatever_happens_restarts_the_second_of_an_immediate_form_too() {
+    let views = vec![text("name", "text", true), button("idle", json!({}))];
+    let mut stage = Stage::new(form("immediate", views));
+    stage.type_text("name", "Ada");
+    stage.wait(0.5);
+    stage.tap("idle");
+    // The answer is judged now, which starts the second of the form once more.
+    stage.wait(0.5);
+    stage.wait(0.9);
+    assert_eq!(form_status(&stage, "name"), FormStatus::Validating);
+    stage.wait(0.1);
+    assert_eq!(form_status(&stage, "name"), FormStatus::Valid);
+}
+
+/// The button is reported, which restarts the second, and the scene is gone
+/// before it is over. Other ways out leave the second alone.
+#[test]
+fn a_button_that_closes_the_scene_holds_the_answers_back() {
+    let user = SceneEvent::DismissRequested(Resolution::UserDismissed);
+    for (exit, by_button, told) in [
+        (0.6, true, vec!["in_app_button_tap", "in_app_resolution"]),
+        (
+            0.6,
+            false,
+            vec![
+                "in_app_form_result",
+                "in_app_button_tap",
+                "in_app_resolution",
+            ],
+        ),
+        (
+            1.6,
+            true,
+            vec![
+                "in_app_button_tap",
+                "in_app_form_result",
+                "in_app_button_tap",
+                "in_app_resolution",
+            ],
+        ),
+    ] {
+        let bye = button("bye", json!({ "button_click": ["dismiss"] }));
+        let mut stage = Stage::new(form(
+            "on_demand",
+            vec![text("name", "text", false), save(), bye],
+        ));
+        stage.lingers = true;
+        stage.tap("save");
+        stage.wait(0.7);
+        match by_button {
+            true => stage.tap("bye"),
+            false => stage.send(user.clone()),
+        }
+        for _ in 0..(exit * 10.0) as usize {
+            stage.wait(0.1);
+        }
+        stage.send(SceneEvent::Gone);
+        assert_eq!(
+            stage.take_report_types(),
+            told,
+            "{exit} s, by button: {by_button}"
+        );
+    }
 }
 
 #[test]

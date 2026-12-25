@@ -84,6 +84,8 @@ pub struct SceneState {
     /// Of the event that is being handled.
     cause: Cause,
     clock: Duration,
+    /// The clock before the event that is being handled.
+    event_began_at: Duration,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
     life: Life,
@@ -155,6 +157,7 @@ impl SceneState {
             contexts: Vec::new(),
             cause: Cause::Scene,
             clock: Duration::ZERO,
+            event_began_at: Duration::ZERO,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
             life: Life::Open,
@@ -185,6 +188,7 @@ impl SceneState {
         };
         if is_heard {
             self.cause = event.cause();
+            self.event_began_at = self.clock;
             self.handle(event);
             self.run_to_rest();
             for (view, origin) in std::mem::take(&mut self.completing_views) {
@@ -464,6 +468,7 @@ impl SceneState {
     fn report(&mut self, report: Report, origin: &Origin) {
         let context = self.layout_context(origin);
         self.effects.push(SceneEffect::Report { report, context });
+        self.restart_validations();
     }
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {

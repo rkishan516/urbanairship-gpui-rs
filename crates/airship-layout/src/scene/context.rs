@@ -45,6 +45,9 @@ impl SceneState {
                 has_changed = true;
             }
         }
+        if has_changed {
+            self.restart_validations();
+        }
         has_changed
     }
 
