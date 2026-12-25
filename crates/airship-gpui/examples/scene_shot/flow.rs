@@ -543,7 +543,7 @@ fn fill_in_text(
 }
 
 /// Whether a picture of this name stays inside the output folder.
-fn is_file_name(name: &str) -> bool {
+pub fn is_file_name(name: &str) -> bool {
     name.starts_with(|first: char| first.is_ascii_alphanumeric())
         && name
             .chars()

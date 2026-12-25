@@ -261,6 +261,8 @@ These steps are done in the window.
 | `tree-<name>.json` | the tree, read right after the picture |
 | `result.json` | the record of the run |
 
+At its start a run removes these files of an earlier run from the folder, also when it then refuses the scene or the flow. The pictures it removes are those that the old `result.json` lists or that have a tree. Every other file stays.
+
 `result.json` has these members. Times in `t_ms` are milliseconds since the start of the run.
 
 | Member | Content |

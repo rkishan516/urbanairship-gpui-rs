@@ -29,6 +29,7 @@ use crate::{
     args::{Args, Scheme, Source},
     flow::{Awaited, ConfigUse, Drag, Flow, Key, Op, Spot, Target, WindowOp},
     images::{self, Activity, Fetches, Watched},
+    outputs,
     pictures::{Pictures, address},
     result::{
         Given, Opened, RUNNER, RunResult, Scale, SceneEventRecord, SentAtEnd, Shot, StepResult,
@@ -82,14 +83,7 @@ impl Plan {
             std::fs::read_to_string(file)
                 .map_err(|error| format!("{} cannot be read: {error}", file.display()))
         };
-        // The result of an earlier run would pass for the result of this one.
-        let earlier = args.out.join("result.json");
-        match std::fs::remove_file(&earlier) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("{} cannot be removed: {error}", earlier.display()));
-            }
-            _ => {}
-        }
+        outputs::remove_earlier(&args.out)?;
         let dark = args.color_scheme == Scheme::Dark;
         let read_scene = |file: &Path| {
             SceneFile::parse(&read(file)?).map_err(|reason| format!("{}: {reason}", file.display()))
@@ -177,7 +171,7 @@ async fn perform(plan: Plan, cx: &mut AsyncApp) -> u8 {
     let (steps, stopped) = run.steps(cx).await;
     let end = run.end(cx).await;
     let code = exit_code(&steps, end.as_ref());
-    let file = run.plan.args.out.join("result.json");
+    let file = run.plan.args.out.join(outputs::RESULT);
     let hide_urls = run.plan.args.hide_urls;
     let result = run.into_result(steps, stopped, end);
     if let Err(error) = std::fs::write(&file, result.to_json(&secrets, hide_urls)) {
@@ -609,7 +603,7 @@ impl Run {
         let picture = self.in_window(cx, move |window, cx| {
             shot::take(window, cx, viewport, background)
         })??;
-        let png = format!("{}.png", shot.name);
+        let png = outputs::picture(&shot.name);
         shot::save(&picture.image, &out.join(&png))?;
         shot.png = Some(png);
 
@@ -623,7 +617,7 @@ impl Run {
             &self.plan.styles,
             background,
         )?;
-        let file = format!("tree-{}.json", shot.name);
+        let file = outputs::tree(&shot.name);
         let text = serde_json::to_string_pretty(&tree)
             .map_err(|error| format!("the tree could not be written: {error}"))?;
         std::fs::write(out.join(&file), text + "\n")
