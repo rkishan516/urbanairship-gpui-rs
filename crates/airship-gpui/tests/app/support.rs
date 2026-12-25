@@ -192,6 +192,12 @@ impl App {
         }
     }
 
+    /// Lets what is under way end. `until` and `settle` draw every window again and again, and
+    /// hide that nobody asked for a frame. This does not.
+    pub fn finish(&mut self) {
+        self.window.run_until_parked();
+    }
+
     pub fn open_screen(&mut self, name: &'static str) {
         let airship = self.airship.clone();
         self.wait_for(async move { airship.track_screen(name).await })

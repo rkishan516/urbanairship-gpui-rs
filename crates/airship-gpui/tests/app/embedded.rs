@@ -665,6 +665,31 @@ mod selectors {
     }
 
     #[gpui::test]
+    fn setting_a_name_draws_its_place_again(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        add_board(&mut app);
+        open_deals_behind_gpui(&app, "side_note", 1);
+        app.settle();
+        set(&mut app, "shelf", "side_note");
+        app.finish();
+        assert!(app.sees(OFFER) && !app.sees("empty-shelf"));
+    }
+
+    #[gpui::test]
+    fn removing_a_name_draws_its_place_again(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        add_board(&mut app);
+        set(&mut app, "shelf", "side_note");
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        app.settle();
+        app.window
+            .update(|_, cx| EmbeddedSelectors::remove("shelf", cx));
+        app.finish();
+        assert!(app.sees("empty-shelf") && !app.sees(OFFER));
+    }
+
+    #[gpui::test]
     fn a_name_that_is_set_to_another_id_shows_the_messages_of_that_one(cx: &mut TestAppContext) {
         let notes = [
             note_for("side_note", "first"),

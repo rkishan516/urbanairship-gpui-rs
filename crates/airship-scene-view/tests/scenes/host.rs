@@ -402,6 +402,19 @@ fn last(told: &Told) -> Option<HostArea> {
     *told.last().expect("the host heard nothing")
 }
 
+/// Pages that the buttons "next" and "back" turn. `view` is on the first one.
+fn on_the_first_of_two_pages(view: Value) -> Value {
+    let pages = vec![
+        json!({ "identifier": "one", "view": view }),
+        page("two", json!({})),
+    ];
+    let buttons = vec![
+        button("next", json!({ "button_click": ["pager_next"] })),
+        button("back", json!({ "button_click": ["pager_previous"] })),
+    ];
+    tour(json!({}), pages, buttons)
+}
+
 #[gpui::test]
 fn a_host_view_hears_where_it_is(cx: &mut TestAppContext) {
     let told = Told::default();
@@ -445,15 +458,7 @@ fn a_host_view_hears_what_is_cut_off(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_host_view_hears_that_its_page_was_left(cx: &mut TestAppContext) {
     let told = Told::default();
-    let pages = vec![
-        json!({ "identifier": "one", "view": overlay() }),
-        page("two", json!({})),
-    ];
-    let buttons = vec![
-        button("next", json!({ "button_click": ["pager_next"] })),
-        button("back", json!({ "button_click": ["pager_previous"] })),
-    ];
-    let view = tour(json!({}), pages, buttons);
+    let view = on_the_first_of_two_pages(overlay());
     let mut scene = Scene::with(cx, full(view), overlays(&told), |_| {});
     assert!(last(&told).is_some());
     scene.click("next");
@@ -465,6 +470,59 @@ fn a_host_view_hears_that_its_page_was_left(cx: &mut TestAppContext) {
     scene.wait(1.);
     let place = scene.at("overlay");
     assert_eq!(last(&told).unwrap().bounds, place);
+}
+
+/// Draws the markers of two followers, one below the other.
+struct Pair {
+    upper: HostAreaFollower,
+    lower: HostAreaFollower,
+}
+
+impl Render for Pair {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let place = |name: &'static str, follower: &HostAreaFollower| {
+            div()
+                .relative()
+                .h(px(50.))
+                .debug_selector(move || name.into())
+                .child(follower.marker())
+        };
+        div()
+            .size_full()
+            .child(place("upper", &self.upper))
+            .child(place("lower", &self.lower))
+    }
+}
+
+#[gpui::test]
+fn two_followers_in_one_view_hear_where_their_own_places_are(cx: &mut TestAppContext) {
+    let (upper, lower) = (Told::default(), Told::default());
+    let follower = |told: &Told| {
+        let told = told.clone();
+        HostAreaFollower::new(move |area, _, _| told.borrow_mut().push(area))
+    };
+    let pair = Pair {
+        upper: follower(&upper),
+        lower: follower(&lower),
+    };
+    let pair = cx.new(|_| pair);
+    let host = Host {
+        custom_view: Some("overlay"),
+        host_view: Some(Box::new(move |_, _, _| Some(AnyView::from(pair.clone())))),
+        ..Host::default()
+    };
+    let mut scene = Scene::with(cx, full(on_the_first_of_two_pages(overlay())), host, |_| {});
+    for _ in 0..2 {
+        assert_eq!(last(&upper).unwrap().bounds, scene.at("upper"));
+        assert_eq!(last(&lower).unwrap().bounds, scene.at("lower"));
+
+        scene.click("next");
+        scene.wait(1.);
+        assert_eq!((last(&upper), last(&lower)), (None, None));
+
+        scene.click("back");
+        scene.wait(1.);
+    }
 }
 
 #[gpui::test]
