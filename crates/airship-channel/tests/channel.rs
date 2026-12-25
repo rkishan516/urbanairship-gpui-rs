@@ -468,7 +468,7 @@ fn public_futures_work_on_a_foreign_executor() {
         identity.channel.create().await.unwrap();
         identity.contact.identify("ann").await.unwrap();
         assert_eq!(
-            identity.contact_token().await.unwrap(),
+            identity.contact_token().await.unwrap().1,
             "token-of-contact-ann"
         );
         assert!(identity.channel.subscriptions().list().await.is_err());

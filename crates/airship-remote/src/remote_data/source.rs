@@ -37,6 +37,8 @@ pub(super) struct Source {
 #[derive(Default)]
 pub(super) struct State {
     pub record: Option<Record>,
+    /// Whether the server answered for the record since this run began.
+    pub is_confirmed: bool,
     /// Counts the events that made the listing stale.
     demand: u64,
     /// The demand the listing meets. A stored one meets that of a new process.
@@ -105,6 +107,7 @@ impl State {
 
     pub fn succeeded(&mut self, record: Record, demand: u64) {
         self.record = Some(record);
+        self.is_confirmed = true;
         self.met = demand;
         if self.demand == demand {
             self.refetch_whole = false;

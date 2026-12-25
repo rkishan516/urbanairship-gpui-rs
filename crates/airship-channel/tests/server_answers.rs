@@ -257,7 +257,7 @@ async fn a_caller_that_needs_a_token_still_gets_an_attempt() {
     settle().await;
     session.recover();
     assert_eq!(
-        session.identity.contact_token().await.unwrap(),
+        session.identity.contact_token().await.unwrap().1,
         "token-of-anon"
     );
 }

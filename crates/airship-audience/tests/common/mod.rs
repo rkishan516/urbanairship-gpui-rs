@@ -52,8 +52,8 @@ impl Identity for FakeIdentity {
         Ok(contact(self.contact_id))
     }
 
-    async fn contact_token(&self) -> Result<String> {
-        Ok("contact-token".into())
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
+        Ok((self.contact_id.into(), "contact-token".into()))
     }
 
     async fn expire_contact_token(&self, _: &str) {}

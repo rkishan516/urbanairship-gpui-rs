@@ -13,6 +13,8 @@ use common::{Fixture, WARP9, WEB_EVENTS, header, take};
 use futures::{FutureExt, StreamExt};
 use serde_json::{Map, Value, json};
 
+const MINUTE: Duration = Duration::from_secs(60);
+
 fn object(value: Value) -> Map<String, Value> {
     match value {
         Value::Object(map) => map,
@@ -275,7 +277,6 @@ async fn a_session_is_reported_when_it_starts() {
 /// As measured on the Web SDK.
 #[tokio::test]
 async fn only_a_start_after_a_thirty_minute_break_begins_another_session() {
-    const MINUTE: Duration = Duration::from_secs(60);
     let f = Fixture::new();
     f.analytics.app_init();
     f.analytics.foreground();
@@ -301,6 +302,41 @@ async fn only_a_start_after_a_thirty_minute_break_begins_another_session() {
     late.deliver().await;
     assert_ne!(late.analytics.session_id(), first);
     assert_eq!(late.sent(WEB_EVENTS).len(), 1);
+}
+
+/// A run that ends without a word, by a crash for example, was in use until shortly before.
+#[tokio::test]
+async fn the_break_counts_from_the_last_minutes_of_use() {
+    // Minutes of use, whether the user leaves then, the minute of the restart, and whether the
+    // restart begins another session.
+    let table = [
+        (40, false, 41, false),
+        (40, false, 71, true),
+        (40, true, 69, false),
+        (4, true, 34, false),
+        (4, true, 35, true),
+        (4, false, 32, true),
+    ];
+    for (minutes, leaves, restart, begins) in table {
+        let f = Fixture::new();
+        f.analytics.app_init();
+        f.analytics.foreground();
+        let first = f.analytics.session_id();
+        for _ in 0..minutes {
+            f.advance(MINUTE).await;
+        }
+        if leaves {
+            f.analytics.background();
+            // Nobody uses an app in the background, however long it runs on.
+            f.advance(20 * MINUTE).await;
+        }
+
+        let next = Fixture::restart(f.harness.storage.clone());
+        next.advance(restart * MINUTE).await;
+        next.analytics.app_init();
+        let row = format!("{minutes} minutes, leaves: {leaves}, restart: {restart}");
+        assert_eq!(next.analytics.session_id() != first, begins, "{row}");
+    }
 }
 
 #[tokio::test]
