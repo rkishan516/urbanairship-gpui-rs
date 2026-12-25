@@ -11,7 +11,7 @@ pub enum Error {
     DataCollectionDisabled,
     #[error("feature `{0}` is disabled")]
     FeatureDisabled(Feature),
-    #[error("data collection cannot be enabled while every feature is disabled")]
+    #[error("the configuration rules out enabling this feature")]
     FeatureCannotEnable,
     #[error("the user denied permission")]
     UserDeniedPermission,

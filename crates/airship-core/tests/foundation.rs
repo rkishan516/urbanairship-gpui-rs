@@ -141,16 +141,6 @@ async fn a_remote_switch_holds_back_a_choice_until_it_is_lifted() {
 }
 
 #[tokio::test]
-async fn data_collection_needs_a_feature_to_turn_on() {
-    let privacy = harness().context.privacy;
-    privacy.disable(Feature::ALL).unwrap();
-    assert_eq!(
-        privacy.set_data_collection_enabled(true),
-        Err(Error::FeatureCannotEnable)
-    );
-}
-
-#[tokio::test]
 async fn observers_run_before_the_change_returns() {
     let privacy = harness().context.privacy;
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -199,6 +189,8 @@ fn a_damaged_privacy_choice_counts_as_an_opt_out() {
         ),
         (r#"{"enabled":7}"#, vec![]),
         (r#"{"data_collection":"no"}"#, vec![]),
+        (r#"{"features":["push","telepathy"]}"#, vec![Feature::Push]),
+        (r#"{"features":7}"#, vec![]),
         ("", vec![]),
         ("[]", vec![]),
     ] {
@@ -242,10 +234,16 @@ async fn analytics_ruled_out_by_the_configuration_stay_off() {
     let h = harness_with(config(), Default::default());
     let privacy = &h.context.privacy;
     assert_eq!(privacy.enabled().len(), Feature::ALL.len() - 1);
-    assert_eq!(privacy.enable(Feature::ALL), Err(Error::AnalyticsDisabled));
+    let refused = privacy.enable(Feature::ALL).unwrap_err();
+    assert_eq!(refused, Error::FeatureCannotEnable);
+    assert!(refused.to_string().contains("configuration"), "{refused}");
     privacy.disable(Feature::ALL).unwrap();
     privacy.enable([Feature::Contacts]).unwrap();
     assert_eq!(privacy.enabled(), [Feature::Contacts].into());
+
+    privacy.set_data_collection_enabled(true).unwrap();
+    assert_eq!(privacy.enabled().len(), Feature::ALL.len() - 1);
+    assert!(!privacy.is_enabled(Feature::Analytics));
 }
 
 #[test]
@@ -580,5 +578,84 @@ fn a_custom_site_is_one_origin_and_nothing_below_it() {
             Err(Error::InvalidConfiguration(_))
         );
         assert!(refused, "{more_than_an_origin}");
+    }
+}
+
+#[tokio::test]
+async fn opt_in_mode_lets_one_feature_be_turned_on_alone() {
+    let config = test_config().data_collection_opt_in(true);
+    let privacy = harness_with(config, Default::default()).context.privacy;
+    assert!(!privacy.is_data_collection_enabled());
+
+    privacy.enable([Feature::Push]).unwrap();
+    assert_eq!(privacy.enabled(), [Feature::Push].into());
+    assert_eq!(privacy.require(Feature::Push), Ok(()));
+    assert_eq!(
+        privacy.require(Feature::Contacts),
+        Err(Error::FeatureDisabled(Feature::Contacts))
+    );
+    assert!(privacy.is_data_collection_enabled());
+}
+
+#[tokio::test]
+async fn the_data_collection_switch_stands_for_all_features() {
+    let h = harness();
+    let privacy = &h.context.privacy;
+    privacy.disable([Feature::Analytics]).unwrap();
+    privacy.set_data_collection_enabled(false).unwrap();
+    assert!(privacy.enabled().is_empty());
+    assert!(!privacy.is_data_collection_enabled());
+    assert_eq!(
+        privacy.require(Feature::Push),
+        Err(Error::DataCollectionDisabled)
+    );
+
+    privacy.enable([Feature::Contacts]).unwrap();
+    assert_eq!(privacy.enabled(), [Feature::Contacts].into());
+    assert!(privacy.is_data_collection_enabled());
+
+    privacy.set_data_collection_enabled(true).unwrap();
+    assert_eq!(privacy.enabled(), Feature::ALL.into());
+
+    privacy.disable(Feature::ALL).unwrap();
+    assert!(!privacy.is_data_collection_enabled());
+    privacy.set_data_collection_enabled(true).unwrap();
+    let restarted = harness_with(test_config(), h.storage.clone());
+    assert_eq!(restarted.context.privacy.enabled(), Feature::ALL.into());
+}
+
+#[test]
+fn a_choice_stored_by_an_earlier_version_means_what_it_meant_then() {
+    let opt_in = || test_config().data_collection_opt_in(true);
+    let all = Feature::ALL.to_vec();
+    for (document, config, expected) in [
+        (
+            r#"{"enabled":["push"],"data_collection":false}"#,
+            test_config(),
+            vec![],
+        ),
+        (
+            r#"{"enabled":["push"],"data_collection":null}"#,
+            opt_in(),
+            vec![],
+        ),
+        (r#"{"enabled":null,"data_collection":true}"#, opt_in(), all),
+        (
+            r#"{"enabled":["push"],"data_collection":true}"#,
+            opt_in(),
+            vec![Feature::Push],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("privacy.json"), document).unwrap();
+        let storage = Arc::new(FileStorage::open(dir.path()).unwrap());
+        let privacy = PrivacyManager::new(storage, &config.build().unwrap()).unwrap();
+        let enabled: Vec<_> = privacy.enabled().into_iter().collect();
+        assert_eq!(enabled, expected, "{document}");
+
+        // What was listed while nothing was in effect does not come back with the next choice.
+        privacy.disable(Feature::ALL).unwrap();
+        privacy.enable([Feature::Contacts]).unwrap();
+        assert_eq!(privacy.enabled(), [Feature::Contacts].into(), "{document}");
     }
 }

@@ -89,7 +89,9 @@ pub struct Config {
     /// Directory for SDK state. `None` keeps state in memory only.
     pub storage_dir: Option<PathBuf>,
     pub notification_defaults: NotificationDefaults,
-    /// When true, nothing is collected, sent or stored until `set_data_collection_enabled(true)`.
+    /// When true, every feature is off at the first start. Nothing is collected, sent or stored
+    /// until the app turns features on: all of them with `set_data_collection_enabled(true)`, or
+    /// single ones through the privacy manager.
     /// It cannot be combined with a list of `enabled_features`. Both say what is on at the
     /// first start, and the Web SDK refuses to start when it is given both.
     pub data_collection_opt_in: bool,
