@@ -80,6 +80,29 @@ fn closing_the_window_closes_the_message_in_it(cx: &mut TestAppContext) {
     );
 }
 
+/// Nobody sees the end of its exit motion any more.
+#[gpui::test]
+fn a_message_that_leaves_while_its_window_closes_is_reported_once(cx: &mut TestAppContext) {
+    let mut button = way_out(json!({}));
+    button["button_click"] = json!(["cancel"]);
+    let mut app = World::with_scene("deals", button).launch(cx);
+    let (_page, other) = open_page(cx);
+    app.window.update(|window, _| window.activate_window());
+    app.open_screen("deals");
+    app.click("see_deals");
+    assert!(app.sees("see_deals"), "it is on its way out");
+    app.window.update(|window, _| window.remove_window());
+    app.window = other;
+    let resolutions = app.until_events("in_app_resolution", 1);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
+
+    app.open_screen("home");
+    app.open_screen("deals");
+    app.settle();
+    assert!(!app.sees("see_deals"), "the button ended the schedule");
+    assert_eq!(app.server.events_of_type("in_app_resolution").len(), 1);
+}
+
 #[gpui::test]
 fn a_message_waits_for_the_first_window(cx: &mut TestAppContext) {
     let mut app = World::with_scene("deals", way_out(json!({}))).launch(cx);

@@ -8,8 +8,7 @@ use airship::{
         environment::LayoutDirection,
         legacy::DisplayContent,
         model::{AirshipLayout, AsyncViewAuth},
-        report::Resolution,
-        scene::{AsyncViewError, InputToValidate, InputVerdict, SceneEffect, SceneEvent},
+        scene::{AsyncViewError, InputToValidate, InputVerdict},
     },
 };
 use airship_scene_view::{
@@ -171,26 +170,18 @@ pub(crate) fn outcome(event: &SceneViewEvent) -> Option<DisplayOutcome> {
     }
 }
 
-/// Whether the scene has closed itself. It reported that, and is there only for as long as its
-/// exit animation takes.
-pub(crate) fn is_leaving(view: &Entity<SceneView>, cx: &App) -> bool {
-    dismissed_by_user(view, cx).is_empty()
-}
-
-/// Reports that a scene closed which could not close itself, because it was taken away or its
-/// window is gone. Does nothing for one that is leaving.
-pub(crate) fn report_closed(view: &Entity<SceneView>, session: &SceneSession, cx: &App) {
-    for effect in dismissed_by_user(view, cx) {
-        if let SceneEffect::Report { report, context } = effect {
-            session.report(&report, &context);
-        }
+/// Ends a displayed scene that cannot end itself, because it was taken away, its window is gone
+/// or the app quits. Its last reports go out at once. There is no outcome if it had ended.
+pub(crate) fn end(
+    view: &Entity<SceneView>,
+    session: &SceneSession,
+    cx: &mut App,
+) -> Option<DisplayOutcome> {
+    let events = view.update(cx, |view, cx| view.end(cx));
+    for event in &events {
+        pass_on(event, session);
     }
-}
-
-/// What would follow if the user dismissed the scene now.
-fn dismissed_by_user(view: &Entity<SceneView>, cx: &App) -> Vec<SceneEffect> {
-    let mut state = view.read(cx).state().clone();
-    state.apply(SceneEvent::DismissRequested(Resolution::UserDismissed))
+    events.iter().find_map(outcome)
 }
 
 struct Services {

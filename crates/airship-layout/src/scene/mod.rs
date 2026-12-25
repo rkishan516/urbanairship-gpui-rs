@@ -83,7 +83,7 @@ pub struct SceneState {
     clock: Duration,
     first_displayed_at: Option<Duration>,
     displayed_at: Duration,
-    is_over: bool,
+    life: Life,
     next_request: u64,
     latest_pager: Option<usize>,
     latest_form: Option<usize>,
@@ -93,6 +93,14 @@ pub struct SceneState {
 
     queue: VecDeque<Work>,
     effects: Vec<SceneEffect>,
+}
+
+#[derive(Debug, Clone)]
+enum Life {
+    Open,
+    /// Dismissed, and the host has not said yet that it is off the screen.
+    Leaving(Resolution),
+    Over,
 }
 
 #[derive(Debug, Clone)]
@@ -134,7 +142,7 @@ impl SceneState {
             clock: Duration::ZERO,
             first_displayed_at: None,
             displayed_at: Duration::ZERO,
-            is_over: false,
+            life: Life::Open,
             next_request: 0,
             latest_pager: None,
             latest_form: None,
@@ -149,19 +157,30 @@ impl SceneState {
         scene
     }
 
-    /// Moves the scene on. After a dismissal it returns nothing.
+    /// Moves the scene on. Between `SceneEffect::Dismiss` and
+    /// `SceneEvent::Gone` only time goes by, and after that nothing happens.
     pub fn apply(&mut self, event: SceneEvent) -> Vec<SceneEffect> {
-        if self.is_over {
-            return Vec::new();
+        match (&self.life, event) {
+            (Life::Open, event) => {
+                self.cause = event.cause();
+                self.handle(event);
+                self.run_to_rest();
+            }
+            (Life::Leaving(_), SceneEvent::Tick(elapsed)) => {
+                self.clock = self.clock.saturating_add(elapsed);
+            }
+            (Life::Leaving(resolution), SceneEvent::Gone) => {
+                let resolution = resolution.clone();
+                self.end(resolution);
+            }
+            (Life::Leaving(_) | Life::Over, _) => {}
         }
-        self.cause = event.cause();
-        self.handle(event);
-        self.run_to_rest();
         std::mem::take(&mut self.effects)
     }
 
     fn handle(&mut self, event: SceneEvent) {
         match event {
+            SceneEvent::Gone => self.end(Resolution::UserDismissed),
             SceneEvent::Displayed => {
                 let is_first = self.first_displayed_at.is_none();
                 self.first_displayed_at.get_or_insert(self.clock);
@@ -264,7 +283,7 @@ impl SceneState {
     /// Brings everything that follows from something else up to date.
     fn settle(&mut self) {
         for _ in 0..MAX_PASSES {
-            if self.is_over {
+            if !self.is_open() {
                 return;
             }
             let mut has_changed = self.refresh_contexts();
@@ -339,6 +358,13 @@ impl SceneState {
     }
 
     fn dismiss(&mut self, resolution: Resolution, cancel: bool) {
+        self.life = Life::Leaving(resolution);
+        self.effects.push(SceneEffect::Dismiss { cancel });
+    }
+
+    /// Reports the end of the scene. Nothing comes after it.
+    fn end(&mut self, resolution: Resolution) {
+        self.life = Life::Over;
         let origin = Origin {
             button: match &resolution {
                 Resolution::ButtonClick { button_identifier } => Some(button_identifier.clone()),
@@ -363,8 +389,6 @@ impl SceneState {
                 self.report(summary, &origin);
             }
         }
-        self.effects.push(SceneEffect::Dismiss { cancel });
-        self.is_over = true;
     }
 
     fn report(&mut self, report: Report, origin: &Origin) {

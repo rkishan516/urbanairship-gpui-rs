@@ -592,6 +592,35 @@ fn however_a_scene_ends_it_reports_a_dismissal_and_a_summary() {
     }
 }
 
+/// The Web SDK 2.25.2 sends the page view 18 to 35 ms after such a click, and
+/// the end after 304 ms.
+#[test]
+fn a_page_turned_by_the_button_that_dismisses_is_still_viewed() {
+    let both = button("both", json!({ "button_click": ["pager_next", "dismiss"] }));
+    let mut stage = Stage::new(controller(
+        pager(vec![plain("one"), plain("two")]),
+        vec![both],
+    ));
+    stage.lingers = true;
+    stage.wait(0.7);
+    stage.tap("both");
+    assert_eq!(
+        stage.take_report_types(),
+        [
+            "in_app_button_tap",
+            "in_app_pager_completed",
+            "in_app_page_view"
+        ]
+    );
+    stage.wait(0.3);
+    let reports = reports_with_pagers(&mut stage, SceneEvent::Gone);
+    let types: Vec<_> = reports.iter().map(|(event_type, _)| event_type).collect();
+    assert_eq!(types, ["in_app_resolution", "in_app_pager_summary"]);
+    for (event_type, pager) in &reports {
+        assert_eq!(pager["page_identifier"], "two", "{event_type}");
+    }
+}
+
 #[test]
 fn an_indicator_reads_the_position_of_its_pager() {
     let mut view = controller(pager(vec![plain("one"), plain("two")]), vec![next()]);

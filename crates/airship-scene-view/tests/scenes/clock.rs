@@ -137,9 +137,10 @@ fn the_display_time_counts_the_rest_too(cx: &mut TestAppContext) {
     view.update_in(scene.cx, |view, window, cx| {
         view.dismiss(Resolution::UserDismissed, window, cx);
     });
+    scene.wait(1.);
     let reports = scene.reports();
     let resolved = reports.iter().find(|it| it[0] == "in_app_resolution");
-    assert_eq!(resolved.unwrap()[1]["resolution"]["display_time"], "12.300");
+    assert_eq!(resolved.unwrap()[1]["resolution"]["display_time"], "12.600");
 }
 
 #[gpui::test]

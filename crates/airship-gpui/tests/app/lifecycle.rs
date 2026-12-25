@@ -47,6 +47,18 @@ fn quitting_sends_what_is_queued(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn quitting_sends_the_end_of_a_message_that_was_leaving(cx: &mut TestAppContext) {
+    let mut app = World::with_scene("deals", way_out(json!({}))).launch(cx);
+    app.open_screen("deals");
+    app.click("see_deals");
+    assert!(app.sees("see_deals"), "it is on its way out");
+    let server = app.server.clone();
+    cx.quit();
+    let resolutions = server.events_of_type("in_app_resolution");
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
+}
+
+#[gpui::test]
 fn a_second_start_is_refused(cx: &mut TestAppContext) {
     let world = World::new();
     let again = world.options();

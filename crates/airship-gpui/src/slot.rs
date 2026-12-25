@@ -26,6 +26,7 @@ pub(crate) struct Slot {
     /// The view that shows the message. It stays the one while no view is drawn.
     host: Option<EntityId>,
     _follow: Task<()>,
+    _released: Subscription,
 }
 
 pub(crate) struct Showing {
@@ -71,6 +72,14 @@ pub(crate) fn slot(id: &str, window: &mut Window, cx: &mut App) -> Option<Entity
     Some(slot)
 }
 
+/// The app quits, and no exit animation runs to its end.
+pub(crate) fn close(cx: &mut App) {
+    let slots = sdk::update(cx, |sdk| std::mem::take(&mut sdk.slots));
+    for Key { slot, .. } in slots.into_iter().flat_map(|Slots(slots)| slots) {
+        slot.update(cx, |slot, cx| slot.finish_leaving(cx)).ok();
+    }
+}
+
 impl Slot {
     fn new(id: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let offers = cx.airship().embedded().clone();
@@ -93,6 +102,7 @@ impl Slot {
             on_page: Vec::new(),
             host: None,
             _follow: follow,
+            _released: cx.on_release(Self::finish_leaving),
         };
         this.refresh(window, cx);
         this
@@ -134,11 +144,22 @@ impl Slot {
 
     /// The window of the view closed, but the app keeps the view.
     pub fn window_closed(&mut self, view: EntityId, cx: &mut Context<Self>) {
+        self.finish_leaving(cx);
         self.on_page.retain(|it| *it != view);
         if self.on_page.is_empty()
             && let Some(showing) = &self.showing
         {
             showing.view.update(cx, |view, _| view.window_closed());
+        }
+    }
+
+    /// Ends a message that the user has closed, without the rest of its exit animation.
+    fn finish_leaving(&mut self, cx: &mut App) {
+        let is_leaving = |it: &mut Showing| it.is_displayed && !it.view.read(cx).state().is_open();
+        if let Some(showing) = self.showing.take_if(is_leaving)
+            && let Some(outcome) = scene::end(&showing.view, &showing.session, cx)
+        {
+            self.close(showing.message, outcome);
         }
     }
 
@@ -170,14 +191,16 @@ impl Slot {
     fn show_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         loop {
             let next = self.listed.iter().find(|it| !is_in(it, &self.closed));
-            if let (Some(showing), Some(next)) = (&self.showing, next)
+            let next = next.cloned();
+            if let (Some(showing), Some(next)) = (&self.showing, &next)
                 && is_same(&showing.message, next)
             {
                 return;
             }
+            self.finish_leaving(cx);
             self.showing = None;
             cx.notify();
-            let Some(next) = next.cloned() else {
+            let Some(next) = next else {
                 return;
             };
             match self.open(next.clone(), window, cx) {

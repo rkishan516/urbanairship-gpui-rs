@@ -33,6 +33,10 @@ While a story indicator moves, it ticks every 100 ms. It stops while the window 
 host says `set_on_page(false)`, and while a banner is held. It goes on while the window is visible and
 inactive.
 
+The clock also counts the way out. The resolution and the pager summaries come at its end, right before
+`SceneViewEvent::Dismissed`. A host whose window closes, or that quits, calls `SceneView::end`, which
+returns these events at once.
+
 A scene does not wait forever for the host. A page goes on without an image or a video after 30 s. A
 check of an address and an async view are given up after 60 s.
 

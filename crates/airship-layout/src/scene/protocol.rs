@@ -128,6 +128,11 @@ pub enum SceneEvent {
     /// The host closes the scene: a click outside, the escape key, a banner
     /// swiped away.
     DismissRequested(Resolution),
+    /// The scene is off the screen, and its exit motion is over. Its end is
+    /// reported now, with the time up to here. Without a
+    /// `SceneEffect::Dismiss` before it, something else took the scene away,
+    /// such as a closed window, and that counts as `UserDismissed`.
+    Gone,
 }
 
 impl SceneEvent {
@@ -147,7 +152,8 @@ impl SceneEvent {
             | Self::VideoPlayingChanged { .. }
             | Self::VideoMutedChanged { .. }
             | Self::MessageTapped
-            | Self::DismissRequested(_) => Cause::User,
+            | Self::DismissRequested(_)
+            | Self::Gone => Cause::User,
             Self::Displayed
             | Self::Tick(_)
             | Self::EnvironmentChanged(_)
@@ -178,7 +184,9 @@ pub enum SceneEffect {
         report: Report,
         context: LayoutContext,
     },
-    /// Take the scene off the screen. The scene ignores all later events.
+    /// Take the scene off the screen, then send `SceneEvent::Gone`. Until then
+    /// send `SceneEvent::Tick` for the time that the exit motion takes. The
+    /// scene ignores all other events.
     Dismiss {
         /// Also cancel the schedule, so that the message never shows again.
         cancel: bool,

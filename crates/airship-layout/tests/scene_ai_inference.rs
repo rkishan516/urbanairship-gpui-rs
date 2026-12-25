@@ -618,6 +618,7 @@ fn sample(model: Option<bool>) -> Stage {
     let mut stage = Stage {
         scene: SceneState::new(Arc::new(layout), Environment::default(), "seed"),
         effects: Vec::new(),
+        lingers: false,
     };
     stage.send(SceneEvent::Displayed);
     if let Some(is_available) = model {

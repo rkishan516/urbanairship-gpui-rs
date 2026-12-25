@@ -25,13 +25,17 @@ pub(super) struct Clock {
 
 impl SceneView {
     /// Starts or stops the clock. It stands still while nobody can see the
-    /// scene, and while the user holds a banner or has the keyboard in it.
+    /// scene, and while the user holds a banner or has the keyboard in it. The
+    /// exit motion counts, as in the web SDK.
     pub(crate) fn sync_clock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let runs = matches!(self.phase, Phase::Shown { .. })
-            && self.is_on_page
-            && window.is_visible()
-            && !self.banner.is_kept()
-            && !(self.is_banner() && self.focus.contains_focused(window, cx));
+        let is_kept =
+            || self.banner.is_kept() || self.is_banner() && self.focus.contains_focused(window, cx);
+        let is_running = match self.phase {
+            Phase::Shown { .. } => !is_kept(),
+            Phase::Leaving { .. } => true,
+            Phase::Waiting | Phase::Closed => false,
+        };
+        let runs = is_running && self.is_on_page && window.is_visible();
         let now = cx.background_executor().now();
         if runs {
             self.clock.told.get_or_insert(now);
@@ -71,7 +75,7 @@ impl SceneView {
     }
 
     /// Tells the state about the time since it last heard of it.
-    fn catch_up(&mut self, now: Instant) -> Vec<SceneEffect> {
+    pub(super) fn catch_up(&mut self, now: Instant) -> Vec<SceneEffect> {
         let Some(told) = &mut self.clock.told else {
             return Vec::new();
         };

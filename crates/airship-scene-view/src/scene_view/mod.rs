@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId};
 use airship_layout::report::Resolution;
-use airship_layout::scene::{SceneEvent, SceneState};
+use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::Scheme;
 use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, IntoElement, MouseDownEvent, Render,
@@ -21,6 +21,7 @@ use gpui::{
 };
 
 use clock::Clock;
+use effects::told;
 pub(crate) use pager_gesture::{Press, Wheel};
 
 use crate::check::can_display;
@@ -115,6 +116,8 @@ pub struct SceneView {
     pub(crate) draws_progress: bool,
     animation_end: Option<Task<()>>,
     departure: Option<Task<()>>,
+    /// Whether the dismissal that is under way also ends the schedule.
+    cancels_schedule: bool,
     jobs: HashMap<u64, Task<()>>,
     next_job: u64,
     _subscriptions: Vec<Subscription>,
@@ -188,6 +191,7 @@ impl SceneView {
             draws_progress: false,
             animation_end: None,
             departure: None,
+            cancels_schedule: false,
             jobs: HashMap::new(),
             next_job: 0,
             _subscriptions: subscriptions,
@@ -213,8 +217,8 @@ impl SceneView {
         }
     }
 
-    /// Closes the scene as if it closed itself: with its reports, its exit
-    /// animation and [`SceneViewEvent::Dismissed`].
+    /// Closes the scene as if it closed itself: with its exit animation, its
+    /// reports and [`SceneViewEvent::Dismissed`].
     pub fn dismiss(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
         self.apply(SceneEvent::DismissRequested(resolution), window, cx);
     }
@@ -224,6 +228,33 @@ impl SceneView {
     pub fn set_on_page(&mut self, is_on_page: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.is_on_page = is_on_page;
         self.sync_clock(window, cx);
+    }
+
+    /// Ends the scene without its exit animation, because its window closed or
+    /// the app quits. Returns what a subscriber would have heard until then, the
+    /// last reports and [`SceneViewEvent::Dismissed`], and emits nothing. A
+    /// scene that has closed itself returns nothing.
+    pub fn end(&mut self, cx: &mut Context<Self>) -> Vec<SceneViewEvent> {
+        if self.phase == Phase::Closed {
+            return Vec::new();
+        }
+        let mut effects = self.catch_up(cx.background_executor().now());
+        effects.extend(self.state.apply(SceneEvent::Gone));
+        self.phase = Phase::Closed;
+        self.clock = Clock::default();
+        self.departure = None;
+        cx.notify();
+        let mut events = Vec::new();
+        for effect in effects {
+            if let SceneEffect::Dismiss { cancel } = effect {
+                self.cancels_schedule = cancel;
+            }
+            events.extend(told(effect));
+        }
+        events.push(SceneViewEvent::Dismissed {
+            cancel: self.cancels_schedule,
+        });
+        events
     }
 
     /// Stops the clock of an embedded scene that the app keeps without a window. Call
@@ -264,6 +295,7 @@ impl SceneView {
         self.phase = Phase::Leaving {
             since: cx.background_executor().now(),
         };
+        self.cancels_schedule = cancel;
         self.sync_clock(window, cx);
         self.jobs.clear();
         self.media_timeouts.clear();
@@ -274,19 +306,19 @@ impl SceneView {
             exit_duration(&self.state)
         };
         if duration.is_zero() {
-            self.close(cancel, cx);
+            self.close(cx);
             return;
         }
         self.departure = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration).await;
-            this.update(cx, |this, cx| this.close(cancel, cx)).ok();
+            this.update(cx, |this, cx| this.close(cx)).ok();
         }));
     }
 
-    fn close(&mut self, cancel: bool, cx: &mut Context<Self>) {
-        self.phase = Phase::Closed;
-        cx.emit(SceneViewEvent::Dismissed { cancel });
-        cx.notify();
+    fn close(&mut self, cx: &mut Context<Self>) {
+        for event in self.end(cx) {
+            cx.emit(event);
+        }
     }
 
     /// Takes focus back when the focused control inside the scene disappears.

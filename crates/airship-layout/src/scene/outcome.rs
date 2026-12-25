@@ -79,15 +79,13 @@ impl SceneState {
         let outcome = match step {
             Step::Run(outcome) => outcome,
             Step::Report(report) => {
-                if !self.is_over {
-                    self.report(report, &origin);
-                }
+                self.report(report, &origin);
                 return;
             }
         };
         // Actions listed after a dismissal still run. Nothing else has a
         // scene left to act on.
-        if self.is_over && !matches!(outcome, Outcome::RunActions { .. }) {
+        if !self.is_open() && !matches!(outcome, Outcome::RunActions { .. }) {
             return;
         }
         match outcome {

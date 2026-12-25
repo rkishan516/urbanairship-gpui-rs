@@ -12,7 +12,7 @@ use crate::{
     notifications::Notifier,
     options::{Hooks, Options},
     renderer::Presenter,
-    slot::Slots,
+    slot::{self, Slots},
     stage::{self, Stage},
 };
 
@@ -105,6 +105,7 @@ pub fn init(options: impl Into<Options>, cx: &mut App) -> Result<Airship> {
 
 fn finish(cx: &mut App) -> impl Future<Output = ()> + use<> {
     stage::close(cx);
+    slot::close(cx);
     let airship = cx.airship().clone();
     airship.background();
     // Reports on messages reach the queue from another thread, and only what is in the queue

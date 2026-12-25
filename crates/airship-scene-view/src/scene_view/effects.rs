@@ -14,6 +14,24 @@ use crate::event::SceneViewEvent;
 /// How long the host may take for an answer.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
+/// What the host hears of the effect, unless the effect is up to the view.
+pub(super) fn told(effect: SceneEffect) -> Option<SceneViewEvent> {
+    Some(match effect {
+        SceneEffect::Report { report, context } => SceneViewEvent::Report { report, context },
+        SceneEffect::RunActions { actions, context } => {
+            SceneViewEvent::RunActions { actions, context }
+        }
+        SceneEffect::SetAttributes(changes) => SceneViewEvent::SetAttributes(changes),
+        SceneEffect::RegisterChannels(channels) => SceneViewEvent::RegisterChannels(channels),
+        SceneEffect::OpenUrl(url) => SceneViewEvent::OpenUrl(url),
+        SceneEffect::Dismiss { .. }
+        | SceneEffect::ClearFocus
+        | SceneEffect::ValidateInput { .. }
+        | SceneEffect::InferFromText { .. }
+        | SceneEffect::LoadAsyncView { .. } => return None,
+    })
+}
+
 impl SceneView {
     pub(super) fn perform(
         &mut self,
@@ -24,19 +42,6 @@ impl SceneView {
         let mut dismissal = None;
         for effect in effects {
             match effect {
-                SceneEffect::Report { report, context } => {
-                    cx.emit(SceneViewEvent::Report { report, context });
-                }
-                SceneEffect::RunActions { actions, context } => {
-                    cx.emit(SceneViewEvent::RunActions { actions, context });
-                }
-                SceneEffect::SetAttributes(changes) => {
-                    cx.emit(SceneViewEvent::SetAttributes(changes));
-                }
-                SceneEffect::RegisterChannels(channels) => {
-                    cx.emit(SceneViewEvent::RegisterChannels(channels));
-                }
-                SceneEffect::OpenUrl(url) => cx.emit(SceneViewEvent::OpenUrl(url)),
                 SceneEffect::ClearFocus => {
                     // It is meant for the caret and the keyboard of a phone. A
                     // button that is pressed by key has to keep its focus.
@@ -88,6 +93,11 @@ impl SceneView {
                 } => {
                     let answer = self.infer_from_text(request, text, inference, cx);
                     self.wait_for(answer, window, cx);
+                }
+                effect => {
+                    if let Some(event) = told(effect) {
+                        cx.emit(event);
+                    }
                 }
             }
         }

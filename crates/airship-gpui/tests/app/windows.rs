@@ -45,6 +45,52 @@ fn a_story_in_a_view_that_outlived_its_window_stands_still(cx: &mut TestAppConte
     assert_eq!(app.count("in_app_resolution"), 0);
 }
 
+/// Such a message has an exit motion only if its layout names one.
+fn fading() -> serde_json::Value {
+    let fade = json!({ "type": "fade", "duration_milliseconds": 1000 });
+    let mut offer = for_the_tab("deals", way_out(json!({})));
+    offer["message"]["display"]["layout"]["presentation"]["default_placement"]["transition"] =
+        json!({ "in": fade, "out": fade });
+    offer
+}
+
+fn leaves_while_its_window_closes(app_keeps_the_view: bool, cx: &mut TestAppContext) {
+    let mut app = world([fading()]).launch(cx);
+    let folder = app.add_folder(Tab::Open, Deals::new);
+    let deals = folder.read_with(&app.window, |folder, _| folder.content.clone());
+    let _kept = app_keeps_the_view.then_some(deals);
+    drop(folder);
+    app.open_screen("deals");
+    app.click(OFFER);
+    assert!(app.sees(OFFER), "it is on its way out");
+    app.window.update(|window, _| window.remove_window());
+    (app.page, app.window) = open_page(cx);
+    app.until_events("in_app_resolution", 1);
+    app.wait(3);
+    assert_eq!(app.count("in_app_resolution"), 1);
+}
+
+#[gpui::test]
+fn an_embedded_message_that_leaves_with_its_window_is_reported_once(cx: &mut TestAppContext) {
+    leaves_while_its_window_closes(false, cx);
+}
+
+#[gpui::test]
+fn an_embedded_message_that_leaves_in_a_kept_view_is_reported_once(cx: &mut TestAppContext) {
+    leaves_while_its_window_closes(true, cx);
+}
+
+#[gpui::test]
+fn quitting_sends_the_end_of_an_embedded_message_that_was_leaving(cx: &mut TestAppContext) {
+    let mut app = world([fading()]).launch(cx);
+    app.add_folder(Tab::Open, Deals::new);
+    app.open_screen("deals");
+    app.click(OFFER);
+    let server = app.server.clone();
+    cx.quit();
+    assert_eq!(server.events_of_type("in_app_resolution").len(), 1);
+}
+
 /// The app opened its window although `init` failed, and tries again later.
 #[gpui::test]
 fn a_layer_from_before_the_start_shows_messages(cx: &mut TestAppContext) {

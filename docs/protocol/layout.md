@@ -39,12 +39,17 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 | sees the window, theme or frame change | `EnvironmentChanged` |
 | closes on escape, outside click or swipe | `DismissRequested(Resolution::UserDismissed)` |
 | loads an image or video of a page | `MediaLoading`, later `MediaReady`. Optional; the page clock waits. |
+| has taken the scene off the screen, asked by `SceneEffect::Dismiss` or not | `Gone` |
 | lays out a grid | `GridResized` |
 | finishes `ValidateInput` | `InputValidated`, with `Unavailable` when the check itself failed |
 | finishes `LoadAsyncView` | `AsyncViewLoaded` or `AsyncViewFailed` |
 
-A banner's own timeout is counted by `Tick` and needs nothing from the host. After
-`SceneEffect::Dismiss` the scene ignores events. Effects after it, such as actions, still count.
+A banner's own timeout is counted by `Tick` and needs nothing from the host.
+
+`SceneEffect::Dismiss` starts the exit animation. Effects after it, such as actions, still count. Until
+`Gone` the scene listens to `Tick` alone. `Gone` returns the resolution and the pager summaries, as the
+web SDK sends them: when the scene has left the screen, and with the time that the animation took in
+`display_time`. Send it at once if the window closes or the app quits before that.
 
 ## Document
 
