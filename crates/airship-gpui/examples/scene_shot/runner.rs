@@ -19,9 +19,9 @@ use airship_gpui::{
     ui::{self, ImageLoader},
 };
 use gpui::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, QuitMode, ScrollDelta, ScrollEvent,
-    Window, point, px,
+    AnyWindowHandle, App, AppContext, AsyncApp, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, QuitMode,
+    ScrollDelta, ScrollEvent, Window, point, px,
 };
 use serde_json::{Value, json};
 
@@ -712,10 +712,7 @@ impl Run {
             key: name.into(),
             key_char: typed.map(str::to_owned),
         };
-        let is_taken = self.in_window(cx, move |window, cx| {
-            shot::draw_at_scale_one(window, cx);
-            window.dispatch_keystroke(keystroke, cx)
-        })?;
+        let is_taken = self.in_window(cx, move |window, cx| strike(window, cx, keystroke))?;
         Ok((!is_taken).then(|| "nothing in the window took the key".into()))
     }
 
@@ -854,6 +851,18 @@ fn press(window: &mut Window, cx: &mut App, at: Point<Pixels>) {
     hand_in(window, cx, click);
 }
 
+/// Presses a key and lets it go. The answer is whether something in the window took it. GPUI does
+/// not tell whether the element with the focus wanted enter or space, so these count as taken.
+fn strike(window: &mut Window, cx: &mut App, key: Keystroke) -> bool {
+    shot::draw_at_scale_one(window, cx);
+    let presses_a_button = matches!(key.key.as_str(), "enter" | "space");
+    let may_be_heard = presses_a_button && window.focused(cx).is_some();
+    let is_taken = window.dispatch_keystroke(key.clone(), cx);
+    let release = PlatformInput::KeyUp(KeyUpEvent { keystroke: key });
+    window.dispatch_event(release, cx);
+    is_taken || may_be_heard
+}
+
 /// Gives the window these events from the inside: the pointer of the system stays where it is.
 /// They meet the window as it is now, so it is drawn first.
 fn hand_in(window: &mut Window, cx: &mut App, events: impl IntoIterator<Item = PlatformInput>) {
@@ -916,6 +925,11 @@ fn keystroke_of(character: char) -> Keystroke {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{
+        Context, FocusHandle, InteractiveElement, IntoElement, Render, StatefulInteractiveElement,
+        TestAppContext, div,
+    };
+
     use super::*;
 
     fn names(watch: &Watch) -> Vec<&'static str> {
@@ -1023,6 +1037,42 @@ mod tests {
             STEP_FAILED,
             "the record of the server lacks what was not sent"
         );
+    }
+
+    struct OneButton {
+        focus: FocusHandle,
+        pressed: Rc<Cell<u32>>,
+    }
+
+    impl Render for OneButton {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pressed = self.pressed.clone();
+            let press = move |_: &_, _: &mut Window, _: &mut App| pressed.set(pressed.get() + 1);
+            div().id("button").track_focus(&self.focus).on_click(press)
+        }
+    }
+
+    #[gpui::test]
+    fn enter_and_space_press_the_button_that_has_the_focus(cx: &mut TestAppContext) {
+        let pressed = Rc::new(Cell::new(0));
+        let count = pressed.clone();
+        let window: AnyWindowHandle = cx
+            .add_window(|window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                OneButton { focus, pressed }
+            })
+            .into();
+        let mut strike = |key: &'static str| {
+            let key = Keystroke::parse(key).unwrap();
+            window
+                .update(cx, |_, window, cx| super::strike(window, cx, key))
+                .unwrap()
+        };
+
+        assert_eq!((strike("left"), count.get()), (false, 0));
+        assert_eq!((strike("enter"), count.get()), (true, 1));
+        assert_eq!((strike("space"), count.get()), (true, 2));
     }
 
     #[test]

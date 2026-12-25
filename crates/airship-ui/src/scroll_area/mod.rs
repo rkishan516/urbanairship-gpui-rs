@@ -94,7 +94,7 @@ impl ScrollArea {
         self
     }
 
-    /// What shows that the area has the keyboard focus. It covers the content.
+    /// What shows that the area has the keyboard focus, over the bar and below the content.
     pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
         self.ring = ring.into();
         self
@@ -390,21 +390,24 @@ impl Element for ScrollArea {
         // Before the content, so that an area inside this one hears of an event first.
         self.listen_to_wheel(&placed.whole, window);
         self.listen_to_keys(window);
+        let bar = placed.bar.as_mut().map(|(track, bar)| {
+            track.paint(window, cx);
+            let active = bar.active(self.axis, &self.state.0, window);
+            bar.paint(self.axis, Palette::of(self.colors), active, window);
+            (bar, active)
+        });
+        if shows_focus_ring(&self.id, &self.state.0.focus, window, cx) {
+            self.ring
+                .paint(bounds, Corners::default(), false, 1., window);
+        }
         laid.region.paint(window, cx);
         window.with_content_mask(self.mask(), |window| {
             if let Some(child) = &mut self.child {
                 child.paint(window, cx);
             }
         });
-        if let Some((track, bar)) = &mut placed.bar {
-            track.paint(window, cx);
-            let active = bar.active(self.axis, &self.state.0, window);
-            bar.paint(self.axis, Palette::of(self.colors), active, window);
+        if let Some((bar, active)) = bar {
             bar.listen_to_pointer(self.axis, &self.state.0, active, window);
-        }
-        if shows_focus_ring(&self.id, &self.state.0.focus, window, cx) {
-            self.ring
-                .paint(bounds, Corners::default(), false, 1., window);
         }
     }
 }

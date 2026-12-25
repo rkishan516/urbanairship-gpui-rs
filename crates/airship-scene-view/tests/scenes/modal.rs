@@ -26,7 +26,7 @@ fn dialog(extra: Value) -> AirshipLayout {
 #[gpui::test]
 fn focus_goes_round_inside(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, dialog(json!({})));
-    scene.press("tab tab");
+    scene.press("tab");
     assert_eq!(scene.focused(), "yes label");
     scene.press("tab");
     assert_eq!(scene.focused(), "no label");

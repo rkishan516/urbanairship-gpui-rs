@@ -14,7 +14,7 @@ use airship_core::{
 };
 use airship_gpui::{
     Airship, AirshipLayer, Config, CoreContext, Credential, CustomEvent, EmbeddedView,
-    MemoryStorage, Options, Runtime, Site,
+    MemoryStorage, Options, Runtime, ScheduleState, Site,
     ui::{Button, FocusScope},
 };
 use airship_mock_server::MockServer;
@@ -63,7 +63,15 @@ pub struct World {
 }
 
 impl World {
+    /// Without messages. A story among them would open at some moment and take the keyboard.
     pub fn new() -> Self {
+        let world = Self::with_samples();
+        world.set_messages(json!([]));
+        world
+    }
+
+    /// With the messages that the server has by itself.
+    pub fn with_samples() -> Self {
         let runtime = Runtime::new().unwrap();
         let start = runtime.run(async { Ok(MockServer::start().await.unwrap()) });
         Self {
@@ -284,6 +292,17 @@ impl App {
     pub fn until_gone(&mut self, selector: &'static str) {
         self.until(&format!("end of {selector}"), |app| {
             (!app.sees(selector)).then_some(())
+        });
+    }
+
+    /// The SDK hears that a message closed a little after the user saw it go. A trigger that comes
+    /// before that does not show the message again.
+    pub fn until_it_can_show_again(&mut self) {
+        self.until("end of the display", |app| {
+            let schedules = app.airship.in_app().schedules();
+            let schedules = app.wait_for(schedules).unwrap();
+            let mut states = schedules.iter().map(|schedule| schedule.state);
+            (!states.any(|state| state == ScheduleState::Executing)).then_some(())
         });
     }
 

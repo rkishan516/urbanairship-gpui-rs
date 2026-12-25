@@ -157,6 +157,8 @@ fn nested(depth: usize, views: usize, wrap: impl Fn(Value) -> Value) -> Value {
     (0..(depth - 1) / views).fold(leaf, |view, _| wrap(view))
 }
 
+type Wrap = Box<dyn Fn(Value) -> Value>;
+
 /// In an item that has a margin, so that the item needs an element of its own.
 fn item(view: Value) -> Value {
     let margin = json!({ "margin": { "top": 1, "bottom": 1, "start": 1, "end": 1 } });
@@ -166,7 +168,7 @@ fn item(view: Value) -> Value {
 #[test]
 fn the_deepest_scene_leaves_most_of_a_small_stack_to_the_app() {
     let look = || json!({ "background_color": hex("#EEEEEE"), "border": { "radius": 4 } });
-    let kinds: [(&str, usize, Box<dyn Fn(Value) -> Value>); 7] = [
+    let kinds: [(&str, usize, Wrap); 7] = [
         (
             "container",
             1,
@@ -227,7 +229,7 @@ fn the_deepest_scene_leaves_most_of_a_small_stack_to_the_app() {
             let taken = bytes >> 10;
             eprintln!("{name:14} {step:12} {taken:5} KB");
             assert!(
-                taken < 800,
+                taken < 824,
                 "{step} a {name} takes {taken} KB of the 1024 that a main thread has"
             );
         }

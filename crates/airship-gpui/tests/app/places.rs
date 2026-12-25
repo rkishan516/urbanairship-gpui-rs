@@ -558,6 +558,7 @@ fn a_message_keeps_the_colours_it_opened_with(cx: &mut TestAppContext) {
 
     app.click(OFFER);
     app.until_gone(OFFER);
+    app.until_it_can_show_again();
     app.open_screen("deals");
     app.until_seen(OFFER);
     app.settle();

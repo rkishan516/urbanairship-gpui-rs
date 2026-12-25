@@ -150,11 +150,14 @@ fn a_covered_button_still_works_with_the_keyboard(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_covered_field_takes_no_focus(cx: &mut TestAppContext) {
     let field = text_input("field", "text", json!({ "content_description": "Field" }));
+    // It has the focus when the scene opens.
+    let first = filling(button("first", json!({})));
     let covered = boxed(vec![
+        first.clone(),
         filling(field.clone()),
         filling(json!({ "type": "empty_view" })),
     ]);
-    for (view, expected) in [(boxed(vec![filling(field)]), true), (covered, false)] {
+    for (view, expected) in [(boxed(vec![first, filling(field)]), true), (covered, false)] {
         let view = json!({
             "type": "form_controller", "identifier": "survey",
             "submit": "submit_event", "view": view,
@@ -203,7 +206,8 @@ fn a_covered_pager_is_not_dragged(cx: &mut TestAppContext) {
     for (cover, expected) in [(None, 1), (Some(json!({ "type": "empty_view" })), 0)] {
         let mut scene = Scene::settled(cx, with_cover(cover));
         let middle = scene.at("panel").center();
-        scene.drag(middle, point(px(-200.), px(0.)));
+        let end = scene.pull(middle, &[(-60., 0., 20), (-200., 0., 20)]);
+        scene.release(end);
         let swipes = scene.reports().into_iter();
         let swipes = swipes.filter(|it| it[0] == "in_app_page_swipe").count();
         assert_eq!(swipes, expected);

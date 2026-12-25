@@ -154,6 +154,9 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 | `video_controller` | `identifier`, `video_scope`, `play_group`, `mute_group` |
 | `async_view_controller` | `request {type: "content", url, auth}`, `placeholder`, `retry {max_retries, initial_backoff_seconds, max_backoff_seconds}` |
 
+The `label` of a `label_button` needs no `type` here. Web SDK 2.25.2 draws the button without words when
+`"type": "label"` is missing, so a scene that is also shown on the web should have it.
+
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
 

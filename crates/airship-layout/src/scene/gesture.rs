@@ -49,15 +49,16 @@ impl SceneState {
     /// Whether a sideways swipe on `pager` may turn the page. A drag should
     /// follow the pointer only then.
     pub fn can_swipe(&self, pager: NodeId) -> bool {
-        let Some((view, _)) = self.pager_view(pager) else {
+        let Some((view, index)) = self.pager_view(pager) else {
             return false;
         };
         let ViewKind::Pager(it) = &view.kind else {
             return false;
         };
         let state = self.context(pager);
+        let way = &self.pagers[index];
         !it.disable_swipe
-            && it.items.len() > 1
+            && (way.has_next() || way.has_previous())
             && !it
                 .disable_swipe_when
                 .iter()
