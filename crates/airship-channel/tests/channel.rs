@@ -69,6 +69,7 @@ async fn creating_a_channel_reports_this_installation() {
             "web": {
                 "user_agent_string": null,
                 "browser_name": "unknown",
+                "browser_version": concat!("unknown-", env!("CARGO_PKG_VERSION")),
                 "browser_type": "desktop",
                 "web_sdk_version": "2.25.2",
             },
@@ -114,14 +115,6 @@ async fn a_locale_change_is_reported_with_the_channel_id() {
     assert_eq!(body["channel"]["channel_id"], "channel-1");
     assert_eq!(body["channel"]["locale_language"], "de");
     assert_eq!(body["channel"]["locale_country"], "AT");
-}
-
-#[tokio::test]
-async fn a_new_app_version_is_reported_after_a_restart() {
-    let storage = Session::with_channel().await.harness.storage;
-    let session = Session::with(test_config().app_version("2.0.0"), storage);
-    settle().await;
-    assert_eq!(session.bodies(UPDATE)[0]["channel"]["app_version"], "2.0.0");
 }
 
 #[tokio::test]
@@ -374,6 +367,35 @@ async fn without_analytics_only_the_sdk_version_is_reported() {
         body["channel"]["web"],
         json!({ "web_sdk_version": "2.25.2" })
     );
+}
+
+/// As measured on the Web SDK: what only comes with analytics is no reason to register again, and
+/// goes along with the next registration.
+#[tokio::test]
+async fn members_that_come_with_analytics_wait_for_the_next_registration() {
+    let with_version = |version| test_config().app_version(version);
+    let session = Session::with(with_version("1.2.3"), Default::default());
+    let privacy = session.harness.context.privacy.clone();
+    privacy.disable([Feature::Analytics]).unwrap();
+    session.identity.channel.create().await.unwrap();
+    privacy.enable([Feature::Analytics]).unwrap();
+    session.pass(60).await;
+    assert_eq!(session.sent(UPDATE).len(), 0);
+
+    let session = session.restart_with(with_version("1.2.4")).await;
+    session.pass(60).await;
+    assert_eq!(session.sent(UPDATE).len(), 0);
+
+    let context = &session.harness.context;
+    context.locale.set("de-DE".parse().unwrap()).unwrap();
+    settle().await;
+    let update = session.bodies(UPDATE).pop().unwrap();
+    assert_eq!(update["channel"]["app_version"], "1.2.4");
+    assert_eq!(update["channel"]["web"]["browser_type"], "desktop");
+
+    context.privacy.disable([Feature::Analytics]).unwrap();
+    session.pass(60).await;
+    assert_eq!(session.sent(UPDATE).len(), 1);
 }
 
 #[tokio::test]
