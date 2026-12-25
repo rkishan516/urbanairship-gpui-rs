@@ -290,8 +290,8 @@ impl TextLayout {
         0..self.rows.len()
     }
 
-    /// Paints the rows that show, all in `color` if there is one. GPUI walks a whole text for
-    /// every call, however little of it shows, so it only gets those rows.
+    /// Paints the letters that show, all in `color` if there is one. GPUI walks a whole text for
+    /// every call, however little of it shows, so it only gets those.
     pub(super) fn paint(
         &self,
         origin: Point<Pixels>,
@@ -308,9 +308,10 @@ impl TextLayout {
                 }
             }
         }
-        for ix in self.rows_in(window.content_mask().bounds - origin) {
+        let area = window.content_mask().bounds - origin;
+        for ix in self.rows_in(area) {
             let row = &self.rows[ix];
-            let line = self.line_of(row);
+            let line = self.line_of(row, area);
             let y = self.line_height * ix as f32 + self.below_gpui(&line, window);
             let at = origin + point(row.indent, y);
             let align = TextAlign::Left;
@@ -320,8 +321,12 @@ impl TextLayout {
         }
     }
 
-    /// The row as a line of its own, with the places of its glyphs in the whole text.
-    fn line_of(&self, row: &Row) -> LineLayout {
+    /// What shows of the row in `area`, as a line of its own. Its glyphs have their places in the
+    /// whole text.
+    fn line_of(&self, row: &Row, area: Bounds<Pixels>) -> LineLayout {
+        let reach = self.font_size * 4.;
+        let shown = area.left() - reach..area.right() + reach;
+        let to_row = row.indent - row.unwrapped_x;
         let (start, line) = &self.lines[row.line];
         let line = &line.unwrapped_layout;
         let (first, last) = (row.glyphs.start, row.glyphs.end);
@@ -333,7 +338,9 @@ impl TextLayout {
             } else {
                 run.glyphs.len()
             };
-            let glyphs = run.glyphs[from..to].iter().map(|glyph| ShapedGlyph {
+            let glyphs = run.glyphs[from..to].iter();
+            let glyphs = glyphs.filter(|glyph| shown.contains(&(glyph.position.x + to_row)));
+            let glyphs = glyphs.map(|glyph| ShapedGlyph {
                 position: glyph.position - point(row.unwrapped_x, px(0.)),
                 index: start + glyph.index,
                 ..glyph.clone()
@@ -343,12 +350,15 @@ impl TextLayout {
                 glyphs: glyphs.collect(),
             }
         });
+        let runs: Vec<_> = runs.collect();
+        let first = runs.iter().find_map(|run| run.glyphs.first());
         LineLayout {
             font_size: line.font_size,
-            width: row.width,
+            // GPUI counts it from the first glyph.
+            width: row.width - first.map_or(px(0.), |glyph| glyph.position.x),
             ascent: line.ascent,
             descent: line.descent,
-            runs: runs.collect(),
+            runs,
             len: self.text.len(),
         }
     }

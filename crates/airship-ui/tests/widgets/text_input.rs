@@ -742,6 +742,45 @@ fn a_frame_costs_the_same_with_all_of_a_long_text_selected(cx: &mut TestAppConte
     }
 }
 
+#[gpui::test]
+fn the_line_under_a_text_stays_under_its_letters(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    let text = "quiet boats and lanterns quiet boats and lanterns";
+    input.update(cx, |input, cx| {
+        input.set_style(|style| style.h(px(60.)).underline().text_center(), cx);
+        input.set_selected_text(Some(gpui::white()), cx);
+        input.set_text(text, cx);
+    });
+    for keys in ["ctrl-home", "shift-right shift-right shift-right", "ctrl-a"] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        let places: Vec<_> = (0..text.len()).map(|at| boundary(&input, at, cx)).collect();
+        let lines = cx.update(|window, _| window.painted_underlines());
+        for row in 0..2 {
+            let is_in_row = |y: f32| (y / LINE) as usize == row;
+            let letters = places.iter().filter(|at| is_in_row(at.y.as_f32()));
+            let left = letters
+                .map(|at| at.x.as_f32() - 1.)
+                .fold(f32::MAX, f32::min);
+            let lines = lines.iter().filter(|it| is_in_row(it.bounds.top().0 / 2.));
+            let shown = lines.map(|it| {
+                let mask = it.content_mask.bounds;
+                let left = it.bounds.left().0.max(mask.left().0) / 2.;
+                (left, it.bounds.right().0.min(mask.right().0) / 2.)
+            });
+            let (from, to) = shown.fold((f32::MAX, 0_f32), |(from, to), (a, b)| {
+                (from.min(a), to.max(b))
+            });
+            assert!((from - left).abs() < 1., "{keys} {row}: {from}, not {left}");
+            // The text is in the middle.
+            assert!(
+                (to - (200. - left)).abs() < 1.,
+                "{keys} {row}: ends at {to}"
+            );
+        }
+    }
+}
+
 /// A click in such a text used to panic, and its first row showed its last words.
 #[cfg(windows)]
 #[test]
