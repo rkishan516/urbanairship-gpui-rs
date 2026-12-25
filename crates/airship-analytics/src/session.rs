@@ -71,8 +71,9 @@ impl Sessions {
             return;
         }
         if !is_allowed {
-            state.opened_notification = None;
-            if state.session.take().is_none() {
+            let opened = state.opened_notification.take();
+            let session = state.session.take();
+            if opened.is_none() && session.is_none() {
                 return;
             }
         }

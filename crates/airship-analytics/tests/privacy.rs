@@ -207,6 +207,44 @@ async fn switching_analytics_off_ends_the_session_until_a_start_after_a_break() 
     }
 }
 
+#[tokio::test]
+async fn an_opt_out_without_a_session_forgets_the_clicked_push() {
+    let stored = |f: &Fixture| f.harness.storage.get("analytics_session").unwrap();
+    let names_push = |f: &Fixture| stored(f).is_some_and(|it| it.to_string().contains("send-1"));
+    for all in [false, true] {
+        let opt_out = |f: &Fixture| {
+            let privacy = &f.harness.context.privacy;
+            if all {
+                privacy.set_data_collection_enabled(false).unwrap();
+            } else {
+                f.analytics.set_enabled(false).unwrap();
+            }
+        };
+
+        let before_the_start = Fixture::new();
+
+        let after_a_switch = Fixture::new();
+        after_a_switch.analytics.app_init();
+        opt_out(&after_a_switch);
+        let privacy = &after_a_switch.harness.context.privacy;
+        privacy.set_data_collection_enabled(true).unwrap();
+
+        for f in [before_the_start, after_a_switch] {
+            assert_eq!(f.analytics.session_id(), None);
+            f.analytics.notification_clicked("send-1").unwrap();
+            assert!(names_push(&f));
+            let of_the_click = stored(&f).unwrap();
+            opt_out(&f);
+            assert!(!names_push(&f), "all: {all}");
+
+            // Left by a run that ended before it could forget.
+            let storage = f.harness.storage.clone();
+            storage.set("analytics_session", of_the_click).unwrap();
+            assert!(!names_push(&Fixture::restart(storage)), "all: {all}");
+        }
+    }
+}
+
 /// The reporter keeps going until it is refused, so the change always arrives in the middle.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_report_survives_a_change_it_raced_with() {
