@@ -95,7 +95,11 @@ impl Form {
     pub fn info(&self) -> FormInfo {
         FormInfo {
             identifier: self.identifier.clone(),
-            form_type: self.kind.as_str(),
+            // Web SDK 2.25.2 goes by this alone, whatever the type of the view is.
+            form_type: match self.response_type.as_deref() {
+                Some("nps") => "nps",
+                _ => "form",
+            },
             response_type: self.response_type.clone(),
         }
     }
@@ -374,7 +378,10 @@ impl SceneState {
         let mut attributes = Vec::new();
         let mut channels = Vec::new();
         self.collect(form, &mut attributes, &mut channels);
-        self.report(Report::FormSubmitted(result), origin);
+        // An NPS form that names no score has no event on web.
+        if result.form.form_type != "nps" || result.score_id.is_some() {
+            self.report(Report::FormSubmitted(result), origin);
+        }
         if !attributes.is_empty() {
             self.effects.push(SceneEffect::SetAttributes(attributes));
         }
@@ -385,6 +392,7 @@ impl SceneState {
 
     fn form_result(&self, form: usize, reader: Reader) -> FormResult {
         let it = &self.forms[form];
+        let info = it.info();
         let mut entries = IndexMap::new();
         for field in it.active.iter().map(|it| &self.fields[*it]) {
             let answer = match field.input {
@@ -404,8 +412,8 @@ impl SceneState {
             answers.insert(identifier, answer);
         }
         FormResult {
-            form: it.info(),
-            score_id: it.score_id(),
+            score_id: it.score_id().filter(|_| info.form_type == "nps"),
+            form: info,
             answers,
             details,
         }

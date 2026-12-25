@@ -63,7 +63,7 @@ fn a_form_is_filled_in_and_handed_in_by_keyboard(cx: &mut TestAppContext) {
         [
             json!(["in_app_button_tap", { "button_identifier": "send" }]),
             json!(["in_app_form_result", { "forms": { "survey": {
-                "type": "form",
+                "type": "form", "response_type": "user_feedback",
                 "children": {
                     "name": { "type": "text_input", "value": "Ada" },
                     "city": { "type": "text_input", "value": "London" },
@@ -208,6 +208,7 @@ fn a_score_is_handed_in_as_an_nps_form(cx: &mut TestAppContext) {
     });
     let view = json!({
         "type": "nps_form_controller", "identifier": "survey", "nps_identifier": "rating",
+        "response_type": "nps",
         "submit": "submit_event",
         "view": list("vertical", vec![
             sized(json!("100%"), json!(40), score), sized(json!(100), json!(40), submit()),

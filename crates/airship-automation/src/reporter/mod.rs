@@ -215,12 +215,17 @@ impl InAppReporter {
         self.record(&state, "in_app_form_display", body);
     }
 
+    /// An NPS form without a `score_id` counts as submitted but has no event, as on web.
     pub fn form_submitted(&self, form: Form, answers: &FormAnswers) {
-        let report = answers.report(form.report_type(), form.response_type.as_deref());
+        let report = answers.report(form.report_type());
+        let is_reported = answers.is_reported(form.report_type());
         let forms = Map::from_iter([(form.identifier.clone(), report)]);
         let mut state = self.0.state.lock();
         state.submitted_forms.insert(form.identifier.clone());
         state.form = Some(form);
+        if !is_reported {
+            return;
+        }
         self.record(&state, "in_app_form_result", json!({ "forms": forms }));
     }
 

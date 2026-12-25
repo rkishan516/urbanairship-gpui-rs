@@ -236,7 +236,9 @@ reports the tap, submits, and runs the rest. Form outcomes outside a button do n
 
 | Member | Meaning |
 | --- | --- |
-| `identifier`, `response_type`, `nps_identifier` | copied into reports; the last names the score input |
+| `identifier` | the name of the form in reports |
+| `response_type` | `nps` makes a report say `nps`, anything else or nothing `form`, whatever the type of the view is |
+| `nps_identifier` | the score input, as `score_id` in the result of an `nps` form |
 | `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. |
 | `validation_mode.type` | `immediate` (default) checks after every change, `on_demand` when a button asks |
 | `form_enabled` | what the inputs need to stay usable |
@@ -293,7 +295,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
 | `in_app_form_display` | `form_identifier`, `form_type`, `form_response_type` |
-| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "r", "children": {}}}}` |
+| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}` |
 
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
@@ -303,6 +305,11 @@ that go into `RegisterChannels`, which are the `email_registration` after the ov
 or the `registration` of the chosen country. Web 2.25.2 and Android add it too. Web leaves it out for
 the inputs of a nested form, whose addresses it does not register. This registers them, as Android
 does, and reports them with it. View state never has `registration` or `ai_inference`.
+
+The display event and the context of a form have the `response_type` of the layout, or none. The
+result has `user_feedback` whatever the layout says, and `nps` with a `score_id` only for `nps`. A
+form with `nps` but without an `nps_identifier` is submitted without a result. Web 2.25.2 does all
+of this. A nested form follows the same rule, which was not measured.
 
 The first reports of a scene come in a fixed order, and all of them know the pager. With several
 pages: the page view, the display of the form, the display of the scene. With one page: the completion
@@ -388,9 +395,6 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
 whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
 `AsyncViewError` handling of redirects; whether web reports a dropdown that was set back to its
-first entry as `single_choice` with the value `""` or leaves it out; whether web reports every
-submitted form whose `response_type` is not `nps` as `{"type": "form", "response_type":
-"user_feedback"}`, whatever its view type and `response_type` are (here the type follows the view
-type and the `response_type` of the layout goes out, as on Android); whether Airship keeps a form
+first entry as `single_choice` with the value `""` or leaves it out; whether Airship keeps a form
 result with `ai_inference` that comes from a web channel (the Android SDK sends the key, Web SDK
 2.25.2 never does, and the mock server of this workspace refuses it).

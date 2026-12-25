@@ -330,6 +330,10 @@ follows the resolution. A page in `viewed_pages` and `page_history` is
     "t": { "type": "text_input", "value": "REDACTED", "is_redacted": true } } } } }
 ```
 
+A form with another `response_type` than `nps`, or without one, has `"type": "form"`,
+`"response_type": "user_feedback"` and no `score_id`. `form_response_type` and the context keep what
+the layout says.
+
 Children are `multiple_choice`, `single_choice`, `score`, `toggle`, `text_input`, `email_input`,
 `sms_input`, and nested `form` or `nps`.
 

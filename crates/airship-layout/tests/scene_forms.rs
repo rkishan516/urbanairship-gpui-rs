@@ -192,6 +192,7 @@ fn an_nps_form_names_its_score() {
         "type": "nps_form_controller",
         "identifier": "nps",
         "nps_identifier": "rating",
+        "response_type": "nps",
         "submit": "submit_event",
         "view": column(vec![
             json!({
@@ -215,10 +216,54 @@ fn an_nps_form_names_its_score() {
         form_result(&mut stage),
         json!({ "forms": { "nps": {
             "type": "nps",
+            "response_type": "nps",
             "score_id": "rating",
             "children": { "rating": { "type": "score", "value": 10 } },
         } } })
     );
+}
+
+/// Web SDK 2.25.2 goes by `response_type` alone and not by the type of the view.
+#[test]
+fn a_result_says_user_feedback_unless_the_layout_says_nps() {
+    let nps = json!({ "type": "nps_form_controller", "nps_identifier": "name" });
+    let plain = json!({ "type": "form_controller" });
+    let feedback = json!({
+        "type": "form", "response_type": "user_feedback",
+        "children": { "name": { "type": "text_input", "value": "Ada" } },
+    });
+    let cases = [
+        (&plain, None, Some(&feedback)),
+        (&plain, Some("feedback"), Some(&feedback)),
+        (&nps, None, Some(&feedback)),
+        (&nps, Some("feedback"), Some(&feedback)),
+        (&plain, Some("nps"), None),
+    ];
+    for (view, response_type, expected) in cases {
+        let mut layout = form("immediate", vec![text("name", "text", true), submit()]);
+        for (key, value) in view.as_object().unwrap() {
+            layout[key] = value.clone();
+        }
+        layout["response_type"] = json!(response_type);
+        let mut stage = Stage::waiting(layout);
+        stage.send(SceneEvent::Displayed);
+        let display = &stage.take_reports()[0][1];
+        assert_eq!(display["form_response_type"], json!(response_type));
+        let form_type = if expected.is_some() { "form" } else { "nps" };
+        assert_eq!(display["form_type"], form_type);
+
+        stage.type_text("name", "Ada");
+        stage.take();
+        stage.tap("send");
+        let reports = stage.take_reports();
+        let result = reports.iter().find(|it| it[0] == "in_app_form_result");
+        assert_eq!(
+            result.map(|it| &it[1]["forms"]["survey"]),
+            expected,
+            "{view} {response_type:?}"
+        );
+        assert!(!stage.is_enabled("name"), "it is submitted all the same");
+    }
 }
 
 #[test]
@@ -253,6 +298,7 @@ fn a_child_form_travels_inside_its_parent() {
             "name": { "type": "text_input", "value": "Ada" },
             "child": {
                 "type": "form",
+                "response_type": "user_feedback",
                 "children": { "street": { "type": "text_input", "value": "Main" } },
             },
         })
