@@ -68,6 +68,8 @@ function Read-Node($element, [int]$depth) {
     if ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
         $node.selected = $pattern.Current.IsSelected
     }
+    # PowerShell gives null for a member of an element that is gone, and no error.
+    if ($null -eq $element.Current.ControlType) { throw "the element is gone" }
     $node
 }
 
@@ -83,15 +85,19 @@ function Read-Tree($root) {
         $element, $depth = $stack.Pop()
         try {
             $nodes.Add((Read-Node $element $depth))
-        } catch [System.Windows.Automation.ElementNotAvailableException] {
+        } catch {
             $script:unreadable++
             continue
         }
         $children = New-Object System.Collections.Generic.List[object]
-        $child = $walker.GetFirstChild($element)
-        while ($null -ne $child) {
-            $children.Add($child)
-            $child = $walker.GetNextSibling($child)
+        try {
+            $child = $walker.GetFirstChild($element)
+            while ($null -ne $child) {
+                $children.Add($child)
+                $child = $walker.GetNextSibling($child)
+            }
+        } catch {
+            $script:unreadable++
         }
         for ($i = $children.Count - 1; $i -ge 0; $i--) { $stack.Push(@($children[$i], ($depth + 1))) }
     }
