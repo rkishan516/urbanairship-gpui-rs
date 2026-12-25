@@ -241,7 +241,7 @@ fn a_heading_that_names_no_level_is_of_the_second(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn checkboxes_choose_several_up_to_a_limit(cx: &mut TestAppContext) {
+fn checkboxes_choose_several(cx: &mut TestAppContext) {
     let mut scene = Scene::open(
         cx,
         asked(json!({
@@ -255,10 +255,12 @@ fn checkboxes_choose_several_up_to_a_limit(cx: &mut TestAppContext) {
     scene.click("fish");
     scene.click("rice");
     scene.click("beans");
-    scene.click("fish");
-    scene.click("beans");
     scene.hand_in();
-    assert_eq!(scene.answers(), json!({ "foods": ["rice", "beans"] }));
+    assert_eq!(
+        scene.answers(),
+        json!({ "foods": ["fish", "rice", "beans"] }),
+        "the maximum is no limit"
+    );
 }
 
 #[gpui::test]

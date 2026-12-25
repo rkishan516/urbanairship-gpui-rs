@@ -85,6 +85,7 @@ pub struct CheckboxController {
     pub identifier: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub min_selection: Option<usize>,
+    /// A scene does not go by it, nor does the Web SDK.
     #[serde(default, deserialize_with = "lossy::field")]
     pub max_selection: Option<usize>,
     #[serde(flatten)]

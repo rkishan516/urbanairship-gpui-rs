@@ -90,10 +90,10 @@ impl SceneState {
                 *is_on = !*is_on;
                 true
             }
-            (Input::Choices { selected, max, .. }, Some(option)) => {
+            (Input::Choices { selected, .. }, Some(option)) => {
                 let count = selected.len();
                 selected.retain(|it| !it.is_same_option(&option));
-                if selected.len() == count && count < *max {
+                if selected.len() == count {
                     selected.push(option);
                 }
                 selected.len() != count

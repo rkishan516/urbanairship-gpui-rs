@@ -125,18 +125,7 @@ impl SceneState {
             return false;
         }
         match &it.view.kind {
-            kind if is_input(kind) => {
-                let has_room = match (option_of(&it.view), it.field.map(|it| &self.fields[it])) {
-                    (Some(_), Some(field)) => match &field.input {
-                        Input::Choices { selected, max, .. } => {
-                            selected.len() < *max || self.is_selected(node)
-                        }
-                        _ => true,
-                    },
-                    _ => true,
-                };
-                has_room && it.scope.form.is_none_or(|it| !self.is_submitted(it))
-            }
+            kind if is_input(kind) => it.scope.form.is_none_or(|it| !self.is_submitted(it)),
             _ => true,
         }
     }

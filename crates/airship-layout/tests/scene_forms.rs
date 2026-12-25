@@ -172,6 +172,40 @@ fn an_on_demand_form_checks_when_the_button_asks() {
     );
 }
 
+/// The limits as `min_selection` and `max_selection`. Played on Web SDK 2.25.2.
+#[test]
+fn every_choice_is_taken_and_reported_whatever_the_maximum() {
+    for mode in ["on_demand", "immediate"] {
+        for limits in [(None, Some(0)), (Some(1), Some(2)), (Some(3), Some(1))] {
+            let options = ["fish", "rice", "beans"];
+            let mut stage = Stage::new(form(
+                mode,
+                vec![
+                    json!({
+                        "type": "checkbox_controller", "identifier": "foods", "required": true,
+                        "min_selection": limits.0, "max_selection": limits.1,
+                        "view": column(options.map(checkbox).to_vec()),
+                    }),
+                    submit(),
+                ],
+            ));
+            for option in options {
+                assert!(
+                    stage.scene.is_enabled(stage.id(option)),
+                    "{mode} {limits:?}"
+                );
+                stage.tap(option);
+            }
+            stage.tap_and_validate("send");
+            assert_eq!(
+                form_result(&mut stage)["forms"]["survey"]["children"]["foods"]["value"],
+                json!(options),
+                "{mode} {limits:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_kind_of_input_reports_its_own_type() {
     let mut secret = text("secret", "text", false);
@@ -205,8 +239,6 @@ fn every_kind_of_input_reports_its_own_type() {
     ));
     stage.tap("fish");
     stage.tap("rice");
-    assert!(!stage.is_enabled("beans"), "two are the most");
-    assert!(stage.is_enabled("fish"));
     stage.tap("fish");
     stage.tap("beans");
     stage.tap("red");
