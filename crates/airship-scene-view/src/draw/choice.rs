@@ -252,6 +252,9 @@ fn digits(number: i64) -> Canvas<()> {
         let line = fonts.shape_line(text, size, &runs, None);
         let center = area.center();
         let baseline = center.y + area.size.height * 0.05 + x_height / 2.;
+        // A browser puts half a pixel down, and GPUI puts it up.
+        let scale = window.scale_factor();
+        let baseline = px((baseline.as_f32() * scale).round() / scale);
         let origin = point(center.x - line.width / 2., baseline - line.ascent);
         let height = line.ascent + line.descent;
         // A number that cannot be painted is still there for assistive technology.
