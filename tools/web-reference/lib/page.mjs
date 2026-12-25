@@ -461,6 +461,22 @@ export function pageLibrary() {
         node.text_align = font.textAlign;
         node.line_height = font.lineHeight;
       }
+      const isMark = kind === 'container' && context.inLabel && FORMATS.has(el.tagName);
+      const lines = isMark ? [...el.getClientRects()].filter((line) => line.width > 0) : [];
+      if (lines.length > 1) {
+        const [dx, dy] = [rect.x - Math.min(...lines.map((line) => line.x)), rect.y - Math.min(...lines.map((line) => line.y))];
+        lines.forEach((line, index) =>
+          nodes.push({
+            ...node,
+            path: index === 0 ? path : `${path}:${index}`,
+            x: round(line.x + dx),
+            y: round(line.y + dy),
+            w: round(line.width),
+            h: round(line.height),
+          }),
+        );
+        return true;
+      }
       nodes.push(node);
       if (kind === 'button' || kind === 'label') return kind;
       return !LEAVES.has(kind);

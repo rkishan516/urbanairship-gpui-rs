@@ -35,6 +35,8 @@ BOX_KINDS = ("button", "input", "dropdown")
 BOX_EDGE = 0.15
 # Under a text that can be judged, one colour covers at least this share of the rectangle.
 FLAT_SHARE = 0.5
+# The edge of the mark behind some words is mixed with what is around it.
+MARK_EDGE = 1
 # The ink is the mean of this share of the pixels of a text, those furthest from what is under
 # it. The other pixels are the soft edges of the letters.
 INK_SHARE = 0.1
@@ -291,11 +293,26 @@ def inside(kind, place, picture):
     return box if box[0] < box[2] and box[1] < box[3] else None
 
 
-def flat_ground(area):
+def colours_in(area, holes=()):
+    """How often each colour is in an area, without the pixels of the holes."""
+    if not holes:
+        return area.getcolors(area.width * area.height)
+    left = Image.new("L", area.size, 255)
+    for hole in holes:
+        left.paste(0, hole)
+    cut = area.convert("RGB")
+    cut.putalpha(left)
+    return [(count, colour[:3]) for count, colour in cut.getcolors(area.width * area.height)
+            if colour[3]]
+
+
+def flat_ground(area, holes=()):
     """The colour under the letters of an area, or None when no colour covers enough of it."""
-    pixels = area.width * area.height
-    count, ground = max(area.getcolors(pixels))
-    return ground if count >= FLAT_SHARE * pixels else None
+    colours = colours_in(area, holes)
+    if not colours:
+        return None
+    count, ground = max(colours)
+    return ground if count >= FLAT_SHARE * sum(count for count, _colour in colours) else None
 
 
 def text_areas(trees, icons, reference, candidate, tolerance):
@@ -356,15 +373,15 @@ def apart(one, other):
     return max(abs(a - b) for a, b in zip(one, other))
 
 
-def ink_of(area, tolerance):
+def ink_of(area, tolerance, holes=()):
     """The colour of the letters in an area, or None when all of it has one colour. The first
     value says whether the area can be judged: under the letters there has to be a flat colour."""
-    ground = flat_ground(area)
+    ground = flat_ground(area, holes)
     if ground is None:
         return False, None
     inked = sorted(
         ((apart(colour, ground), count, colour)
-         for count, colour in area.getcolors(area.width * area.height)
+         for count, colour in colours_in(area, holes)
          if apart(colour, ground) > tolerance),
         reverse=True,
     )
@@ -393,21 +410,87 @@ def texts_of(trees):
     return found
 
 
+def is_part(place, label):
+    """Whether a place lies in that of a label, or reaches over it by a pixel or two, and is not
+    the box around the label."""
+    fits = all(
+        label[side] - TEXT_MARGIN <= place[side]
+        and place[side] + place[side + 2] <= label[side] + label[side + 2] + TEXT_MARGIN
+        for side in (0, 1)
+    )
+    return fits and holds(label, place)
+
+
+def parts_of_label(trees, label):
+    """The places of the links in a label, and those of its marks. A mark is the filled box behind
+    some of the words. The two trees measure it from other lines of the letters, so the place of
+    a mark that both have is what lies in both."""
+    links = [place for tree in trees for node, place in shown(tree, ("button",))
+             if is_part(place, label) and not is_wordless(node)]
+    marks = []
+    for tree in trees:
+        for node, place in shown(tree, ("container",)):
+            if not node.get("background") or not is_part(place, label):
+                continue
+            twin = next((at for at, known in enumerate(marks) if is_same_place(known, place)), None)
+            if twin is None:
+                marks.append(place)
+            else:
+                known = marks[twin]
+                x, y = max(known[0], place[0]), max(known[1], place[1])
+                marks[twin] = [
+                    x, y, min(known[0] + known[2], place[0] + place[2]) - x,
+                    min(known[1] + known[3], place[1] + place[3]) - y,
+                ]
+    return links, marks
+
+
+def ink_areas(trees, picture_size):
+    """What each text of the trees is judged by: how to name it, the pixels, and the holes in
+    them. The links and the marks of a label are judged on their own."""
+    everything = Image.new("1", picture_size)
+    for node, place in texts_of(trees):
+        box = inside(node["kind"], place, everything)
+        if not box:
+            continue
+        links, marks = parts_of_label(trees, place) if node["kind"] == "label" else ([], [])
+        holes = []
+        for x, y, w, h in links + marks:
+            hole = (
+                math.floor(x - TEXT_MARGIN) - box[0], math.floor(y - TEXT_MARGIN) - box[1],
+                math.ceil(x + w + TEXT_MARGIN) - box[0], math.ceil(y + h + TEXT_MARGIN) - box[1],
+            )
+            holes.append(hole)
+        x, y, w, h = place
+        named = {"kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h}
+        yield named, box, holes
+        for x, y, w, h in marks:
+            within = [x + MARK_EDGE, y + MARK_EDGE, w - 2 * MARK_EDGE, h - 2 * MARK_EDGE]
+            box = inside("label", within, everything)
+            if box:
+                yield {**named, "kind": "mark", "x": x, "y": y, "w": w, "h": h}, box, []
+
+
 def compare_ink(trees, reference, candidate, tolerance):
     """The colour of each text of the trees, in the same place of both pictures."""
     texts, not_judged = [], []
-    for node, place in texts_of(trees):
-        boxes = [inside(node["kind"], place, picture) for picture in (reference, candidate)]
-        if not all(boxes):
-            continue
-        x, y, w, h = place
-        named = {"kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h}
-        inks = [ink_of(picture.crop(box), tolerance)
-                for picture, box in zip((reference, candidate), boxes)]
-        if not all(can_be_judged for can_be_judged, _ink in inks):
+    pictures = (reference, candidate)
+    common = (min(it.width for it in pictures), min(it.height for it in pictures))
+    for named, box, holes in ink_areas(trees, common):
+        areas = [picture.crop(box) for picture in pictures]
+        grounds = [flat_ground(area, holes) for area in areas]
+        if None in grounds:
             not_judged.append(named)
             continue
-        one, other = (ink for _can_be_judged, ink in inks)
+        one, other = (ink_of(area, tolerance, holes)[1] for area in areas)
+        if holes and not one and not other:
+            not_judged.append(named)
+            continue
+        if named["kind"] == "mark":
+            named["behind"] = {
+                "reference": hexadecimal(grounds[0]), "candidate": hexadecimal(grounds[1]),
+                "distance": apart(*grounds),
+            }
         texts.append({
             **named,
             "reference": one and hexadecimal(one),
@@ -638,6 +721,13 @@ def main(argv=None):
             above.append(f"{name} {share:.6f} is above {limit}")
     if options.max_ink_distance is not None:
         for node in ink["texts"]:
+            behind = node.get("behind")
+            if behind and behind["distance"] > options.max_ink_distance:
+                text = textwrap.shorten(node["text"] or "", 40, placeholder="...")
+                above.append(
+                    f'the colour behind the marked part of "{text}" is {behind["distance"]} off '
+                    f'({behind["reference"]}, {behind["candidate"]})'
+                )
             if node["distance"] > options.max_ink_distance:
                 colours = ", ".join(node[side] or "no ink" for side in ("reference", "candidate"))
                 text = textwrap.shorten(node["text"] or "", 40, placeholder="...")

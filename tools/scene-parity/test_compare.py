@@ -340,6 +340,68 @@ class Pictures(unittest.TestCase):
         )
         self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
 
+    YELLOW, DARK, RED, BLUE = (255, 255, 0), (32, 32, 32), (255, 0, 0), (0, 0, 255)
+
+    def marked(self, words=DARK, marked=DARK, behind=YELLOW, link=None):
+        """A label at (24, 20) of 72x14 with two words, and a mark or a link at its end."""
+        start = [(26 + 6 * step, 24, 2, 6, words) for step in range(4)]
+        end = [(60 + 6 * step, 24, 2, 6, link or marked) for step in range(4)]
+        back = [(56, 21, 30, 12, behind)] if behind and not link else []
+        return picture(*start, *back, *end)
+
+    def test_the_ink_of_a_marked_part_is_taken_from_inside_the_mark(self):
+        nodes = tree(("label", 24, 20, 72, 14, True), ("container", 56, 20, 30, 14, True))
+        nodes["nodes"][1]["background"] = "#ffff00ff"
+        shown = self.save("tree.json", nodes)
+        limits = ("--reference-tree", shown, "--max-ink-distance", "32")
+
+        code, report, _err = self.compare(self.marked(), self.marked(), *limits)
+        self.assertEqual((code, report["verdict"]), (0, "within"))
+        self.assertEqual(
+            [(node["kind"], node["reference"]) for node in report["ink"]["texts"]],
+            [("label", "#202020"), ("mark", "#202020")],
+        )
+
+        for name, candidate, fault in (
+            ("words", self.marked(words=self.RED), 'ink of label "text" is 223 off'),
+            ("marked words", self.marked(marked=self.RED), 'ink of mark "text" is 223 off'),
+            ("colour behind", self.marked(behind=(255, 0, 255)),
+             'behind the marked part of "text" is 255 off (#ffff00, #ff00ff)'),
+            ("no mark", self.marked(behind=None),
+             'behind the marked part of "text" is 255 off (#ffff00, #ffffff)'),
+        ):
+            with self.subTest(fault=name):
+                code, report, err = self.compare(self.marked(), candidate, *limits)
+                self.assertEqual((code, report["verdict"]), (1, "above"))
+                self.assertIn(fault, err)
+
+    def test_the_ink_of_a_label_is_not_that_of_its_link(self):
+        shown = self.save("tree.json", tree(
+            ("label", 24, 20, 72, 14, True), ("button", 56, 20, 30, 14, True)
+        ))
+        limits = ("--reference-tree", shown, "--max-ink-distance", "32")
+        reference = self.marked(link=self.BLUE)
+
+        code, _report, _err = self.compare(reference, self.marked(link=self.BLUE), *limits)
+        self.assertEqual(code, 0)
+        code, _report, err = self.compare(
+            reference, self.marked(words=(0, 120, 0), link=self.BLUE), *limits
+        )
+        self.assertEqual(code, 1)
+        self.assertIn('ink of label "text" is 88 off (#202020, #007800)', err)
+
+    def test_a_label_whose_words_all_lie_in_the_box_of_its_link_is_not_judged(self):
+        shown = self.save("tree.json", tree(
+            ("label", 24, 20, 72, 14, True), ("button", 24, 20, 72, 14, True)
+        ))
+        shot = self.marked(link=self.BLUE)
+
+        _code, report, _err = self.compare(
+            shot, shot, "--reference-tree", shown, "--max-ink-distance", "32"
+        )
+
+        self.assertEqual([node["kind"] for node in report["ink"]["not_judged"]], ["label"])
+
     def test_a_text_that_only_one_picture_has_is_above_the_limit_of_the_ink(self):
         for kind in ("label", "button", "input", "dropdown"):
             with self.subTest(kind=kind):

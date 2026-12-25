@@ -35,7 +35,7 @@ const STYLE = {
  * An element: its tag, where it is, and optionally its attributes, style, own text and children.
  * `inline` is a text with elements in it, in the order they are read.
  */
-function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline = null } = {}, children = []) {
+function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline = null, lines = [box] } = {}, children = []) {
   const [x, y, width, height] = box;
   if (inline) children = inline.filter((part) => typeof part !== 'string');
   const node = {
@@ -51,7 +51,7 @@ function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline
     getAttribute: (name) => attrs[name] ?? null,
     hasAttribute: (name) => Object.hasOwn(attrs, name),
     getBoundingClientRect: () => ({ x, y, width, height }),
-    getClientRects: () => [{ x, y, width, height }],
+    getClientRects: () => lines.map(([left, top, w, h]) => ({ x: left, y: top, width: w, height: h })),
     getRootNode: () => ({ getElementById: () => null }),
     // Only asked whether a dot of an indicator holds a shape.
     querySelector: () => (draws ? {} : null),
@@ -183,6 +183,26 @@ test('a link in a label is as high as its lines, and other boxes are as high as 
       [40, 9.5, 50, 20],
       [40, 11, 50, 17],
       [40, 11, 50, 17],
+    ],
+  );
+});
+
+test('a mark over two lines is a box on each of them', () => {
+  const mark = el('mark', [0, 10, 300, 37], {
+    text: 'marked words',
+    style: { backgroundColor: 'rgb(255, 255, 0)' },
+    lines: [
+      [200, 10, 100, 17],
+      [0, 30, 60, 17],
+    ],
+  });
+  const { nodes } = treeOf([el('span', [0, 9, 300, 40], { inline: ['Our ', mark, ' and more'] })]);
+  assert.deepEqual(
+    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background]),
+    [
+      ['0', 'label', 0, 9, 300, 40, null],
+      ['0/0', 'container', 200, 10, 100, 17, '#ffff00ff'],
+      ['0/0:1', 'container', 0, 30, 60, 17, '#ffff00ff'],
     ],
   );
 });
