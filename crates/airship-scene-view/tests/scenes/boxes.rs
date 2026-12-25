@@ -96,3 +96,18 @@ fn a_button_does_not_react_where_it_is_cut_off(cx: &mut TestAppContext) {
     scene.wait(1.);
     assert!(scene.is_dismissed());
 }
+
+#[gpui::test]
+fn a_border_that_names_no_colour_is_black(cx: &mut TestAppContext) {
+    let border = json!({ "stroke_width": 3 });
+    let view = merged(empty("#FF0000"), json!({ "border": border }));
+    let mut scene = placed(json!(40), json!(20), view);
+    scene["presentation"]["default_placement"]["border"] = border;
+    let mut scene = Scene::settled(cx, layout(&scene));
+    for name in ["panel", "view"] {
+        let on_the_line = scene.at(name).origin + point(px(1.5), px(1.5));
+        assert_eq!(scene.color_at(on_the_line), 0x000000, "{name}");
+    }
+    let middle = scene.at("view").center();
+    assert_eq!(scene.color_at(middle), RED);
+}

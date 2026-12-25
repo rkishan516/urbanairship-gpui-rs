@@ -168,13 +168,7 @@ impl SceneView {
         if let Some(color) = &panel.background {
             element = element.bg(style::hsla(self.state.color(color)));
         }
-        if let Some(color) = &panel.border.stroke_color
-            && border_width > 0.
-        {
-            element = element
-                .border(style::points(border_width))
-                .border_color(style::hsla(self.state.color(color)));
-        }
+        element = style::outline(element, &panel.border, &self.state);
         let shadow = panel.shadow.as_ref();
         if let Some(shadow) = shadow.and_then(|it| style::shadow(it, &self.state)) {
             element = element.shadow(vec![shadow]);

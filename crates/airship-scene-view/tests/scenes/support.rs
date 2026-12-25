@@ -499,3 +499,33 @@ fn is_inside(quad: &Quad, at: Point<ScaledPixels>) -> bool {
             x >= 0. || y >= 0. || x * x + y * y <= radius * radius
         })
 }
+
+impl Scene<'_> {
+    /// The colour at `position`, with all boxes painted over each other on a white
+    /// window. Text and images do not count.
+    pub fn color_at(&mut self, position: Point<Pixels>) -> u32 {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let quads = window.painted_quads().into_iter();
+            let shown = quads
+                .filter(|quad| quad.content_mask.bounds.contains(&at) && is_inside(quad, at))
+                .fold(rgb(0xFFFFFF), |below, quad| {
+                    let fill = quad.background.as_solid().expect("a plain colour");
+                    let shown = below.blend(fill.into());
+                    if is_on_border(&quad, at) {
+                        shown.blend(quad.border_color.into())
+                    } else {
+                        shown
+                    }
+                });
+            [shown.r, shown.g, shown.b]
+                .into_iter()
+                .fold(0, |color, part| color << 8 | (part * 255.).round() as u32)
+        })
+    }
+}
+
+fn is_on_border(quad: &Quad, at: Point<ScaledPixels>) -> bool {
+    let inside = quad.bounds.extend(quad.border_widths.map(|width| -*width));
+    !inside.contains(&at)
+}

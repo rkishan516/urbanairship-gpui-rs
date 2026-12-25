@@ -1,7 +1,7 @@
 //! Layout values as GPUI styles.
 
 use airship_layout::model::{
-    CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
+    Border, CornerRadius, Dimension, HorizontalPosition, Margin, Position, Rgba, Shadow, Size,
     VerticalPosition,
 };
 use airship_layout::scene::SceneState;
@@ -294,6 +294,18 @@ pub(crate) fn clip(mut layout: StyleRefinement) -> StyleRefinement {
     layout.overflow.x = Some(Overflow::Clip);
     layout.overflow.y = Some(Overflow::Clip);
     layout
+}
+
+/// Draws the line of `border`. One that names no colour is black, as in the Web SDK.
+pub(crate) fn outline<E: Styled>(element: E, border: &Border, state: &SceneState) -> E {
+    let width = border.stroke_width.unwrap_or(0.);
+    if width <= 0. {
+        return element;
+    }
+    let color = border.stroke_color.as_ref();
+    element
+        .border(points(width))
+        .border_color(color.map_or(gpui::black(), |it| hsla(state.color(it))))
 }
 
 pub(crate) fn shadow(shadow: &Shadow, state: &SceneState) -> Option<BoxShadow> {

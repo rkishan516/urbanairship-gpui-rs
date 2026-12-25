@@ -198,13 +198,8 @@ impl SceneView {
         if let Some(color) = self.state.background_color(view.id) {
             element = element.bg(style::hsla(color));
         }
-        if let Some(border) = self.state.border(view.id)
-            && let (Some(width), Some(color)) = (border.stroke_width, &border.stroke_color)
-            && width > 0.
-        {
-            element = element
-                .border(style::points(width))
-                .border_color(style::hsla(self.state.color(color)));
+        if let Some(border) = self.state.border(view.id) {
+            element = style::outline(element, border, &self.state);
         }
         if let Some(shadow) = self.state.shadow(view.id)
             && let Some(shadow) = style::shadow(shadow, &self.state)
