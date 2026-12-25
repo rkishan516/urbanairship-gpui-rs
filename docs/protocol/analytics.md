@@ -25,6 +25,9 @@ Extra headers:
 | `X-UA-Contact-ID` | when known | | |
 
 One request holds events of one channel and contact, because the headers name them.
+Without a channel a custom event is refused, as on the web, unless the app lets its events wait or
+a channel that the server lost is being replaced. Reports of the SDK itself, such as screens, always
+wait for the channel.
 An event names the contact that was current when it happened, also when there was no channel yet.
 An identify or reset takes effect when the app asks for it, before the server answers. An event
 belongs to the contact that the last such request before it leads to. So with "identify Ada, event,

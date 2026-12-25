@@ -213,8 +213,8 @@ async fn all_came_through(app: &App, proxy: &Proxy) {
 async fn all_traffic_goes_through_the_reverse_proxy_of_a_custom_domain() {
     let world = World::new().await;
     let proxy = Proxy::before(&world.server).await;
-    // Supposed here: Airship writes the custom domain into the URLs it makes up. Its
-    // documentation does not say so. The test below covers a URL that stays on another host.
+    // The URLs that Airship makes up carry the custom domain once Airship's support has committed
+    // it to the project. The test below covers a URL that stays on another host.
     let made_up = |path: &str| proxy.url.join(path).unwrap();
     let flags = deferred_flag(&made_up("/deferred/flags/loyalty_offer"));
     world.server.set_remote_data_payload("feature_flags", flags);
@@ -280,11 +280,22 @@ async fn a_url_on_another_host_than_the_custom_domain_gets_no_request() {
     let app = world.launch_with(|config| config.site(Site::Custom(proxy.url.clone())));
     app.create_channel().await;
 
-    // The flag of the fixtures is at the address of the service itself.
+    // In the fixtures the flag, the message behind `points_redeemed` and the audience check, which
+    // the scene behind `trip_completed` needs, are at the address of the service itself.
     let offer = app.airship.feature_flags().get("loyalty_offer");
     assert!(app.wait_for(offer).await.is_err());
+    for event in ["points_redeemed", "trip_completed"] {
+        let tracked = app.airship.analytics().track(CustomEvent::new(event));
+        app.wait_for(tracked).await.unwrap();
+        assert!(!app.has_display().await, "{event}");
+    }
     all_came_through(&app, &proxy).await;
-    let asked = app.server.requests_to("/deferred/flags/loyalty_offer");
-    assert!(asked.is_empty());
+    for path in [
+        "/deferred/flags/loyalty_offer",
+        "/deferred/automations/loyalty_survey",
+        "/audience-check",
+    ] {
+        assert!(app.server.requests_to(path).is_empty(), "{path}");
+    }
     app.finish().await;
 }

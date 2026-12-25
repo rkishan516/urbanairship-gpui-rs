@@ -226,16 +226,14 @@ async fn analytics_ruled_out_by_the_configuration_stay_off() {
     let h = harness_with(config(), Default::default());
     let privacy = &h.context.privacy;
     assert_eq!(privacy.enabled().len(), Feature::ALL.len() - 1);
-    let refused = privacy.enable(Feature::ALL).unwrap_err();
-    assert_eq!(refused, Error::FeatureCannotEnable);
-    assert!(refused.to_string().contains("configuration"), "{refused}");
     privacy.disable(Feature::ALL).unwrap();
     privacy.enable([Feature::Contacts]).unwrap();
-    assert_eq!(privacy.enabled(), [Feature::Contacts].into());
 
-    privacy.set_data_collection_enabled(true).unwrap();
-    assert_eq!(privacy.enabled().len(), Feature::ALL.len() - 1);
-    assert!(!privacy.is_enabled(Feature::Analytics));
+    let refused = Err(Error::AnalyticsDisabled);
+    assert_eq!(privacy.enable([Feature::Analytics]), refused);
+    assert_eq!(privacy.enable(Feature::ALL), refused);
+    assert_eq!(privacy.set_data_collection_enabled(true), refused);
+    assert_eq!(privacy.enabled(), [Feature::Contacts].into());
 }
 
 #[test]
@@ -512,7 +510,7 @@ fn one_check_covers_every_error_for_disabled_reporting() {
 }
 
 #[test]
-fn a_refused_enable_counts_as_disabled_data_collection() {
+fn disabled_analytics_do_not_count_as_disabled_data_collection() {
     assert!(Error::DataCollectionDisabled.is_data_collection_disabled());
     assert!(Error::FeatureCannotEnable.is_data_collection_disabled());
     assert!(!Error::AnalyticsDisabled.is_data_collection_disabled());

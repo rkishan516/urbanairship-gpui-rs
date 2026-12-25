@@ -182,12 +182,12 @@ impl PrivacyManager {
 
     /// A feature that is switched off remotely takes effect once that switch is lifted.
     ///
-    /// Fails with `FeatureCannotEnable`, and changes nothing, when `features` has analytics but the
+    /// Fails with `AnalyticsDisabled`, and changes nothing, when `features` has analytics but the
     /// configuration rules them out.
     pub fn enable(&self, features: impl IntoIterator<Item = Feature>) -> Result<()> {
         let features: FeatureSet = features.into_iter().collect();
         if !self.0.analytics_allowed && features.contains(&Feature::Analytics) {
-            return Err(Error::FeatureCannotEnable);
+            return Err(Error::AnalyticsDisabled);
         }
         self.update(|enabled| enabled.extend(features))
     }
@@ -203,16 +203,15 @@ impl PrivacyManager {
         !self.chosen().is_empty()
     }
 
-    /// Turns all features on, or all of them off, like `enable` and `disable` with
-    /// [`Feature::ALL`]. Analytics stay off where the configuration rules them out.
+    /// Turns all features on, or all of them off: [`enable`](Self::enable) and
+    /// [`disable`](Self::disable) with [`Feature::ALL`]. Where the configuration rules out
+    /// analytics, it therefore cannot turn anything on.
     pub fn set_data_collection_enabled(&self, enabled: bool) -> Result<()> {
-        self.update(|features| {
-            if enabled {
-                features.extend(Feature::ALL);
-            } else {
-                features.clear();
-            }
-        })
+        if enabled {
+            self.enable(Feature::ALL)
+        } else {
+            self.disable(Feature::ALL)
+        }
     }
 
     /// Applies the switches Airship sends in app config. They last until the next app config.

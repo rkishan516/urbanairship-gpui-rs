@@ -52,6 +52,8 @@ pub(crate) struct ChannelRecord {
     pub id: Option<ChannelId>,
     /// The app asked for a channel. Nothing is sent before that.
     pub wanted: bool,
+    /// The server lost the last channel, and no other was created yet.
+    pub lost: bool,
     pub installed_at_ms: i64,
     /// Present while the user is opted in to push.
     pub push: Option<PushSubscription>,
@@ -76,6 +78,7 @@ impl ChannelRecord {
     fn abandon_id(&mut self) {
         self.id = None;
         self.wanted = true;
+        self.lost = true;
         self.reported = None;
         self.recent = RecentEdits::default();
         self.replace_tags = !self.device_tags.is_empty();
@@ -288,6 +291,7 @@ impl Engine {
             if created.is_some() {
                 channel.id = created.clone();
                 channel.wanted = false;
+                channel.lost = false;
             }
         });
         drop(state);
