@@ -1,0 +1,927 @@
+//! The live check tool, run against the mock server in this process.
+
+#![allow(clippy::unwrap_used)]
+
+#[path = "../examples/live_check/tool/mod.rs"]
+mod tool;
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use airship_mock_server::MockServer;
+use serde_json::{Value, json};
+
+/// Unlike anything else in a run, so that a leak cannot hide.
+const TOKEN: &str = "liveCheckToken0123456789abcdef";
+const USER: &str = "user-1";
+const ANALYTICS_PATHS: [&str; 3] = ["/warp9/", "/api/web-events", "/api/metered-usage"];
+
+fn flow_file(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/flows")
+        .join(name)
+}
+
+/// A server, and a place for what the runs against it write.
+struct Bench {
+    server: MockServer,
+    work: tempfile::TempDir,
+}
+
+struct Outcome {
+    code: u8,
+    printed: String,
+    dir: tempfile::TempDir,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        Self {
+            server: MockServer::builder().token(TOKEN).start().await.unwrap(),
+            work: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    async fn run(&self, flow: &Path, extra: &[&str]) -> Outcome {
+        self.run_without(flow, extra, &[]).await
+    }
+
+    /// Runs the tool with every variable the flows name, except those in `unset`.
+    async fn run_without(&self, flow: &Path, extra: &[&str], unset: &[&str]) -> Outcome {
+        let dir = tempfile::tempdir_in(self.work.path()).unwrap();
+        let mut env = BTreeMap::from([
+            ("AIRSHIP_APP_KEY", self.server.app_key().to_owned()),
+            ("AIRSHIP_TOKEN", TOKEN.to_owned()),
+            ("AIRSHIP_SITE", self.server.url().to_owned()),
+            ("TEST_USER", USER.to_owned()),
+        ]);
+        env.retain(|name, _| !unset.contains(name));
+        let mut args = vec![
+            "--flow".to_owned(),
+            flow.display().to_string(),
+            "--out".to_owned(),
+            dir.path().display().to_string(),
+        ];
+        args.extend(extra.iter().map(|it| (*it).to_owned()));
+        let mut printed = Vec::new();
+        let code = tool::cli(args, move |name| env.get(name).cloned(), &mut printed).await;
+        Outcome {
+            code,
+            printed: String::from_utf8(printed).unwrap(),
+            dir,
+        }
+    }
+
+    /// Writes a flow with the usual configuration and these steps.
+    fn flow(&self, name: &str, features: Value, steps: Value) -> PathBuf {
+        let flow = json!({
+            "name": name,
+            "config": {
+                "app_key": "${AIRSHIP_APP_KEY}",
+                "token": "${AIRSHIP_TOKEN}",
+                "site": "${AIRSHIP_SITE}",
+                "app_version": "1.0.0",
+                "enabled_features": features,
+                "in_app_automation": {"enabled": true, "start_paused": false},
+            },
+            "steps": steps,
+        });
+        let path = self.work.path().join(format!("{name}.json"));
+        fs::write(&path, flow.to_string()).unwrap();
+        path
+    }
+
+    fn storage(&self, name: &str) -> String {
+        self.work.path().join(name).display().to_string()
+    }
+
+    /// What the server saw, as the recording should tell it.
+    fn seen(&self) -> Vec<(String, String, u64)> {
+        let requests = self.server.requests();
+        let mut seen: Vec<_> = requests
+            .iter()
+            .map(|it| (it.method.clone(), it.path.clone(), u64::from(it.status)))
+            .collect();
+        seen.sort();
+        seen
+    }
+}
+
+impl Outcome {
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn json(&self, name: &str) -> Value {
+        let text = fs::read_to_string(self.path(name)).unwrap_or_else(|error| {
+            panic!("{name} cannot be read: {error}\n{}", self.printed);
+        });
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn result(&self) -> Value {
+        self.json("result.json")
+    }
+
+    fn steps(&self) -> Vec<Value> {
+        self.result()["steps"].as_array().unwrap().clone()
+    }
+
+    fn recording(&self) -> Vec<Value> {
+        let text = fs::read_to_string(self.path("requests.jsonl")).unwrap();
+        text.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn recorded(&self) -> Vec<(String, String, u64)> {
+        let mut recorded: Vec<_> = self
+            .recording()
+            .iter()
+            .map(|line| {
+                let text = |name: &str| line[name].as_str().unwrap().to_owned();
+                (
+                    text("method"),
+                    text("path"),
+                    line["status"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        recorded.sort();
+        recorded
+    }
+
+    fn requests(&self, method: &str, path: &str) -> Vec<Value> {
+        let mut lines = self.recording();
+        lines.retain(|line| line["method"] == method && line["path"] == path);
+        lines
+    }
+
+    /// The index of the step during which the request with this `seq` started.
+    fn step_of(&self, seq: &Value) -> Option<usize> {
+        self.steps().iter().position(|step| {
+            let requests = step["requests"].as_array().unwrap();
+            requests.iter().any(|request| &request["seq"] == seq)
+        })
+    }
+
+    /// Every byte the run left in its output directory.
+    fn written(&self) -> String {
+        fn read(dir: &Path, into: &mut String) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    read(&path, into);
+                } else {
+                    into.push_str(&String::from_utf8_lossy(&fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut all = String::new();
+        read(self.dir.path(), &mut all);
+        all
+    }
+}
+
+fn scene(id: &str, trigger: Value) -> Value {
+    json!({
+        "id": id,
+        "type": "in_app_message",
+        "created": "2026-01-05T09:00:00",
+        "last_updated": "2026-01-05T09:00:00",
+        "limit": 0,
+        "triggers": [trigger],
+        "reporting_context": {"content_types": ["scene"]},
+        "message": {
+            "name": format!("Message {id}"),
+            "display_type": "layout",
+            "display": {"layout": {
+                "version": 1,
+                "presentation": {
+                    "type": "modal",
+                    "default_placement": {"size": {"width": "100%", "height": "100%"}},
+                },
+                "view": {
+                    "type": "label_button",
+                    "identifier": "continue",
+                    "button_click": ["dismiss"],
+                    "label": {
+                        "type": "label",
+                        "text": "Continue",
+                        "text_appearance": {"font_size": 16},
+                    },
+                },
+            }},
+        },
+    })
+}
+
+fn on_screen(id: &str, screen: &str) -> Value {
+    let trigger = json!({
+        "id": format!("{id}-trigger"),
+        "type": "screen",
+        "goal": 1,
+        "predicate": {"value": {"equals": screen}},
+    });
+    scene(id, trigger)
+}
+
+fn on_event(id: &str, event: &str) -> Value {
+    let trigger = json!({
+        "id": format!("{id}-trigger"),
+        "type": "custom_event_count",
+        "goal": 1,
+        "predicate": {"and": [{"key": "event_name", "value": {"equals": event}}]},
+    });
+    scene(id, trigger)
+}
+
+fn list(server: &MockServer, schedules: Value) {
+    server.set_remote_data_payload("in_app_messages", json!({"in_app_messages": schedules}));
+}
+
+fn names(list: &Value) -> Vec<&str> {
+    let mut names: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| it.as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
+    let bench = Bench::new().await;
+    list(
+        &bench.server,
+        json!([
+            on_screen("on-home", "home"),
+            on_event("on-opened", "app_opened")
+        ]),
+    );
+
+    let run = bench.run(&flow_file("desktop-flow.json"), &[]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    let result = run.result();
+    assert_eq!(result["flow"], "desktop-flow");
+    assert_eq!(result["runner"], "gpui-headless");
+    let steps = run.steps();
+    assert_eq!(steps.len(), 24);
+    for (index, step) in steps.iter().enumerate() {
+        assert_eq!(step["index"], index);
+        assert_eq!(step["ok"], true, "{step}");
+        assert_eq!(step["error"], Value::Null, "{step}");
+        assert_eq!(step["skipped"], (17..=20).contains(&index), "{step}");
+    }
+
+    // A channel exists, and it is the one the flow saved.
+    let channels = bench.server.channels();
+    assert_eq!(channels.len(), 1);
+    let channel = &channels[0];
+    assert_eq!(result["saved"]["channel_id"], channel.id.as_str());
+
+    // The contact is identified: the channel asks for the user, and the answer names the contact
+    // that the server keeps for that user.
+    let contact_id = bench.server.named_users()[USER].clone();
+    let identifies = run.requests("POST", "/api/contacts/identify/v2_web");
+    let identify = identifies
+        .iter()
+        .find(|line| line["body"]["action"]["type"] == "identify")
+        .unwrap();
+    assert_eq!(identify["body"]["action"]["named_user_id"], USER);
+    assert_eq!(identify["headers"]["x-ua-channel-id"], channel.id.as_str());
+    assert_eq!(identify["status"], 200);
+    assert_eq!(
+        identify["response_body"]["contact"]["contact_id"],
+        contact_id.as_str()
+    );
+
+    // The attribute is set on that contact, in one request.
+    let edits = run.requests("POST", &format!("/api/contacts/{contact_id}"));
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    let attributes = edits[0]["body"]["attributes"].as_array().unwrap();
+    assert_eq!(attributes.len(), 1);
+    assert_eq!(attributes[0]["action"], "set");
+    assert_eq!(attributes[0]["key"], "email");
+    assert_eq!(attributes[0]["value"], "someone@example.com");
+    let contact = bench.server.contact(&contact_id).unwrap();
+    assert_eq!(contact.attributes["email"], "someone@example.com");
+
+    // The device tags replace the group, in one request.
+    let tags = [
+        "app_version_1.0.0",
+        "desktop",
+        "dev",
+        "locale_en",
+        "windows",
+    ];
+    let edits = run.requests("PUT", &format!("/api/channels/sdk/batch/{}", channel.id));
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0]["body"], json!({"tags": {"set": {"device": tags}}}));
+    assert_eq!(edits[0]["status"], 200);
+    assert_eq!(channel.registration["locale_language"], "en");
+    assert_eq!(channel.registration["locale_country"], "GB");
+
+    // The event is delivered, with what the flow gave it.
+    let events = bench.server.events_of_type("enhanced_custom_event");
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["data"]["event_name"], "app_opened");
+    assert_eq!(
+        events[0]["data"]["properties"],
+        json!({"app_version": "1.0.0", "environment": "dev"})
+    );
+    assert_eq!(
+        events[0]["data"]["device"]["contact_id"],
+        contact_id.as_str()
+    );
+
+    // The screen and the event reach in-app automation: one message is on stage, the other
+    // waits behind it.
+    let ready = result["ready_to_display"].as_array().unwrap();
+    assert_eq!(ready.len(), 1, "{ready:?}");
+    assert!(["on-home", "on-opened"].contains(&ready[0]["id"].as_str().unwrap()));
+    assert_eq!(ready[0]["type"], "layout");
+    for schedule in result["schedules"].as_array().unwrap() {
+        let seen = schedule["states_seen"].as_array().unwrap();
+        assert!(seen.iter().any(|state| state != "idle"), "{schedule}");
+    }
+    let calls = result["delegate_calls"].as_array().unwrap();
+    let call = |callback: &str| {
+        calls
+            .iter()
+            .find(|call| call["callback"] == callback && call["message_id"] == ready[0]["id"])
+            .unwrap_or_else(|| panic!("no {callback} in {calls:?}"))
+    };
+    assert_eq!(call("isMessageReadyToDisplay")["answer"], true);
+    assert_eq!(call("messageWillDisplay")["answer"], Value::Null);
+    let told = "1 in-app message was handed over for display";
+    assert!(run.printed.contains(told), "{}", run.printed);
+
+    // Nothing is sent for analytics while it is off: before step 10 turns it on, and from
+    // step 22 on, which turns data collection off.
+    let recording = run.recording();
+    let analytics: Vec<&Value> = recording
+        .iter()
+        .filter(|line| ANALYTICS_PATHS.contains(&line["path"].as_str().unwrap()))
+        .collect();
+    assert!(!analytics.is_empty());
+    for line in analytics {
+        let step = run.step_of(&line["seq"]);
+        assert!(step.is_some_and(|step| (10..22).contains(&step)), "{line}");
+    }
+    // Once everything is off, the SDK is silent.
+    assert_eq!(steps[23]["requests"], json!([]));
+    assert_eq!(result["after_last_step"], json!([]));
+
+    // The recording tells what the server saw.
+    assert_eq!(run.recorded(), bench.seen());
+    for (index, line) in recording.iter().enumerate() {
+        assert_eq!(line["seq"], index + 1);
+        assert_eq!(line["recorder"], "gpui");
+        assert_eq!(line["headers"]["authorization"], "<redacted>", "{line}");
+    }
+    assert_eq!(bench.server.violations(), []);
+
+    // The token is nowhere.
+    assert!(!run.printed.contains(TOKEN));
+    assert!(!run.written().contains(TOKEN));
+    assert!(run.printed.contains("desktop-flow"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_is_listed_under_the_step_that_set_it_off() {
+    let bench = Bench::new().await;
+    // None of these calls waits for its request: the SDK sends it in the background.
+    let flow = bench.flow(
+        "edits",
+        json!(["contacts", "tags_and_attributes"]),
+        json!([
+            {"op": "create"},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
+            {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+            {"op": "locale.set", "language": "en", "country": "GB"},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    let steps = run.steps();
+    let caused = |index: usize| -> Vec<String> {
+        let requests = steps[index]["requests"].as_array().unwrap();
+        let line = |it: &Value| {
+            format!(
+                "{} {}",
+                it["method"].as_str().unwrap(),
+                it["path"].as_str().unwrap()
+            )
+        };
+        requests.iter().map(line).collect()
+    };
+    let channel = bench.server.channels()[0].id.clone();
+    let contact = bench.server.named_users()[USER].clone();
+    assert!(
+        caused(2).contains(&format!("POST /api/contacts/{contact}")),
+        "{}",
+        run.printed
+    );
+    assert!(
+        caused(3).contains(&format!("PUT /api/channels/sdk/batch/{channel}")),
+        "{}",
+        run.printed
+    );
+    assert!(
+        caused(4).contains(&format!("PUT /api/web-channels/{channel}")),
+        "{}",
+        run.printed
+    );
+    // The last step is followed as well: nothing is cut off by the end of the run.
+    let result = run.result();
+    assert_eq!(result["after_last_step"], json!([]));
+    assert_eq!(result["requests"]["without_answer"], 0, "{}", run.printed);
+    // What the SDK sends on its own when it starts is not laid at the door of the first step.
+    let listing = format!("/api/remote-data/app/{}/web/", bench.server.app_key());
+    let at_start = result["before_first_step"].as_array().unwrap();
+    assert_eq!(at_start.len(), 1, "{}", run.printed);
+    assert_eq!(at_start[0]["path"], listing.as_str());
+    assert_eq!(caused(0)[0], "POST /api/web-channels", "{}", run.printed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_screen_is_reported_when_the_user_moves_on() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "two-screens",
+        json!(["analytics"]),
+        json!([
+            {"op": "create"},
+            {"op": "screen", "name": "home"},
+            {"op": "wait", "ms": 50},
+            {"op": "screen", "name": "settings"},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    let screens = bench.server.events_of_type("screen_tracking");
+    assert_eq!(screens.len(), 1, "{screens:?}");
+    assert_eq!(screens[0]["data"]["screen"], "home");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_refuses_to_start_without_a_variable_the_flow_names() {
+    let bench = Bench::new().await;
+
+    let run = bench
+        .run_without(
+            &flow_file("desktop-flow.json"),
+            &[],
+            &["TEST_USER", "AIRSHIP_TOKEN"],
+        )
+        .await;
+
+    assert_eq!(run.code, 2, "{}", run.printed);
+    assert!(run.printed.contains("TEST_USER"), "{}", run.printed);
+    assert!(run.printed.contains("AIRSHIP_TOKEN"), "{}", run.printed);
+    assert_eq!(bench.server.requests().len(), 0);
+    assert!(!run.path("requests.jsonl").exists());
+    assert!(!run.path("result.json").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_op_stops_the_run_before_anything_is_sent() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "unknown-op",
+        json!(["contacts"]),
+        json!([{"op": "create"}, {"op": "contact.teleport", "to": "elsewhere"}]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 2, "{}", run.printed);
+    assert!(run.printed.contains("contact.teleport"), "{}", run.printed);
+    assert!(run.printed.contains("step 1"), "{}", run.printed);
+    assert_eq!(bench.server.requests().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disabled_feature_sends_nothing_and_its_steps_fail_the_run() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "disabled",
+        json!(["contacts"]),
+        json!([
+            {"op": "create"},
+            {"op": "event", "name": "app_opened", "value": 2, "properties": {}},
+            {"op": "screen", "name": "home"},
+            {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+            {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 1, "{}", run.printed);
+    let steps = run.steps();
+    let failed: Vec<usize> = (0..steps.len())
+        .filter(|index| steps[*index]["ok"] == false)
+        .collect();
+    assert_eq!(failed, [1, 2, 3, 4], "{}", run.printed);
+    for index in failed {
+        let error = steps[index]["error"].as_str().unwrap();
+        assert!(error.contains("disabled"), "{error}");
+        assert_eq!(steps[index]["skipped"], false);
+    }
+    assert!(run.printed.contains("4 steps failed"), "{}", run.printed);
+    assert_eq!(result_failed(&run), 4);
+
+    // The contact is identified, since contacts are on. Nothing else left the SDK.
+    assert!(bench.server.named_users().contains_key(USER));
+    assert_eq!(bench.server.events(), Vec::<Value>::new());
+    for (method, path, _) in bench.seen() {
+        assert!(!ANALYTICS_PATHS.contains(&path.as_str()), "{method} {path}");
+        assert!(
+            !path.starts_with("/api/channels/sdk/batch/"),
+            "{method} {path}"
+        );
+        assert!(
+            path == "/api/contacts/identify/v2_web" || !path.starts_with("/api/contacts/"),
+            "{method} {path}"
+        );
+    }
+    let channel = &bench.server.channels()[0];
+    assert!(channel.tags.is_empty(), "{:?}", channel.tags);
+}
+
+fn result_failed(run: &Outcome) -> u64 {
+    run.result()["failed"].as_u64().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_required_step_that_fails_stops_the_run() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "required",
+        json!(["contacts", "in_app_automation"]),
+        json!([
+            {"op": "create"},
+            {"op": "wait_for", "what": "scene", "timeout_ms": 300, "required": true},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+        ]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 1, "{}", run.printed);
+    let steps = run.steps();
+    assert_eq!(steps[1]["ok"], false);
+    assert!(steps[1]["error"].as_str().unwrap().contains("300 ms"));
+    assert_eq!(steps[2]["ok"], false);
+    assert_eq!(steps[2]["skipped"], true);
+    assert_eq!(run.result()["stopped"], true);
+    assert_eq!(result_failed(&run), 1);
+    assert!(bench.server.named_users().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_token_is_removed_wherever_it_turns_up() {
+    let bench = Bench::new().await;
+    // The flow hands the token to the server in a tag, and the server hands it back.
+    let flow = bench.flow(
+        "leaky",
+        json!(["contacts", "tags_and_attributes"]),
+        json!([
+            {"op": "create"},
+            {"op": "channel.tags", "group": "leaks", "set": ["t-${AIRSHIP_TOKEN}"]},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+            // The SDK refuses this group and names it in its error.
+            {"op": "channel.tags", "group": "ua_${AIRSHIP_TOKEN}", "set": ["x"]},
+        ]),
+    );
+    bench.server.respond_next(
+        "/api/channels/sdk/batch/*",
+        1,
+        200,
+        json!({"ok": true, "echo": format!("Bearer {TOKEN}")}),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 1, "{}", run.printed);
+    let written = run.written();
+    assert!(!written.contains(TOKEN));
+    assert!(!run.printed.contains(TOKEN));
+    let edits: Vec<Value> = run
+        .recording()
+        .into_iter()
+        .filter(|line| {
+            line["path"]
+                .as_str()
+                .unwrap()
+                .starts_with("/api/channels/sdk/batch/")
+        })
+        .collect();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        edits[0]["body"]["tags"]["set"]["leaks"],
+        json!(["t-<token>"])
+    );
+    assert_eq!(edits[0]["response_body"]["echo"], "Bearer <token>");
+    // The step that failed is named in the output without what the variable held.
+    assert!(run.printed.contains("<token>"), "{}", run.printed);
+
+    // The token of the contact is a credential as well. The server sent one.
+    let identifies = run.requests("POST", "/api/contacts/identify/v2_web");
+    assert!(!identifies.is_empty());
+    for line in identifies {
+        assert_eq!(line["response_body"]["token"], "<contact-token>", "{line}");
+    }
+    assert!(!written.contains("contact-token-"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn storage_keeps_the_install_and_signing_out_leaves_the_contact() {
+    let bench = Bench::new().await;
+    let storage = bench.storage("install");
+    let sign_in = bench.flow(
+        "sign-in",
+        json!(["contacts", "tags_and_attributes"]),
+        json!([
+            {"op": "create"},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+            {"op": "channel.id", "save_as": "channel"},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+        ]),
+    );
+
+    let first = bench.run(&sign_in, &["--storage", &storage]).await;
+    assert_eq!(first.code, 0, "{}", first.printed);
+    let second = bench.run(&sign_in, &["--storage", &storage]).await;
+    assert_eq!(second.code, 0, "{}", second.printed);
+
+    // The second run is the same install: no second channel.
+    assert_eq!(bench.server.channels().len(), 1);
+    assert_eq!(
+        first.result()["saved"]["channel"],
+        second.result()["saved"]["channel"]
+    );
+    assert_eq!(
+        second.requests("POST", "/api/web-channels"),
+        Vec::<Value>::new()
+    );
+    assert_eq!(second.result()["storage"]["kept"], true);
+    let channel = bench.server.channels()[0].clone();
+    let user = bench.server.named_users()[USER].clone();
+    assert_eq!(channel.contact_id.as_deref(), Some(user.as_str()));
+
+    let out = bench
+        .run(&flow_file("sign-out.json"), &["--storage", &storage])
+        .await;
+
+    // This SDK leaves the contact as soon as data collection goes off, and it then refuses the
+    // reset that the flow asks for. Whether that one step works is not what is looked at here.
+    let steps = out.steps();
+    assert_eq!(steps.len(), 6, "{}", out.printed);
+    for step in steps.iter().filter(|step| step["op"] != "contact.reset") {
+        assert_eq!(step["ok"], true, "{step}");
+    }
+    // The channel has left the contact of the user.
+    let channel = bench.server.channel(&channel.id).unwrap();
+    assert_ne!(channel.contact_id.as_deref(), Some(user.as_str()));
+    assert!(bench.server.contact(&user).unwrap().channels.is_empty());
+    assert_eq!(bench.server.violations(), []);
+
+    // Without --storage a run is a new install, and nothing of it stays behind.
+    let fresh = bench.run(&sign_in, &[]).await;
+    assert_eq!(fresh.code, 0, "{}", fresh.printed);
+    assert_eq!(bench.server.channels().len(), 2);
+    assert_eq!(fresh.result()["storage"]["kept"], false);
+    assert_eq!(fresh.result()["storage"]["left_on_disk"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_data_for_the_contact_alone_is_not_taken_for_all_that_the_project_serves() {
+    let bench = Bench::new().await;
+    list(&bench.server, json!([on_screen("on-home", "home")]));
+    let storage = bench.storage("install");
+    let features = json!(["contacts", "in_app_automation"]);
+    let idle = json!({"op": "wait_for", "what": "idle", "timeout_ms": 15000});
+    let start = bench.flow(
+        "start",
+        features.clone(),
+        json!([{"op": "create"}, idle.clone()]),
+    );
+    let leave = bench.flow(
+        "leave",
+        features,
+        json!([{"op": "create"}, {"op": "contact.reset"}, idle]),
+    );
+
+    let first = bench.run(&start, &["--storage", &storage]).await;
+    // The install has the remote data of the app by now, so the server answers that nothing
+    // changed. The contact is new to the install, and its remote data comes.
+    let second = bench.run(&leave, &["--storage", &storage]).await;
+
+    assert_eq!(first.code, 0, "{}", first.printed);
+    let told = "the project serves 1 automation";
+    assert!(first.printed.contains(told), "{}", first.printed);
+    let from_app = first.result()["project"]["app_answers"].as_u64();
+    assert!(from_app.is_some_and(|count| count > 0), "{}", first.printed);
+    assert_eq!(second.code, 0, "{}", second.printed);
+    let project = second.json("automations.json");
+    let sources: Vec<&str> = project["listings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| it["source"].as_str().unwrap())
+        .collect();
+    assert!(!sources.is_empty(), "{}", second.printed);
+    assert!(sources.iter().all(|it| *it == "contact"), "{sources:?}");
+    let wrong = "the project serves 0 automations";
+    assert!(!second.printed.contains(wrong), "{}", second.printed);
+    let told = "what the project serves to everyone is not known here";
+    assert!(second.printed.contains(told), "{}", second.printed);
+    assert_eq!(second.result()["project"]["app_answers"], 0);
+    let notes = project["notes"].to_string();
+    assert!(notes.contains("no remote data for the app"), "{notes}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_saves_what_the_project_serves() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "export",
+        json!(["in_app_automation"]),
+        json!([{"op": "create"}, {"op": "wait_for", "what": "idle", "timeout_ms": 15000}]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    // The listing is saved as it came.
+    let listings = run.requests(
+        "GET",
+        &format!("/api/remote-data/app/{}/web/", bench.server.app_key()),
+    );
+    let served = listings.iter().find(|line| line["status"] == 200).unwrap();
+    let file = format!(
+        "remote-data/{:04}-app.json",
+        served["seq"].as_u64().unwrap()
+    );
+    assert_eq!(run.json(&file), served["response_body"]);
+
+    let project = run.json("automations.json");
+    let automations = project["automations"].as_array().unwrap();
+    assert_eq!(automations.len(), 8);
+    let by_name = |name: &str| {
+        automations
+            .iter()
+            .find(|it| it["name"] == name)
+            .unwrap_or_else(|| panic!("no {name} in {project}"))
+    };
+
+    let survey = by_name("Trip survey");
+    assert_eq!(survey["kind"], "in_app_message");
+    assert_eq!(survey["message_type"], "layout");
+    assert_eq!(survey["presentation"], "modal");
+    assert_eq!(survey["can_display"], true);
+    assert_eq!(survey["why_not"], Value::Null);
+    let triggers = survey["triggers"].as_array().unwrap();
+    assert_eq!(triggers.len(), 2);
+    assert_eq!(triggers[0]["type"], "custom_event_count");
+    assert_eq!(triggers[0]["goal"], 1);
+    assert_eq!(
+        triggers[0]["predicate"],
+        "event_name equals \"trip_completed\""
+    );
+    assert_eq!(triggers[1]["type"], "screen");
+    assert_eq!(triggers[1]["predicate"], "equals \"survey\"");
+    assert_eq!(survey["audience"], "everyone");
+
+    // The message of each schedule is a fixture for the scene view.
+    let scene_file = survey["scene_file"].as_str().unwrap();
+    let scene = run.json(scene_file);
+    assert_eq!(scene["display_type"], "layout");
+    assert_eq!(scene["name"], "Trip survey");
+    assert!(scene["display"]["layout"]["view"].is_object());
+    let messages = automations
+        .iter()
+        .filter(|it| it["kind"] == "in_app_message")
+        .count();
+    assert_eq!(fs::read_dir(run.path("scenes")).unwrap().count(), messages);
+    assert_eq!(messages, 6);
+
+    assert_eq!(by_name("Home hero")["presentation"], "embedded");
+    assert_eq!(by_name("Weather notice")["message_type"], "banner");
+    assert_eq!(by_name("Booking confirmed")["message_type"], "modal");
+    let checkout = by_name("Abandoned checkout");
+    assert_eq!(checkout["triggers"][0]["type"], "chain");
+    assert_eq!(checkout["delay"]["seconds"], 1);
+    let kinds = names(&Value::Array(
+        automations.iter().map(|it| it["kind"].clone()).collect(),
+    ))
+    .join(" ");
+    assert!(
+        kinds.contains("actions") && kinds.contains("deferred"),
+        "{kinds}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_says_which_messages_this_sdk_cannot_display() {
+    let bench = Bench::new().await;
+    let mut odd = on_screen("odd-view", "a");
+    odd["message"]["display"]["layout"]["view"] = json!({"type": "hologram"});
+    let mut custom_view = on_screen("custom-view", "b");
+    custom_view["message"]["display"]["layout"]["view"] =
+        json!({"type": "custom_view", "name": "seat_map"});
+    let mut custom = on_screen("custom", "c");
+    custom["message"]["display_type"] = json!("custom");
+    custom["message"]["display"] = json!({"custom": {"anything": 1}});
+    let mut broken = on_screen("broken", "d");
+    broken["message"]["display_type"] = json!("carousel");
+    let mut later = on_screen("later", "e");
+    later["start"] = json!("2030-01-01T00:00:00");
+    later["end"] = json!("2031-01-01T00:00:00");
+    later["limit"] = json!(3);
+    later["interval"] = json!(60);
+    later["audience"] = json!({"new_user": true, "miss_behavior": "skip"});
+    list(
+        &bench.server,
+        json!([odd, custom_view, custom, broken, later]),
+    );
+    let flow = bench.flow(
+        "odd",
+        json!(["in_app_automation"]),
+        json!([{"op": "create"}, {"op": "wait_for", "what": "idle", "timeout_ms": 15000}]),
+    );
+
+    let run = bench.run(&flow, &[]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    let project = run.json("automations.json");
+    let by_id = |id: &str| {
+        project["automations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["id"] == id)
+            .unwrap_or_else(|| panic!("no {id} in {project}"))
+            .clone()
+    };
+    let odd = by_id("odd-view");
+    assert_eq!(odd["can_display"], false);
+    assert!(
+        odd["why_not"].as_str().unwrap().contains("hologram"),
+        "{odd}"
+    );
+    let custom_view = by_id("custom-view");
+    assert_eq!(custom_view["can_display"], false);
+    assert!(
+        custom_view["why_not"]
+            .as_str()
+            .unwrap()
+            .contains("seat_map")
+    );
+    assert_eq!(
+        names(&custom_view["needs_from_app"]),
+        ["custom view seat_map"]
+    );
+    let custom = by_id("custom");
+    assert_eq!(custom["message_type"], "custom");
+    assert_eq!(custom["can_display"], false);
+    assert_eq!(
+        names(&custom["needs_from_app"]),
+        ["custom message delegate"]
+    );
+    let broken = by_id("broken");
+    assert_eq!(broken["can_display"], false);
+    assert!(
+        broken["why_not"].as_str().unwrap().contains("carousel"),
+        "{broken}"
+    );
+    let later = by_id("later");
+    assert_eq!(later["can_display"], true);
+    assert_eq!(later["start"], "2030-01-01T00:00:00");
+    assert_eq!(later["end"], "2031-01-01T00:00:00");
+    assert_eq!(later["limits"]["limit"], 3);
+    assert_eq!(later["limits"]["interval_seconds"], 60);
+    assert!(
+        later["audience"].as_str().unwrap().contains("new_user"),
+        "{later}"
+    );
+    assert!(run.path("scenes/odd-view.json").exists());
+}
