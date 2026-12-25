@@ -166,6 +166,75 @@ fn keys_highlight_in_the_open_options_until_they_close(cx: &mut TestAppContext) 
 
 /// The mouse shows an option, and only a click on it chooses.
 #[gpui::test]
+fn shift_and_control_change_what_some_keys_do(cx: &mut TestAppContext) {
+    let (select, _, cx) = host(cx);
+    press(cx, "tab");
+    let mut after = |keys: &'static str| {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        select.update(cx, |select, cx| select.set_selected(Some("india"), cx));
+        let seen = after_each(&select, keys, cx);
+        press(cx, "escape");
+        seen
+    };
+    for (keys, chosen) in [
+        ("f4 up enter", "germany*"),
+        ("f4 shift-up enter", "germany*"),
+        ("f4 ctrl-up enter", "germany*"),
+        ("f4 shift-down enter", "indonesia*"),
+        ("f4 ctrl-down enter", "indonesia*"),
+        ("f4 shift-home enter", "åland*"),
+        ("f4 ctrl-home enter", "åland*"),
+        ("f4 shift-end enter", "nepal*"),
+        ("f4 ctrl-end enter", "nepal*"),
+        ("f4 shift-pageup enter", "åland*"),
+        ("f4 ctrl-pageup enter", "åland*"),
+        ("f4 shift-pagedown enter", "nepal*"),
+        ("f4 ctrl-pagedown enter", "nepal*"),
+        ("f4 up shift-enter", "germany*"),
+        ("f4 up ctrl-enter", "germany*"),
+        ("f4 up alt-enter", "germany*"),
+        ("f4 up shift-escape", "germany*"),
+        ("f4 shift-f4 enter", "india"),
+        ("f4 shift-right enter", "india"),
+        ("f4 ctrl-right enter", "india"),
+        ("f4 shift-space enter", "india"),
+        ("f4 ctrl-space enter", "india"),
+    ] {
+        let seen = after(keys);
+        assert!(seen[1].ends_with(" open"), "{seen:?}");
+        assert!(seen[2].ends_with(&format!(": {chosen}")), "{seen:?}");
+    }
+    for (key, now) in [
+        ("shift-enter", "india open"),
+        ("shift-space", "india open"),
+        ("shift-f4", "india open"),
+        ("ctrl-enter", "india"),
+        ("ctrl-space", "india"),
+        ("ctrl-f4", "india"),
+        ("alt-enter", "india"),
+        ("down", "indonesia*"),
+        ("shift-down", "india"),
+        ("ctrl-down", "india"),
+        ("up", "germany*"),
+        ("shift-up", "india"),
+        ("ctrl-up", "india"),
+        ("home", "åland*"),
+        ("shift-home", "india"),
+        ("ctrl-home", "india"),
+        ("end", "nepal*"),
+        ("shift-end", "india"),
+        ("pagedown", "nepal*"),
+        ("shift-pagedown", "india"),
+        ("ctrl-pagedown", "india"),
+        ("pageup", "åland*"),
+        ("shift-pageup", "india"),
+        ("ctrl-pageup", "india"),
+    ] {
+        assert_eq!(after(key), [format!("{key}: {now}")]);
+    }
+}
+
+#[gpui::test]
 fn the_option_under_the_mouse_is_not_chosen_by_escape(cx: &mut TestAppContext) {
     let (select, _, cx) = host(cx);
     press(cx, "tab enter down");

@@ -43,8 +43,9 @@ struct Ignore;
 const CONTEXT: &str = "AirshipSelect";
 
 pub(crate) fn bind_keys(cx: &mut App) {
-    let both: [(&str, Box<dyn Action>); 7] = [
+    let both: [(&str, Box<dyn Action>); 8] = [
         ("space", Box::new(TypeSpace)),
+        ("shift-space", Box::new(TypeSpace)),
         ("down", Box::new(StepOption(Step::Next))),
         ("up", Box::new(StepOption(Step::Previous))),
         ("pagedown", Box::new(StepOption(Step::PageDown))),
@@ -53,18 +54,36 @@ pub(crate) fn bind_keys(cx: &mut App) {
         ("end", Box::new(StepOption(Step::Last))),
     ];
     bind(CONTEXT, both, cx);
-    let closed: [(&str, Box<dyn Action>); 6] = [
+    let closed: [(&str, Box<dyn Action>); 8] = [
         ("enter", Box::new(OpenOptions)),
+        ("shift-enter", Box::new(OpenOptions)),
         ("f4", Box::new(OpenOptions)),
+        ("shift-f4", Box::new(OpenOptions)),
         ("alt-down", Box::new(OpenOptions)),
         ("alt-up", Box::new(OpenOptions)),
         ("right", Box::new(StepOption(Step::Next))),
         ("left", Box::new(StepOption(Step::Previous))),
     ];
     bind(&format!("{CONTEXT} && options == closed"), closed, cx);
-    let open: [(&str, Box<dyn Action>); 8] = [
+    let open: [(&str, Box<dyn Action>); 24] = [
+        ("shift-down", Box::new(StepOption(Step::Next))),
+        ("ctrl-down", Box::new(StepOption(Step::Next))),
+        ("shift-up", Box::new(StepOption(Step::Previous))),
+        ("ctrl-up", Box::new(StepOption(Step::Previous))),
+        ("shift-pagedown", Box::new(StepOption(Step::PageDown))),
+        ("ctrl-pagedown", Box::new(StepOption(Step::PageDown))),
+        ("shift-pageup", Box::new(StepOption(Step::PageUp))),
+        ("ctrl-pageup", Box::new(StepOption(Step::PageUp))),
+        ("shift-home", Box::new(StepOption(Step::First))),
+        ("ctrl-home", Box::new(StepOption(Step::First))),
+        ("shift-end", Box::new(StepOption(Step::Last))),
+        ("ctrl-end", Box::new(StepOption(Step::Last))),
         ("enter", Box::new(ChooseOption)),
+        ("shift-enter", Box::new(ChooseOption)),
+        ("ctrl-enter", Box::new(ChooseOption)),
+        ("alt-enter", Box::new(ChooseOption)),
         ("escape", Box::new(CloseOptions)),
+        ("shift-escape", Box::new(CloseOptions)),
         ("tab", Box::new(CloseOptions)),
         ("shift-tab", Box::new(CloseOptions)),
         ("alt-down", Box::new(CloseOptions)),
