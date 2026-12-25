@@ -88,6 +88,7 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 | `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above the content |
 | `pager` | the ring of the browser, below the page |
 | `text_input`, `dropdown_input` | no ring. The border has 0.7 of its opacity |
+| a modal in which nothing takes the keyboard | the ring of the browser around the whole dialog |
 
 - The ring of the browser is a white line of 2 px from the edge outward, and over it a line of 2 px in
   `rgb(16, 16, 16)`, half of it inside the edge. The outer radius of both is `max(corner, 3) + 1`. If the

@@ -5,6 +5,7 @@ mod effects;
 mod pager_gesture;
 mod text_model;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -117,6 +118,8 @@ pub struct SceneView {
     clock: Clock,
     /// Whether the last frame has a progress bar that moves with the time.
     pub(crate) draws_progress: bool,
+    /// Whether the frame has something that takes the keyboard, so that the dialog need not.
+    pub(crate) draws_stop: Cell<bool>,
     animation_end: Option<Task<()>>,
     departure: Option<Task<()>>,
     jobs: HashMap<u64, Task<()>>,
@@ -191,6 +194,7 @@ impl SceneView {
             later: Vec::new(),
             clock: Clock::default(),
             draws_progress: false,
+            draws_stop: Cell::default(),
             animation_end: None,
             departure: None,
             jobs: HashMap::new(),
@@ -340,6 +344,7 @@ impl Render for SceneView {
             self.show(window, cx);
         }
         self.draws_progress = false;
+        self.draws_stop.set(false);
         self.host_style = self.services.host_style(window, cx);
         let scene: AnyElement = self.present(window, cx);
         self.plan_tick(window, cx);

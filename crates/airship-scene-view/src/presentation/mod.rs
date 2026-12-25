@@ -200,7 +200,11 @@ impl SceneView {
 
     /// The ring of the scene as a whole, while it has the keyboard itself.
     fn panel_ring(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<FocusRing> {
-        let is_stop = self.is_banner() && self.state.is_message_tappable();
+        let is_stop = match self.state.layout().presentation {
+            Presentation::Modal(_) => !self.draws_stop.get(),
+            Presentation::Banner(_) => self.state.is_message_tappable(),
+            Presentation::Embedded(_) => false,
+        };
         let is_marked = is_stop && shows_focus_ring(&"panel".into(), &self.focus, window, cx);
         is_marked.then_some(FocusRing::Auto)
     }

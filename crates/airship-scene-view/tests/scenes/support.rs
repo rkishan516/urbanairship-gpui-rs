@@ -570,4 +570,17 @@ impl Scene<'_> {
             lines
         })
     }
+
+    /// Whether the line around some box shows at `position`.
+    pub fn shows_line_at(&mut self, position: Point<Pixels>) -> bool {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let mut quads = window.painted_quads().into_iter();
+            quads.any(|quad| {
+                quad.border_widths.top.as_f32() > 0.
+                    && quad.content_mask.bounds.contains(&at)
+                    && quad.bounds.contains(&at)
+            })
+        })
+    }
 }

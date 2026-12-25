@@ -133,6 +133,7 @@ impl SceneView {
             .focus_ring(FocusRing::Auto)
             .when_some(alert, RichText::alert);
         if has_link {
+            self.draws_stop.set(true);
             words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
                 this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
             }));

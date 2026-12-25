@@ -17,7 +17,7 @@ mod pager;
 
 use std::sync::Arc;
 
-use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
+use airship_layout::model::{MediaType, NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
 use airship_layout::scene::SceneEvent;
 use airship_ui::{Button, FocusRing, round_clip};
 use gpui::{
@@ -96,6 +96,9 @@ impl SceneView {
     ) -> Option<AnyElement> {
         if !self.state.is_visible(view.id) {
             return None;
+        }
+        if is_stop(view) || self.state.is_tappable(view.id) {
+            self.draws_stop.set(true);
         }
         Some(match &view.kind {
             ViewKind::Container(it) => self.draw_container(view, it, slot, window, cx),
@@ -362,6 +365,21 @@ fn is_control(view: &View) -> bool {
             | ViewKind::Toggle(_)
             | ViewKind::ToggleLayout(_)
     )
+}
+
+/// Whether the keyboard can be on the view or on something in it. A link in a label says so itself.
+fn is_stop(view: &View) -> bool {
+    match &view.kind {
+        ViewKind::Score(_)
+        | ViewKind::TextInput(_)
+        | ViewKind::Dropdown(_)
+        | ViewKind::Pager(_)
+        | ViewKind::ScrollLayout(_)
+        | ViewKind::WebView(_)
+        | ViewKind::CustomView(_) => true,
+        ViewKind::Media(it) => it.media_type != MediaType::Image,
+        _ => is_control(view),
+    }
 }
 
 /// Whether the user has to answer before the form can go.

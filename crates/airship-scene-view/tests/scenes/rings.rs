@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::banner::message;
 use crate::sample::*;
-use crate::support::{BROWSER_RING, Scene, full};
+use crate::support::{BROWSER_RING, Scene, full, layout};
 
 const BLUE: u32 = 0x0078d7;
 
@@ -138,14 +138,46 @@ fn the_ring_of_a_banner_shows_outside_of_it(cx: &mut TestAppContext) {
     assert_eq!(scene.lines_around("panel"), BROWSER_RING);
     let panel = scene.at("panel");
     // It lies at the top of the window, where there is no room for a ring.
-    let below = scene.cx.update(|window, _| {
-        let at = (panel.bottom_left() + point(px(100.), px(1.5))).scale(window.scale_factor());
-        let mut quads = window.painted_quads().into_iter();
-        quads.any(|quad| {
-            quad.border_widths.top.as_f32() > 0.
-                && quad.content_mask.bounds.contains(&at)
-                && quad.bounds.contains(&at)
-        })
+    let below = panel.bottom_left() + point(px(100.), px(1.5));
+    assert!(scene.shows_line_at(below), "the banner does not cut it");
+}
+
+#[gpui::test]
+fn a_dialog_without_anything_to_focus_has_the_ring_itself(cx: &mut TestAppContext) {
+    let mut scene = Scene::settled(cx, modal_of(column(vec![label("Hello")])));
+    assert_eq!(scene.lines_around("panel"), []);
+    scene.press("a");
+    assert_eq!(scene.lines_around("panel"), BROWSER_RING);
+    let panel = scene.at("panel");
+    let edge = panel.origin + point(px(-1.5), px(100.));
+    assert!(scene.shows_line_at(edge), "the dialog does not cut it");
+}
+
+#[gpui::test]
+fn a_dialog_with_a_stop_has_no_ring(cx: &mut TestAppContext) {
+    let link = label("[Help](https://example.com)");
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": label("Text") });
+    let pages = vec![page("only", json!({}))];
+    let views = [
+        column(vec![button("ok", json!({}))]),
+        column(vec![link]),
+        scroll,
+        tour(json!({}), pages, vec![]),
+        form(vec![text_input("name", "text", json!({}))]),
+    ];
+    for view in views {
+        let kind = view.to_string();
+        let mut scene = Scene::settled(cx, modal_of(view));
+        scene.press("a");
+        assert_eq!(scene.lines_around("panel"), [], "{kind}");
+    }
+}
+
+/// A white dialog in the middle of the window.
+fn modal_of(view: serde_json::Value) -> airship_layout::model::AirshipLayout {
+    let placement = json!({
+        "size": { "width": 300, "height": 200 },
+        "background_color": hex("#FFFFFF"),
     });
-    assert!(below, "the banner does not cut it");
+    layout(&modal(placement, json!({}), view))
 }
