@@ -17,6 +17,10 @@ pub enum Site {
     /// `apiUrl` is to the Web SDK: the custom domain whose reverse proxy passes all of its
     /// traffic on to Airship. A mock server is one too. [`ConfigBuilder::build`] refuses a URL
     /// with a path, because Airship does not support a proxy that only has part of a domain.
+    ///
+    /// Airship's support has to commit the custom domain to the project. Without that step Airship
+    /// can name another host in the URL of a deferred flag or of an audience check, and no request
+    /// goes there, because it would carry the app credential.
     Custom(Url),
 }
 
