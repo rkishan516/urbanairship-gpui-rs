@@ -311,13 +311,15 @@ export function pageLibrary() {
 
   const LEAVES = new Set(['icon', 'image', 'video', 'radio', 'checkbox', 'toggle', 'indicator', 'input', 'dropdown']);
 
-  const radiusOf = (style, rect) => {
-    const first = style.borderTopLeftRadius.split(' ')[0];
-    const number = parseFloat(first);
-    if (!Number.isFinite(number)) return 0;
-    const side = Math.min(rect.width, rect.height);
-    return round(Math.min(first.endsWith('%') ? (side * number) / 100 : number, side / 2));
-  };
+  /** The radii of the top left, top right, bottom right and bottom left corner. */
+  const radiusOf = (style, rect) =>
+    ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((corner) => {
+      const first = style[`border${corner}Radius`].split(' ')[0];
+      const number = parseFloat(first);
+      if (!Number.isFinite(number)) return 0;
+      const side = Math.min(rect.width, rect.height);
+      return round(Math.min(first.endsWith('%') ? (side * number) / 100 : number, side / 2));
+    });
 
   const intersect = (a, b) => {
     const x = Math.max(a.x, b.x);
@@ -354,14 +356,14 @@ export function pageLibrary() {
       const descend = visit(el, style, rect, path, { ...here, shown });
       if (descend === false) return;
       const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
-      const corner = radiusOf(style, rect);
+      const corners = radiusOf(style, rect);
       const next = {
         ...here,
         inButton: context.inButton || descend === 'button',
         inLabel: context.inLabel || descend === 'label',
         clip: clips ? (shown ?? { x: 0, y: 0, w: 0, h: 0 }) : clip,
         // The SDK may round a dialog on an element that paints nothing and cuts what is inside.
-        rounded: clips && corner > 0 ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, radius: corner } : here.rounded,
+        rounded: clips && corners.some((corner) => corner > 0) ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, radius: corners } : here.rounded,
       };
       let index = 0;
       if (el.shadowRoot) for (const child of el.shadowRoot.children) step(child, `${path}/${index++}`, next);
@@ -454,7 +456,7 @@ export function pageLibrary() {
     if (!found) return null;
     const [shape, style] = found;
     const isRound = ['ellipse', 'circle'].includes(shape.tagName.toLowerCase());
-    return { background: colour(style.fill), radius: isRound ? round(Math.min(whole.width, whole.height) / 2) : null };
+    return { background: colour(style.fill), radius: isRound ? Array(4).fill(round(Math.min(whole.width, whole.height) / 2)) : null };
   };
 
   /** The room that the scroll bars of an element take. What is painted there is not in the page. */
@@ -471,6 +473,8 @@ export function pageLibrary() {
   };
 
   const CONTROLS = new Set(['button', 'input', 'toggle', 'checkbox', 'radio', 'dropdown']);
+
+  const hasSameCorners = (one, other) => String(one.radius) === String(other.radius);
 
   /**
    * The nodes without the boxes that the SDK draws around a control and in its place. What shows of
@@ -498,7 +502,7 @@ export function pageLibrary() {
       if (control.background === null) {
         control.background = frame.background;
         control.radius = frame.radius;
-      } else if (frame.background !== null && (alphaOf(control.background) < 1 || control.radius !== frame.radius)) {
+      } else if (frame.background !== null && (alphaOf(control.background) < 1 || !hasSameCorners(control, frame))) {
         return true;
       }
       if (frame.border) control.border ??= frame.border;
@@ -570,7 +574,7 @@ export function pageLibrary() {
         font_family: hasText ? font.fontFamily : null,
         font_size: hasText ? round(parseFloat(font.fontSize)) : null,
         font_weight: hasText ? Number(font.fontWeight) || font.fontWeight : null,
-        radius: paints && fills ? Math.max(radiusOf(style, rect), cut.radius) : radiusOf(style, rect),
+        radius: radiusOf(style, rect).map((radius, corner) => (paints && fills ? Math.max(radius, cut.radius[corner]) : radius)),
         opacity: round(context.opacity),
         visible,
         tag: el.tagName.toLowerCase(),

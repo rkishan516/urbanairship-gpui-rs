@@ -171,11 +171,24 @@ class Trees(unittest.TestCase):
         self.assertEqual(self.diff(modal(font_weight="400"), modal(font_weight=400))[0], 0)
         self.assertEqual(self.diff(modal(font_size=16.4), modal())[0], 0)
 
+    def test_each_corner_is_compared(self):
+        for at in range(4):
+            with self.subTest(corner=at):
+                other = [12, 12, 12, 12]
+                other[at] = 0
+                told = {"reference": [12, 12, 12, 12], "candidate": other, "by": -12}
+                self.assertEqual(
+                    self.differences(modal(radius=[12, 12, 12, 12]), modal(radius=other)),
+                    {"Welcome": {"radius": told}},
+                )
+        self.assertEqual(self.diff(modal(radius=[12, 12, 0, 0]), modal(radius=[12.5, 12, 0, 0]))[0], 0)
+        self.assertEqual(self.diff(modal(radius=[8, 8, 8, 8]), modal(radius=8))[0], 0)
+
     def test_another_radius_or_opacity_is_reported(self):
         self.assertEqual(
             self.differences(modal(radius=6, opacity=0.5), modal()),
             {"Welcome": {
-                "radius": {"reference": 6, "candidate": 0, "by": -6},
+                "radius": {"reference": [6, 6, 6, 6], "candidate": [0, 0, 0, 0], "by": -6},
                 "opacity": {"reference": 0.5, "candidate": 1, "by": 0.5},
             }},
         )

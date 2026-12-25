@@ -19,7 +19,7 @@ PLACE = ("x", "y", "w", "h")
 COLOURS = ("color", "background")
 # Members whose null means that the tool could not read them. A background that is null is a
 # value: nothing is painted there.
-MEASURES = {"font_size": "font_size", "font_weight": None, "radius": "radius", "opacity": "opacity"}
+MEASURES = {"font_size": "font_size", "font_weight": None, "opacity": "opacity"}
 # What a node says, and what a field is called.
 WORDS = ("text", "name")
 # Whether a control is on and whether the picture of an image is there.
@@ -62,6 +62,13 @@ def colour(value):
         return None
     digits = value[1:].lower() + ("ff" if len(value) == 7 else "")
     return tuple(int(digits[at:at + 2], 16) for at in (0, 2, 4, 6))
+
+
+def corners(value):
+    """The radii of the four corners. One number stands for all four."""
+    radii = value if isinstance(value, list) else [value] * 4
+    radii = [number(radius) for radius in radii]
+    return None if len(radii) != 4 or None in radii else radii
 
 
 def spelled(channels):
@@ -310,6 +317,19 @@ def compare_pair(reference, candidate, tolerance):
         measure(member, tolerance["position"])
     for member, named in MEASURES.items():
         measure(member, tolerance[named] if named else 0)
+
+    one, other = corners(reference.get("radius")), corners(candidate.get("radius"))
+    if one is None or other is None:
+        if one is not other:
+            unread.append("radius")
+    else:
+        by = max((b - a for a, b in zip(one, other)), key=abs)
+        if abs(by) > tolerance["radius"]:
+            differences["radius"] = {
+                "reference": [plain(radius) for radius in one],
+                "candidate": [plain(radius) for radius in other],
+                "by": plain(round(by, 2)),
+            }
 
     for member in COLOURS:
         one, other = colour(reference.get(member)), colour(candidate.get(member))

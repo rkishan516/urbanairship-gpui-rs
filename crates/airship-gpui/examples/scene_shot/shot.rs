@@ -143,13 +143,20 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
         .into_iter()
         .map(|quad| {
             let widths = quad.border_widths;
+            let radii = quad.corner_radii;
             let has_width = [widths.top, widths.right, widths.bottom, widths.left]
                 .into_iter()
                 .any(|width| f64::from(width) > 0.0);
             QuadPart {
                 rect: rect(quad.bounds),
                 background: quad.background.as_solid().map(bytes_of),
-                radius: f64::from(quad.corner_radii.top_left) / scale,
+                radius: [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
+                ]
+                .map(|radius| f64::from(radius) / scale),
                 bordered: has_width && !quad.border_color.is_transparent(),
                 mask: rect(quad.content_mask.bounds),
             }

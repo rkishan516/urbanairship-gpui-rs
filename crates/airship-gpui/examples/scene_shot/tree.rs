@@ -169,6 +169,14 @@ pub struct Located {
     pub checked: Option<&'static str>,
 }
 
+/// The radius of each corner: top left, top right, bottom right, bottom left.
+pub type Corners = [f64; 4];
+
+/// The larger radius of the two at each corner.
+fn rounder(one: Corners, other: Corners) -> Corners {
+    std::array::from_fn(|at| one[at].max(other[at]))
+}
+
 /// A rectangle as the renderer got it, in pixels of the viewport. GPUI hands over a rectangle
 /// that has a border or round corners in parts: its middle and four strips around it. Each part
 /// has the bounds of the whole and may paint in its own corner of them only.
@@ -177,7 +185,7 @@ pub struct QuadPart {
     pub rect: Rect,
     /// Red, green, blue, alpha. `None` when it is not one flat colour.
     pub background: Option<[u8; 4]>,
-    pub radius: f64,
+    pub radius: Corners,
     /// Whether it has a border of some width that can be seen.
     pub bordered: bool,
     /// Where it may paint.
@@ -191,7 +199,7 @@ pub struct PaintedQuad {
     /// The flat colour that fills it. `None` when a gradient fills it, and when it is a border
     /// around nothing.
     pub background: Option<[u8; 4]>,
-    pub radius: f64,
+    pub radius: Corners,
     pub bordered: bool,
 }
 
@@ -213,7 +221,7 @@ impl PaintedQuad {
             });
             match same {
                 Some(it) => {
-                    it.radius = it.radius.max(part.radius);
+                    it.radius = rounder(it.radius, part.radius);
                     it.has_width |= part.bordered;
                     it.shown.push(shown);
                 }
@@ -244,7 +252,7 @@ impl PaintedQuad {
                 .find(|quad| quad.rect == it.rect && !quad.bordered);
             match around {
                 Some(quad) => {
-                    quad.radius = quad.radius.max(it.radius);
+                    quad.radius = rounder(quad.radius, it.radius);
                     quad.bordered = true;
                 }
                 None => painted.push(Self {
@@ -263,7 +271,7 @@ impl PaintedQuad {
 struct Gathered {
     rect: Rect,
     background: Option<[u8; 4]>,
-    radius: f64,
+    radius: Corners,
     has_width: bool,
     /// Where each part painted.
     shown: Vec<Rect>,
@@ -439,7 +447,7 @@ pub struct Node {
     pub font_family: Option<String>,
     pub font_size: Option<f64>,
     pub font_weight: Option<u32>,
-    pub radius: Option<f64>,
+    pub radius: Option<Corners>,
     pub opacity: Option<f64>,
     pub visible: bool,
     /// Whether a checkbox, a radio button or a toggle is on.
@@ -911,7 +919,7 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: quad.map(|quad| round(quad.radius)),
+                    radius: quad.map(|quad| quad.radius.map(round)),
                     opacity: None,
                     visible: is_in_viewport && (!is_unwritten || quad.is_some()),
                     checked: node
@@ -949,7 +957,7 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: (!is_track).then(|| round(quad.radius)),
+                    radius: (!is_track).then(|| quad.radius.map(round)),
                     opacity: None,
                     visible: quad.rect.overlaps(whole),
                     checked: None,
@@ -971,7 +979,9 @@ impl Tree {
                         its colours. Path q<n> is the \
                         n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
-                                        node, as measured; null when it painted none there",
+                                        node, as measured; null when it painted none there. \
+                                        The four radii are those of the top left, top right, \
+                                        bottom right and bottom left corner",
                 color: "the colour that most letters inside the rectangle were painted in, as \
                         measured, with the opacity of the parents in its alpha; #00000000 for a \
                         painted rectangle whose text has no letter. A label counts without the \
@@ -1056,7 +1066,7 @@ mod tests {
                 h: rect[3],
             },
             background: Some(background),
-            radius,
+            radius: [radius; 4],
             bordered: false,
         }
     }
@@ -1068,7 +1078,7 @@ mod tests {
         QuadPart {
             rect: rect_of(rect),
             background: Some(background),
-            radius,
+            radius: [radius; 4],
             bordered: false,
             mask: rect_of(mask),
         }
@@ -1230,10 +1240,10 @@ mod tests {
             "what only holds others has no text"
         );
         assert_eq!(dialog["background"], "#ffffffff");
-        assert_eq!(dialog["radius"], 12.0);
+        assert_eq!(dialog["radius"], json!([12.0, 12.0, 12.0, 12.0]));
         let button = by_path(&tree, "1/2");
         assert_eq!(button["background"], "#008000ff");
-        assert_eq!(button["radius"], 0.0);
+        assert_eq!(button["radius"], json!([0.0, 0.0, 0.0, 0.0]));
         assert_eq!(by_path(&tree, "1/0")["background"], Value::Null);
         assert_eq!(tree["nodes"].as_array().unwrap().len(), 4, "{tree}");
     }
@@ -1259,7 +1269,7 @@ mod tests {
         let line = by_path(&tree, "q3");
         assert_eq!(line["kind"], "container");
         assert_eq!(line["text"], Value::Null);
-        assert_eq!(line["radius"], 1.0);
+        assert_eq!(line["radius"], json!([1.0, 1.0, 1.0, 1.0]));
 
         let paths: Vec<_> = tree["nodes"]
             .as_array()
@@ -1603,7 +1613,7 @@ mod tests {
         );
         let dropdown = by_path(&tree, "1");
         assert_eq!(dropdown["background"], "#f9f9f9ff");
-        assert_eq!(dropdown["radius"], 8.0);
+        assert_eq!(dropdown["radius"], json!([8.0, 8.0, 8.0, 8.0]));
     }
 
     #[test]
@@ -1736,6 +1746,24 @@ mod tests {
         let painted = PaintedQuad::from_parts(&parts);
 
         assert_eq!(painted, [quad(CARD, WHITE, 12.)]);
+    }
+
+    #[test]
+    fn every_corner_of_a_painted_rectangle_is_kept() {
+        const CARD: [f64; 4] = [60., 128., 360., 384.];
+        const WHITE: [u8; 4] = [255, 255, 255, 255];
+        let corners = [12., 8., 0., 4.];
+        let mut parts = vec![part(CARD, WHITE, 0., [72., 140., 336., 360.])];
+        parts.extend(strips(CARD, 12.).map(|strip| QuadPart {
+            radius: corners,
+            ..part(CARD, WHITE, 0., strip)
+        }));
+
+        let painted = PaintedQuad::from_parts(&parts);
+
+        assert_eq!(painted[0].radius, corners);
+        let tree = build(&dump_of([]), &painted, &[]);
+        assert_eq!(by_path(&tree, "q0")["radius"], json!(corners));
     }
 
     #[test]

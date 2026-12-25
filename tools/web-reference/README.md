@@ -342,7 +342,7 @@ This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `ar
 { "viewport": { "w": 480, "h": 640 },
   "nodes": [ { "path": "0/0/0/1", "kind": "label", "text": "Welcome aboard", "x": 48, "y": 152, "w": 191.63, "h": 28.8,
     "color": "#1b2a38ff", "background": null, "font_family": "sans-serif, \"sans-serif\"", "font_size": 24,
-    "font_weight": 700, "radius": 0, "opacity": 1 } ] }
+    "font_weight": 700, "radius": [0, 0, 0, 0], "opacity": 1 } ] }
 ```
 
 The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read, or that the kind does not have, is `null`. The `text` of a control without an accessible name is empty. The `text` of a text field or a dropdown is what is in it, and `name` is the name the browser computes for it: its label, else its `title`, else its placeholder. The nodes are in drawing order.
@@ -355,7 +355,7 @@ The tool walks the elements the SDK added to the page, shadow roots and same-ori
 
 `visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out.
 
-`radius` is what a viewer sees. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius. A radius of more than half the shorter side is written as that half, because the browser draws no more. A button that draws no words has `color` null, also when it has a name that is read out.
+`radius` holds the radii of the top left, top right, bottom right and bottom left corner, as a viewer sees them. The SDK may round a dialog on an element that paints nothing and cuts what is inside. A painted box that fills such an element is listed with that element's radius. A radius of more than half the shorter side is written as that half, because the browser draws no more. A button that draws no words has `color` null, also when it has a name that is read out.
 
 ## What was measured
 
