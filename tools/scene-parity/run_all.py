@@ -9,7 +9,8 @@ and the contact sheets sheet-1.png, sheet-2.png and so on, which show every pict
 
 With --mock each scene is served by a mock server of its own, and the whole SDK draws it.
 
-The exit code is 0 when every run ended with 0, 1 when one did not, and 2 when nothing ran.
+The exit code is 0 when every run ended with 0 and without an error, 1 when one did not, and 2 when
+nothing ran.
 """
 
 import argparse
@@ -373,11 +374,24 @@ def arguments(argv):
     return parser.parse_args(argv)
 
 
+def resolve_paths(options):
+    """Makes the paths absolute, because scene_shot runs in the folder of the repository."""
+    for name in ("out", "flow", "image_cache", "bin", "mock_bin"):
+        if getattr(options, name):
+            setattr(options, name, str(Path(getattr(options, name)).resolve()))
+    pictures = [picture.rpartition("=") for picture in options.picture]
+    options.picture = [
+        f"{address}={Path(file).resolve()}" if address and file else f"{address}{equals}{file}"
+        for address, equals, file in pictures
+    ]
+
+
 def main(argv=None):
     try:
         options = arguments(argv)
     except SystemExit as stop:
         return 2 if stop.code else 0
+    resolve_paths(options)
 
     running = Running()
     try:
@@ -391,6 +405,7 @@ def main(argv=None):
         if options.embedded and not options.mock:
             raise Refusal("--embedded goes with --mock, else the window is the place")
         scene_shot = options.bin or os.environ.get("SCENE_SHOT_BIN")
+        scene_shot = scene_shot and str(Path(scene_shot).resolve())
         for file in filter(None, (options.flow, scene_shot, options.mock_bin)):
             if not Path(file).is_file():
                 raise Refusal(f"{file} is not there")
@@ -415,7 +430,7 @@ def main(argv=None):
         print(f"run_all: {refusal}", file=sys.stderr)
         return 2
 
-    failed = [entry["name"] for entry in entries if entry["exit_code"] != 0]
+    failed = [entry["name"] for entry in entries if entry["exit_code"] != 0 or entry["error"]]
     flat = [entry["name"] for entry in entries if any(shot["flat"] for shot in entry["shots"])]
     # A flow may take a picture after the scene has gone. That one is flat, and its tree is empty.
     unseen = [entry["name"] for entry in entries

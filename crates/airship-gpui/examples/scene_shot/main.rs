@@ -5,6 +5,7 @@
 mod args;
 mod flow;
 mod images;
+mod outputs;
 mod pictures;
 mod result;
 mod runner;

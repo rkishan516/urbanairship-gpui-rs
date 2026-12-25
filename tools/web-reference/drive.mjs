@@ -373,6 +373,35 @@ async function removeOldProfiles(out) {
   }
 }
 
+/** The names that a picture can have. */
+const SHOT_NAME = /^[A-Za-z0-9._-]+$/;
+const RUN_FILES = ['requests.jsonl', 'console.jsonl', 'harness.log', 'result.json'];
+
+/** The files that a step `shot` of this name writes. */
+function shotFiles(name) {
+  return { png: `${name}.png`, tree: `tree-${name}.json`, dom: `dom-${name}.txt` };
+}
+
+/**
+ * Removes what an earlier run wrote into the directory, which would pass for the outputs of this
+ * run. The shots of that run are the ones its result lists and the ones that have a tree. Every
+ * other file stays.
+ */
+function removeOldOutputs(out) {
+  if (!existsSync(out)) return;
+  // The result goes last, so that a run that stops in between can be repeated.
+  const names = readdirSync(out).flatMap((file) => /^tree-(.+)\.json$/.exec(file)?.[1] ?? []);
+  try {
+    const { shots } = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8'));
+    names.push(...shots.map((shot) => shot.name));
+  } catch {
+    // There was no run, or it ended before it wrote its result.
+  }
+  for (const file of [...names.filter((name) => SHOT_NAME.test(name)).flatMap((name) => Object.values(shotFiles(name))), ...RUN_FILES]) {
+    rmSync(join(out, file), { force: true });
+  }
+}
+
 function pngSize(bytes) {
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
@@ -382,6 +411,8 @@ function firstLine(text) {
 }
 
 async function run(options) {
+  const out = resolve(options.out);
+  removeOldOutputs(out);
   const env = process.env;
   const flow = loadFlow(options.flow, env);
   const hostCss = options.hostCss === undefined ? '' : readStylesheet(options.hostCss);
@@ -390,7 +421,6 @@ async function run(options) {
   targets.scriptHost = SCRIPT_HOSTS[targets.site];
   const scriptUrl = `https://${targets.scriptHost}${SCRIPT_PATH}`;
   const { width, height } = options.viewport;
-  const out = resolve(options.out);
   mkdirSync(out, { recursive: true });
   const redact = redactor(flow.config.token);
   const startedAt = Date.now();
@@ -873,24 +903,25 @@ async function run(options) {
       return undefined;
     },
     shot: async (step) => {
-      if (!/^[A-Za-z0-9._-]+$/.test(step.name)) throw new Error(`"${step.name}" is not a name a file can have here`);
+      if (!SHOT_NAME.test(step.name)) throw new Error(`"${step.name}" is not a name a file can have here`);
+      const files = shotFiles(step.name);
       // A picture taken in the middle of a transition differs from run to run.
       const { settled, ms: settledAfter } = step.settle === false ? { settled: false, ms: 0 } : await motionEnds();
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       const bytes = Buffer.from(data, 'base64');
       const size = pngSize(bytes);
-      writeFileSync(join(out, `${step.name}.png`), bytes);
+      writeFileSync(join(out, files.png), bytes);
       const tree = await inPage('tree');
       tree.fonts = await drawnFonts(tree).catch((error) => {
         problem('asking which fonts were drawn', error);
         return null;
       });
-      writeFileSync(join(out, `tree-${step.name}.json`), `${redact.line(tree)}\n`);
-      writeFileSync(join(out, `dom-${step.name}.txt`), `${redact.text(await inPage('dom'))}\n`);
+      writeFileSync(join(out, files.tree), `${redact.line(tree)}\n`);
+      writeFileSync(join(out, files.dom), `${redact.text(await inPage('dom'))}\n`);
       report.shots.push({
         name: step.name,
-        png: `${step.name}.png`,
-        tree: `tree-${step.name}.json`,
+        png: files.png,
+        tree: files.tree,
         nodes: tree.nodes.length,
         settled,
         settle_ms: settledAfter,

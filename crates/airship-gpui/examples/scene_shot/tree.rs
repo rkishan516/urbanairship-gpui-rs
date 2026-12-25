@@ -45,6 +45,7 @@ pub struct UiaNode {
     pub enabled: bool,
     pub value: Option<String>,
     pub toggle: Option<String>,
+    pub selected: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -97,6 +98,24 @@ impl Rect {
     fn area(self) -> f64 {
         self.w * self.h
     }
+
+    /// Whether it lies in `other` with no more than `room` beside it on any side.
+    fn is_in(self, other: Self, room: f64) -> bool {
+        let is_room = |gap: f64| (0.0..=room).contains(&gap);
+        is_room(self.x - other.x)
+            && is_room(self.y - other.y)
+            && is_room(other.x + other.w - self.x - self.w)
+            && is_room(other.y + other.h - self.y - self.h)
+    }
+
+    fn turned(self) -> Self {
+        Self {
+            x: self.y,
+            y: self.x,
+            w: self.h,
+            h: self.w,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -112,6 +131,7 @@ pub enum Kind {
     Radio,
     Dropdown,
     Shade,
+    Scrollbar,
     Other,
 }
 
@@ -143,6 +163,8 @@ pub struct Located {
     pub enabled: bool,
     /// What a text input holds, which is its placeholder while it is empty.
     pub value: Option<String>,
+    /// Whether it is on, spelled as `aria-checked` is.
+    pub checked: Option<&'static str>,
 }
 
 /// A rectangle as the renderer got it, in pixels of the viewport. GPUI hands over a rectangle
@@ -379,7 +401,7 @@ pub struct Tree {
     /// stands here instead. `treediff.py` reads this and `left_out` to pair the nodes.
     pub written_as: BTreeMap<&'static str, Kind>,
     /// Kinds that the window can show without a node here.
-    pub left_out: [&'static str; 2],
+    pub left_out: [&'static str; 3],
     pub nodes: Vec<Node>,
 }
 
@@ -392,6 +414,7 @@ pub struct Sources {
     pub declared: &'static str,
     pub opacity: &'static str,
     pub visible: &'static str,
+    pub checked_and_loaded: &'static str,
     pub order: &'static str,
     /// Nodes that left the accessibility tree while it was read.
     pub unreadable_nodes: u32,
@@ -414,6 +437,12 @@ pub struct Node {
     pub radius: Option<f64>,
     pub opacity: Option<f64>,
     pub visible: bool,
+    /// Whether a checkbox, a radio button or a toggle is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<&'static str>,
+    /// Whether the picture of an image was painted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loaded: Option<bool>,
     /// What the scene file asks for, whatever was painted.
     pub declared: Option<Declared>,
 }
@@ -511,6 +540,7 @@ pub fn locate(dump: &UiaDump, viewport: Viewport) -> Result<Vec<Located>, String
             is_inside: rect.is_some_and(inside),
             enabled: node.enabled,
             value: node.value.clone(),
+            checked: checked(node),
         });
     }
     Ok(located)
@@ -543,6 +573,15 @@ fn kind_of(node: &UiaNode) -> Kind {
             Kind::Container
         }
         _ => Kind::Other,
+    }
+}
+
+fn checked(node: &UiaNode) -> Option<&'static str> {
+    match (node.toggle.as_deref(), node.selected) {
+        (Some("On"), _) | (None, Some(true)) => Some("true"),
+        (Some("Off"), _) | (None, Some(false)) => Some("false"),
+        (Some(_), _) => Some("mixed"),
+        (None, None) => None,
     }
 }
 
@@ -651,6 +690,25 @@ fn texts<'a>(nodes: impl Iterator<Item = &'a Located>) -> String {
     }
 }
 
+/// The width of a scroll bar and of its thumb. `scene_shot` leaves the width at its default.
+const SCROLLBAR: [f64; 2] = [15.0, 9.0];
+
+/// Whether the two rectangles are the track and the thumb of one scroll bar.
+fn are_scrollbar(track: Rect, thumb: Rect) -> bool {
+    let [bar, inner] = SCROLLBAR;
+    let is_upright = |track: Rect, thumb: Rect| {
+        track.w == bar
+            && thumb.w == inner
+            && thumb.x - track.x == (bar - inner) / 2.0
+            && thumb.y >= track.y
+            && thumb.y + thumb.h <= track.y + track.h
+    };
+    is_upright(track, thumb) || is_upright(track.turned(), thumb.turned())
+}
+
+/// How far the box of a dropdown reaches beyond what UI Automation calls the dropdown.
+const DROPDOWN_ROOM: f64 = 24.0;
+
 fn hex(color: [u8; 4]) -> String {
     let [red, green, blue, alpha] = color;
     format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}")
@@ -716,6 +774,15 @@ impl Tree {
             path.strip_prefix(label)
                 .is_some_and(|it| it.starts_with('/'))
         };
+        let is_around_its_text = |node: &Located| {
+            node.kind == Kind::Label
+                && (node.text.trim().is_empty()
+                    || located.iter().any(|it| {
+                        it.kind == Kind::Label
+                            && it.text == node.text
+                            && is_part_of(&it.path, &node.path)
+                    }))
+        };
         // The letters of each link in a label, by the path of the link, and those of each label
         // without its links.
         let mut own_letters: BTreeMap<&str, Option<Vec<&Glyph>>> = BTreeMap::new();
@@ -739,6 +806,18 @@ impl Tree {
             own_letters.insert(&label.path, rest);
         }
 
+        let box_around = |node: &Located, taken: &[bool]| {
+            let rect = node.rect.filter(|_| node.kind == Kind::Dropdown)?;
+            (0..quads.len())
+                .filter(|&index| !taken[index] && rect.is_in(quads[index].rect, DROPDOWN_ROOM))
+                .min_by(|&a, &b| quads[a].rect.area().total_cmp(&quads[b].rect.area()))
+        };
+
+        let mut is_thumb = vec![false; quads.len()];
+        for index in 1..quads.len() {
+            is_thumb[index] = are_scrollbar(quads[index - 1].rect, quads[index].rect);
+        }
+
         // The place in the order of painting, then the node.
         let mut placed: Vec<(usize, Node)> = Vec::new();
         let mut place = 0;
@@ -746,15 +825,28 @@ impl Tree {
             if node.kind == Kind::Label && is_in_button(&node.path) {
                 continue;
             }
-            let quad = node.rect.and_then(|rect| {
-                (0..quads.len()).find(|&index| !taken[index] && quads[index].rect.is_about(rect))
-            });
+            let quad = node
+                .rect
+                .and_then(|rect| {
+                    (0..quads.len())
+                        .find(|&index| !taken[index] && quads[index].rect.is_about(rect))
+                })
+                .or_else(|| box_around(node, &taken));
             if let Some(quad) = quad {
                 taken[quad] = true;
                 place = quad + 1;
             }
             let quad = quad.map(|index| &quads[index]);
-            let kind = match (node.kind, quad) {
+            let own_kind = if is_around_its_text(node) {
+                Kind::Container
+            } else {
+                node.kind
+            };
+            let rect = match quad {
+                Some(quad) if own_kind == Kind::Dropdown => Some(quad.rect),
+                _ => node.rect,
+            };
+            let kind = match (own_kind, quad) {
                 (Kind::Container, None) => continue,
                 (Kind::Container, Some(quad)) => kind_when_painted(quad),
                 (kind, _) => kind,
@@ -768,7 +860,11 @@ impl Tree {
                 style_taken[style] = true;
             }
             let style = style.map(|index| &styles[index]);
-            let has_text = !matches!(kind, Kind::Container | Kind::Shade) && !node.text.is_empty();
+            let written = node.value.as_ref().filter(|value| {
+                matches!(kind, Kind::Dropdown | Kind::Input) && !value.trim().is_empty()
+            });
+            let text = written.unwrap_or(&node.text);
+            let has_text = !matches!(kind, Kind::Container | Kind::Shade) && !text.is_empty();
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
             let letters = || {
                 glyphs
@@ -796,11 +892,11 @@ impl Tree {
                 Node {
                     path: node.path.clone(),
                     kind,
-                    text: has_text.then(|| node.text.clone()),
-                    x: node.rect.map(|rect| rect.x),
-                    y: node.rect.map(|rect| rect.y),
-                    w: node.rect.map(|rect| rect.w),
-                    h: node.rect.map(|rect| rect.h),
+                    text: has_text.then(|| text.clone()),
+                    x: rect.map(|rect| rect.x),
+                    y: rect.map(|rect| rect.y),
+                    w: rect.map(|rect| rect.w),
+                    h: rect.map(|rect| rect.h),
                     color: color.map(hex),
                     background: quad.and_then(|quad| quad.background).map(hex),
                     font_family: None,
@@ -809,33 +905,45 @@ impl Tree {
                     radius: quad.map(|quad| round(quad.radius)),
                     opacity: None,
                     visible: is_in_viewport && (!is_unwritten || quad.is_some()),
+                    checked: node
+                        .checked
+                        .filter(|_| matches!(kind, Kind::Checkbox | Kind::Radio | Kind::Toggle)),
+                    loaded: (kind == Kind::Image && is_in_viewport)
+                        .then(|| letters().any(|glyph| glyph.color.is_none())),
                     declared: style.map(Declared::from),
                 },
             ));
         }
         for (index, quad) in quads.iter().enumerate() {
             let is_seen = quad.bordered || quad.background.is_none_or(|[.., alpha]| alpha > 0);
-            if taken[index] || !is_seen {
+            if taken[index] || is_thumb[index] || !is_seen {
                 continue;
             }
+            let is_track = is_thumb.get(index + 1) == Some(&true);
             placed.push((
                 index + 1,
                 Node {
                     path: format!("q{index}"),
-                    kind: kind_when_painted(quad),
+                    kind: if is_track {
+                        Kind::Scrollbar
+                    } else {
+                        kind_when_painted(quad)
+                    },
                     text: None,
                     x: Some(round(quad.rect.x)),
                     y: Some(round(quad.rect.y)),
                     w: Some(round(quad.rect.w)),
                     h: Some(round(quad.rect.h)),
                     color: None,
-                    background: quad.background.map(hex),
+                    background: quad.background.filter(|_| !is_track).map(hex),
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: Some(round(quad.radius)),
+                    radius: (!is_track).then(|| round(quad.radius)),
                     opacity: None,
                     visible: quad.rect.overlaps(whole),
+                    checked: None,
+                    loaded: None,
                     declared: None,
                 },
             ));
@@ -847,7 +955,9 @@ impl Tree {
             sources: Sources {
                 nodes: "the accessibility tree of the window, read through UI Automation: kind, \
                         text and rectangle as measured. The label of a button is left out, and so \
-                        is a node that only holds others and paints nothing. Path q<n> is the \
+                        is a node that only holds others and paints nothing. A dropdown is as \
+                        large as the box painted around it. A scroll bar is one node, without \
+                        its colours. Path q<n> is the \
                         n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
                                         node, as measured; null when it painted none there",
@@ -866,12 +976,15 @@ impl Tree {
                 visible: "whether the rectangle reaches into the viewport and, for a text, \
                           whether a letter of it was painted. What a parent cuts off, as a \
                           scrolling one does, still counts as visible when it is no text",
+                checked_and_loaded: "checked is what a checkbox, a radio button or a toggle \
+                                     tells UI Automation. loaded says whether a picture was \
+                                     painted in the rectangle of an image",
                 order: "painted rectangles in the order of painting; a node without one comes \
                         after the last node before it that has one",
                 unreadable_nodes: dump.unreadable,
             },
             written_as: BTreeMap::from([("icon", Kind::Image)]),
-            left_out: ["pager", "icon"],
+            left_out: ["pager", "icon", "indicator"],
             nodes: placed.into_iter().map(|(_, node)| node).collect(),
         })
     }
@@ -1338,6 +1451,194 @@ mod tests {
         let label = by_path(&tree, "1/0");
         assert_eq!(label["visible"], true);
         assert_eq!(label["color"], Value::Null);
+    }
+
+    #[test]
+    fn a_control_says_whether_it_is_on() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        let place = [2464., 820., 10., 10.];
+        for (control, toggle, selected) in [
+            ("CheckBox", Some("On"), None),
+            ("CheckBox", Some("Off"), None),
+            ("Button", Some("Off"), None),
+            ("RadioButton", None, Some(true)),
+            ("RadioButton", None, Some(false)),
+            ("Text", None, Some(true)),
+        ] {
+            dump.nodes.push(UiaNode {
+                toggle: toggle.map(str::to_owned),
+                selected,
+                ..node(1, control, "Mornings", place)
+            });
+        }
+        let tree = build(&dump, &[], &[]);
+
+        let checked: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["checked"].as_str())
+            .collect();
+        assert_eq!(
+            checked,
+            [
+                Some("true"),
+                Some("false"),
+                Some("false"),
+                Some("true"),
+                Some("false"),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_says_whether_its_picture_was_painted() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        for x in [2474., 2574., 3074.] {
+            dump.nodes
+                .push(node(1, "Image", "A boat", [x, 840., 50., 50.]));
+        }
+        let picture = |x| Glyph {
+            rect: Rect {
+                x,
+                y: 20.,
+                w: 50.,
+                h: 50.,
+            },
+            color: None,
+        };
+        let tree = build_with(&dump, &[], &[picture(10.), glyph([130., 40.], BLACK)], &[]);
+
+        let nodes = tree["nodes"].as_array().unwrap();
+        assert_eq!(nodes[0]["loaded"], true);
+        assert_eq!(nodes[1]["loaded"], false, "a letter is no picture");
+        assert_eq!(nodes[2]["loaded"], Value::Null, "outside the window");
+    }
+
+    fn nodes(tree: &Value) -> Vec<Value> {
+        let nodes = tree["nodes"].as_array().unwrap().iter();
+        nodes
+            .map(|it| json!([it["kind"], it["text"], it["x"], it["y"], it["w"], it["h"]]))
+            .collect()
+    }
+
+    fn dump_of(shown: impl IntoIterator<Item = UiaNode>) -> UiaDump {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        dump.nodes.extend(shown);
+        dump
+    }
+
+    #[test]
+    fn the_box_around_the_text_of_a_label_is_no_second_label() {
+        let heading = dump_of([
+            node(1, "Text", "Tide table", [2480., 868., 448., 29.]),
+            node(2, "Text", "Tide table", [2480., 868., 113., 29.]),
+        ]);
+        let label = json!(["label", "Tide table", 16.0, 48.0, 113.0, 29.0]);
+        assert_eq!(
+            nodes(&build(&heading, &[], &[])),
+            std::slice::from_ref(&label)
+        );
+
+        let filled = [quad([16., 48., 448., 29.], [9, 9, 9, 255], 0.)];
+        assert_eq!(
+            nodes(&build(&heading, &filled, &[])),
+            [
+                json!(["container", null, 16.0, 48.0, 448.0, 29.0]),
+                label.clone()
+            ],
+            "what it paints stays"
+        );
+
+        let unnamed = dump_of([
+            node(1, "Text", "", [2480., 868., 448., 29.]),
+            node(1, "Text", "Tide table", [2480., 868., 113., 29.]),
+        ]);
+        assert_eq!(nodes(&build(&unnamed, &[], &[])), [label]);
+    }
+
+    #[test]
+    fn a_dropdown_is_as_large_as_the_box_painted_around_it() {
+        let dump = dump_of([
+            node(1, "ComboBox", "Harbour", [2504., 1032., 400., 28.]),
+            node(1, "ComboBox", "Pier", [2504., 1126., 400., 28.]),
+        ]);
+        let fill = [0xf9, 0xf9, 0xf9, 255];
+        let around_both = quad([30., 190., 420., 200.], [255; 4], 0.);
+        let harbour = quad([39., 202., 402., 48.], fill, 8.);
+        let tree = build(&dump, &[around_both.clone(), harbour], &[]);
+
+        assert_eq!(
+            nodes(&tree),
+            [
+                json!(["container", null, 30.0, 190.0, 420.0, 200.0]),
+                json!(["dropdown", "Harbour", 39.0, 202.0, 402.0, 48.0]),
+                json!(["dropdown", "Pier", 40.0, 306.0, 400.0, 28.0]),
+            ]
+        );
+        let dropdown = by_path(&tree, "1");
+        assert_eq!(dropdown["background"], "#f9f9f9ff");
+        assert_eq!(dropdown["radius"], 8.0);
+    }
+
+    #[test]
+    fn a_dropdown_and_a_field_say_what_is_in_them() {
+        let holding = |control: &str, value: Option<&str>| {
+            let mut node = node(1, control, "Harbour", [2504., 1032., 400., 28.]);
+            node.value = value.map(Into::into);
+            node
+        };
+        let tree = build(
+            &dump_of([
+                holding("ComboBox", Some("North pier")),
+                holding("ComboBox", None),
+                holding("Edit", Some("South pier")),
+                holding("Edit", Some("")),
+                holding("CheckBox", Some("on")),
+            ]),
+            &[],
+            &[],
+        );
+
+        let texts: Vec<_> = nodes(&tree).iter().map(|node| node[1].clone()).collect();
+        assert_eq!(
+            texts,
+            ["North pier", "Harbour", "South pier", "Harbour", "Harbour"]
+        );
+    }
+
+    #[test]
+    fn a_scroll_bar_is_one_node_without_its_colours() {
+        let [track, thumb] = [[252, 252, 252, 255], [139, 139, 139, 255]];
+        let tree = build(
+            &dump_of([]),
+            &[
+                quad([402., 131., 15., 335.], track, 0.),
+                quad([405., 149., 9., 173.], thumb, 4.5),
+                quad([40., 500., 300., 15.], track, 0.),
+                quad([58., 503., 90., 9.], thumb, 4.5),
+                quad([20., 20., 15., 100.], track, 0.),
+                quad([20., 30., 9., 20.], thumb, 4.5),
+            ],
+            &[],
+        );
+
+        assert_eq!(
+            nodes(&tree),
+            [
+                json!(["scrollbar", null, 402.0, 131.0, 15.0, 335.0]),
+                json!(["scrollbar", null, 40.0, 500.0, 300.0, 15.0]),
+                json!(["container", null, 20.0, 20.0, 15.0, 100.0]),
+                json!(["container", null, 20.0, 30.0, 9.0, 20.0]),
+            ],
+            "a box beside the middle is no thumb"
+        );
+        let bar = by_path(&tree, "q0");
+        assert_eq!([&bar["background"], &bar["radius"]], [&Value::Null; 2]);
     }
 
     #[test]

@@ -20,9 +20,15 @@ COLOURS = ("color", "background")
 # Members whose null means that the tool could not read them. A background that is null is a
 # value: nothing is painted there.
 MEASURES = {"font_size": "font_size", "font_weight": None, "radius": "radius", "opacity": "opacity"}
+# Whether a control is on and whether the picture of an image is there.
+STATES = ("checked", "loaded")
 # How much of the larger of two rectangles the smaller must cover for two nodes of unlike text,
 # or of no text, to count as the same node.
 SAME_PLACE = 0.5
+# How far the edges of a box may lie from those of a label for the box to be its background. The
+# browser fills the height of the letters behind a marked text, 1 px less than its line of 24 px
+# above and below.
+MARK_ROOM = 2
 
 
 class Refusal(Exception):
@@ -113,6 +119,15 @@ def overlap(one, other):
     return width * height / larger if width > 0 and height > 0 and larger > 0 else 0.0
 
 
+def is_near(one, other, room):
+    """Whether every edge of one rectangle lies within `room` of that edge of the other."""
+    return all(
+        abs(one[at] - other[at]) <= room
+        and abs(one[at] + one[at + 2] - other[at] - other[at + 2]) <= room
+        for at in (0, 1)
+    )
+
+
 class Side:
     """The nodes of one tree, with the kinds as the other tree would write them."""
 
@@ -124,9 +139,27 @@ class Side:
         self.texts = [squash(node.get("text")) for node in self.nodes]
         self.rects = [rect(node) for node in self.nodes]
 
+    def is_filled_label(self, at):
+        return self.kinds[at] == "label" and colour(self.nodes[at].get("background")) is not None
+
+    def take_mark(self, at, free, shown):
+        """Gives the label the fill of the free box at its place, if it has none of its own."""
+        if self.kinds[at] != "label" or self.is_filled_label(at) or self.rects[at] is None:
+            return
+        for box in free:
+            fill = self.nodes[box].get("background")
+            if (self.kinds[box] == "container" and colour(fill) is not None
+                    and self.rects[box] is not None and is_on_show(self.nodes[box])
+                    and is_near(self.rects[box], self.rects[at], MARK_ROOM)):
+                shown[at] = {**self.nodes[at], "background": fill,
+                             "radius": self.nodes[box].get("radius")}
+                free.remove(box)
+                return
+
 
 def pair_up(reference, candidate):
-    """Pairs of positions in the two sides, each with whether the pair keeps the order."""
+    """Pairs of positions in the two sides, each with whether the pair keeps the order, the
+    positions left over, and the two sides' nodes with the background that a box gives a label."""
     pairs = in_order(reference, candidate)
     taken_reference = {a for a, _ in pairs}
     taken_candidate = {b for _, b in pairs}
@@ -162,7 +195,38 @@ def pair_up(reference, candidate):
             free_reference.remove(a)
             free_candidate.remove(b)
 
-    return sorted(found), free_reference, free_candidate
+    shown_reference, shown_candidate = list(reference.nodes), list(candidate.nodes)
+    for a, b, _ in found:
+        if candidate.is_filled_label(b):
+            reference.take_mark(a, free_reference, shown_reference)
+        elif reference.is_filled_label(a):
+            candidate.take_mark(b, free_candidate, shown_candidate)
+
+    # A box without a text that lies elsewhere, so that the report tells how far it moved.
+    far = sorted(
+        ((-closeness(reference.rects[a], candidate.rects[b]), a, b)
+         for a in free_reference for b in free_candidate
+         if reference.kinds[a] == candidate.kinds[b]
+         and not reference.texts[a] and not candidate.texts[b]
+         and is_on_show(reference.nodes[a]) and is_on_show(candidate.nodes[b])),
+    )
+    for _, a, b in far:
+        if a in free_reference and b in free_candidate:
+            found.append((a, b, False))
+            free_reference.remove(a)
+            free_candidate.remove(b)
+
+    return sorted(found), free_reference, free_candidate, shown_reference, shown_candidate
+
+
+def may_pair(reference, a, candidate, b):
+    """Whether two nodes say the same. Without a text only the place tells one from another."""
+    if (reference.kinds[a] != candidate.kinds[b]
+            or reference.texts[a] != candidate.texts[b]):
+        return False
+    one, other = reference.rects[a], candidate.rects[b]
+    return (bool(reference.texts[a]) or one is None or other is None
+            or overlap(one, other) >= SAME_PLACE)
 
 
 def in_order(reference, candidate):
@@ -175,8 +239,7 @@ def in_order(reference, candidate):
     for a in range(rows - 1, -1, -1):
         for b in range(columns - 1, -1, -1):
             choices = []
-            if (reference.kinds[a] == candidate.kinds[b]
-                    and reference.texts[a] == candidate.texts[b]):
+            if may_pair(reference, a, candidate, b):
                 count, texts, near = best[a + 1][b + 1]
                 gained = (
                     count + 1,
@@ -247,6 +310,14 @@ def compare_pair(reference, candidate, tolerance):
     elif one != other:
         differences["font_family"] = {"reference": one, "candidate": other}
 
+    for member in STATES:
+        one, other = reference.get(member), candidate.get(member)
+        if one is None or other is None:
+            if one is not other:
+                unread.append(member)
+        elif one != other:
+            differences[member] = {"reference": one, "candidate": other}
+
     one, other = squash(reference.get("text")), squash(candidate.get("text"))
     if one and other and one != other:
         differences["text"] = {"reference": one, "candidate": other}
@@ -277,11 +348,13 @@ def brief(node):
 def compare(reference_tree, candidate_tree, tolerance):
     reference = Side(reference_tree, candidate_tree)
     candidate = Side(candidate_tree, reference_tree)
-    pairs, free_reference, free_candidate = pair_up(reference, candidate)
+    pairs, free_reference, free_candidate, shown_reference, shown_candidate = pair_up(
+        reference, candidate
+    )
 
     differing, out_of_order, kinds_not_told, visible, not_compared = [], [], [], [], {}
     for a, b, keeps_order in pairs:
-        one, other = reference.nodes[a], candidate.nodes[b]
+        one, other = shown_reference[a], shown_candidate[b]
         named = {
             "kind": one["kind"],
             "text": squash(one.get("text")) or squash(other.get("text")) or None,
