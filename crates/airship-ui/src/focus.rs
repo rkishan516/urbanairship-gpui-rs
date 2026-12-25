@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AccessibleAction, Action, App, ClickEvent, ElementId, FocusHandle, Global, InteractiveElement,
-    IntoElement, KeyContext, Modifiers, StatefulInteractiveElement, Styled, WeakFocusHandle,
-    Window, actions, canvas,
+    IntoElement, KeyContext, Keystroke, Modifiers, StatefulInteractiveElement, Styled,
+    WeakFocusHandle, Window, actions, canvas,
 };
 
 use crate::keys;
@@ -33,34 +33,43 @@ pub(crate) fn bind_keys(cx: &mut App) {
     keys::bind(&format!("{CONTEXT} || {MODAL_CONTEXT}"), bindings, cx);
     cx.set_global(ReachedByTab(None));
     cx.intercept_keystrokes(|event, window, cx| {
-        if event.keystroke.key != "tab" {
+        cx.set_global(ReachedByTab(None));
+        if !is_tab(&event.keystroke) {
             return;
         }
-        window.defer(cx, |window, cx| {
-            let reached = window.focused(cx).map(|focus| focus.downgrade());
-            cx.set_global(ReachedByTab(reached));
+        let left = window.focused(cx);
+        window.defer(cx, move |window, cx| {
+            let reached = window
+                .focused(cx)
+                .filter(|focus| Some(focus) != left.as_ref());
+            cx.set_global(ReachedByTab(reached.map(|focus| focus.downgrade())));
         });
     })
     .detach();
     // GPUI finds a key context only on the way to what has focus, so no binding with one works
     // while nothing has.
     cx.intercept_keystrokes(|event, window, cx| {
-        let modifiers = event.keystroke.modifiers;
-        let shift = Modifiers::shift();
-        let step = if modifiers == shift {
+        let step = if event.keystroke.modifiers.shift {
             Window::focus_prev
         } else {
             Window::focus_next
         };
-        let is_tab = event.keystroke.key == "tab" && (modifiers == shift || !modifiers.modified());
-        if is_tab && enter_scope(step, |it| !it.contains(EXIT_ONLY), window, cx) {
+        if is_tab(&event.keystroke) && enter_scope(step, |it| !it.contains(EXIT_ONLY), window, cx) {
             cx.stop_propagation();
         }
     })
     .detach();
 }
 
-/// What had the focus after the last tab key, whoever moved it.
+/// Whether this is tab or shift-tab.
+fn is_tab(key: &Keystroke) -> bool {
+    key.key == "tab" && (key.modifiers == Modifiers::shift() || !key.modifiers.modified())
+}
+
+/// What the last key moved the focus to, if that key was tab, whoever moved it.
+///
+/// What has the focus takes it when it hears of the focus. Until then the next key or a press in
+/// a field ends it.
 struct ReachedByTab(Option<WeakFocusHandle>);
 
 impl Global for ReachedByTab {}
@@ -72,6 +81,11 @@ pub(crate) fn came_by_tab(focus: &FocusHandle, cx: &mut App) -> bool {
     }
     let reached = cx.global_mut::<ReachedByTab>().0.take();
     reached.is_some_and(|reached| reached == *focus)
+}
+
+/// A press gives the focus from here on, not the tab key before it.
+pub(crate) fn forget_tab(cx: &mut App) {
+    cx.set_global(ReachedByTab(None));
 }
 
 /// Moves focus into a [`FocusScope`] or a modal that `may_enter` accepts, if nothing has it. Focus

@@ -319,6 +319,66 @@ fn a_long_line_shows_its_start_while_nobody_edits_it(cx: &mut TestAppContext) {
     assert_eq!(place(0, cx), start);
 }
 
+/// Edge selects the text of a field only when tab moves the focus there.
+#[gpui::test]
+fn a_tab_that_moves_no_focus_selects_nothing_later(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
+    cx.simulate_input("one two");
+    for keys in ["tab", "shift-tab", "ctrl-tab"] {
+        cx.simulate_keystrokes(keys);
+        cx.simulate_keystrokes("end");
+        cx.run_until_parked();
+        cx.deactivate_window();
+        cx.run_until_parked();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert_eq!(
+            selection(&input, cx),
+            [7, 7],
+            "{keys}, and the window is back"
+        );
+
+        cx.simulate_keystrokes(keys);
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        let inside = boundary(&input, 3, cx);
+        cx.simulate_click(inside, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(selection(&input, cx), [3, 3], "{keys}, then a click");
+
+        cx.simulate_keystrokes(keys);
+        cx.update(|window, cx| window.blur(cx));
+        cx.run_until_parked();
+        crate::focus(cx, &focus);
+        assert_eq!(selection(&input, cx), [3, 3], "{keys}, then the app");
+    }
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(selection(&input, cx), [0, 7], "this tab moves the focus");
+}
+
+/// The app can take the focus away before the field hears of it.
+#[gpui::test]
+fn a_press_counts_as_a_press_after_a_tab_that_the_app_undid(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, false);
+    cx.simulate_input("one two");
+    cx.run_until_parked();
+    let inside = boundary(&input, 3, cx);
+    cx.update(|window, cx| window.blur(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("tab").expect("a key"), cx);
+        window.defer(cx, |window, cx| window.blur(cx));
+    });
+    cx.run_until_parked();
+    cx.simulate_click(inside, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selection(&input, cx), [3, 3]);
+}
+
 #[gpui::test]
 fn a_selection_shows_only_with_the_focus(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, false);

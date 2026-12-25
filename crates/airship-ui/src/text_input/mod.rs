@@ -18,7 +18,7 @@ use gpui::{
     div, hsla, point, prelude::*, px,
 };
 
-use crate::focus::{came_by_tab, disable, shown_on_focus};
+use crate::focus::{came_by_tab, disable, forget_tab, shown_on_focus};
 use crate::scroll_area::{FieldBar, ScrollState};
 use crate::scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub(crate) use actions::{CONTEXT, bind_keys};
@@ -377,6 +377,7 @@ impl TextInput {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        forget_tab(cx);
         if self.buffer.commit() {
             cx.emit(TextInputEvent::Changed);
         }
