@@ -401,7 +401,7 @@ impl Select {
             ..
         } = self.colors;
         let count = self.row_of(self.options.len());
-        let clear = self.clearable.then(|| [&self.placeholder; 2]);
+        let clear = self.clearable.then_some([&self.placeholder; 2]);
         let of_options = self.options.iter().map(|it| [it.name(), &it.label]);
         let texts = clear.into_iter().chain(of_options);
         // While no option is chosen, the row that says so is.
