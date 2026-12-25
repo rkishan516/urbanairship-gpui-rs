@@ -384,3 +384,60 @@ fn kerning_is_added_after_each_letter_of_labels_and_buttons(cx: &mut TestAppCont
         assert!((right - left - 94.).abs() < 0.6, "{left} to {right}");
     }
 }
+
+/// The heights that the web SDK gives to the same views, at a font size of 20.
+#[gpui::test]
+fn a_label_without_words_has_no_row(cx: &mut TestAppContext) {
+    let blue = json!({ "background_color": hex("#0000FF") });
+    let border = json!({ "border": { "stroke_width": 3, "stroke_color": hex("#0000FF") } });
+    let icon = json!({ "icon_start": {
+        "type": "floating", "space": 8,
+        "icon": { "type": "icon", "icon": "checkmark", "scale": 1, "color": hex("#0000FF") },
+    } });
+    let words = |text: &str, extra: &Value| {
+        let label = json!({
+            "type": "label", "text": text,
+            "text_appearance": { "font_size": 20, "color": hex("#000000"), "alignment": "start" },
+        });
+        merged(label, extra.clone())
+    };
+    let in_button = |label: Value| {
+        json!({
+            "type": "label_button", "identifier": "go", "label": label, "button_click": ["dismiss"],
+        })
+    };
+    let none = json!({});
+    let auto = || json!("auto");
+    for (name, view, height, expected) in [
+        ("plain", words("", &none), auto(), 0.),
+        ("background", words("", &blue), auto(), 0.),
+        ("border", words("", &border), auto(), 6.),
+        ("icon", words("", &icon), auto(), 20.),
+        ("fixed", words("", &blue), json!(30), 30.),
+        (
+            "markdown",
+            words("[](https://example.com)", &none),
+            auto(),
+            0.,
+        ),
+        ("space", words(" ", &none), auto(), 24.),
+        ("line breaks", words("one\n\n", &none), auto(), 48.),
+        ("button", in_button(words("", &none)), auto(), 24.),
+        (
+            "button with an icon",
+            in_button(words("", &icon)),
+            auto(),
+            44.,
+        ),
+        ("fixed button", in_button(words("", &none)), json!(40), 40.),
+    ] {
+        let items = vec![
+            sized(json!("100%"), height, view),
+            sized(json!("100%"), json!(10), empty("#FF0000")),
+        ];
+        let mut scene = Scene::settled(cx, full(list("vertical", items)));
+        let marks = scene.boxes("panel", 0xFF0000);
+        assert_eq!(marks.len(), 1, "{name}");
+        assert!((marks[0][1] - expected).abs() <= 0.5, "{name}: {marks:?}");
+    }
+}
