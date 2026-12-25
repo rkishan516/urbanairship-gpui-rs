@@ -12,6 +12,8 @@ futures.workspace = true
 # What `image` and the SVG renderer decode with.
 gif = "0.14.2"
 gpui.workspace = true
+# The version that GPUI breaks rows with.
+icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }
 # The version and the formats that GPUI decodes with.
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # The version that GPUI draws SVG files with, and what that reads their styles

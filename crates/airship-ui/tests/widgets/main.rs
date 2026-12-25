@@ -11,8 +11,12 @@ mod modal;
 mod over_pages;
 mod remote_image;
 mod rich_text;
+#[cfg(windows)]
+mod right_to_left;
 mod round_clip;
 mod select;
+#[cfg(windows)]
+mod soft_hyphen;
 mod text_input;
 mod toast;
 

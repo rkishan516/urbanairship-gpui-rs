@@ -1,6 +1,7 @@
 mod bidi;
 mod element;
 mod layout;
+mod line_break;
 mod placement;
 
 use std::rc::Rc;
@@ -19,10 +20,11 @@ use crate::focus::{clickable, control_focus, shows_focus_ring};
 use crate::focus_ring::FocusRing;
 use crate::scroll_area::IDLE;
 pub(crate) use element::Anchor;
-use element::RichTextElement;
 pub use element::{DrawnText, TextSelection};
+use element::{LastLayout, RichTextElement};
+pub(crate) use layout::spaced;
 pub use layout::{TextPlace, text_baseline};
-pub(crate) use layout::{break_points, spaced};
+pub(crate) use line_break::break_points;
 
 /// How a [`TextSpan`] differs from the text style around the element.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -208,6 +210,7 @@ pub(crate) fn plain_text(
         link_press: None,
         selection: None,
         focused_link: None,
+        last_layout: LastLayout::default(),
     }
 }
 
@@ -258,6 +261,10 @@ impl RenderOnce for RichText {
             .collect::<String>()
             .into();
 
+        let last_layout = window.use_keyed_state((self.id.clone(), "layout"), cx, |_, _| {
+            LastLayout::default()
+        });
+        let last_layout = last_layout.read(cx).clone();
         let drawn = self.drawn;
         let mut stops = Vec::new();
         let mut focused_link = None;
@@ -318,6 +325,7 @@ impl RenderOnce for RichText {
             link_press: self.on_link.is_some().then(|| pressed.clone()),
             selection: self.selection,
             focused_link,
+            last_layout,
         };
         self.base
             .when(self.raised != px(0.), |base| base.top(-whole))

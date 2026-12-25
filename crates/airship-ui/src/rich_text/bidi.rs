@@ -3,6 +3,8 @@ use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub(super) const SOFT_HYPHEN: char = '\u{ad}';
+
 /// The order of the characters of a text on the screen, by the Unicode Bidirectional Algorithm.
 pub(super) struct Order {
     pub(super) is_rtl: bool,
@@ -15,13 +17,21 @@ pub(super) struct Order {
 pub(super) struct Piece {
     pub(super) range: Range<usize>,
     pub(super) kind: PieceKind,
+    pub(super) level: Level,
+}
+
+/// A character of a row.
+pub(super) struct Character {
+    pub(super) range: Range<usize>,
+    pub(super) level: Level,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum PieceKind {
     LeftToRight,
     RightToLeft,
-    /// One character without a direction between words from right to left, as it looks there.
+    /// One character as it looks, such as a bracket between words from right to left or the hyphen
+    /// at the end of a row.
     Mark(char),
 }
 
@@ -29,32 +39,28 @@ impl Order {
     /// `is_rtl` is the direction of the paragraph, as `dir` in a browser.
     pub(super) fn of(text: &str, is_rtl: bool) -> Self {
         let is_simple = !is_rtl && text.chars().all(|it| !is_right_to_left(it));
-        let levels = (!is_simple).then(|| {
-            let base = if is_rtl { Level::rtl() } else { Level::ltr() };
-            BidiInfo::new(text, Some(base)).levels
-        });
+        let levels = (!is_simple).then(|| BidiInfo::new(text, Some(base_of(is_rtl))).levels);
         Self { is_rtl, levels }
     }
 
-    /// The pieces of a part of a line, from left to right on the screen.
-    pub(super) fn pieces(&self, text: &str, range: Range<usize>) -> Vec<Piece> {
+    /// The pieces of a part of a line, from left to right on the screen. `styles` are the places
+    /// where a style starts, in order. No piece from right to left has more than one.
+    pub(super) fn pieces(&self, text: &str, range: Range<usize>, styles: &[usize]) -> Vec<Piece> {
         let Some(levels) = &self.levels else {
             let kind = PieceKind::LeftToRight;
-            return vec![Piece { range, kind }];
+            let level = Level::ltr();
+            return vec![Piece { range, kind, level }];
         };
-        let base = if self.is_rtl {
-            Level::rtl()
-        } else {
-            Level::ltr()
-        };
+        let base = base_of(self.is_rtl);
         let words_end = range.start + text[range.clone()].trim_end().len();
         let mut runs: Vec<(Range<usize>, Level)> = Vec::new();
         for (ix, character) in text[range.clone()].char_indices() {
             let at = range.start + ix;
             let level = if at < words_end { levels[at] } else { base };
             let end = at + character.len_utf8();
+            let is_cut = level.is_rtl() && styles.binary_search(&at).is_ok();
             match runs.last_mut() {
-                Some((run, last)) if *last == level => run.end = end,
+                Some((run, last)) if *last == level && !is_cut => run.end = end,
                 _ => runs.push((at..end, level)),
             }
         }
@@ -64,18 +70,77 @@ impl Order {
             let (run, level) = runs[ix].clone();
             if level.is_ltr() {
                 let kind = PieceKind::LeftToRight;
-                pieces.push(Piece { range: run, kind });
+                let range = run;
+                pieces.push(Piece { range, kind, level });
             } else {
-                right_to_left(text, run, &mut pieces);
+                right_to_left(text, run, level, &mut pieces);
             }
         }
         pieces
     }
 }
 
+/// Shows the soft hyphen with which a row ends at `end`.
+pub(super) fn show_hyphen(pieces: &mut Vec<Piece>, end: usize) {
+    let start = end - SOFT_HYPHEN.len_utf8();
+    let Some(ix) = pieces.iter().position(|it| it.range.contains(&start)) else {
+        return;
+    };
+    let piece = &mut pieces[ix];
+    let hyphen = Piece {
+        range: start..end,
+        kind: PieceKind::Mark('-'),
+        level: piece.level,
+    };
+    if piece.range.start == start {
+        *piece = hyphen;
+    } else {
+        piece.range.end = start;
+        pieces.insert(ix + 1, hyphen);
+    }
+}
+
+fn base_of(is_rtl: bool) -> Level {
+    if is_rtl { Level::rtl() } else { Level::ltr() }
+}
+
+/// Where in the text a browser puts the caret for a press at the left edge of `row[ix]`, or at
+/// the right end of the row. The characters are in the order in which they are drawn. Where
+/// the direction changes, two places in the text share an edge on the screen. The words that
+/// are embedded in the others decide then, and their left end is their start in a paragraph
+/// from left to right.
+pub(super) fn caret(row: &[Character], ix: usize, is_rtl: bool) -> Option<usize> {
+    let (left, right) = row.split_at(ix);
+    let level = |it: Option<&Character>| it.map_or(base_of(is_rtl), |it| it.level);
+    let (before, after) = (level(left.last()), level(right.first()));
+    if before == after {
+        let (left, right) = (left.last(), right.first());
+        let (first, second) = if before.is_ltr() {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        let end = first.map(|it| it.range.end);
+        return end.or(second.map(|it| it.range.start));
+    }
+    let starts_words = before < after;
+    let words = if starts_words {
+        let len = right.iter().take_while(|it| it.level >= after).count();
+        &right[..len]
+    } else {
+        let len = left.iter().rev().take_while(|it| it.level >= before);
+        &left[left.len() - len.count()..]
+    };
+    if starts_words == is_rtl {
+        words.iter().map(|it| it.range.end).max()
+    } else {
+        words.iter().map(|it| it.range.start).min()
+    }
+}
+
 /// The system takes a text for one from left to right, so the marks at the ends of words from
 /// right to left are pieces of their own.
-fn right_to_left(text: &str, run: Range<usize>, pieces: &mut Vec<Piece>) {
+fn right_to_left(text: &str, run: Range<usize>, level: Level, pieces: &mut Vec<Piece>) {
     let characters: Vec<_> = text[run.clone()].grapheme_indices(true).collect();
     let is_word = |it: &(usize, &str)| it.1.chars().any(is_right_to_left);
     let first = characters.iter().position(is_word);
@@ -95,13 +160,14 @@ fn right_to_left(text: &str, run: Range<usize>, pieces: &mut Vec<Piece>) {
             _ => PieceKind::RightToLeft,
         };
         let range = range_of(ix);
-        Piece { range, kind }
+        Piece { range, kind, level }
     };
     pieces.extend((words.end..characters.len()).rev().map(mark));
     if !words.is_empty() {
         pieces.push(Piece {
             range: range_of(words.start).start..range_of(words.end - 1).end,
             kind: PieceKind::RightToLeft,
+            level,
         });
     }
     pieces.extend((0..words.start).rev().map(mark));
@@ -141,7 +207,17 @@ mod tests {
 
     /// The pieces of `text` as they stand on the screen, with `/` between them.
     fn shown(text: &str, is_rtl: bool) -> String {
-        let pieces = Order::of(text, is_rtl).pieces(text, 0..text.len());
+        shown_in_styles(&[text], is_rtl)
+    }
+
+    fn shown_in_styles(styles: &[&str], is_rtl: bool) -> String {
+        let text = &styles.concat();
+        let starts = styles.iter().scan(0, |at, style| {
+            *at += style.len();
+            Some(*at - style.len())
+        });
+        let starts: Vec<_> = starts.collect();
+        let pieces = Order::of(text, is_rtl).pieces(text, 0..text.len(), &starts);
         let pieces = pieces.into_iter().map(|piece| match piece.kind {
             PieceKind::Mark(mark) => mark.to_string(),
             PieceKind::LeftToRight | PieceKind::RightToLeft => text[piece.range].to_owned(),
@@ -165,6 +241,79 @@ mod tests {
         ] {
             assert_eq!(shown(text, false), left_to_right, "{text}");
             assert_eq!(shown(text, true), right_to_left, "{text}");
+        }
+    }
+
+    #[test]
+    fn marks_at_the_edge_of_a_style_stand_between_its_words() {
+        for (styles, left_to_right, right_to_left) in [
+            (&["שלום", " עולם"][..], "עולם/ /שלום", "עולם/ /שלום"),
+            (&["שלום ", "עולם"], "עולם/ /שלום", "עולם/ /שלום"),
+            (&["שלום, ", " עולם"], "עולם/ / /,/שלום", "עולם/ / /,/שלום"),
+            (
+                &["אב ", "(גד)", " הו"],
+                "הו/ /(/גד/)/ /אב",
+                "הו/ /(/גד/)/ /אב",
+            ),
+            (&["אב", " 12 גד"], "גד/ /12/ /אב", "גד/ /12/ /אב"),
+            (&["אב", " x גד"], "אב/ x /גד", "גד/ /x/ /אב"),
+            (&["a", "b אב"], "ab /אב", "אב/ /ab"),
+        ] {
+            let shown = |is_rtl| shown_in_styles(styles, is_rtl);
+            assert_eq!(shown(false), left_to_right, "{styles:?}");
+            assert_eq!(shown(true), right_to_left, "{styles:?}");
+        }
+    }
+
+    /// Where the caret goes at each edge of the characters of a row, from left to right, in
+    /// characters from the start.
+    fn carets(text: &str, is_rtl: bool) -> Vec<usize> {
+        let order = Order::of(text, is_rtl);
+        let mut row = Vec::new();
+        for piece in order.pieces(text, 0..text.len(), &[]) {
+            let characters = text[piece.range.clone()].char_indices().map(|(ix, it)| {
+                let start = piece.range.start + ix;
+                let range = start..start + it.len_utf8();
+                let level = piece.level;
+                Character { range, level }
+            });
+            if piece.level.is_rtl() {
+                row.extend(characters.rev());
+            } else {
+                row.extend(characters);
+            }
+        }
+        let places = (0..=row.len()).filter_map(|ix| caret(&row, ix, is_rtl));
+        places.map(|at| text[..at].chars().count()).collect()
+    }
+
+    #[test]
+    fn a_press_puts_the_caret_where_edge_puts_it() {
+        for (text, left_to_right, right_to_left) in [
+            (
+                "ab (אבגד) cd",
+                &[0, 1, 2, 3, 4, 7, 6, 5, 8, 9, 10, 11, 12][..],
+                &[12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0][..],
+            ),
+            (
+                "שלום 50% עולם",
+                &[0, 12, 11, 10, 9, 5, 6, 7, 8, 4, 3, 2, 1, 13],
+                &[13, 12, 11, 10, 9, 8, 6, 7, 5, 4, 3, 2, 1, 0],
+            ),
+            (
+                "שלום 12 ab",
+                &[5, 6, 7, 4, 3, 2, 1, 7, 8, 9, 10],
+                &[10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+            ),
+            (
+                "אב cd 12 גד",
+                &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+                &[11, 10, 9, 8, 4, 5, 6, 7, 3, 2, 1, 0],
+            ),
+            ("אב!", &[0, 1, 2, 3], &[3, 2, 1, 0]),
+        ] {
+            assert_eq!(carets(text, false), left_to_right, "{text}");
+            assert_eq!(carets(text, true), right_to_left, "{text}");
         }
     }
 
