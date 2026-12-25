@@ -312,7 +312,7 @@ impl SceneView {
             .rtl(self.is_rtl())
             .bar_width(self.host_style.scrollbar_width)
             .bar_colors(self.host_style.scrollbar_colors)
-            .focus_ring(scroll_ring())
+            .focus_ring(inner_ring())
             .on_bar(cx.listener(move |this, press, window, cx| {
                 this.press_bar(node, *press, window, cx);
             }))
@@ -414,8 +414,9 @@ fn cell_of(
     }
 }
 
-/// The ring that the Web SDK gives a scroll area, below the content.
-fn scroll_ring() -> FocusRing {
+/// The ring that the Web SDK gives a scroll area, below the content, and a field without a
+/// colour for its border.
+pub(super) fn inner_ring() -> FocusRing {
     FocusRing::Solid {
         width: px(2.),
         color: rgb(0x0078d7).into(),

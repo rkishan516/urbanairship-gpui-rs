@@ -16,6 +16,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use super::container::inner_ring;
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
 use crate::fonts;
 use crate::scene_view::{PressOn, SceneView};
@@ -329,8 +330,12 @@ impl SceneView {
         frame.layout = self.dim_when_off(frame.layout, view.id);
         frame.name = Name::Inside;
         if is_focused {
-            // The Web SDK takes the ring off fields and shows the focus like this.
-            frame.border_opacity = 0.7;
+            let border = self.state.border(view.id);
+            if border.is_some_and(|it| it.stroke_color.is_some()) {
+                frame.border_opacity = 0.7;
+            } else {
+                frame.ring = Some(inner_ring());
+            }
         }
         self.frame(view, slot, frame, cx)
     }

@@ -68,6 +68,7 @@ struct Frame {
     toggled: Option<bool>,
     /// Makes the border paler than the layout has it.
     border_opacity: f32,
+    ring: Option<FocusRing>,
     /// Whether a part of the content has the look of the view and takes the pointer in its place.
     is_bare: bool,
     /// The words with the links that a press can end on.
@@ -96,6 +97,7 @@ impl Frame {
             count: None,
             toggled: None,
             border_opacity: 1.,
+            ring: None,
             is_bare: false,
             words: None,
             children,
@@ -376,7 +378,9 @@ impl SceneView {
             .when_some(frame.level, |element, level| element.aria_level(level))
             .children(cover)
             .children(frame.children);
-        round_clip(element).into_any_element()
+        round_clip(element)
+            .focus_ring(frame.ring)
+            .into_any_element()
     }
 
     /// What notes that `view` hides or shades the views of the host under it, if it does.
