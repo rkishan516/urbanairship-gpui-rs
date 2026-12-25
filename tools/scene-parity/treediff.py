@@ -1,6 +1,6 @@
 """Compares two geometry trees of one scene, node by node.
 
-    python -I tools/scene-parity/treediff.py REFERENCE CANDIDATE [--out FILE] [--tolerance PX]
+    python tools/scene-parity/treediff.py REFERENCE CANDIDATE [--out FILE] [--tolerance PX]
 
 REFERENCE is the tree-<name>.json that the Web SDK tool wrote and CANDIDATE the one that
 scene_shot wrote, though any two trees of the same format will do. The report is JSON, on

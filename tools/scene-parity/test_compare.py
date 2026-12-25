@@ -1,6 +1,6 @@
 """What compare.py says about two pictures of one scene.
 
-    python -I -m unittest discover -s tools/scene-parity -p "test_compare.py"
+    python -m unittest discover -s tools/scene-parity -p "test_compare.py"
 """
 
 import contextlib

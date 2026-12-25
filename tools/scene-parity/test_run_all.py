@@ -1,6 +1,6 @@
 """Runs run_all.py on scenes of the layout tests and looks at what it wrote.
 
-    python -I -m unittest discover -s tools/scene-parity -p "test_run_all.py"
+    python -m unittest discover -s tools/scene-parity -p "test_run_all.py"
 
 Some tests open small windows at the bottom right of the screen for a few seconds, as those of
 test_scene_shot.py do. SCENE_SHOT_BIN names a built scene_shot to use. Without it run_all.py

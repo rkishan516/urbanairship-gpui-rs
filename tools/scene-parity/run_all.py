@@ -1,6 +1,6 @@
 """Draws many scenes with scene_shot, a few windows at a time.
 
-    python -I tools/scene-parity/run_all.py --out DIR SCENE...
+    python tools/scene-parity/run_all.py --out DIR SCENE...
 
 SCENE is a scene file, or a folder whose .json files are meant. Each scene gets
 DIR/<name>/gpui/ with the pictures, the trees and the result.json of scene_shot, where <name> is
