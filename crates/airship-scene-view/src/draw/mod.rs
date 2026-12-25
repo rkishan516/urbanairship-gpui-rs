@@ -126,15 +126,9 @@ impl SceneView {
                 let shown = content.unwrap_or_else(|| it.placeholder.clone());
                 self.draw_wrapped(view, &shown, slot, window, cx)?
             }
-            ViewKind::Checkbox(it) => {
-                self.draw_toggle(view, &it.style, Role::CheckBox, slot, window, cx)
-            }
-            ViewKind::RadioInput(it) => {
-                self.draw_toggle(view, &it.style, Role::RadioButton, slot, window, cx)
-            }
-            ViewKind::Toggle(it) => {
-                self.draw_toggle(view, &it.style, Role::Switch, slot, window, cx)
-            }
+            ViewKind::Checkbox(it) => self.draw_toggle(view, &it.style, slot, window, cx),
+            ViewKind::RadioInput(it) => self.draw_toggle(view, &it.style, slot, window, cx),
+            ViewKind::Toggle(it) => self.draw_toggle(view, &it.style, slot, window, cx),
             ViewKind::ToggleLayout(it) => self.draw_toggle_layout(view, it, slot, window, cx),
             ViewKind::Score(it) => self.draw_score(view, it, slot, cx),
             ViewKind::TextInput(it) => self.draw_text_input(view, it, slot, window, cx),
@@ -267,7 +261,7 @@ impl SceneView {
         let node = view.id;
         let gives_way =
             matches!(&view.kind, ViewKind::Button(it) if it.tap_effect == TapEffect::Default);
-        Button::new(part_id(node, "view"))
+        let button = Button::new(part_id(node, "view"))
             .role(if role == Role::Group {
                 Role::Button
             } else {
@@ -283,7 +277,17 @@ impl SceneView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
-            }))
+            }));
+        self.dim_when_off(button, node)
+    }
+
+    /// As pale as the Web SDK shows a control that takes no input.
+    fn dim_when_off<E: Styled>(&self, control: E, node: NodeId) -> E {
+        if self.state.is_enabled(node) {
+            control
+        } else {
+            control.opacity(0.38)
+        }
     }
 
     /// Blue that stands out from white and from black.

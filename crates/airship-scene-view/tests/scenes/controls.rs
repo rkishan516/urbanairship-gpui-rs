@@ -2,7 +2,7 @@
 
 use airship_layout::environment::LayoutDirection;
 use airship_scene_view::can_display;
-use gpui::{Pixels, TestAppContext, point, px, size};
+use gpui::{Hsla, Pixels, TestAppContext, point, px, rgb, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -169,18 +169,17 @@ fn radio_buttons_choose_one(cx: &mut TestAppContext) {
     assert_eq!(scene.answers(), json!({ "color": "blue" }));
 }
 
+fn switch() -> Value {
+    let toggle_colors = json!({ "on": hex("#00AA00"), "off": hex("#AAAAAA") });
+    json!({
+        "type": "toggle", "identifier": "news", "content_description": "News",
+        "style": { "type": "switch", "toggle_colors": toggle_colors },
+    })
+}
+
 #[gpui::test]
 fn a_switch_turns_on_and_off(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(
-        cx,
-        asked(json!({
-            "type": "toggle", "identifier": "news", "content_description": "News",
-            "style": {
-                "type": "switch",
-                "toggle_colors": { "on": hex("#00AA00"), "off": hex("#AAAAAA") },
-            },
-        })),
-    );
+    let mut scene = Scene::open(cx, asked(switch()));
     let is_on = |scene: &mut Scene<'_>| scene.named("News")["toggled"].clone();
     let off = is_on(&mut scene);
     scene.click("news");
@@ -190,6 +189,132 @@ fn a_switch_turns_on_and_off(cx: &mut TestAppContext) {
     scene.click("news");
     scene.click("send");
     assert_eq!(scene.answers(), json!({ "news": true }));
+}
+
+#[derive(Debug, PartialEq)]
+struct Part {
+    /// Left, top, width and height in the view.
+    place: [f32; 4],
+    /// The radii, from the top left to the bottom left.
+    corners: [f32; 4],
+    /// The width of the line on the top, right, bottom and left. A part without
+    /// a line is filled.
+    line: [f32; 4],
+}
+
+/// What is painted in this colour, from the left to the right of the view.
+fn parts(scene: &mut Scene<'_>, view: &'static str, color: u32) -> Vec<Part> {
+    let corner = scene.at(view).origin;
+    let color = Hsla::from(rgb(color));
+    let mut parts: Vec<Part> = Vec::new();
+    scene.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        for quad in window.painted_quads() {
+            let is_filled = quad.background == color.into();
+            if !is_filled && quad.border_color != color {
+                continue;
+            }
+            let points = |it: gpui::ScaledPixels| it.as_f32() / scale;
+            let (at, size) = (quad.bounds.origin, quad.bounds.size);
+            let (radii, line) = (quad.corner_radii, quad.border_widths);
+            let part = Part {
+                place: [
+                    points(at.x) - f32::from(corner.x),
+                    points(at.y) - f32::from(corner.y),
+                    points(size.width),
+                    points(size.height),
+                ],
+                corners: [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_right,
+                    radii.bottom_left,
+                ]
+                .map(points),
+                line: [line.top, line.right, line.bottom, line.left].map(points),
+            };
+            // A box with round corners is painted in pieces. The last ones know
+            // its corners.
+            match parts.last_mut() {
+                Some(last) if last.place == part.place => *last = part,
+                _ => parts.push(part),
+            }
+        }
+    });
+    parts.sort_by(|a, b| a.place[0].total_cmp(&b.place[0]));
+    parts
+}
+
+/// The places are those of the Web SDK 2.25.2, which does not mirror the figure
+/// where text runs from right to left.
+#[gpui::test]
+fn a_switch_is_a_figure_at_the_start_of_its_box(cx: &mut TestAppContext) {
+    let mut expect = |[width, height]: [Value; 2], direction, left: f32| {
+        let switch = list("vertical", vec![sized(width, height, switch())]);
+        let layout = full(form(vec![switch]));
+        let mut scene = Scene::with(cx, layout, Host::default(), move |options| {
+            options.environment.direction = direction;
+        });
+        scene.wait(0.5);
+        let ring = Part {
+            place: [left, 6., 20., 20.],
+            corners: [10.; 4],
+            line: [2.; 4],
+        };
+        let bar = Part {
+            place: [left + 18., 10., 14., 12.],
+            corners: [0., 6., 6., 0.],
+            line: [0.; 4],
+        };
+        assert_eq!(parts(&mut scene, "news", 0xAAAAAA), [ring, bar]);
+        scene.click("news");
+        let bar = Part {
+            place: [left, 10., 14., 12.],
+            corners: [6., 0., 0., 6.],
+            line: [2., 0., 2., 2.],
+        };
+        let circle = Part {
+            place: [left + 12., 6., 20., 20.],
+            corners: [10.; 4],
+            line: [0.; 4],
+        };
+        assert_eq!(parts(&mut scene, "news", 0x00AA00), [bar, circle]);
+        assert_eq!(parts(&mut scene, "news", 0xAAAAAA), []);
+        scene.at("news").size
+    };
+    let auto = [json!("auto"), json!("auto")];
+    let own = expect(auto, LayoutDirection::LeftToRight, 0.);
+    assert_eq!(own, size(px(32.), px(32.)));
+    let large = [json!(60), json!(40)];
+    expect(large.clone(), LayoutDirection::LeftToRight, 0.);
+    expect(large, LayoutDirection::RightToLeft, 28.);
+    let small = [json!(30), json!(20)];
+    expect(small, LayoutDirection::LeftToRight, 0.);
+}
+
+/// As on the web, where the look decides for all but radio buttons.
+#[gpui::test]
+fn a_screen_reader_calls_a_toggle_what_it_looks_like(cx: &mut TestAppContext) {
+    let both = |kind: &str| {
+        let slide = json!({ "style": switch()["style"] });
+        column(vec![
+            option(kind, "box"),
+            merged(option(kind, "slide"), slide),
+        ])
+    };
+    let chosen =
+        |kind: &str, view: Value| json!({ "type": kind, "identifier": "chosen", "view": view });
+    let checkboxes = chosen("checkbox_controller", both("checkbox"));
+    let radio_buttons = chosen("radio_input_controller", both("radio_input"));
+    for (view, roles) in [
+        (both("toggle"), ["CheckBox", "Switch"]),
+        (checkboxes, ["CheckBox", "Switch"]),
+        (radio_buttons, ["RadioButton"; 2]),
+    ] {
+        let mut scene = Scene::open(cx, asked(view));
+        let found = ["box", "slide"].map(|name| scene.named(name)["role"].clone());
+        assert_eq!(found, roles);
+    }
 }
 
 #[gpui::test]
@@ -208,11 +333,40 @@ fn toggle_layouts_choose_with_a_view_of_their_own(cx: &mut TestAppContext) {
         "view": column(vec![plan("basic"), plan("pro")]),
     });
     let mut scene = Scene::open(cx, asked(column(vec![news, plans])));
+    assert_eq!(scene.names_of("Switch"), ["News, please"]);
+    assert_eq!(scene.names_of("RadioButton"), ["basic plan", "pro plan"]);
     scene.click("News, please");
     scene.click("basic");
     scene.click("pro");
     scene.click("send");
     assert_eq!(scene.answers(), json!({ "news": true, "plan": "pro" }));
+}
+
+/// As pale as the Web SDK 2.25.2 draws it, once for everything in it.
+#[gpui::test]
+fn an_input_that_is_off_is_pale(cx: &mut TestAppContext) {
+    let blue = json!({ "background_color": hex("#0000FF") });
+    let inner = merged(label("Agree"), blue.clone());
+    let views = [
+        switch(),
+        json!({ "type": "basic_toggle_layout", "identifier": "agree", "view": inner }),
+        text_input("name", "text", json!({})),
+        sizes(json!({})),
+        merged(rating(json!({})), json!({ "required": false })),
+    ];
+    let views = views.map(|view| merged(view, blue.clone()));
+    let mut scene = Scene::open(cx, asked(column(views.into())));
+    let names = [
+        "news", "agree", "Agree", "name", "size", "rating", "score-1",
+    ];
+    let strengths = |scene: &mut Scene<'_>| {
+        names.map(|name| scene.background_of(name).unwrap().as_solid().unwrap().a)
+    };
+    scene.wait(0.5);
+    assert_eq!(strengths(&mut scene), [1.; 7]);
+    scene.click("send");
+    scene.wait(1.5);
+    assert_eq!(strengths(&mut scene), [0.38; 7]);
 }
 
 /// A score with numbers from 0 to 2, unless `style` says otherwise.

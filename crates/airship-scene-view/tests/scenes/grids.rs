@@ -556,7 +556,6 @@ fn rows_without_a_part_of_the_height_keep_their_own(cx: &mut TestAppContext) {
     expect_places(cx, merged(grid(config, items), header), &places);
 }
 
-/// Not compared with the Web SDK.
 #[gpui::test]
 fn a_grid_begins_where_the_text_does(cx: &mut TestAppContext) {
     let config = json!({

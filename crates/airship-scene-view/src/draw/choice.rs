@@ -5,8 +5,8 @@ use airship_layout::model::{
 use airship_layout::scene::SceneEvent;
 use airship_ui::Button;
 use gpui::{
-    AnyElement, Context, ElementId, MouseButton, Role, SharedString, Toggled, Window, div,
-    prelude::*, px, white,
+    AnyElement, Context, Div, ElementId, Hsla, MouseButton, Role, SharedString, Toggled, Window,
+    div, prelude::*, px,
 };
 
 use super::squares::{Arrangement, Squares};
@@ -14,16 +14,11 @@ use super::{Frame, Name, filling, graphic, hugs, identifier, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Slot};
 
-const SWITCH_WIDTH: f32 = 48.;
-const SWITCH_HEIGHT: f32 = 28.;
-const THUMB_GAP: f32 = 3.;
-
 impl SceneView {
     pub(super) fn draw_toggle(
         &mut self,
         view: &View,
         style: &ToggleStyle,
-        role: Role,
         slot: Slot,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -36,19 +31,7 @@ impl SceneView {
                 } else {
                     &toggle_colors.off
                 };
-                let thumb = px(SWITCH_HEIGHT - 2. * THUMB_GAP);
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .w(px(SWITCH_WIDTH))
-                    .h(px(SWITCH_HEIGHT))
-                    .px(px(THUMB_GAP))
-                    .rounded_full()
-                    .bg(style::hsla(self.state.color(color)))
-                    .when(is_on != self.is_rtl(), |track| track.justify_end())
-                    .child(div().size(thumb).rounded_full().bg(white()).shadow_sm())
-                    .into_any_element()
+                switch(is_on, style::hsla(self.state.color(color))).into_any_element()
             }
             ToggleStyle::Checkbox { bindings } => {
                 let binding = if is_on {
@@ -67,8 +50,17 @@ impl SceneView {
                     .into_any_element()
             }
         };
+        let role = match (&view.kind, style) {
+            (ViewKind::RadioInput(_), _) => Role::RadioButton,
+            (_, ToggleStyle::Switch { .. }) => Role::Switch,
+            (_, ToggleStyle::Checkbox { .. }) => Role::CheckBox,
+        };
         let mut frame = Frame::column(vec![control]).with_role(role);
-        frame.layout = frame.layout.items_center().justify_center();
+        frame.layout = match style {
+            ToggleStyle::Checkbox { .. } => frame.layout.items_center().justify_center(),
+            ToggleStyle::Switch { .. } if self.is_rtl() => frame.layout.items_end(),
+            ToggleStyle::Switch { .. } => frame.layout.items_start(),
+        };
         frame.toggled = Some(is_on);
         if let Some(name) = self.name_from_label(view, LabelRelation::Labels) {
             frame.name = Name::Else(name);
@@ -88,7 +80,8 @@ impl SceneView {
         let mut children = self.draw_backdrops(view.id, &toggle.backgrounds, inside, cx);
         children.extend(self.draw(&toggle.view, inside, window, cx));
         let mut frame = Frame::column(children).with_role(match toggle.kind {
-            ToggleLayoutKind::Basic { .. } | ToggleLayoutKind::Checkbox { .. } => Role::CheckBox,
+            ToggleLayoutKind::Basic { .. } => Role::Switch,
+            ToggleLayoutKind::Checkbox { .. } => Role::CheckBox,
             ToggleLayoutKind::Radio { .. } | ToggleLayoutKind::Score { .. } => Role::RadioButton,
         });
         frame.toggled = Some(self.state.is_selected(view.id));
@@ -166,6 +159,7 @@ impl SceneView {
             slot.width = Extent::Part(1.);
         }
         let mut frame = Frame::column(vec![squares.into_any_element()]).with_role(Role::RadioGroup);
+        frame.layout = self.dim_when_off(frame.layout, view.id);
         if let Some(name) = self.name_from_label(view, LabelRelation::Labels) {
             frame.name = Name::Else(name);
         }
@@ -184,6 +178,8 @@ impl SceneView {
             .aria_label(score.to_string())
             .debug_selector(|| format!("score-{score}"))
             .disabled(!self.state.is_enabled(node))
+            // The score is dimmed as a whole.
+            .opacity(1.)
             .focus_ring(self.focus_ring())
             .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -215,6 +211,26 @@ impl SceneView {
 }
 
 const MOST_SCORES: usize = 100;
+
+/// The figure of the Web SDK. It fills the thumb while it is on, and the track
+/// while it is off, and draws the other part as a line.
+fn switch(is_on: bool, color: Hsla) -> Div {
+    let thumb = div().absolute().top(px(6.)).size(px(20.)).rounded_full();
+    let track = div().absolute().top(px(10.)).w(px(14.)).h(px(12.));
+    let parts = if is_on {
+        let line = track.border_t_2().border_l_2().border_b_2();
+        [
+            line.left_0().rounded_l(px(6.)).border_color(color),
+            thumb.left(px(12.)).bg(color),
+        ]
+    } else {
+        [
+            thumb.left_0().border_2().border_color(color),
+            track.left(px(18.)).rounded_r(px(6.)).bg(color),
+        ]
+    };
+    div().flex_none().relative().size(px(32.)).children(parts)
+}
 
 fn score_id(node: NodeId, score: i64) -> ElementId {
     (part_id(node, "score"), score.to_string()).into()

@@ -186,6 +186,7 @@ impl SceneView {
             children.push(self.draw_alert(view.id));
         }
         let mut frame = Frame::column(children).with_role(Role::Group);
+        frame.layout = self.dim_when_off(frame.layout, view.id);
         frame.name = Name::Inside;
         self.frame(view, slot, frame, cx)
     }
