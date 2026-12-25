@@ -3,8 +3,23 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
+use url::Url;
 
 pub const RUNNER: &str = "gpui-window";
+
+/// Members that hold an address. It may lack a scheme, and then only the member tells it from any
+/// other text. An action is here under every name that the SDK takes for it.
+const ADDRESSES: [&str; 9] = [
+    "url",
+    "open_external_url_action",
+    "wallet_action",
+    "^u",
+    "^w",
+    "deep_link_action",
+    "^d",
+    "landing_page_action",
+    "^p",
+];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RunResult {
@@ -130,29 +145,48 @@ fn without_address(text: &str) -> &str {
         .map_or(text, |(before, _)| before)
 }
 
+/// What stays of a hidden address: its scheme, or `null` when it names none.
+fn scheme_of(address: &str) -> Value {
+    Url::parse(address).map_or(Value::Null, |url| url.scheme().into())
+}
+
 impl RunResult {
     /// The text of `result.json`. `secrets` never reach it: each one is replaced where it occurs,
-    /// also inside an error text or a URL. With `hide_urls`, no text goes on after the scheme of
-    /// an address.
+    /// also inside an error text or a URL. With `hide_urls`, only the scheme of an address stays,
+    /// and a text that mentions one ends there.
     pub fn to_json(&self, secrets: &[&str], hide_urls: bool) -> String {
         let mut result = serde_json::to_value(self).unwrap_or_else(
             |error| serde_json::json!({"runner": RUNNER, "stopped": format!("no result: {error}")}),
         );
-        change_texts(&mut result, &|text| without(text, secrets));
+        change_texts(&mut result, "", &|_, text| without(text, secrets).into());
         if hide_urls {
-            change_texts(&mut result, &|text| without_address(text).to_owned());
+            change_texts(&mut result, "", &|member, text| {
+                if ADDRESSES.contains(&member) {
+                    scheme_of(text)
+                } else {
+                    without_address(text).into()
+                }
+            });
         }
         format!("{result:#}\n")
     }
 }
 
-fn change_texts(value: &mut Value, change: &dyn Fn(&str) -> String) {
+/// Puts something else in the place of every text. `change` gets the name of the member that
+/// holds it, and the text.
+fn change_texts(value: &mut Value, member: &str, change: &dyn Fn(&str, &str) -> Value) {
     match value {
-        Value::String(text) => *text = change(text),
-        Value::Array(items) => items.iter_mut().for_each(|item| change_texts(item, change)),
-        Value::Object(members) => members
-            .values_mut()
-            .for_each(|member| change_texts(member, change)),
+        Value::String(text) => *value = change(member, text),
+        Value::Array(items) => {
+            for item in items {
+                change_texts(item, member, change);
+            }
+        }
+        Value::Object(members) => {
+            for (name, value) in members {
+                change_texts(value, name, change);
+            }
+        }
         _ => {}
     }
 }
@@ -344,5 +378,42 @@ mod tests {
             in_full["opened"][0]["url"],
             "https://example.com/a?user=user-1"
         );
+    }
+
+    #[test]
+    fn nothing_stays_of_a_hidden_address_that_names_no_scheme() {
+        let address = "/orders?user=user-1&back=https://example.com/";
+        let event = |event, detail| SceneEventRecord {
+            t_ms: 7,
+            event,
+            detail,
+        };
+        let result = RunResult {
+            opened: vec![Opened {
+                t_ms: 7,
+                url: address.into(),
+                target: None,
+            }],
+            scene_events: vec![
+                event("open_url", json!({"url": address})),
+                event(
+                    "run_actions",
+                    json!({"actions": {
+                        "open_external_url_action": address,
+                        "^d": address,
+                        "landing_page_action": {"url": address},
+                    }}),
+                ),
+            ],
+            ..result()
+        };
+
+        let hidden = written(&result, &[], true);
+
+        assert_eq!(
+            hidden["opened"],
+            json!([{"t_ms": 7, "url": null, "target": null}])
+        );
+        assert!(!hidden.to_string().contains("orders"), "{hidden:#}");
     }
 }

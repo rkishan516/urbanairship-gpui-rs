@@ -259,7 +259,7 @@ These steps are done in the window.
 - A scene tells the events `displayed`, `not_displayable`, `report`, `run_actions`, `set_attributes`, `register_channels`, `open_url`, `dismissed` and `removed`. The SDK adds `app_open_url` and `app_share`.
 - A text that a button copies is only in the `run_actions` of that button.
 - The token of the flow becomes `<token>` wherever it occurs in `result.json`.
-- With `--hide-urls` an address becomes its scheme, for example `https`, and the text after it is left out too.
+- With `--hide-urls` an address becomes its scheme, for example `https`, and `null` when it names none. A longer text that mentions an address ends after the scheme.
 - A `--scene` run lists only links in `opened`, because the SDK is what runs the action of a button.
 
 A tree has these members:
