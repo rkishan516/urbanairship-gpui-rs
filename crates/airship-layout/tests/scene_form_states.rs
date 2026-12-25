@@ -755,32 +755,125 @@ fn a_child_form_shows_its_answers_to_its_parent_once_it_is_handed_in() {
     );
 }
 
-/// Whatever the layout calls its answers, and also for an NPS form.
+/// What the layout calls its answers decides, not the type of the view. An NPS
+/// form that names no score is handed in without a result.
 #[test]
-fn a_form_is_handed_in_as_user_feedback() {
-    let layout = json!({
-        "type": "nps_form_controller", "identifier": "rating", "nps_identifier": "stars",
-        "response_type": "nps", "submit": "submit_event",
-        "view": column(vec![score("stars"), save()]),
-    });
-    let mut stage = Stage::waiting(layout);
-    stage.send(SceneEvent::Displayed);
-    assert_eq!(
-        stage.take_reports()[1],
-        json!(["in_app_form_display", {
-            "form_identifier": "rating", "form_type": "form", "form_response_type": "nps",
-        }])
-    );
-    choose_score(&mut stage, "stars", 9);
-    stage.tap("save");
-    stage.wait(1.0);
-    assert_eq!(
-        form_result(&mut stage),
-        json!({ "forms": { "rating": {
-            "type": "form", "response_type": "user_feedback",
-            "children": { "stars": { "type": "score", "value": 9 } },
-        } } })
-    );
+fn a_form_is_handed_in_as_what_its_response_type_says() {
+    let feedback = json!({ "type": "form", "response_type": "user_feedback" });
+    let nps = json!({ "type": "nps", "response_type": "nps", "score_id": "stars" });
+    for (kind, said, result) in [
+        ("form_controller", json!({}), Some(&feedback)),
+        (
+            "form_controller",
+            json!({ "response_type": "user_feedback" }),
+            Some(&feedback),
+        ),
+        (
+            "form_controller",
+            json!({ "response_type": "nps", "nps_identifier": "stars" }),
+            None,
+        ),
+        (
+            "nps_form_controller",
+            json!({ "nps_identifier": "stars" }),
+            Some(&feedback),
+        ),
+        (
+            "nps_form_controller",
+            json!({ "response_type": "user_feedback", "nps_identifier": "stars" }),
+            Some(&feedback),
+        ),
+        (
+            "nps_form_controller",
+            json!({ "response_type": "nps", "nps_identifier": "stars" }),
+            Some(&nps),
+        ),
+        (
+            "nps_form_controller",
+            json!({ "response_type": "nps" }),
+            None,
+        ),
+    ] {
+        let survey = json!({
+            "type": kind, "identifier": "survey", "submit": "submit_event",
+            "view": column(vec![score("stars"), save()]),
+        });
+        let mut stage = Stage::waiting(with(survey, said.clone()));
+        stage.send(SceneEvent::Displayed);
+        let shown = stage.take().into_iter().find_map(|it| match it {
+            SceneEffect::Report {
+                report, context, ..
+            } => (report.event_type() == "in_app_form_display")
+                .then(|| [report.body(), Value::Object(context.to_json())]),
+            _ => None,
+        });
+        let [display, context] = shown.unwrap();
+        let form_type = match said["response_type"].as_str() {
+            Some("nps") => "nps",
+            _ => "form",
+        };
+        assert_eq!(display["form_type"], form_type, "{kind} {said}");
+        assert_eq!(display["form_response_type"], said["response_type"]);
+        assert_eq!(context["form"]["type"], form_type, "{kind} {said}");
+        choose_score(&mut stage, "stars", 9);
+        stage.tap("save");
+        stage.wait(1.0);
+        assert_eq!(form_status(&stage, "save"), FormStatus::Submitted);
+        let reports = stage.take_reports();
+        let handed_in = reports.iter().find(|it| it[0] == "in_app_form_result");
+        let stars = json!({ "children": { "stars": { "type": "score", "value": 9 } } });
+        assert_eq!(
+            handed_in.map(|it| it[1]["forms"]["survey"].clone()),
+            result.map(|it| with(it.clone(), stars)),
+            "{kind} {said}"
+        );
+    }
+}
+
+/// Here the view decides, and the words of the layout stay.
+#[test]
+fn a_child_form_that_names_its_score_is_an_nps_form_to_its_parent() {
+    for (kind, said, result) in [
+        ("form_controller", json!({}), json!({ "type": "form" })),
+        (
+            "form_controller",
+            json!({ "response_type": "nps", "nps_identifier": "stars" }),
+            json!({ "type": "form", "response_type": "nps" }),
+        ),
+        (
+            "nps_form_controller",
+            json!({ "nps_identifier": "stars" }),
+            json!({ "type": "nps", "score_id": "stars" }),
+        ),
+        (
+            "nps_form_controller",
+            json!({ "response_type": "user_feedback", "nps_identifier": "stars" }),
+            json!({ "type": "nps", "response_type": "user_feedback", "score_id": "stars" }),
+        ),
+        (
+            "nps_form_controller",
+            json!({ "response_type": "nps" }),
+            json!({ "type": "form", "response_type": "nps" }),
+        ),
+    ] {
+        let done = button("done", json!({ "button_click": ["form_submit"] }));
+        let child = json!({
+            "type": kind, "identifier": "child", "view": column(vec![score("stars"), done]),
+        });
+        let views = vec![with(child, said.clone()), save()];
+        let mut stage = Stage::new(form("on_demand", views));
+        choose_score(&mut stage, "stars", 9);
+        stage.tap("done");
+        stage.wait(1.0);
+        stage.tap("save");
+        stage.wait(1.0);
+        let stars = json!({ "children": { "stars": { "type": "score", "value": 9 } } });
+        assert_eq!(
+            form_result(&mut stage)["forms"]["survey"]["children"]["child"],
+            with(result, stars),
+            "{kind} {said}"
+        );
+    }
 }
 
 #[test]

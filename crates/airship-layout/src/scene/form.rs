@@ -98,18 +98,22 @@ impl Form {
         }
     }
 
-    /// How events name the form. The Web SDK calls an NPS form `form` there.
+    /// How events name the form. The Web SDK goes by the response type alone,
+    /// whatever the type of the view is.
     pub fn info(&self) -> FormInfo {
         FormInfo {
             identifier: self.identifier.clone(),
-            form_type: FormKind::Form.as_str(),
+            form_type: match self.response_type.as_deref() {
+                Some("nps") => "nps",
+                _ => "form",
+            },
             response_type: self.response_type.clone(),
         }
     }
 
     fn score_id(&self) -> Option<String> {
         match &self.kind {
-            FormKind::Nps { score_id } => Some(score_id.clone()),
+            FormKind::Nps { score_id } => score_id.clone(),
             FormKind::Form => None,
         }
     }
@@ -344,14 +348,7 @@ impl SceneState {
 
     /// Hands in the answers of a form that is valid.
     pub(super) fn submit_form(&mut self, form: usize, origin: &Origin) {
-        let mut result = self.form_result(form, Reader::Airship);
-        // The Web SDK hands every form in under these words, whatever its
-        // layout says. Child forms inside keep their own.
-        result.form = FormInfo {
-            response_type: Some("user_feedback".into()),
-            ..self.forms[form].info()
-        };
-        result.score_id = None;
+        let result = self.report_of(form);
         self.forms[form].status = FormStatus::Submitted;
         if self.forms[form].is_child {
             // The parent picks the answers up when it is submitted itself.
@@ -360,13 +357,29 @@ impl SceneState {
         let mut attributes = Vec::new();
         let mut channels = Vec::new();
         self.collect(form, &mut attributes, &mut channels);
-        self.report(Report::FormSubmitted(result), origin);
+        if let Some(result) = result {
+            self.report(Report::FormSubmitted(result), origin);
+        }
         if !attributes.is_empty() {
             self.effects.push(SceneEffect::SetAttributes(attributes));
         }
         if !channels.is_empty() {
             self.effects.push(SceneEffect::RegisterChannels(channels));
         }
+    }
+
+    /// What Airship is told about a form that reports by itself. The Web SDK
+    /// knows two kinds of report, and has none for an NPS form that names no
+    /// score.
+    fn report_of(&self, form: usize) -> Option<FormResult> {
+        let mut result = self.form_result(form, Reader::Airship);
+        result.form = self.forms[form].info();
+        if result.form.form_type == "nps" {
+            return result.score_id.is_some().then_some(result);
+        }
+        result.form.response_type = Some("user_feedback".into());
+        result.score_id = None;
+        Some(result)
     }
 
     /// The answers that count and are right.
@@ -395,12 +408,13 @@ impl SceneState {
             details.extend(detail.map(|it| (identifier.clone(), it)));
             answers.insert(identifier, answer);
         }
+        let score_id = it.score_id();
         FormResult {
             form: FormInfo {
-                form_type: it.kind.as_str(),
+                form_type: if score_id.is_some() { "nps" } else { "form" },
                 ..it.info()
             },
-            score_id: it.score_id(),
+            score_id,
             answers,
             details,
         }

@@ -242,7 +242,9 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 
 | Member | Meaning |
 | --- | --- |
-| `identifier`, `response_type`, `nps_identifier` | copied into reports; the last names the score input |
+| `identifier` | the name of the form in reports |
+| `response_type` | `nps` makes the reports of a form say `nps`, anything else or nothing `form`, whatever the type of its view is |
+| `nps_identifier` | the score input of an `nps_form_controller`, reported as `score_id` |
 | `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. |
 | `validation_mode.type` | `immediate` (default) or `on_demand`, see below |
 | `form_enabled` | what the inputs need to stay usable |
@@ -311,12 +313,15 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
-| `in_app_form_display` | `form_identifier`, `form_type` (always `form`, as on web), `form_response_type` |
-| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}`, whatever type and `response_type` the layout has, as on web |
+| `in_app_form_display` | `form_identifier`, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
+| `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}`, or `"type": "nps", "response_type": "nps", "score_id": "rating"` |
+
+As on web, a form with another `response_type`, or with none, is reported under `user_feedback`. A
+form with the `response_type` `nps` that names no score is submitted without this event.
 
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
-form with the `response_type` of its layout, and is of the type `nps` with a `score_id` if it has a score.
+form with the `response_type` of its layout. It is of the type `nps` with a `score_id` if it names a score.
 A text with `redact_input` is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
 An email or SMS child whose address the form registers also has `registration`. It holds the options
 that go into `RegisterChannels`, which are the `email_registration` after the overrides of the form

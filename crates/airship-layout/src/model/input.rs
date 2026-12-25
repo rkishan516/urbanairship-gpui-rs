@@ -54,13 +54,13 @@ pub enum FormKind {
     #[serde(rename = "nps_form_controller")]
     Nps {
         /// Identifier of the score input that holds the rating.
-        #[serde(rename = "nps_identifier")]
-        score_id: String,
+        #[serde(default, rename = "nps_identifier", deserialize_with = "lossy::field")]
+        score_id: Option<String>,
     },
 }
 
 impl FormKind {
-    /// The value of `form_type` and `type` in reports.
+    /// The value of `type` in the state that views see.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Form => "form",

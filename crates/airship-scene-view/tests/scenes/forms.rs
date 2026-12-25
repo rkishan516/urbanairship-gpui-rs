@@ -201,9 +201,8 @@ fn the_label_of_a_field_names_it(cx: &mut TestAppContext) {
     assert_eq!(scene.names_of("ComboBox"), ["Cabin"]);
 }
 
-/// Web SDK 2.25.2 calls only a form inside another one `nps` and names its score.
 #[gpui::test]
-fn a_form_that_asks_for_a_score_is_handed_in_like_any_other(cx: &mut TestAppContext) {
+fn an_nps_survey_is_handed_in_with_the_name_of_its_score(cx: &mut TestAppContext) {
     let score = json!({
         "type": "score", "identifier": "rating", "required": true,
         "style": {
@@ -215,7 +214,7 @@ fn a_form_that_asks_for_a_score_is_handed_in_like_any_other(cx: &mut TestAppCont
     });
     let view = json!({
         "type": "nps_form_controller", "identifier": "survey", "nps_identifier": "rating",
-        "submit": "submit_event",
+        "response_type": "nps", "submit": "submit_event",
         "view": list("vertical", vec![
             sized(json!("100%"), json!(40), score), sized(json!(100), json!(40), submit()),
         ]),
@@ -228,8 +227,9 @@ fn a_form_that_asks_for_a_score_is_handed_in_like_any_other(cx: &mut TestAppCont
     assert_eq!(
         scene.reports()[1][1]["forms"]["survey"],
         json!({
-            "type": "form",
-            "response_type": "user_feedback",
+            "type": "nps",
+            "response_type": "nps",
+            "score_id": "rating",
             "children": { "rating": { "type": "score", "value": 9 } },
         })
     );
