@@ -865,6 +865,11 @@ fn a_child_form_that_names_its_score_is_an_nps_form_to_its_parent() {
         choose_score(&mut stage, "stars", 9);
         stage.tap("done");
         stage.wait(1.0);
+        let in_state = match result["type"].as_str() {
+            Some("nps") => "nps_form",
+            _ => "form",
+        };
+        assert_eq!(answers(&stage, "save")["child"]["type"], in_state);
         stage.tap("save");
         stage.wait(1.0);
         let stars = json!({ "children": { "stars": { "type": "score", "value": 9 } } });

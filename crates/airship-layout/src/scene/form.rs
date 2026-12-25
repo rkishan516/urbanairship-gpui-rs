@@ -111,13 +111,6 @@ impl Form {
         }
     }
 
-    fn score_id(&self) -> Option<String> {
-        match &self.kind {
-            FormKind::Nps { score_id } => score_id.clone(),
-            FormKind::Form => None,
-        }
-    }
-
     /// An immediate form validates itself while the user types. Any other
     /// change takes the last validation back, with the taps that wait for it.
     pub fn input_changed(&mut self, is_text: bool, now: Duration) {
@@ -408,13 +401,12 @@ impl SceneState {
             details.extend(detail.map(|it| (identifier.clone(), it)));
             answers.insert(identifier, answer);
         }
-        let score_id = it.score_id();
         FormResult {
             form: FormInfo {
-                form_type: if score_id.is_some() { "nps" } else { "form" },
+                form_type: it.kind.as_str(),
                 ..it.info()
             },
-            score_id,
+            score_id: it.kind.score_id().map(str::to_owned),
             answers,
             details,
         }
@@ -513,14 +505,14 @@ impl SceneState {
             if let Input::ChildForm(child) = field.input {
                 let mut result = self.form_result(child, Reader::Views).to_json();
                 payload["value"] = json!({ "children": result["children"].take() });
-                if let FormKind::Nps { .. } = self.forms[child].kind {
+                if self.forms[child].kind.score_id().is_some() {
                     payload["type"] = "nps_form".into();
                 }
             }
             field.enter(&mut children, payload);
         }
         let mut data = json!({ "type": form.kind.as_str(), "children": children });
-        if let Some(score_id) = form.score_id() {
+        if let Some(score_id) = form.kind.score_id() {
             data["score_id"] = score_id.into();
         }
         json!({ "data": data, "status": { "type": self.form_status_of(index).as_str() } })

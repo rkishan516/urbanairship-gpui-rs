@@ -60,11 +60,20 @@ pub enum FormKind {
 }
 
 impl FormKind {
+    /// The score input that holds the rating. An NPS form that names none is a
+    /// form like any other.
+    pub fn score_id(&self) -> Option<&str> {
+        match self {
+            Self::Form => None,
+            Self::Nps { score_id } => score_id.as_deref(),
+        }
+    }
+
     /// The value of `type` in the state that views see.
     pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Form => "form",
-            Self::Nps { .. } => "nps",
+        match self.score_id() {
+            Some(_) => "nps",
+            None => "form",
         }
     }
 }
