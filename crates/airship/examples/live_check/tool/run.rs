@@ -740,7 +740,11 @@ impl Run<'_> {
             }
             Action::PreferenceCenterGet(id) => {
                 let center = within(sdk.preference_centers().get(id)).await?;
-                let found = if center.is_some() { "found" } else { "not there" };
+                let found = if center.is_some() {
+                    "found"
+                } else {
+                    "not there"
+                };
                 return Ok(Some(found.to_owned()));
             }
             Action::Wait(time) => tokio::time::sleep(*time).await,

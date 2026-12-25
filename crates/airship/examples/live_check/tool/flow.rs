@@ -418,7 +418,8 @@ fn tag_edits(step: &Members) -> Result<Vec<TagEdit>, String> {
             .iter()
             .map(|(group, value)| {
                 let members = Members::of(value);
-                let members = members.ok_or_else(|| format!("group {group:?} must be an object"))?;
+                let members =
+                    members.ok_or_else(|| format!("group {group:?} must be an object"))?;
                 edit(group.clone(), &members)
             })
             .collect(),
@@ -746,7 +747,12 @@ mod tests {
             panic!("not one group");
         };
         assert_eq!(
-            (&edit.group[..], &edit.set, edit.add.len(), edit.remove.len()),
+            (
+                &edit.group[..],
+                &edit.set,
+                edit.add.len(),
+                edit.remove.len()
+            ),
             ("device", &None, 1, 1)
         );
         let groups: Vec<&str> = tag_edits(7).iter().map(|edit| &edit.group[..]).collect();
