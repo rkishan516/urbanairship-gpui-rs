@@ -5,7 +5,7 @@
 mod support;
 
 use airship_layout::environment::Environment;
-use airship_layout::model::{NodeId, Rgba, View, ViewKind};
+use airship_layout::model::{AsyncViewAuth, AsyncViewRequest, NodeId, Rgba, View, ViewKind};
 use airship_layout::scene::{
     AsyncViewError, AsyncViewPhase, SceneEffect, SceneEvent, Swipe, VideoPlayback,
 };
@@ -185,6 +185,47 @@ fn content_replaces_the_placeholder_when_it_arrives() {
         json!(true),
         "new views join the state"
     );
+}
+
+#[test]
+fn a_request_is_read_as_far_as_the_web_reads_it() {
+    let asks_for = |request: Value| {
+        let view: View = serde_json::from_value(async_view(json!({ "request": request }))).unwrap();
+        let ViewKind::AsyncViewController(view) = view.kind else {
+            panic!("refused: {:?}", view.kind);
+        };
+        let AsyncViewRequest::Content { url, auth } = view.request;
+        (url, auth)
+    };
+    let url = "https://example.com/offer.json";
+    let whole = (url.to_owned(), None);
+    assert_eq!(asks_for(json!({ "url": url })), whole);
+    for kind in [json!(null), json!("odd"), json!(5)] {
+        assert_eq!(asks_for(json!({ "type": kind, "url": url })), whole);
+    }
+    for none in [json!(null), json!(""), json!(false), json!(0)] {
+        let request = json!({ "type": "content", "url": url, "auth": none });
+        assert_eq!(asks_for(request), whole);
+    }
+    assert_eq!(
+        asks_for(json!({ "url": url, "auth": "channel" })),
+        (url.to_owned(), Some(AsyncViewAuth::Channel))
+    );
+
+    let nothing = (String::new(), None);
+    for auth in [json!("odd"), json!(5), json!({}), json!(true)] {
+        let request = json!({ "type": "content", "url": url, "auth": auth });
+        assert_eq!(asks_for(request), nothing, "web cannot sign it either");
+    }
+    for request in [
+        json!({}),
+        json!({ "url": 5 }),
+        json!([]),
+        json!("odd"),
+        json!(true),
+    ] {
+        assert_eq!(asks_for(request), nothing);
+    }
 }
 
 #[test]

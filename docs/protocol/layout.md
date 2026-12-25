@@ -200,7 +200,7 @@ not know. Both was measured with a picture that loads. A video that has no fit l
 ### Views that lack a part
 
 Web SDK 2.25.2 shows a scene in spite of these gaps, and so does this. Null counts as absent. The table was
-measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 241 cases.
+measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 261 cases.
 
 | Without | Shows |
 | --- | --- |
@@ -209,7 +209,8 @@ measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 2
 | `type` or `icon` of the picture of an `image_button` | the button, empty |
 | the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
 | `url` of a `web_view` or a video | an empty place. The host is not asked for it. |
-| `type` or `url` in the `request` of an `async_view_controller` | the `placeholder`, as after a failed request |
+| `type` in the `request` of an `async_view_controller` | the content of its `url` |
+| `url` in that `request`, or with an `auth` of another name | the `placeholder`, as after a failed request |
 | `type` in the `source` or `style` of a `story_indicator` | as `current_page`, `linear_progress` |
 | `type` in the `style` of a `score` or a `radio_input` | as `number_range`, `checkbox`. The `style` of a `checkbox` and a `toggle` needs it. |
 | `reporting_value` of a `checkbox_toggle_layout` or an option of a dropdown | an answer of null |
@@ -483,7 +484,7 @@ handed in last, also for a tap inside another one, as on web. The button of a ta
 layout. `auth` is `app`, `channel` or `contact`. Web waits 60 s, and tries again only after a server
 error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10 s, unless
 `retry` says otherwise. When the host cannot supply the credentials, answer
-`AsyncViewError::Client`.
+`AsyncViewError::Client`, and also for an empty address, which stands for a `request` without a usable `url`.
 
 ## Label markdown
 

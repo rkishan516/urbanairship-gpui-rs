@@ -280,6 +280,26 @@
     {"base": "label", "at": "/text_appearance/color/default", "shows": false},
     {"base": "dropdown", "at": "/view/items/0/view/options/options/0/label", "to": null, "shows": true},
     {"base": "web_view", "at": "/items/0/view/url", "to": "", "shows": true},
-    {"base": "dropdown", "at": "/view/items/0/view/options", "to": [{"reporting_value": "o", "label": "O"}], "shows": false}
+    {"base": "dropdown", "at": "/view/items/0/view/options", "to": [{"reporting_value": "o", "label": "O"}], "shows": false},
+    {"base": "async", "at": "/request/type", "to": 5, "shows": true},
+    {"base": "async", "at": "/request/url", "to": 5, "shows": true},
+    {"base": "async", "at": "/request/url", "to": {}, "shows": true},
+    {"base": "async", "at": "/request/url", "to": "", "shows": true},
+    {"base": "async", "at": "/request/url", "to": "odd", "shows": true},
+    {"base": "async", "at": "/request", "to": 5, "shows": true},
+    {"base": "async", "at": "/request", "to": "odd", "shows": true},
+    {"base": "async", "at": "/request", "to": [], "shows": true},
+    {"base": "async", "at": "/request", "to": {}, "shows": true},
+    {"base": "async", "at": "/request", "to": true, "shows": true},
+    {"base": "async", "at": "/request/auth", "to": null, "shows": true},
+    {"base": "async", "at": "/request/auth", "to": "", "shows": true},
+    {"base": "async", "at": "/request/auth", "to": false, "shows": true},
+    {"base": "async", "at": "/request/auth", "to": "app", "shows": true},
+    {"base": "async", "at": "/request/auth", "to": "channel", "shows": true},
+    {"base": "async", "at": "/request/auth", "to": "contact", "shows": true},
+    {"base": "async", "at": "/request/auth", "to": "odd", "shows": true},
+    {"base": "async", "at": "/request/auth", "to": 5, "shows": true},
+    {"base": "async", "at": "/request/auth", "to": {}, "shows": true},
+    {"base": "async", "at": "/request/auth", "to": true, "shows": true}
   ]
 }

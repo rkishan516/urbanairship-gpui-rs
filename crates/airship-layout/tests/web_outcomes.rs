@@ -46,13 +46,18 @@ fn changed(mut view: Value, case: &Case) -> Value {
     let Some(at) = &case.at else {
         return view;
     };
-    if let Some(to) = &case.to {
-        let part = view.pointer_mut(at);
-        *part.unwrap_or_else(|| panic!("nothing to change: {case:?}")) = to.clone();
-    } else {
-        let (parent, key) = at.rsplit_once('/').unwrap();
-        let parent = view.pointer_mut(parent).unwrap().as_object_mut().unwrap();
-        parent.remove(key).unwrap();
+    let (parent, key) = at.rsplit_once('/').unwrap();
+    match (view.pointer_mut(parent), &case.to) {
+        (Some(Value::Object(parent)), Some(to)) => {
+            parent.insert(key.into(), to.clone());
+        }
+        (Some(Value::Array(parent)), Some(to)) => {
+            parent[key.parse::<usize>().unwrap()] = to.clone();
+        }
+        (Some(Value::Object(parent)), None) => {
+            parent.remove(key).unwrap();
+        }
+        _ => panic!("nothing to change: {case:?}"),
     }
     view
 }

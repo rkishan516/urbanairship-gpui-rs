@@ -374,13 +374,24 @@ pub struct AsyncViewController {
     pub placeholder: Arc<View>,
 }
 
+/// Web reads a `url` whatever the `type`, and takes a false `auth` for none. What it cannot sign it
+/// does not ask for.
 fn request<'de, D: Deserializer<'de>>(deserializer: D) -> Result<AsyncViewRequest, D::Error> {
-    let object: Map<String, Value> = Map::deserialize(deserializer)?;
-    let request = serde_json::from_value(Value::Object(object));
-    Ok(request.unwrap_or(AsyncViewRequest::Content {
-        url: String::new(),
-        auth: None,
-    }))
+    let request = Value::deserialize(deserializer)?;
+    if request.is_null() {
+        return Err(D::Error::custom("no request"));
+    }
+    let auth = match &request["auth"] {
+        Value::Null | Value::Bool(false) => Some(None),
+        Value::String(it) if it.is_empty() => Some(None),
+        Value::Number(it) if it.as_f64() == Some(0.0) => Some(None),
+        auth => AsyncViewAuth::deserialize(auth).ok().map(Some),
+    };
+    let url = request["url"].as_str().filter(|_| auth.is_some());
+    Ok(AsyncViewRequest::Content {
+        url: url.unwrap_or_default().to_owned(),
+        auth: auth.flatten(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
