@@ -1,9 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::PushMessage;
-use airship_ui::{Button, ImageFit, RemoteImage, Scheme};
+use airship_ui::{Button, ImageFit, ImageState, RemoteImage, Scheme};
 use gpui::{
-    Animation, AnimationExt, AppContext, Context, Entity, FocusHandle, FontWeight, Hsla,
+    Animation, AnimationExt, App, AppContext, Context, Entity, FocusHandle, FontWeight, Hsla,
     IntoElement, Pixels, Point, Role, SharedString, accesskit::Live, div, ease_out_quint,
     prelude::*, px, rgb,
 };
@@ -150,8 +150,8 @@ impl Card {
                     .text_color(colors.secondary)
                     .child(gpui::text!(SharedString::from(alert))),
             );
-        let icon = self.icon.clone();
-        let image = self.image.clone();
+        let icon = unless_failed(&self.icon, cx);
+        let image = unless_failed(&self.image, cx);
         Button::new("open")
             .debug_selector(|| "airship-notification-open".into())
             .flex_1()
@@ -204,6 +204,12 @@ impl Card {
             .border_color(colors.border)
             .children(buttons)
     }
+}
+
+/// In a browser, a picture that cannot be loaded leaves no gap in the notification.
+fn unless_failed(picture: &Option<Entity<RemoteImage>>, cx: &App) -> Option<Entity<RemoteImage>> {
+    let picture = picture.clone();
+    picture.filter(|picture| picture.read(cx).state() != ImageState::Failed)
 }
 
 fn picture(url: String, cx: &mut Context<Cards>) -> Entity<RemoteImage> {
