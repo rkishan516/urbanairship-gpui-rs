@@ -12,7 +12,7 @@ use airship_layout::model::AirshipLayout;
 use airship_layout::scene::{AsyncViewError, InputVerdict, SceneEvent, SceneState};
 use serde_json::{Value, json};
 use support::form::{form, submit, text};
-use support::stage::{Stage, column, with_state};
+use support::stage::Stage;
 
 /// The most seconds that a `Duration` takes from an `f64`.
 const LONGEST: f64 = 18_446_744_073_709_549_568.;
@@ -204,7 +204,8 @@ fn a_request_that_failed_is_due_again() {
     assert!(next(&stage).is_some());
 }
 
-fn banner(view: Value) -> SceneState {
+#[test]
+fn a_banner_is_due_until_it_is_gone() {
     let layout = AirshipLayout::from_value(json!({
         "version": 1,
         "presentation": {
@@ -215,15 +216,10 @@ fn banner(view: Value) -> SceneState {
                 "position": { "horizontal": "center", "vertical": "top" },
             },
         },
-        "view": view,
+        "view": button("still", json!({})),
     }))
     .unwrap();
-    SceneState::new(Arc::new(layout), Environment::default(), "seed")
-}
-
-#[test]
-fn a_banner_is_due_until_it_is_gone() {
-    let mut scene = banner(button("still", json!({})));
+    let mut scene = SceneState::new(Arc::new(layout), Environment::default(), "seed");
     assert_eq!(scene.next_deadline(), None);
     scene.apply(SceneEvent::Displayed);
     scene.apply(SceneEvent::Tick(Duration::from_secs(1)));
@@ -231,33 +227,4 @@ fn a_banner_is_due_until_it_is_gone() {
     scene.apply(SceneEvent::Tick(Duration::from_secs(2)));
     assert!(!scene.is_open());
     assert_eq!(scene.next_deadline(), None);
-}
-
-#[test]
-fn only_the_banner_and_its_pages_wait_while_the_user_holds_it() {
-    let action = json!({ "type": "set", "key": "a", "value": 1, "ttl_seconds": 6 });
-    let handlers = json!([{ "type": "tap", "state_actions": [action] }]);
-    let set = button("set", json!({ "event_handlers": handlers }));
-    let view = with_state(column(vec![set, pager(json!([page("one", &[2.])]))]));
-    let mut stage = Stage {
-        scene: banner(view),
-        effects: Vec::new(),
-    };
-    stage.send(SceneEvent::Displayed);
-    stage.tap("set");
-    stage.wait(1.);
-    assert_eq!(next(&stage), Some(1.), "the page");
-
-    stage.send(SceneEvent::BannerHeld { is_held: true });
-    assert_eq!(next(&stage), Some(5.), "the state");
-    stage.wait(10.);
-    assert_eq!(stage.state("set")["a"], Value::Null);
-    assert_eq!(next(&stage), None);
-
-    stage.send(SceneEvent::BannerHeld { is_held: false });
-    assert_eq!(next(&stage), Some(1.), "the page goes on");
-    stage.wait(1.);
-    assert_eq!(next(&stage), Some(1.), "and the banner");
-    stage.wait(1.);
-    assert!(!stage.scene.is_open());
 }

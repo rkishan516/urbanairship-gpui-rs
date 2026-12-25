@@ -122,13 +122,6 @@ pub enum SceneEvent {
         grid: NodeId,
         width: f64,
     },
-    /// The pointer came over a banner or the keyboard focus went into it, or
-    /// both are gone again. A banner that is held does not leave by itself, and
-    /// its pages do not move on. Everything else goes on, so keep on sending
-    /// `Tick`.
-    BannerHeld {
-        is_held: bool,
-    },
     /// A click on a banner, outside its buttons. Means something only when
     /// `SceneState::is_message_tappable` says so.
     MessageTapped,
@@ -153,7 +146,6 @@ impl SceneEvent {
             | Self::PageAccessibilityAction { .. }
             | Self::VideoPlayingChanged { .. }
             | Self::VideoMutedChanged { .. }
-            | Self::BannerHeld { .. }
             | Self::MessageTapped
             | Self::DismissRequested(_) => Cause::User,
             Self::Displayed

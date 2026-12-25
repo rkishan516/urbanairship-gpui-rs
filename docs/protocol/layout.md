@@ -37,7 +37,6 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 | shows the scene, or an embedded scene again | `Displayed` |
 | reaches `SceneState::next_deadline()`, or is about to send another event | `Tick(elapsed)`, the time on screen since the last one. To pause a scene, stop. |
 | draws the progress of a story | `Tick(elapsed)` about ten times a second |
-| sees the pointer or the keyboard focus come to a banner, or both leave it | `BannerHeld`. Then go on with `Tick`; only the banner's timeout and its pages wait. |
 | sees the window, theme or frame change | `EnvironmentChanged` |
 | closes on escape, outside click or swipe | `DismissRequested(Resolution::UserDismissed)` |
 | loads an image or video of a page | `MediaLoading`, later `MediaReady`. Optional; the page clock waits. |
@@ -45,8 +44,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 | finishes `ValidateInput` | `InputValidated`, with `Unavailable` when the check itself failed |
 | finishes `LoadAsyncView` | `AsyncViewLoaded` or `AsyncViewFailed` |
 
-A banner's own timeout is counted by `Tick`. After `SceneEffect::Dismiss` the scene ignores events.
-Effects after it, such as actions, still count.
+A banner's own timeout is counted by `Tick` and needs nothing from the host. After
+`SceneEffect::Dismiss` the scene ignores events. Effects after it, such as actions, still count.
 
 ## Document
 

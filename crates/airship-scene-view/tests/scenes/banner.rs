@@ -53,35 +53,29 @@ fn a_banner_leaves_after_its_time(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_pointer_keeps_a_banner(cx: &mut TestAppContext) {
+fn a_banner_leaves_on_time_under_the_pointer(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, top(json!({ "duration_seconds": 3 })));
     scene.wait(1.);
     let middle = scene.at("panel").center();
     scene.hover(middle);
-    scene.wait(10.);
-    assert!(scene.has("panel"));
-    scene.hover(point(px(5.), px(500.)));
-    scene.wait(1.5);
-    assert!(scene.has("panel"), "it counts on from where it stopped");
+    scene.wait(1.);
+    scene.start_drag(middle, point(px(0.), px(-3.)));
     scene.wait(1.5);
     assert!(scene.is_dismissed());
+    let expected = json!({ "type": "timed_out", "display_time": "3.000" });
+    assert_eq!(resolution(&mut scene), Some(expected));
 }
 
 #[gpui::test]
-fn a_banner_stays_while_it_has_the_keyboard(cx: &mut TestAppContext) {
+fn a_banner_leaves_on_time_with_the_keyboard_in_it(cx: &mut TestAppContext) {
     let extra = json!({ "duration_seconds": 3 });
     let view = column(vec![button("ok", json!({}))]);
     let mut scene = Scene::open(cx, layout(&banner("top", extra, view)));
     scene.press("tab");
     assert_eq!(scene.focused(), "ok label");
-    scene.wait(10.);
-    assert!(scene.has("panel"));
-    scene.press("shift-tab");
-    assert_eq!(scene.focused(), "Host");
-    scene.wait(2.5);
-    assert!(scene.has("panel"), "it counts on from where it stopped");
-    scene.wait(1.);
+    scene.wait(3.5);
     assert!(scene.is_dismissed());
+    assert_eq!(scene.focused(), "Host");
 }
 
 #[gpui::test]

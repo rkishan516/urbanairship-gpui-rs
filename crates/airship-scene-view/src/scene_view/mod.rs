@@ -140,10 +140,6 @@ impl SceneView {
         }
         let focus = cx.focus_handle();
         let mut subscriptions = vec![
-            cx.on_focus_in(&focus, window, Self::sync_clock),
-            cx.on_focus_out(&focus, window, |this, _, window, cx| {
-                this.sync_clock(window, cx);
-            }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 let environment = this.state.environment().clone();
                 this.set_environment(environment, window, cx);
