@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use airship_mock_server::MockServer;
@@ -71,6 +72,22 @@ impl Bench {
         extra: &[&str],
         change: impl FnOnce(&mut Env),
     ) -> Outcome {
+        self.start(flow, extra, change, std::future::pending())
+            .await
+    }
+
+    /// Runs the tool and interrupts it, as Ctrl+C does, when `stop` is over.
+    async fn run_until(&self, stop: impl Future<Output = ()>, flow: &Path) -> Outcome {
+        self.start(flow, &[], |_| {}, stop).await
+    }
+
+    async fn start(
+        &self,
+        flow: &Path,
+        extra: &[&str],
+        change: impl FnOnce(&mut Env),
+        stop: impl Future<Output = ()>,
+    ) -> Outcome {
         let dir = tempfile::tempdir_in(self.work.path()).unwrap();
         let mut env = BTreeMap::from([
             ("AIRSHIP_APP_KEY", self.server.app_key().to_owned()),
@@ -87,7 +104,8 @@ impl Bench {
         ];
         args.extend(extra.iter().map(|it| (*it).to_owned()));
         let mut printed = Vec::new();
-        let code = tool::cli(args, move |name| env.get(name).cloned(), &mut printed).await;
+        let env = move |name: &str| env.get(name).cloned();
+        let code = tool::cli(args, env, stop, &mut printed).await;
         Outcome {
             code,
             printed: String::from_utf8(printed).unwrap(),
@@ -938,6 +956,113 @@ async fn a_required_step_that_fails_stops_the_run() {
     assert_eq!(run.result()["stopped"], true);
     assert_eq!(result_failed(&run), 1);
     assert!(bench.server.named_users().is_empty());
+}
+
+/// The temporary install of a run that knows one of these contacts.
+fn install_of(contacts: &BTreeSet<String>) -> Option<PathBuf> {
+    let knows_one = |file: fs::DirEntry| {
+        let text = fs::read_to_string(file.path()).unwrap_or_default();
+        contacts.iter().any(|id| text.contains(id))
+    };
+    let mut dirs = fs::read_dir(std::env::temp_dir()).unwrap().flatten();
+    let install = dirs.find(|dir| {
+        dir.file_name().to_string_lossy().starts_with("live-check-")
+            && fs::read_dir(dir.path()).is_ok_and(|files| files.flatten().any(knows_one))
+    });
+    install.map(|dir| dir.path())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_interrupted_run_ends_in_order_and_says_at_which_step() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "interrupted",
+        json!(["contacts", "tags_and_attributes", "analytics"]),
+        json!([
+            {"op": "create"},
+            {"op": "event", "name": "app_opened", "properties": {}},
+            {"op": "wait", "ms": 1000},
+            {"op": "channel.tags", "group": "device", "set": ["one"]},
+            {"op": "contact.identify", "id": "${TEST_USER}"},
+        ]),
+    );
+    // The event leaves during the wait, and is still without an answer when the tags have theirs.
+    let late = Duration::from_millis(2500);
+    bench.server.delay_next("/warp9/", 1, late);
+    let mut install = None;
+    let stop = async {
+        let tags = "/api/channels/sdk/batch/*";
+        bench.server.wait_for_requests(tags, 1).await;
+        install = install_of(&bench.contact_ids());
+    };
+
+    let run = bench.run_until(stop, &flow).await;
+
+    assert_eq!(run.code, 1, "{}", run.printed);
+    assert_eq!(run.recorded(), bench.seen());
+    let result = run.result();
+    assert_eq!(result["interrupted"], "during step 3, channel.tags");
+    assert_eq!(result["stopped"], false);
+    let steps = run.steps();
+    assert_eq!(steps[3]["ok"], true);
+    assert_eq!(steps[4]["skipped"], true);
+    assert_eq!(steps[4]["note"], "not run: the run was interrupted");
+    assert!(bench.server.named_users().is_empty());
+    for told in [
+        "live_check: interrupted, shutting down the SDK",
+        "the run was interrupted during step 3, channel.tags: 1 step was not run",
+    ] {
+        assert!(run.printed.contains(told), "{}", run.printed);
+    }
+    let install = install.expect("a temporary install while the run goes on");
+    assert!(!install.exists(), "{} is left", install.display());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_step_that_is_interrupted_counts_as_failed() {
+    let bench = Bench::new().await;
+    let flow = bench.flow(
+        "interrupted-create",
+        json!(["contacts"]),
+        json!([{"op": "create"}, {"op": "channel.id"}]),
+    );
+    let channels = "/api/web-channels";
+    let late = Duration::from_millis(500);
+    bench.server.delay_next(channels, 1, late);
+    let stop = async {
+        bench.server.wait_for_requests(channels, 1).await;
+    };
+
+    let run = bench.run_until(stop, &flow).await;
+
+    assert_eq!(run.code, 1, "{}", run.printed);
+    assert_eq!(run.result()["interrupted"], "during step 0, create");
+    assert_eq!(result_failed(&run), 1);
+    let steps = run.steps();
+    assert_eq!(steps[0]["ok"], false);
+    assert_eq!(steps[0]["error"], "interrupted");
+    assert_eq!(steps[1]["skipped"], true);
+    // The answer came when the step was over.
+    let create = &run.requests("POST", channels)[0];
+    assert_eq!(create["status"], 201);
+    assert_eq!(run.step_of(&create["seq"]), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_is_interrupted_before_its_first_step_fails_too() {
+    let bench = Bench::new().await;
+    let steps = json!([{"op": "create"}, {"op": "channel.id"}]);
+    let flow = bench.flow("interrupted-start", json!(["contacts"]), steps);
+
+    let run = bench.run_until(std::future::ready(()), &flow).await;
+
+    assert_eq!(run.code, 1, "{}", run.printed);
+    assert_eq!(run.result()["interrupted"], "before the first step");
+    assert_eq!(result_failed(&run), 0);
+    assert!(run.steps().iter().all(|step| step["skipped"] == true));
+    assert!(bench.server.channels().is_empty());
+    let told = "the run was interrupted before the first step: 2 steps were not run";
+    assert!(run.printed.contains(told), "{}", run.printed);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -86,7 +86,7 @@ pub struct Lines {
 }
 
 impl Lines {
-    /// Written through at once: a run that is killed leaves the lines it had.
+    /// Written through at once, so that a run that is killed leaves every line pushed so far.
     pub fn push(&mut self, line: &impl Serialize) -> Result<(), String> {
         let text = serde_json::to_string(line).map_err(|error| error.to_string())?;
         writeln!(self.file, "{}", self.secret.clean(&text))

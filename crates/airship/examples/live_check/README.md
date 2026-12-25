@@ -36,7 +36,7 @@ The tool never prints the app token and never writes it to a file. [What the too
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Every step worked, every request got an answer with a status below 400, and the SDK shut down in order. A step that needs a window is skipped, and does not count as failed |
-| 1 | A step failed, a request was refused with status 400 or above or got no answer, or the SDK did not shut down in order |
+| 1 | A step failed, a request was refused with status 400 or above or got no answer, the run was interrupted, or the SDK did not shut down in order |
 | 2 | The tool could not run the flow. The arguments are wrong, a file cannot be read or written, the flow is not valid, a variable is missing, or the SDK refuses the configuration |
 
 A refused request counts even when the SDK recovers from it, as it does when the token of the contact has expired and it asks for a new one.
@@ -60,6 +60,17 @@ cargo run -p airship --example live_check -- --flow tools/flows/desktop-flow.jso
 ```
 
 The default data of the mock server has no automation that starts on the screen `home` or on the event `app_opened`. Step 16, `wait_for scene`, therefore fails, and the exit code is 1.
+
+## Stop a run
+
+Press Ctrl+C to end a run early. The tool starts no further step. It shuts down the SDK, writes every file, and removes the temporary install, as it does after the last step. This usually takes less than a second, and up to half a minute when the server does not answer. A second Ctrl+C does not make it faster.
+
+The exit code is 1. The tool prints at which step the run was interrupted, and `result.json` says so under `interrupted`. While it shuts down, the SDK sends the changes and events that are queued, but it gives up an open request for remote data. The tool lists such a request as one without an answer.
+
+If you end the tool in any other way, such as closing the terminal or killing the process, it cannot clean up. It leaves this behind:
+
+- In the output directory, only `requests.jsonl`. The file ends before the first request that was still open, so it also lacks later requests that have an answer.
+- In the temporary directory of your system, a directory whose name begins with `live-check-`, if the run had no `--storage`. It holds the token of the contact and its id. Delete it.
 
 ## Read what a run prints
 
@@ -264,7 +275,8 @@ Everything else stays as it is. That includes the id of the user and the attribu
 | `saved` | What `channel.id` saved |
 | `delegate_calls`, `ready_to_display`, `embedded` | See [the section about messages](#see-which-messages-would-be-on-screen) |
 | `failed` | The number of steps that ran and failed |
-| `stopped` | `true` when a required step failed |
+| `stopped` | `true` when the run stopped at a required step that failed |
+| `interrupted` | Where Ctrl+C ended the run, such as `during step 3, channel.tags`, or `null` |
 | `problems` | One object for each request that was refused or got no answer, and for a shutdown that did not work, with `step`, `op`, `seq`, `method`, `path`, `status`, and `error`. Outside of the steps, `step` is `null` and `op` is `(start)` or `(end)`. For the shutdown, only `op` and `error` have a value |
 | `schedules` | The schedules of the SDK's engine, with `id`, `name`, `group`, `state`, `states_seen`, `execution_count`, `priority`, `is_listed`, and `is_in_engine`. The tool reads them after each step, so `states_seen` misses a state that came and went within one step |
 | `before_first_step`, `after_last_step` | The requests of the rows `(start)` and `(end)` |

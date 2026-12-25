@@ -151,12 +151,15 @@ fn failures(report: &Report, console: &mut Console) {
         let error = step.error.as_deref().unwrap_or_default();
         console.line(format!("  {} {}: {error}", step.index, step.op));
     }
-    if report.stopped {
-        console.line(match not_run {
-            0 => "the run stopped there".to_owned(),
-            1 => "the run stopped there: 1 step after it was not run".to_owned(),
-            _ => format!("the run stopped there: {not_run} steps after it were not run"),
-        });
+    let rest = match not_run {
+        0 => String::new(),
+        1 => ": 1 step was not run".to_owned(),
+        _ => format!(": {not_run} steps were not run"),
+    };
+    if let Some(place) = &report.interrupted {
+        console.line(format!("the run was interrupted {place}{rest}"));
+    } else if report.stopped {
+        console.line(format!("the run stopped there{rest}"));
     }
 }
 

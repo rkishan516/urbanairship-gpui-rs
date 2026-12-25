@@ -27,21 +27,22 @@ usage: live_check --flow FILE --out DIR [--storage DIR]
 exit code:
   0  every step worked, every request got an answer with a status below 400, and the SDK
      shut down in order
-  1  a step failed, a request was refused or got no answer, or the SDK did not shut down
-     in order
+  1  a step failed, a request was refused or got no answer, the run was interrupted, or the
+     SDK did not shut down in order
   2  the flow could not be run";
 
 /// Runs the tool and returns its exit code. `env` is the environment that the flow reads its
-/// `${NAME}` values from.
+/// `${NAME}` values from. The run ends early, but in order, when `stop` is over.
 pub async fn cli(
     args: impl IntoIterator<Item = String>,
     env: impl Fn(&str) -> Option<String>,
+    stop: impl Future<Output = ()>,
     out: &mut dyn Write,
 ) -> u8 {
     // Made before the flow is read: an error in the flow may repeat what a variable holds.
     let secret = Secret::default();
     let mut console = Console::new(out, secret.clone());
-    match check(args, &env, secret, &mut console).await {
+    match check(args, &env, secret, stop, &mut console).await {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(error) => {
@@ -56,6 +57,7 @@ async fn check(
     args: impl IntoIterator<Item = String>,
     env: &dyn Fn(&str) -> Option<String>,
     secret: Secret,
+    stop: impl Future<Output = ()>,
     console: &mut Console<'_>,
 ) -> Result<bool, String> {
     let Some(args) = Args::read(args)? else {
@@ -77,7 +79,11 @@ async fn check(
             None => "as a fresh install".to_owned(),
         }
     ));
-    let report = run::run(&flow, args.storage.as_deref(), &output).await?;
+    let stop = async {
+        stop.await;
+        console.line("live_check: interrupted, shutting down the SDK");
+    };
+    let report = run::run(&flow, args.storage.as_deref(), &output, stop).await?;
     report::write(&report, &output)?;
     report::print(&report, &output, console);
     Ok(report.is_ok())

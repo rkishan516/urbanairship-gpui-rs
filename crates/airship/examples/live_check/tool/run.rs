@@ -5,6 +5,7 @@ use std::{
     fs,
     future::Future,
     path::{Path, PathBuf},
+    pin::{Pin, pin},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -64,6 +65,8 @@ pub struct Report {
     pub failed: usize,
     /// A required step failed, and the steps after it did not run.
     pub stopped: bool,
+    /// Where the run was interrupted. The steps after that did not run.
+    pub interrupted: Option<String>,
     /// What went wrong out of sight of the steps. Most calls only queue what the SDK sends
     /// later, so the step works although the server refuses the request.
     pub problems: Vec<Problem>,
@@ -189,7 +192,7 @@ pub struct Unshown {
 impl Report {
     /// Whether nothing went wrong, which is what the exit code tells.
     pub fn is_ok(&self) -> bool {
-        self.failed == 0 && self.problems.is_empty()
+        self.failed == 0 && self.problems.is_empty() && self.interrupted.is_none()
     }
 }
 
@@ -222,8 +225,14 @@ impl Problem {
 }
 
 /// Runs the flow. An error means that the tool could not run it or could not write what it
-/// found. A step that fails is not an error: the report tells of it.
-pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result<Report, String> {
+/// found. A step that fails is not an error: the report tells of it. When `stop` is over
+/// before the last step is, the steps that are left do not run, and the end is the same.
+pub async fn run(
+    flow: &Flow,
+    storage: Option<&Path>,
+    output: &Output,
+    stop: impl Future<Output = ()>,
+) -> Result<Report, String> {
     let home = Home::open(storage)?;
     let files = FileStorage::open(home.dir());
     let files = Arc::new(files.map_err(|error| format!("cannot open the storage: {error}"))?);
@@ -267,33 +276,46 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         embedded: Vec::new(),
         places: (0, BTreeSet::new()),
     };
+    let mut stop = pin!(stop);
+    let mut cut = None;
     // What the SDK sends on its own when it starts is not the doing of the first step.
-    run.follow().await;
+    if unless(stop.as_mut(), run.follow()).await.is_none() {
+        cut = Some(Cut::Interrupted("before the first step".to_owned()));
+    }
     let mut steps = Vec::new();
     // How many requests had started when each step began.
     let mut starts = Vec::new();
-    let mut stopped_at = None;
     for (index, step) in flow.steps.iter().enumerate() {
         starts.push(recorder.started());
         let t_ms = watch.ms();
         let begun = Instant::now();
-        let done = match stopped_at {
-            Some(at) => Done::not_run(at),
-            None => run.step(step).await,
+        let interrupted = || Cut::Interrupted(format!("during step {index}, {}", step.op));
+        let done = if let Some(cut) = &cut {
+            Done::not_run(cut)
+        } else if let Some(done) = unless(stop.as_mut(), run.step(step)).await {
+            done
+        } else {
+            cut = Some(interrupted());
+            Done::of(Err("interrupted".to_owned()))
         };
         let ms = millis(begun.elapsed());
-        if stopped_at.is_none() {
+        if cut.is_none() {
             let is_wait = matches!(
                 step.action,
                 Action::Wait(_) | Action::WaitFor { .. } | Action::Window
             );
-            if !is_wait {
-                run.follow().await;
+            let after = async {
+                if !is_wait {
+                    run.follow().await;
+                }
+                run.look().await;
+            };
+            if unless(stop.as_mut(), after).await.is_none() {
+                cut = Some(interrupted());
             }
-            run.look().await;
         }
         if !done.ok && step.is_required {
-            stopped_at.get_or_insert(index);
+            cut.get_or_insert(Cut::Failed(index));
         }
         steps.push(StepReport {
             index,
@@ -398,7 +420,11 @@ pub async fn run(flow: &Flow, storage: Option<&Path>, output: &Output) -> Result
         runner: RUNNER,
         site: flow.settings.site_label.clone(),
         failed: steps.iter().filter(|it| !it.ok && !it.skipped).count(),
-        stopped: stopped_at.is_some(),
+        stopped: matches!(cut, Some(Cut::Failed(_))),
+        interrupted: match cut {
+            Some(Cut::Interrupted(place)) => Some(place),
+            _ => None,
+        },
         problems,
         steps,
         saved,
@@ -479,6 +505,27 @@ async fn within<T>(call: impl Future<Output = airship::Result<T>>) -> Result<T, 
     }
 }
 
+/// What comes of `work`, or nothing when `stop` is over first.
+async fn unless<T>(
+    stop: Pin<&mut impl Future<Output = ()>>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        // Asked first, so that no step begins after the stop.
+        biased;
+        () = stop => None,
+        done = work => Some(done),
+    }
+}
+
+/// Why the steps that are left do not run.
+enum Cut {
+    /// This step had to work and did not.
+    Failed(usize),
+    /// The run was interrupted at this place.
+    Interrupted(String),
+}
+
 /// How a step ended.
 struct Done {
     ok: bool,
@@ -506,12 +553,16 @@ impl Done {
         }
     }
 
-    fn not_run(stopped_at: usize) -> Self {
+    fn not_run(cut: &Cut) -> Self {
+        let why = match cut {
+            Cut::Failed(step) => format!("step {step} had to work"),
+            Cut::Interrupted(_) => "the run was interrupted".to_owned(),
+        };
         Self {
             ok: false,
             skipped: true,
             error: None,
-            note: Some(format!("not run: step {stopped_at} had to work")),
+            note: Some(format!("not run: {why}")),
         }
     }
 }
@@ -856,6 +907,16 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn nothing_begins_after_the_stop() {
+        for _ in 0..20 {
+            let mut has_begun = false;
+            let work = async { has_begun = true };
+            let done = unless(pin!(std::future::ready(())), work).await;
+            assert_eq!((done, has_begun), (None, false));
+        }
+    }
 
     #[test]
     fn a_wait_for_idle_that_runs_out_says_what_was_in_the_way() {
