@@ -1,6 +1,6 @@
 //! What a page may do, by the address it has.
 
-use airship_gpui::layout::report::Resolution;
+use airship_gpui::{ActionOutcome, Error, layout::report::Resolution};
 use airship_webview::{
     UrlAllowList,
     bridge::{self, PageEnvironment},
@@ -122,19 +122,33 @@ fn an_action_that_a_call_names_twice_runs_twice() {
 }
 
 #[test]
-fn an_action_with_a_callback_runs_and_the_page_hears_of_it() {
-    let call = "uairship://run-action-cb/add_tags_action/%22a%22/ua-cb-1";
+fn an_action_with_a_callback_runs_and_the_page_hears_how_it_ended() {
+    let message = "uairship://run-action-cb/add_tags_action/%22a%22/ua-cb-1";
 
+    let requests = rules().requests(ALLOWED, message);
+    let [PageRequest::RunAction(call)] = requests.as_slice() else {
+        panic!("one action, got {requests:?}");
+    };
     assert_eq!(
-        rules().requests(ALLOWED, call),
-        [
-            PageRequest::RunActions(actions(json!({ "add_tags_action": "a" }))),
-            PageRequest::Answer(bridge::only_in(
-                ALLOWED,
-                &bridge::action_finished("ua-cb-1", None)
-            )),
-        ],
+        (call.name.as_str(), &call.argument),
+        ("add_tags_action", &json!("a"))
     );
+    let missing = Error::InvalidValue("no tag".into());
+    let failed = missing.to_string();
+    for (outcome, error) in [
+        (None, None),
+        (Some(ActionOutcome::Done), None),
+        (
+            Some(ActionOutcome::Unknown),
+            Some("Action add_tags_action not found"),
+        ),
+        (Some(ActionOutcome::Failed(missing)), Some(failed.as_str())),
+    ] {
+        assert_eq!(
+            call.answer(outcome.as_ref()),
+            bridge::only_in(ALLOWED, &bridge::action_finished("ua-cb-1", error)),
+        );
+    }
 }
 
 #[test]

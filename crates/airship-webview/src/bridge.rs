@@ -47,6 +47,8 @@ pub struct PageEnvironment {
     pub channel_id: Option<String>,
     pub app_key: Option<String>,
     pub named_user: Option<String>,
+    pub message_id: Option<String>,
+    pub message_title: Option<String>,
     /// The extras of the message that shows the page.
     pub message_extras: Option<Value>,
 }
@@ -198,6 +200,8 @@ pub fn page_script(page: &str, environment: &PageEnvironment) -> String {
         "channelId": environment.channel_id,
         "appKey": environment.app_key,
         "namedUser": environment.named_user,
+        "messageId": environment.message_id,
+        "messageTitle": environment.message_title,
         "messageExtras": environment.message_extras,
     });
     let script = format!("({BRIDGE})({});", script::literal(&environment));
@@ -261,8 +265,24 @@ const BRIDGE: &str = r##"function (environment) {
     getNamedUser: function () {
       return environment.namedUser;
     },
+    getMessageId: function () {
+      return environment.messageId;
+    },
+    getMessageTitle: function () {
+      return environment.messageTitle;
+    },
     getMessageExtras: function () {
       return environment.messageExtras;
+    },
+    // Known for a message of a message center only. Pages written for one call them too.
+    getUserId: function () {
+      return null;
+    },
+    getMessageSentDate: function () {
+      return null;
+    },
+    getMessageSentDateMS: function () {
+      return -1;
     },
     close: function () {
       send("uairship://close");

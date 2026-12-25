@@ -1,7 +1,7 @@
 //! The rules of a page that a message shows: whether its address may open, whether it gets the
 //! `UAirship` object, and which of its calls count.
 
-use airship_gpui::layout::report::Resolution;
+use airship_gpui::{ActionOutcome, layout::report::Resolution};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -16,10 +16,41 @@ pub enum PageRequest {
     Dismiss(Resolution),
     /// Run these actions together.
     RunActions(Map<String, Value>),
+    /// Run one action, then the script of [`ActionCall::answer`] in the page.
+    RunAction(ActionCall),
     /// Run this script in the page. It tells the page how an action ended.
     Answer(String),
     /// The named user of the contact, or `None` to reset the contact.
     SetNamedUser(Option<String>),
+}
+
+/// An action whose end the page wants to hear of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionCall {
+    pub name: String,
+    pub argument: Value,
+    /// The address of the document that asked.
+    source: String,
+    callback: String,
+}
+
+impl ActionCall {
+    /// The script that gives the callback of the page its answer: `null`, or the error.
+    ///
+    /// It does nothing in another document than the one that asked. Without an outcome the
+    /// action counts as done, because an app that runs actions its own way tells nothing.
+    pub fn answer(&self, outcome: Option<&ActionOutcome>) -> String {
+        let error = match outcome {
+            None | Some(ActionOutcome::Done) => None,
+            Some(ActionOutcome::Failed(error)) => Some(error.to_string()),
+            Some(ActionOutcome::Unknown) => Some(format!("Action {} not found", self.name)),
+        };
+        answer(&self.source, &self.callback, error.as_deref())
+    }
+}
+
+fn answer(source: &str, callback: &str, error: Option<&str>) -> String {
+    bridge::only_in(source, &bridge::action_finished(callback, error))
 }
 
 /// The page that a web view shows, noted when the page begins.
@@ -66,21 +97,15 @@ impl PageRules {
             .then(|| bridge::page_script(url, environment))
     }
 
-    /// What `message` asks for. `source` is the address of the document that posted it. An
-    /// answer runs in that document only.
+    /// What `message` asks for. `source` is the address of the document that posted it.
     pub fn requests(&self, source: &str, message: &str) -> Vec<PageRequest> {
         if !self.uses_bridge(source) {
             return Vec::new();
         }
         let commands = bridge::parse_command(message).unwrap_or_default();
-        let requests = commands.into_iter().flat_map(requests_of);
-        requests
-            .map(|request| match request {
-                PageRequest::Answer(script) => {
-                    PageRequest::Answer(bridge::only_in(source, &script))
-                }
-                other => other,
-            })
+        commands
+            .into_iter()
+            .flat_map(|command| requests_of(command, source))
             .collect()
     }
 
@@ -89,7 +114,7 @@ impl PageRules {
     }
 }
 
-fn requests_of(command: BridgeCommand) -> Vec<PageRequest> {
+fn requests_of(command: BridgeCommand, source: &str) -> Vec<PageRequest> {
     match command {
         BridgeCommand::Dismiss { button } => {
             let resolution = button.map_or(Resolution::UserDismissed, |button| {
@@ -107,18 +132,20 @@ fn requests_of(command: BridgeCommand) -> Vec<PageRequest> {
             name,
             argument: Some(argument),
             callback,
-        } => vec![
-            PageRequest::RunActions(Map::from_iter([(name, argument)])),
-            PageRequest::Answer(bridge::action_finished(&callback, None)),
-        ],
+        } => vec![PageRequest::RunAction(ActionCall {
+            name,
+            argument,
+            source: source.to_owned(),
+            callback,
+        })],
         BridgeCommand::RunAction {
             argument: None,
             callback,
             ..
-        } => vec![PageRequest::Answer(bridge::action_finished(
-            &callback,
-            Some("Unable to decode arguments payload"),
-        ))],
+        } => {
+            let error = Some("Unable to decode arguments payload");
+            vec![PageRequest::Answer(answer(source, &callback, error))]
+        }
         BridgeCommand::SetNamedUser(id) => vec![PageRequest::SetNamedUser(id)],
     }
 }

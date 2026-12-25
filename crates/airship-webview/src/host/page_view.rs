@@ -3,11 +3,12 @@
 use std::{cell::RefCell, rc::Rc};
 
 use airship_gpui::{
-    AirshipExt,
+    AirshipExt, ShownMessage,
     layout::{
         model::Rgba,
         report::{Cause, LayoutContext, Resolution},
     },
+    message_of,
     scene_view::{HostPlace, SceneViewEvent},
 };
 use futures::{
@@ -15,7 +16,7 @@ use futures::{
     channel::mpsc::{self, UnboundedSender},
 };
 use gpui::{App, Context, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use wry::{NewWindowResponse, PageLoadEvent, WebViewBuilder};
 
 use super::{
@@ -30,7 +31,7 @@ use crate::{
     bridge::PageEnvironment,
     content::Settings,
     guest::{GuestEvent, GuestMark},
-    page::{PageRequest, PageRules, Visit},
+    page::{ActionCall, PageRequest, PageRules, Visit},
     script,
 };
 
@@ -167,9 +168,9 @@ impl PageView {
     fn hear(&mut self, signal: Signal, window: &mut Window, cx: &mut Context<Self>) {
         match signal {
             Signal::Loaded(address) => {
-                let script = self.rules.bridge_script(&address, &environment(cx));
-                if let (Some(script), Some(page)) = (script, &self.page) {
-                    page.run(&script);
+                let environment = environment(message_of(self.place.scene(), cx), cx);
+                if let Some(script) = self.rules.bridge_script(&address, &environment) {
+                    self.run(&script);
                 }
             }
             Signal::Said { source, message } => self.answer(&source, &message, window, cx),
@@ -200,19 +201,36 @@ impl PageView {
             match request {
                 PageRequest::Dismiss(resolution) => self.dismiss(resolution, window, cx),
                 PageRequest::RunActions(actions) => {
-                    let context = LayoutContext {
-                        cause: Cause::User,
-                        ..LayoutContext::default()
-                    };
+                    let context = by_the_user();
                     self.tell_scene(SceneViewEvent::RunActions { actions, context }, cx);
                 }
-                PageRequest::Answer(script) => {
-                    if let Some(page) = &self.page {
-                        page.run(&script);
-                    }
-                }
+                PageRequest::RunAction(call) => self.run_action(call, cx),
+                PageRequest::Answer(script) => self.run(&script),
                 PageRequest::SetNamedUser(id) => set_named_user(id, cx),
             }
+        }
+    }
+
+    fn run_action(&mut self, call: ActionCall, cx: &mut Context<Self>) {
+        let actions = Map::from_iter([(call.name.clone(), call.argument.clone())]);
+        let context = by_the_user();
+        let Some(message) = message_of(self.place.scene(), cx) else {
+            self.tell_scene(SceneViewEvent::RunActions { actions, context }, cx);
+            self.run(&call.answer(None));
+            return;
+        };
+        let outcomes = message.session.run_actions_for_outcomes(&actions, &context);
+        cx.spawn(async move |this, cx| {
+            let outcomes = outcomes.await;
+            let answer = call.answer(outcomes.first().map(|(_, outcome)| outcome));
+            this.update(cx, |this, _| this.run(&answer)).ok();
+        })
+        .detach();
+    }
+
+    fn run(&self, script: &str) {
+        if let Some(page) = &self.page {
+            page.run(script);
         }
     }
 
@@ -359,16 +377,30 @@ fn color(color: Rgba) -> String {
     format!("rgba({red}, {green}, {blue}, {alpha})")
 }
 
-/// What a page may read about the app. Nothing before Airship runs.
-fn environment(cx: &App) -> PageEnvironment {
-    let Some(airship) = cx.try_airship() else {
-        return PageEnvironment::default();
-    };
+/// The kind of device that a channel of this SDK has.
+const DEVICE_MODEL: &str = "desktop";
+
+/// What a page may read about the app and its message.
+fn environment(message: Option<ShownMessage>, cx: &App) -> PageEnvironment {
+    let airship = cx.try_airship();
+    let message = message.map(|message| message.details);
+    let extras = message.as_ref().map(|message| message.extras.clone());
     PageEnvironment {
-        channel_id: airship.channel().id().map(|id| id.to_string()),
-        app_key: Some(airship.config().app_key.clone()),
-        named_user: airship.contact().named_user_id().map(|id| id.to_string()),
-        ..PageEnvironment::default()
+        device_model: Some(DEVICE_MODEL.into()),
+        channel_id: airship.and_then(|it| Some(it.channel().id()?.to_string())),
+        app_key: airship.map(|it| it.config().app_key.clone()),
+        named_user: airship.and_then(|it| Some(it.contact().named_user_id()?.to_string())),
+        message_id: message.as_ref().map(|message| message.id.clone()),
+        message_title: message.map(|message| message.name),
+        // A page reads a field of them without a look at whether there are any.
+        message_extras: extras.map(|extras| extras.unwrap_or_else(|| json!({}))),
+    }
+}
+
+fn by_the_user() -> LayoutContext {
+    LayoutContext {
+        cause: Cause::User,
+        ..LayoutContext::default()
     }
 }
 
