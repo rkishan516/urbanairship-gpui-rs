@@ -214,11 +214,7 @@ impl SceneView {
             .text_size(style::points(self.font_size(appearance)))
             .line_height(relative(line_height as f32))
             .text_color(color.map_or(gpui::black(), |it| style::hsla(self.state.color(it))));
-        let style = match appearance.font_weight {
-            Some(weight) => style.font_weight(FontWeight(weight.clamp(100., 900.) as f32)),
-            None if appearance.has(TextStyle::Bold) => style.font_weight(FontWeight::BOLD),
-            None => style.font_weight(FontWeight::NORMAL),
-        };
+        let style = style.font_weight(weight(appearance));
         let style = match (appearance.alignment, self.is_rtl()) {
             (Some(TextAlignment::Center), _) => style.text_center(),
             (Some(TextAlignment::End), false) | (Some(TextAlignment::Start) | None, true) => {
@@ -343,11 +339,41 @@ fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedS
     })
 }
 
+/// A weight of 0 is none, as in the Android SDK.
+fn weight(appearance: &TextAppearance) -> FontWeight {
+    match appearance.font_weight.filter(|weight| *weight != 0.) {
+        Some(weight) => FontWeight(weight.clamp(100., 900.) as f32),
+        None if appearance.has(TextStyle::Bold) => FontWeight::BOLD,
+        None => FontWeight::NORMAL,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    fn weight_of(appearance: Value) -> FontWeight {
+        let appearance: TextAppearance = serde_json::from_value(appearance).expect("a look");
+        weight(&appearance)
+    }
+
+    #[test]
+    fn a_font_weight_of_zero_says_nothing() {
+        assert_eq!(weight_of(json!({ "font_weight": 0 })), FontWeight::NORMAL);
+        let bold = json!({ "font_weight": 0, "styles": ["bold"] });
+        assert_eq!(weight_of(bold), FontWeight::BOLD);
+    }
+
+    #[test]
+    fn a_font_weight_wins_over_bold() {
+        let light = json!({ "font_weight": 300, "styles": ["bold"] });
+        assert_eq!(weight_of(light), FontWeight(300.));
+        assert_eq!(weight_of(json!({ "font_weight": 2000 })), FontWeight(900.));
+        assert_eq!(weight_of(json!({ "styles": ["bold"] })), FontWeight::BOLD);
+        assert_eq!(weight_of(json!({})), FontWeight::NORMAL);
+    }
 
     fn label(markdown: Value) -> Label {
         serde_json::from_value(json!({ "markdown": markdown })).expect("a label")

@@ -96,7 +96,7 @@ A page that hosts embedded scenes names a place and an embedded id; the scene wi
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
 - Text appearance: `color`, `font_size` (default 14), `alignment` (default `center`, and `start` in a text field), `styles` (`bold`, `italic`,
-  `underlined`), `font_families`, `font_weight`, `line_height_multiplier`, `kerning`.
+  `underlined`), `font_families`, `font_weight` (100 to 900, wins over `bold`, and 0 is none), `line_height_multiplier`, `kerning`.
 
 ### Conditions
 
