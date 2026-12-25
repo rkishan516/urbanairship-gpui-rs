@@ -292,6 +292,87 @@ async fn schedules_count_what_happened_before_the_first_listing() {
     assert_eq!(device.state("late").await, Some(Idle));
 }
 
+fn at_the_start(id: &str) -> Value {
+    modal(
+        id,
+        json!({"triggers": [{"type": "app_init", "goal": 1, "id": id}]}),
+    )
+}
+
+#[tokio::test]
+async fn schedules_count_what_happened_before_the_server_confirmed_a_listing() {
+    let device = Device::new(MemoryStorage::default());
+    device.server.list(json!([modal("stored", json!({}))]));
+    device.server.confirm(false);
+    device.start().await;
+    device.emit(AppEvent::AppInit).await;
+    device.pass(31).await;
+    // The contact changed, for example, while the server cannot be reached.
+    device
+        .server
+        .list(json!([modal("still stored", json!({}))]));
+    device.server.confirm(false);
+    device.pass(31).await;
+
+    device.server.list(json!([at_the_start("new")]));
+    settle().await;
+    assert_eq!(device.screen.shown(), ["new"]);
+    device.screen.finish().await;
+    device
+        .server
+        .list(json!([at_the_start("new"), at_the_start("newer")]));
+    settle().await;
+    assert_eq!(device.state("newer").await, Some(Idle));
+}
+
+#[tokio::test]
+async fn a_stored_listing_that_is_still_right_ends_the_wait_for_the_first_one() {
+    let device = Device::new(MemoryStorage::default());
+    device.server.list(json!([]));
+    device.server.confirm(false);
+    device.start().await;
+    device.emit(AppEvent::AppInit).await;
+    device.pass(31).await;
+    device.server.confirm(true);
+    settle().await;
+    device.server.list(json!([at_the_start("late")]));
+    settle().await;
+    assert_eq!(device.state("late").await, Some(Idle));
+}
+
+#[tokio::test]
+async fn a_stored_schedule_counts_an_event_once() {
+    let twice = json!([modal(
+        "m",
+        json!({"triggers": [{"type": "app_init", "goal": 2, "id": "t"}]})
+    )]);
+    let device = Device::new(MemoryStorage::default());
+    device.server.list(twice.clone());
+    device.server.confirm(false);
+    device.start().await;
+    device.emit(AppEvent::AppInit).await;
+    device.server.list(twice);
+    settle().await;
+    assert_eq!(device.state("m").await, Some(Idle));
+    device.emit(AppEvent::AppInit).await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
+#[tokio::test]
+async fn the_start_is_remembered_whatever_else_happens_before_the_first_listing() {
+    let device = Device::new(MemoryStorage::default());
+    device.server.list(json!([]));
+    device.server.confirm(false);
+    device.start().await;
+    device.emit(AppEvent::AppInit).await;
+    for _ in 0..120 {
+        device.custom_event("app_opened").await;
+    }
+    device.server.list(json!([at_the_start("m")]));
+    settle().await;
+    assert_eq!(device.screen.shown(), ["m"]);
+}
+
 #[tokio::test]
 async fn delays_wait_for_time_and_place() {
     let device = Device::with(json!([modal(

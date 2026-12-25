@@ -165,6 +165,9 @@ pub struct RemoteDataSnapshot {
     pub payloads: Vec<RemoteDataPayload>,
     /// False until the first refresh of this session ends or a cached listing is loaded.
     pub is_loaded: bool,
+    /// Whether the server answered for the listing of the app since this run began, also if it only
+    /// said that the cached one is still right.
+    pub is_confirmed: bool,
 }
 
 impl RemoteDataSnapshot {

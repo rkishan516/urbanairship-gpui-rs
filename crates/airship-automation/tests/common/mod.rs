@@ -80,7 +80,7 @@ impl Device {
         settle().await;
     }
 
-    /// The process dies and comes back later with the same listing.
+    /// The process dies and comes back later with the same listing from its storage.
     pub async fn restart(self, after: Duration) -> Self {
         let listing = self.server.snapshot.borrow().clone();
         let Self { harness, .. } = self;
@@ -90,6 +90,7 @@ impl Device {
             .clock
             .advance(after + Duration::from_millis(elapsed as u64));
         next.server.snapshot.send_replace(listing);
+        next.server.confirm(false);
         next.start().await;
         next
     }
@@ -292,6 +293,12 @@ impl FakeFeed {
         );
     }
 
+    /// Whether the listing is what the server says in this run, or only what an earlier one stored.
+    pub fn confirm(&self, is_confirmed: bool) {
+        self.snapshot
+            .send_modify(|snapshot| Arc::make_mut(snapshot).is_confirmed = is_confirmed);
+    }
+
     /// Adds a listing of the contact and leaves that of the app alone.
     pub fn list_for_contact(&self, schedules: Value) {
         self.snapshot.send_modify(|snapshot| {
@@ -328,6 +335,7 @@ impl FakeFeed {
                 payload("app_config", config),
             ],
             is_loaded: true,
+            is_confirmed: true,
         }));
     }
 }

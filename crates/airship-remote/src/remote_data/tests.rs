@@ -198,6 +198,33 @@ async fn a_failed_refresh_keeps_the_cached_listing() {
 }
 
 #[tokio::test]
+async fn a_listing_is_confirmed_once_the_server_answered_for_it_in_this_run() {
+    let first = harness();
+    serve(&first, "feature_flags", json!({}));
+    let remote = remote_data(&first);
+    assert!(!remote.watch().borrow().is_confirmed);
+    remote.refresh().await.unwrap();
+    assert!(remote.watch().borrow().is_confirmed);
+
+    let next = harness_with(test_config(), first.storage.clone());
+    next.clock.advance(INTERVAL);
+    let remote = remote_data(&next);
+    let mut updates = remote.watch();
+    let stored = updates.borrow_and_update().payloads.clone();
+    next.transport
+        .set_handler(|_| Err(Error::Network("offline".into())));
+    assert!(remote.refresh().await.is_err());
+    assert!(!updates.borrow().is_confirmed);
+
+    next.transport.set_handler(|_| not_modified());
+    remote.refresh().await.unwrap();
+    assert!(updates.has_changed().unwrap());
+    let snapshot = updates.borrow_and_update().clone();
+    assert!(snapshot.is_confirmed);
+    assert_eq!(snapshot.payloads, stored);
+}
+
+#[tokio::test]
 async fn concurrent_readers_share_one_request() {
     let harness = harness();
     serve(&harness, "feature_flags", json!({}));

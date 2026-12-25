@@ -124,10 +124,13 @@ counts only after those before it. When the parent counts, children start over u
 are unconfirmed for web. Progress is stored by trigger id.
 
 A schedule that is new in a listing also counts events of the last 30 seconds, at most 100. This rule
-comes from Android. The first listing after a start, which is the stored one if there is one, counts
-everything since the start. Neither counts what another contact did (ours). An event from between two
-logins that the server has not confirmed yet has no known owner. It counts for 30 seconds, and then
-only for the same contact. That the app started or came to the foreground counts for whoever it is.
+comes from Android. Until the server has answered for the listing of the app once since the start, a
+new schedule counts everything since the start instead, as measured on the web. An answer that
+nothing changed (304) counts as one, the stored listing and a failed refresh do not. Of more than
+100 events the first are kept until then, and the last afterwards. A schedule of the stored listing
+counts each event once, when it happens. None of this counts what another contact did (ours). An
+event from between two logins that the server has not confirmed yet has no known owner. It counts
+for 30 seconds, and then only for the same contact. That the app started or came to the foreground counts for whoever it is.
 
 Such an event keeps the time when it happened. The order of the messages and the end of a `delay`
 are then as if the listing had been there before it (ours). Web was measured to count these events

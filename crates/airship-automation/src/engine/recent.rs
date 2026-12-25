@@ -27,14 +27,16 @@ pub(super) enum Doer {
 #[derive(Default)]
 pub(super) struct RecentEvents {
     events: VecDeque<Recent>,
-    has_listing: bool,
+    /// Whether the server said in this run what it lists. A stored listing may miss the very
+    /// schedule that waits for the start of the app.
+    is_listing_confirmed: bool,
 }
 
 impl RecentEvents {
-    /// Before the first listing the oldest events are kept, since the start of the app is
-    /// among them. After it the newest are.
+    /// Before the first confirmed listing the oldest events are kept, since the start of the app
+    /// is among them. After it the newest are.
     pub fn push(&mut self, event: TriggerEvent, doer: Doer, now_ms: i64) {
-        if self.has_listing {
+        if self.is_listing_confirmed {
             self.forget_old(now_ms);
             if self.events.len() == MOST {
                 self.events.pop_front();
@@ -50,12 +52,18 @@ impl RecentEvents {
     }
 
     /// The events that schedules new in a listing should count, without those of another
-    /// contact than the one who `is_present`. Everything since the start for the first listing,
-    /// whenever that arrives.
-    pub fn for_listing(&mut self, is_present: impl Fn(&Doer) -> bool, now_ms: i64) -> Vec<Recent> {
-        if std::mem::replace(&mut self.has_listing, true) {
+    /// contact than the one who `is_present`. Everything since the start for every listing up to
+    /// the first that `is_confirmed`, whenever that arrives.
+    pub fn for_listing(
+        &mut self,
+        is_confirmed: bool,
+        is_present: impl Fn(&Doer) -> bool,
+        now_ms: i64,
+    ) -> Vec<Recent> {
+        if self.is_listing_confirmed {
             self.forget_old(now_ms);
         }
+        self.is_listing_confirmed |= is_confirmed;
         self.events
             .iter()
             .filter(|recent| {

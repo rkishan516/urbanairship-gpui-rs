@@ -341,6 +341,7 @@ mod tests {
     fn listing(schedules: Value) -> Arc<RemoteDataSnapshot> {
         Arc::new(RemoteDataSnapshot {
             is_loaded: true,
+            is_confirmed: true,
             payloads: vec![RemoteDataPayload {
                 payload_type: PAYLOAD.into(),
                 timestamp_ms: 1,

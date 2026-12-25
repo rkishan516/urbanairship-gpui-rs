@@ -443,10 +443,14 @@ impl Engine {
 
     fn publish(&self) {
         self.snapshot.send_if_modified(|current| {
-            let app = self.app.state.lock().record.clone();
+            let (app, is_confirmed) = {
+                let state = self.app.state.lock();
+                (state.record.clone(), state.is_confirmed)
+            };
             let contact = self.contact.state.lock().record.clone();
             let next = RemoteDataSnapshot {
                 is_loaded: app.is_some() || self.first_refresh_ended.load(Ordering::Acquire),
+                is_confirmed,
                 payloads: [app, contact]
                     .into_iter()
                     .flatten()
