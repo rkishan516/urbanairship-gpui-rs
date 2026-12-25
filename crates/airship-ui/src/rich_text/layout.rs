@@ -25,6 +25,8 @@ pub(super) struct Run {
 pub(super) struct Source {
     pub(super) text: SharedString,
     pub(super) runs: Vec<Run>,
+    /// How high a row without any style of its own is.
+    pub(super) line_height: Pixels,
 }
 
 /// Part of a row in one font size.
@@ -59,12 +61,17 @@ struct BrokenRow {
 }
 
 impl Flow {
+    /// Breaks the text at the width of `area`. If a height is given, the rows that
+    /// fit are in the middle of it, and one row is there in any case.
     pub(super) fn new(
         source: &Source,
-        width: Option<Pixels>,
+        area: Size<Option<Pixels>>,
         max_lines: Option<usize>,
         window: &Window,
     ) -> Self {
+        let Size { width, height } = area;
+        let fitting = height.map(|it| ((it + TOLERANCE) / source.line_height).max(1.) as usize);
+        let max_lines = fitting.into_iter().chain(max_lines).min();
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
         let mut start = 0;
@@ -90,6 +97,10 @@ impl Flow {
                 source.shape(source.trim_end(row.range.clone()), window)
             };
             flow.push(source, row, segments);
+        }
+        if let Some(height) = height {
+            let above = ((height - flow.size.height) / 2.).max(px(0.));
+            flow.rows.iter_mut().for_each(|row| row.y += above);
         }
         flow
     }

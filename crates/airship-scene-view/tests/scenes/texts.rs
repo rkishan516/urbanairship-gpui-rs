@@ -83,13 +83,16 @@ fn the_words_of_a_button_that_states_no_alignment_are_in_the_middle(cx: &mut Tes
     );
 }
 
+/// Characters are 6 points wide in tests, and a row is 12 high.
+fn small(text: &str, look: Value) -> Value {
+    let style = json!({ "font_size": 10, "color": hex("#000000"), "styles": ["underlined"] });
+    json!({ "type": "label", "text": text, "text_appearance": merged(style, look) })
+}
+
 /// How high a label of these lines is, and how far below its top the line
 /// under the first words is.
 fn height(cx: &mut TestAppContext, text: &str, look: Value) -> (f32, f32) {
-    let style = json!({ "font_size": 10, "color": hex("#000000"), "styles": ["underlined"] });
-    let look = merged(style, look);
-    let label = json!({ "type": "label", "text": text, "text_appearance": look });
-    let mut scene = Scene::open(cx, full(column(vec![label])));
+    let mut scene = Scene::open(cx, full(column(vec![small(text, look)])));
     let area = scene.at(Box::leak(text.to_owned().into_boxed_str()));
     let line = scene.cx.update(|window, _| {
         let line = window.painted_underlines()[0].bounds.top();
@@ -115,4 +118,57 @@ fn a_line_height_adds_its_room_below_the_words(cx: &mut TestAppContext) {
     assert_eq!(single, 20.);
     assert_eq!(look(1.5), (30., words));
     assert_eq!(look(3.), (60., words));
+}
+
+/// The lines under the words that show of `view` in a box of 100 by `height`
+/// points: how far each is below the top of the box, and how long it is.
+fn rows_in(cx: &mut TestAppContext, height: u32, view: &Value) -> Vec<(f32, f32)> {
+    let item = sized(json!(100), json!(height), view.clone());
+    let scene = Scene::open(cx, full(list("vertical", vec![item])));
+    let (lines, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_underlines(), window.scale_factor()));
+    let mut rows: Vec<(f32, f32)> = Vec::new();
+    for line in lines {
+        let seen = line.bounds.intersect(&line.content_mask.bounds);
+        let (top, length) = (seen.top().as_f32(), seen.size.width.as_f32());
+        match rows.last_mut() {
+            // The three dots have a line of their own.
+            Some(row) if row.0 == top / scale => row.1 += length / scale,
+            _ if !seen.is_empty() => rows.push((top / scale, length / scale)),
+            _ => {}
+        }
+    }
+    rows
+}
+
+#[gpui::test]
+fn a_label_of_a_stated_height_shows_the_rows_that_fit(cx: &mut TestAppContext) {
+    let label = small("first\nsecond\nthird", json!({}));
+    let button = json!({ "type": "label_button", "identifier": "go", "label": label });
+    let whole = sized(json!("100%"), json!("100%"), label.clone());
+    let middle = json!({ "horizontal": "center", "vertical": "center" });
+    let boxed =
+        json!({ "type": "container", "items": [merged(whole, json!({ "position": middle }))] });
+    let (_, words) = height(cx, "first", json!({}));
+
+    for view in [&label, &button, &boxed] {
+        let two = [(words + 3., 30.), (words + 15., 42.)];
+        assert_eq!(
+            rows_in(cx, 30, view),
+            two,
+            "the second row ends in three dots"
+        );
+        let three = [(words + 2., 30.), (words + 14., 36.), (words + 26., 30.)];
+        assert_eq!(rows_in(cx, 40, view), three);
+        assert_eq!(rows_in(cx, 8, view), [], "the line is below the box");
+    }
+}
+
+#[gpui::test]
+fn a_row_higher_than_its_label_starts_at_the_top(cx: &mut TestAppContext) {
+    let high = json!({ "line_height_multiplier": 3 });
+    let (_, words) = height(cx, "first", high.clone());
+    let label = small("first\nsecond", high);
+    assert_eq!(rows_in(cx, 20, &label), [(words, 36.)]);
 }

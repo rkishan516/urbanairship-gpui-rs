@@ -57,6 +57,7 @@ pub struct RichText {
     base: Stateful<Div>,
     spans: Vec<TextSpan>,
     max_lines: Option<usize>,
+    fills_height: bool,
     focus_ring: Hsla,
     on_link: Option<LinkHandler>,
     alert: Option<SharedString>,
@@ -70,6 +71,7 @@ impl RichText {
             id,
             spans: spans.into_iter().collect(),
             max_lines: None,
+            fills_height: false,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
             on_link: None,
             alert: None,
@@ -79,6 +81,15 @@ impl RichText {
     /// Cuts the text with an ellipsis after this many rows.
     pub fn max_lines(mut self, lines: usize) -> Self {
         self.max_lines = Some(lines.max(1));
+        self
+    }
+
+    /// Makes the element as high as the box around it. The rows that fit are in the
+    /// middle of it, and the text ends in an ellipsis if there are more. One row
+    /// shows in any case.
+    pub fn fill_height(mut self) -> Self {
+        self.base = self.base.h_full();
+        self.fills_height = true;
         self
     }
 
@@ -156,6 +167,7 @@ impl RenderOnce for RichText {
             text: text.clone(),
             spans,
             max_lines: self.max_lines,
+            fills_height: self.fills_height,
             clickable: self.on_link.is_some(),
             focused_link,
         };

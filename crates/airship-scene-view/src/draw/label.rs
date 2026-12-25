@@ -14,7 +14,7 @@ use gpui::{
     prelude::*, relative,
 };
 
-use super::{Frame, Name, graphic, part_id};
+use super::{Frame, Name, graphic, hugs, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
@@ -71,7 +71,7 @@ impl SceneView {
             described.unwrap_or_else(|| self.plain(view.id, &content, &text))
         });
         let is_alert = alert.is_some();
-        let children = self.draw_words(view.id, &content, &text, alert, cx);
+        let children = self.draw_words(view.id, &content, &text, slot, alert, cx);
         let mut frame = Frame::column(children);
         frame.layout = self.words_layout(&appearance, cx);
         match label.accessibility_role {
@@ -111,13 +111,14 @@ impl SceneView {
         }
     }
 
-    /// The text of a label between its icons. A screen reader says `alert`
-    /// when the text appears.
+    /// The text of a label between its icons, for a label or button in `slot`.
+    /// A screen reader says `alert` when the text appears.
     pub(super) fn draw_words(
         &self,
         node: NodeId,
         content: &LabelContent<'_>,
         text: &str,
+        slot: Slot,
         alert: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -142,6 +143,14 @@ impl SceneView {
         if content.appearance.line_height_multiplier.is_some() && raised > 0. {
             words = words.top(style::points(-raised));
         }
+        let words = if hugs(slot.height) {
+            words.into_any_element()
+        } else {
+            let mut area = div().min_w_0().h_full().child(words.fill_height());
+            area.style()
+                .refine(&style::clip(StyleRefinement::default()));
+            area.into_any_element()
+        };
         let icon = |part, icon: Option<&FloatingIcon>, is_first: bool| {
             let icon = icon?;
             let glyph = graphic::Layer::Glyph(graphic::glyph(&icon.icon, &self.state));
@@ -157,11 +166,7 @@ impl SceneView {
         };
         let start = icon("icon_start", content.icon_start, true);
         let end = icon("icon_end", content.icon_end, false);
-        start
-            .into_iter()
-            .chain([words.into_any_element()])
-            .chain(end)
-            .collect()
+        start.into_iter().chain([words]).chain(end).collect()
     }
 
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {

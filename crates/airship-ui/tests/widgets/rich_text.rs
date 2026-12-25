@@ -173,6 +173,33 @@ fn a_row_is_as_high_as_the_line_height_says(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn text_that_fills_a_box_shows_the_rows_that_fit_in_the_middle(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| Vec::new(),
+        |_, _, cx| {
+            let rows = ["first\n", "second\n", "third"].map(|it| link(it, it.trim(), false));
+            let text = RichText::new("text", rows)
+                .fill_height()
+                .on_link(cx.listener(|stage, link: &SharedString, _, _| {
+                    stage.state.push(link.clone());
+                }));
+            div()
+                .h(px(50.))
+                .text_size(px(FONT))
+                .line_height(px(LINE))
+                .child(text)
+                .into_any_element()
+        },
+    );
+    for y in [3., 7., 23., 27., 43., 47.] {
+        cx.simulate_click(point(px(10.), px(y)), Modifiers::none());
+    }
+    let opened: Vec<SharedString> = stage.read_with(cx, |stage, _| stage.state.clone());
+    assert_eq!(opened, ["first", "first", "second", "second"]);
+}
+
+#[gpui::test]
 fn the_outline_of_a_link_shows_where_a_box_around_the_text_cuts(cx: &mut TestAppContext) {
     let (_, cx) = stage(
         cx,
