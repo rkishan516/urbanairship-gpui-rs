@@ -21,7 +21,7 @@ impl Analytics {
             .notification_opened(send_id.to_owned(), now.now_ms);
         let mut fields = Map::new();
         fields.insert("send_id".into(), send_id.into());
-        self.recorder.report_web_event("click", fields, &now);
+        self.recorder.report_web_event("click", fields, now.now_ms);
         Ok(())
     }
 

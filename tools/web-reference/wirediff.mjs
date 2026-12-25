@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { readRecording } from './lib/recording.mjs';
 import { APART, fromEvent, fromRequest, gapsDisagree, matchIds, secondsOf, SPAN_PLAY, spansDisagree, startOf, TIME_PLAY, timesDisagree } from './lib/relations.mjs';
 
@@ -85,6 +86,8 @@ const BATCHES = [
     items: (body) => (Array.isArray(body) ? body : null),
     rest: () => null,
     key: (item) => (item?.type === 'enhanced_custom_event' ? `${item.type} ${named(item.data?.event_name)}` : named(item?.type)),
+    // The Web SDK reports what happens to a scene in one moment in an order that changes from run to run.
+    momentOf: (item) => (/^in_app_/.test(item?.type) ? secondsOf(item.time) : null),
   },
   {
     endpoint: 'POST /api/web-events',
@@ -182,6 +185,8 @@ const RULE_OF = new Map(VALUE_RULES.flatMap((rule) => rule.keys.map((key) => [ke
 const TIMES_OF_THE_SERVER = ['if-modified-since'];
 /** The header in which a client says when it sent a request. */
 const SENT_AT = 'x-ua-sent-at';
+/** The headers that say whose events an upload carries. */
+const SENT_FOR = ['x-ua-channel-id', 'x-ua-contact-id'];
 // Two runs talk to two mock servers, each on a port of its own.
 const LOCAL_ADDRESS = /\b(https?:\/\/(?:127\.0\.0\.1|localhost))(:\d+)/g;
 
@@ -194,8 +199,10 @@ const RULES = {
   values: VALUE_RULES.map(({ name, keys, becomes }) => ({ name, keys, becomes })),
   relations: [
     'an id of the left has to stand for the same id of the right in every path, header, query and body. The report numbers those that do not, such as <uuid 3>',
+    `an entry of a batch goes with ${SENT_FOR.join(' and ')} of the request that carried it, however the entries were split`,
     `a time is as far from its request on both sides, up to ${TIME_PLAY} seconds and its share of what one run took longer. Not checked for ${TIMES_OF_THE_SERVER.join(', ')}`,
     `an event is as far from the event before it on both sides, up to ${SPAN_PLAY} seconds and what their requests are further apart on one side. Events ${APART} seconds apart are not equal or reversed on the other side`,
+    `the order of neighbouring in_app_* events is not compared when they are less than ${APART} seconds apart on both sides`,
     `a span is as long on both sides, up to ${SPAN_PLAY} seconds, or as long as the time between the same two events, and none is 0 where the other is ${APART} or more`,
   ],
   local_addresses: 'The port of an address on 127.0.0.1 or localhost becomes <port>',
@@ -203,6 +210,12 @@ const RULES = {
   headers_not_compared: HEADERS_NOT_COMPARED,
   not_compared: ['the host of a request', 'the headers and the body of an answer', 'into how many requests the entries of a batch were split'],
 };
+
+/** The headers with which two units are compared. An entry of a batch has those that say whose it is. */
+function headersOf(unit) {
+  if (unit.line) return unit.line.headers ?? {};
+  return Object.fromEntries(Object.entries(unit.upload.line.headers ?? {}).filter(([name]) => SENT_FOR.includes(name)));
+}
 
 const PARTS = ['request', 'status', 'query', 'headers', 'body'];
 const KINDS = ['only_left', 'only_right', 'order', 'missing', 'extra', 'type', 'value'];
@@ -289,8 +302,9 @@ function kindsOfIds(lines) {
 }
 
 /**
- * The places where the ids, times and spans of the pairs do not relate to each other as they do
- * in the other recording, though each looks right by itself.
+ * `broken`: the places where the ids, times and spans of the pairs do not relate to each other as
+ * they do in the other recording, though each looks right by itself. `matched`: which ids belong
+ * together, as `matchIds` tells.
  */
 function brokenRelations(pairs, sides) {
   const ids = [];
@@ -310,16 +324,17 @@ function brokenRelations(pairs, sides) {
       if (rule === 'time' && timeFormat(a) && !TIMES_OF_THE_SERVER.includes(key)) times.push({ pair, part, path, key, left: a, right: b });
       if (rule === 'span' && spanFormat(a)) spans.push({ pair, part, path, left: a, right: b });
     };
+    const collectNamed = (part, a, b) => {
+      for (const [name, value] of Object.entries(a)) if (Object.hasOwn(b, name)) collect(part)({ key: name, path: name, left: value, right: b[name] });
+    };
+    if (pair.where.apart) collectNamed('headers', headersOf(left), headersOf(right));
     if (left.line) {
       const [from, to] = [left.line.path.split('/'), right.line.path.split('/')];
       from.forEach((segment, index) => {
         if (isId(segment) && isId(to[index])) ids.push({ pair, part: 'request', path: `path[${index}]`, left: segment.toLowerCase(), right: to[index].toLowerCase() });
       });
-      for (const part of ['query', 'headers']) {
-        for (const [name, value] of Object.entries(left.line[part] ?? {})) {
-          if (Object.hasOwn(right.line[part] ?? {}, name)) collect(part)({ key: name, path: name, left: value, right: right.line[part][name] });
-        }
-      }
+      collectNamed('query', left.line.query ?? {}, right.line.query ?? {});
+      collectNamed('headers', headersOf(left), headersOf(right));
       eachPaired(left.line.response_body ?? null, right.line.response_body ?? null, '$', null, collect(null));
     }
     eachPaired(left.body ?? null, right.body ?? null, '$', null, collect('body'));
@@ -367,7 +382,7 @@ function brokenRelations(pairs, sides) {
   for (const { pair, part, path, left, right } of spans) {
     if (spansDisagree(Number(left), Number(right), moments)) report(pair, part, path, left, right);
   }
-  return broken;
+  return { broken, matched };
 }
 
 const notCompared = (header) =>
@@ -417,7 +432,7 @@ function unitsOf(lines, side) {
       const upload = { endpoint, seq, line, body: batch.rest(line.body), batch: true };
       units.push(upload);
       for (const [at, item] of items.entries()) {
-        units.push({ endpoint: `${endpoint} > ${batch.key(item)}`, seq: `${seq}[${at}]`, body: item, stream: endpoint, upload });
+        units.push({ endpoint: `${endpoint} > ${batch.key(item)}`, seq: `${seq}[${at}]`, body: item, stream: endpoint, moment: batch.momentOf?.(item) ?? null, upload });
       }
       continue;
     }
@@ -453,15 +468,29 @@ function pairUploads(uploads, entryPairs) {
   return pairs.sort((a, b) => a.right.position - b.right.position);
 }
 
+const isOneMoment = (a, b) => ['left', 'right'].every((side) => a[side].moment !== null && b[side].moment !== null && Math.abs(a[side].moment - b[side].moment) < APART);
+
+/** The pairs in the order of the right, but neighbours of one moment in the order of the left. */
+function inRightOrder(pairs) {
+  const ordered = [...pairs].sort((a, b) => a.right.position - b.right.position);
+  for (let at = 1; at < ordered.length; at += 1) {
+    for (let i = at; i > 0 && ordered[i].left.position < ordered[i - 1].left.position && isOneMoment(ordered[i], ordered[i - 1]); i -= 1) {
+      [ordered[i - 1], ordered[i]] = [ordered[i], ordered[i - 1]];
+    }
+  }
+  return ordered;
+}
+
 /** The pairs that are not part of the longest run both sides have in the same order. */
 function outOfOrder(pairs) {
+  const place = new Map(inRightOrder(pairs).map((pair, index) => [pair, index]));
   const ordered = [...pairs].sort((a, b) => a.left.position - b.left.position);
   const length = ordered.map(() => 1);
   const before = ordered.map(() => -1);
   let last = -1;
   for (let i = 0; i < ordered.length; i += 1) {
     for (let j = 0; j < i; j += 1) {
-      if (ordered[j].right.position < ordered[i].right.position && length[j] + 1 > length[i]) {
+      if (place.get(ordered[j]) < place.get(ordered[i]) && length[j] + 1 > length[i]) {
         length[i] = length[j] + 1;
         before[i] = j;
       }
@@ -475,13 +504,51 @@ function outOfOrder(pairs) {
 
 const glob = (pattern) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 
-const covers = (entry, difference) =>
-  ['endpoint', 'part', 'kind', 'path'].every((member) => entry[member] === undefined || glob(entry[member]).test(difference[member]));
+/** Whether `body` has all that `wanted` has. A list has to have as many members. */
+function holds(body, wanted) {
+  if (typeName(body) !== typeName(wanted)) return false;
+  if (wanted === null || typeof wanted !== 'object') return body === wanted;
+  if (Array.isArray(wanted) && wanted.length !== body.length) return false;
+  return Object.entries(wanted).every(([name, member]) => Object.hasOwn(body, name) && holds(body[name], member));
+}
+
+/** The members of an entry that say where a difference is, and those that say which one it is. */
+const PLACES = ['endpoint', 'part', 'kind', 'path'];
+const SHOWN = ['left', 'right'];
+
+/** Whether the path of a request has the id that the report calls `name`. */
+const isAbout = (unit, name, nameOf) => (unit.line?.path ?? '').split('/').some((segment) => isId(segment) && nameOf(segment.toLowerCase()) === name);
+
+const covers = (entry, difference, units, names) =>
+  PLACES.every((member) => entry[member] === undefined || glob(entry[member]).test(difference[member])) &&
+  SHOWN.every((side) => entry[side] === undefined || isDeepStrictEqual(entry[side], difference[side])) &&
+  (entry.about === undefined || SHOWN.every((side) => !units[side] || isAbout(units[side], entry.about, names[side]))) &&
+  (entry.body === undefined || SHOWN.every((side) => !units[side] || holds(units[side].body, entry.body)));
+
+/** Hands out the reasons of an allow list. An entry with `times` accepts no more than that many. */
+class Acceptance {
+  constructor(allow, names) {
+    this.allow = allow;
+    this.names = names;
+    this.used = new Set();
+    this.remaining = new Map(allow.map((entry) => [entry, entry.times ?? Infinity]));
+  }
+
+  reasonFor(difference, units) {
+    const covering = this.allow.filter((entry) => this.remaining.get(entry) > 0 && covers(entry, difference, units, this.names));
+    if (covering.length === 0) return null;
+    covering.forEach((entry) => this.used.add(entry));
+    this.remaining.set(covering[0], this.remaining.get(covering[0]) - 1);
+    return covering[0].reason;
+  }
+}
 
 /**
  * Checks an allow list and returns its entries. Each entry names differences by `endpoint`,
  * `part`, `kind` and `path`, where `*` stands for any text and a member left out for anything, and
- * says in `reason` why they are accepted.
+ * says in `reason` why they are accepted. `left` and `right` narrow it to a value as the report
+ * shows it, `body` to requests or events that have what it has, `about` to requests with that id in
+ * their path, such as `<uuid 2>`, and `times` to so many differences.
  */
 export function allowEntries(parsed) {
   if (!Array.isArray(parsed?.allow)) throw new UsageError('an allow list is an object with a list named "allow"');
@@ -489,12 +556,22 @@ export function allowEntries(parsed) {
     const where = `entry ${index + 1} of the allow list`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new UsageError(`${where} is not an object`);
     for (const [member, value] of Object.entries(entry)) {
-      if (!['endpoint', 'part', 'kind', 'path', 'reason'].includes(member)) throw new UsageError(`${where} has the unknown member "${member}"`);
+      if (member === 'body') {
+        if (value === null || typeof value !== 'object') throw new UsageError(`${where}: "body" is not an object or a list`);
+        continue;
+      }
+      if (SHOWN.includes(member)) continue;
+      if (member === 'times') {
+        if (!Number.isInteger(value) || value < 1) throw new UsageError(`${where}: "times" is not a whole number from 1`);
+        continue;
+      }
+      if (![...PLACES, 'about', 'reason'].includes(member)) throw new UsageError(`${where} has the unknown member "${member}"`);
       if (typeof value !== 'string') throw new UsageError(`${where}: "${member}" is not text`);
     }
+    if (entry.about !== undefined && !/^<uuid \d+>$/.test(entry.about)) throw new UsageError(`${where}: "about" is not an id like <uuid 2>`);
     if (!entry.reason?.trim()) throw new UsageError(`${where} gives no reason`);
-    if (['endpoint', 'part', 'kind', 'path'].every((member) => entry[member] === undefined)) {
-      throw new UsageError(`${where} names nothing, so it would cover every difference`);
+    if (PLACES.every((member) => entry[member] === undefined)) {
+      throw new UsageError(`${where} names no place, so it would cover every difference`);
     }
     for (const [member, known] of [['part', PARTS], ['kind', KINDS]]) {
       if (entry[member] !== undefined && !known.some((name) => glob(entry[member]).test(name))) {
@@ -519,15 +596,8 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     }
   }
 
-  const merged = new Map();
-  const add = (endpoint, part, difference, { pair, left, right }) => {
-    const key = JSON.stringify([endpoint, part, difference.kind, difference.path, difference.left, difference.right, difference.left_type]);
-    if (!merged.has(key)) merged.set(key, { endpoint, part, ...difference, pairs: [], left_seq: [], right_seq: [], allowed: null });
-    const entry = merged.get(key);
-    if (pair !== undefined) entry.pairs.push(pair);
-    if (left) entry.left_seq.push(left.seq);
-    if (right) entry.right_seq.push(right.seq);
-  };
+  const noted = [];
+  const add = (endpoint, part, difference, where) => noted.push({ endpoint, part, difference, where });
 
   const pairsOf = new Map();
   const entryPairs = [];
@@ -541,19 +611,26 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     if (!pairsOf.has(endpoint)) pairsOf.set(endpoint, pairUploads(units, entryPairs));
   }
 
+  /** Whether two entries came in uploads that are not compared with each other. */
+  const areApart = (left, right) =>
+    Boolean(left.upload) && !pairsOf.get(left.stream).some((pair) => pair.left === left.upload && pair.right === right.upload);
+
   const streams = new Map();
   const compared = [];
   for (const [endpoint, units] of byEndpoint) {
     for (const [index, { left, right }] of pairsOf.get(endpoint).entries()) {
-      const where = { pair: index + 1, left, right };
+      const where = { pair: index + 1, left, right, apart: areApart(left, right) };
       compared.push({ endpoint, where });
       if (left.line) {
         if (left.line.status !== right.line.status) add(endpoint, 'status', { kind: 'value', path: '', left: left.line.status ?? null, right: right.line.status ?? null }, where);
-        for (const [part, skip] of [['query', () => false], ['headers', notCompared]]) {
-          const out = [];
-          diffNamed(left.line[part], right.line[part], skip, out);
-          for (const difference of out) add(endpoint, part, difference, where);
-        }
+        const out = [];
+        diffNamed(left.line.query, right.line.query, () => false, out);
+        for (const difference of out) add(endpoint, 'query', difference, where);
+      }
+      if (left.line || where.apart) {
+        const out = [];
+        diffNamed(headersOf(left), headersOf(right), notCompared, out);
+        for (const difference of out) add(endpoint, 'headers', difference, where);
       }
       const out = [];
       diffValues(left.body ?? null, right.body ?? null, '$', null, false, out);
@@ -570,7 +647,8 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     for (const right of units.right.slice(paired)) add(endpoint, 'request', { kind: 'only_right', path: '' }, { right });
   }
 
-  for (const { pair, part, difference } of brokenRelations(compared, sides)) add(pair.endpoint, part, difference, pair.where);
+  const { broken, matched } = brokenRelations(compared, sides);
+  for (const { pair, part, difference } of broken) add(pair.endpoint, part, difference, pair.where);
 
   for (const pairs of streams.values()) {
     const place = (moved, side) => {
@@ -584,15 +662,19 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     }
   }
 
-  const differences = [...merged.values()];
-  const used = new Set();
-  for (const difference of differences) {
-    allow.forEach((entry, index) => {
-      if (!covers(entry, difference)) return;
-      used.add(index);
-      difference.allowed ??= entry.reason;
-    });
+  const acceptance = new Acceptance(allow, matched);
+  const merged = new Map();
+  for (const { endpoint, part, difference, where: { pair, left, right } } of noted) {
+    const allowed = acceptance.reasonFor({ endpoint, part, ...difference }, { left, right });
+    const key = JSON.stringify([endpoint, part, difference.kind, difference.path, difference.left, difference.right, difference.left_type, allowed]);
+    if (!merged.has(key)) merged.set(key, { endpoint, part, ...difference, pairs: [], left_seq: [], right_seq: [], allowed });
+    const entry = merged.get(key);
+    if (pair !== undefined) entry.pairs.push(pair);
+    if (left) entry.left_seq.push(left.seq);
+    if (right) entry.right_seq.push(right.seq);
   }
+
+  const differences = [...merged.values()];
   const open = differences.filter((difference) => difference.allowed === null);
   return {
     left: { name: names.left ?? 'left', ...sides.left.summary },
@@ -607,7 +689,7 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
       covered: differences.filter((difference) => difference.endpoint === endpoint && difference.allowed !== null).length,
     })),
     differences,
-    unused_allow: allow.filter((_, index) => !used.has(index)),
+    unused_allow: allow.filter((entry) => !acceptance.used.has(entry)),
     rules: RULES,
   };
 }

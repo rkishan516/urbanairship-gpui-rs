@@ -20,10 +20,23 @@ pub(crate) struct Session {
     pub send_id: Option<String>,
 }
 
+impl Session {
+    fn new(send_id: Option<String>) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            send_id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct State {
     #[serde(default)]
     session: Option<Session>,
+    /// Whether a session began that Airship has yet to hear of. Runs without a channel leave it to
+    /// the first one that has a channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_unreported: bool,
     #[serde(default)]
     last_active_ms: i64,
     #[serde(default)]
@@ -83,9 +96,9 @@ impl Sessions {
         self.write(&state);
     }
 
-    /// The user came to the application. Returns the session if one began, which takes a start
-    /// after a long break or a click on a notification.
-    pub fn arrive(&self, now_ms: i64, is_start: bool) -> Option<Session> {
+    /// The user came to the application. A session begins with a start after a long break and with
+    /// a click on a notification. Returns whether there is one to [report](Self::take_unreported).
+    pub fn arrive(&self, now_ms: i64, is_start: bool) -> bool {
         let mut state = self.state.lock();
         let send_id = state
             .opened_notification
@@ -93,16 +106,26 @@ impl Sessions {
             .filter(|opened| now_ms.abs_diff(opened.at_ms) < NOTIFICATION_CREDIT_MS)
             .map(|opened| opened.send_id);
         let is_idle = now_ms.abs_diff(state.last_active_ms) > IDLE_LIMIT_MS;
-        let begins = send_id.is_some() || is_start && is_idle;
-        if begins {
-            state.session = Some(Session {
-                id: Uuid::new_v4().to_string(),
-                send_id,
-            });
+        if send_id.is_some() || is_start && is_idle {
+            state.session = Some(Session::new(send_id));
+            state.is_unreported = true;
         }
         state.last_active_ms = now_ms;
         self.save(&state);
-        state.session.clone().filter(|_| begins)
+        state.is_unreported
+    }
+
+    /// The session to report now that there is a channel. If the first one ended because analytics
+    /// were switched off before, another begins.
+    pub fn take_unreported(&self) -> Option<Session> {
+        let mut state = self.state.lock();
+        if !std::mem::take(&mut state.is_unreported) {
+            return None;
+        }
+        let session = state.session.get_or_insert_with(|| Session::new(None));
+        let session = session.clone();
+        self.save(&state);
+        Some(session)
     }
 
     /// The user is still there, or leaves. The idle limit counts from here.

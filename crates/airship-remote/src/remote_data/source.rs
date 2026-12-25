@@ -120,6 +120,11 @@ impl State {
         self.asked_wait = wait.min(LONGEST_WAIT);
     }
 
+    /// Whether the last attempt ended without a request of the server to be left alone.
+    pub fn may_ask_again(&self) -> bool {
+        self.asked_wait == Duration::ZERO
+    }
+
     pub fn failed(&mut self, error: Error, now_ms: i64) {
         self.retry_after = FIRST_RETRY
             .saturating_mul(2_u32.saturating_pow(self.failures))
