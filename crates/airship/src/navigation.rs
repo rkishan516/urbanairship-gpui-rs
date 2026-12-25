@@ -19,8 +19,9 @@ pub trait NavigationHandler: Send + Sync + 'static {
     /// A relative URL arrives whole once the app has told [`Airship::set_url`] where the user is.
     /// It arrives as it is without that, or if this handler has a [`base_url`](Self::base_url).
     ///
-    /// [`Airship::set_url`]: crate::Airship::set_url
     /// `is_user_interaction` is false when nobody clicked, as with an automation's actions.
+    ///
+    /// [`Airship::set_url`]: crate::Airship::set_url
     async fn open_url(&self, url: &str, is_user_interaction: bool) -> bool;
 
     /// The address that a relative URL starts from when it is opened outside the app, in place of
