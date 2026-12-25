@@ -277,7 +277,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 
 - The SDK works against the mock. The desktop flow passes all 24 steps with no violation and nothing blocked.
 - Nothing is sent to an API host before `create`. `create` resolves to an object with the channel id.
-- The API host for site `eu` is `aswpapieu.com`. The SDK ignores the API URLs that remote data names and keeps using that host. It does use the audience check URL from remote data as it stands.
+- The API host for site `eu` is `aswpapieu.com` and for site `us` `aswpapius.com`. The SDK ignores the API URLs that remote data names and keeps using that host. It does use the audience check URL from remote data as it stands.
 - Every API request comes with a preflight, since the calls are cross-origin and carry credentials.
 - With analytics off, a registration has `web_sdk_version` as the only member of `web` and no `app_version`. With analytics on at `create` it also has `app_version`, `user_agent_string`, `browser_name`, `browser_version` and `browser_type`, and the SDK sends a `session` web event. Enabling analytics later sent no registration update within 4 seconds.
 - Events are uploaded in batches, between half a second and a good second after they were recorded. A flow that turns data collection off sooner loses them. The desktop flow does that to the resolution of its scene.
@@ -318,7 +318,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - A modal has a fixed container of the viewport's size with a very high stacking order, an element with `role="dialog"` and `aria-modal="true"`, a shade and the dialog box. A banner scene has `role="region"`.
 - Sizes are percentages of the viewport. 90% by 70% in 480x640 is a box of 432x448 at 24, 96.
 - The shade is the placement's `shade_color`. A placement without one has no shade.
-- The `window_size` and the `orientation` of a placement selector follow the viewport and not the screen, which was 800x600 and landscape in every run. The size class comes from the longer side of the viewport, small below 1024 and large from 1920 on. At 600x1023 a `small` selector applied and at 600x1024 it did not. At 1919x900 a `large` selector did not apply and at 1920x900 it did. `displayBreakpoints` moves both limits.
+- The `window_size` and the `orientation` of a placement selector follow the viewport and not the screen, which was 800x600 and landscape in every run. The size class comes from the longer side of the viewport, small below 1024 and large from 1920 on. At 600x1023 a `small` selector applied and at 600x1024 it did not. At 1919x900 a `large` selector did not apply and at 1920x900 it did. `displayBreakpoints` moves both limits. A square viewport counts as portrait.
 - A scene inherits the font of the page. A label without font families is drawn in the page's font, which is the browser's default serif on the harness page. `sans-serif` is Arial on Windows.
 - A label's line is 1.2 times its font size high, whatever line height the page has. A text input and a dropdown take the family and the size of the page's font, not those of their own text appearance. Its colours they do use. Where a layout asked for 15 px they were 16 px on the harness page, and 13 px on a page set to 13 px.
 - A modal fades in over 200 ms and out over 300 ms. A pager slides for 500 ms. A banner slides in over 300 ms.
@@ -329,7 +329,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 
 - A scene with a pager and a form reports `in_app_page_view`, `in_app_form_display` and `in_app_display` when it opens, `in_app_button_tap` for a button, `in_app_pager_completed` when the last page is reached, `in_app_form_result` for a submitted form, and `in_app_resolution` with `in_app_pager_summary` about half a second after it closes. It also sends one `web_impression` to the metered usage endpoint.
 - Every dismissal of a shown scene is reported as `user_dismissed`. That includes a button with a dismiss or cancel behaviour and a banner whose time ran out.
-- A button with a cancel behaviour also ends the schedule for the page load. A further trigger event did not ask the delegate and showed nothing within 6 seconds. After a button with a dismiss behaviour the same event showed the scene again. Whether the cancellation outlives a reload was not measured.
+- A button with a cancel behaviour also ends the schedule. A further trigger event did not ask the delegate and showed nothing within 6 seconds, in the same page load and after a reload of the page. After a button with a dismiss behaviour the same event showed the scene again in both cases.
 - A branching pager reports a `page_count` of -1 and no `in_app_pager_completed`.
 - The response type of a form's layout goes into `form_response_type` as it stands and is left out when the layout has none. The submitted form's own `response_type` is always `user_feedback`.
 - A text input for an email address is reported as `email_input`.
