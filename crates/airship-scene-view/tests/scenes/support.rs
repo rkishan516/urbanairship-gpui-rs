@@ -527,3 +527,26 @@ fn is_inside(quad: &Quad, at: Point<ScaledPixels>) -> bool {
             x >= 0. || y >= 0. || x * x + y * y <= radius * radius
         })
 }
+
+impl Scene<'_> {
+    /// Presses at `from` and goes on along `way`. Tells where the pointer is then.
+    pub fn pull(&mut self, from: Point<Pixels>, way: &[(f32, f32, u64)]) -> Point<Pixels> {
+        self.cx
+            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        self.pull_on(from, way)
+    }
+
+    /// Goes on with the button down. Each step has x and y from `from`, and the
+    /// ms since the step before.
+    pub fn pull_on(&mut self, from: Point<Pixels>, way: &[(f32, f32, u64)]) -> Point<Pixels> {
+        let mut at = from;
+        for &(x, y, ms) in way {
+            self.cx.executor().advance_clock(Duration::from_millis(ms));
+            at = from + point(px(x), px(y));
+            self.cx
+                .simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        }
+        self.cx.run_until_parked();
+        at
+    }
+}

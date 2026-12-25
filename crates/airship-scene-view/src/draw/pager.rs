@@ -1,21 +1,17 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
 use gpui::{
-    AccessibleAction, AnyElement, Bounds, BoxShadow, Context, Div, FocusHandle, KeyDownEvent,
-    KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, accesskit::Live, canvas, div,
-    point, prelude::*, px, relative,
+    AccessibleAction, AnyElement, Bounds, BoxShadow, Context, DispatchPhase, FocusHandle,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, Window,
+    accesskit::Live, canvas, div, point, prelude::*, px,
 };
 
 use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
-use crate::presentation::ease;
-use crate::scene_view::{Press, SceneView, Wheel};
+use crate::scene_view::{SLIDE, SceneView, Track};
 use crate::style::{Extent, SQUARE, Slot};
-
-pub(crate) const SLIDE: Duration = Duration::from_millis(300);
 
 /// What moves in a pager, apart from the state of the scene.
 #[derive(Default)]
@@ -23,47 +19,10 @@ pub(crate) struct PagerMotion {
     /// The page that was drawn last, and its place on the path.
     page: Option<(usize, usize)>,
     has_turned: bool,
-    pub press: Option<Press>,
+    pub track: Track,
     pub focus: Option<FocusHandle>,
-    _blur: Option<Subscription>,
-    /// Whether the scene knows that the pager is held.
-    pub is_held: bool,
-    /// How far the pointer dragged the page to the right.
-    pub drag: Pixels,
-    pub slide: Option<Slide>,
     /// Where the pager is in the window.
     pub area: Rc<Cell<Bounds<Pixels>>>,
-    pub wheel: Wheel,
-}
-
-/// A page that glides to its place.
-#[derive(Clone, Copy)]
-pub(crate) struct Slide {
-    pub began: Instant,
-    /// How far from its place the page was when it began.
-    pub from: Pixels,
-    /// The page that leaves, and the side on which it does: 1 is right.
-    pub leaving: Option<(usize, f32)>,
-}
-
-impl Slide {
-    fn part(&self, now: Instant) -> f32 {
-        now.duration_since(self.began).as_secs_f32() / SLIDE.as_secs_f32()
-    }
-
-    fn is_over(&self, now: Instant) -> bool {
-        self.part(now) >= 1.
-    }
-}
-
-impl PagerMotion {
-    /// How far the page is from its place.
-    fn offset(&self, now: Instant) -> Pixels {
-        match &self.slide {
-            Some(slide) => slide.from * (1. - ease(slide.part(now))),
-            None => self.drag,
-        }
-    }
 }
 
 impl SceneView {
@@ -79,24 +38,27 @@ impl SceneView {
         let position = self.state.pager(view.id);
         let page = position.as_ref().map_or(0, |it| it.page);
         let place = position.as_ref().map_or(0, |it| it.index);
-        let count = position.as_ref().map_or(0, |it| it.path.len());
-        let (offset, other) = self.move_pages(view.id, (page, place), window, cx);
+        let path = position.map_or_else(Vec::new, |it| it.path);
+        let count = path.len();
+        let offset = self.move_pages(view.id, (page, place), window, cx);
+        let others = self.pages_beside(view.id, place, &path, offset);
         let travel = self.travel_of_pages(view.id, place, count, offset);
         let mut children =
             self.draw_backdrops_along(view.id, &pager.backgrounds, inside, Some(travel), cx);
         // Pages on their way meet with square corners. The corners of the pager
         // cut them where they pass.
-        let is_moving = offset != px(0.) || other.is_some();
+        let is_moving = offset != px(0.);
         let inside = if is_moving {
             inside.with_corners(SQUARE)
         } else {
             inside
         };
 
-        let focus = self.pager_focus(view.id, window, cx);
         let motion = self.pagers.entry(view.id).or_default();
-        let area = motion.area.clone();
         let has_turned = motion.has_turned;
+        let area = motion.area.clone();
+        let focus = motion.focus.get_or_insert_with(|| cx.focus_handle());
+        let focus = focus.clone();
         let mut pages = div()
             .id(part_id(view.id, "pages"))
             .debug_selector(|| "pages".into())
@@ -105,22 +67,22 @@ impl SceneView {
             .flex_col()
             .min_h_0()
             .w_full()
-            .when(inside.height.is_known(), |pages| pages.h_full())
-            .child(measure(area, backdrop::moves(&pager.backgrounds)));
-        if let Some((other, at)) = other
-            && let Some(item) = pager.items.get(other)
-        {
+            .when(inside.height.is_known(), |pages| pages.h_full());
+        for (other, at) in others {
+            let Some(item) = pager.items.get(other) else {
+                continue;
+            };
             // It fills the pager, whatever height it had while it was the page.
             let mut inside = inside;
             inside.height = Extent::Part(1.);
-            let leaving = self.draw(&item.view, inside, window, cx);
+            let other = self.draw(&item.view, inside, window, cx);
             pages = pages.child(
                 div()
                     .absolute()
                     .top_0()
                     .left(at)
                     .size_full()
-                    .children(leaving),
+                    .children(other),
             );
         }
         let current = pager
@@ -139,13 +101,27 @@ impl SceneView {
                 .children(current),
         );
 
-        let turns = self.state.can_swipe(view.id);
-        let pages = if turns || !pager.gestures.is_empty() {
-            listen_for_gestures(view.id, pages, cx)
-        } else {
-            pages
-        };
         let node = view.id;
+        let layers_move = backdrop::moves(&pager.backgrounds);
+        let pages = pages.child(follow_pointer(node, area, layers_move, cx));
+        let takes_presses = self.state.can_swipe(node) || !pager.gestures.is_empty();
+        let pages = pages.when(takes_presses, |pages| {
+            pages
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if !std::mem::replace(&mut this.is_press_taken, true) {
+                            this.press_pager(node, event.position, window, cx);
+                        }
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                        this.tap_pager(node, event.position, window, cx);
+                    }),
+                )
+        });
         let ring = BoxShadow {
             color: self.focus_ring(),
             offset: point(px(0.), px(0.)),
@@ -159,16 +135,6 @@ impl SceneView {
                 .aria_label(format!("{} / {count}", place + 1))
                 .track_focus(&focus.tab_stop(true))
                 .focus_visible(move |style| style.shadow(vec![ring]))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    if this.press_pager_key(node, event, window, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .on_key_up(cx.listener(move |this, event: &KeyUpEvent, window, cx| {
-                    if event.keystroke.key == "space" {
-                        this.release_pager(node, window, cx);
-                    }
-                }))
                 .on_a11y_action(AccessibleAction::Click, {
                     let scene = cx.weak_entity();
                     move |_, window, cx| {
@@ -225,24 +191,6 @@ impl SceneView {
         Some(news.into_any_element())
     }
 
-    fn pager_focus(
-        &mut self,
-        node: NodeId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> FocusHandle {
-        let motion = self.pagers.entry(node).or_default();
-        let focus = motion.focus.get_or_insert_with(|| {
-            let focus = cx.focus_handle();
-            // The key that holds the pager then comes up somewhere else.
-            motion._blur = Some(cx.on_blur(&focus, window, move |this, window, cx| {
-                this.release_pager(node, window, cx);
-            }));
-            focus
-        });
-        focus.clone()
-    }
-
     /// How far the pages have gone from the first one, a width for each page.
     fn travel_of_pages(
         &mut self,
@@ -266,114 +214,133 @@ impl SceneView {
         }
     }
 
-    /// How far the page is from its place right now, and the page next to it
-    /// with its own distance.
+    /// How far the pages are from their place right now. After a change of page
+    /// or a drag they slide back to it.
     fn move_pages(
         &mut self,
         node: NodeId,
-        current: (usize, usize),
+        (page, place): (usize, usize),
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Pixels, Option<(usize, Pixels)>) {
+    ) -> Pixels {
         let now = cx.background_executor().now();
-        let is_rtl = self.is_rtl();
+        let next = self.way_to_next(node);
+        let is_dragged = self.drag_on(node).is_some_and(|it| it.is_dragging());
         let motion = self.pagers.entry(node).or_default();
-        let width = motion.area.get().size.width;
-        let previous = motion.page.replace(current);
-        if let Some(previous) = previous
-            && previous.0 != current.0
-        {
-            motion.has_turned = true;
-            let rest = motion.offset(now);
-            let is_forward = (current.1, current.0) > (previous.1, previous.0);
-            // The page before leaves to the left when reading goes right.
-            let side = if is_forward != is_rtl { -1. } else { 1. };
-            motion.drag = px(0.);
-            motion.slide = (!cx.reduce_motion()).then_some(Slide {
-                began: now,
-                from: rest - width * side,
-                leaving: Some((previous.0, side)),
-            });
-            // The focused control leaves with its page.
-            if let Some(focus) = motion.focus.clone()
-                && focus.contains_focused(window, cx)
-            {
-                window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        let offset = motion.track.offset(now);
+        let is_let_go = matches!(motion.track, Track::Follows(_)) && !is_dragged;
+        let from = match motion.page.replace((page, place)) {
+            Some((before, was)) if before != page => {
+                motion.has_turned = true;
+                // The focused control leaves with its page.
+                if let Some(focus) = motion.focus.clone()
+                    && focus.contains_focused(window, cx)
+                {
+                    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                }
+                if let Some(drag) = self.drag_on(node) {
+                    drag.interrupt();
+                }
+                Some(offset + next * (place as f32 - was as f32))
             }
+            _ => is_let_go.then_some(offset),
+        };
+        if let Some(from) = from {
             self.notify_after(SLIDE, cx);
+            self.pagers.entry(node).or_default().track = if cx.reduce_motion() {
+                Track::Rests
+            } else {
+                Track::Slides { from, began: now }
+            };
         }
 
         let motion = self.pagers.entry(node).or_default();
-        if motion.slide.is_some_and(|it| it.is_over(now)) {
-            motion.slide = None;
-        }
-        let offset = motion.offset(now);
-        let other = match &motion.slide {
-            Some(slide) => {
+        let offset = motion.track.offset(now);
+        if matches!(motion.track, Track::Slides { .. }) {
+            if offset == 0. {
+                motion.track = Track::Rests;
+            } else {
                 window.request_animation_frame();
-                slide.leaving
             }
-            None if offset != px(0.) => self.beside(node, offset),
-            None => None,
-        };
-        (
-            offset,
-            other.map(|(page, side)| (page, offset + width * side)),
-        )
+        }
+        px(offset)
+    }
+
+    /// From a page to the next one, in px to the right.
+    fn way_to_next(&mut self, node: NodeId) -> f32 {
+        let area = self.pagers.entry(node).or_default().area.get();
+        let width = f32::from(area.size.width);
+        if self.is_rtl() { -width } else { width }
+    }
+
+    /// The other pages that are in view, and where.
+    fn pages_beside(
+        &mut self,
+        node: NodeId,
+        place: usize,
+        path: &[usize],
+        offset: Pixels,
+    ) -> Vec<(usize, Pixels)> {
+        let next = px(self.way_to_next(node));
+        let pages = path.iter().enumerate();
+        let others = pages.filter(|(index, _)| *index != place);
+        others
+            .map(|(index, page)| (*page, offset + next * (index as f32 - place as f32)))
+            .filter(|(_, at)| at.abs() < next.abs())
+            .collect()
     }
 }
 
-fn listen_for_gestures(
+/// Keeps where the pager is, and follows the pointer all over the window.
+/// Listens all the time, because a press and its end can come in one frame.
+fn follow_pointer(
     node: NodeId,
-    pages: gpui::Stateful<Div>,
+    area: Rc<Cell<Bounds<Pixels>>>,
+    layers_move: bool,
     cx: &mut Context<SceneView>,
-) -> gpui::Stateful<Div> {
-    pages
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                if !std::mem::replace(&mut this.is_press_taken, true) {
-                    this.press_pager(node, event.position, window, cx);
-                }
-            }),
-        )
-        .on_mouse_move(
-            cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
-                let is_down = event.pressed_button == Some(MouseButton::Left);
-                this.drag_pager(node, event.position, is_down, window, cx);
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(move |this, event: &gpui::MouseUpEvent, window, cx| {
-                this.let_go_of_pager(node, Some(event.position), window, cx);
-            }),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-                this.let_go_of_pager(node, None, window, cx);
-            }),
-        )
-        .on_scroll(cx.listener(move |this, event, window, cx| {
-            this.wheel_pager(node, event, window, cx);
-        }))
-}
-
-/// Keeps where the pager is. With `layers_move` it draws the pager once more
-/// when it got another width, for which its layers are not drawn yet.
-fn measure(area: Rc<Cell<Bounds<Pixels>>>, layers_move: bool) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let keep = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
+        // The layers behind the pages were drawn for another width.
         if area.replace(bounds).size.width != bounds.size.width && layers_move {
             window.request_animation_frame();
         }
     };
-    canvas(keep, |_, _, _, _| {})
-        .absolute()
-        .top_0()
-        .left_0()
-        .w(relative(1.))
-        .h(relative(1.))
+    let scene = cx.weak_entity();
+    let listen = move |_: Bounds<Pixels>, (): (), window: &mut Window, _: &mut gpui::App| {
+        let (pressed, released) = (scene.clone(), scene.clone());
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                pressed
+                    .update(cx, |this, cx| this.end_press(window, cx))
+                    .ok();
+            }
+        });
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            let is_down = event.pressed_button == Some(MouseButton::Left);
+            scene
+                .update(cx, |this, cx| {
+                    if is_down {
+                        this.drag_pager(node, event.position, cx);
+                    } else {
+                        this.end_press(window, cx);
+                    }
+                })
+                .ok();
+        });
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                released
+                    .update(cx, |this, cx| {
+                        this.release_pager(node, event.position, window, cx);
+                    })
+                    .ok();
+            }
+        });
+    };
+    canvas(keep, listen).absolute().inset_0()
 }
 
 /// Whether an indicator of the pager's controller has the action that reads

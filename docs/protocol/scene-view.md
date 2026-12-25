@@ -57,7 +57,7 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
-| `pager` | the page, and during a drag or a turn its neighbour. Turning takes 300 ms, a swipe needs 60 px or 20% of a narrow pager. |
+| `pager` | the page, and the pages beside it while they move, see [How pages turn](#how-pages-turn) |
 | `pager_indicator`, `story_indicator` | shapes and bars that read out their numbers. A dot is at most 32 px high. The bars of a story are equal and lie in a row, whatever its `direction` and `sizing` say, as on the web. |
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
@@ -76,7 +76,20 @@ What a screen reader is told by itself, as Windows UI Automation raises it for a
 
 The example `show` and the script `listen.ps1` beside it tell these for any layout file.
 
-Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
+## How pages turn
+
+Buttons of the scene, the clock, gestures and a drag with the mouse turn pages. Keys, the wheel and a click on
+a dot do not. The rules and numbers are those of the Web SDK 2.25.2, measured with `tools/web-reference`:
+
+- A press becomes a drag at the first move of 8 px or more on one axis. The pages follow the pointer if it went
+  further sideways than up or down by then, and had not left the pager.
+- They follow 1:1, also outside of the pager, and by 0.35 of the way to a side without a page.
+- The release turns the page if the way since the press and 0.2 s more at the last speed come to more than a
+  quarter of the pager's width. One drag turns one page at most.
+- The last speed is measured from the last move but one. Only moves more than 30 ms after each other count.
+- Pages slide to their place in 500 ms on `cubic-bezier(0.25, 0.46, 0.45, 0.94)`, whatever turned them. A drag
+  takes them over where they are. Where the system asks for less motion they are there at once.
+- A page that comes by the clock ends a drag.
 
 ## What GPUI cannot show
 

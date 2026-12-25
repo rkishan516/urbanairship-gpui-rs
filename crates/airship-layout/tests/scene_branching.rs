@@ -124,6 +124,15 @@ fn a_branching_pager_follows_the_state() {
     assert_eq!(stage.state("next")["thanked"], json!(true));
 }
 
+#[test]
+fn a_swipe_needs_a_page_to_go_to() {
+    let mut stage = Stage::new(branching());
+    let node = stage.id("pager");
+    assert!(!stage.scene.can_swipe(node), "no answer, no next page");
+    stage.tap("cat");
+    assert!(stage.scene.can_swipe(node));
+}
+
 /// Two pages that lead to each other.
 fn circle() -> Vec<Value> {
     vec![

@@ -2,6 +2,7 @@
 
 mod clock;
 mod effects;
+mod page_drag;
 mod pager_gesture;
 mod text_model;
 
@@ -21,7 +22,8 @@ use gpui::{
 };
 
 use clock::Clock;
-pub(crate) use pager_gesture::{Press, Wheel};
+pub(crate) use page_drag::{SLIDE, Track};
+use pager_gesture::PagerPress;
 
 use crate::check::can_display;
 use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
@@ -95,6 +97,7 @@ pub struct SceneView {
     /// Whether a control or a pager keeps the press that is under way from the
     /// pager or the banner behind it.
     pub(crate) is_press_taken: bool,
+    pager_press: Option<PagerPress>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollHandle>,
     pub(crate) radials: HashMap<(NodeId, usize), Radial>,
@@ -173,6 +176,7 @@ impl SceneView {
             previous_focus: None,
             banner: BannerMotion::default(),
             is_press_taken: false,
+            pager_press: None,
             scrolls: HashMap::new(),
             radials: HashMap::new(),
             images: HashMap::new(),

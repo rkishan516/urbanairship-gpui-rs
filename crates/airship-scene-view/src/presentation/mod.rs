@@ -241,9 +241,6 @@ impl SceneView {
                 }
                 true
             }
-            key @ ("left" | "right") => {
-                pager.is_some_and(|pager| self.turn_page(pager, key == "right", window, cx))
-            }
             _ => false,
         };
         if is_used {
