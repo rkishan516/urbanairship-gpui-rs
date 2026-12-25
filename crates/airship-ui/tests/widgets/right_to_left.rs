@@ -2,19 +2,19 @@
 
 use airship_ui::{DrawnText, RichText, SpanStyle, TextSpan};
 use gpui::{
-    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window, div, point, px,
-    red, relative,
+    Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window, div, point,
+    prelude::FluentBuilder, px, red, relative,
 };
 
 use crate::kerning::directwrite;
 
-type Spans = Vec<(&'static str, SpanStyle)>;
+pub type Spans = Vec<(&'static str, SpanStyle)>;
 
-struct Text {
-    drawn: DrawnText,
-    spans: Spans,
-    is_rtl: bool,
-    width: f32,
+pub struct Text {
+    pub drawn: DrawnText,
+    pub spans: Spans,
+    pub is_rtl: bool,
+    pub width: f32,
 }
 
 impl Render for Text {
@@ -31,6 +31,7 @@ impl Render for Text {
             .text_size(px(28.))
             .line_height(relative(1.2))
             .w(px(self.width))
+            .when(self.is_rtl, |area| area.text_right())
             .child(text);
         div().flex().items_start().child(area)
     }
@@ -60,7 +61,7 @@ fn shown(cx: &mut TestAppContext, spans: Spans, is_rtl: bool, width: f32, rows: 
     (0..rows).map(row).collect::<Vec<_>>().join("/")
 }
 
-fn plain() -> SpanStyle {
+pub fn plain() -> SpanStyle {
     SpanStyle::default()
 }
 

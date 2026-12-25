@@ -457,6 +457,7 @@ dependencies = [
  "gif",
  "gpui",
  "gpui_platform",
+ "icu_segmenter",
  "image",
  "resvg",
  "simplecss",

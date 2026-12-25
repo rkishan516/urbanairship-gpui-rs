@@ -8,7 +8,8 @@ use unicode_bidi::Level;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    bidi::{Character, Order, PieceKind, caret},
+    bidi::{Character, Order, PieceKind, SOFT_HYPHEN, caret, show_hyphen},
+    line_break::break_points,
     placement,
 };
 
@@ -103,8 +104,8 @@ pub(super) struct Source {
 /// Part of a row in one font size and at one height.
 struct Segment {
     x: Pixels,
-    /// Where the segment starts in the source, or `None` for the ellipsis.
-    start: Option<usize>,
+    /// What it shows of the source, or `None` for the ellipsis.
+    range: Option<Range<usize>>,
     /// Whether its letters follow each other to the left.
     is_rtl: bool,
     level: Level,
@@ -158,6 +159,8 @@ struct BrokenRow {
     /// What counts in its width, which is not the blanks at which it wraps.
     words: Range<usize>,
     width: Pixels,
+    /// Whether it is the last row up to a line break.
+    ends_line: bool,
 }
 
 impl Segment {
@@ -174,8 +177,9 @@ impl Segment {
 
     /// The left and the right end of a part of the source in the row.
     fn extent(&self, range: &Range<usize>) -> Option<(Pixels, Pixels)> {
-        let start = self.start?;
-        let part = overlap(range, &(start..start + self.line.len()))?;
+        let own = self.range.as_ref()?;
+        let start = own.start;
+        let part = overlap(range, own)?;
         let (a, b) = (self.x_at(part.start - start), self.x_at(part.end - start));
         Some((a.min(b), a.max(b)))
     }
@@ -218,7 +222,7 @@ impl Flow {
             let segments = if truncated && ix == last {
                 source.shape_truncated(row.range.clone(), width, window)
             } else {
-                source.shape(row.words.clone(), window)
+                source.shape(row.words.clone(), !row.ends_line, window)
             };
             flow.push(source, row, segments, window);
         }
@@ -283,7 +287,7 @@ impl Flow {
         let x = position.x - row.indent;
         // The last segment that starts before `x`. A shaped line takes any `x` before its own start.
         let segment = row.segments.iter().rfind(|segment| segment.x <= x)?;
-        let offset = segment.start? + segment.line.index_for_x(x - segment.x)?;
+        let offset = segment.range.as_ref()?.start + segment.line.index_for_x(x - segment.x)?;
         source.run_at(offset).link
     }
 
@@ -341,17 +345,22 @@ impl Flow {
         let mut characters = Vec::new();
         let mut sides = Vec::new();
         for segment in &row.segments {
-            let Some(start) = segment.start else { continue };
+            let Some(Range { start, end }) = segment.range else {
+                continue;
+            };
+            let text = &segment.line.text;
             let mut add = |(ix, character): (usize, &str)| {
-                let end = ix + character.len();
-                let (a, b) = (segment.x_at(ix), segment.x_at(end));
+                let next = ix + character.len();
+                let (a, b) = (segment.x_at(ix), segment.x_at(next));
                 sides.push((a.min(b), a.max(b)));
+                // The hyphen has fewer bytes than the soft hyphen that it stands for.
+                let is_last = next == text.len();
                 characters.push(Character {
-                    range: start + ix..start + end,
+                    range: start + ix..if is_last { end } else { start + next },
                     level: segment.level,
                 });
             };
-            let in_text = segment.line.text.grapheme_indices(true);
+            let in_text = text.grapheme_indices(true);
             if segment.is_rtl {
                 in_text.rev().for_each(&mut add);
             } else {
@@ -391,10 +400,14 @@ impl Flow {
                 continue;
             }
             let part = part.unwrap_or(row.range.end..row.range.end);
-            let shown = || row.segments.iter().filter_map(|it| Some((it.start?, it)));
-            let words_end = shown().map(|(start, it)| start + it.line.len()).max();
+            let shown = || {
+                row.segments
+                    .iter()
+                    .filter_map(|it| Some((it.range.clone()?, it)))
+            };
+            let words_end = shown().map(|(range, _)| range.end).max();
             let words_end = words_end.unwrap_or(row.range.start);
-            let is_cut = row.segments.iter().any(|it| it.start.is_none());
+            let is_cut = row.segments.iter().any(|it| it.range.is_none());
             let extents = row.segments.iter().filter_map(|it| it.extent(&part));
             let mut extents: Vec<_> = extents.collect();
             if !is_cut && (breaks_line || part.end > words_end) {
@@ -426,8 +439,8 @@ impl Flow {
                     )),
                 }
             }
-            let words = shown().map(|(start, segment)| {
-                let line = source.recolored(segment, start, color, window);
+            let words = shown().map(|(range, segment)| {
+                let line = source.recolored(segment, range.start, color, window);
                 (row.baseline_of(segment), line)
             });
             found.push(SelectedRow {
@@ -487,41 +500,38 @@ impl Source {
     }
 
     /// Shapes a range without line breaks, one segment for each change of font size
-    /// or height.
-    fn shape(&self, range: Range<usize>, window: &Window) -> Vec<Segment> {
+    /// or height. If a row ends behind it, it shows the soft hyphen there.
+    fn shape(&self, range: Range<usize>, ends_row: bool, window: &Window) -> Vec<Segment> {
         let mut segments = Vec::new();
         let mut x = px(0.);
-        let mut push =
-            |text: &str, start: usize, first: &Run, styles: &[TextRun], level, is_rtl| {
-                let text = SharedString::from(text.to_owned());
-                let mut segment = shape_segment(text, Some(start), first, styles, x, window);
-                segment.level = level;
-                segment.is_rtl = is_rtl;
-                x += segment.line.width();
-                segments.push(segment);
-            };
+        let mut push = |text: &str, range, first: &Run, styles: &[TextRun], level, is_rtl| {
+            let text = SharedString::from(text.to_owned());
+            let mut segment = shape_segment(text, Some(range), first, styles, x, window);
+            segment.level = level;
+            segment.is_rtl = is_rtl;
+            x += segment.line.width();
+            segments.push(segment);
+        };
         // GPUI finds the colours of a line from left to right, so from right to left each style is
         // a line.
         let starts: Vec<_> = self.runs.iter().map(|run| run.range.start).collect();
-        for piece in self.order.pieces(&self.text, range, &starts) {
+        let mut pieces = self.order.pieces(&self.text, range.clone(), &starts);
+        if ends_row && self.text[range.clone()].ends_with(SOFT_HYPHEN) {
+            show_hyphen(&mut pieces, range.end);
+        }
+        for piece in pieces {
             let style = |run: &Run, len| TextRun {
                 len,
                 ..run.style.clone()
             };
             if piece.kind != PieceKind::LeftToRight {
                 let run = self.run_at(piece.range.start);
-                let styles = [style(run, piece.range.len())];
-                let start = piece.range.start;
-                match piece.kind {
-                    PieceKind::Mark(mark) => {
-                        let mark = mark.to_string();
-                        push(&mark, start, run, &styles, piece.level, false);
-                    }
-                    _ => {
-                        let text = &self.text[piece.range];
-                        push(text, start, run, &styles, piece.level, true);
-                    }
-                }
+                let (text, is_rtl) = match piece.kind {
+                    PieceKind::Mark(mark) => (mark.to_string(), false),
+                    _ => (self.text[piece.range.clone()].to_owned(), true),
+                };
+                let styles = [style(run, text.len())];
+                push(&text, piece.range, run, &styles, piece.level, is_rtl);
                 continue;
             }
             let runs = self.runs.iter();
@@ -536,7 +546,7 @@ impl Source {
                     part.end = next.end;
                 }
                 let text = &self.text[part.clone()];
-                push(text, part.start, first, &styles, piece.level, false);
+                push(text, part, first, &styles, piece.level, false);
             }
         }
         segments
@@ -551,7 +561,7 @@ impl Source {
     ) -> Vec<Segment> {
         let mut kept = self.trim_end(range);
         loop {
-            let mut segments = self.shape(kept.clone(), window);
+            let mut segments = self.shape(kept.clone(), false, window);
             let x = width_of(&segments);
             let run = self.run_at(kept.end.saturating_sub(1).max(kept.start));
             let style = TextRun {
@@ -587,9 +597,11 @@ impl Source {
         segments: &[Segment],
         window: &Window,
     ) -> Vec<PaintQuad> {
-        let shown = segments.iter().filter_map(|it| Some((it.start?, it)));
+        let shown = segments
+            .iter()
+            .filter_map(|it| Some((it.range.clone()?, it)));
         let shown: Vec<_> = shown.collect();
-        let words_end = shown.iter().map(|(start, it)| start + it.line.len()).max();
+        let words_end = shown.iter().map(|(range, _)| range.end).max();
         let words_end = words_end.unwrap_or(row.start);
         let is_cut = shown.len() < segments.len();
         let mark_in = |(extent, mark): &(Range<usize>, Mark)| {
@@ -679,7 +691,12 @@ impl Source {
     }
 
     fn width(&self, range: Range<usize>, window: &Window) -> Pixels {
-        width_of(&self.shape(range, window))
+        width_of(&self.shape(range, false, window))
+    }
+
+    /// How wide the words are in a row of their own.
+    fn row_width(&self, words: Range<usize>, window: &Window) -> Pixels {
+        width_of(&self.shape(words, true, window))
     }
 
     /// How wide the widest part is that only a narrower room breaks.
@@ -689,9 +706,9 @@ impl Source {
             let mut start = 0;
             for line in self.text.split('\n') {
                 let mut word = start;
-                let ends = break_points(line).chain([line.len()]);
+                let ends = break_points(line).into_iter().chain([line.len()]);
                 for end in ends.map(|end| start + end) {
-                    longest = longest.max(self.width(self.trim_end(word..end), window));
+                    longest = longest.max(self.row_width(self.trim_end(word..end), window));
                     word = end;
                 }
                 start += line.len() + 1;
@@ -700,21 +717,19 @@ impl Source {
         })
     }
 
-    fn row(&self, range: Range<usize>, words: Range<usize>, window: &Window) -> BrokenRow {
-        BrokenRow {
-            width: self.width(words.clone(), window),
-            range,
-            words,
-        }
-    }
-
     /// The last row of a line. As in a browser, the blanks at its end count if they fit.
     fn last_row(&self, range: Range<usize>, limit: Option<Pixels>, window: &Window) -> BrokenRow {
-        let whole = self.row(range.clone(), range.clone(), window);
+        let row = |words: Range<usize>| BrokenRow {
+            width: self.width(words.clone(), window),
+            range: range.clone(),
+            words,
+            ends_line: true,
+        };
+        let whole = row(range.clone());
         if limit.is_none_or(|limit| whole.width <= limit) {
             return whole;
         }
-        self.row(range.clone(), self.trim_end(range), window)
+        row(self.trim_end(range.clone()))
     }
 
     fn break_line(
@@ -726,35 +741,60 @@ impl Source {
     ) {
         let limit = width.map(|width| width + TOLERANCE);
         // The row is measured as a whole, as a letter can be closer to the space beside it.
-        let is_too_wide = |range| {
+        let fits = |range, ends_row| {
             let words = self.trim_end(range);
-            limit.is_some_and(|limit| self.width(words, window) > limit)
+            limit.is_none_or(|limit| width_of(&self.shape(words, ends_row, window)) <= limit)
         };
-        if !is_too_wide(line.clone()) {
-            rows.push(self.last_row(line, limit, window));
-            return;
-        }
         let mut row = line.start;
-        let mut chunk = line.start;
-        for end in break_points(&self.text[line.clone()])
-            .map(|end| line.start + end)
-            .chain([line.end])
-        {
-            if chunk > row && is_too_wide(row..end) {
-                rows.push(self.row(row..chunk, self.trim_end(row..chunk), window));
-                row = chunk;
-            }
-            if row == chunk && is_too_wide(chunk..end) {
+        let ends = if fits(line.clone(), false) {
+            Vec::new()
+        } else {
+            break_points(&self.text[line.clone()])
+        };
+        let ends = ends.into_iter().map(|end| line.start + end);
+        let ends: Vec<_> = ends.chain([line.end]).collect();
+        let mut push = |range: Range<usize>, words: Range<usize>| {
+            rows.push(BrokenRow {
+                width: self.row_width(words.clone(), window),
+                range,
+                words,
+                ends_line: false,
+            });
+        };
+        let mut next = 0;
+        loop {
+            // With its hyphen a part of a word can be too wide where the whole word is not.
+            let fitting = |row: usize| {
+                let ends = ends.iter().enumerate().skip(next);
+                let near = ends.take_while(|(_, end)| fits(row..**end, false));
+                near.filter(|(_, end)| **end == line.end || fits(row..**end, true))
+                    .last()
+            };
+            let mut last = fitting(row);
+            if last.is_none() {
                 // A word wider than the row breaks anywhere.
-                for (ix, grapheme) in self.text[self.trim_end(chunk..end)].grapheme_indices(true) {
-                    let at = chunk + ix;
-                    if at > row && is_too_wide(row..at + grapheme.len()) {
-                        rows.push(self.row(row..at, row..at, window));
+                let word = self.trim_end(row..ends[next]);
+                let is_hyphenated = self.text[word.clone()].ends_with(SOFT_HYPHEN);
+                for (ix, grapheme) in self.text[word.clone()].grapheme_indices(true) {
+                    let at = word.start + ix;
+                    let mut end = at + grapheme.len();
+                    if is_hyphenated && end + SOFT_HYPHEN.len_utf8() == word.end {
+                        end = word.end;
+                    }
+                    if at > row && !fits(row..end, true) {
+                        push(row..at, row..at);
                         row = at;
                     }
                 }
+                last = fitting(row);
             }
-            chunk = end;
+            let ix = last.map_or(next, |(ix, _)| ix);
+            if ends[ix] == line.end {
+                break;
+            }
+            push(row..ends[ix], self.trim_end(row..ends[ix]));
+            row = ends[ix];
+            next = ix + 1;
         }
         rows.push(self.last_row(row..line.end, limit, window));
     }
@@ -762,7 +802,7 @@ impl Source {
 
 fn shape_segment(
     text: SharedString,
-    start: Option<usize>,
+    range: Option<Range<usize>>,
     run: &Run,
     styles: &[TextRun],
     x: Pixels,
@@ -777,7 +817,7 @@ fn shape_segment(
     let letters = Letters::of(&run.style.font, run.font_size, window);
     Segment {
         x,
-        start,
+        range,
         is_rtl: false,
         level: Level::ltr(),
         line_height: run.line_height,
@@ -835,64 +875,4 @@ fn width_of(segments: &[Segment]) -> Pixels {
 fn overlap(a: &Range<usize>, b: &Range<usize>) -> Option<Range<usize>> {
     let shared = a.start.max(b.start)..a.end.min(b.end);
     (!shared.is_empty()).then_some(shared)
-}
-
-/// The offsets inside `line` where a new row may start: after spaces and hyphens,
-/// and between the characters of scripts written without spaces.
-pub(crate) fn break_points(line: &str) -> impl Iterator<Item = usize> {
-    let mut previous: Option<char> = None;
-    line.split_word_bound_indices()
-        .filter_map(move |(ix, word)| {
-            let before = previous.replace(word.chars().next_back()?)?;
-            let after = word.chars().next()?;
-            let breaks = if before.is_whitespace() {
-                !after.is_whitespace()
-            } else if before == '-' {
-                after.is_alphabetic()
-            } else {
-                (is_unspaced(before) && after.is_alphanumeric())
-                    || (before.is_alphanumeric() || is_closing(before)) && is_unspaced(after)
-            };
-            breaks.then_some(ix)
-        })
-}
-
-/// Chinese characters and Japanese kana.
-fn is_unspaced(c: char) -> bool {
-    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
-}
-
-fn is_closing(c: char) -> bool {
-    matches!(
-        c,
-        '\u{3001}'
-            | '\u{3002}'
-            | '\u{300d}'
-            | '\u{300f}'
-            | '\u{ff01}'
-            | '\u{ff09}'
-            | '\u{ff0c}'
-            | '\u{ff1f}'
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rows(line: &str) -> Vec<&str> {
-        let mut start = 0;
-        break_points(line)
-            .chain([line.len()])
-            .map(|end| &line[std::mem::replace(&mut start, end)..end])
-            .collect()
-    }
-
-    #[test]
-    fn rows_start_at_words_and_never_at_punctuation() {
-        assert_eq!(rows("Hi, (you)  there"), ["Hi, ", "(you)  ", "there"]);
-        assert_eq!(rows("re-enter 3-4"), ["re-", "enter ", "3-4"]);
-        assert_eq!(rows("漢字。です"), ["漢", "字。", "で", "す"]);
-        assert_eq!(rows(""), [""]);
-    }
 }

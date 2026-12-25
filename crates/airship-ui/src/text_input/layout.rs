@@ -309,7 +309,7 @@ fn row_starts(text: &str, x: impl Fn(usize) -> Pixels, width: Pixels) -> Vec<usi
     let mut starts = Vec::new();
     let mut row = 0;
     let mut word = 0;
-    for end in break_points(text).chain([text.len()]) {
+    for end in break_points(text).into_iter().chain([text.len()]) {
         // The spaces after the last word may stand out.
         let solid = word + text[word..end].trim_end().len();
         if word > row && x(solid) - x(row) > width {

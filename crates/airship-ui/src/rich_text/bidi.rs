@@ -3,6 +3,8 @@ use std::ops::Range;
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
+pub(super) const SOFT_HYPHEN: char = '\u{ad}';
+
 /// The order of the characters of a text on the screen, by the Unicode Bidirectional Algorithm.
 pub(super) struct Order {
     pub(super) is_rtl: bool,
@@ -28,7 +30,8 @@ pub(super) struct Character {
 pub(super) enum PieceKind {
     LeftToRight,
     RightToLeft,
-    /// One character without a direction between words from right to left, as it looks there.
+    /// One character as it looks, such as a bracket between words from right to left or the hyphen
+    /// at the end of a row.
     Mark(char),
 }
 
@@ -74,6 +77,26 @@ impl Order {
             }
         }
         pieces
+    }
+}
+
+/// Shows the soft hyphen with which a row ends at `end`.
+pub(super) fn show_hyphen(pieces: &mut Vec<Piece>, end: usize) {
+    let start = end - SOFT_HYPHEN.len_utf8();
+    let Some(ix) = pieces.iter().position(|it| it.range.contains(&start)) else {
+        return;
+    };
+    let piece = &mut pieces[ix];
+    let hyphen = Piece {
+        range: start..end,
+        kind: PieceKind::Mark('-'),
+        level: piece.level,
+    };
+    if piece.range.start == start {
+        *piece = hyphen;
+    } else {
+        piece.range.end = start;
+        pieces.insert(ix + 1, hyphen);
     }
 }
 

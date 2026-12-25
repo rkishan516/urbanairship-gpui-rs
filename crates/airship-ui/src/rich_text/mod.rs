@@ -1,6 +1,7 @@
 mod bidi;
 mod element;
 mod layout;
+mod line_break;
 mod placement;
 
 use std::rc::Rc;
@@ -21,8 +22,9 @@ use crate::scroll_area::IDLE;
 pub(crate) use element::Anchor;
 use element::RichTextElement;
 pub use element::{DrawnText, TextSelection};
+pub(crate) use layout::spaced;
 pub use layout::{TextPlace, text_baseline};
-pub(crate) use layout::{break_points, spaced};
+pub(crate) use line_break::break_points;
 
 /// How a [`TextSpan`] differs from the text style around the element.
 #[derive(Clone, Debug, Default, PartialEq)]
