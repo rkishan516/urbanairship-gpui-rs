@@ -1,6 +1,7 @@
 """The shape of the icons of two pictures, and the frames and lines around their controls and
 texts. compare.py uses it for what a count of differing pixels does not tell."""
 
+import itertools
 import math
 import statistics
 
@@ -239,14 +240,26 @@ def missing_lines(area, other, lengths, known, without=None):
     return across, down.transpose(turn)
 
 
-def core_of(pixels, x, top, bottom, height):
-    """The colour of a line from the row `top` up to `bottom` in one column: that of the pixel
-    furthest from what lies above and below. The others are its soft edges."""
-    above, below = pixels[x, max(top - 1, 0)], pixels[x, min(bottom, height - 1)]
-    return max(
-        (pixels[x, y] for y in range(top, bottom)),
-        key=lambda colour: min(apart(colour, above), apart(colour, below)),
-    )
+def is_between(colour, one, other):
+    return all(min(a, b) <= channel <= max(a, b) for channel, a, b in zip(colour, one, other))
+
+
+def cores_of(pixels, x, top, bottom, height):
+    """The lines that lie on each other from the row `top` up to `bottom` in one column, as pairs
+    of a row and a colour. A pixel between its neighbours in colour is the soft edge of a line."""
+    rows = range(max(top - 1, 0), min(bottom + 1, height))
+    steps = [next(same) for _colour, same in itertools.groupby(rows, lambda y: pixels[x, y])]
+    cores = [
+        (y, pixels[x, y]) for above, y, below in zip(steps, steps[1:], steps[2:])
+        if not is_between(pixels[x, y], pixels[x, above], pixels[x, below])
+    ]
+    if cores:
+        return cores
+    above, below = pixels[x, rows[0]], pixels[x, rows[-1]]
+    return [max(
+        ((y, pixels[x, y]) for y in range(top, bottom)),
+        key=lambda core: min(apart(core[1], above), apart(core[1], below)),
+    )]
 
 
 def rows_of(marks, x, first, last):
@@ -278,19 +291,26 @@ def colours_across(area, other, length, without):
     for x in range(bounds[0], bounds[2]):
         going = []
         for top, bottom in rows_of(marks, x, bounds[1], bounds[3]):
-            piece = next((it for it in open_pieces if abs(it["top"] - top) <= 1), None)
-            if piece is None:
-                piece = {"left": x, "high": top, "low": bottom, "found": []}
-                pieces.append(piece)
-            piece.update(top=top, right=x + 1,
-                         high=min(piece["high"], top), low=max(piece["low"], bottom))
-            going.append(piece)
-            near = max(rows_of(covered, x, max(top - LINE_PLAY, 0),
-                               min(bottom + LINE_PLAY, height)),
-                       key=lambda rows: rows[1] - rows[0], default=None)
-            if near:
-                piece["found"].append((core_of(pixels, x, top, bottom, height),
-                                       core_of(others, x, *near, height)))
+            near = [
+                core for rows in rows_of(covered, x, max(top - LINE_PLAY, 0),
+                                         min(bottom + LINE_PLAY, height))
+                for core in cores_of(others, x, *rows, height)
+            ]
+            for row, colour in cores_of(pixels, x, top, bottom, height):
+                piece = min((it for it in open_pieces if abs(it["row"] - row) <= 1),
+                            key=lambda it: abs(it["row"] - row), default=None)
+                if piece is None:
+                    piece = {"left": x, "high": top, "low": bottom, "found": []}
+                    pieces.append(piece)
+                else:
+                    open_pieces.remove(piece)
+                piece.update(row=row, right=x + 1,
+                             high=min(piece["high"], top), low=max(piece["low"], bottom))
+                going.append(piece)
+                if near:
+                    piece["found"].append((colour, min(
+                        near, key=lambda core: (apart(core[1], colour), abs(core[0] - row)),
+                    )[1]))
         open_pieces = going
     return [
         ((piece["left"], piece["high"], piece["right"], piece["low"]),

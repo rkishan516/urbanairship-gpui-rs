@@ -631,6 +631,31 @@ class Pictures(unittest.TestCase):
                 )
                 self.assertEqual(code, 0, err)
 
+    def test_a_ring_of_two_colours_is_held_against_the_same_line_of_the_other(self):
+        """The focus ring of a browser: a dark line between two light ones."""
+        def ringed(dark=(16, 16, 16), by=0, light=WHITE):
+            def around(room, colour):
+                return (40 - room + by, 30 - room, 60 + 2 * room, 30 + 2 * room, colour)
+            return picture((20, 10, 100, 70, (90, 90, 90)), around(4, light), around(3, dark),
+                           around(1, light), around(0, (90, 90, 90)))
+
+        shown = self.save("tree.json", tree(("container", 40, 30, 60, 30, True)))
+        for name, other, code, said in (
+            ("itself", ringed(), 0, None),
+            ("a pixel further", ringed(by=1), 0, None),
+            ("another dark line", ringed(dark=(200, 16, 16)), 1, "is 184 off (#101010, #c81010)"),
+            ("other light lines", ringed(light=(255, 200, 40)), 1,
+             "is 215 off (#ffffff, #ffc828)"),
+        ):
+            with self.subTest(name=name):
+                found, _report, err = self.compare(
+                    ringed(), other, "--reference-tree", shown, "--max-ink-distance", "32",
+                )
+
+                self.assertEqual(found, code, err)
+                if said:
+                    self.assertIn(said, err)
+
     def test_a_small_control_or_picture_that_shows_something_else_is_above(self):
         """Its pixels are a small share of the picture and a large one of the node."""
         def box(*blocks):

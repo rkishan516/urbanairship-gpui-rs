@@ -285,8 +285,9 @@ def compare_lines(places, reference, candidate):
     those that both have."""
     size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
     told_of = {side: Image.new("L", size, 0) for side in ("reference", "candidate")}
-    missing, compared, known = [], [], []
+    missing, compared = [], []
     for node, box, lengths, without in places:
+        here = []
         named = {member: node.get(member) for member in ("kind", "text", "x", "y", "w", "h")}
         areas = {"reference": reference.crop(box), "candidate": candidate.crop(box)}
         for side, other in (("reference", "candidate"), ("candidate", "reference")):
@@ -305,14 +306,18 @@ def compare_lines(places, reference, candidate):
             for way, lines in zip(("across", "down"), both):
                 for bounds, *colours in lines:
                     line = line_box(box, bounds)
-                    if any(way == another and touches(line, place) for another, place in known):
+                    distance = apart(*colours)
+                    if any(way == it["way"] and touches(line, it["line"]) for it in compared) or any(
+                        way == it["way"] and touches(line, it["line"])
+                        and distance <= it["distance"] for it in here
+                    ):
                         continue
-                    known.append((way, line))
                     seen = dict(zip((side, other), map(hexadecimal, colours)))
-                    compared.append({
+                    here.append({
                         **named, "way": way, "line": line, "reference": seen["reference"],
-                        "candidate": seen["candidate"], "distance": apart(*colours),
+                        "candidate": seen["candidate"], "distance": distance,
                     })
+        compared += here
     return {"missing": missing, "compared": compared}
 
 
