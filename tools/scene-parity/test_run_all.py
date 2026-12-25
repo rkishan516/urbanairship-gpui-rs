@@ -436,6 +436,43 @@ class RunAll(unittest.TestCase):
         self.assertFalse((self.out / "modal" / "gpui" / "scene_shot.log").exists(),
                          "scene_shot has nothing to draw without the server")
 
+    def test_paths_count_from_the_folder_where_the_run_was_started(self):
+        def of_the_repository():
+            return subprocess.run(["git", "status", "--porcelain"], cwd=REPO, check=True,
+                                  capture_output=True, text=True).stdout
+
+        place = self.folder / "elsewhere"
+        place.mkdir()
+        steps = {"steps": [{"op": "wait_for", "what": "scene"},
+                           {"op": "shot", "name": "mine"}]}
+        (place / "flow.json").write_text(json.dumps(steps), encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(place)
+        Image.new("RGB", (64, 64), (255, 0, 0)).save("red.png")
+        Path("red.json").write_text(json.dumps(modal_with_image(NOBODY)), encoding="utf-8")
+        before = of_the_repository()
+
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            code = run_all.main(["--out", "run", "--flow", "flow.json", "--image-cache", "cache",
+                                 "--picture", f"{NOBODY}=red.png", "red.json"])
+
+        self.assertEqual(code, 0, said.getvalue())
+        self.assertTrue((place / "run" / "red" / "gpui" / "mine.png").is_file())
+        self.assertEqual(of_the_repository(), before)
+
+    def test_a_scene_with_an_error_has_failed_whatever_its_exit_code(self):
+        silent = self.folder / "silent.cmd"
+        silent.write_text("@exit /b 0\n", encoding="utf-8")
+
+        code, said = self.run_all("--bin", silent, MODAL)
+
+        self.assertEqual(code, 1, said)
+        report = self.report()
+        self.assertEqual(report["scenes"][0]["exit_code"], 0)
+        self.assertEqual(report["scenes"][0]["error"], "scene_shot wrote no result.json")
+        self.assertEqual(report["failed"], ["modal"])
+
     def test_two_scenes_of_one_name_are_refused(self):
         one = self.no_scene("one/scene.json")
         other = self.no_scene("other/scene.json")

@@ -324,7 +324,7 @@ Colours are written as `#rrggbbaa`. The label of a button belongs to the button 
 
 With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_TOKEN` for each flow by itself.
 
-`run_all.json` lists the scenes with their exit code, time, pictures, failed steps and events. `failed` names the scenes that did not end with 0. `flat` names those with a picture of one flat colour, where nothing was drawn.
+`run_all.json` lists the scenes with their exit code, time, pictures, failed steps and events. `failed` names the scenes that did not end with 0 or have an `error`. Relative paths count from the folder where `run_all.py` was started. `flat` names those with a picture of one flat colour, where nothing was drawn.
 
 ## `compare.py` reference
 
