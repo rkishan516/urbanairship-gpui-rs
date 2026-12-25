@@ -4,7 +4,7 @@
 use std::{
     fs, mem,
     os::windows::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     rc::Rc,
     sync::atomic::Ordering,
@@ -621,8 +621,6 @@ fn rights(directory: &Path, change: &[&str]) -> Outcome {
 pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &Server) -> Outcome {
     let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webview-nowhere");
     let closed = nowhere.join("closed");
-    // Longer than a path of the browser may be.
-    let long = nowhere.join("a".repeat(120)).join("b".repeat(120));
     fs::create_dir_all(&closed).map_err(|error| error.to_string())?;
     rights(&closed, &["/deny", "*S-1-1-0:(OI)(CI)(W)"])?;
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
@@ -634,7 +632,12 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
         ("a file", file.clone(), short, false),
         ("below a file", file.join("inner"), short, false),
         ("closed", closed, short, false),
-        ("too long", long, Duration::from_secs(15), true),
+        (
+            "too long",
+            too_long(&nowhere),
+            Duration::from_secs(15),
+            true,
+        ),
     ] {
         all_browsers_end(run).await?;
         run.stage(|stage, _, cx| {
@@ -658,6 +661,41 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
         check(&format!("{what}: {left:?} stay"), left.is_empty())?;
     }
     Ok(())
+}
+
+/// The app can use a browser of its own for something else, which asks the user something while the
+/// one of a page starts.
+pub async fn the_browser_of_somebody_else_may_ask_the_user(
+    run: &mut Run<'_>,
+    ours: &Server,
+) -> Outcome {
+    all_browsers_end(run).await?;
+    let place = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let beside = place.join("webview-other");
+    let other = apart::start_another_browser(&beside);
+    let other = other.map_err(|error| error.to_string())?;
+    // The browser of the page asks the user too, so that the app looks at all the boxes.
+    let unusable = too_long(&place.join("webview-nowhere"));
+    run.stage(|stage, _, cx| {
+        let content = WebContent::new(cx).data_directory(unusable);
+        stage.services = Rc::new(Services(content));
+    })?;
+    run.open(json!({ "html": html(&ours.page("never", "")) }))?;
+    let outcome = run
+        .until("the message closed", |run| run.told("Dismissed"))
+        .await;
+    let other = other.join().expect("no panic");
+    let mut other = other.map_err(|error| error.to_string())?;
+    let still_runs = matches!(other.try_wait(), Ok(None));
+    let _ = other.kill().and_then(|()| other.wait());
+    let _ = fs::remove_dir_all(beside);
+    outcome?;
+    check("the other browser still asks the user", still_runs)
+}
+
+/// Longer than a path of the browser may be.
+fn too_long(directory: &Path) -> PathBuf {
+    directory.join("a".repeat(120)).join("b".repeat(120))
 }
 
 fn html(url: &str) -> Value {

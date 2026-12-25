@@ -64,17 +64,16 @@ pub(crate) fn make(
         // The tasks that wait to make a web view still run, and each would hold the app again.
         return Err("the app quits".into());
     }
-    if let Some(directory) = &data_directory {
-        let profile = start::profile(directory)?;
-        start::check(&profile).map_err(|error| {
+    let profile = start::profile(data_directory.as_deref())?;
+    if let Some(profile) = &profile {
+        start::check(profile).map_err(|error| {
             format!(
                 "no browser can keep its data in {}: {error}",
                 profile.display()
             )
         })?;
     }
-    let _watch = start::Watch::start()
-        .inspect_err(|error| tracing::debug!(%error, "no watch over the browser that starts"));
+    let _watch = profile.as_deref().map(start::Watch::start);
     with_event_loop(|event_loop| {
         let nursery = WindowBuilder::new()
             .with_visible(false)

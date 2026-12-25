@@ -5,18 +5,19 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
+    path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use futures::channel::oneshot;
-use winsafe::{self as w, co};
+use winsafe::{self as w, co, prelude::Handle};
 
 use crate::TITLE;
 
@@ -26,8 +27,55 @@ const LIMIT: u32 = 300_000;
 /// Set for the program that runs on the desktop of its own.
 const MARK: &str = "AIRSHIP_WEBVIEW_APART";
 
+/// Set for the program that stands for a browser which other code of the app started.
+const OTHER: &str = "AIRSHIP_WEBVIEW_OTHER";
+
 pub fn is_apart() -> bool {
     std::env::var_os(MARK).is_some()
+}
+
+pub fn is_another_browser() -> bool {
+    std::env::var_os(OTHER).is_some()
+}
+
+/// Shows a box, as a browser does in which the user picks a file, until somebody ends it.
+pub fn ask_the_user() {
+    let answer = w::HWND::NULL.MessageBox("Pick a file", "Open", co::MB::OK);
+    answer.expect("a box");
+}
+
+/// Starts this program under the name of a browser as soon as a real one starts. Gives it back
+/// when its box shows.
+pub fn start_another_browser(beside: &Path) -> io::Result<JoinHandle<io::Result<Child>>> {
+    fs::create_dir_all(beside)?;
+    let program = beside.join("msedgewebview2.exe");
+    fs::copy(std::env::current_exe()?, &program)?;
+    let mut command = Command::new(program);
+    command
+        .args(["pages_and_videos_behave_in_a_window", "--ignored"])
+        .env(OTHER, "yes")
+        .stdout(Stdio::null());
+    Ok(thread::spawn(move || {
+        while browsers().is_empty() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut child = command.spawn()?;
+        while !has_box(child.id()) && child.try_wait()?.is_none() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(child)
+    }))
+}
+
+fn has_box(program: u32) -> bool {
+    let mut is_found = false;
+    let _ = w::EnumWindows(|window: w::HWND| {
+        is_found |= window.GetWindowThreadProcessId().1 == program
+            && window.IsWindowVisible()
+            && window.GetClassName().is_ok_and(|class| class == "#32770");
+        !is_found
+    });
+    is_found
 }
 
 /// Runs the ignored test `name` of this program on a desktop that nobody sees and whose keyboard

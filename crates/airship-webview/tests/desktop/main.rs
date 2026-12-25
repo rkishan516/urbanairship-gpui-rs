@@ -44,7 +44,9 @@ type Outcome = Result<(), String>;
 #[test]
 #[ignore = "needs the WebView2 runtime and takes a minute"]
 fn pages_and_videos_behave_in_a_window() {
-    if apart::is_apart() {
+    if apart::is_another_browser() {
+        apart::ask_the_user();
+    } else if apart::is_apart() {
         in_a_window(play);
     } else {
         apart::run("pages_and_videos_behave_in_a_window", &[]);
@@ -199,6 +201,9 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
         &mut run, ours
     ));
     case!(hosted::an_html_message_without_a_browser_closes(
+        &mut run, ours
+    ));
+    case!(hosted::the_browser_of_somebody_else_may_ask_the_user(
         &mut run, ours
     ));
     Ok(())
