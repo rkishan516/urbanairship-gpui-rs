@@ -1,5 +1,5 @@
 # Presses and looks as a user would, in the window with the given title on the desktop of this process.
-# Reads one command a line, "press <x> <y>", "wheel <x> <y>" or "color <x> <y>" with pixels of the window's inside, and answers with one line.
+# Reads one command a line, "press <x> <y> <button> <times>", "turn <x> <y> <message> <way> <times>" or "color <x> <y>" with pixels of the window's inside, and answers with one line.
 param([string]$Title)
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
@@ -41,21 +41,31 @@ public static class Hands {
 
     static IntPtr Pair(int low, int high) { return (IntPtr)((high << 16) | (low & 0xFFFF)); }
 
-    public static void Press(string title, int x, int y) {
-        At screen, own;
-        IntPtr under = Under(title, x, y, out screen, out own);
-        IntPtr place = Pair(own.X, own.Y);
-        PostMessageW(under, 0x0200, IntPtr.Zero, place);
-        PostMessageW(under, 0x0201, (IntPtr)1, place);
-        Thread.Sleep(20);
-        PostMessageW(under, 0x0202, IntPtr.Zero, place);
+    // The buttons are left, right, middle, back and forward.
+    public static void Press(string title, int x, int y, int button, int times) {
+        uint down = new uint[] { 0x0201, 0x0204, 0x0207, 0x020B, 0x020B }[button];
+        int held = new int[] { 0x01, 0x02, 0x10, 0x20, 0x40 }[button];
+        int side = Math.Max(0, button - 2);
+        for (int press = 0; press < times; press++) {
+            At screen, own;
+            IntPtr under = Under(title, x, y, out screen, out own);
+            IntPtr place = Pair(own.X, own.Y);
+            PostMessageW(under, 0x0200, IntPtr.Zero, place);
+            PostMessageW(under, down, Pair(held, side), place);
+            PostMessageW(under, 0x0200, (IntPtr)held, place);
+            Thread.Sleep(20);
+            PostMessageW(under, down + 1, Pair(0, side), place);
+        }
     }
 
-    // One notch down.
-    public static void Wheel(string title, int x, int y) {
-        At screen, own;
-        IntPtr under = Under(title, x, y, out screen, out own);
-        PostMessageW(under, 0x020A, Pair(0, -120), Pair(screen.X, screen.Y));
+    // Turns a wheel by "way" as many times as asked, with the pace of a hand in a hurry.
+    public static void Turn(string title, int x, int y, uint message, int way, int times) {
+        for (int turn = 0; turn < times; turn++) {
+            At screen, own;
+            IntPtr under = Under(title, x, y, out screen, out own);
+            PostMessageW(under, message, Pair(0, way), Pair(screen.X, screen.Y));
+            Thread.Sleep(30);
+        }
     }
 
     public static string Color(string title, int x, int y) {
@@ -75,10 +85,10 @@ public static class Hands {
 }
 '@
 while ($null -ne ($line = [Console]::In.ReadLine())) {
-    $verb, $x, $y = $line.Split(' ')
+    $verb, $x, $y, $rest = $line.Split(' ')
     try {
-        if ($verb -eq 'press') { [Hands]::Press($Title, $x, $y); $answer = 'done' }
-        elseif ($verb -eq 'wheel') { [Hands]::Wheel($Title, $x, $y); $answer = 'done' }
+        if ($verb -eq 'press') { [Hands]::Press($Title, $x, $y, $rest[0], $rest[1]); $answer = 'done' }
+        elseif ($verb -eq 'turn') { [Hands]::Turn($Title, $x, $y, $rest[0], $rest[1], $rest[2]); $answer = 'done' }
         else { $answer = [Hands]::Color($Title, $x, $y) }
     } catch { $answer = 'failed: ' + $_.Exception.GetBaseException().Message }
     [Console]::Out.WriteLine($answer)

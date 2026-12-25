@@ -127,6 +127,16 @@ pub fn run(name: &str, variables: &[(&str, &str)]) {
     assert!(told.contains("1 passed"), "{told}");
 }
 
+/// Runs the ignored test `name` of this program once more, on the same desktop, with a variable
+/// that is set and empty. The command line of Windows cannot set one.
+pub fn run_again_with_empty(name: &str, variable: &str) {
+    let ended = Command::new(std::env::current_exe().expect("the test program"))
+        .args([name, "--exact", "--ignored", "--nocapture"])
+        .env(variable, "")
+        .status();
+    assert!(ended.is_ok_and(|it| it.success()), "the inner run failed");
+}
+
 /// The process id, the one of its parent, and the file name of each program that runs.
 fn programs() -> Vec<(u32, u32, String)> {
     let mut list = w::HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None)
@@ -209,12 +219,30 @@ impl Hands {
     }
 
     pub async fn press(&self, x: i32, y: i32) -> Result<(), String> {
-        self.act(format!("press {x} {y}")).await
+        self.press_often((x, y), 0, 1).await
     }
 
-    /// Turns the mouse wheel down by one notch.
-    pub async fn wheel(&self, x: i32, y: i32) -> Result<(), String> {
-        self.act(format!("wheel {x} {y}")).await
+    /// Presses the left, right, middle, back or forward button, which are 0 to 4.
+    pub async fn press_often(
+        &self,
+        (x, y): (i32, i32),
+        button: usize,
+        times: usize,
+    ) -> Result<(), String> {
+        self.act(format!("press {x} {y} {button} {times}")).await
+    }
+
+    /// Turns the wheel of `message` by `way`, of which a notch has 120.
+    pub async fn turn(
+        &self,
+        (x, y): (i32, i32),
+        message: co::WM,
+        way: i16,
+        times: usize,
+    ) -> Result<(), String> {
+        let message = message.raw();
+        self.act(format!("turn {x} {y} {message} {way} {times}"))
+            .await
     }
 
     async fn act(&self, words: String) -> Result<(), String> {

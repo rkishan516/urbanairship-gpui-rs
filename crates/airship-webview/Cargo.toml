@@ -21,7 +21,7 @@ tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 tracing.workspace = true
 # The error of `wry` when an app quits while a web view is made is one of this crate.
 webview2-com = "0.39"
-winsafe.workspace = true
+winsafe = { workspace = true, features = ["advapi"] }
 wry.workspace = true
 
 [dev-dependencies]

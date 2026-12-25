@@ -2,7 +2,7 @@
 //! of a page shows, and what happens when the browser is gone.
 
 use std::{
-    fs, mem,
+    env, fs, mem,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
@@ -39,7 +39,7 @@ pub async fn a_page_never_measures_another_size(run: &mut Run<'_>, ours: &Server
     run.wait(Duration::from_secs(2)).await;
     check("it waits for its place", !ours.heard("first%20"))?;
     run.paint(true)?;
-    run.until("the page measured itself", |_| ours.heard("first%20"))
+    run.until_loaded("the page measured itself", |_| ours.heard("first%20"))
         .await?;
     check("it has its size already", ours.heard("first%20300%20300"))
 }
@@ -49,7 +49,7 @@ pub async fn the_keyboard_comes_to_a_page_and_back(run: &mut Run<'_>, ours: &Ser
                   document.addEventListener('focusin', (event) => say('on ' + event.target.id)); \
                   say('buttons');";
     run.open(scene(web(&ours.page("keys", script))))?;
-    run.until("the page loaded", |_| ours.heard("buttons"))
+    run.until_loaded("the page loaded", |_| ours.heard("buttons"))
         .await?;
     run.stage(|_, window, cx| {
         window.activate_window();
@@ -134,7 +134,7 @@ pub async fn a_video_stands_still_with_its_story(
     }));
     story["layout"]["presentation"]["default_placement"]["background_color"] = color("#00C000");
     run.open(story)?;
-    run.until("the video has a place", |_| {
+    run.until_loaded("the video has a place", |_| {
         web_views().iter().any(|view| view.IsWindowVisible())
     })
     .await?;
@@ -163,7 +163,7 @@ pub async fn a_page_has_the_corners_of_its_place(run: &mut Run<'_>, ours: &Serve
     let mut view = web(&ours.page("round", "say('round')"));
     view["border"] = json!({ "radius": 60 });
     run.open(scene(view))?;
-    run.until("the page loaded", |_| ours.heard("round"))
+    run.until_loaded("the page loaded", |_| ours.heard("round"))
         .await?;
     run.until("its corners do not show and its edges do", |run| {
         !run.is_page_at(64., 64.) && run.is_page_at(210., 62.) && run.is_page_at(62., 210.)
@@ -179,8 +179,10 @@ pub async fn a_layer_of_the_app_is_over_a_page(
     let script = "document.addEventListener('mousedown', () => say('page pressed'));\
                   say('below');";
     run.open(json!({ "html": html(&ours.page("below", script)) }))?;
+    run.until_loaded("the page loaded", |_| ours.heard("below"))
+        .await?;
     run.until("the page and its close button show", |run| {
-        ours.heard("below") && run.is_page_at(210., 210.) && run.is_page_at(336., 84.)
+        run.is_page_at(210., 210.) && run.is_page_at(336., 84.)
     })
     .await?;
     run.stage(|stage, _, cx| {
@@ -268,7 +270,7 @@ async fn a_page_below_veils_takes_no_press(
     run.open(scene(json!({ "type": "state_controller", "view": {
         "type": "container", "items": items,
     } })))?;
-    run.until("the page loaded", |_| {
+    run.until_loaded("the page loaded", |_| {
         ours.heard(&format!("{name}%20veiled"))
     })
     .await?;
@@ -412,7 +414,7 @@ pub async fn a_faint_layer_takes_the_mouse_where_it_lies(
         run.open(scene(with_flag(
             json!({ "type": "container", "items": items }),
         )))?;
-        run.until("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+        run.until_loaded("the page loaded", |_| ours.heard(&format!("{name}%20up")))
             .await?;
         let free = has_free_part.then_some((100., 210.));
         only_the_scene_is_pressed(run, hands, ours, name, (280., 210.), free)
@@ -442,14 +444,14 @@ pub async fn a_faint_layer_takes_the_mouse_where_it_moved(
     run.open(scene(with_flag(json!({
         "type": "scroll_layout", "direction": "vertical", "view": content,
     }))))?;
-    run.until("the page loaded", |_| ours.heard("moved%20up"))
+    run.until_loaded("the page loaded", |_| ours.heard("moved%20up"))
         .await?;
     let green = [0, 255, 0];
     let veiled = [128, 128, 0];
     until_shows(run, hands, (280., 170.), green).await?;
     until_shows(run, hands, (280., 310.), veiled).await?;
     let (x, y) = run.pixels(280., 310.)?;
-    hands.wheel(x, y).await?;
+    hands.turn((x, y), co::WM::MOUSEWHEEL, -120, 1).await?;
     until_shows(run, hands, (280., 170.), veiled).await?;
     run.stage(|_, window, _| window.resize(size(px(520.), px(420.))))?;
     // The scene is in the middle of the window, so it went 50 to the right.
@@ -472,6 +474,101 @@ pub async fn a_faint_layer_takes_the_mouse_where_it_moved(
     outcome
 }
 
+/// Each turn moves the scene, and with it the page and what takes the mouse from it.
+pub async fn a_faint_layer_loses_no_turn_of_the_wheel(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    const TIMES: usize = 40;
+    let turns = [
+        ("down", co::WM::MOUSEWHEEL, -120),
+        ("up", co::WM::MOUSEWHEEL, 120),
+        ("a bit down", co::WM::MOUSEWHEEL, -7),
+        ("right", co::WM::MOUSEHWHEEL, 120),
+        ("a bit left", co::WM::MOUSEHWHEEL, -7),
+    ];
+    let mut heard = Vec::new();
+    // Where no page is under the layer, GPUI hears the mouse from Windows.
+    for (name, width) in [("beside", "50%"), ("over", "100%")] {
+        let items = [
+            at("start", width, page_that_feels(ours, name)),
+            at("end", "50%", veil("container", 0.5)),
+        ];
+        run.open(scene(json!({
+            "type": "scroll_layout", "direction": "vertical", "view": {
+                "type": "linear_layout", "direction": "vertical", "items": [{
+                    "size": { "width": "100%", "height": 6000 },
+                    "view": { "type": "container", "items": items },
+                }],
+            },
+        })))?;
+        run.until_loaded("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+            .await?;
+        run.wait(Duration::from_millis(500)).await;
+        let place = run.pixels(280., 210.)?;
+        for (way, message, by) in turns {
+            run.stage(|stage, _, _| stage.mouse.clear())?;
+            hands.turn(place, message, by, TIMES).await?;
+            run.wait(Duration::from_secs(1)).await;
+            let mouse = run.stage(|stage, _, _| mem::take(&mut stage.mouse))?;
+            eprintln!("{name}, {way}: {} of {TIMES}", mouse.len());
+            heard.push((name, way, mouse));
+        }
+    }
+    let (beside, over) = heard.split_at(turns.len());
+    for ((_, way, beside), (_, _, over)) in beside.iter().zip(over) {
+        check(
+            &format!("{way}: all {TIMES} are heard beside a page"),
+            beside.len() == TIMES,
+        )?;
+        check(
+            &format!("{way}: over a page {over:?} is {beside:?}"),
+            over == beside,
+        )?;
+    }
+    Ok(())
+}
+
+pub async fn a_faint_layer_hears_all_buttons(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    const TIMES: usize = 3;
+    let mut heard = Vec::new();
+    for (name, width) in [("aside", "50%"), ("above", "100%")] {
+        let items = [
+            at("start", width, page_that_feels(ours, name)),
+            at("end", "50%", veil("container", 0.5)),
+        ];
+        run.open(scene(json!({ "type": "container", "items": items })))?;
+        run.until_loaded("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+            .await?;
+        run.wait(Duration::from_millis(500)).await;
+        let place = run.pixels(280., 210.)?;
+        run.stage(|stage, _, _| stage.mouse.clear())?;
+        for button in 0..5 {
+            hands.press_often(place, button, TIMES).await?;
+        }
+        // No longer a press that follows on the last one.
+        run.wait(Duration::from_secs(1)).await;
+        hands.press_often(place, 4, 1).await?;
+        run.wait(Duration::from_millis(500)).await;
+        heard.push(run.stage(|stage, _, _| mem::take(&mut stage.mouse))?);
+    }
+    let [beside, over] = &heard[..] else {
+        unreachable!();
+    };
+    eprintln!("{beside:#?}");
+    let all = beside.len() == (5 * TIMES + 1) * 3;
+    check("all buttons are heard beside a page", all)?;
+    check(
+        &format!("{over:#?} is what is heard beside a page"),
+        over == beside,
+    )
+}
+
 pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
     run: &mut Run<'_>,
     hands: &Hands,
@@ -479,7 +576,7 @@ pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
 ) -> Outcome {
     let script = "document.documentElement.style.background = '#00ff00'; say('green');";
     run.open(json!({ "html": html(&ours.page("green", script)) }))?;
-    run.until("the page loaded", |_| ours.heard("green"))
+    run.until_loaded("the page loaded", |_| ours.heard("green"))
         .await?;
     // On the white disc of 70 %, above the cross.
     let at = run.pixels(336., 74.)?;
@@ -530,7 +627,7 @@ pub async fn a_page_opens_the_browser_for_the_user_only(
          }}, 200);"
     );
     run.open(scene(web(&ours.page("outer", &script))))?;
-    run.until("the page tried by itself", |_| {
+    run.until_loaded("the page tried by itself", |_| {
         ours.heard("tried") && ours.heard("inner%20ready")
     })
     .await?;
@@ -548,13 +645,13 @@ pub async fn a_page_opens_the_browser_for_the_user_only(
 
 pub async fn an_html_message_ends_with_its_browser(run: &mut Run<'_>, ours: &Server) -> Outcome {
     run.open(json!({ "html": html(&ours.page("last", "say('last words')")) }))?;
-    run.until("the page loaded", |_| ours.heard("last%20words"))
+    run.until_loaded("the page loaded", |_| ours.heard("last%20words"))
         .await?;
     apart::stop_browsers();
     run.until("the message closed", |run| run.told("Dismissed"))
         .await?;
     run.open(scene(web(&ours.page("next", "say('next words')"))))?;
-    run.until("the next message shows", |_| ours.heard("next%20words"))
+    run.until_loaded("the next message shows", |_| ours.heard("next%20words"))
         .await
 }
 
@@ -564,6 +661,44 @@ pub async fn a_page_needs_no_directory_that_the_browser_does_not_use(
 ) -> Outcome {
     let unusable = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     shows_a_page_with(run, ours, &unusable).await
+}
+
+/// The directory that WebView2 takes when nobody names one.
+fn beside_the_program() -> Result<PathBuf, String> {
+    let mut program = env::current_exe().map_err(|error| error.to_string())?;
+    program.as_mut_os_string().push(".WebView2");
+    Ok(program)
+}
+
+pub async fn a_message_closes_without_the_directory_beside_the_program(
+    run: &mut Run<'_>,
+    ours: &Server,
+) -> Outcome {
+    let beside = beside_the_program()?;
+    fs::create_dir_all(&beside).map_err(|error| error.to_string())?;
+    rights(&beside, &["/deny", "*S-1-1-0:(OI)(CI)(W)"])?;
+    let usable = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webview-desktop");
+    let outcome = closes_without_a_browser(run, ours, &usable, SHORT, false).await;
+    all_browsers_end(run).await?;
+    rights(&beside, &["/remove:d", "*S-1-1-0"])?;
+    let _ = fs::remove_dir_all(beside);
+    outcome
+}
+
+pub async fn a_page_shows_with_the_directory_beside_the_program(
+    run: &mut Run<'_>,
+    ours: &Server,
+) -> Outcome {
+    let beside = beside_the_program()?;
+    let unusable = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let outcome = shows_a_page_with(run, ours, &unusable).await;
+    let is_used = beside.join("EBWebView").is_dir();
+    run.close()?;
+    all_browsers_end(run).await?;
+    // A program that looks for viruses may still hold a file of it.
+    let _ = fs::remove_dir_all(beside);
+    outcome?;
+    check("the browser keeps its data beside the program", is_used)
 }
 
 pub async fn a_page_shows_where_nothing_may_be_deleted(
@@ -590,7 +725,7 @@ async fn shows_a_page_with(run: &mut Run<'_>, ours: &Server, directory: &Path) -
         stage.open(json!({ "html": page }), window, cx);
         stage.services = before;
     })?;
-    run.until("the page loaded", |_| ours.heard("say?data"))
+    run.until_loaded("the page loaded", |_| ours.heard("say?data"))
         .await
 }
 
@@ -625,13 +760,12 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
     rights(&closed, &["/deny", "*S-1-1-0:(OI)(CI)(W)"])?;
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
 
-    let short = Duration::from_secs(5);
     // A browser that starts holds the app until it gives up. Only the one that finds out about the
     // long path by itself has to.
     for (what, directory, limit, may_start) in [
-        ("a file", file.clone(), short, false),
-        ("below a file", file.join("inner"), short, false),
-        ("closed", closed, short, false),
+        ("a file", file.clone(), SHORT, false),
+        ("below a file", file.join("inner"), SHORT, false),
+        ("closed", closed, SHORT, false),
         (
             "too long",
             too_long(&nowhere),
@@ -639,28 +773,43 @@ pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &
             true,
         ),
     ] {
-        all_browsers_end(run).await?;
-        run.stage(|stage, _, cx| {
-            let content = WebContent::new(cx).data_directory(directory);
-            stage.services = Rc::new(Services(content));
-        })?;
-        let started = apart::watch_for_a_browser();
-        run.open(json!({ "html": html(&ours.page("never", "")) }))?;
-        let began = Instant::now();
-        run.until("the message closed", |run| run.told("Dismissed"))
-            .await?;
-        let took = began.elapsed();
-        eprintln!("{what}: {took:?}");
-        check(&format!("{what}: closed after {took:?}"), took < limit)?;
-        let has_started = started.load(Ordering::Relaxed);
-        check(
-            &format!("{what}: a browser starts: {has_started}"),
-            has_started == may_start,
-        )?;
-        let left = apart::browsers();
-        check(&format!("{what}: {left:?} stay"), left.is_empty())?;
+        closes_without_a_browser(run, ours, &directory, limit, may_start)
+            .await
+            .map_err(|error| format!("{what}: {error}"))?;
     }
     Ok(())
+}
+
+/// How long a message may take to close when no browser had to find out that it cannot start.
+const SHORT: Duration = Duration::from_secs(5);
+
+async fn closes_without_a_browser(
+    run: &mut Run<'_>,
+    ours: &Server,
+    directory: &Path,
+    limit: Duration,
+    may_start: bool,
+) -> Outcome {
+    all_browsers_end(run).await?;
+    run.stage(|stage, _, cx| {
+        let content = WebContent::new(cx).data_directory(directory);
+        stage.services = Rc::new(Services(content));
+    })?;
+    let started = apart::watch_for_a_browser();
+    run.open(json!({ "html": html(&ours.page("never", "")) }))?;
+    let began = Instant::now();
+    run.until("the message closed", |run| run.told("Dismissed"))
+        .await?;
+    let took = began.elapsed();
+    eprintln!("closed after {took:?}");
+    check(&format!("closed after {took:?}"), took < limit)?;
+    let has_started = started.load(Ordering::Relaxed);
+    check(
+        &format!("a browser starts: {has_started}"),
+        has_started == may_start,
+    )?;
+    let left = apart::browsers();
+    check(&format!("{left:?} stay"), left.is_empty())
 }
 
 /// The app can use a browser of its own for something else, which asks the user something while the

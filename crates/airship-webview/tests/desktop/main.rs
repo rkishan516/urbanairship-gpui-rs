@@ -28,9 +28,10 @@ use airship_gpui::{
 use airship_webview::{UrlAllowList, WebContent};
 use apart::Hands;
 use gpui::{
-    AnyView, App, AppContext, AsyncApp, Bounds, Context, Entity, IntoElement, Render, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, deferred, div, point,
-    prelude::*, px, size,
+    AnyView, App, AppContext, AsyncApp, Bounds, Context, DispatchPhase, Entity, IntoElement,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, SharedString,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, canvas, deferred, div,
+    point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 use server::Server;
@@ -65,6 +66,21 @@ fn pages_show_with_the_browser_data_of_the_machine() {
             "pages_show_with_the_browser_data_of_the_machine",
             &[("WEBVIEW2_USER_DATA_FOLDER", elsewhere)],
         );
+    }
+}
+
+/// An empty one is not a missing one: WebView2 then takes the directory beside the program.
+#[test]
+#[ignore = "needs the WebView2 runtime"]
+fn pages_show_with_an_empty_name_for_the_browser_data() {
+    let name = "pages_show_with_an_empty_name_for_the_browser_data";
+    let variable = "WEBVIEW2_USER_DATA_FOLDER";
+    if !apart::is_apart() {
+        apart::run(name, &[]);
+    } else if std::env::var_os(variable).is_some_and(|it| it.is_empty()) {
+        in_a_window(play_beside);
+    } else {
+        apart::run_again_with_empty(name, variable);
     }
 }
 
@@ -134,6 +150,7 @@ async fn open_window(
                 is_painted: true,
                 has_layer: false,
                 heard: Vec::new(),
+                mouse: Vec::new(),
             })
         })
     });
@@ -149,6 +166,21 @@ async fn play_elsewhere(
     let window = open_window(services, cx).await?;
     let mut run = Run { window, cx };
     case!(hosted::a_page_needs_no_directory_that_the_browser_does_not_use(&mut run, ours));
+    Ok(())
+}
+
+async fn play_beside(
+    services: Rc<Services>,
+    ours: &Server,
+    _: &Server,
+    cx: &mut AsyncApp,
+) -> Outcome {
+    let window = open_window(services, cx).await?;
+    let mut run = Run { window, cx };
+    case!(hosted::a_message_closes_without_the_directory_beside_the_program(&mut run, ours));
+    case!(hosted::a_page_shows_with_the_directory_beside_the_program(
+        &mut run, ours
+    ));
     Ok(())
 }
 
@@ -188,6 +220,12 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
     case!(hosted::a_faint_layer_takes_the_mouse_where_it_moved(
         &mut run, &hands, ours
     ));
+    case!(hosted::a_faint_layer_loses_no_turn_of_the_wheel(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::a_faint_layer_hears_all_buttons(
+        &mut run, &hands, ours
+    ));
     case!(hosted::the_disc_of_a_close_button_shows_once_over_its_page(
         &mut run, &hands, ours
     ));
@@ -223,7 +261,7 @@ async fn a_page_that_is_not_on_the_list_does_not_load(
     run.open(scene(json!({
         "type": "linear_layout", "direction": "vertical", "items": items,
     })))?;
-    run.until("the allowed page loaded", |_| ours.heard("say?allowed"))
+    run.until_loaded("the allowed page loaded", |_| ours.heard("say?allowed"))
         .await?;
     check("the other one is not asked for", !other.heard("denied"))
 }
@@ -237,7 +275,7 @@ async fn a_page_loses_its_rights_when_it_goes_elsewhere(
                    setTimeout(() => say('commanded'), 1000);";
     let script = format!("location.href = '{}'", other.page("elsewhere", command));
     run.open(scene(web(&ours.page("leaves", &script))))?;
-    run.until("the other page sent its command", |_| {
+    run.until_loaded("the other page sent its command", |_| {
         other.heard("commanded")
     })
     .await?;
@@ -254,7 +292,7 @@ async fn a_page_commands_the_scene(run: &mut Run<'_>, ours: &Server) -> Outcome 
         "url": page, "width": 300, "height": 300, "border_radius": 0,
         "background_color": "#ffffffff", "dismiss_button_color": "#ff000000",
     } }))?;
-    run.until("the message closed", |run| run.told("Dismissed"))
+    run.until_loaded("the message closed", |run| run.told("Dismissed"))
         .await?;
     check("the page stayed until then", ours.heard("still%20here"))?;
     check("the action runs", run.told("RunActions") && run.told("vip"))?;
@@ -275,7 +313,7 @@ async fn a_page_shows_where_and_while_the_scene_paints_it(
             "type": "empty_view", "background_color": color("#0000FF"),
         } },
     ] })))?;
-    run.until("the page has its size", |_| ours.heard("size%20300%20300"))
+    run.until_loaded("the page has its size", |_| ours.heard("size%20300%20300"))
         .await?;
     let is_cut = || {
         let views = web_views();
@@ -300,7 +338,7 @@ async fn a_page_shows_where_and_while_the_scene_paints_it(
 async fn a_video_plays_to_its_end(run: &mut Run<'_>, ours: &Server) -> Outcome {
     run.open(video("video", &format!("{}/clip.wav", ours.address)))?;
     check("the scene wants it to play", run.is_playing())?;
-    run.until("the video ended", |run| !run.is_playing())
+    run.until_loaded("the video ended", |run| !run.is_playing())
         .await?;
     check("the file was loaded", ours.heard("clip.wav"))
 }
@@ -313,7 +351,8 @@ async fn a_page_in_the_place_of_a_video_does_not_speak_for_it(
                   { player: 'ended' }]) ipc.postMessage(JSON.stringify(said)); \
                   setTimeout(() => say('spoke'), 1000);";
     run.open(video("youtube", &ours.page("speaks", script)))?;
-    run.until("the page spoke", |_| ours.heard("spoke")).await?;
+    run.until_loaded("the page spoke", |_| ours.heard("spoke"))
+        .await?;
     check("the video plays for the scene", run.is_playing())
 }
 
@@ -381,11 +420,25 @@ impl Run<'_> {
         .unwrap_or(false)
     }
 
-    async fn until(&mut self, what: &str, mut holds: impl FnMut(&mut Self) -> bool) -> Outcome {
+    async fn until(&mut self, what: &str, holds: impl FnMut(&mut Self) -> bool) -> Outcome {
+        self.within(20, what, holds).await
+    }
+
+    /// The same for a page that has to load first: on a busy machine a browser starts slowly.
+    async fn until_loaded(&mut self, what: &str, holds: impl FnMut(&mut Self) -> bool) -> Outcome {
+        self.within(90, what, holds).await
+    }
+
+    async fn within(
+        &mut self,
+        seconds: u64,
+        what: &str,
+        mut holds: impl FnMut(&mut Self) -> bool,
+    ) -> Outcome {
         let began = Instant::now();
         while !holds(self) {
-            if began.elapsed() > Duration::from_secs(20) {
-                return Err(format!("not within 20 seconds: {what}"));
+            if began.elapsed() > Duration::from_secs(seconds) {
+                return Err(format!("not within {seconds} seconds: {what}"));
             }
             let pause = Duration::from_millis(50);
             self.cx.background_executor().timer(pause).await;
@@ -424,6 +477,8 @@ struct Stage {
     /// Whether the app draws something of its own over the message.
     has_layer: bool,
     heard: Vec<String>,
+    /// What GPUI hears of the wheels and the buttons of the mouse, wherever it is.
+    mouse: Vec<String>,
 }
 
 impl Stage {
@@ -467,10 +522,51 @@ impl Render for Stage {
             .bg(gpui::green())
             .occlude()
             .on_click(cx.listener(|this, _, _, _| this.heard.push("layer pressed".into())));
-        div().size_full().children(scene).children(
-            self.has_layer
-                .then(|| deferred(over_pages("layer", layer)).with_priority(OVER_MODALS)),
-        )
+        let stage = cx.entity();
+        let ear = canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                let hears = Rc::new(move |phase: DispatchPhase, said: String, cx: &mut App| {
+                    if phase.capture() {
+                        stage.update(cx, |stage, _| stage.mouse.push(said));
+                    }
+                });
+                window.on_mouse_event({
+                    let hears = hears.clone();
+                    move |it: &ScrollEvent, phase, _, cx| {
+                        let said = format!("{:?} {:?} {:?}", it.delta, it.position, it.modifiers);
+                        hears(phase, said, cx);
+                    }
+                });
+                window.on_mouse_event({
+                    let hears = hears.clone();
+                    move |it: &MouseDownEvent, phase, _, cx| {
+                        let said = format!("down {:?} {:?}", it.button, it.position);
+                        hears(phase, format!("{said} {}", it.click_count), cx);
+                    }
+                });
+                window.on_mouse_event({
+                    let hears = hears.clone();
+                    move |it: &MouseMoveEvent, phase, _, cx| {
+                        if let Some(button) = it.pressed_button {
+                            hears(phase, format!("held {button:?} {:?}", it.position), cx);
+                        }
+                    }
+                });
+                window.on_mouse_event(move |it: &MouseUpEvent, phase, _, cx| {
+                    let said = format!("up {:?} {:?}", it.button, it.position);
+                    hears(phase, format!("{said} {}", it.click_count), cx);
+                });
+            },
+        );
+        div()
+            .size_full()
+            .child(ear.absolute())
+            .children(scene)
+            .children(
+                self.has_layer
+                    .then(|| deferred(over_pages("layer", layer)).with_priority(OVER_MODALS)),
+            )
     }
 }
 
