@@ -2,10 +2,14 @@ use std::{sync::Arc, time::Duration};
 
 use airship_core::Error;
 use airship_forms::{
-    OptInPrompt, OptInStatus, PromptEvent, PromptKind, PromptOptions, PromptString, PromptText,
-    Scheme, Suppression, ToastAlign, ToastEdge,
+    CustomView, OptInPrompt, OptInStatus, Part, PromptEvent, PromptKind, PromptOptions,
+    PromptString, PromptText, Scheme, Suppression, ToastAlign, ToastEdge,
 };
-use gpui::{AppContext, Entity, Hsla, Modifiers, TestAppContext, VisualTestContext, px, red};
+use airship_ui::Button;
+use gpui::{
+    AppContext, Context, Div, Entity, Hsla, InteractiveElement, Modifiers, ParentElement, Styled,
+    TestAppContext, VisualTestContext, Window, div, px, red,
+};
 
 use crate::support::{Computer, Notifications, click, press, quit, says, settle, show};
 
@@ -401,6 +405,26 @@ fn one_call_can_bring_its_own_texts_and_its_own_wait(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_prompt_that_slides_out_does_not_take_the_texts_of_the_next_call(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    let deny_and_ask_again = |cx: &mut VisualTestContext| {
+        click(cx, "deny");
+        computer.wait_millis(20, cx);
+        let other_title = |options: &mut PromptOptions| {
+            let text = PromptText::default().set(PromptString::Title, "News from the shop?");
+            options.text = options.text.clone().with("en", text);
+        };
+        ask_once(&prompt, other_title, cx);
+        assert!(!says(cx, "News from the shop?"));
+    };
+    let events = ask(&prompt, &computer, deny_and_ask_again, cx);
+    let asked = PromptEvent::Suppressed(Suppression::AskedRecently);
+    assert_eq!(events.last(), Some(&asked));
+}
+
+#[gpui::test]
 fn a_call_with_options_waits_for_the_prompt_that_is_on_its_way(cx: &mut TestAppContext) {
     let computer = Computer::new();
     let services = Notifications::new(OptInStatus::Undecided);
@@ -527,4 +551,128 @@ fn texts_are_read_as_the_html_they_are_on_the_web(cx: &mut TestAppContext) {
     };
     let events = ask(&prompt, &computer, read_and_accept, cx);
     assert!(events.contains(&PromptEvent::OptedIn), "{events:?}");
+}
+
+/// A prompt the way an app might draw it.
+fn own_prompt(prompt: &OptInPrompt, _: &mut Window, cx: &mut Context<OptInPrompt>) -> Div {
+    let button = |id: &'static str, label| {
+        Button::new(id)
+            .debug_selector(move || id.into())
+            .child(prompt.text(label))
+    };
+    div()
+        .debug_selector(|| "own-prompt".into())
+        .children(prompt.logo())
+        .child(prompt.text(PromptString::Title))
+        .child(
+            button("own-yes", PromptString::Accept)
+                .on_click(cx.listener(|prompt, _, _, cx| prompt.accept(cx))),
+        )
+        .child(
+            button("own-no", PromptString::Deny)
+                .on_click(cx.listener(|prompt, _, _, cx| prompt.deny(cx))),
+        )
+}
+
+fn with_own_view(options: PromptOptions) -> PromptOptions {
+    PromptOptions {
+        view: Some(CustomView::new(own_prompt)),
+        ..options
+    }
+}
+
+#[gpui::test]
+fn a_prompt_shows_the_view_of_the_app_and_nothing_else(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = with_own_view(PromptOptions::alert());
+    options.edge = ToastEdge::Bottom;
+    options.logo = Some("https://shop.example/logo.png".into());
+    options.theme = options.theme.style(Part::Logo, |logo, _| logo.bg(red()));
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    assert!(cx.debug_bounds("own-prompt").is_none(), "nobody asked yet");
+    let look_and_accept = |cx: &mut VisualTestContext| {
+        assert!(!is_shown(cx));
+        let own = cx.debug_bounds("own-prompt").expect("the app's view");
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(own.bottom() > window.height - px(40.));
+        assert!(says(cx, "Turn on notifications?"));
+        assert!(paints(cx, red()), "the logo");
+        click(cx, "own-yes");
+    };
+    let events = ask(&prompt, &computer, look_and_accept, cx);
+    assert_eq!(
+        events,
+        [
+            PromptEvent::Shown,
+            PromptEvent::Accepted,
+            PromptEvent::Hidden,
+            PromptEvent::OptedIn
+        ]
+    );
+    assert!(cx.debug_bounds("own-prompt").is_none());
+}
+
+#[gpui::test]
+fn an_own_prompt_takes_one_answer_and_is_remembered(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let options = with_own_view(PromptOptions::alert());
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let change_of_mind = |cx: &mut VisualTestContext| {
+        let yes = cx.debug_bounds("own-yes").expect("the app's view").center();
+        click(cx, "own-no");
+        // The prompt is still sliding out.
+        computer.wait_millis(20, cx);
+        cx.simulate_click(yes, Modifiers::none());
+    };
+    let events = ask(&prompt, &computer, change_of_mind, cx);
+    assert_eq!(
+        events,
+        [PromptEvent::Shown, PromptEvent::Denied, PromptEvent::Hidden]
+    );
+    let events = ask(&prompt, &computer, |_| {}, cx);
+    assert_eq!(
+        events,
+        [PromptEvent::Suppressed(Suppression::AskedRecently)]
+    );
+}
+
+#[gpui::test]
+fn an_own_prompt_leaves_on_time_and_gives_focus_back(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = with_own_view(PromptOptions::bell());
+    options.timing.disappear_after = Some(Duration::from_secs(15));
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let ignore = |cx: &mut VisualTestContext| {
+        press(cx, "tab");
+        let before = cx.update(|window, cx| window.focused(cx));
+        press(cx, "tab");
+        assert_ne!(cx.update(|window, cx| window.focused(cx)), before);
+        assert!(cx.debug_bounds("own-prompt").is_some());
+        computer.wait(15, cx);
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
+    };
+    let events = ask(&prompt, &computer, ignore, cx);
+    assert_eq!(events, [PromptEvent::Shown, PromptEvent::Hidden]);
+    assert!(cx.debug_bounds("own-prompt").is_none());
+}
+
+#[gpui::test]
+fn one_call_can_bring_its_own_view(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    ask_once(
+        &prompt,
+        |it| it.view = Some(CustomView::new(own_prompt)),
+        cx,
+    );
+    computer.wait(1, cx);
+    assert!(cx.debug_bounds("own-prompt").is_some() && !is_shown(cx));
+    click(cx, "own-no");
+    computer.wait(TWO_WEEKS + 1, cx);
+    let look = |cx: &mut VisualTestContext| assert!(is_shown(cx), "as the prompt was made");
+    assert_eq!(ask(&prompt, &computer, look, cx), [PromptEvent::Shown]);
 }

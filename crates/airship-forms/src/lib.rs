@@ -4,6 +4,9 @@
 //! window. [`SubscriptionModal`] shows one over the window, by hand or by itself.
 //! [`OptInPrompt`] asks for push notifications in a banner or behind a bell.
 //!
+//! [`Theme::style`] changes how a part of them looks. With a [`CustomView`] the app draws a form
+//! or a prompt itself, and the rest stays as it is.
+//!
 //! Call [`airship_ui::init`] once before any of them is shown.
 
 mod address;
