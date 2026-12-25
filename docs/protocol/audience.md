@@ -164,7 +164,11 @@ The 307, 409 and 429 rules come from mobile. `Retry-After` is seconds, an ISO 86
 Stored locations live in memory.
 
 A URL or `Location` outside the configured site's origin gets no request, because it would carry the
-app credential and the user's ids. Whether Airship ever serves deferred content from another origin
+app credential and the user's ids. A flag then fails, and an automation is skipped. Web asks the
+host that the URL names, whatever `apiUrl` says (confirmed for flags and the audience check).
+
+Airship's guide to custom domains says that its support has to commit the domain to the project, and
+that the URLs which Airship makes up are right from then on. Which host they name without that step
 is unconfirmed.
 
 ## Additional audience check
@@ -192,5 +196,5 @@ Automations that ask the same at the same time share one request. Different ques
 each other.
 
 In web, a refusal cancels the automation and a temporary failure holds it back. An enabled check
-without a URL lets the automation proceed; this crate reports it as `Error::InvalidValue` so the
-caller can decide.
+without a URL lets the automation proceed. A URL outside the configured site's origin gets no
+request. This crate reports it as `Error::InvalidValue`, and the automation is held back.

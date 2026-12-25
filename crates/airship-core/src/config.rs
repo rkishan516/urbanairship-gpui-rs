@@ -19,8 +19,8 @@ pub enum Site {
     /// with a path, because Airship does not support a proxy that only has part of a domain.
     ///
     /// Airship's support has to commit the custom domain to the project. Without that step Airship
-    /// can name another host in the URL of a deferred flag or of an audience check, and no request
-    /// goes there, because it would carry the app credential.
+    /// can name another host in the URL of a deferred flag, a deferred message or an audience
+    /// check. No request goes there, because it would carry the app credential.
     Custom(Url),
 }
 
