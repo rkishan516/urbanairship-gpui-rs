@@ -320,6 +320,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "image",
  "serde_json",
  "tracing",
  "tracing-subscriber",

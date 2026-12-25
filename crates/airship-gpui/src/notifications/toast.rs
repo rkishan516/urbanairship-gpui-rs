@@ -5,6 +5,8 @@ pub(crate) mod center;
 use std::{
     fmt::Write as _,
     hash::{DefaultHasher, Hash, Hasher},
+    io::{self, Cursor},
+    panic,
     path::{Path, PathBuf},
 };
 
@@ -15,6 +17,7 @@ use futures::channel::{
     oneshot,
 };
 use gpui::{App, SharedString};
+use image::{ImageFormat, ImageResult, imageops::FilterType};
 use url::Url;
 
 use crate::options::Notifications;
@@ -26,6 +29,9 @@ const MAX_BUTTONS: usize = 5;
 /// Stands before the id of a button in what Windows hands back, so that a button without an id
 /// is still not a click on the notification itself.
 const BUTTON: &str = "button:";
+/// Chromium shrinks the pictures of a notification to this width and height.
+pub(crate) const MAX_ICON: (u32, u32) = (320, 320);
+pub(crate) const MAX_IMAGE: (u32, u32) = (1800, 900);
 
 /// A notification of Windows.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -240,16 +246,20 @@ pub(crate) fn plain_name(text: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// The ending of the file that a picture goes to, or none if Windows cannot draw it.
-pub(crate) fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
-    let kinds: [(&[u8], &str); 4] = [
-        (b"\x89PNG\r\n\x1a\n", "png"),
-        (b"\xff\xd8\xff", "jpg"),
-        (b"GIF8", "gif"),
-        (b"BM", "bmp"),
-    ];
-    let kind = kinds.iter().find(|(start, _)| bytes.starts_with(start));
-    kind.map(|(_, extension)| *extension)
+/// Turns the file of a picture into what Chromium hands to Windows: a PNG of at most this width and
+/// height. Windows says nothing about a picture that it cannot draw.
+pub(crate) fn drawable(bytes: &[u8], (width, height): (u32, u32)) -> ImageResult<Vec<u8>> {
+    // The decoder of WebP panics at some damaged files, and GPUI's background work may not panic.
+    let png = panic::catch_unwind(|| {
+        let mut picture = image::load_from_memory(bytes)?;
+        if picture.width() > width || picture.height() > height {
+            picture = picture.resize(width, height, FilterType::Triangle);
+        }
+        let mut png = Cursor::new(Vec::new());
+        picture.write_to(&mut png, ImageFormat::Png)?;
+        Ok(png.into_inner())
+    });
+    png.unwrap_or_else(|_| Err(io::Error::other("the decoder panicked").into()))
 }
 
 /// An app without a package may show pictures from files only.
@@ -286,6 +296,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use airship::PushMessage;
+    use image::{DynamicImage, Rgba, RgbaImage};
     use serde_json::json;
     use windows::{Data::Xml::Dom::XmlDocument, core::HSTRING};
 
@@ -303,6 +314,35 @@ mod tests {
             body: "The 9:40 is boarding".into(),
             ..Toast::default()
         }
+    }
+
+    /// A picture in one color.
+    fn picture(width: u32, height: u32, color: [u8; 4], kind: ImageFormat) -> Vec<u8> {
+        let pixels = RgbaImage::from_pixel(width, height, Rgba(color));
+        let mut file = Cursor::new(Vec::new());
+        DynamicImage::from(pixels)
+            .write_to(&mut file, kind)
+            .unwrap();
+        file.into_inner()
+    }
+
+    /// The smallest animation in WebP. Its only frame is one pixel wide, and has a picture of this
+    /// width in it.
+    fn animation(width: u8) -> Vec<u8> {
+        let chunk = |name: &[u8; 4], content: &[u8]| {
+            let length = u32::try_from(content.len()).unwrap().to_le_bytes();
+            [&name[..], &length, content].concat()
+        };
+        let size = [width, 0, 1, 0];
+        let picture = [&[0x10, 4, 0, 0x9d, 1, 0x2a][..], &size, &[0; 64]].concat();
+        let (alpha, picture) = (chunk(b"ALPH", &[0, 255]), chunk(b"VP8 ", &picture));
+        let chunks = [
+            &b"WEBP"[..],
+            &chunk(b"VP8X", &[0x12, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            &chunk(b"ANIM", &[0; 6]),
+            &chunk(b"ANMF", &[&[0; 16][..], &alpha, &picture].concat()),
+        ];
+        chunk(b"RIFF", &chunks.concat())
     }
 
     /// What Windows makes of it. Nothing shows.
@@ -478,12 +518,40 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_goes_to_a_file_of_its_kind() {
-        assert_eq!(picture_extension(b"\x89PNG\r\n\x1a\n...."), Some("png"));
-        assert_eq!(picture_extension(b"\xff\xd8\xff\xe0...."), Some("jpg"));
-        assert_eq!(picture_extension(b"GIF89a...."), Some("gif"));
-        assert_eq!(picture_extension(b"BM......"), Some("bmp"));
-        assert_eq!(picture_extension(b"<svg xmlns="), None);
-        assert_eq!(picture_extension(b""), None);
+    fn windows_gets_a_picture_of_any_usual_kind_as_a_png() {
+        use ImageFormat::*;
+        let teal = [50, 140, 193, 255];
+        for kind in [WebP, Ico, Jpeg, Gif, Bmp, Png] {
+            let png = drawable(&picture(200, 100, teal, kind), MAX_IMAGE);
+            let png = png.unwrap_or_else(|error| panic!("{kind:?}: {error}"));
+            assert_eq!(image::guess_format(&png).unwrap(), Png, "{kind:?}");
+            let drawn = image::load_from_memory(&png).unwrap().into_rgba8();
+            assert_eq!(drawn.dimensions(), (200, 100), "{kind:?}");
+            // A JPEG is not exact.
+            let color = drawn.get_pixel(100, 50).0;
+            let is_teal = color.iter().zip(teal).all(|(is, was)| is.abs_diff(was) < 4);
+            assert!(is_teal, "{kind:?}: {color:?}");
+        }
+        assert!(drawable(b"<svg xmlns=", MAX_ICON).is_err());
+        assert!(drawable(b"", MAX_ICON).is_err());
+    }
+
+    #[test]
+    fn a_damaged_picture_is_an_error_and_no_panic() {
+        assert!(drawable(&animation(1), MAX_ICON).is_ok());
+        assert!(drawable(&animation(2), MAX_ICON).is_err());
+    }
+
+    #[test]
+    fn a_large_picture_shrinks_to_what_a_notification_can_use() {
+        let drawn = |width, height, most| {
+            let file = picture(width, height, [0; 4], ImageFormat::Png);
+            let drawn = image::load_from_memory(&drawable(&file, most).unwrap()).unwrap();
+            (drawn.width(), drawn.height())
+        };
+        assert_eq!(drawn(3600, 900, MAX_IMAGE), (1800, 450));
+        assert_eq!(drawn(100, 1800, MAX_IMAGE), (50, 900));
+        assert_eq!(drawn(640, 640, MAX_ICON), (320, 320));
+        assert_eq!(drawn(364, 180, MAX_IMAGE), (364, 180));
     }
 }

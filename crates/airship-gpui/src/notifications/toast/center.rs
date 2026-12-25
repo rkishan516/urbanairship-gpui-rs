@@ -30,7 +30,8 @@ use windows::{
 use windows_registry::CURRENT_USER;
 
 use super::{
-    Answer, Command, Event, Line, Pictures, Toast, clicked_button, picture_extension, plain_name,
+    Answer, Command, Event, Line, MAX_ICON, MAX_IMAGE, Pictures, Toast, clicked_button, drawable,
+    plain_name,
 };
 
 /// An app user model id is no longer.
@@ -270,21 +271,20 @@ impl Center {
         self.count += 1;
         let system_tag = plain_name(&tag);
         let mut files = Files::default();
-        let mut file = |kind: &str, bytes: Option<Vec<u8>>| {
-            let bytes = bytes?;
-            let extension = picture_extension(&bytes)?;
+        let mut file = |kind: &str, bytes: Option<Vec<u8>>, most| {
             // Windows may still read the files of the one that had this tag before.
-            let name = format!("{system_tag}-{}-{kind}.{extension}", self.count);
+            let name = format!("{system_tag}-{}-{kind}.png", self.count);
             let path = self.identity.folder().join(name);
-            if let Err(error) = fs::write(&path, bytes) {
+            let written = drawable(&bytes?, most).and_then(|png| Ok(fs::write(&path, png)?));
+            if let Err(error) = written {
                 tracing::warn!(%error, "a notification goes without its picture");
                 return None;
             }
             files.0.push(path.clone());
             Some(path)
         };
-        toast.icon = file("icon", pictures.icon);
-        toast.image = file("image", pictures.image);
+        toast.icon = file("icon", pictures.icon, MAX_ICON);
+        toast.image = file("image", pictures.image, MAX_IMAGE);
 
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(toast.xml()))?;
