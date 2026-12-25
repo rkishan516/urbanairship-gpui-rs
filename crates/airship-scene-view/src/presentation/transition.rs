@@ -11,8 +11,6 @@ use crate::style;
 
 /// The app cannot be used while a modal leaves, so that may not take forever.
 const LONGEST_DURATION: u64 = 3000;
-/// How far out of its corner an embedded scene that explodes starts, as a part of its size.
-const EXPLODE_SHIFT: f32 = 0.15;
 
 /// Fast at first, then slower, from 0 to 1.
 pub(crate) fn ease(part: f32) -> f32 {
@@ -87,11 +85,8 @@ impl Passage {
                 let default = (Motion::Slide { edge: None }, 300);
                 (stated(placement.transition), default)
             }
-            Presentation::Embedded(embedded) => {
-                let placement = embedded.placements.resolve(environment);
-                let effect = stated(placement.transition)?;
-                (Some(effect), (effect.motion, 300))
-            }
+            // The Web SDK ignores the transition of an embedded scene.
+            Presentation::Embedded(_) => return None,
         };
         let duration = stated.and_then(|it| it.duration_milliseconds);
         Some(Self {
@@ -160,26 +155,6 @@ impl Appearance {
             shade: 1.,
         }
     }
-
-    fn of_embedded(motion: Motion, there: f32, window: Size<Pixels>, is_rtl: bool) -> Self {
-        let missing = 1. - there;
-        let (opacity, shift) = match motion {
-            Motion::Fade => (there, Self::SETTLED.shift),
-            Motion::Slide { edge } => {
-                let from = toward(edge.unwrap_or(BOTTOM), window, is_rtl);
-                (1., from * missing)
-            }
-            Motion::Explode { corner } => {
-                let from = toward(corner, window, is_rtl);
-                (there, from * (missing * EXPLODE_SHIFT))
-            }
-        };
-        Self {
-            opacity,
-            shift,
-            shade: 1.,
-        }
-    }
 }
 
 const BOTTOM: Position = Position {
@@ -221,23 +196,6 @@ impl SceneView {
         self.passing(window, cx)
             .map_or(Appearance::SETTLED, |(passage, way, part)| {
                 Appearance::of_banner(passage.motion, way, way.there(part), edge, size)
-            })
-    }
-
-    pub(super) fn embedded_appearance(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Appearance {
-        let viewport = window.viewport_size();
-        let is_rtl = self.state.environment().is_rtl();
-        self.passing(window, cx)
-            .map_or(Appearance::SETTLED, |(passage, way, part)| {
-                let there = match way {
-                    Way::In => ease(part),
-                    Way::Out => 1. - ease(part),
-                };
-                Appearance::of_embedded(passage.motion, there, viewport, is_rtl)
             })
     }
 

@@ -226,6 +226,36 @@ fn a_dismissed_scene_leaves_its_place(cx: &mut TestAppContext) {
     assert!(!scene.has("panel"));
 }
 
+/// The Web SDK shows and hides an embedded scene at once, whatever its `transition` says.
+#[gpui::test]
+fn it_comes_and_goes_without_motion(cx: &mut TestAppContext) {
+    let edge = json!({ "horizontal": "start", "vertical": "top" });
+    let effects = [
+        json!({ "type": "fade", "duration_milliseconds": 1000 }),
+        json!({ "type": "slide", "duration_milliseconds": 1000, "edge": edge }),
+        json!({ "type": "explode", "duration_milliseconds": 1000, "corner": edge }),
+    ];
+    for effect in effects {
+        let mut cx = cx.clone();
+        let close = button("close", json!({ "button_click": ["dismiss"] }));
+        let mut view = embedded(
+            json!({ "width": "100%", "height": "100%" }),
+            column(vec![close]),
+        );
+        let placement = &mut view["presentation"]["default_placement"];
+        placement["background_color"] = hex("#FFFFFF");
+        placement["transition"] = json!({ "in": effect, "out": effect });
+        let mut scene = Scene::open(&mut cx, layout(&view));
+        let white = gpui::Background::from(gpui::rgb(0xFFFFFF));
+        assert_eq!(scene.background_of("panel"), Some(white), "{effect}");
+        assert_eq!(scene.at("panel"), scene.at("slot"), "{effect}");
+
+        scene.click("close");
+        assert!(scene.is_dismissed(), "{effect}");
+        assert!(!scene.has("panel"), "{effect}");
+    }
+}
+
 #[gpui::test]
 fn a_change_of_theme_reaches_what_shows(cx: &mut TestAppContext) {
     let visible = json!({ "type": "empty_view" });

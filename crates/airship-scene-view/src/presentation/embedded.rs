@@ -37,7 +37,6 @@ impl SceneView {
         let size = placement.size;
         let is_share = takes_height_from_host(placement);
         let is_rtl = self.state.environment().is_rtl();
-        let appearance = self.embedded_appearance(window, cx);
         let has_height = size.height != Dimension::Auto;
         let panel = Panel {
             size: ConstrainedSize {
@@ -59,10 +58,7 @@ impl SceneView {
         let panel = self
             .draw_panel(panel, window, cx)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::press_key))
-            .left(appearance.shift.x)
-            .top(appearance.shift.y)
-            .opacity(appearance.opacity);
+            .on_key_down(cx.listener(Self::press_key));
         let (left, right) = style::left_and_right(placement.margin, is_rtl);
         let panel = panel
             .ml(style::points(left.max(0.)))
