@@ -21,8 +21,9 @@ use gpui::{
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::{ease, exit_duration};
 
+use crate::draw::can_scroll;
 use crate::scene_view::{Phase, SceneView};
-use crate::style::{self, Extent, Slot};
+use crate::style::{self, Extent, Shrink, Slot};
 
 /// The box that a placement puts around the layout.
 struct Panel {
@@ -147,10 +148,13 @@ impl SceneView {
         }
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
-        let inside = slot
+        let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
         let view = self.state.layout().view.clone();
+        if !inside.height.is_known() && can_scroll(&view) {
+            inside.shrink = Shrink::ToRoom;
+        }
         let content = self.draw(&view, inside, window, cx);
 
         let mut element = div()

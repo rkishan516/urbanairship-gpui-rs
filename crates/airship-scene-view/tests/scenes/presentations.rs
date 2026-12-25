@@ -333,3 +333,61 @@ fn a_banner_is_a_region(cx: &mut TestAppContext) {
     let mut scene = Scene::open(cx, layout(&view));
     assert_eq!(scene.names_of("Region").len(), 1);
 }
+
+/// As high as its content, which has a list too long for the window and a button below it.
+fn long_modal(size: Value) -> airship_layout::model::AirshipLayout {
+    let lines = list(
+        "vertical",
+        vec![
+            sized(json!("100%"), json!("auto"), label("first line")),
+            sized(json!("100%"), json!(1200), empty("#FFFFFF")),
+        ],
+    );
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": lines });
+    let mut scroll = sized(json!("100%"), json!("auto"), scroll);
+    scroll["margin"] = json!({ "start": 16, "end": 16, "bottom": 8 });
+    let bar = sized(json!("100%"), json!(32), button("bar", json!({})));
+    let mut body = sized(
+        json!("100%"),
+        json!("auto"),
+        list("vertical", vec![scroll, bar]),
+    );
+    body["position"] = json!({ "horizontal": "center", "vertical": "center" });
+    let view = json!({ "type": "container", "items": [body] });
+    layout(&modal(json!({ "size": size }), json!({}), view))
+}
+
+/// The Web SDK showed the bar of such a modal at the bottom of the window.
+#[gpui::test]
+fn a_modal_as_high_as_its_content_scrolls_in_a_small_window(cx: &mut TestAppContext) {
+    let sizes = [
+        (json!({ "width": "100%", "height": "auto" }), [0., 640.]),
+        (
+            json!({ "width": "100%", "height": "auto", "max_height": "100%" }),
+            [0., 640.],
+        ),
+        (
+            json!({ "width": "90%", "height": "auto", "max_height": 480 }),
+            [80., 480.],
+        ),
+    ];
+    for (size, [top, height]) in sizes {
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, long_modal(size));
+        scene.resize_window(480., 640.);
+        scene.wait(1.);
+        let panel = scene.at("panel");
+        assert_eq!([panel.top(), panel.size.height], [px(top), px(height)]);
+        assert_eq!(scene.at("bar").top(), px(top + height - 32.));
+        let area = scene.at("scroll");
+        assert_eq!(
+            [area.top(), area.bottom()],
+            [px(top), px(top + height - 40.)]
+        );
+        let before = scene.at("first line").top();
+        scene.wheel(point(px(240.), px(300.)), point(px(0.), px(-200.)));
+        assert_eq!(scene.at("first line").top(), before - px(200.));
+        assert_eq!(scene.at("bar").top(), px(top + height - 32.));
+        scene.cx.update(|window, _| window.remove_window());
+    }
+}

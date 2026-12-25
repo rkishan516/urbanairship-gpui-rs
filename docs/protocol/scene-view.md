@@ -23,8 +23,11 @@ out `SceneEffect`s.
 | banner | `deferred` at the priority below, without a trap. A drag of 35% of its height or 80 px toward its edge closes it. Its time stands still under the pointer, during a drag and while it has keyboard focus. |
 | embedded | in place. It takes the size of the host's element, or hugs its content if the height is `auto`. Escape is left to the host. |
 
-A modal and a banner are laid out in the window, wherever the host renders the entity. They come and go
-like in the Web SDK, on the CSS curves `ease-in` and `ease-out`:
+A modal and a banner are laid out in the window, wherever the host renders the entity. One with an `auto`
+height grows to the window or to its `max_height`. Then a vertical `scroll_layout` in it gives way, so that
+what stands above and below it stays in view.
+
+They come and go like in the Web SDK, on the CSS curves `ease-in` and `ease-out`:
 
 | Transition | Modal | Banner |
 | --- | --- | --- |

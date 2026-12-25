@@ -75,6 +75,8 @@ pub(crate) enum Shrink {
     #[default]
     ToContent,
     ToNothing,
+    /// To the room of the parent, for what hugs its content and scrolls it.
+    ToRoom,
     Never,
 }
 
@@ -166,6 +168,7 @@ impl Slot {
         let mut element = match self.shrink {
             Shrink::ToContent => element,
             Shrink::ToNothing => element.min_w_0().min_h_0(),
+            Shrink::ToRoom => element.min_h_0().max_h_full(),
             Shrink::Never => element.flex_none(),
         };
         element.style().align_self = self.align;
