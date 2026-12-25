@@ -1090,13 +1090,10 @@ async fn storage_keeps_the_install_and_signing_out_leaves_the_contact() {
         .run(&flow_file("sign-out.json"), &["--storage", &storage])
         .await;
 
-    // This SDK leaves the contact as soon as data collection goes off, and it then refuses the
-    // reset that the flow asks for. Whether that one step works is not what is looked at here.
+    assert_eq!(out.code, 0, "{}", out.printed);
     let steps = out.steps();
-    assert_eq!(steps.len(), 6, "{}", out.printed);
-    for step in steps.iter().filter(|step| step["op"] != "contact.reset") {
-        assert_eq!(step["ok"], true, "{step}");
-    }
+    assert_eq!(steps.len(), 6);
+    assert!(steps.iter().all(|it| it["ok"] == true), "{}", out.printed);
     // The channel has left the contact of the user.
     let channel = bench.server.channel(&channel.id).unwrap();
     assert_ne!(channel.contact_id.as_deref(), Some(user.as_str()));
