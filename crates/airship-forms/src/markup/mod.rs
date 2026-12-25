@@ -886,7 +886,7 @@ impl<'a> Reader<'a> {
             List::Numbers(next, kind) => {
                 let value = tag.get("value").and_then(|value| value.trim().parse().ok());
                 let number = value.unwrap_or(*next);
-                *next = number + 1;
+                *next = number.saturating_add(1);
                 format!("{}.", ordinal(number, *kind))
             }
         };
@@ -1493,6 +1493,11 @@ mod tests {
         reads(
             r#"<ol><li>a</li><li value="5">b</li><li>c</li></ol>"#,
             &[">40 (1.) 'a'", ">40 (5.) 'b'", ">40 (6.) 'c'"],
+        );
+        let largest = i64::MAX;
+        reads(
+            &format!(r#"<ol start="{largest}"><li>a</ol>"#),
+            &[&format!(">40 ({largest}.) 'a'")],
         );
         reads("<ul><li>a</li></ul>x", &[">40 (•) 'a'", "^16 'x'"]);
         reads("x<ul><li>a</li></ul>", &["'x'", "^16 >40 (•) 'a'"]);

@@ -177,7 +177,11 @@ pub(super) fn old_font_size(value: &str) -> Option<Size> {
     let value = value.trim();
     let number: i32 = value.trim_start_matches('+').parse().ok()?;
     let is_step = value.starts_with(['+', '-']);
-    let step = if is_step { 3 + number } else { number };
+    let step = if is_step {
+        number.saturating_add(3)
+    } else {
+        number
+    };
     let pixels = [10., 13., 16., 18., 24., 32., 48.][(step.clamp(1, 7) - 1) as usize];
     Some(Size::Pixels(pixels))
 }
@@ -271,6 +275,7 @@ mod tests {
         assert_eq!(pixels("+1"), Some(Size::Pixels(18.)));
         assert_eq!(pixels("-1"), Some(Size::Pixels(13.)));
         assert_eq!(pixels("+2"), Some(Size::Pixels(24.)));
+        assert_eq!(pixels("+2147483647"), Some(Size::Pixels(48.)));
         assert_eq!(pixels("large"), None);
     }
 
