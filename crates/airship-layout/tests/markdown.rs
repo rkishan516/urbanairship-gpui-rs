@@ -215,6 +215,16 @@ fn a_link_with_a_scheme_that_runs_code_is_text() {
 }
 
 #[test]
+fn a_link_without_words_shows_nothing() {
+    for source in ["[](https://example.com)", "[](/docs \"title\")"] {
+        assert_eq!(parse(source), [], "{source}");
+    }
+    assert_eq!(parse("a[](https://example.com)b"), [text("ab")]);
+    assert_eq!(parse("a[](javascript:alert)b"), [text("ab")]);
+    assert_eq!(parse("**a[](/docs)b**"), [bold("ab")]);
+}
+
+#[test]
 fn a_link_inside_link_text_is_the_link() {
     assert_eq!(
         parse("[a [b](https://x.com)](/y)"),
