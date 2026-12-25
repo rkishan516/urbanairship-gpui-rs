@@ -159,8 +159,11 @@ impl Palette {
 }
 
 /// The colour of a thumb under the pointer, which stands out from the thumb and
-/// from the track.
+/// from the track. A thumb that is out of sight stays so.
 fn active(thumb: Rgba, track: Rgba) -> Rgba {
+    if thumb.a == 0. {
+        return thumb;
+    }
     let face = Rgba { a: 1., ..thumb };
     let track = if track.a == 0. {
         gpui::rgb(0)
@@ -289,6 +292,7 @@ mod tests {
     fn a_thumb_under_the_pointer_stands_out() {
         const BLACK: u32 = 0;
         const WHITE: u32 = 0xff_ff_ff;
+        const BLUE: u32 = 0x00_00_ff;
         let rows = [
             (0x000000, BLACK, [90, 90, 90]),
             (0x404040, BLACK, [102, 102, 102]),
@@ -313,6 +317,9 @@ mod tests {
             (0x00ff00, WHITE, [0, 173, 0]),
             (0x0000ff, WHITE, [92, 92, 255]),
             (0xfae678, WHITE, [162, 149, 78]),
+            (0x000000, BLUE, [153, 153, 153]),
+            (0xc89664, BLUE, [175, 149, 123]),
+            (0xffffff, BLUE, [193, 193, 193]),
         ];
         for (thumb, track, expected) in rows {
             let shown = active(gpui::rgb(thumb), gpui::rgb(track));
@@ -334,5 +341,16 @@ mod tests {
             active(thumb, clear),
             active(gpui::rgb(0xc89664), gpui::rgb(0))
         );
+    }
+
+    /// Someone who hides the thumb does not get one under the pointer, but the
+    /// faintest one is as clear there as any.
+    #[test]
+    fn a_thumb_without_a_colour_stays_out_of_sight() {
+        for track in [0x00_00_00_00, 0x00_00_ff_33] {
+            let shown = |thumb| active(gpui::rgba(thumb), gpui::rgba(track)).a;
+            assert_eq!(shown(0xc8_96_64_00), 0.);
+            assert_eq!(shown(0xc8_96_64_05), 1.);
+        }
     }
 }
