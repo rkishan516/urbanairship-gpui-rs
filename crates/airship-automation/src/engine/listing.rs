@@ -42,9 +42,11 @@ impl Engine {
 
         let (present, identity) = (self.present_doer(), self.identity.clone());
         let is_present = |doer: &Doer| *doer == present || settled(&*identity, doer) == present;
-        let recent_events = self
-            .recent_events
-            .for_listing(is_present, self.core.clock.now_ms());
+        let recent_events = self.recent_events.for_listing(
+            snapshot.is_confirmed,
+            is_present,
+            self.core.clock.now_ms(),
+        );
         let mut listed = HashSet::new();
         for (json, info, timestamp_ms) in items(snapshot, PAYLOAD, PAYLOAD) {
             let Some(schedule) = self.parse(json, timestamp_ms) else {

@@ -30,7 +30,7 @@ impl Contact {
         Self(owner)
     }
 
-    fn engine(&self) -> &Engine {
+    pub(crate) fn engine(&self) -> &Engine {
         &self.0.engine
     }
 

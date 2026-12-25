@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readRecording } from './lib/recording.mjs';
-import { distance, FAR_APART, matchIds, secondsOf, spansDisagree, startOf } from './lib/relations.mjs';
+import { APART, fromEvent, fromRequest, gapsDisagree, matchIds, secondsOf, SPAN_PLAY, spansDisagree, startOf, TIME_PLAY, timesDisagree } from './lib/relations.mjs';
 
 export const USAGE = `usage: node wirediff.mjs LEFT RIGHT --out DIR [--allow FILE]
 
@@ -25,7 +25,7 @@ recording holds no request of the SDK.
 class UsageError extends Error {}
 
 /** What a browser asks for by itself. A client that is no browser makes none of these requests. */
-const LEFT_OUT_KINDS = ['page', 'script', 'preflight', 'blocked', 'allowed', 'internal'];
+const LEFT_OUT_KINDS = ['page', 'script', 'preflight', 'blocked', 'allowed', 'picture', 'internal'];
 
 /** What a browser or a connection adds to a request, whatever the SDK asked for. */
 const HEADERS_NOT_COMPARED = [
@@ -180,6 +180,8 @@ const VALUE_RULES = [
 const RULE_OF = new Map(VALUE_RULES.flatMap((rule) => rule.keys.map((key) => [key, rule])));
 /** Times the server chose. They tell how old a document is, not when the client sent something. */
 const TIMES_OF_THE_SERVER = ['if-modified-since'];
+/** The header in which a client says when it sent a request. */
+const SENT_AT = 'x-ua-sent-at';
 // Two runs talk to two mock servers, each on a port of its own.
 const LOCAL_ADDRESS = /\b(https?:\/\/(?:127\.0\.0\.1|localhost))(:\d+)/g;
 
@@ -192,8 +194,9 @@ const RULES = {
   values: VALUE_RULES.map(({ name, keys, becomes }) => ({ name, keys, becomes })),
   relations: [
     'an id of the left has to stand for the same id of the right in every path, header, query and body. The report numbers those that do not, such as <uuid 3>',
-    `a time is as far from its request on both sides, up to ${FAR_APART} seconds. Not checked for ${TIMES_OF_THE_SERVER.join(', ')}`,
-    `a span differs by ${FAR_APART} seconds at most, and none is under a tenth of the other when they are a second or more apart`,
+    `a time is as far from its request on both sides, up to ${TIME_PLAY} seconds and its share of what one run took longer. Not checked for ${TIMES_OF_THE_SERVER.join(', ')}`,
+    `an event is as far from the event before it on both sides, up to ${SPAN_PLAY} seconds and what their requests are further apart on one side. Events ${APART} seconds apart are not equal or reversed on the other side`,
+    `a span is as long on both sides, up to ${SPAN_PLAY} seconds, or as long as the time between the same two events, and none is 0 where the other is ${APART} or more`,
   ],
   local_addresses: 'The port of an address on 127.0.0.1 or localhost becomes <port>',
   as_it_stands: AS_IT_STANDS,
@@ -292,7 +295,10 @@ function kindsOfIds(lines) {
 function brokenRelations(pairs, sides) {
   const ids = [];
   const times = [];
+  const spans = [];
   const broken = [];
+  const requestOf = (pair, side) => (pair.where[side].upload ?? pair.where[side]).line;
+  const sentAt = (pair, side) => (requestOf(pair, side).t_ms ?? 0) / 1000;
   const report = (pair, part, path, left, right) => broken.push({ pair, part, difference: { kind: 'value', path, left, right } });
   for (const pair of [...pairs].sort((a, b) => a.where.left.position - b.where.left.position)) {
     const { left, right } = pair.where;
@@ -301,8 +307,8 @@ function brokenRelations(pairs, sides) {
       if (replaced(a, key) !== replaced(b, key)) return;
       const rule = RULE_OF.get(key)?.name;
       if (rule === 'id' && isId(a) && isId(b)) ids.push({ pair, part, path, left: a.toLowerCase(), right: b.toLowerCase() });
-      if (rule === 'time' && timeFormat(a) && !TIMES_OF_THE_SERVER.includes(key)) times.push({ pair, part, path, left: a, right: b });
-      if (rule === 'span' && spanFormat(a) && spansDisagree(a, b)) report(pair, part, path, a, b);
+      if (rule === 'time' && timeFormat(a) && !TIMES_OF_THE_SERVER.includes(key)) times.push({ pair, part, path, key, left: a, right: b });
+      if (rule === 'span' && spanFormat(a)) spans.push({ pair, part, path, left: a, right: b });
     };
     if (left.line) {
       const [from, to] = [left.line.path.split('/'), right.line.path.split('/')];
@@ -325,13 +331,41 @@ function brokenRelations(pairs, sides) {
   }
 
   const sent = times.filter(({ part }) => part);
-  const requestOf = (pair, side) => (pair.where[side].upload ?? pair.where[side]).line;
-  const start = Object.fromEntries(['left', 'right'].map((side) => [side, startOf(sides[side].lines, sent.map((slot) => ({ line: requestOf(slot.pair, side), value: slot[side] })))]));
+  const told = sent.some(({ key }) => key === SENT_AT) ? sent.filter(({ key }) => key === SENT_AT) : sent;
+  const start = Object.fromEntries(['left', 'right'].map((side) => [side, startOf(
+    [...new Set(pairs.map((pair) => requestOf(pair, side)))],
+    told.map((slot) => ({ line: requestOf(slot.pair, side), value: slot[side] })),
+  )]));
+  const lengths = Object.fromEntries(['left', 'right'].map((side) => {
+    const moments = pairs.map((pair) => sentAt(pair, side));
+    return [side, Math.max(...moments) - Math.min(...moments)];
+  }));
+  const reportTimes = (slot, words, left, right) => {
+    const shownAs = (value, seconds) => timeFormat(value).replace(/>$/, `, ${words(seconds)}>`);
+    report(slot.pair, slot.part, slot.path, shownAs(slot.left, left), shownAs(slot.right, right));
+  };
+  // The times that are right, and the last event that has one.
+  const moments = [];
+  let before;
   for (const slot of sent) {
-    const [left, right] = ['left', 'right'].map((side) => secondsOf(slot[side]) - start[side] - (requestOf(slot.pair, side).t_ms ?? 0) / 1000);
-    if (Math.abs(left - right) <= FAR_APART) continue;
-    const words = (value, seconds) => timeFormat(value).replace(/>$/, `, ${distance(seconds)}>`);
-    report(slot.pair, slot.part, slot.path, words(slot.left, left), words(slot.right, right));
+    const [left, right] = ['left', 'right'].map((side) => secondsOf(slot[side]) - start[side] - sentAt(slot.pair, side));
+    if (timesDisagree(left, right, lengths)) {
+      reportTimes(slot, fromRequest, left, right);
+      continue;
+    }
+    if (slot.part !== 'body') continue;
+    if (slot.path === '$.time' && before) {
+      const [since, requests] = [(side) => secondsOf(slot[side]) - secondsOf(before[side]), (side) => sentAt(slot.pair, side) - sentAt(before.pair, side)];
+      if (gapsDisagree(since('left'), since('right'), { left: requests('left'), right: requests('right') })) {
+        reportTimes(slot, fromEvent, since('left'), since('right'));
+        continue;
+      }
+    }
+    moments.push({ left: secondsOf(slot.left), right: secondsOf(slot.right) });
+    if (slot.path === '$.time') before = slot;
+  }
+  for (const { pair, part, path, left, right } of spans) {
+    if (spansDisagree(Number(left), Number(right), moments)) report(pair, part, path, left, right);
   }
   return broken;
 }

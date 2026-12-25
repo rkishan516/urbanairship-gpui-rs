@@ -233,24 +233,31 @@ class SceneShot(unittest.TestCase):
         ours = self.out / "run" / "tree-open.json"
         tree = json.loads(ours.read_text(encoding="utf-8"))
         # The same picture in the words of the web reference tool.
-        nodes = [{**node, "kind": "indicator" if node["kind"] == "image" else node["kind"]}
-                 for node in tree["nodes"]]
+        nodes = list(tree["nodes"])
         nodes.append({"kind": "pager", "text": None, "x": 24, "y": 128, "w": 432, "h": 384})
         nodes.append({"kind": "icon", "text": None, "x": 422, "y": 142, "w": 20, "h": 20})
         theirs = self.out / "reference.json"
         theirs.write_text(json.dumps({"viewport": tree["viewport"], "nodes": nodes}),
                           encoding="utf-8")
 
-        done = subprocess.run(
-            [sys.executable, "-I", str(HERE / "treediff.py"), str(theirs), str(ours)],
-            capture_output=True, timeout=60,
-        )
+        def compared():
+            done = subprocess.run(
+                [sys.executable, "-I", str(HERE / "treediff.py"), str(theirs), str(ours)],
+                capture_output=True, timeout=60,
+            )
+            return done.returncode, json.loads(done.stdout)
 
-        report = json.loads(done.stdout)
-        self.assertEqual(done.returncode, 0, json.dumps(report, indent=1))
+        code, report = compared()
+        self.assertEqual(code, 0, json.dumps(report, indent=1))
         self.assertEqual([node["kind"] for node in report["left_out"]], ["pager", "icon"])
-        self.assertEqual([(pair["text"], pair["reference_kind"], pair["candidate_kind"])
-                          for pair in report["kinds_not_told"]], [("1 / 2", "indicator", "image")])
+
+        # The dots are boxes here, so a page indicator is no kind that the tree leaves out.
+        nodes.append({"kind": "indicator", "text": None, "x": 229, "y": 496, "w": 22, "h": 8})
+        theirs.write_text(json.dumps({"viewport": tree["viewport"], "nodes": nodes}),
+                          encoding="utf-8")
+        code, report = compared()
+        self.assertEqual(code, 1, json.dumps(report, indent=1))
+        self.assertEqual([node["kind"] for node in report["only_reference"]], ["indicator"])
 
     def test_a_border_is_part_of_the_node_it_runs_around(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
@@ -288,16 +295,19 @@ class SceneShot(unittest.TestCase):
         self.assertEqual(tree["viewport"], {"w": 360, "h": 500})
 
     def test_a_scene_for_a_place_in_the_app_has_the_window_as_its_place(self):
-        # This scene asks for the whole width of its place and for 200 pixels of its height.
+        # This scene asks for the whole width of its place and for 200 pixels of its height. It is
+        # in the middle of the place, from 220 to 420.
         scene = SCENES / "pager-100pct-by-200pt.json"
         code, _out, err = run("--scene", scene, "--out", self.out / "run")
 
         self.assertEqual(code, 0, err)
         with Image.open(self.out / "run" / "open.png") as picture:
             picture = picture.convert("RGB")
-        self.assertNotEqual(picture.getpixel((470, 100)), STAGE, "it ends before the right edge")
-        self.assertNotEqual(picture.getpixel((10, 195)), STAGE, "it is lower than 200 pixels")
-        self.assertEqual(picture.getpixel((240, 205)), STAGE, "it is higher than 200 pixels")
+        self.assertNotEqual(picture.getpixel((470, 320)), STAGE, "it ends before the right edge")
+        self.assertEqual(picture.getpixel((240, 215)), STAGE, "it begins above its place")
+        self.assertNotEqual(picture.getpixel((10, 225)), STAGE, "it begins below its place")
+        self.assertNotEqual(picture.getpixel((10, 415)), STAGE, "it is lower than 200 pixels")
+        self.assertEqual(picture.getpixel((240, 425)), STAGE, "it is higher than 200 pixels")
 
     def test_a_click_on_the_button_closes_the_scene(self):
         flow = self.flow(
@@ -351,10 +361,10 @@ class SceneShot(unittest.TestCase):
             {"op": "wait_for", "what": "scene"},
             {"op": "wait", "ms": 500},
             {"op": "shot", "name": "before"},
-            {"op": "drag", "from": [400, 100], "to": [80, 100], "hold_ms": 100},
+            {"op": "drag", "from": [400, 320], "to": [80, 320], "hold_ms": 100},
             {"op": "wait", "ms": 1000},
             {"op": "shot", "name": "after"},
-            {"op": "drag", "points": [[80, 100, 40], [240, 110, 60], [400, 100, 60]]},
+            {"op": "drag", "points": [[80, 320, 40], [240, 330, 60], [400, 320, 60]]},
             {"op": "wait", "ms": 1000},
             {"op": "shot", "name": "back"},
         )
@@ -363,7 +373,7 @@ class SceneShot(unittest.TestCase):
 
         result = self.result(self.out / "run")
         self.assertEqual(code, 0, err + json.dumps(result["steps"], indent=1))
-        self.assertEqual([self.pixel(shot, (20, 100)) for shot in ("before", "after", "back")],
+        self.assertEqual([self.pixel(shot, (20, 320)) for shot in ("before", "after", "back")],
                          [first, second, first])
         straight, shaped = (step["ms"] for step in result["steps"] if step["op"] == "drag")
         self.assertGreaterEqual(straight, 20 * 20 + 100, "20 moves, one every 20 ms, and a rest")

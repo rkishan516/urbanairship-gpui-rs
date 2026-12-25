@@ -89,9 +89,25 @@ export function chosenFlows(flows, wanted) {
   });
 }
 
+function withoutExcept(entry) {
+  const { except, ...rest } = entry;
+  return rest;
+}
+
 /** Checks an allow list and returns which entries count for a flow. */
 export function allowListFrom(parsed, flows) {
-  const everywhere = allowEntries(parsed);
+  const excepted = new Map();
+  const isEntry = (entry) => entry && typeof entry === 'object' && !Array.isArray(entry);
+  const listed = Array.isArray(parsed?.allow) ? parsed.allow : undefined;
+  const everywhere = allowEntries({ allow: listed?.map((entry) => (isEntry(entry) ? withoutExcept(entry) : entry)) });
+  everywhere.forEach((entry, index) => {
+    const { except = [] } = listed[index];
+    const where = `entry ${index + 1} of the allow list`;
+    if (!Array.isArray(except) || !except.every(text)) throw new UsageError(`${where}: "except" is not a list of flows`);
+    const unknown = except.find((name) => !flows.some((flow) => flow.name === name));
+    if (unknown) throw new UsageError(`${where} excepts the flow "${unknown}", which does not exist`);
+    excepted.set(entry, except);
+  });
   const withoutWindow = allowEntries({ allow: parsed.without_window ?? [] });
   const inFlow = new Map();
   for (const [name, entries] of Object.entries(parsed.flows ?? {})) {
@@ -103,27 +119,33 @@ export function allowListFrom(parsed, flows) {
     }
   }
   const hasWindow = (name) => flows.some((flow) => flow.name === name && flow.window);
-  return (name) => [...everywhere, ...(hasWindow(name) ? [] : withoutWindow), ...(inFlow.get(name) ?? [])];
+  return (name) => [...everywhere.filter((entry) => !excepted.get(entry).includes(name)), ...(hasWindow(name) ? [] : withoutWindow), ...(inFlow.get(name) ?? [])];
 }
 
-export const CARGO_BUILD = [
-  'build',
-  ...['-p', 'airship-mock-server', '--bin', 'airship-mock-server'],
-  ...['-p', 'airship', '--example', 'live_check'],
-  ...['-p', 'airship-gpui', '--example', 'scene_shot'],
-  '--message-format=json-render-diagnostics',
-];
+const PROGRAMS = {
+  mockServer: { name: 'airship-mock-server', target: ['-p', 'airship-mock-server', '--bin', 'airship-mock-server'] },
+  liveCheck: { name: 'live_check', target: ['-p', 'airship', '--example', 'live_check'] },
+  sceneShot: { name: 'scene_shot', target: ['-p', 'airship-gpui', '--example', 'scene_shot'] },
+};
 
-/** The programs that `cargo build` names in its messages. */
-export function builtPrograms(printed) {
+/** The programs that the flows need and that `given` does not name. The tool itself asks live_check for its language. */
+export function programsToBuild(flows, given) {
+  const needed = ['mockServer', 'liveCheck', ...(flows.some((flow) => flow.window) ? ['sceneShot'] : [])];
+  return needed.filter((name) => !given[name]);
+}
+
+export const cargoBuild = (names) => ['build', ...names.flatMap((name) => PROGRAMS[name].target), '--message-format=json-render-diagnostics'];
+
+/** Where the programs are that `cargo build` names in its messages. */
+export function builtPrograms(printed, names) {
   const executables = new Map();
   for (const line of printed.split('\n').filter((each) => each.startsWith('{'))) {
     const message = JSON.parse(line);
     if (message.executable) executables.set(message.target.name, message.executable);
   }
-  const program = (name) => {
-    if (!executables.has(name)) throw new Error(`cargo named no program for ${name}`);
-    return executables.get(name);
-  };
-  return { mockServer: program('airship-mock-server'), liveCheck: program('live_check'), sceneShot: program('scene_shot') };
+  return Object.fromEntries(names.map((name) => {
+    const executable = executables.get(PROGRAMS[name].name);
+    if (!executable) throw new Error(`cargo named no program for ${PROGRAMS[name].name}`);
+    return [name, executable];
+  }));
 }

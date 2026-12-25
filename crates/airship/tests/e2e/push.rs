@@ -3,9 +3,9 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::{
-    ActionContext, Airship, Config, ConnectionState, Credential, Error, EventStream, Feature,
-    MemoryStorage, NotificationDefaults, Permission, PermissionStatus, PushEvent, PushMessage,
-    Result, Site, Storage,
+    ActionContext, Airship, Config, ConnectionState, Credential, CustomEvent, Error, EventStream,
+    Feature, MemoryStorage, NotificationDefaults, Permission, PermissionStatus, PushEvent,
+    PushMessage, Result, Site, Storage,
 };
 use airship_core::{Method, testing::TEST_EPOCH_MS};
 use futures::FutureExt;
@@ -214,6 +214,31 @@ async fn a_click_changes_the_audience_is_reported_and_leads_somewhere() {
             && channel.subscription_lists.contains("sailing_delays")
     })
     .await;
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn a_click_while_analytics_are_off_is_never_reported() {
+    let (app, mut events) = App::registered().await.subscribed().await;
+    app.push(json!({
+        "send_id": "send-1",
+        "body": "Fares from $19",
+        "action": { "^+e": { "name": "deal_opened" } },
+    }))
+    .await;
+    let push = shown(&app, &mut events).await;
+    let analytics = app.airship.analytics();
+    analytics.set_enabled(false).unwrap();
+    let steps = app.airship.push().notification_clicked(&push);
+    // The steps after the click must not see this.
+    analytics.set_enabled(true).unwrap();
+    app.wait_for(steps).await;
+    let later = CustomEvent::new("later");
+    app.wait_for(analytics.track(later)).await.unwrap();
+
+    let tracked = app.until_events("enhanced_custom_event", 1).await;
+    assert_eq!(field(&tracked, "/data/event_name"), ["later"]);
+    assert!(app.clicks().is_empty());
     app.finish().await;
 }
 

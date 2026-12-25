@@ -13,7 +13,7 @@ for a `web` channel.
 | Source | Request | Auth |
 | --- | --- | --- |
 | app | `GET /api/remote-data/app/{app_key}/web/` | app |
-| contact | `GET /api/remote-data-contact/web/{contact_id}` | contact bearer token, renewed once on 401 |
+| contact | `GET /api/remote-data-contact/web/{contact_id}` | contact bearer token, renewed once on 401. Not sent with the token of another contact |
 
 | Query | Value |
 | --- | --- |

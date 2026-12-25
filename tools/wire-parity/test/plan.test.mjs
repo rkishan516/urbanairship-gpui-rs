@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { allowListFrom, builtPrograms, chosenFlows, flowsFrom, parseArguments } from '../lib/plan.mjs';
+import { allowListFrom, builtPrograms, cargoBuild, chosenFlows, flowsFrom, parseArguments, programsToBuild } from '../lib/plan.mjs';
 
 test('the arguments name the output directory, the flows, the allow list and programs that are built already', () => {
   assert.deepEqual(parseArguments(['--out', 'runs']), { out: 'runs', flows: [] });
@@ -83,11 +83,32 @@ test('what is accepted because a client has no window does not count in a flow t
   assert.deepEqual(allowFor('scene-form').map((entry) => entry.reason), ['everywhere']);
 });
 
+test('an accepted difference does not count in a flow that its entry excepts', () => {
+  const list = (except) => () => allowListFrom({ allow: [{ path: 'a', reason: 'known', except }] }, [{ name: 'desktop' }, { name: 'events' }]);
+  const allowFor = list(['events'])();
+  assert.deepEqual(allowFor('desktop'), [{ path: 'a', reason: 'known' }]);
+  assert.equal(allowFor('desktop')[0], allowFor('desktop')[0], 'the tool tells the entries apart by what they are');
+  assert.deepEqual(allowFor('events'), []);
+  assert.throws(list(['evnets']), /entry 1 of the allow list excepts the flow "evnets", which does not exist/);
+  assert.throws(list('events'), /entry 1 of the allow list: "except" is not a list of flows/);
+});
+
 test('an allow list is refused when an entry gives no reason or stands under a flow that does not exist', () => {
   const list = (allow, flows) => () => allowListFrom({ allow, flows }, [{ name: 'desktop' }]);
   assert.throws(list([{ path: 'a' }], {}), /entry 1 of the allow list gives no reason/);
   assert.throws(list([], { desktop: [{ path: 'a', reason: ' ' }] }), /desktop: entry 1 of the allow list gives no reason/);
   assert.throws(list([], { dekstop: [] }), /the allow list names the flow "dekstop", which does not exist/);
+});
+
+test('only the programs are built that the flows need and nobody names', () => {
+  const [plain, shown] = [{ name: 'desktop' }, { name: 'scene-form', window: true }];
+  assert.deepEqual(programsToBuild([plain], {}), ['mockServer', 'liveCheck']);
+  assert.deepEqual(programsToBuild([plain, shown], {}), ['mockServer', 'liveCheck', 'sceneShot']);
+  assert.deepEqual(programsToBuild([shown], { liveCheck: 'l.exe' }), ['mockServer', 'sceneShot']);
+  assert.deepEqual(programsToBuild([plain], { liveCheck: 'l.exe', mockServer: 'm.exe' }), []);
+  const built = cargoBuild(['mockServer', 'liveCheck']);
+  assert.ok(built.includes('airship-mock-server') && built.includes('live_check'));
+  assert.ok(!built.includes('scene_shot') && !built.includes('airship-gpui'));
 });
 
 test('the paths of the programs come from what cargo prints, whatever else it prints', () => {
@@ -100,10 +121,11 @@ test('the paths of the programs come from what cargo prints, whatever else it pr
     artifact('scene_shot', 'C:/t/debug/examples/scene_shot.exe'),
     JSON.stringify({ reason: 'build-finished', success: true }),
   ].join('\n');
-  assert.deepEqual(builtPrograms(printed), {
+  assert.deepEqual(builtPrograms(printed, ['liveCheck']), { liveCheck: 'C:/t/debug/examples/live_check.exe' });
+  assert.deepEqual(builtPrograms(printed, ['mockServer', 'liveCheck', 'sceneShot']), {
     mockServer: 'C:/t/debug/airship-mock-server.exe',
     liveCheck: 'C:/t/debug/examples/live_check.exe',
     sceneShot: 'C:/t/debug/examples/scene_shot.exe',
   });
-  assert.throws(() => builtPrograms(artifact('live_check', 'x')), /cargo named no program for airship-mock-server/);
+  assert.throws(() => builtPrograms(artifact('live_check', 'x'), ['mockServer', 'liveCheck']), /cargo named no program for airship-mock-server/);
 });

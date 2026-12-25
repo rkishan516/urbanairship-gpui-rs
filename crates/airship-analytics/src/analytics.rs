@@ -1,8 +1,11 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use airship_core::{
     ContactId, CoreContext, Error, Feature, FeatureSet, Result, StorageExt,
-    clock::iso8601,
+    clock::{Clock, iso8601},
     privacy::PrivacyObservation,
     runtime::TaskGuard,
     seams::{AnalyticsEvent, AppEvent, EventSink, Identity, MeteredUsage},
@@ -22,7 +25,7 @@ use crate::{
     identifiers::{self, AssociatedIdentifiers, Identifiers},
     outbox::Record,
     screen::{Screen, Visit},
-    session::Sessions,
+    session::{NOTE_EVERY, Sessions},
 };
 
 /// Proof that an event is queued.
@@ -76,11 +79,14 @@ impl Analytics {
             }
         });
         recorder.apply_privacy(&recorder.core.privacy.chosen());
+        let mut tasks = delivery.start();
+        let notes = note_activity(recorder.core.clock.clone(), Arc::downgrade(&recorder));
+        tasks.push(recorder.core.runtime.spawn(notes));
 
         Self {
             recorder,
             _running: Arc::new(Running {
-                _tasks: delivery.start(),
+                _tasks: tasks,
                 _privacy: privacy,
             }),
         }
@@ -209,7 +215,7 @@ impl Analytics {
         {
             tracing::debug!(%error, "screen visit not reported");
         }
-        recorder.sessions.leave(now.now_ms);
+        recorder.sessions.note_activity(now.now_ms);
         recorder.core.app_events.emit(AppEvent::Background);
     }
 
@@ -276,6 +282,20 @@ struct Presence {
     screen: Screen,
     /// The address the application reported last.
     url: Option<String>,
+}
+
+/// Keeps the time of the last use fresh while the user is there, because a crash tells nobody.
+async fn note_activity(clock: Arc<dyn Clock>, recorder: Weak<Recorder>) {
+    loop {
+        clock.sleep(NOTE_EVERY).await;
+        let Some(recorder) = recorder.upgrade() else {
+            return;
+        };
+        let presence = recorder.presence.lock();
+        if presence.is_foreground {
+            recorder.sessions.note_activity(clock.now_ms());
+        }
+    }
 }
 
 /// Turns what happened into queued reports and app events.

@@ -5,6 +5,7 @@
 mod args;
 mod flow;
 mod images;
+mod pictures;
 mod result;
 mod runner;
 mod scene_file;

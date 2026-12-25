@@ -236,17 +236,18 @@ async fn a_redirect_is_followed_once_and_remembered() {
 
 #[tokio::test]
 async fn a_second_redirect_waits_for_the_next_attempt() {
-    const FINAL: &str = "https://aswpapius.com/final";
+    const ELSEWHERE: &str = "https://aswpapius.com/elsewhere/moved";
+    const FINAL: &str = "https://aswpapius.com/elsewhere/final";
     let harness = harness();
     harness
         .transport
         .set_handler(|sent| match sent.url.as_str() {
             URL => response(
                 307,
-                &[("Location", MOVED), ("Retry-After", "0")],
+                &[("Location", ELSEWHERE), ("Retry-After", "0")],
                 Value::Null,
             ),
-            MOVED => response(307, &[("Location", "/final")], Value::Null),
+            ELSEWHERE => response(307, &[("Location", "final")], Value::Null),
             _ => response(200, &[], json!({})),
         });
     let resolver = resolver(&harness, FakeIdentity::default());
@@ -254,7 +255,7 @@ async fn a_second_redirect_waits_for_the_next_attempt() {
     assert_eq!(first, Ok(DeferredOutcome::Retry(None)));
     let second = resolver.resolve(request(URL)).await;
     assert_eq!(second, Ok(DeferredOutcome::Resolved(json!({}))));
-    assert_eq!(urls(&harness), [URL, MOVED, FINAL]);
+    assert_eq!(urls(&harness), [URL, ELSEWHERE, FINAL]);
 }
 
 #[tokio::test]

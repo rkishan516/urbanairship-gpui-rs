@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import compare
 
@@ -230,6 +230,7 @@ class Pictures(unittest.TestCase):
                 "from": ["candidate tree"],
                 "text": {"pixels": text_pixels, "differing": 50,
                          "share": round(50 / text_pixels, 6), "mean": 255, "max": 255},
+                "icons": {"pixels": 0, "differing": 0, "share": 0, "mean": 0, "max": 0},
                 "other": {"pixels": 9600 - text_pixels, "differing": 100,
                           "share": round(100 / (9600 - text_pixels), 6), "mean": 255, "max": 255},
             },
@@ -339,6 +340,68 @@ class Pictures(unittest.TestCase):
         )
         self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
 
+    YELLOW, DARK, RED, BLUE = (255, 255, 0), (32, 32, 32), (255, 0, 0), (0, 0, 255)
+
+    def marked(self, words=DARK, marked=DARK, behind=YELLOW, link=None):
+        """A label at (24, 20) of 72x14 with two words, and a mark or a link at its end."""
+        start = [(26 + 6 * step, 24, 2, 6, words) for step in range(4)]
+        end = [(60 + 6 * step, 24, 2, 6, link or marked) for step in range(4)]
+        back = [(56, 21, 30, 12, behind)] if behind and not link else []
+        return picture(*start, *back, *end)
+
+    def test_the_ink_of_a_marked_part_is_taken_from_inside_the_mark(self):
+        nodes = tree(("label", 24, 20, 72, 14, True), ("container", 56, 20, 30, 14, True))
+        nodes["nodes"][1]["background"] = "#ffff00ff"
+        shown = self.save("tree.json", nodes)
+        limits = ("--reference-tree", shown, "--max-ink-distance", "32")
+
+        code, report, _err = self.compare(self.marked(), self.marked(), *limits)
+        self.assertEqual((code, report["verdict"]), (0, "within"))
+        self.assertEqual(
+            [(node["kind"], node["reference"]) for node in report["ink"]["texts"]],
+            [("label", "#202020"), ("mark", "#202020")],
+        )
+
+        for name, candidate, fault in (
+            ("words", self.marked(words=self.RED), 'ink of label "text" is 223 off'),
+            ("marked words", self.marked(marked=self.RED), 'ink of mark "text" is 223 off'),
+            ("colour behind", self.marked(behind=(255, 0, 255)),
+             'behind the marked part of "text" is 255 off (#ffff00, #ff00ff)'),
+            ("no mark", self.marked(behind=None),
+             'behind the marked part of "text" is 255 off (#ffff00, #ffffff)'),
+        ):
+            with self.subTest(fault=name):
+                code, report, err = self.compare(self.marked(), candidate, *limits)
+                self.assertEqual((code, report["verdict"]), (1, "above"))
+                self.assertIn(fault, err)
+
+    def test_the_ink_of_a_label_is_not_that_of_its_link(self):
+        shown = self.save("tree.json", tree(
+            ("label", 24, 20, 72, 14, True), ("button", 56, 20, 30, 14, True)
+        ))
+        limits = ("--reference-tree", shown, "--max-ink-distance", "32")
+        reference = self.marked(link=self.BLUE)
+
+        code, _report, _err = self.compare(reference, self.marked(link=self.BLUE), *limits)
+        self.assertEqual(code, 0)
+        code, _report, err = self.compare(
+            reference, self.marked(words=(0, 120, 0), link=self.BLUE), *limits
+        )
+        self.assertEqual(code, 1)
+        self.assertIn('ink of label "text" is 88 off (#202020, #007800)', err)
+
+    def test_a_label_whose_words_all_lie_in_the_box_of_its_link_is_not_judged(self):
+        shown = self.save("tree.json", tree(
+            ("label", 24, 20, 72, 14, True), ("button", 24, 20, 72, 14, True)
+        ))
+        shot = self.marked(link=self.BLUE)
+
+        _code, report, _err = self.compare(
+            shot, shot, "--reference-tree", shown, "--max-ink-distance", "32"
+        )
+
+        self.assertEqual([node["kind"] for node in report["ink"]["not_judged"]], ["label"])
+
     def test_a_text_that_only_one_picture_has_is_above_the_limit_of_the_ink(self):
         for kind in ("label", "button", "input", "dropdown"):
             with self.subTest(kind=kind):
@@ -380,6 +443,156 @@ class Pictures(unittest.TestCase):
 
         self.assertEqual((code, report["verdict"]), (2, "not compared"))
         self.assertIn("not compared: none of the 1 texts stands on a flat colour", err)
+
+    def drawn(self, *strokes, frame=None, at=(0, 0), ink=(32, 32, 32), width=2):
+        """A white page with a button of 40x40 at (40, 20) and an icon of strokes in it, drawn
+        eight times as large and made smaller, so that it may lie between the pixels."""
+        large = Image.new("RGB", (SIZE[0] * 8, SIZE[1] * 8), WHITE)
+        draw = ImageDraw.Draw(large)
+        for line in strokes:
+            points = [((48 + x + at[0]) * 8, (28 + y + at[1]) * 8) for x, y in line]
+            draw.line(points, fill=ink, width=width * 8)
+        made = large.resize(SIZE, Image.Resampling.BOX)
+        if frame:
+            ImageDraw.Draw(made).rectangle((37, 17, 82, 62), outline=frame, width=2)
+        # The pictures of the tests are never of one flat colour.
+        made.paste(STAGE, (0, 0, 10, 80))
+        return made
+
+    CROSS = (((2, 2), (22, 22)), ((22, 2), (2, 22)))
+    CHECK = (((1, 13), (8, 20), (23, 5)),)
+    WITH_LIMITS = ("--max-other-share", "0.01", "--max-ink-distance", "32")
+
+    def icon_trees(self):
+        """How the two programs write a button with an icon: one names the icon, one has a button
+        without letters."""
+        named = tree(("button", 40, 20, 40, 40, True), ("icon", 48, 28, 24, 24, True))
+        plain = tree(("button", 40, 20, 40, 40, True))
+        plain["nodes"][0]["text"] = None
+        described = tree(("button", 40, 20, 40, 40, True))
+        described["nodes"][0]["color"] = None
+        return {name: self.save(f"{name}.json", content) for name, content in
+                (("named", named), ("plain", plain), ("described", described))}
+
+    def test_an_icon_that_is_another_icon_is_above(self):
+        for name, path in self.icon_trees().items():
+            for one, other in ((self.CROSS, self.CHECK), (self.CHECK, self.CROSS),
+                               (self.CROSS, self.CROSS[:1])):
+                with self.subTest(tree=name, reference=len(one), candidate=len(other)):
+                    code, report, err = self.compare(
+                        self.drawn(*one), self.drawn(*other),
+                        "--reference-tree", path, *self.WITH_LIMITS,
+                    )
+
+                    self.assertEqual((code, report["verdict"]), (1, "above"))
+                    self.assertEqual(report["drawings"]["compared"][0]["same_shape"], False)
+                    self.assertIn("is another drawing", err)
+
+    def test_an_icon_between_the_pixels_is_the_same_and_its_offset_is_told(self):
+        for name, path in self.icon_trees().items():
+            code, report, err = self.compare(
+                self.drawn(*self.CROSS), self.drawn(*self.CROSS, at=(0.5, 0.5)),
+                "--candidate-tree", path, *self.WITH_LIMITS,
+            )
+
+            with self.subTest(tree=name):
+                self.assertEqual((code, report["verdict"]), (0, "within"), err)
+                (found,) = report["drawings"]["compared"]
+                self.assertEqual((found["same_shape"], found["offset"]), (True, [0.5, 0.5]))
+
+    def test_an_icon_that_moved_is_above_and_not_called_another(self):
+        path = self.icon_trees()["named"]
+
+        code, _report, err = self.compare(
+            self.drawn(*self.CROSS), self.drawn(*self.CROSS, at=(3, 0)),
+            "--reference-tree", path, *self.WITH_LIMITS,
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn("lies 3.0 to the right", err)
+        self.assertNotIn("another drawing", err)
+
+    def test_an_icon_of_one_picture_and_an_icon_of_another_colour_are_above(self):
+        path = self.icon_trees()["named"]
+        for other, said in ((self.drawn(), "only in the reference"),
+                            (self.drawn(*self.CROSS, ink=(200, 0, 0)), "#202020, #c80000")):
+            with self.subTest(said=said):
+                code, _report, err = self.compare(
+                    self.drawn(*self.CROSS), other, "--reference-tree", path, *self.WITH_LIMITS
+                )
+
+                self.assertEqual(code, 1)
+                self.assertIn(said, err)
+
+    def test_an_icon_over_a_picture_is_named_as_not_judged(self):
+        shown = self.save("tree.json", tree(("icon", 40, 42, 20, 8, True)))
+        photo = picture(*[(30 + step, 40, 1, 12, (6 * step, 0, 0)) for step in range(40)])
+
+        code, report, err = self.compare(
+            photo, photo, "--reference-tree", shown, "--max-other-share", "0"
+        )
+
+        self.assertEqual(code, 0)
+        self.assertEqual(len(report["drawings"]["not_judged"]), 1)
+        self.assertIn("1 drawing not judged", err)
+
+    def test_a_focus_ring_that_one_picture_lacks_is_above(self):
+        ring, bare = self.drawn(*self.CROSS, frame=(0, 0, 0)), self.drawn(*self.CROSS)
+        for name, path in self.icon_trees().items():
+            for one, other, side in ((ring, bare, "reference"), (bare, ring, "candidate")):
+                with self.subTest(tree=name, side=side):
+                    code, report, err = self.compare(
+                        one, other, "--reference-tree", path, *self.WITH_LIMITS
+                    )
+
+                    self.assertEqual((code, report["verdict"]), (1, "above"))
+                    self.assertIn("a frame around button", err)
+                    self.assertIn(f"only in the {side}", err)
+                    self.assertNotIn("another drawing", err)
+
+        code, _report, err = self.compare(
+            ring, ring, "--reference-tree", path, *self.WITH_LIMITS
+        )
+        self.assertEqual(code, 0, err)
+
+    def test_words_that_only_one_tree_and_one_picture_have_are_above(self):
+        bare = tree(("button", 40, 20, 40, 40, True))
+        bare["nodes"][0]["text"] = None
+        trees = ("--reference-tree", self.save("bare.json", bare),
+                 "--candidate-tree", self.save("words.json", tree(("button", 40, 20, 40, 40, True))))
+        words = picture(*[(48 + 6 * step, 36, 2, 7, (0, 0, 0)) for step in range(4)])
+
+        code, _report, err = self.compare(picture(), words, *trees, *self.WITH_LIMITS)
+
+        self.assertEqual(code, 1)
+        self.assertIn('the ink of button "text" is 255 off (no ink, #000000)', err)
+
+    def test_a_line_in_a_text_that_one_picture_lacks_is_above(self):
+        shown = self.save("tree.json", tree(("label", 30, 20, 60, 20, True)))
+        text = [(36 + 6 * step, 24, 2, 5, (0, 0, 0)) for step in range(8)]
+        lined = picture(*text, (36, 31, 44, 1, (0, 0, 0)))
+        lower = picture(*text, (36, 32, 44, 1, (0, 0, 0)))
+        limits = ("--reference-tree", shown, *self.WITH_LIMITS)
+
+        code, _report, err = self.compare(lined, picture(*text), *limits)
+        self.assertEqual(code, 1)
+        self.assertIn('a line in label "text" is only in the reference', err)
+
+        code, _report, err = self.compare(lined, lower, *limits)
+        self.assertEqual(code, 0, err)
+
+    def test_letters_near_a_missing_line_do_not_stand_for_it(self):
+        shown = self.save("tree.json", tree(("label", 30, 20, 60, 20, True)))
+        # The bars of letters in the rows where the other picture has its line.
+        text = [(36 + 6 * step, 28, 5, 1, (0, 0, 0)) for step in range(8)]
+
+        code, _report, err = self.compare(
+            picture(*text, (36, 30, 48, 1, (0, 0, 0))), picture(*text),
+            "--reference-tree", shown, *self.WITH_LIMITS,
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn('a line in label "text" is only in the reference', err)
 
     def test_a_tolerance_that_is_no_distance_is_refused(self):
         for tolerance in ("-1", "256"):

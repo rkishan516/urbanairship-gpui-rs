@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { launchEdge } from './lib/cdp.mjs';
 import { loadFlow, sdkOptions } from './lib/flow.mjs';
 import { harnessPage, pageLibrary, readStylesheet, SDK_OPS } from './lib/page.mjs';
+import { pictureOf, readPictures } from './lib/pictures.mjs';
 import { dragEvents, wheelEvent } from './lib/pointer.mjs';
 import { Recorder, redactor } from './lib/recording.mjs';
 
@@ -26,10 +27,13 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --background COLOR   the page background (default #1f2329)
   --host-css FILE      a stylesheet for the page, as an app that hosts the SDK has one
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
+  --embedded ID,WxH    a place of this size in the top left corner of the page, where the SDK shows
+                       the embedded scenes of this embedded id
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --language TAG       the browser's only language, like en-US (default: what the system is set to)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
+  --picture URL=FILE   in a mock run, answer this address with the picture in FILE (may be repeated)
   --push-worker FILE   the script to serve at /push-worker.js (default: a 404)
   --notifications S    granted, denied or prompt, the page's permission to show notifications
                        (default: what the headless browser says)
@@ -100,6 +104,7 @@ export function parseArguments(argv) {
     viewport: { width: 480, height: 640 },
     colorScheme: 'light',
     allowHosts: [],
+    pictures: [],
     sdkOptions: {},
     stepTimeout: 30000,
     pendingAfter: 5000,
@@ -146,6 +151,12 @@ export function parseArguments(argv) {
         options.htmlAttributes[match[1].toLowerCase()] = match[2];
         break;
       }
+      case '--embedded': {
+        const match = value().match(/^(.+),([1-9]\d*)x([1-9]\d*)$/s);
+        if (!match) throw new UsageError('--embedded looks like ID,480x200');
+        options.embedded = { id: match[1], width: Number(match[2]), height: Number(match[3]) };
+        break;
+      }
       case '--viewport': {
         const match = value().match(/^(\d+)x(\d+)$/);
         if (!match) throw new UsageError('--viewport looks like 480x640');
@@ -163,6 +174,13 @@ export function parseArguments(argv) {
       case '--allow-host':
         options.allowHosts.push(value().toLowerCase());
         break;
+      case '--picture': {
+        const picture = pictureOf(value());
+        if (!picture) throw new UsageError('--picture looks like https://pictures.example/a.png=a.png');
+        if (options.pictures.some(({ url }) => url === picture.url)) throw new UsageError(`--picture names two pictures for ${picture.url}`);
+        options.pictures.push(picture);
+        break;
+      }
       case '--push-worker':
         options.pushWorker = value();
         break;
@@ -206,6 +224,7 @@ export function parseArguments(argv) {
   if (!options.flow) throw new UsageError('--flow is missing');
   if (!options.out) throw new UsageError('--out is missing');
   if (options.mock && options.live) throw new UsageError('--mock and --live exclude each other');
+  if (options.live && options.pictures.length > 0) throw new UsageError('--picture does not go with --live, which changes no answer');
   for (const name of ['origin', 'mock']) {
     if (options[name] === undefined) continue;
     let url;
@@ -302,6 +321,7 @@ export function routeOf({ method, url, headers }, targets) {
     if (method === 'OPTIONS' && names.includes('access-control-request-method')) return 'preflight';
     return toMock ? 'mock' : 'api';
   }
+  if (method === 'GET' && targets.pictures?.has(url)) return 'picture';
   if (targets.allowHosts.includes(host)) return 'allowed';
   return 'blocked';
 }
@@ -365,7 +385,8 @@ async function run(options) {
   const env = process.env;
   const flow = loadFlow(options.flow, env);
   const hostCss = options.hostCss === undefined ? '' : readStylesheet(options.hostCss);
-  const targets = { ...chooseTargets(options, flow.config), origin: options.origin, allowHosts: options.allowHosts };
+  const pictures = readPictures(options.pictures);
+  const targets = { ...chooseTargets(options, flow.config), origin: options.origin, allowHosts: options.allowHosts, pictures };
   targets.scriptHost = SCRIPT_HOSTS[targets.site];
   const scriptUrl = `https://${targets.scriptHost}${SCRIPT_PATH}`;
   const { width, height } = options.viewport;
@@ -394,9 +415,11 @@ async function run(options) {
     background: options.background,
     host_css: options.hostCss ?? null,
     html_attributes: options.htmlAttributes,
+    embedded: options.embedded ?? null,
     color_scheme: options.colorScheme,
     language: options.language ?? null,
     sdk_options: sdkOptions(flow.config, options.sdkOptions),
+    pictures: options.pictures.map((picture) => ({ ...picture, asked: 0 })),
     blocked: [],
     web_sockets: [],
     shots: [],
@@ -419,8 +442,8 @@ async function run(options) {
   writeFileSync(traceFile, '');
   const trace = (text) => appendFileSync(traceFile, `${redact.text(`${String(since()).padStart(6)} ${text}`)}\n`);
 
-  const { background, htmlAttributes } = options;
-  const page = harnessPage({ scriptUrl, options: report.sdk_options, background, hostCss, htmlAttributes });
+  const { background, htmlAttributes, embedded } = options;
+  const page = harnessPage({ scriptUrl, options: report.sdk_options, background, hostCss, htmlAttributes, embedded });
   const served = new Map();
   if (options.pushWorker !== undefined) served.set(WORKER_PATH, { type: 'text/javascript', body: readFileSync(options.pushWorker), omitted: 'push worker' });
   served.set(new URL(options.page, options.origin).pathname, { type: 'text/html', body: Buffer.from(page), omitted: 'harness page' });
@@ -581,6 +604,14 @@ async function run(options) {
           body: answer.body.toString('base64'),
         });
         settle({ status: answer.status, headers: answer.headers, body: answer.body });
+        return;
+      }
+      case 'picture': {
+        const { type, body: picture } = pictures.get(request.url);
+        report.pictures.find(({ url }) => url === request.url).asked += 1;
+        const headers = [{ name: 'content-type', value: type }, ...corsFor(request)];
+        await reply('Fetch.fulfillRequest', { responseCode: 200, responseHeaders: headers, body: picture.toString('base64') });
+        settle({ status: 200, headers, body: null, replaceBody: summarised(picture, 'picture from disk') });
         return;
       }
       case 'blocked': {
@@ -955,6 +986,8 @@ async function run(options) {
     await send('CSS.enable');
     await send('Runtime.addBinding', { name: '__webrefReport' });
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    // Edge has no interface in some languages: with `--lang=en-IN` alone the locale of `Intl` is `en-GB`.
+    if (options.language) await send('Emulation.setLocaleOverride', { locale: options.language.replaceAll('-', '_') });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: options.colorScheme }] });
     // A headless page has no focus of its own, and a scene that takes the focus must be able to.
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });

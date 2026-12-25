@@ -38,10 +38,13 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --background COLOR   the page background (default #1f2329)
   --host-css FILE      a stylesheet for the page, as an app that hosts the SDK has one
   --html-attr NAME=V   an attribute for the page's html element (may be repeated)
+  --embedded ID,WxH    a place of this size in the top left corner of the page, where the SDK shows
+                       the embedded scenes of this embedded id
   --viewport WxH       the viewport in CSS pixels (default 480x640)
   --color-scheme S     light or dark, what prefers-color-scheme answers (default light)
   --language TAG       the browser's only language, like en-US (default: what the system is set to)
   --allow-host HOST    in a mock run, let requests to this host through (may be repeated)
+  --picture URL=FILE   in a mock run, answer this address with the picture in FILE (may be repeated)
   --push-worker FILE   the script to serve at /push-worker.js (default: a 404)
   --notifications S    granted, denied or prompt, the page's permission to show notifications
                        (default: what the headless browser says)
@@ -106,6 +109,10 @@ The harness page loads the SDK the way Airship's documented snippet does, from `
 
 `--host-css` and `--html-attr` let the page stand for the page of an app that hosts the SDK, for example `--host-css app.css --html-attr data-theme=dark --html-attr class=desktop`. The stylesheet comes after the page's own styles and before the SDK starts. The tool serves no other file of the app. A relative address in the stylesheet gets a 404, and another host needs `--allow-host`. A `data:` URL works.
 
+An embedded scene shows only on a page that has a place for its embedded id. `--embedded "home banner,480x200"` puts an element of that size in the top left corner of the page and gives it to the SDK with `sdk.components.embeddedViews.create(element, "home banner")`, before the first step of the flow. `scene_shot --mock` has the same option for the same place. The id may hold commas, because the size begins after the last one. When the SDK does not take the element, the SDK's start fails with its reason.
+
+The SDK does not show a message when a picture in it cannot be loaded. `--picture "https://pictures.example/harbor.png=harbor.png"` answers this one address, with its query, from a file. `scene_shot` has the same option. The address ends at the last `=`, and the file is a PNG, a JPEG, a GIF or a WebP. Any other address goes the way of the table below, so another missing picture stays missing. `pictures` in `result.json` lists `url`, `file` and `asked`, the number of requests the file answered. A 0 there means that the page never asked for the address, or that the page's own origin, the script host, the mock or an API host answered it.
+
 The page is the only entry in the browser's history, as in an app window. With an entry before it, the browser would take a wide turn of the wheel to the left as the gesture to go back, and the page would be gone.
 
 The tool opens no address that a scene asks the host to open. It lists the address under `opened` in `result.json` instead. It replaces `window.open` before the SDK loads, with a function that records the call and returns `null`. The browser follows a link in a text without a call of `window.open`, so the tool cancels a click on such a link and records it. The page of a web view runs in its own frame, where nothing is replaced. The tool records a tab that such a page opens and closes the tab before it loads.
@@ -130,6 +137,7 @@ Every request of the page is intercepted. In a mock run it falls into one of the
 | `preflight` | a CORS preflight to an API host or to the mock | answered 204 with the headers a browser demands |
 | `api` | one of Airship's API hosts | the same method, path, query, headers and body go to the mock, and its answer goes to the page with CORS headers |
 | `mock` | the mock's own address, which remote data may name | sent to the mock in the same way |
+| `picture` | a `GET` of an address named by `--picture` | answered 200 with the picture from disk |
 | `allowed` | a host named by `--allow-host` | let through |
 | `internal` | an address that is not http, such as a `data:` URL | let through |
 | `blocked` | anything else | failed, and listed under `blocked` in `result.json` |
@@ -170,7 +178,7 @@ usage: airship-mock-server [--port N] [--record FILE] [--scene FILE [--scene-eve
 
 `--record FILE` writes every request the mock handles to FILE in the recording format, with `recorder` set to `mock`.
 
-`--scene FILE` makes the scene the only in-app automation in remote data. One custom event named NAME, `show_scene` by default, triggers it. It has no audience condition, no delay and no frequency limit, and it may be shown again each time the event fires. The file is a message object with `display_type` and `display`, or a bare layout with `presentation` and `view`. Any other shape is refused at start.
+`--scene FILE` makes the scene the only in-app automation in remote data. One custom event named NAME, `show_scene` by default, triggers it. It has no audience condition, no delay and no frequency limit, and it may be shown again each time the event fires. The file is a message object with `display_type` and `display`, or a bare layout with `presentation` and `view`. It may also be an object that holds a message as `in_app_message.message` or a layout as `layout`. The mock then serves what is inside and nothing of what is around it. Any other shape is refused at start.
 
 The mock prints its app key and its app token when it starts. Both are fixed made-up values.
 
@@ -183,12 +191,12 @@ usage: node wirediff.mjs LEFT RIGHT --out DIR [--allow FILE]
 LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wirediff.txt` and `wirediff.json` to DIR and prints the text. It exits with 0 when no difference is open, 1 when differences remain that the allow list does not cover, and 2 when it could not run or when a recording holds no request of the SDK.
 
 - Requests are paired by method and path. A UUID, the app key and a number in a path become placeholders.
-- Page, script, preflight, blocked, allowed and internal lines and every `OPTIONS` request are left out.
+- Page, script, preflight, blocked, allowed, picture and internal lines and every `OPTIONS` request are left out.
 - Requests to the contact identify endpoint are paired by the type of their action, and push service messages by direction and message type.
 - `POST /warp9/`, `POST /api/web-events` and `POST /api/metered-usage` carry batches. Their entries are compared one by one, however they were split into requests. The Web SDK itself splits them differently from run to run. Each request is compared with the one that carried the same entries, for its headers and its status. A request without an entry is an endpoint of its own, such as `POST /warp9/ [empty]`.
 - Per endpoint the report lists requests only one side made, order differences, header names only one side sent, header values that differ, and body differences as JSON paths with the kinds `missing`, `extra`, `type` and `value`.
 - Values that always differ are normalised first. These are ids, times, time spans, the random value of a remote-data query, the SDK version, the user agent, the authorization value and the port of a local address. The report prints the whole table of rules.
-- How ids and times relate is compared all the same. An id of the left has to stand for the same id of the right in every path, header, query and body, so an edit that goes to another contact shows as `<uuid 2>` against `<uuid 5>`. A time has to be as far from its request on both sides, up to 60 seconds. A span may differ by 60 seconds, but not be next to nothing on one side only. `if-modified-since` is only compared in its format, since the server chose the time.
+- How ids and times relate is compared all the same. An id of the left has to stand for the same id of the right in every path, header, query and body, so an edit that goes to another contact shows as `<uuid 2>` against `<uuid 5>`. A time has to be as far from its request on both sides, up to 1.5 seconds and its share of what one run took longer. An event has to be as far from the event before it, up to half a second and what the requests of the two are further apart on one side, and events that follow each other must not have equal or reversed times on the other side. A span has to be as long, up to half a second, or as long as the time between the same two events of its run. Two runs of one client stayed within these limits. A recording whose answers have no `date` header is measured by its `x-ua-sent-at` headers, so a clock that is wrong in every one of them does not show. `if-modified-since` is only compared in its format, since the server chose the time.
 - An id is compared at its place in a pair of requests. When one side makes a request more, the later ones of that endpoint are paired with others, and an id can differ for that reason alone. Read the difference together with the requests that only one side made.
 - Not compared are the host of a request, the headers and the body of an answer, and into how many requests the entries of a batch were split.
 
@@ -319,7 +327,7 @@ A promise of the SDK that has not settled after `--pending-after` is noted on th
 
 With `--hide-urls`, `url` is only the scheme, for example `https`, and `null` for an address that names none. The option changes nothing else. The recording, the trees and the outlines still name the addresses in the scene.
 
-This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `color_scheme`, `sdk_options`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
+This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `embedded`, `color_scheme`, `sdk_options`, `pictures`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
 
 ### Tree
 
@@ -331,6 +339,8 @@ This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `ar
 ```
 
 The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read is `null`. The nodes are in drawing order.
+
+The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on. The other formatted parts are no nodes.
 
 The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `placeholder`, `label`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `text_align` and `line_height`. The file also has `fonts`, the fonts the browser really drew with per computed font family.
 

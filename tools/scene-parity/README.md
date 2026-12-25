@@ -103,6 +103,8 @@ Both SDKs get the scene from the mock server here, as an app gets it from Airshi
 
 Two text engines draw a letter with different pixels, so two pictures with text never match. `compare.py` counts the text and the rest apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ. With `--max-ink-distance 32` it does so when the letters of a text have another colour in the two pictures, or only one picture has them. The place and the size of a text are judged by the trees.
 
+With any limit, `compare.py` also ends with 1 when an icon is another drawing, lies more than 1.5 pixels off or is in one picture only, and when a frame or a line at a control or a text is in one picture only. The Web SDK draws a black focus ring around the first control of a scene that opens. `scene_shot` draws none, so the two pictures of such a scene differ, and the printed line names the control.
+
 The limit of 32 comes from two scenes, `modal.json` and `dropdown-survey.json`. The ink of a text that both sides painted in the same colour was at most 23 off there, in a dropdown whose arrow the two draw differently. In the labels it was 0 off.
 
 ## Draw many scenes
@@ -113,6 +115,12 @@ python tools/scene-parity/run_all.py --out target/scene-parity/all --image-cache
 ```
 
 Each scene gets the folder `target/scene-parity/all/<name>/gpui`. The contact sheets `sheet-1.png`, `sheet-2.png` and so on show every picture with the name of its scene, and `run_all.json` says how each run went. The four `html-*` messages are web pages, which `scene_shot` cannot draw, so this command ends with exit code 1 and names them.
+
+The page around a scene gives it the font of every text that names none, and the look of the focus ring around its `<button>` elements, which are the image buttons and the toggles. When `drive.mjs` runs with a `--host-css` that sets them, give `run_all.py` or `scene_shot` the same values. For `body { font: 15px "Segoe UI" }` and `button:focus-visible { outline: 2px solid #5b5bd6; outline-offset: 2px }` they are `--font "Segoe UI,15" --button-ring "2,#5b5bd6,2"`.
+
+An embedded scene shows only in a place of the app. To compare one, give `scene_shot --mock` and `drive.mjs` the same place, for example `--embedded "pager 100pct x 200pt,480x300"`. The part before the last comma is the `embedded_id` of the scene file. `run_all.py --mock` takes the option too, and gives every window this place.
+
+The Web SDK does not show a message when a picture in it cannot be loaded. To compare such a scene, name a picture for its address with `--picture "https://pictures.example/harbor.png=harbor.png"`, and give `drive.mjs` the same option. `scene_shot`, `run_all.py` and `drive.mjs` answer exactly this address, with its query, from the file, and nothing else changes: any other picture that is missing stays missing. The address ends at the last `=`, so the name of the file cannot hold one. The file is a PNG, a JPEG, a GIF or a WebP. `result.json` lists the file under `pictures` with `asked`, the number of requests it answered. A 0 there means that the scene asked for another address. An address of the mock server is always answered by the mock server. A run with `--picture` puts nothing into the `--image-cache`.
 
 To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server.
 
@@ -142,6 +150,12 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --viewport WxH      the size of the window in pixels at scale 1 (480x640)
   --background RGB    the colour behind the scene (#1f2329)
   --color-scheme NAME light or dark (light)
+  --button-ring WIDTH,RGB,OFFSET
+                      the focus ring of buttons, as outline and outline-offset of a page (2,#5b5bd6,2)
+  --font FAMILY,SIZE  the font around the scene, as the body of a page sets it
+  --embedded ID,WxH   with --mock: a place of this size in the top left corner of the window,
+                      where the SDK shows the embedded scenes of this embedded id
+  --picture URL=FILE  answer this address with the picture in FILE (may be repeated)
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
   --styles-from FILE  with --mock: the scene file the mock serves, for `declared` in trees
   --hide-urls         write only the scheme of an address into result.json
@@ -222,7 +236,7 @@ These steps are done in the window.
 - A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
 - A `shot` takes the picture and then reads the tree. That takes one to three seconds, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
 - A `click` on a text and a `type` read the tree first, so they take as long.
-- A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is no element of its own, so click it with `at`.
+- A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is a control with a text of its own. The click goes to the middle of its rectangle, which holds other words when the link goes over several lines, so click such a link with `at`.
 - A `drag` with `points` presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is an extra wait between the press and the first move.
 - The note of a `drag` step says how late its events came at most. When that number is large, the window saw a slower movement than the flow describes.
 - The amounts of a `wheel` are pixels as a browser counts them. A positive `dy` shows what is further down.
@@ -257,7 +271,8 @@ These steps are done in the window.
 | `shots` | `name`, `png`, `tree`, `tree_nodes` and `error` of each `shot` step |
 | `opened` | `t_ms`, `url` and `target` of each address that the scene asked its host to open. `target` is always `null` |
 | `scene_events` | `t_ms`, `event` and `detail` of what the scene and the SDK told the app |
-| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache` and `error` of each request that did not go to the mock server, such as an image |
+| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache`, `from_file` and `error` of each request that did not go to the mock server, such as an image. `from_file` is `true` for an answer of `--picture` |
+| `pictures` | `url`, `file` and `asked` of each `--picture`. `asked` says how many requests got the file |
 | `stopped` | why the run ended before its last step, or `null` |
 | `sent_at_end` | `ok`, `ms` and `error` of the last upload of the SDK, or `null` in a run without the SDK |
 
@@ -285,17 +300,17 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `shade` or `other` |
 | `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport |
 | `background`, `radius` | the colour and the corner radius of the rectangle that was painted there |
-| `color` | the colour that most letters inside the rectangle of a label or a button were painted in |
+| `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
 | `declared` | `color`, `font_family`, `font_size` and `font_weight` of the text as the scene file asks for them. Where it declares nothing they are black, no family, 16 and 400. A `--mock` run knows them only with `--styles-from`. `treediff.py` does not compare them |
 | `opacity` | always `null` |
 | `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
 
-Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. A page indicator is written as `image`, and so is an icon, unless it has no node at all. A pager has no node, and a video is a button with the text `Watch video`.
+Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A pager has no node, and a video is a button with the text `Watch video`.
 
 ## `run_all.py` reference
 
-`run_all.py --help` lists the options with their defaults. `run_all.py` first builds `scene_shot` with cargo, unless `--bin` or `SCENE_SHOT_BIN` in the environment names a built one. With `--mock` it also builds the mock server, unless `--mock-bin` names one.
+`run_all.py --help` lists the options with their defaults. `run_all.py` first builds `scene_shot` with cargo, unless `--bin` or `SCENE_SHOT_BIN` in the environment names a built one. With `--mock` it also builds the mock server, unless `--mock-bin` names one. The build goes to `target` in the repository, or to the directory that `CARGO_TARGET_DIR` names, and takes several GB there.
 
 `<out>/<name>/gpui` gets the pictures, the trees and the `result.json` of `scene_shot`, and `scene_shot.log` with what it printed. With `--mock` it also gets `requests.jsonl` and `mock.log`. `run_all.py` first removes what an earlier run left there. It refuses two scene files of the same name.
 
@@ -313,7 +328,11 @@ With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_
 | `difference.png` | the reference in faint grey with every differing pixel in red, and a blue frame around each listed cluster |
 | `sheet.png` | the reference, the candidate and the difference side by side |
 
-In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text` and for `other`. The text is the rectangles of the visible labels in the trees and the letters in the visible buttons, text inputs and dropdowns, with two pixels around them. The letters of a box are the pixels that differ from its fill in one of the pictures. The fill and the border of the box belong to `other`, and so does everything in a box without a flat fill. `ink` lists the texts of the reference tree, or of the candidate tree when it is the only one, with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. `ink.not_judged` lists the texts that do not stand on a flat colour. `clusters` lists the places where the most pixels differ. `verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
+In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text`, `icons` and `other`. The icons are those that both pictures show alike and in the same place. Any other icon counts under `other`. The text is the rectangles of the visible labels in the trees and the letters in the visible buttons, text inputs and dropdowns, with two pixels around them. The letters of a box are the pixels that differ from its fill in one of the pictures. The fill and the border of the box belong to `other`, and so does everything in a box without a flat fill. `ink` lists the texts of the trees with the colour of their letters in both pictures and the distance of the two. `null` means that there are no letters, which is 255 away from any colour. The links and the marked parts of a label are judged on their own, and their letters do not count for the label. A `mark` is the filled box behind some words, and `behind` holds its colour in both pictures. `--max-ink-distance` holds for that colour too. `ink.not_judged` lists the texts that do not stand on a flat colour, and the labels whose words all lie in the rectangles of their links and marks. `clusters` lists the places where the most pixels differ.
+
+`drawings.compared` lists the icons, which are the `icon` nodes and the controls without words. `same_shape` says whether the two pictures show the same icon. `missing` has the two numbers behind that: the share of the ink of one picture that finds none in the other, with a pixel of play and without. `offset` is how far the icon of the candidate lies to the right and further down. `drawings.not_judged` lists the icons without one flat colour under them, and the printed line counts them. `lines` lists each frame or line of at most 4 pixels that only one picture has, in or around a text or a control, and `line` is its place.
+
+`verdict` is `above` when a limit was exceeded, `within` when none was, `not judged` without a limit, and `not compared` with the reason in `not_compared` when the exit code is 2.
 
 ## `treediff.py` reference
 
@@ -327,6 +346,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `only_reference`, `only_candidate` | visible nodes without a partner |
 | `hidden_only_reference`, `hidden_only_candidate` | hidden nodes without a partner |
 | `left_out` | nodes of a kind that the other tree says it leaves out |
+| `in_neither` | the kinds that both trees leave out. A scene may show them, and `treediff.py` cannot know |
 | `kinds_not_told` | pairs whose kinds differ because one tree cannot tell them apart |
 | `not_compared` | how often only one of the trees knew a member |
 | `visible` | pairs of which only one node is visible. Each makes the verdict `different` |
@@ -339,13 +359,16 @@ A `background` of `null` is a value, because nothing is painted there. Any other
 - The pictures are drawn at scale 1 whatever the scale of the display is, but only a display at scale 1 has been tried.
 - The Web SDK does not show messages whose `display_type` is `modal`, `banner` or `fullscreen`, so there is nothing to compare them with.
 - `scene_shot` has no web view. The `wait_for` step of an `html` message fails and gives this reason.
-- An embedded scene has no place in the window of a `--mock` run. Draw it with `--scene`.
-- The mock server reads only a message or a layout, and it refuses a scene file that is an object around one of them. Draw such a file with `--scene` too.
+- With `--embedded` the place has a size and nothing else. The Web SDK cuts off a scene that is higher than its place, and `EmbeddedView` leaves that to the app, so the two pictures of such a scene differ.
 - The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
-- `scene_shot` gives a page indicator its whole place and lists each dot as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
+- `scene_shot` lists each dot of a page indicator as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
 - An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
 - `scene_shot` does not measure the family, the size and the weight of a font, so `treediff.py` counts them under `not_compared`. Another size or weight shows only in the rectangle of its text. The font in `declared` is the one that the scene file asks for, also when the computer does not have it.
 - A wrong colour on less than half of a button counts as its letters. `--max-ink-distance` sees it, `--max-other-share` does not.
+- Icons of 17 pixels and less can look alike to `compare.py`. Of the 1560 pairs of two different icons in a button of 24x24, it took one for the same: a filled heart and an asterisk in a filled circle. From 28 pixels on it told all of them apart. An icon that fills a control to its edge is judged only when a tree has its `icon` node.
+- A thin stroke of a small icon that falls between two rows of pixels is fainter. `--max-ink-distance` may then call the same icon another colour.
+- A frame or a line is found from 24 pixels of length on, or from 60 percent of the side of a small control. A difference in its thickness is not told.
+- The rectangle of a link over several lines holds other words of its label too. The ink of the link is taken from all of it, and the ink of the label from none of it. `treediff.py` compares the colours of both.
 - The ink of a text that a scroll area cuts in half is taken from its whole rectangle, with what else is painted there.
 - In a `--scene` run each request for an image has 30 seconds, and an image may be redirected five times.
 - At the end of a `--mock` run the window closes. The SDK reports an open scene as dismissed by the user. It then has 10 seconds to send its queue, while an app that quits gives it 200 ms.

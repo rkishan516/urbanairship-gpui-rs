@@ -70,6 +70,7 @@ function programs({ web = 'a b', ours = 'a b', webStep = '', server = SERVER, fl
 
 async function compared(options) {
   const out = mkdtempSync(join(tmpdir(), 'wire-parity-run-'));
+  options.before?.(out);
   const flows = [{ name: 'small', covers: 'a test', runs: ['flow.json'], ...options.flow }];
   const printed = [];
   const code = await compareFlows({ flows, allowFor: () => options.allow ?? [], out, programs: programs(options), print: (line) => printed.push(line) }).catch((error) => {
@@ -114,6 +115,21 @@ test('an entry of the allow list that no flow needed is named', async () => {
   const { printed, out } = await compared({ allow: [{ endpoint: 'POST /gone', reason: 'was different once' }] });
   assert.match(printed, /accepted nothing.*POST \/gone/);
   removed(out);
+});
+
+test('the reports that an earlier run left for other flows are named', async () => {
+  const before = (out) => {
+    for (const name of ['older', 'small', 'language']) mkdirSync(join(out, name, 'web'), { recursive: true });
+    mkdirSync(join(out, 'pictures'));
+  };
+  const { printed, out, read } = await compared({ before });
+  assert.match(printed, /^not run this time, so the reports are from an earlier run: older$/m);
+  assert.deepEqual(read('wire-parity.json').earlier, ['older']);
+  removed(out);
+  const fresh = await compared({});
+  assert.doesNotMatch(fresh.printed, /earlier run/);
+  assert.deepEqual(fresh.read('wire-parity.json').earlier, []);
+  removed(fresh.out);
 });
 
 test('a second run starts with what the first one kept, and only the last one is compared', async () => {
@@ -196,6 +212,17 @@ test('a flow with a window whose requests were refused or not all sent has no re
   assert.match(unsent.printed, /^small +failed +ours, run 1: the SDK did not send everything: timed out/m);
   removed(refused.out);
   removed(unsent.out);
+});
+
+test('a request of the Web SDK that was refused or got no answer is an open difference', async () => {
+  for (const status of [400, null]) {
+    const { code, printed, out, read } = await compared({ flow: { window: true }, webClient: PLAIN.replace('status: 200', `status: ${status}`) });
+    assert.equal(code, 1, printed);
+    assert.match(printed, /^small +differs +2 open/m);
+    const [{ part, left, right }] = read('small/wirediff.json').differences;
+    assert.deepEqual({ part, left, right }, { part: 'status', left: status, right: 200 });
+    removed(out);
+  }
 });
 
 test('a server that does not start ends the tool with its words', async () => {

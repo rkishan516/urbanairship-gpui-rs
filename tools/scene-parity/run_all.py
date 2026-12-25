@@ -179,6 +179,11 @@ def run_scene(name, scene, options, binaries, running, port):
                "--uia-helper", str(HERE / "uia_tree.ps1")]
     if options.hide_urls:
         command.append("--hide-urls")
+    for picture in options.picture:
+        command += ["--picture", picture]
+    for flag, value in (("--font", options.font), ("--button-ring", options.button_ring)):
+        if value:
+            command += [flag, value]
     environment = dict(os.environ)
     mock = None
     begun = time.monotonic()
@@ -190,6 +195,8 @@ def run_scene(name, scene, options, binaries, running, port):
             environment.update(values)
             command += ["--mock", values["AIRSHIP_SITE"], "--styles-from", str(scene),
                         "--flow", str(options.flow or HERE / "scene-flow.json")]
+            if options.embedded:
+                command += ["--embedded", options.embedded]
         else:
             command += ["--scene", str(scene)]
             if options.flow:
@@ -337,12 +344,21 @@ def arguments(argv):
                         help="write only the scheme of an address into result.json")
     parser.add_argument("--viewport", default="480x640", metavar="WxH")
     parser.add_argument("--background", default="#1f2329", metavar="RGB")
+    parser.add_argument("--font", metavar="FAMILY,SIZE",
+                        help="the font around the scene, as the body of a page sets it")
+    parser.add_argument("--button-ring", metavar="WIDTH,RGB,OFFSET",
+                        help="the focus ring of buttons, as outline and outline-offset of a page")
     parser.add_argument("--flow", metavar="FILE",
                         help="the steps of every run (with --mock: scene-flow.json)")
     parser.add_argument("--image-cache", metavar="DIR",
                         help="keep downloaded images here and use them again (not with --mock)")
+    parser.add_argument("--picture", action="append", default=[], metavar="URL=FILE",
+                        help="answer this address with the picture in FILE (may be repeated)")
     parser.add_argument("--mock", action="store_true",
                         help="serve each scene from a mock server and draw it with the SDK")
+    parser.add_argument("--embedded", metavar="ID,WxH",
+                        help="with --mock: a place of this size in the top left corner of every "
+                             "window, where the SDK shows the embedded scenes of this embedded id")
     parser.add_argument("--base-port", type=int, default=0, metavar="N",
                         help="the port of the first mock server, the next scene gets the next "
                              "port (0: each takes a free one)")
@@ -372,6 +388,8 @@ def main(argv=None):
             raise Refusal(f"--jobs {options.jobs} is not a number of windows")
         if options.mock and options.image_cache:
             raise Refusal("--image-cache does not go with --mock, where the SDK loads the images")
+        if options.embedded and not options.mock:
+            raise Refusal("--embedded goes with --mock, else the window is the place")
         scene_shot = options.bin or os.environ.get("SCENE_SHOT_BIN")
         for file in filter(None, (options.flow, scene_shot, options.mock_bin)):
             if not Path(file).is_file():
@@ -408,6 +426,10 @@ def main(argv=None):
         "color_scheme": options.color_scheme,
         "viewport": {"w": tile[0], "h": tile[1]},
         "background": options.background,
+        "font": options.font,
+        "button_ring": options.button_ring,
+        # Each scene's result.json has the addresses, as --hide-urls allows.
+        "pictures": [picture.rpartition("=")[2] for picture in options.picture],
         "jobs": options.jobs,
         "scenes": entries,
         "failed": failed,

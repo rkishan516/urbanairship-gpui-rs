@@ -169,6 +169,8 @@ The first run of the application begins a session, also while analytics is off. 
 
 - with a run that starts more than 30 minutes after the last activity. A clock that was set back by
   more than that counts too.
+  Here the last activity is the time the user last came or left, and while the app is in front it is
+  noted every five minutes, so that a crash does not end the session (ours).
 - when the user comes less than 20 seconds after a click on a notification. Its send id becomes
   `conversion_send_id`.
 

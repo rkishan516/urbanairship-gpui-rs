@@ -1,12 +1,12 @@
 //! Holdout experiments that apply across schedules.
 
 use airship_audience::{Audience, AudienceEvaluator, JsonPredicate};
-use airship_core::{Error, Result, clock::parse_iso8601, seams::ContactInfo};
+use airship_core::{Error, Result, seams::ContactInfo};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    schedule::{Schedule, TRANSACTIONAL},
+    schedule::{Schedule, TRANSACTIONAL, date_if_any},
     time_span::TimeSpan,
 };
 
@@ -31,7 +31,7 @@ struct Exclusion {
 #[derive(Deserialize)]
 struct Wire {
     experiment_id: String,
-    created: Option<String>,
+    created: Option<Value>,
     experiment_definition: Definition,
 }
 
@@ -80,10 +80,7 @@ impl Experiment {
         };
         Ok(Self {
             id: wire.experiment_id,
-            created_ms: wire
-                .created
-                .and_then(|created| parse_iso8601(&created))
-                .unwrap_or(listed_ms),
+            created_ms: date_if_any(wire.created).unwrap_or(listed_ms),
             reporting_metadata: definition.reporting_metadata,
             audience: Audience::combine(
                 definition.audience_selector.map(Audience::from),
@@ -155,4 +152,40 @@ pub(crate) async fn enroll(
         }
     }
     Ok(enrollment)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn an_experiment_without_a_usable_date_is_as_old_as_its_listing() {
+        const LISTED_MS: i64 = 7;
+        let table = [
+            (Some(json!("2026-01-01T00:00:01Z")), 1_767_225_601_000),
+            (Some(json!("2026-01-01T00:00:01.5")), 1_767_225_601_500),
+            (Some(json!("2026-01-01")), 1_767_225_600_000),
+            (Some(json!("yesterday")), LISTED_MS),
+            (Some(json!("")), LISTED_MS),
+            (Some(json!(1_767_225_601)), LISTED_MS),
+            (Some(json!({ "at": 1 })), LISTED_MS),
+            (Some(json!([])), LISTED_MS),
+            (Some(json!(true)), LISTED_MS),
+            (Some(json!(null)), LISTED_MS),
+            (None, LISTED_MS),
+        ];
+        for (created, expected) in table {
+            let mut json = json!({
+                "experiment_id": "holdout-1",
+                "experiment_definition": { "experiment_type": "holdout", "type": "static" },
+            });
+            if let Some(created) = created.clone() {
+                json["created"] = created;
+            }
+            let parsed = Experiment::parse(&json, LISTED_MS).map(|it| it.created_ms);
+            assert_eq!(parsed, Ok(expected), "{created:?}");
+        }
+    }
 }

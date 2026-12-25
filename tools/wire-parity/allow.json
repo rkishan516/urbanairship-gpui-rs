@@ -5,6 +5,7 @@
       "part": "body",
       "kind": "missing",
       "path": "$.data.interaction_id",
+      "except": ["event-fields"],
       "reason": "The Web SDK sends the address of its page. A desktop app has none until it calls Airship::set_url, which no step of a flow does."
     },
     {
@@ -12,6 +13,7 @@
       "part": "body",
       "kind": "missing",
       "path": "$.data.interaction_type",
+      "except": ["event-fields"],
       "reason": "It is url for the address of the page, which a desktop app has not until it calls Airship::set_url."
     }
   ],
