@@ -73,6 +73,12 @@ impl Player {
         }
     }
 
+    /// Whether the user can do something in the player with the mouse. Otherwise the mouse is for
+    /// the scene behind it, whose gestures and scrolling work over a video.
+    pub fn takes_mouse(&self, settings: PlayerSettings) -> bool {
+        settings.controls || matches!(self, Self::Page { .. })
+    }
+
     /// The page that plays the video. `None` for [`Player::Page`], which is loaded as it is.
     ///
     /// The page tells the app what happens with `window.ipc.postMessage`, read by
@@ -398,8 +404,7 @@ impl Screening {
     pub fn new(player: &Player, settings: PlayerSettings) -> Self {
         Self {
             settings,
-            // A click on the picture stops a video of YouTube or Vimeo, with controls or not.
-            is_stoppable: settings.controls || !matches!(player, Player::File { .. }),
+            is_stoppable: player.takes_mouse(settings),
             heard: None,
             is_shown: false,
             chosen: None,

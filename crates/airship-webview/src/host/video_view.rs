@@ -62,6 +62,7 @@ impl VideoView {
     ) -> Self {
         let options = PlayerSettings::of(&video.options);
         let page = player.page(options, video.is_background);
+        let takes_mouse = player.takes_mouse(options);
         video.loading(window, cx);
         let watch = video.scene.upgrade().map(|scene| {
             cx.observe_in(&scene, window, |this, _, window, cx| {
@@ -73,7 +74,7 @@ impl VideoView {
             screening: Screening::new(player, options),
             is_page: page.is_none(),
             web: None,
-            _work: Self::work(video.url.clone(), page, settings, window, cx),
+            _work: Self::work(video.url.clone(), page, takes_mouse, settings, window, cx),
             _watch: watch,
             video,
         }
@@ -83,6 +84,7 @@ impl VideoView {
     fn work(
         url: String,
         page: Option<String>,
+        takes_mouse: bool,
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -105,6 +107,9 @@ impl VideoView {
             };
             let kept = this.update_in(cx, |this, window, cx| match made {
                 Ok(web) => {
+                    if !takes_mouse {
+                        web.ignore_mouse();
+                    }
                     this.web = Some(web);
                     cx.notify();
                     true

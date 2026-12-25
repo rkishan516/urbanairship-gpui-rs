@@ -100,6 +100,28 @@ fn a_video_that_plays_by_itself_without_controls_restarts_unless_it_says_otherwi
 }
 
 #[test]
+fn the_mouse_is_for_the_scene_behind_a_video_that_has_no_controls() {
+    let bare = PlayerSettings::default();
+    let controls = PlayerSettings {
+        controls: true,
+        ..bare
+    };
+    let page = Player::Page {
+        url: "https://example.com/watch".into(),
+    };
+    for player in [
+        Player::of(MediaType::Video, "https://example.com/a.mp4"),
+        Player::of(MediaType::Vimeo, "https://player.vimeo.com/video/1"),
+        Player::of(MediaType::Youtube, "https://www.youtube.com/embed/abc"),
+    ] {
+        let player = player.expect("a player");
+        assert!(!player.takes_mouse(bare), "{player:?}");
+        assert!(player.takes_mouse(controls), "{player:?}");
+    }
+    assert!(page.takes_mouse(bare));
+}
+
+#[test]
 fn an_image_has_no_player() {
     assert_eq!(
         Player::of(MediaType::Image, "https://example.com/a.png"),

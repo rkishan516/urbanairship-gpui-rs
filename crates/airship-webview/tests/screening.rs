@@ -200,33 +200,20 @@ fn the_buttons_of_the_player_are_told_to_the_scene() {
 }
 
 #[test]
-fn a_video_file_without_controls_plays_on_when_something_else_stops_it() {
+fn a_video_without_controls_plays_on_when_something_else_stops_it() {
     let settings = PlayerSettings {
         controls: false,
         ..PLAYS_BY_ITSELF
     };
     let wish = switches(true, false);
-    let mut screening = ready(&file(), settings, wish);
+    for player in [file(), youtube()] {
+        let mut screening = ready(&player, settings, wish);
 
-    assert_eq!(
-        screening.heard(&PlayerEvent::Paused, wish),
-        [Step::Ask(PlayerCommand::Play)]
-    );
-}
-
-#[test]
-fn a_click_stops_a_youtube_video_that_has_no_controls() {
-    let settings = PlayerSettings {
-        controls: false,
-        ..PLAYS_BY_ITSELF
-    };
-    let wish = switches(true, false);
-    let mut screening = ready(&youtube(), settings, wish);
-
-    assert_eq!(
-        screening.heard(&PlayerEvent::Paused, wish),
-        [Step::TellPlaying(false)]
-    );
+        assert_eq!(
+            screening.heard(&PlayerEvent::Paused, wish),
+            [Step::Ask(PlayerCommand::Play)]
+        );
+    }
 }
 
 #[test]

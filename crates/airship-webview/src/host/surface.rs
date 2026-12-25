@@ -80,6 +80,13 @@ impl Web {
         self.view.url().ok()
     }
 
+    /// Lets the mouse through to what GPUI draws at the same place.
+    pub(crate) fn ignore_mouse(&self) {
+        if let Some((_, child)) = &self.windows {
+            child.EnableWindow(false);
+        }
+    }
+
     /// Puts it in front of the other web views of the window.
     pub(crate) fn raise(&self) {
         let Some((_, child)) = &self.windows else {
