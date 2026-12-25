@@ -439,6 +439,21 @@ test('the tool exits 1 while a difference is open and 0 once the allow list cove
   assert.match(unused.text, /Nothing like it happens/);
 });
 
+test('the tool exits 2 when one of the recordings holds no request of the SDK', () => {
+  const sent = recording('web', [['POST', '/api/web-channels']]);
+  const page = recording('web', [['GET', '/', { kind: 'page' }]]);
+  for (const [left, right, said] of [
+    [[], [], /left.*no request/],
+    [page, sent, /left.*no request/],
+    [sent, [], /right.*no request/],
+  ]) {
+    const result = runTool(left, right, { allow: { allow: [{ kind: 'only_*', reason: 'Whatever one side did not send' }] } });
+    assert.equal(result.code, 2, result.stdout);
+    assert.match(result.stderr, said);
+    assert.equal(result.json, null);
+  }
+});
+
 test('the tool refuses an allow list it cannot trust', () => {
   const lines = recording('web', [['POST', '/api/web-channels']]);
   const noReason = runTool(lines, lines, { allow: { allow: [{ part: 'headers' }] } });

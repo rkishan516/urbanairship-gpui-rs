@@ -17,7 +17,8 @@ SDK, and RIGHT is the client that has to match it.
   --allow FILE    the differences that are known and accepted, each with a reason
   --help          print this text
 
-Exit code 0: no difference is open. 1: differences are open. 2: the tool could not run.
+Exit code 0: no difference is open. 1: differences are open. 2: the tool could not run, or a
+recording holds no request of the SDK.
 `;
 
 class UsageError extends Error {}
@@ -453,6 +454,13 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
   };
 }
 
+/** Why a report says nothing about the two clients, or null. */
+export function nothingCompared({ left, right }) {
+  const empty = [left, right].filter((side) => side.compared === 0);
+  if (empty.length === 0) return null;
+  return `${empty.map((side) => side.name).join(' and ')}: no request of the SDK, so there is nothing to compare`;
+}
+
 const brief = (value) => {
   const text = JSON.stringify(value);
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
@@ -590,6 +598,11 @@ function main(argv) {
     report = compare(left, right, { allow, names: { left: options.files[0], right: options.files[1] } });
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
+    return 2;
+  }
+  const nothing = nothingCompared(report);
+  if (nothing) {
+    process.stderr.write(`${nothing}\n`);
     return 2;
   }
   const text = renderText(report);

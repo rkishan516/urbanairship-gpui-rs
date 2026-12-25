@@ -170,7 +170,7 @@ The mock prints its app key and its app token when it starts. Both are fixed mad
 usage: node wirediff.mjs LEFT RIGHT --out DIR [--allow FILE]
 ```
 
-LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wirediff.txt` and `wirediff.json` to DIR and prints the text. It exits with 0 when no difference is open, 1 when differences remain that the allow list does not cover, and 2 when it could not run.
+LEFT is the reference, as a rule the Web SDK's recording. The tool writes `wirediff.txt` and `wirediff.json` to DIR and prints the text. It exits with 0 when no difference is open, 1 when differences remain that the allow list does not cover, and 2 when it could not run or when a recording holds no request of the SDK.
 
 - Requests are paired by method and path. A UUID, the app key and a number in a path become placeholders.
 - Page, script, preflight, blocked, allowed and internal lines and every `OPTIONS` request are left out.
