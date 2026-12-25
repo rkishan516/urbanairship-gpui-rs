@@ -554,3 +554,232 @@ fn an_embedded_message_leaves_the_keyboard_to_the_app(cx: &mut TestAppContext) {
     app.settle();
     assert!(app_has_keyboard(&mut app));
 }
+
+/// Places that show the messages of the embedded id that their name is set to.
+mod selectors {
+    use airship_gpui::{EmbeddedPlace, EmbeddedSelectors};
+    use gpui::{
+        AppContext, Context, IntoElement, ParentElement, Render, Styled, TestAppContext, Window,
+        div, prelude::*, px, size,
+    };
+    use serde_json::{Value, json};
+
+    use super::{OFFER, note, offer_for, open_deals_behind_gpui, sized, world_of};
+    use crate::support::{App, open_page};
+
+    fn empty(selector: &'static str) -> impl IntoElement {
+        div().h(px(10.)).debug_selector(move || selector.into())
+    }
+
+    /// A part of the app's page with the places `shelf` and `ledge`.
+    struct Board;
+
+    impl Render for Board {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(EmbeddedPlace::new("shelf").placeholder(|_, _| empty("empty-shelf")))
+                .child(EmbeddedPlace::new("ledge").placeholder(|_, _| empty("empty-ledge")))
+        }
+    }
+
+    fn add_board(app: &mut App) {
+        app.add_view(|_, cx| cx.new(|_| Board));
+    }
+
+    fn set(app: &mut App, selector: &'static str, embedded_id: &'static str) {
+        app.window
+            .update(|_, cx| EmbeddedSelectors::set(selector, embedded_id, cx));
+    }
+
+    /// A message for the place with this embedded id, with a button of its name that closes it.
+    fn note_for(embedded_id: &str, name: &'static str) -> Value {
+        let mut note = note(name, "deals", 1);
+        note["message"]["display"]["layout"]["presentation"]["embedded_id"] = json!(embedded_id);
+        note
+    }
+
+    #[gpui::test]
+    fn a_place_shows_the_messages_of_the_id_that_its_name_is_set_to(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        add_board(&mut app);
+        assert!(app.sees("empty-shelf") && app.sees("empty-ledge"));
+        set(&mut app, "shelf", "side_note");
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        assert!(!app.sees("empty-shelf") && app.sees("empty-ledge"));
+        app.until_events("in_app_display", 1);
+
+        app.click(OFFER);
+        app.until_seen("empty-shelf");
+        let resolutions = app.until_events("in_app_resolution", 1);
+        assert_eq!(resolutions[0]["data"]["resolution"]["type"], "button_click");
+        app.assert_no_violations();
+    }
+
+    #[gpui::test]
+    fn a_place_that_the_app_draws_later_has_the_message_that_waits(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        set(&mut app, "shelf", "side_note");
+        open_deals_behind_gpui(&app, "side_note", 1);
+        add_board(&mut app);
+        app.until_seen(OFFER);
+        app.until_events("in_app_display", 1);
+    }
+
+    #[gpui::test]
+    fn a_name_that_is_set_while_a_message_waits_shows_it(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        add_board(&mut app);
+        open_deals_behind_gpui(&app, "side_note", 1);
+        app.settle();
+        assert!(app.sees("empty-shelf") && !app.sees(OFFER));
+        set(&mut app, "shelf", "side_note");
+        app.until_seen(OFFER);
+    }
+
+    #[gpui::test]
+    fn a_name_that_is_set_to_another_id_shows_the_messages_of_that_one(cx: &mut TestAppContext) {
+        let notes = [
+            note_for("side_note", "first"),
+            note_for("other_note", "second"),
+        ];
+        let mut app = world_of(notes).launch(cx);
+        add_board(&mut app);
+        set(&mut app, "shelf", "side_note");
+        app.open_screen("deals");
+        app.until_seen("first");
+        app.settle();
+        assert!(!app.sees("second"));
+
+        set(&mut app, "shelf", "other_note");
+        app.until_seen("second");
+        assert!(!app.sees("first"));
+
+        // Nobody closed the first message, so it comes back with its id.
+        set(&mut app, "shelf", "side_note");
+        app.until_seen("first");
+        assert!(!app.sees("second"));
+    }
+
+    #[gpui::test]
+    fn a_name_that_is_removed_leaves_its_place_empty(cx: &mut TestAppContext) {
+        let mut app = world_of([offer_for("side_note")]).launch(cx);
+        add_board(&mut app);
+        set(&mut app, "shelf", "side_note");
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+
+        app.window
+            .update(|_, cx| EmbeddedSelectors::remove("shelf", cx));
+        app.until_seen("empty-shelf");
+        assert!(!app.sees(OFFER));
+
+        // The message was not closed, and shows wherever its id is next.
+        set(&mut app, "ledge", "side_note");
+        app.until_seen(OFFER);
+        assert!(app.sees("empty-shelf") && !app.sees("empty-ledge"));
+    }
+
+    #[gpui::test]
+    fn all_names_can_be_replaced_or_removed_at_once(cx: &mut TestAppContext) {
+        let notes = [
+            note_for("side_note", "first"),
+            note_for("other_note", "second"),
+        ];
+        let mut app = world_of(notes).launch(cx);
+        add_board(&mut app);
+        app.window
+            .update(|_, cx| EmbeddedSelectors::set_all([("shelf", "side_note")], cx));
+        app.open_screen("deals");
+        app.until_seen("first");
+        app.settle();
+        assert!(app.sees("empty-ledge") && !app.sees("second"));
+
+        app.window
+            .update(|_, cx| EmbeddedSelectors::set_all([("ledge", "other_note")], cx));
+        app.until_seen("second");
+        app.until_seen("empty-shelf");
+        assert!(!app.sees("first") && !app.sees("empty-ledge"));
+
+        app.window.update(|_, cx| EmbeddedSelectors::remove_all(cx));
+        app.until_seen("empty-ledge");
+        assert!(app.sees("empty-shelf") && !app.sees("second"));
+    }
+
+    #[gpui::test]
+    fn the_names_can_come_with_the_options(cx: &mut TestAppContext) {
+        let world = world_of([offer_for("side_note")]);
+        let options = world.options().embedded_selectors([("shelf", "side_note")]);
+        let mut app = world.launch_with(options, cx);
+        add_board(&mut app);
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        assert!(app.sees("empty-ledge"));
+    }
+
+    #[gpui::test]
+    fn the_options_add_to_the_names_that_were_set_before(cx: &mut TestAppContext) {
+        let notes = [
+            note_for("side_note", "first"),
+            note_for("other_note", "second"),
+        ];
+        let world = world_of(notes);
+        cx.update(|cx| EmbeddedSelectors::set("ledge", "other_note", cx));
+        let options = world.options().embedded_selectors([("shelf", "side_note")]);
+        let mut app = world.launch_with(options, cx);
+        add_board(&mut app);
+        app.open_screen("deals");
+        app.until_seen("first");
+        app.until_seen("second");
+    }
+
+    /// A part of the page that is 100 high, with the place `nook` in it.
+    struct Nook;
+
+    impl Render for Nook {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .h(px(100.))
+                .debug_selector(|| "nook".into())
+                .child(EmbeddedPlace::new("nook"))
+        }
+    }
+
+    #[gpui::test]
+    fn a_message_in_a_place_takes_its_share_of_what_is_around_the_place(cx: &mut TestAppContext) {
+        let half = json!({ "width": "50%", "height": "50%" });
+        let mut app = world_of([sized(offer_for("side_note"), half)]).launch(cx);
+        app.add_view(|_, cx| cx.new(|_| Nook));
+        set(&mut app, "nook", "side_note");
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+        app.settle();
+        let (nook, panel) = (app.until_seen("nook"), app.until_seen("panel"));
+        assert_eq!(panel.size, size(nook.size.width / 2., px(50.)));
+    }
+
+    #[gpui::test]
+    fn a_place_that_was_drawn_before_airship_started_shows_its_messages(cx: &mut TestAppContext) {
+        let world = world_of([offer_for("side_note")]);
+        cx.executor().allow_parking();
+        cx.update(|cx| EmbeddedSelectors::set("shelf", "side_note", cx));
+        let (_, board) = cx.add_window_view(|_, _| Board);
+        board.run_until_parked();
+        let window = board.clone();
+
+        let options = world.options();
+        let airship = cx.update(|cx| airship_gpui::init(options, cx)).unwrap();
+        let (page, _) = open_page(cx);
+        let mut app = App {
+            airship,
+            server: world.server,
+            clock: world.clock,
+            page,
+            window,
+        };
+        let create = app.airship.clone();
+        app.wait_for(async move { create.create().await }).unwrap();
+        app.open_screen("deals");
+        app.until_seen(OFFER);
+    }
+}

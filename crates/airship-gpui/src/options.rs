@@ -26,6 +26,7 @@ pub struct Options {
     pub(crate) notification_position: (ToastEdge, ToastAlign),
     pub(crate) hooks: Hooks,
     pub(crate) before_start: Option<BeforeStart>,
+    pub(crate) embedded_selectors: Vec<(SharedString, SharedString)>,
 }
 
 /// What the app does itself.
@@ -150,6 +151,7 @@ impl Options {
                 requires_custom_views: false,
             },
             before_start: None,
+            embedded_selectors: Vec::new(),
         }
     }
 
@@ -280,6 +282,19 @@ impl Options {
         prepare: impl FnOnce(&Airship, &mut App) -> Result<()> + 'static,
     ) -> Self {
         self.before_start = Some(Box::new(prepare));
+        self
+    }
+
+    /// The embedded id for each name of an [`EmbeddedPlace`](crate::EmbeddedPlace), as
+    /// `embeddedViews.selectors` in the options of the web SDK.
+    /// [`EmbeddedSelectors`](crate::EmbeddedSelectors) changes them while the app runs.
+    pub fn embedded_selectors<S: Into<SharedString>, I: Into<SharedString>>(
+        mut self,
+        selectors: impl IntoIterator<Item = (S, I)>,
+    ) -> Self {
+        let selectors = selectors.into_iter();
+        let selectors = selectors.map(|(name, id)| (name.into(), id.into()));
+        self.embedded_selectors = selectors.collect();
         self
     }
 }

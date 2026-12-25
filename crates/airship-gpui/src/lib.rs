@@ -145,6 +145,7 @@ pub use airship_preference_view as preference_view;
 pub use airship_scene_view as scene_view;
 pub use airship_ui as ui;
 
+pub use embedded::{EmbeddedPlace, EmbeddedSelectors};
 pub use embedded::{EmbeddedView, EmbeddedViewEvent};
 pub use forms_wiring::{opt_in_prompt, subscription_form, subscription_modal};
 pub use layer::AirshipLayer;
