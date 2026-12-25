@@ -19,9 +19,11 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
-- `unsupported_views()` lists the views that this version cannot show. If the type of one is unknown
-  (`is_known` is false), leave its place empty and show the rest, as web does. Refuse the message if a
-  view of a known type cannot be read. Web shows nothing of most of those.
+- `unsupported_views()` lists the views that this version cannot show. If `is_known` is false, leave
+  the place of the view empty and show the rest, as web does. That is a view of an unknown type, media
+  without a known `media_type`, or a `pager_indicator` without `bindings`. Refuse the message for any
+  other. Web shows nothing of it if a label has no `text` or `text_appearance`, media no `media_fit`,
+  a `text_input` no `text_appearance`, or an item of a layout no `view`.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -72,7 +74,8 @@ web SDK sends them: when the scene has left the screen, and with the time that t
 | `environment_state.conditions` | named values that the environment picks, see below |
 | `references.colors` | named colours |
 
-Unknown members are ignored and an unknown view type keeps its neighbours. A selector or predicate
+Unknown members are ignored and an unknown view type keeps its neighbours. An `input_type` that is
+unknown or absent is `text`, and a button with an unknown icon has no picture. A selector or predicate
 that does not decode is dropped, never read as "always". A whole number may be written `1.0`; it is
 read and reported as `1`. A size that is not a finite number does not decode.
 

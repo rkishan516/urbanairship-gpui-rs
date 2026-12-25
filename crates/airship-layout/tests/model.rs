@@ -559,7 +559,7 @@ fn a_role_that_nobody_knows_leaves_the_view_as_it_is() {
 
 #[test]
 fn a_scene_opens_with_the_pictures_of_its_views() {
-    let media = |kind: &str, url: &str| json!({ "type": "media", "media_type": kind, "url": url });
+    let media = |kind: &str, url: &str| json!({ "type": "media", "media_type": kind, "media_fit": "center_inside", "url": url });
     let image_url = |url: &str| json!({ "type": "image_url", "url": url });
     let url = |url: &str| json!({ "type": "url", "url": url });
     let behind = |view: Value, url: &str| {

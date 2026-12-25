@@ -424,7 +424,8 @@ mod tests {
     }
 
     fn label(markdown: Value) -> Label {
-        serde_json::from_value(json!({ "markdown": markdown })).expect("a label")
+        let label = json!({ "text": "", "text_appearance": {}, "markdown": markdown });
+        serde_json::from_value(label).expect("a label")
     }
 
     fn content(label: &Label) -> LabelContent<'_> {

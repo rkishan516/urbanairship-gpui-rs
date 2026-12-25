@@ -81,6 +81,8 @@ impl FormKind {
 /// A multiple choice answer.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CheckboxController {
+    /// Empty if the layout has none.
+    #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
     #[serde(default, deserialize_with = "lossy::field")]
     pub min_selection: Option<usize>,
@@ -107,6 +109,7 @@ pub struct Checkbox {
     /// Tells apart two options that report the same value.
     #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: Option<String>,
+    #[serde(default)]
     pub reporting_value: Value,
     pub style: ToggleStyle,
 }
@@ -230,10 +233,11 @@ pub struct ScoreWrapping {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TextInput {
     pub identifier: String,
+    #[serde(default, deserialize_with = "lossy::field")]
     pub input_type: TextInputType,
     #[serde(default, rename = "place_holder", deserialize_with = "lossy::field")]
     pub placeholder: Option<String>,
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(deserialize_with = "lossy::field")]
     pub text_appearance: TextAppearance,
     #[serde(default, deserialize_with = "lossy::field")]
     pub attribute_name: AttributeName,
@@ -271,11 +275,13 @@ pub struct InputIcon {
     pub icon: Icon,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextInputType {
     Email,
     Number,
+    /// Also for a type that this version does not know.
+    #[default]
     Text,
     TextMultiline,
     Sms,
