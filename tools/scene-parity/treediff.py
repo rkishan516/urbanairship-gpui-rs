@@ -29,6 +29,8 @@ SAME_PLACE = 0.5
 # browser fills the height of the letters behind a marked text, 1 px less than its line of 24 px
 # above and below.
 MARK_ROOM = 2
+# How far the box of a focus ring lies outside of its control at most.
+RING_ROOM = 5
 
 
 class Refusal(Exception):
@@ -142,6 +144,22 @@ class Side:
     def is_filled_label(self, at):
         return self.kinds[at] == "label" and colour(self.nodes[at].get("background")) is not None
 
+    def is_ring(self, at):
+        """Whether it is a box that only a focus ring paints: without a fill, and by the same few
+        pixels outside of another node on every side."""
+        box, node = self.rects[at], self.nodes[at]
+        if (self.kinds[at] != "container" or box is None or not is_on_show(node)
+                or colour(node.get("background")) is not None or node.get("border")):
+            return False
+
+        def is_around(inner):
+            rooms = (inner[0] - box[0], inner[1] - box[1],
+                     box[0] + box[2] - inner[0] - inner[2], box[1] + box[3] - inner[1] - inner[3])
+            return 0 < min(rooms) and max(rooms) <= min(RING_ROOM, min(rooms) + 1)
+
+        return any(inner is not None and is_on_show(other) and is_around(inner)
+                   for inner, other in zip(self.rects, self.nodes))
+
     def take_mark(self, at, free, shown):
         """Gives the label the fill of the free box at its place, if it has none of its own."""
         if self.kinds[at] != "label" or self.is_filled_label(at) or self.rects[at] is None:
@@ -159,7 +177,8 @@ class Side:
 
 def pair_up(reference, candidate):
     """Pairs of positions in the two sides, each with whether the pair keeps the order, the
-    positions left over, and the two sides' nodes with the background that a box gives a label."""
+    positions left over, the two sides' nodes with the background that a box gives a label, and
+    the boxes of focus rings that have no partner."""
     pairs = in_order(reference, candidate)
     taken_reference = {a for a, _ in pairs}
     taken_candidate = {b for _, b in pairs}
@@ -202,6 +221,12 @@ def pair_up(reference, candidate):
         elif reference.is_filled_label(a):
             candidate.take_mark(b, free_candidate, shown_candidate)
 
+    rings = []
+    for side, free in ((reference, free_reference), (candidate, free_candidate)):
+        found_rings = [at for at in free if side.is_ring(at)]
+        rings += [brief(side.nodes[at]) for at in found_rings]
+        free[:] = [at for at in free if at not in found_rings]
+
     # A box without a text that lies elsewhere, so that the report tells how far it moved.
     far = sorted(
         ((-closeness(reference.rects[a], candidate.rects[b]), a, b)
@@ -216,7 +241,8 @@ def pair_up(reference, candidate):
             free_reference.remove(a)
             free_candidate.remove(b)
 
-    return sorted(found), free_reference, free_candidate, shown_reference, shown_candidate
+    return (sorted(found), free_reference, free_candidate, shown_reference, shown_candidate,
+            rings)
 
 
 def may_pair(reference, a, candidate, b):
@@ -318,11 +344,12 @@ def compare_pair(reference, candidate, tolerance):
         elif one != other:
             differences[member] = {"reference": one, "candidate": other}
 
-    one, other = squash(reference.get("text")), squash(candidate.get("text"))
-    if one and other and one != other:
-        differences["text"] = {"reference": one, "candidate": other}
-    elif bool(one) != bool(other):
-        unread.append("text")
+    one, other = reference.get("text"), candidate.get("text")
+    if one is None or other is None:
+        if one is not other:
+            unread.append("text")
+    elif squash(one) != squash(other):
+        differences["text"] = {"reference": squash(one), "candidate": squash(other)}
 
     return differences, unread
 
@@ -348,7 +375,7 @@ def brief(node):
 def compare(reference_tree, candidate_tree, tolerance):
     reference = Side(reference_tree, candidate_tree)
     candidate = Side(candidate_tree, reference_tree)
-    pairs, free_reference, free_candidate, shown_reference, shown_candidate = pair_up(
+    pairs, free_reference, free_candidate, shown_reference, shown_candidate, rings = pair_up(
         reference, candidate
     )
 
@@ -426,6 +453,7 @@ def compare(reference_tree, candidate_tree, tolerance):
         "hidden_only_reference": hidden_reference,
         "hidden_only_candidate": hidden_candidate,
         "left_out": left_out_reference + left_out_candidate,
+        "rings": rings,
         "in_neither": left_out_of_both,
         "kinds_not_told": kinds_not_told,
         "not_compared": not_compared,
@@ -441,6 +469,7 @@ def not_judged(report):
     counts = (
         (len(report["out_of_order"]), "out of order"),
         (len(report["left_out"]), f"left out by the other tree ({kinds})"),
+        (len(report["rings"]), "boxes of a focus ring, which compare.py judges"),
         (len(hidden), "hidden without a partner"),
         (len(report["kinds_not_told"]), "pairs of two kinds"),
         (sum(report["not_compared"].values()), "members that only one tree knew"),

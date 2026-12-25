@@ -51,6 +51,7 @@ function el(tag, box, { attrs = {}, style = {}, text = '', draws = false, inline
       : [...(text ? [{ nodeType: 3, textContent: text, words }] : []), ...children],
     shadowRoot: null,
     isContentEditable: false,
+    options: [],
     computed: { ...STYLE, ...style },
     getAttribute: (name) => attrs[name] ?? null,
     hasAttribute: (name) => Object.hasOwn(attrs, name),
@@ -112,6 +113,31 @@ test('the tree holds what the SDK draws into the place of the page, and not the 
   assert.deepEqual(tree.nodes.map((node) => [node.kind, node.text, node.x, node.y, node.w, node.h]), [
     ['container', null, 0, 0, 240, 60],
     ['label', 'Welcome aboard', 16, 16, 200, 20],
+  ]);
+});
+
+test('a control without a name has an empty text, which is not the null of a node that has no name to read', () => {
+  const box = [0, 0, 48, 48];
+  const named = { attrs: { 'aria-label': 'Close' } };
+  const tree = treeOf([
+    el('button', box),
+    el('img', box),
+    el('svg', box),
+    el('input', box),
+    el('input', box, named),
+    el('select', box),
+    el('select', box, named),
+    el('div', box, { style: WHITE }),
+  ]);
+  assert.deepEqual(tree.nodes.map((node) => [node.kind, node.text]), [
+    ['button', ''],
+    ['image', ''],
+    ['icon', ''],
+    ['input', ''],
+    ['input', 'Close'],
+    ['dropdown', ''],
+    ['dropdown', 'Close'],
+    ['container', null],
   ]);
 });
 
@@ -275,6 +301,22 @@ test('a box that fills an ancestor which cuts it to rounded corners is listed wi
       ['#eeeeeeff', 0],
     ],
   );
+});
+
+test('a corner is as round as the box lets it be, and not as round as the style asks for', () => {
+  const pill = (width, height, radius) =>
+    treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, borderTopLeftRadius: radius } })]).nodes[0].radius;
+  assert.equal(pill(168, 40, '100px'), 20);
+  assert.equal(pill(40, 168, '75%'), 20);
+  assert.equal(pill(168, 40, '8px'), 8);
+});
+
+test('a button that shows no words has a name to read out and no colour of a text', () => {
+  const button = (children, text) =>
+    treeOf([el('button', [0, 0, 48, 48], { attrs: { role: 'button', 'aria-label': 'Close' }, text }, children)]).nodes[0];
+  const cross = el('svg', [14, 14, 20, 20]);
+  assert.deepEqual([button([cross]).text, button([cross]).color], ['Close', null]);
+  assert.deepEqual([button([], 'x').text, button([], 'x').color], ['Close', '#000000ff']);
 });
 
 test('rounded corners of an ancestor that lets its content overflow are not those of the box inside', () => {

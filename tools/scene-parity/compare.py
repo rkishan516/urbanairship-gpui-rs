@@ -37,6 +37,8 @@ BOX_EDGE = 0.15
 # The letters of a text may lie this many pixels off, and this share of their ink elsewhere.
 LETTERS_OFF = 2
 LETTERS_ELSEWHERE = 0.15
+# The same for one word, which has fewer letters to even out what two text engines draw.
+WORD_ELSEWHERE = 0.17
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
 BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
 BORDER_REACH = 8
@@ -48,6 +50,9 @@ PICTURE_DISTANCE = 32
 # detailed picture smaller mix its pixels in different ways.
 PICTURE_MEAN = 1
 PICTURE_SHARE = 0.02
+# The smallest square of something else, outside all that is judged on its own, that is a mark. The
+# edge of a shape that lies a pixel off, and its corner with another curve, are thinner.
+MARK_SIDE = 5
 # Under a text that can be judged, one colour covers at least this share of the rectangle.
 FLAT_SHARE = 0.5
 # The edge of the mark behind some words is mixed with what is around it.
@@ -283,8 +288,9 @@ def compare_lines(places, reference, candidate):
     those that both have."""
     size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
     told_of = {side: Image.new("L", size, 0) for side in ("reference", "candidate")}
-    missing, compared, known = [], [], []
+    missing, compared = [], []
     for node, box, lengths, without in places:
+        here = []
         named = {member: node.get(member) for member in ("kind", "text", "x", "y", "w", "h")}
         areas = {"reference": reference.crop(box), "candidate": candidate.crop(box)}
         for side, other in (("reference", "candidate"), ("candidate", "reference")):
@@ -303,14 +309,18 @@ def compare_lines(places, reference, candidate):
             for way, lines in zip(("across", "down"), both):
                 for bounds, *colours in lines:
                     line = line_box(box, bounds)
-                    if any(way == another and touches(line, place) for another, place in known):
+                    distance = apart(*colours)
+                    if any(way == it["way"] and touches(line, it["line"]) for it in compared) or any(
+                        way == it["way"] and touches(line, it["line"])
+                        and distance <= it["distance"] for it in here
+                    ):
                         continue
-                    known.append((way, line))
                     seen = dict(zip((side, other), map(hexadecimal, colours)))
-                    compared.append({
+                    here.append({
                         **named, "way": way, "line": line, "reference": seen["reference"],
-                        "candidate": seen["candidate"], "distance": apart(*colours),
+                        "candidate": seen["candidate"], "distance": distance,
                     })
+        compared += here
     return {"missing": missing, "compared": compared}
 
 
@@ -392,6 +402,29 @@ def faults_of_pictures(pictures):
     for node in pictures:
         if node["share"] > PICTURE_SHARE:
             yield f'{name_of(node)} shows something else in {node["share"]:.1%} of its pixels'
+
+
+def find_marks(trees, judged, reference, candidate):
+    """The spots where the pictures show something else and no node is there to be judged, such as
+    the thumb of a scroll bar."""
+    beyond = out_of_reach(reference, candidate, judged.size)
+    beyond.paste(0, judged)
+    draw = ImageDraw.Draw(beyond)
+    for tree in trees:
+        for _node, (x, y, w, h) in shown(tree, PICTURE_KINDS):
+            draw.rectangle((x - 1, y - 1, x + w, y + h), fill=0)
+    differs = beyond.point([0 if value <= PICTURE_DISTANCE else 255 for value in range(256)])
+    thick = differs.filter(ImageFilter.MinFilter(MARK_SIDE)).filter(
+        ImageFilter.MaxFilter(MARK_SIDE)
+    )
+    return find_clusters(beyond, thick, None, PICTURE_DISTANCE)
+
+
+def faults_of_marks(marks, max_ink_distance):
+    for mark in marks:
+        if max_ink_distance is not None and mark["max"] > max_ink_distance:
+            yield (f'something else is drawn in {mark["w"]}x{mark["h"]} at '
+                   f'{mark["x"]},{mark["y"]}, up to {mark["max"]} off')
 
 
 def inside(kind, place, picture):
@@ -495,16 +528,12 @@ def mean_of_most(colours, wanted, by):
     return [value / (wanted - left) for value in total]
 
 
-def ink_of(area, tolerance, holes=()):
-    """The colour of the letters in an area, or None when all of it has one colour. The first
-    value says whether the area can be judged: under the letters there has to be a flat colour.
+def ink_of(area, ground, tolerance, holes=()):
+    """The colour of the letters in an area, or None when all of it has the colour of the ground.
 
     Letters that are smoothed in thirds of a pixel have coloured edges, which cancel out over
     three pixels of a row. That mean tells the hue, but it is too faint. The channel in which the
     letters are furthest from the ground tells how strong the ink is."""
-    ground = flat_ground(area, holes)
-    if ground is None:
-        return False, None
     letters = Image.new("RGB", (area.width + 4, area.height + 4), ground)
     letters.paste(area, (2, 2))
     for left, top, right, bottom in holes:
@@ -512,7 +541,7 @@ def ink_of(area, tolerance, holes=()):
     inked = [(count, colour) for count, colour in colours_in(letters)
              if apart(colour, ground) > tolerance]
     if not inked:
-        return True, None
+        return None
     wanted = math.ceil(INK_SHARE * sum(count for count, _colour in inked))
     # Of two that are as far off, the one that is so in all channels is in the middle of a stroke.
     faint = mean_of_most(
@@ -522,12 +551,41 @@ def ink_of(area, tolerance, holes=()):
     side = max(range(3), key=lambda channel: abs(hue[channel]))
     if not hue[side]:
         plain = mean_of_most(inked, wanted, lambda colour: apart(colour, ground))
-        return True, tuple(map(round, plain))
+        return tuple(map(round, plain))
     strong = mean_of_most(inked, wanted,
                           lambda colour: (colour[side] - ground[side]) * hue[side])
     scale = (strong[side] - ground[side]) / hue[side]
-    return True, tuple(min(max(round(below + scale * value), 0), 255)
-                       for below, value in zip(ground, hue))
+    return tuple(min(max(round(below + scale * value), 0), 255)
+                 for below, value in zip(ground, hue))
+
+
+def compare_inks(one, other):
+    return {
+        "reference": one and hexadecimal(one),
+        "candidate": other and hexadecimal(other),
+        "distance": apart(one, other) if one and other else 0 if one == other else 255,
+    }
+
+
+def compare_words(areas, grounds, greys, corner, tolerance, holes):
+    """The word of a text whose letters lie elsewhere the most, and the one whose ink is furthest
+    off. One word of a long text is too little of it to show in the whole."""
+    words = []
+    for box in shapes.words_of(greys):
+        within = [tuple(side - box[at % 2] for at, side in enumerate(hole)) for hole in holes]
+        inks = [ink_of(area.crop(box), ground, tolerance, within)
+                for area, ground in zip(areas, grounds)]
+        words.append({
+            "x": corner[0] + box[0], "y": corner[1] + box[1],
+            "w": box[2] - box[0], "h": box[3] - box[1],
+            "elsewhere": shapes.ink_elsewhere([grey.crop(box) for grey in greys]),
+            **compare_inks(*inks),
+        })
+    return {
+        "count": len(words),
+        **{f"worst_{by}": max(words, key=lambda word: word[by], default=None)
+           for by in ("elsewhere", "distance")},
+    }
 
 
 def texts_of(trees):
@@ -625,6 +683,19 @@ def faults_of_letters(texts):
         elif apart_by and apart_by["elsewhere"] > LETTERS_ELSEWHERE:
             yield (f'the letters of {name_of(node)} have another shape: '
                    f'{apart_by["elsewhere"]:.0%} of their ink lies elsewhere')
+        elif apart_by:
+            word = node["words"]["worst_elsewhere"]
+            if word and word["elsewhere"] > WORD_ELSEWHERE and has_ink_twice(word):
+                yield (f'the letters of {word_in(word, node)} have another shape: '
+                       f'{word["elsewhere"]:.0%} of their ink lies elsewhere')
+
+
+def has_ink_twice(word):
+    return word["reference"] and word["candidate"]
+
+
+def word_in(word, node):
+    return f'the word at {word["x"]}, {word["y"]} of {name_of(node)}'
 
 
 def compare_ink(trees, reference, candidate, tolerance):
@@ -638,7 +709,8 @@ def compare_ink(trees, reference, candidate, tolerance):
         if None in grounds:
             not_judged.append(named)
             continue
-        one, other = (ink_of(area, tolerance, holes)[1] for area in areas)
+        one, other = (ink_of(area, ground, tolerance, holes)
+                      for area, ground in zip(areas, grounds))
         if holes and not one and not other:
             not_judged.append(named)
             continue
@@ -651,14 +723,20 @@ def compare_ink(trees, reference, candidate, tolerance):
             tuple(round(side - box[at % 2]) for at, side in enumerate(sides))
             for sides in drawings_in(trees, named)
         ]
+        greys = [shapes.coverage(area, ground, drawn) for area, ground in zip(areas, grounds)]
+        letters = shapes.letters_apart(greys, tolerance)
         texts.append({
             **named,
-            "letters": shapes.letters_apart(areas, grounds, drawn, tolerance),
-            "reference": one and hexadecimal(one),
-            "candidate": other and hexadecimal(other),
-            "distance": apart(one, other) if one and other else 0 if one == other else 255,
+            "letters": letters,
+            "words": letters and compare_words(areas, grounds, greys, box, tolerance, drawn),
+            **compare_inks(one, other),
         })
     return {"texts": texts, "not_judged": not_judged}
+
+
+def ink_apart(inks):
+    colours = ", ".join(inks[side] or "no ink" for side in ("reference", "candidate"))
+    return f'{inks["distance"]} off ({colours})'
 
 
 def hexadecimal(colour):
@@ -791,8 +869,8 @@ def arguments(argv):
     parser.add_argument("--max-other-share", type=float, metavar="SHARE",
                         help="exit 1 when more than this share of the other pixels differs")
     parser.add_argument("--max-ink-distance", type=int, metavar="N",
-                        help="exit 1 when the colour of a text is further off than this, of 255, "
-                             "or only one picture has the text")
+                        help="exit 1 when the colour of a text or a mark is further off than this, "
+                             "of 255, or only one picture has it")
     parser.add_argument("--reference-tree", metavar="FILE",
                         help="the tree of the reference, which says where its text is")
     parser.add_argument("--candidate-tree", metavar="FILE",
@@ -838,7 +916,7 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = lines = small = None
+    text = drawings = lines = small = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         places = drawings_of(only_trees, size)
@@ -848,6 +926,7 @@ def main(argv=None):
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
         lines = compare_lines(line_places(only_trees, places, both), reference, candidate)
         small = compare_pictures(only_trees, text, reference, candidate)
+        marks = find_marks(only_trees, ImageChops.lighter(text, icons), reference, candidate)
 
     pixels = size[0] * size[1]
     whole = told(pixels, measure(distance.histogram(), tolerance))
@@ -891,13 +970,11 @@ def main(argv=None):
                     f'the colour behind the marked part of "{text}" is {behind["distance"]} off '
                     f'({behind["reference"]}, {behind["candidate"]})'
                 )
+            word = node["words"] and node["words"]["worst_distance"]
             if node["distance"] > options.max_ink_distance:
-                colours = ", ".join(node[side] or "no ink" for side in ("reference", "candidate"))
-                text = textwrap.shorten(node["text"] or "", 40, placeholder="...")
-                above.append(
-                    f'the ink of {node["kind"]} "{text}" is {node["distance"]} off '
-                    f"({colours})"
-                )
+                above.append(f"the ink of {name_of(node)} is {ink_apart(node)}")
+            elif word and word["distance"] > options.max_ink_distance:
+                above.append(f"the ink of {word_in(word, node)} is {ink_apart(word)}")
     is_judged = (
         not same_size or options.max_ink_distance is not None
         or any(limit is not None for _name, limit, _measured in limits)
@@ -906,6 +983,7 @@ def main(argv=None):
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
         above.extend(faults_of_lines(lines, options.max_ink_distance))
         above.extend(faults_of_pictures(small))
+        above.extend(faults_of_marks(marks, options.max_ink_distance))
         above.extend(faults_of_letters(ink["texts"]))
     blank = [name for name, picture in (("reference", reference), ("candidate", candidate))
              if picture.getcolors(maxcolors=1)]
@@ -946,6 +1024,7 @@ def main(argv=None):
         "drawings": drawings,
         "lines": lines,
         "pictures": small,
+        "marks": marks,
         "clusters": listed,
         "clusters_total": len(clusters),
         "limits": {
