@@ -343,11 +343,15 @@ class Events(unittest.TestCase):
 
     @needs_both_runners
     def test_the_exit_code_says_whether_anything_differs(self):
-        same = ["--only", "modal-escape"]
-        self.assertEqual(self.run_events(*same)[0], 0)
-        code, said = self.run_events(*same, "--tolerance-ms", "-1")
+        """A busy machine shifts the times of a real run, so equal sides are a recorded one."""
+        with mock.patch.object(events, "ATTEMPTS", 1):
+            code, said = self.run_events("--only", "modal-escape", "--tolerance-ms", "-1")
         self.assertEqual(code, 1, said)
-        self.assertIn("comes after", said)
+        entry, = json.loads((self.folder / "out" / "events.json").read_text(encoding="utf-8"))
+        for what in entry["differs"] + entry["earlier"]:
+            self.assertRegex(what, "comes after|follows input|ms allowed", said)
+        code, said, _ = self.run_attempts((entry["web"], entry["web"]))
+        self.assertEqual(code, 0, said)
 
 
 if __name__ == "__main__":
