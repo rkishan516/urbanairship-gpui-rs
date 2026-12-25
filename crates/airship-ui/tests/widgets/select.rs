@@ -383,6 +383,66 @@ fn a_disabled_select_does_not_open(cx: &mut TestAppContext) {
     assert!(!is_open(&select, cx));
 }
 
+#[gpui::test]
+fn a_select_that_is_disabled_while_open_chooses_what_the_keys_led_to(cx: &mut TestAppContext) {
+    for (keys, chosen) in [("tab f4 down down", Some("germany")), ("tab f4", None)] {
+        let mut cx = cx.clone();
+        let (select, _, cx) = host(&mut cx);
+        press(cx, keys);
+        let mut events = cx.events(&select);
+        select.update(cx, |select, cx| select.set_disabled(true, cx));
+        cx.run_until_parked();
+        assert!(!is_open(&select, cx));
+        assert_eq!(selected(&select, cx).as_deref(), chosen);
+        let changes = std::iter::from_fn(|| events.try_recv().ok()).count();
+        assert_eq!(changes, usize::from(chosen.is_some()));
+        press(cx, "down");
+        select.update(cx, |select, cx| select.set_disabled(false, cx));
+        cx.run_until_parked();
+        assert!(!is_open(&select, cx));
+        assert_eq!(selected(&select, cx).as_deref(), chosen);
+    }
+}
+
+#[gpui::test]
+fn new_options_leave_the_list_open_at_the_same_option(cx: &mut TestAppContext) {
+    let country = |name: &str| SelectOption::new(name.to_lowercase(), name.to_owned());
+    // The keys have led to India by then.
+    for (now, key, chosen) in [
+        (
+            &["Germany", "India", "Nepal", "Oman"][..],
+            "escape",
+            "india*",
+        ),
+        (&["Germany", "India", "Nepal"], "escape", "india*"),
+        (&["Åland", "Chad", "Germany", "India"], "escape", "india*"),
+        (&["India", "Nepal"], "enter", "india*"),
+        // India is gone, so the list is as if it had just been opened.
+        (&["Germany", "Nepal"], "escape", "germany"),
+        (&["Germany", "Nepal"], "enter", "germany"),
+        (&["Germany", "Nepal"], "down", "germany open"),
+        (&["Chad"], "enter", "none"),
+    ] {
+        let mut cx = cx.clone();
+        let (select, _, cx) = host(&mut cx);
+        select.update(cx, |select, cx| {
+            select.set_options(["Germany", "India", "Nepal"].map(country).into(), cx);
+            select.set_selected(Some("germany"), cx);
+        });
+        press(cx, "tab f4 down");
+        select.update(cx, |select, cx| {
+            select.set_options(now.iter().map(|name| country(name)).collect(), cx)
+        });
+        cx.run_until_parked();
+        assert!(is_open(&select, cx), "{now:?}");
+        assert_eq!(
+            after_each(&select, key, cx),
+            [format!("{key}: {chosen}")],
+            "{now:?}"
+        );
+    }
+}
+
 /// A select with a choice that the user can take back.
 fn clearable(cx: &mut TestAppContext) -> (Entity<Select>, &mut VisualTestContext) {
     let (select, _, cx) = host(cx);
@@ -557,6 +617,7 @@ fn the_options_leave_the_control_in_sight(cx: &mut TestAppContext) {
         let list = list.expect("the options are drawn").bounds;
         let edges = [list.top(), list.bottom()].map(|it| it.as_f32() / quads.1);
         assert_eq!(edges, [from, to], "{count} options at {top}");
+        press(cx, "escape");
     }
 }
 
@@ -633,6 +694,7 @@ fn the_options_are_as_wide_as_their_longest_name(cx: &mut TestAppContext) {
         let quads = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
         let list = quads.0.iter().find(|quad| quad.border_color == border);
         let list = list.expect("the options are drawn").bounds;
+        press(cx, "escape");
         let width = list.size.width.as_f32() / quads.1;
         (width, list.size.height.as_f32() / quads.1, texts)
     };
