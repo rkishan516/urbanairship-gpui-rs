@@ -106,6 +106,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use std::{
+        any, env, process,
         sync::{
             Mutex,
             atomic::{AtomicUsize, Ordering},
@@ -305,9 +306,44 @@ mod tests {
         assert_eq!(status, PermissionStatus::NotSupported);
     }
 
+    /// What a process finds in its environment when a test started it for itself.
+    const OWN_PROCESS: &str = "AIRSHIP_GPUI_TEST_IN_ITS_OWN_PROCESS";
+
+    /// Gives `test` a process of its own, and tells whether this is that process.
+    ///
+    /// A second app that starts the SDK in one process is the end of that process: the SDK looks
+    /// up the time zone through a part of Windows that is gone once the first app has quit. A
+    /// program is one app, and so is the process of a test that starts the SDK for real.
+    fn has_the_process_to_itself<T>(_test: &T) -> bool {
+        if env::var_os(OWN_PROCESS).is_some() {
+            return true;
+        }
+        // The test binary knows its tests without the name of the crate.
+        let (_, name) = any::type_name::<T>().split_once("::").unwrap();
+        let again = process::Command::new(env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env(OWN_PROCESS, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&again.stdout);
+        // For the one who runs the test with --nocapture.
+        for line in said.lines() {
+            println!("    {line}");
+        }
+        assert!(
+            again.status.success() && said.contains("1 passed"),
+            "{name} failed in a process of its own\n{}",
+            String::from_utf8_lossy(&again.stderr)
+        );
+        false
+    }
+
     #[test]
     #[ignore = "asks the Windows of this machine, whose answer is the choice of its user"]
     fn an_app_is_told_what_windows_holds_about_its_location() {
+        if !has_the_process_to_itself(&an_app_is_told_what_windows_holds_about_its_location) {
+            return;
+        }
         let world = World::new();
         let options: Options = world.options().notifications(Notifications::InApp);
         let told = Arc::new(Mutex::new(None));
@@ -337,6 +373,9 @@ mod tests {
     #[test]
     #[ignore = "asks the Windows of this machine, and only where its user has agreed already"]
     fn windows_answers_a_request_that_needs_no_question() {
+        if !has_the_process_to_itself(&windows_answers_a_request_that_needs_no_question) {
+            return;
+        }
         let world = World::new();
         let options: Options = world.options().notifications(Notifications::InApp);
         let told = Arc::new(Mutex::new(None));
