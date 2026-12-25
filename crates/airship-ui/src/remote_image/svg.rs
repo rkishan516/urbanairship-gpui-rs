@@ -22,17 +22,18 @@ use resvg::{
     usvg::{
         FontResolver, ImageHrefResolver, ImageKind, Options, Tree,
         fontdb::{Database, Family, Query},
-        roxmltree::{Document, ParsingOptions},
+        roxmltree::{Document, Error, ParsingOptions},
     },
 };
 
 use super::{
     copies::Copies,
-    decode::{LoadedImage, MAX_DECODED_BYTES, failure, sniff},
+    decode::{ImageError, LoadedImage, MAX_DECODED_BYTES, failure, sniff},
     frames::{gif_frames, sound_webp_frames},
 };
 
 const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
+const NAMESPACE: &str = "http://www.w3.org/2000/svg";
 const MAX_NODES: u32 = 200_000;
 /// The sizes in pixels that a side can have.
 const SIDES: std::ops::RangeInclusive<f32> = 0.01..=1_000_000.;
@@ -73,7 +74,15 @@ fn draw(bytes: &[u8]) -> gpui::Result<LoadedImage> {
         nodes_limit: MAX_NODES,
         ..Default::default()
     };
-    let document = Document::parse_with_options(text, parsing)?;
+    let document = match Document::parse_with_options(text, parsing) {
+        Ok(document) => document,
+        Err(Error::NodesLimitReached) => return Err(too_much().into()),
+        Err(_) => return Err(ImageError::NotAnImage.into()),
+    };
+    // A browser takes the file for any other XML without this.
+    if !document.root_element().has_tag_name((NAMESPACE, "svg")) {
+        return Err(ImageError::NotAnImage.into());
+    }
     if !expansion::is_small(&document) {
         return Err(too_much().into());
     }

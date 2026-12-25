@@ -2,6 +2,7 @@ mod copies;
 mod decode;
 mod exact;
 mod frames;
+mod header;
 mod placed;
 mod svg;
 
