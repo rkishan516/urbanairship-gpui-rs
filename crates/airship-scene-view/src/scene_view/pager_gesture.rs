@@ -7,6 +7,7 @@ use airship_layout::model::{
     AccessibilityActionKind, GestureKind, MediaType, NodeId, Pager, View, ViewKind,
 };
 use airship_layout::scene::{SceneEvent, Swipe};
+use airship_ui::Button;
 use gpui::{
     Bounds, Context, InteractiveElement, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     Task, Window,
@@ -54,17 +55,41 @@ pub(crate) fn note_front<E: InteractiveElement>(
     under: Under,
     cx: &mut Context<SceneView>,
 ) -> E {
-    let note = move |this: &mut SceneView| {
-        this.front.get_or_insert((node, under));
+    note_front_if(element, node, under, |_| true, cx)
+}
+
+/// The same for a button, which leaves its cut off corners to what is around it.
+pub(crate) fn note_front_button(
+    button: Button,
+    node: NodeId,
+    under: Under,
+    cx: &mut Context<SceneView>,
+) -> Button {
+    let reach = button.reach();
+    note_front_if(button, node, under, move |at| reach.contains(at), cx)
+}
+
+fn note_front_if<E: InteractiveElement>(
+    element: E,
+    node: NodeId,
+    under: Under,
+    is_on_it: impl Fn(Point<Pixels>) -> bool + Clone + 'static,
+    cx: &mut Context<SceneView>,
+) -> E {
+    let note = move |this: &mut SceneView, position: Point<Pixels>| {
+        if is_on_it(position) {
+            this.front.get_or_insert((node, under));
+        }
     };
+    let released = note.clone();
     element
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _: &MouseDownEvent, _, _| note(this)),
+            cx.listener(move |this, event: &MouseDownEvent, _, _| note(this, event.position)),
         )
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(move |this, _: &MouseUpEvent, _, _| note(this)),
+            cx.listener(move |this, event: &MouseUpEvent, _, _| released(this, event.position)),
         )
 }
 

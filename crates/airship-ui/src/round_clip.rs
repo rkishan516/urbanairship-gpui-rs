@@ -209,8 +209,9 @@ pub struct RoundClip<E> {
 
 /// Where a painted element can be pressed: not in the corners that are cut off, neither its own
 /// nor those of the outlines around it.
+#[doc(hidden)]
 #[derive(Clone, Default)]
-pub(crate) struct Reach(Rc<RefCell<Vec<RoundedRect>>>);
+pub struct Reach(Rc<RefCell<Vec<RoundedRect>>>);
 
 impl Reach {
     pub fn contains(&self, point: Point<Pixels>) -> bool {

@@ -192,6 +192,27 @@ fn no_press_in_a_corner_that_is_cut_off(cx: &mut TestAppContext) {
     }
 }
 
+/// The page is around the button, so it has what the button leaves.
+#[gpui::test]
+fn a_press_in_a_corner_that_is_cut_off_is_a_tap_of_the_page(cx: &mut TestAppContext) {
+    let round = json!({ "border": { "radius": 40 } });
+    let own = placed(json!(100), json!(100), button("own", round));
+    let gestures =
+        json!([{ "type": "tap", "identifier": "tap", "location": "any", "behavior": {} }]);
+    let pages = vec![json!({ "identifier": "one", "view": boxed(vec![own]) })];
+    let story = tour(json!({ "gestures": gestures }), pages, vec![]);
+    let mut scene = Scene::settled(cx, full(story));
+    let area = scene.at("own");
+    scene.click_at(area.origin + point(px(4.), px(4.)));
+    let page_taps = |scene: &mut Scene<'_>| {
+        let reports = scene.reports().into_iter();
+        reports.filter(|it| it[0] == "in_app_gesture").count()
+    };
+    assert_eq!(page_taps(&mut scene), 1);
+    scene.click_at(area.center());
+    assert_eq!(page_taps(&mut scene), 0);
+}
+
 #[gpui::test]
 fn a_covered_pager_is_not_dragged(cx: &mut TestAppContext) {
     let pages = || vec![page("one", json!({})), page("two", json!({}))];

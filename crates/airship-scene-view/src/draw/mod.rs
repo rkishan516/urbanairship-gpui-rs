@@ -47,7 +47,7 @@ pub(crate) use pager::PagerMotion;
 
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};
-use crate::scene_view::{SceneView, Under, note_front};
+use crate::scene_view::{SceneView, Under, note_front, note_front_button};
 use crate::style::{self, Extent, Slot};
 
 /// The parts of one view that keep state need ids of their own.
@@ -370,7 +370,7 @@ impl SceneView {
     fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
         let button = Button::new(part_id(node, "view"));
-        note_front(button, node, Under::of(view), cx)
+        note_front_button(button, node, Under::of(view), cx)
             .role(if role == Role::Group {
                 Role::Button
             } else {

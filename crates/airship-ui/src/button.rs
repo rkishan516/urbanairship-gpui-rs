@@ -33,6 +33,7 @@ pub struct Button {
     pressed: Option<Restyle>,
     on_click: Option<ClickHandler>,
     on_press: Option<PressHandler>,
+    reach: Reach,
 }
 
 impl Button {
@@ -49,6 +50,7 @@ impl Button {
             pressed: None,
             on_click: None,
             on_press: None,
+            reach: Reach::default(),
         }
     }
 
@@ -114,6 +116,12 @@ impl Button {
         self.on_press = Some(Box::new(handler));
         self
     }
+
+    /// Where the button can be pressed, once it is painted.
+    #[doc(hidden)]
+    pub fn reach(&self) -> Reach {
+        self.reach.clone()
+    }
 }
 
 impl Styled for Button {
@@ -143,7 +151,7 @@ impl RenderOnce for Button {
         let is_marked = is_stop && shows_focus_ring(&self.id, &focus, window, cx);
         let ring = is_marked.then_some(self.focus_ring);
         let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
-        let reach = Reach::default();
+        let reach = self.reach;
         let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {
             let reach = reach.clone();
             let on_press = self.on_press;
