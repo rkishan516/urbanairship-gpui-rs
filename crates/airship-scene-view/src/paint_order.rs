@@ -3,17 +3,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use airship_layout::model::{ButtonContent, CornerRadius, NodeId, View, ViewKind};
-use airship_ui::{HostPatch, NativePlace};
-use gpui::{Corners, IntoElement, Styled, WeakEntity, canvas};
+use airship_layout::model::{ButtonContent, CornerRadius, NodeId, Rgba, View, ViewKind};
+use airship_ui::{HostPatch, HostShade, NativePlace};
+use gpui::{Corners, Hsla, IntoElement, Styled, WeakEntity, canvas};
 
 use crate::scene_view::SceneView;
-use crate::style::points;
+use crate::style::{self, points};
 
 /// The scene that a view of the host is in, and the place it has there.
 ///
 /// What lies over the window and is not drawn by GPUI, such as a native web view, hides what
-/// the scene paints after it. Such a view cuts [`covers`](Self::covers) out of itself.
+/// the scene paints after it. Such a view cuts [`covers`](Self::covers) out of itself, and shows
+/// the [`shades`](Self::shades) itself.
 #[derive(Clone)]
 pub struct HostPlace {
     scene: WeakEntity<SceneView>,
@@ -53,6 +54,23 @@ impl HostPlace {
         let place = self.order.native_place(self.node);
         place.map_or_else(Vec::new, |place| place.layers())
     }
+
+    /// The plain colours over the view that let it shine through, the lowest first: half
+    /// transparent backgrounds of the scene, and the shade behind a modal message. They take
+    /// the mouse from the view where they are, also when nothing of the colour shows. Read them
+    /// when the frame is over, as the [`covers`](Self::covers).
+    pub fn shades(&self) -> Vec<HostShade> {
+        let mut shades = self.order.shades(self.node);
+        shades.extend(self.layer_shades());
+        shades
+    }
+
+    /// Those of the [`shades`](Self::shades) that lie over the scene, as the
+    /// [`layers`](Self::layers) do.
+    pub fn layer_shades(&self) -> Vec<HostShade> {
+        let place = self.order.native_place(self.node);
+        place.map_or_else(Vec::new, |place| place.shades())
+    }
 }
 
 /// What one frame painted, in order.
@@ -60,19 +78,39 @@ impl HostPlace {
 pub(crate) struct PaintOrder(RefCell<Vec<Painted>>);
 
 struct Painted {
-    /// The view of the host, or `None` for something that hides what is under it.
-    host: Option<Host>,
+    part: Part,
     patch: HostPatch,
 }
 
-struct Host {
-    node: NodeId,
-    place: NativePlace,
+enum Part {
+    Host(NodeId, NativePlace),
+    Cover,
+    Shade(Hsla),
+}
+
+/// What a marker stands for.
+#[derive(Clone, Copy)]
+pub(crate) enum Mark {
+    /// The view of the host.
+    Host(NodeId),
+    /// Something that hides what is under it.
+    Cover,
+    /// A colour that lets through what is under it.
+    Shade(Hsla),
+}
+
+/// What `color` does to a view of the host under it.
+pub(crate) fn mark_of(color: Rgba) -> Option<Mark> {
+    if color.alpha >= 1. {
+        Some(Mark::Cover)
+    } else {
+        (color.alpha > 0.).then(|| Mark::Shade(style::hsla(color)))
+    }
 }
 
 impl Painted {
     fn is_of(&self, node: NodeId) -> bool {
-        self.host.as_ref().is_some_and(|host| host.node == node)
+        matches!(self.part, Part::Host(host, _) if host == node)
     }
 }
 
@@ -86,14 +124,14 @@ impl PaintOrder {
     /// `border` is the width of the parent's border, which GPUI keeps free of children.
     pub fn marker(
         self: &Rc<Self>,
-        host: Option<NodeId>,
+        mark: Mark,
         corners: CornerRadius,
         border: f64,
     ) -> impl IntoElement + use<> {
         let order = self.clone();
         canvas(
             move |_, window, cx| {
-                if host.is_some() {
+                if matches!(mark, Mark::Host(_)) {
                     NativePlace::prepaint(window, cx);
                 }
             },
@@ -105,11 +143,15 @@ impl PaintOrder {
                     bottom_left: points(corners.bottom_left),
                 };
                 let patch = HostPatch::painted(bounds.dilate(points(border)), corners, window);
-                let host = host.map(|node| Host {
-                    node,
-                    place: NativePlace::paint(("host", node.as_u64()), patch, window, cx),
-                });
-                order.0.borrow_mut().push(Painted { host, patch });
+                let part = match mark {
+                    Mark::Host(node) => {
+                        let name = ("host", node.as_u64());
+                        Part::Host(node, NativePlace::paint(name, patch, window, cx))
+                    }
+                    Mark::Cover => Part::Cover,
+                    Mark::Shade(color) => Part::Shade(color),
+                };
+                order.0.borrow_mut().push(Painted { part, patch });
             },
         )
         .absolute()
@@ -124,21 +166,38 @@ impl PaintOrder {
 
     fn native_place(&self, node: NodeId) -> Option<NativePlace> {
         let painted = self.0.borrow();
-        let hosts = painted.iter().filter_map(|it| it.host.as_ref());
-        let host = hosts.into_iter().find(|host| host.node == node)?;
-        Some(host.place.clone())
+        painted.iter().find_map(|it| match &it.part {
+            Part::Host(host, place) if *host == node => Some(place.clone()),
+            _ => None,
+        })
     }
 
     fn covers(&self, node: NodeId) -> Vec<HostPatch> {
+        self.over(node, |it| match it.part {
+            Part::Cover => Some(it.patch),
+            _ => None,
+        })
+    }
+
+    fn shades(&self, node: NodeId) -> Vec<HostShade> {
+        self.over(node, |it| match it.part {
+            Part::Shade(color) => Some(HostShade {
+                patch: it.patch,
+                color,
+            }),
+            _ => None,
+        })
+    }
+
+    fn over<T>(&self, node: NodeId, pick: impl Fn(&Painted) -> Option<T>) -> Vec<T> {
         let painted = self.0.borrow();
         let mut later = painted.iter().skip_while(|it| !it.is_of(node));
         let Some(host) = later.next() else {
             return Vec::new();
         };
         later
-            .filter(|it| it.host.is_none())
-            .map(|it| it.patch)
-            .filter(|cover| cover.meets(&host.patch))
+            .filter(|it| it.patch.meets(&host.patch))
+            .filter_map(pick)
             .collect()
     }
 }

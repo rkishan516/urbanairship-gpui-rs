@@ -2,11 +2,11 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use airship_ui::{HostPatch, NativePlace, over_pages};
+use airship_ui::{HostPatch, HostShade, NativePlace, over_pages, shade_over_pages};
 use gpui::{
     AnyElement, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render,
-    StyleRefinement, Styled, TestAppContext, VisualTestContext, Window, canvas, div, point, px,
-    size,
+    StyleRefinement, Styled, TestAppContext, VisualTestContext, Window, black, canvas, div, point,
+    px, size,
 };
 
 use crate::{Stage, stage};
@@ -100,6 +100,57 @@ fn a_native_view_hears_of_a_layer_that_comes_moves_and_goes(cx: &mut TestAppCont
     assert_eq!(heard_with(None, Some(40.)), [at(40.)]);
     assert_eq!(heard_with(Some(10.), Some(40.)), [at(40.)]);
     assert_eq!(heard_with(Some(10.), None), []);
+}
+
+/// What a native view hears under a shade of this strength with a panel in it.
+fn heard_under(alpha: f32, cx: &mut TestAppContext) -> (Vec<Bounds<Pixels>>, Vec<HostShade>) {
+    let heard = Rc::<RefCell<_>>::default();
+    let (_app, cx) = stage(
+        cx,
+        |_, _| (heard.clone(), alpha),
+        |(heard, alpha), _, _| {
+            let heard = heard.clone();
+            let native = canvas(
+                |_, window, cx| NativePlace::prepaint(window, cx),
+                move |bounds, _, window, cx| {
+                    let patch = HostPatch::painted(bounds, Default::default(), window);
+                    let place = NativePlace::paint("native", patch, window, cx);
+                    window.defer(cx, move |_, _| {
+                        let layers = place.layers().iter().map(|it| it.bounds).collect();
+                        *heard.borrow_mut() = (layers, place.shades());
+                    });
+                },
+            );
+            let panel = div()
+                .size(px(5.))
+                .child(over_pages("panel", div().size_full()));
+            let shade = square(10.).child(panel);
+            div()
+                .size_full()
+                .relative()
+                .child(native.size_full())
+                .child(shade_over_pages("shade", shade, black().opacity(*alpha)))
+                .into_any_element()
+        },
+    );
+    cx.run_until_parked();
+    heard.take()
+}
+
+#[gpui::test]
+fn a_shade_is_no_layer_unless_it_lets_nothing_through(cx: &mut TestAppContext) {
+    let panel = Bounds::new(point(px(10.), px(10.)), size(px(5.), px(5.)));
+    let (layers, shades) = heard_under(0.5, cx);
+    assert_eq!(layers, [panel]);
+    let shades: Vec<_> = shades
+        .iter()
+        .map(|it| (it.patch.bounds, it.color))
+        .collect();
+    assert_eq!(shades, [(at(10.), black().opacity(0.5))]);
+
+    let (layers, shades) = heard_under(1., cx);
+    assert_eq!(layers, [at(10.), panel]);
+    assert_eq!(shades, []);
 }
 
 #[gpui::test]

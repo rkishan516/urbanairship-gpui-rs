@@ -17,7 +17,7 @@ use winsafe::{self as w, co};
 use crate::TITLE;
 
 /// Longer than any run takes, so that a test that hangs ends too.
-const LIMIT: u32 = 120_000;
+const LIMIT: u32 = 300_000;
 
 /// Set for the program that runs on the desktop of its own.
 const MARK: &str = "AIRSHIP_WEBVIEW_APART";

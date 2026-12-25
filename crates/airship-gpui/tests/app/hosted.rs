@@ -177,9 +177,13 @@ fn a_modal_message_is_above_the_page_of_an_embedded_one(cx: &mut TestAppContext)
     app.until_seen("see_deals");
     app.settle();
     let panel = app.until_seen("panel");
-    assert_eq!(layers(&page), [whole_window(&mut app), panel]);
+    assert_eq!(layers(&page), [panel]);
+    let shades = page.borrow().as_ref().unwrap().shades();
+    let shades: Vec<_> = shades.iter().map(|it| it.patch.bounds).collect();
+    assert_eq!(shades, [whole_window(&mut app)]);
     app.click("see_deals");
     until_uncovered(&mut app, &page);
+    assert_eq!(page.borrow().as_ref().unwrap().shades(), []);
 }
 
 #[gpui::test]

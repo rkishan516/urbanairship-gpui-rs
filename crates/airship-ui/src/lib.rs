@@ -37,9 +37,9 @@ pub use focus_ring::FocusRing;
 pub use focus_ring::focus_ring_layer;
 pub use font_features::font_features;
 pub use modal::{DismissReason, Modal};
+pub use over_pages::{HostPatch, HostShade, OverPages, over_pages};
 #[doc(hidden)]
-pub use over_pages::NativePlace;
-pub use over_pages::{HostPatch, OverPages, over_pages};
+pub use over_pages::{NativePlace, shade_over_pages};
 #[doc(hidden)]
 pub use presses::track_presses;
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};

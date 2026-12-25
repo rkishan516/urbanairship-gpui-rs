@@ -189,8 +189,15 @@ impl VideoView {
                 }
                 self.screening.heard(&event, wish)
             }
-            Signal::Loaded if self.is_page => vec![Step::TellReady],
-            Signal::Loaded => return,
+            Signal::Loaded => {
+                if let Some(web) = &self.web {
+                    web.loaded();
+                }
+                if !self.is_page {
+                    return;
+                }
+                vec![Step::TellReady]
+            }
             Signal::Guest(event) => {
                 let web = self.web.clone();
                 let address = web.and_then(|web| self.input.hear(event, &web, window, cx));
@@ -267,6 +274,11 @@ fn player<'a>(
         .with_new_window_req_handler(move |address, _| {
             opened.unbounded_send(Signal::Opened(address)).ok();
             NewWindowResponse::Deny
+        })
+        .with_on_page_load_handler(move |event, _| {
+            if matches!(event, PageLoadEvent::Finished) {
+                loaded.unbounded_send(Signal::Loaded).ok();
+            }
         });
     match page {
         Some(page) => builder
@@ -275,11 +287,7 @@ fn player<'a>(
             })
             // The player page stays where it is.
             .with_navigation_handler(|address| address.starts_with(PLAYER_ORIGIN)),
-        None => builder.with_on_page_load_handler(move |event, _| {
-            if matches!(event, PageLoadEvent::Finished) {
-                loaded.unbounded_send(Signal::Loaded).ok();
-            }
-        }),
+        None => builder,
     }
 }
 

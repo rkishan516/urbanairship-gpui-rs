@@ -782,6 +782,41 @@ fn only_an_opaque_background_covers_a_host_view(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_host_view_hears_which_colours_let_it_through(cx: &mut TestAppContext) {
+    let place = Rc::default();
+    let faint = |color: &str, alpha: f64| {
+        let mut color = hex(color);
+        color["default"]["alpha"] = json!(alpha);
+        color
+    };
+    let mut lower = empty("#000000");
+    lower["background_color"] = faint("#000000", 0.5);
+    let mut unseen = lower.clone();
+    unseen["background_color"] = faint("#000000", 0.);
+    let upper = json!({ "type": "container", "items": [], "backgrounds": [
+        { "type": "color", "color": faint("#FF0000", 0.25) },
+    ] });
+    let layout = stack(vec![
+        whole(lower.clone()),
+        whole(web_page()),
+        (json!(50), json!(40), lower),
+        whole(unseen),
+        (json!(30), json!(20), upper),
+    ]);
+    let scene = Scene::with(cx, layout, pages(&place), |_| {});
+    let place = place.borrow();
+    let place = place.as_ref().unwrap();
+    assert_eq!(place.covers(), []);
+    let shades = place.shades();
+    let sizes: Vec<_> = shades.iter().map(|it| it.patch.visible.size).collect();
+    assert_eq!(sizes, [size(px(50.), px(40.)), size(px(30.), px(20.))]);
+    assert_eq!(shades[0].color, gpui::black().opacity(0.5));
+    let upper = shades[1].color;
+    assert!((upper.a - 0.25).abs() < 0.01 && upper.s > 0.99, "{upper:?}");
+    drop(scene);
+}
+
+#[gpui::test]
 fn what_moves_over_a_host_view_covers_it_where_it_is(cx: &mut TestAppContext) {
     let place = Rc::default();
     let pages_of = |name: &str| json!({ "identifier": name, "view": label(name) });

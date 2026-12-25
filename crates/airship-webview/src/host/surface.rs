@@ -4,7 +4,8 @@
 //! neither moves nor clips it. So an element moves it to its own bounds, leaves of it what
 //! GPUI would show of an element there, and hides it in a frame that does not paint it. Where
 //! the scene or the window paints something over it, it gets a hole: the button in it shows and
-//! takes the mouse. What lies behind the web view shows around the button, not the page.
+//! takes the mouse. What lies behind the web view shows around the button, not the page. A
+//! plain colour that lets the page through is no hole: the page shows it itself.
 
 use std::{
     cell::{Cell, RefCell},
@@ -27,6 +28,7 @@ use wry::{
 use crate::{
     guest::{self, Arrival, Keyboard},
     outline::{Area, Outline},
+    shade::{self, Shade},
 };
 
 /// How often a web view looks whether its browser still runs.
@@ -40,6 +42,11 @@ pub(crate) struct Web {
     placed: Cell<Option<Placement>>,
     /// `None` while all of it shows.
     outline: RefCell<Option<Outline>>,
+    /// What its page shows above all else.
+    shades: RefCell<Vec<Shade>>,
+    /// Whether a shade lies over all of it.
+    is_shaded: Cell<bool>,
+    ignores_mouse: Cell<bool>,
     /// How many elements paint it.
     painted: Cell<usize>,
     /// What it loads when it shows for the first time.
@@ -76,6 +83,9 @@ impl Web {
             windows,
             placed: Cell::new(None),
             outline: RefCell::default(),
+            shades: RefCell::default(),
+            is_shaded: Cell::new(false),
+            ignores_mouse: Cell::new(false),
             painted: Cell::new(0),
             address: Cell::new(address),
             keyboard: Cell::default(),
@@ -99,8 +109,40 @@ impl Web {
 
     /// Lets the mouse through to what GPUI draws at the same place.
     pub(crate) fn ignore_mouse(&self) {
+        self.ignores_mouse.set(true);
+        self.enable();
+    }
+
+    /// A window that is not enabled gets no mouse. The GPUI window under it does.
+    fn enable(&self) {
         if let Some((_, child)) = &self.windows {
-            child.EnableWindow(false);
+            child.EnableWindow(!self.ignores_mouse.get() && !self.is_shaded.get());
+        }
+    }
+
+    /// Lets nobody press the page while a shade lies over all of it.
+    fn set_shaded(&self, is_shaded: bool) {
+        if self.is_shaded.replace(is_shaded) == is_shaded {
+            return;
+        }
+        if is_shaded {
+            self.release_keyboard();
+        }
+        self.enable();
+    }
+
+    fn show_shades(&self, shades: Vec<Shade>) {
+        if *self.shades.borrow() != shades {
+            self.run(&shade::script(&shades));
+            *self.shades.borrow_mut() = shades;
+        }
+    }
+
+    /// Another page is in the web view, which knows nothing of the shades.
+    pub(crate) fn loaded(&self) {
+        let shades = self.shades.borrow();
+        if !shades.is_empty() {
+            self.run(&shade::script(&shades));
         }
     }
 
@@ -317,6 +359,7 @@ pub(crate) struct Surface {
     name: &'static str,
     place: HostPlace,
     holes: Holes,
+    shows_shades: bool,
 }
 
 /// `name` tells the surfaces of one view apart. `place` is the place in the scene that the web
@@ -332,6 +375,15 @@ pub(crate) fn surface(
         name,
         place: place.clone(),
         holes,
+        shows_shades: true,
+    }
+}
+
+impl Surface {
+    /// For a web view over another one, which shows the shades of both.
+    pub(crate) fn without_shades(mut self) -> Self {
+        self.shows_shades = false;
+        self
     }
 }
 
@@ -396,11 +448,12 @@ impl Element for Surface {
         let visible = bounds.intersect(&window.content_mask().bounds);
         let scale = window.scale_factor();
         let (web, place, holes) = (self.web.clone(), self.place.clone(), self.holes);
+        let shows_shades = self.shows_shades;
         // What covers the web view is painted after it.
         window.defer(cx, move |_, _| {
-            let covers = match holes {
-                Holes::Covers => place.covers(),
-                Holes::Layers => place.layers(),
+            let (covers, shades) = match holes {
+                Holes::Covers => (place.covers(), place.shades()),
+                Holes::Layers => (place.layers(), place.layer_shades()),
             };
             // Something smaller than the place, such as a button in it, does not have its shape.
             let shape = place.shape().filter(|shape| shape.bounds == bounds);
@@ -410,6 +463,10 @@ impl Element for Surface {
                 corners: shape.map_or_else(Corners::default, |shape| shape.corners),
             };
             web.cut(Outline::of(&patch, &covers, scale));
+            web.set_shaded(shade::covers(&patch, &shades));
+            if shows_shades {
+                web.show_shades(Shade::of(&patch, &shades));
+            }
         });
         let web = self.web.clone();
         window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {

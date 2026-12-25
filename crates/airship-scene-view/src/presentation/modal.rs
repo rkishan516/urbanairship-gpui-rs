@@ -1,7 +1,7 @@
 use airship_layout::model::{Modal, ModalPlacement};
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
-use airship_ui::{FocusScope, over_pages};
+use airship_ui::{FocusScope, over_pages, shade_over_pages};
 use gpui::{AnyElement, ClickEvent, Context, Role, Window, deferred, div, prelude::*};
 
 use super::{Panel, Room, over_window};
@@ -77,7 +77,8 @@ impl SceneView {
         let layer = style::place(layer, placement.position, is_rtl);
         let layer = style::pad(layer, placement.margin, is_rtl).child(over_pages("panel", panel));
         let layer = if has_shade {
-            over_pages("shade", layer).into_any_element()
+            let shade = shade.unwrap_or_else(gpui::transparent_black);
+            shade_over_pages("shade", layer, shade).into_any_element()
         } else {
             layer.into_any_element()
         };

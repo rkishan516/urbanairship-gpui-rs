@@ -27,7 +27,7 @@ mod scene_view;
 mod services;
 mod style;
 
-pub use airship_ui::HostPatch;
+pub use airship_ui::{HostPatch, HostShade};
 pub use check::{NotDisplayable, Obstacle, can_display};
 pub use event::SceneViewEvent;
 pub use host_style::HostStyle;

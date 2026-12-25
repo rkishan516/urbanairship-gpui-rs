@@ -198,6 +198,82 @@ pub async fn a_layer_of_the_app_is_over_a_page(
     check("the page was not pressed", !ours.heard("page%20pressed"))
 }
 
+pub async fn a_page_shows_through_a_faint_colour_that_takes_the_mouse(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    // The rules of the page forbid every style in its text, and a dialog is above all else in it.
+    let script = "const rules = document.createElement('meta'); \
+                  rules.httpEquiv = 'Content-Security-Policy'; rules.content = \"style-src 'none'\"; \
+                  document.head.append(rules); \
+                  const dialog = document.createElement('dialog'); \
+                  dialog.style.cssText = 'width: 100vw; height: 100vh; max-width: none; \
+                    max-height: none; margin: 0; padding: 0; border: 0; background: #00ff00'; \
+                  document.body.append(dialog); dialog.showModal(); \
+                  document.addEventListener('mousedown', () => say('veiled page pressed')); \
+                  say('veiled');";
+    let whole = json!({ "width": "100%", "height": "100%" });
+    let middle = json!({ "horizontal": "center", "vertical": "center" });
+    let mut red = color("#FF0000");
+    red["default"]["alpha"] = json!(0.5);
+    let lift = json!({ "type": "set", "key": "lifted", "value": true });
+    let veil = json!({
+        "type": "container", "items": [], "background_color": red,
+        "event_handlers": [{ "type": "tap", "state_actions": [lift] }],
+        "visibility": { "default": true, "invert_when_state_matches": {
+            "scope": ["lifted"], "value": { "equals": true },
+        } },
+    });
+    run.open(scene(json!({ "type": "state_controller", "view": {
+        "type": "container", "items": [
+            { "position": middle, "size": whole, "view": web(&ours.page("veil", script)) },
+            { "position": middle, "size": whole, "view": veil },
+        ],
+    } })))?;
+    run.until("the page loaded", |_| ours.heard("veiled"))
+        .await?;
+    let (x, y) = run.pixels(210., 210.)?;
+    until_color(run, hands, (x, y), [128, 128, 0]).await?;
+    hands.press(x, y).await?;
+    until_color(run, hands, (x, y), [0, 255, 0]).await?;
+    check(
+        "the page was not pressed",
+        !ours.heard("veiled%20page%20pressed"),
+    )?;
+    hands.press(x, y).await?;
+    run.until("the page is pressed again", |_| {
+        ours.heard("veiled%20page%20pressed")
+    })
+    .await
+}
+
+pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    let script = "document.documentElement.style.background = '#00ff00'; say('green');";
+    run.open(json!({ "html": html(&ours.page("green", script)) }))?;
+    run.until("the page loaded", |_| ours.heard("green"))
+        .await?;
+    // On the white disc of 70 %, above the cross.
+    let at = run.pixels(336., 74.)?;
+    until_color(run, hands, at, [179, 255, 179]).await
+}
+
+async fn until_color(run: &Run<'_>, hands: &Hands, (x, y): (i32, i32), wanted: [u8; 3]) -> Outcome {
+    let mut found = [0; 3];
+    for _ in 0..50 {
+        found = hands.color(x, y).await?;
+        if is_near(found, wanted) {
+            return Ok(());
+        }
+        run.wait(Duration::from_millis(200)).await;
+    }
+    Err(format!("the page is {found:?} and not {wanted:?}"))
+}
+
 pub async fn a_page_opens_the_browser_for_the_user_only(
     run: &mut Run<'_>,
     hands: &Hands,

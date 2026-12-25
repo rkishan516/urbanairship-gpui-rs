@@ -13,8 +13,8 @@ use std::{
 
 use gpui::{
     A11ySubtreeBuilder, App, Bounds, Corners, Element, ElementId, EntityId, Global,
-    GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, StyleRefinement, Styled, Window,
-    WindowId, accesskit::Node,
+    GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, Role, StyleRefinement, Styled,
+    Window, WindowId, accesskit::Node,
 };
 
 use crate::round_clip::radii_of;
@@ -49,6 +49,13 @@ impl HostPatch {
     }
 }
 
+/// A colour that lets through what is under it, over a native view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HostShade {
+    pub patch: HostPatch,
+    pub color: Hsla,
+}
+
 /// Keeps `element` above the pages and videos of messages that it is drawn over.
 ///
 /// A page or a video is a native view, which lies over all that GPUI draws. Put this around a
@@ -70,6 +77,27 @@ impl HostPatch {
 pub fn over_pages<E: Element + Styled>(name: impl Into<ElementId>, element: E) -> OverPages<E> {
     OverPages {
         name: name.into(),
+        kind: Kind::Layer,
+        element,
+    }
+}
+
+/// The same for an element that shows nothing of its own but its background `color`. A native
+/// view is not cut there, it is to show the colour. What is in the element and is to be above
+/// the pages needs an [`over_pages`] of its own.
+#[doc(hidden)]
+pub fn shade_over_pages<E: Element + Styled>(
+    name: impl Into<ElementId>,
+    element: E,
+    color: Hsla,
+) -> OverPages<E> {
+    OverPages {
+        name: name.into(),
+        kind: if color.a < 1. {
+            Kind::Shade(color)
+        } else {
+            Kind::Layer
+        },
         element,
     }
 }
@@ -77,6 +105,7 @@ pub fn over_pages<E: Element + Styled>(name: impl Into<ElementId>, element: E) -
 /// The element of [`over_pages`].
 pub struct OverPages<E> {
     name: ElementId,
+    kind: Kind,
     element: E,
 }
 
@@ -151,7 +180,7 @@ impl<E: Element + Styled> Element for OverPages<E> {
         let corners = radii_of(self.element.style(), bounds.size, window);
         let patch = HostPatch::painted(bounds, corners, window);
         // Before its content, so that a native view inside is above it.
-        note(self.name.clone(), Kind::Layer, patch, window, cx);
+        note(self.name.clone(), self.kind, patch, window, cx);
         self.element
             .paint(id, inspector, bounds, layout, prepaint, window, cx);
     }
@@ -183,7 +212,20 @@ impl NativePlace {
 
     /// The layers over it, as the last frame painted them.
     pub fn layers(&self) -> Vec<HostPatch> {
-        self.layers.over(self.id)
+        let over = self.layers.over(self.id).into_iter();
+        over.filter(|(kind, _)| *kind == Kind::Layer)
+            .map(|(_, patch)| patch)
+            .collect()
+    }
+
+    /// The colours over it that let it shine through, the lowest first.
+    pub fn shades(&self) -> Vec<HostShade> {
+        let over = self.layers.over(self.id).into_iter();
+        over.filter_map(|(kind, patch)| match kind {
+            Kind::Shade(color) => Some(HostShade { patch, color }),
+            Kind::Native | Kind::Layer => None,
+        })
+        .collect()
     }
 }
 
@@ -191,6 +233,7 @@ impl NativePlace {
 enum Kind {
     Native,
     Layer,
+    Shade(Hsla),
 }
 
 struct Entry {
@@ -242,7 +285,7 @@ impl Layers {
     fn paint(&self, id: EntityId, kind: Kind, patch: HostPatch) -> bool {
         let mut order = self.0.borrow_mut();
         let known = order.entries.iter().position(|it| it.id == id);
-        let old = known.map(|at| order.entries[at].patch);
+        let old = known.map(|at| (order.entries[at].kind, order.entries[at].patch));
         let entry = Entry {
             id,
             kind,
@@ -263,7 +306,7 @@ impl Layers {
                 order.next = order.entries.len();
             }
         }
-        old != Some(patch)
+        old != Some((kind, patch))
     }
 
     fn remove(&self, id: EntityId) {
@@ -282,15 +325,15 @@ impl Layers {
         entries.any(|it| it.kind == Kind::Native && !it.is_painted)
     }
 
-    fn over(&self, id: EntityId) -> Vec<HostPatch> {
+    fn over(&self, id: EntityId) -> Vec<(Kind, HostPatch)> {
         let order = self.0.borrow();
         let mut later = order.entries.iter().skip_while(|it| it.id != id);
         let Some(native) = later.next() else {
             return Vec::new();
         };
         later
-            .filter(|it| it.kind == Kind::Layer && it.patch.meets(&native.patch))
-            .map(|it| it.patch)
+            .filter(|it| it.kind != Kind::Native && it.patch.meets(&native.patch))
+            .map(|it| (it.kind, it.patch))
             .collect()
     }
 }
@@ -310,7 +353,7 @@ fn note(
         let id = cx.entity_id();
         cx.on_release_in(window, move |mark: &mut Mark, window, _| {
             mark.0.remove(id);
-            if kind == Kind::Layer && mark.0.has_native() {
+            if kind != Kind::Native && mark.0.has_native() {
                 window.refresh();
             }
         })
@@ -318,7 +361,7 @@ fn note(
         Mark(layers.clone())
     });
     let id = mark.entity_id();
-    if layers.paint(id, kind, patch) && kind == Kind::Layer {
+    if layers.paint(id, kind, patch) && kind != Kind::Native {
         let layers = layers.clone();
         window.defer(cx, move |window, _| {
             if layers.has_unpainted_native() {

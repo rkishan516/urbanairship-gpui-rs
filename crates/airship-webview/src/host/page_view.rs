@@ -194,6 +194,9 @@ impl PageView {
     fn hear(&mut self, signal: Signal, window: &mut Window, cx: &mut Context<Self>) {
         match signal {
             Signal::Loaded(address) => {
+                if let Some(page) = &self.page {
+                    page.loaded();
+                }
                 let environment = environment(message_of(self.place.scene(), cx), cx);
                 if let Some(script) = self.rules.bridge_script(&address, &environment) {
                     self.run(&script);
@@ -288,7 +291,7 @@ impl Render for PageView {
             } else {
                 corner.right_0()
             };
-            corner.child(surface(close, "close", &self.place, Holes::Layers))
+            corner.child(surface(close, "close", &self.place, Holes::Layers).without_shades())
         });
         div()
             .track_focus(self.input.focus())
