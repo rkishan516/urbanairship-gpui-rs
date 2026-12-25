@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readRecording } from './lib/recording.mjs';
+import { distance, FAR_APART, matchIds, secondsOf, spansDisagree, startOf } from './lib/relations.mjs';
 
 export const USAGE = `usage: node wirediff.mjs LEFT RIGHT --out DIR [--allow FILE]
 
@@ -47,10 +48,11 @@ const HEADERS_NOT_COMPARED = [
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** `live_check` keeps the ids of contacts out of its recordings. This is what it writes instead. */
 const CONTACT_STAND_IN = /^<contact-\d+>$/;
+const isId = (value) => typeof value === 'string' && (UUID.test(value) || CONTACT_STAND_IN.test(value));
 
 /** The segments of a path that name one thing among many, and so differ from run to run. */
 const PATH_RULES = [
-  { placeholder: '{uuid}', what: 'a UUID, or <contact-1> and the like, which live_check writes for the id of a contact', test: (segment) => UUID.test(segment) || CONTACT_STAND_IN.test(segment) },
+  { placeholder: '{uuid}', what: 'a UUID, or <contact-1> and the like, which live_check writes for the id of a contact', test: isId },
   {
     placeholder: '{app_key}',
     what: 'a value of the x-ua-appkey header of the same recording, or 22 letters, digits, - and _',
@@ -176,6 +178,8 @@ const VALUE_RULES = [
   },
 ];
 const RULE_OF = new Map(VALUE_RULES.flatMap((rule) => rule.keys.map((key) => [key, rule])));
+/** Times the server chose. They tell how old a document is, not when the client sent something. */
+const TIMES_OF_THE_SERVER = ['if-modified-since'];
 // Two runs talk to two mock servers, each on a port of its own.
 const LOCAL_ADDRESS = /\b(https?:\/\/(?:127\.0\.0\.1|localhost))(:\d+)/g;
 
@@ -186,6 +190,11 @@ const RULES = {
   paired_by: VARIANTS.map(({ shown, by }) => ({ endpoint: shown, by })),
   batches: BATCHES.map(({ endpoint, what }) => ({ endpoint, compared: what })),
   values: VALUE_RULES.map(({ name, keys, becomes }) => ({ name, keys, becomes })),
+  relations: [
+    'an id of the left has to stand for the same id of the right in every path, header, query and body. The report numbers those that do not, such as <uuid 3>',
+    `a time is as far from its request on both sides, up to ${FAR_APART} seconds. Not checked for ${TIMES_OF_THE_SERVER.join(', ')}`,
+    `a span differs by ${FAR_APART} seconds at most, and none is under a tenth of the other when they are a second or more apart`,
+  ],
   local_addresses: 'The port of an address on 127.0.0.1 or localhost becomes <port>',
   as_it_stands: AS_IT_STANDS,
   headers_not_compared: HEADERS_NOT_COMPARED,
@@ -249,6 +258,84 @@ function diffValues(left, right, path, key, asItStands, out) {
   if (a !== b) out.push({ kind: 'value', path, left: a, right: b });
 }
 
+/** Calls `visit` with every value both sides have at the same place, below what the app chose. */
+function eachPaired(left, right, path, key, visit) {
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') {
+    if (left !== null && right !== null && typeof left === typeof right) visit({ key, path, left, right });
+    return;
+  }
+  if (Array.isArray(left) !== Array.isArray(right)) return;
+  for (const name of Object.keys(left)) {
+    if (!Object.hasOwn(right, name) || AS_IT_STANDS.includes(name)) continue;
+    if (Array.isArray(left)) eachPaired(left[name], right[name], `${path}[${name}]`, key, visit);
+    else eachPaired(left[name], right[name], `${path}${memberPath(name)}`, name, visit);
+  }
+}
+
+/** What the server called each id in its answers: the names of the members that held it. */
+function kindsOfIds(lines) {
+  const kinds = new Map();
+  for (const line of lines) {
+    eachPaired(line.response_body ?? null, line.response_body ?? null, '$', null, ({ key, left: value }) => {
+      if (RULE_OF.get(key)?.name !== 'id' || !isId(value)) return;
+      const id = value.toLowerCase();
+      kinds.set(id, (kinds.get(id) ?? new Set()).add(key));
+    });
+  }
+  return kinds;
+}
+
+/**
+ * The places where the ids, times and spans of the pairs do not relate to each other as they do
+ * in the other recording, though each looks right by itself.
+ */
+function brokenRelations(pairs, sides) {
+  const ids = [];
+  const times = [];
+  const broken = [];
+  const report = (pair, part, path, left, right) => broken.push({ pair, part, difference: { kind: 'value', path, left, right } });
+  for (const pair of [...pairs].sort((a, b) => a.where.left.position - b.where.left.position)) {
+    const { left, right } = pair.where;
+    const collect = (part) => ({ key, path, left: a, right: b }) => {
+      // A value in another format is reported as such.
+      if (replaced(a, key) !== replaced(b, key)) return;
+      const rule = RULE_OF.get(key)?.name;
+      if (rule === 'id' && isId(a) && isId(b)) ids.push({ pair, part, path, left: a.toLowerCase(), right: b.toLowerCase() });
+      if (rule === 'time' && timeFormat(a) && !TIMES_OF_THE_SERVER.includes(key)) times.push({ pair, part, path, left: a, right: b });
+      if (rule === 'span' && spanFormat(a) && spansDisagree(a, b)) report(pair, part, path, a, b);
+    };
+    if (left.line) {
+      const [from, to] = [left.line.path.split('/'), right.line.path.split('/')];
+      from.forEach((segment, index) => {
+        if (isId(segment) && isId(to[index])) ids.push({ pair, part: 'request', path: `path[${index}]`, left: segment.toLowerCase(), right: to[index].toLowerCase() });
+      });
+      for (const part of ['query', 'headers']) {
+        for (const [name, value] of Object.entries(left.line[part] ?? {})) {
+          if (Object.hasOwn(right.line[part] ?? {}, name)) collect(part)({ key: name, path: name, left: value, right: right.line[part][name] });
+        }
+      }
+      eachPaired(left.line.response_body ?? null, right.line.response_body ?? null, '$', null, collect(null));
+    }
+    eachPaired(left.body ?? null, right.body ?? null, '$', null, collect('body'));
+  }
+
+  const matched = matchIds(ids, { left: kindsOfIds(sides.left.lines), right: kindsOfIds(sides.right.lines) });
+  for (const { pair, part, path, left, right } of ids) {
+    if (part && !matched.same(left, right)) report(pair, part, path, matched.left(left), matched.right(right));
+  }
+
+  const sent = times.filter(({ part }) => part);
+  const requestOf = (pair, side) => (pair.where[side].upload ?? pair.where[side]).line;
+  const start = Object.fromEntries(['left', 'right'].map((side) => [side, startOf(sides[side].lines, sent.map((slot) => ({ line: requestOf(slot.pair, side), value: slot[side] })))]));
+  for (const slot of sent) {
+    const [left, right] = ['left', 'right'].map((side) => secondsOf(slot[side]) - start[side] - (requestOf(slot.pair, side).t_ms ?? 0) / 1000);
+    if (Math.abs(left - right) <= FAR_APART) continue;
+    const words = (value, seconds) => timeFormat(value).replace(/>$/, `, ${distance(seconds)}>`);
+    report(slot.pair, slot.part, slot.path, words(slot.left, left), words(slot.right, right));
+  }
+  return broken;
+}
+
 const notCompared = (header) =>
   HEADERS_NOT_COMPARED.some((pattern) => (pattern.endsWith('*') ? header.startsWith(pattern.slice(0, -1)) : header === pattern));
 
@@ -273,7 +360,7 @@ function unitsOf(lines, side) {
   const appKeys = new Set(lines.map((line) => line?.headers?.['x-ua-appkey']).filter(Boolean));
   const units = [];
   const leftOut = {};
-  let compared = 0;
+  const compared = [];
   for (const [index, line] of lines.entries()) {
     if (typeof line?.method !== 'string' || typeof line?.path !== 'string') {
       throw new Error(`line ${index + 1} of the ${side} recording has no method or no path`);
@@ -283,7 +370,7 @@ function unitsOf(lines, side) {
       leftOut[reason] = (leftOut[reason] ?? 0) + 1;
       continue;
     }
-    compared += 1;
+    compared.push(line);
     const pattern = line.path
       .split('/')
       .map((segment) => PATH_RULES.find((rule) => rule.test(segment, appKeys))?.placeholder ?? segment)
@@ -312,7 +399,7 @@ function unitsOf(lines, side) {
     unit.position = position;
   });
   const recorders = [...new Set(lines.map((line) => line.recorder).filter(Boolean))];
-  return { units, summary: { recorder: recorders.join(' and ') || null, lines: lines.length, compared, left_out: leftOut } };
+  return { units, lines: compared, summary: { recorder: recorders.join(' and ') || null, lines: lines.length, compared: compared.length, left_out: leftOut } };
 }
 
 /**
@@ -421,9 +508,11 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
   }
 
   const streams = new Map();
+  const compared = [];
   for (const [endpoint, units] of byEndpoint) {
     for (const [index, { left, right }] of pairsOf.get(endpoint).entries()) {
       const where = { pair: index + 1, left, right };
+      compared.push({ endpoint, where });
       if (left.line) {
         if (left.line.status !== right.line.status) add(endpoint, 'status', { kind: 'value', path: '', left: left.line.status ?? null, right: right.line.status ?? null }, where);
         for (const [part, skip] of [['query', () => false], ['headers', notCompared]]) {
@@ -446,6 +535,8 @@ export function compare(leftLines, rightLines, { allow = [], names = {} } = {}) 
     for (const left of units.left.slice(paired)) add(endpoint, 'request', { kind: 'only_left', path: '' }, { left });
     for (const right of units.right.slice(paired)) add(endpoint, 'request', { kind: 'only_right', path: '' }, { right });
   }
+
+  for (const { pair, part, difference } of brokenRelations(compared, sides)) add(pair.endpoint, part, difference, pair.where);
 
   for (const pairs of streams.values()) {
     const place = (moved, side) => {
@@ -576,6 +667,8 @@ export function renderText(report) {
     '  Each of their requests is compared with the one that carried the same entries. One without an entry is [empty].',
     '  Values replaced before comparing, by the name of the member, header or query parameter:',
     ...rules.values.map((rule) => `    ${rule.name.padEnd(13)} ${rule.keys.join(', ')}\n    ${''.padEnd(13)} becomes ${rule.becomes}`),
+    '  How the ids, times and spans relate is compared all the same:',
+    ...rules.relations.map((rule) => `    ${rule}`),
     `  ${rules.local_addresses}.`,
     `  Nothing is replaced below a member named ${rules.as_it_stands.join(', ')}, since the app chose what is in it.`,
   );
