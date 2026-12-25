@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
@@ -165,7 +166,7 @@ pub struct Button {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type")]
 pub enum ButtonContent {
-    /// `label` always holds a label view.
+    /// `label` is a label as a rule, but can be any view.
     #[serde(rename = "label_button")]
     Label {
         #[serde(deserialize_with = "label_view")]
@@ -194,10 +195,17 @@ pub enum ButtonContent {
     },
 }
 
-/// The label of a button may leave out its type.
+/// A label that says what it is, or a text without a type. The Web SDK draws an empty button for
+/// anything else but null.
 fn label_view<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<View>, D::Error> {
-    let mut object: Map<String, Value> = Map::deserialize(deserializer)?;
-    object.insert("type".into(), "label".into());
+    let mut object = match Value::deserialize(deserializer)? {
+        Value::Null => return Err(D::Error::custom("the button has no label")),
+        Value::Object(object) => object,
+        _ => Map::new(),
+    };
+    if !object.get("type").is_some_and(Value::is_string) && object.contains_key("text") {
+        object.insert("type".into(), "label".into());
+    }
     Ok(Arc::new(View::from_object(object)))
 }
 

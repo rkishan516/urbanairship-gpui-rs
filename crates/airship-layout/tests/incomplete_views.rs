@@ -85,6 +85,50 @@ fn a_view_that_the_web_shows_is_read() {
     view(&read(choices));
 }
 
+#[test]
+fn the_label_of_a_button_can_be_any_view() {
+    let label = |label: Value| {
+        let button = json!({ "type": "label_button", "identifier": "it", "label": label });
+        let layout = read(column(vec![words(), button]));
+        assert_eq!(layout.stopping_views(), Vec::<&_>::new());
+        let ViewKind::LinearLayout(rows) = &layout.view.kind else {
+            panic!()
+        };
+        let ViewKind::Button(button) = &rows.items[1].view.kind else {
+            panic!("{:?}", rows.items[1].view.kind)
+        };
+        button.content.view().unwrap().kind.clone()
+    };
+    assert!(matches!(
+        label(json!({ "type": "empty_view" })),
+        ViewKind::Empty
+    ));
+    assert!(matches!(
+        label(column(vec![words()])),
+        ViewKind::LinearLayout(_)
+    ));
+    assert!(matches!(
+        label(without(words(), "type")),
+        ViewKind::Label(_)
+    ));
+    for nothing in [
+        json!({}),
+        json!("Send"),
+        with(words(), "type", json!("hologram")),
+    ] {
+        assert!(matches!(label(nothing), ViewKind::Unsupported(_)));
+    }
+}
+
+/// The Web SDK shows it, with nothing in it.
+#[test]
+fn a_button_with_an_unreadable_label_is_not_blank() {
+    let button = |label| json!({ "type": "label_button", "identifier": "it", "label": label });
+    assert!(!stops(button(json!({}))));
+    assert!(stops(button(json!(null))));
+    assert!(stops(button(column(vec![without(words(), "text")]))));
+}
+
 /// Measured with a picture of 40x20 in a box of 200x200: without a fit all of it shows, with one
 /// that the Web SDK does not know it is pulled over the whole box.
 #[test]

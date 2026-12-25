@@ -166,7 +166,10 @@ Every view may have `border`, `background_color`, `shadow`, `visibility`, `event
 | `async_view_controller` | `request {type: "content", url, auth}`, `placeholder`, `retry {max_retries, initial_backoff_seconds, max_backoff_seconds}` |
 
 The `label` of a `label_button` needs no `type` here. Web SDK 2.25.2 draws the button without words when
-`"type": "label"` is missing, so a scene that is also shown on the web should have it.
+`"type": "label"` is missing, so a scene that is also shown on the web should have it. The label can also be
+any other view, such as a `linear_layout`. The button leaves 12 points around it in each direction in which
+it is as large as its content. A label that is `null` or absent stops the scene, and anything else that is no
+view leaves the button empty, both as on web.
 
 Items with `randomize_children` are shuffled, then sorted by `config.order` (absent is 0). Read the
 result from `item_order`.
