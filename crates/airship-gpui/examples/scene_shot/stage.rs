@@ -1,15 +1,21 @@
 //! The window, and what it shows behind the scene.
 
 use airship_gpui::{
-    AirshipLayer, layout::model::Presentation, scene_view::SceneView, ui::FocusScope,
+    AirshipLayer,
+    layout::model::Presentation,
+    scene_view::SceneView,
+    ui::{FocusScope, track_presses},
 };
 use gpui::{
     App, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Rgba,
     Role, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowKind, WindowOptions, div,
-    point, px, size,
+    point, prelude::FluentBuilder, px, size,
 };
 
-use crate::{args::Viewport, tree::ANCHOR};
+use crate::{
+    args::{Font, Viewport},
+    tree::ANCHOR,
+};
 
 /// The gap between the window and the corner of the display.
 const MARGIN: f32 = 16.0;
@@ -47,19 +53,24 @@ impl Place {
 /// The root of the window. Its node in the accessibility tree marks the viewport.
 pub struct Stage {
     background: Rgba,
+    font: Option<Font>,
     content: Content,
 }
 
+pub fn opaque([red, green, blue]: [u8; 3]) -> Rgba {
+    Rgba {
+        r: f32::from(red) / 255.0,
+        g: f32::from(green) / 255.0,
+        b: f32::from(blue) / 255.0,
+        a: 1.0,
+    }
+}
+
 impl Stage {
-    pub fn new(background: [u8; 3]) -> Self {
-        let [red, green, blue] = background;
+    pub fn new(background: [u8; 3], font: Option<Font>) -> Self {
         Self {
-            background: Rgba {
-                r: f32::from(red) / 255.0,
-                g: f32::from(green) / 255.0,
-                b: f32::from(blue) / 255.0,
-                a: 1.0,
-            },
+            background: opaque(background),
+            font,
             content: Content::Empty,
         }
     }
@@ -90,6 +101,10 @@ impl Render for Stage {
             .focus_scope()
             .size_full()
             .bg(self.background)
+            .when_some(self.font.clone(), |stage, font| {
+                stage.font_family(font.family).text_size(px(font.size))
+            })
+            .child(track_presses())
             .children(content)
     }
 }
