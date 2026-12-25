@@ -18,15 +18,18 @@ use airship_gpui::{
 };
 use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PlatformInput, QuitMode, Window, point, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, QuitMode, ScrollDelta, ScrollEvent,
+    Window, point, px,
 };
 use serde_json::{Value, json};
 
 use crate::{
     args::{Args, Scheme, Source},
-    flow::{Awaited, ConfigUse, Flow, Key, Op, WindowOp},
+    flow::{Awaited, ConfigUse, Drag, Flow, Key, Op, Spot, Target, WindowOp},
     images::{self, Activity, Fetches, Watched},
-    result::{RUNNER, RunResult, Scale, SceneEventRecord, SentAtEnd, Shot, StepResult, without},
+    result::{
+        Opened, RUNNER, RunResult, Scale, SceneEventRecord, SentAtEnd, Shot, StepResult, without,
+    },
     scene_file::{SceneFile, Shape},
     sdk::{self, Session},
     shot,
@@ -82,7 +85,7 @@ impl Plan {
             }
             _ => {}
         }
-        let dark = args.scheme == Scheme::Dark;
+        let dark = args.color_scheme == Scheme::Dark;
         let read_scene = |file: &Path| {
             SceneFile::parse(&read(file)?).map_err(|reason| format!("{}: {reason}", file.display()))
         };
@@ -168,8 +171,9 @@ async fn perform(plan: Plan, cx: &mut AsyncApp) -> u8 {
     let end = run.end(cx).await;
     let code = exit_code(&steps, end.as_ref());
     let file = run.plan.args.out.join("result.json");
+    let hide_urls = run.plan.args.hide_urls;
     let result = run.into_result(steps, stopped, end);
-    if let Err(error) = std::fs::write(&file, result.to_json(&secrets)) {
+    if let Err(error) = std::fs::write(&file, result.to_json(&secrets, hide_urls)) {
         complain(format!("{} could not be written: {error}", file.display()));
         return STEP_FAILED;
     }
@@ -318,7 +322,7 @@ impl Run {
         let Args {
             viewport,
             background,
-            scheme,
+            color_scheme,
             ..
         } = plan.args;
         let watch = Rc::new(RefCell::new(Watch::new(Instant::now())));
@@ -345,7 +349,7 @@ impl Run {
             Subject::Scene { .. } => None,
             Subject::Mock(config) => {
                 let config = Config::clone(config);
-                let scheme = match scheme {
+                let scheme = match color_scheme {
                     Scheme::Light => ui::Scheme::Light,
                     Scheme::Dark => ui::Scheme::Dark,
                 };
@@ -391,7 +395,7 @@ impl Run {
                     .update(cx, |_, window, cx| {
                         let mut options = SceneOptions::new("scene_shot", window);
                         options.follows_appearance = false;
-                        options.environment.dark_mode = scheme == Scheme::Dark;
+                        options.environment.dark_mode = color_scheme == Scheme::Dark;
                         let place = Place::of(&layout.presentation);
                         let view =
                             cx.new(|cx| SceneView::new(layout, options, services, window, cx));
@@ -487,7 +491,18 @@ impl Run {
             }
             WindowOp::WaitFor { what, timeout_ms } => self.wait_for(*what, *timeout_ms, cx).await,
             WindowOp::Shot { name } => self.shot(name, cx).await,
-            WindowOp::Click { text, index } => self.click(text, *index, cx).await,
+            WindowOp::Click(Target::Text { text, index }) => self.click(text, *index, cx).await,
+            WindowOp::Click(Target::At(at)) => {
+                let at = place(*at);
+                self.in_window(cx, move |window, cx| press(window, cx, at))?;
+                Ok(None)
+            }
+            WindowOp::Drag(drag) => self.drag(drag, cx).await,
+            WindowOp::Wheel { at, dx, dy } => {
+                let turn = [pointer_at(place(*at), None), wheel(place(*at), (*dx, *dy))];
+                self.in_window(cx, move |window, cx| hand_in(window, cx, turn))?;
+                Ok(None)
+            }
             WindowOp::Type { label, text } => self.type_into(label, text, cx).await,
             WindowOp::Key { key } => self.key(*key, cx),
         }
@@ -598,6 +613,26 @@ impl Run {
         Ok((!target.enabled).then(|| "the control says that it is disabled".into()))
     }
 
+    /// Every event is due at its own time after the press, so one that comes late does not hold
+    /// up the others.
+    async fn drag(&self, drag: &Drag, cx: &mut AsyncApp) -> Result<Option<String>, String> {
+        let mut at = place(drag.from);
+        let start = [pointer_at(at, None), button_down(at)];
+        self.in_window(cx, move |window, cx| hand_in(window, cx, start))?;
+        let pressed = Instant::now();
+        let mut latest = Duration::ZERO;
+        for &(to, due) in &drag.moves {
+            at = place(to);
+            latest = latest.max(reach(pressed + due, cx).await);
+            let step = [pointer_at(at, Some(MouseButton::Left))];
+            self.in_window(cx, move |window, cx| hand_in(window, cx, step))?;
+        }
+        latest = latest.max(reach(pressed + drag.release, cx).await);
+        self.in_window(cx, move |window, cx| hand_in(window, cx, [button_up(at)]))?;
+        let late = latest.as_millis();
+        Ok(Some(format!("its events came at most {late} ms late")))
+    }
+
     async fn type_into(
         &self,
         label: &str,
@@ -678,7 +713,7 @@ impl Run {
             source,
             viewport,
             background: [red, green, blue],
-            scheme,
+            color_scheme,
             ..
         } = self.plan.args;
         let shape = match &self.plan.subject {
@@ -695,6 +730,7 @@ impl Run {
             .map(Session::record)
             .unwrap_or_default();
         let watch = self.watch.borrow();
+        let opened = opened(&watch.events, self.session.is_some());
         let fetched = self.fetches.lock().unwrap_or_else(PoisonError::into_inner);
         RunResult {
             flow: self.plan.flow.name,
@@ -705,13 +741,14 @@ impl Run {
             source,
             viewport: json!(viewport),
             background: format!("#{red:02x}{green:02x}{blue:02x}"),
-            scheme: scheme.name(),
+            color_scheme: color_scheme.name(),
             scale: Scale {
                 display: self.display_scale,
                 picture: 1.0,
                 method: shot::METHOD,
             },
             shots: self.shots,
+            opened,
             scene_events: watch.events.clone(),
             fetched: fetched.clone(),
             stopped,
@@ -729,43 +766,88 @@ fn exit_code(steps: &[StepResult], end: Option<&SentAtEnd>) -> u8 {
     }
 }
 
-fn middle(target: &Located) -> Result<(f64, f64), String> {
+/// The addresses among what happened. With the SDK, a link is an event of the scene first and a
+/// call of the app's hook after it, and the hook also gets the addresses of buttons.
+fn opened(events: &[SceneEventRecord], has_sdk: bool) -> Vec<Opened> {
+    let heard = if has_sdk { "app_open_url" } else { "open_url" };
+    events
+        .iter()
+        .filter(|event| event.event == heard)
+        .map(|event| Opened {
+            t_ms: event.t_ms,
+            url: event.detail["url"].as_str().unwrap_or_default().to_owned(),
+            target: None,
+        })
+        .collect()
+}
+
+fn middle(target: &Located) -> Result<Point<Pixels>, String> {
     target
         .rect
-        .map(tree::Rect::center)
+        .map(|rect| place(rect.center()))
         .ok_or_else(|| format!("\"{}\" has no rectangle to click on", target.text))
 }
 
-/// A click of the left button at this place of the viewport. It goes to the window from the
-/// inside: the pointer of the system stays where it is.
-fn press(window: &mut Window, cx: &mut App, (x, y): (f64, f64)) {
+fn place((x, y): Spot) -> Point<Pixels> {
+    point(px(x as f32), px(y as f32))
+}
+
+/// Waits until `moment`. Answers how long it was over by then.
+async fn reach(moment: Instant, cx: &AsyncApp) -> Duration {
+    let left = moment.saturating_duration_since(Instant::now());
+    cx.background_executor().timer(left).await;
+    moment.elapsed()
+}
+
+/// A click of the left button.
+fn press(window: &mut Window, cx: &mut App, at: Point<Pixels>) {
+    let click = [pointer_at(at, None), button_down(at), button_up(at)];
+    hand_in(window, cx, click);
+}
+
+/// Gives the window these events from the inside: the pointer of the system stays where it is.
+/// They meet the window as it is now, so it is drawn first.
+fn hand_in(window: &mut Window, cx: &mut App, events: impl IntoIterator<Item = PlatformInput>) {
     shot::draw_at_scale_one(window, cx);
-    let position = point(px(x as f32), px(y as f32));
-    let modifiers = Modifiers::default();
-    let button = MouseButton::Left;
-    let events = [
-        PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            pressed_button: None,
-            modifiers,
-        }),
-        PlatformInput::MouseDown(MouseDownEvent {
-            button,
-            position,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        }),
-        PlatformInput::MouseUp(MouseUpEvent {
-            button,
-            position,
-            modifiers,
-            click_count: 1,
-        }),
-    ];
     for event in events {
         window.dispatch_event(event, cx);
     }
+}
+
+fn pointer_at(position: Point<Pixels>, pressed_button: Option<MouseButton>) -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent {
+        position,
+        pressed_button,
+        modifiers: Modifiers::default(),
+    })
+}
+
+fn button_down(position: Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseDown(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    })
+}
+
+fn button_up(position: Point<Pixels>) -> PlatformInput {
+    PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    })
+}
+
+/// A browser counts how far the view moves over the content, GPUI how far the content moves.
+fn wheel(position: Point<Pixels>, (dx, dy): (f64, f64)) -> PlatformInput {
+    PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(place((-dx, -dy))),
+        ..ScrollEvent::default()
+    })
 }
 
 fn keystroke_of(character: char) -> Keystroke {
@@ -812,6 +894,30 @@ mod tests {
             json!({"url": "https://example.com/"})
         );
         assert_eq!(watch.events[2].detail, json!({"cancel": true}));
+    }
+
+    #[test]
+    fn an_address_that_was_opened_counts_once() {
+        let mut watch = Watch::new(Instant::now());
+        watch.hear(
+            1,
+            &SceneViewEvent::OpenUrl("https://example.com/link".into()),
+        );
+        let from_the_hook = |url| json!({"url": url, "clicked": true});
+        watch.note("app_open_url", from_the_hook("https://example.com/link"));
+        watch.note("app_open_url", from_the_hook("https://example.com/button"));
+
+        let urls = |has_sdk| -> Vec<String> {
+            opened(&watch.events, has_sdk)
+                .into_iter()
+                .map(|opened| opened.url)
+                .collect()
+        };
+        assert_eq!(
+            urls(true),
+            ["https://example.com/link", "https://example.com/button"]
+        );
+        assert_eq!(urls(false), ["https://example.com/link"]);
     }
 
     #[test]

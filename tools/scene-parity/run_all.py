@@ -133,8 +133,8 @@ class Mock:
 
     def read(self, log):
         """Keeps what the server prints once it has started, which is a line for each request."""
-        with open(log, "w", encoding="utf-8", newline="\n") as kept:
-            for line in self.process.stdout:
+        with open(log, "w", encoding="utf-8", newline="\n") as kept, self.process.stdout as said:
+            for line in said:
                 if self.has_started.is_set():
                     kept.write(line.replace(self.values["AIRSHIP_TOKEN"], "<token>"))
                     kept.flush()
@@ -175,8 +175,10 @@ def run_scene(name, scene, options, binaries, running, port):
     entry = {"name": name, "scene": str(scene), "out": f"{name}/gpui", "exit_code": None,
              "seconds": 0, "shots": [], "failed_steps": [], "events": [], "error": None}
     command = [binaries["scene_shot"], "--out", str(out), "--viewport", options.viewport,
-               "--background", options.background, "--scheme", options.scheme,
+               "--background", options.background, "--color-scheme", options.color_scheme,
                "--uia-helper", str(HERE / "uia_tree.ps1")]
+    if options.hide_urls:
+        command.append("--hide-urls")
     environment = dict(os.environ)
     mock = None
     begun = time.monotonic()
@@ -330,7 +332,9 @@ def arguments(argv):
                         help="each scene gets DIR/<name>/gpui/")
     parser.add_argument("--jobs", type=int, default=4, metavar="N",
                         help="how many windows are open at a time (4)")
-    parser.add_argument("--scheme", choices=("light", "dark"), default="light")
+    parser.add_argument("--color-scheme", choices=("light", "dark"), default="light")
+    parser.add_argument("--hide-urls", action="store_true",
+                        help="write only the scheme of an address into result.json")
     parser.add_argument("--viewport", default="480x640", metavar="WxH")
     parser.add_argument("--background", default="#1f2329", metavar="RGB")
     parser.add_argument("--flow", metavar="FILE",
@@ -397,7 +401,7 @@ def main(argv=None):
     report = {
         "out": str(out),
         "source": "mock" if options.mock else "scene",
-        "scheme": options.scheme,
+        "color_scheme": options.color_scheme,
         "viewport": {"w": tile[0], "h": tile[1]},
         "background": options.background,
         "jobs": options.jobs,

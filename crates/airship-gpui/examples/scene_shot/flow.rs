@@ -1,7 +1,7 @@
 //! The flow file: what the run does, step by step. The format is shared with the Web SDK
 //! harness and the headless runner, see `tools/scene-parity/README.md`.
 
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -25,7 +25,9 @@ const SDK_OPS: [&str; 14] = [
 ];
 
 /// The ops that are done in the window. A name that is in neither list stops the run.
-const WINDOW_OPS: [&str; 6] = ["wait", "wait_for", "shot", "click", "type", "key"];
+const WINDOW_OPS: [&str; 8] = [
+    "wait", "wait_for", "shot", "click", "drag", "wheel", "type", "key",
+];
 
 /// Used when `--scene` comes without `--flow`. A scene asks for its images when it is first
 /// drawn, which is why a short wait comes before the wait for them. A scene that does not come
@@ -168,10 +170,18 @@ pub enum WindowOp {
     #[serde(rename = "shot")]
     Shot { name: String },
     #[serde(rename = "click")]
-    Click {
-        text: String,
+    Click(Target),
+    #[serde(rename = "drag")]
+    Drag(Drag),
+    /// One turn of the wheel. The amounts are pixels as a browser counts them: a positive `dy`
+    /// shows what is further down.
+    #[serde(rename = "wheel")]
+    Wheel {
+        at: Spot,
         #[serde(default)]
-        index: usize,
+        dx: f64,
+        #[serde(default = "one_notch")]
+        dy: f64,
     },
     #[serde(rename = "type")]
     Type { label: String, text: String },
@@ -181,6 +191,131 @@ pub enum WindowOp {
 
 fn ten_seconds() -> u64 {
     10_000
+}
+
+fn one_notch() -> f64 {
+    120.
+}
+
+/// Logical pixels from the top left corner of the viewport, across and down.
+pub type Spot = (f64, f64);
+
+/// What a click goes to.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(try_from = "ClickMembers")]
+pub enum Target {
+    /// The element with this text. `index` counts when there are several.
+    Text {
+        text: String,
+        index: usize,
+    },
+    At(Spot),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClickMembers {
+    text: Option<String>,
+    index: Option<usize>,
+    at: Option<Spot>,
+}
+
+impl TryFrom<ClickMembers> for Target {
+    type Error = &'static str;
+
+    fn try_from(members: ClickMembers) -> Result<Self, Self::Error> {
+        match (members.text, members.at, members.index) {
+            (Some(text), None, index) => Ok(Self::Text {
+                text,
+                index: index.unwrap_or_default(),
+            }),
+            (None, Some(at), None) => Ok(Self::At(at)),
+            (None, Some(_), Some(_)) => Err("\"index\" goes with \"text\""),
+            _ => Err("it needs either \"text\" or \"at\""),
+        }
+    }
+}
+
+/// A movement with the left button held down. The times count from the press.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(try_from = "DragMembers")]
+pub struct Drag {
+    pub from: Spot,
+    /// Where the pointer goes, and when it is there.
+    pub moves: Vec<(Spot, Duration)>,
+    pub release: Duration,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DragMembers {
+    from: Option<Spot>,
+    to: Option<Spot>,
+    steps: Option<u32>,
+    step_ms: Option<f64>,
+    points: Option<Vec<(f64, f64, f64)>>,
+    hold_ms: Option<f64>,
+}
+
+impl TryFrom<DragMembers> for Drag {
+    type Error = String;
+
+    fn try_from(members: DragMembers) -> Result<Self, Self::Error> {
+        let is_stepped = members.steps.is_some() || members.step_ms.is_some();
+        let (from, moves, rest) = match (members.from, members.to, members.points) {
+            (Some(from), Some(to), None) => {
+                let steps = members.steps.unwrap_or(20);
+                if steps == 0 {
+                    return Err("\"steps\" is not a whole number from 1".into());
+                }
+                let step_time = milliseconds("step_ms", members.step_ms.unwrap_or(20.))?;
+                let part = |step: u32, from: f64, to: f64| {
+                    from + (to - from) * f64::from(step) / f64::from(steps)
+                };
+                let moves = (1..=steps)
+                    .map(|step| {
+                        let at = (part(step, from.0, to.0), part(step, from.1, to.1));
+                        (at, step_time.saturating_mul(step))
+                    })
+                    .collect();
+                (from, moves, 400.)
+            }
+            (None, None, Some(points)) if !is_stepped => {
+                if points.len() < 2 {
+                    return Err("\"points\" is not a list of two or more [x, y, ms]".into());
+                }
+                let (x, y, first) = points[0];
+                let mut due = milliseconds("points", first)?;
+                let moves = points[1..]
+                    .iter()
+                    .map(|&(x, y, ms)| {
+                        due = due.saturating_add(milliseconds("points", ms)?);
+                        Ok(((x, y), due))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                ((x, y), moves, 0.)
+            }
+            _ => {
+                return Err(
+                    "it needs either \"from\" and \"to\", which \"steps\" and \"step_ms\" \
+                            go with, or \"points\""
+                        .into(),
+                );
+            }
+        };
+        let rest = milliseconds("hold_ms", members.hold_ms.unwrap_or(rest))?;
+        let arrival = moves.last().map(|&(_, due)| due).unwrap_or_default();
+        Ok(Self {
+            from,
+            moves,
+            release: arrival.saturating_add(rest),
+        })
+    }
+}
+
+fn milliseconds(member: &str, ms: f64) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(ms / 1000.)
+        .map_err(|_| format!("\"{member}\" has {ms}, which is no time in milliseconds"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -459,7 +594,9 @@ mod tests {
         {"op": "key", "key": "Escape"},
         {"op": "wait", "ms": 500},
         {"op": "data_collection", "enabled": false},
-        {"op": "privacy.disable", "features": ["all"]}
+        {"op": "privacy.disable", "features": ["all"]},
+        {"op": "drag", "from": [400, 300], "to": [100, 300]},
+        {"op": "wheel", "at": [240, 300]}
       ]
     }"#;
 
@@ -485,7 +622,7 @@ mod tests {
 
         assert_eq!(flow.name, "desktop-flow");
         let names: Vec<&str> = flow.steps.iter().map(|step| step.name.as_str()).collect();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 24);
         for op in SDK_OPS.iter().chain(&WINDOW_OPS) {
             assert!(names.contains(op), "{op} is missing from {names:?}");
         }
@@ -498,10 +635,10 @@ mod tests {
         );
         assert_eq!(
             flow.steps[16].op,
-            Op::Window(WindowOp::Click {
+            Op::Window(WindowOp::Click(Target::Text {
                 text: "Continue".into(),
                 index: 0
-            })
+            }))
         );
         assert_eq!(
             flow.steps[18].op,
@@ -522,7 +659,7 @@ mod tests {
         assert_eq!(
             for_the_window,
             [
-                "wait_for", "wait_for", "shot", "click", "type", "key", "wait"
+                "wait_for", "wait_for", "shot", "click", "type", "key", "wait", "drag", "wheel"
             ]
         );
     }
@@ -569,7 +706,7 @@ mod tests {
         let flow = Flow::parse(DESKTOP, ConfigUse::Ignored, &user).unwrap();
 
         assert_eq!(flow.config, None);
-        assert_eq!(flow.steps.len(), 22);
+        assert_eq!(flow.steps.len(), 24);
     }
 
     #[test]
@@ -648,7 +785,8 @@ mod tests {
         let flow = steps(
             r#"[{"op": "wait_for", "what": "no_scene"}, {"op": "event", "name": "show_scene"},
                 {"op": "click", "text": "OK", "index": 2},
-                {"op": "channel.tags", "group": "device", "add": ["a"], "remove": ["b"]}]"#,
+                {"op": "channel.tags", "group": "device", "add": ["a"], "remove": ["b"]},
+                {"op": "wheel", "at": [240, 300.5]}]"#,
         )
         .unwrap();
 
@@ -669,10 +807,10 @@ mod tests {
         );
         assert_eq!(
             flow.steps[2].op,
-            Op::Window(WindowOp::Click {
+            Op::Window(WindowOp::Click(Target::Text {
                 text: "OK".into(),
                 index: 2
-            })
+            }))
         );
         assert_eq!(
             flow.steps[3].op,
@@ -683,6 +821,119 @@ mod tests {
                 remove: vec!["b".into()]
             })
         );
+        assert_eq!(
+            flow.steps[4].op,
+            Op::Window(WindowOp::Wheel {
+                at: (240., 300.5),
+                dx: 0.,
+                dy: 120.
+            })
+        );
+    }
+
+    fn drag(members: &str) -> Drag {
+        let flow = steps(&format!(r#"[{{"op": "drag", {members}}}]"#)).unwrap();
+        match &flow.steps[0].op {
+            Op::Window(WindowOp::Drag(drag)) => drag.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn ms(time: u64) -> Duration {
+        Duration::from_millis(time)
+    }
+
+    #[test]
+    fn a_straight_drag_goes_in_equal_parts_and_rests_at_its_end() {
+        let told =
+            r#""from": [400, 300], "to": [100, 330], "steps": 3, "step_ms": 50, "hold_ms": 200"#;
+        assert_eq!(
+            drag(told),
+            Drag {
+                from: (400., 300.),
+                moves: vec![
+                    ((300., 310.), ms(50)),
+                    ((200., 320.), ms(100)),
+                    ((100., 330.), ms(150)),
+                ],
+                release: ms(350),
+            }
+        );
+
+        let drag = drag(r#""from": [400, 300], "to": [100, 300]"#);
+        assert_eq!(drag.moves.len(), 20);
+        assert_eq!(drag.moves[0], ((385., 300.), ms(20)));
+        assert_eq!(drag.moves[19], ((100., 300.), ms(400)));
+        assert_eq!(drag.release, ms(800));
+    }
+
+    #[test]
+    fn a_drag_with_a_shape_adds_the_time_of_its_first_point_to_the_first_move() {
+        let points = r#""points": [[400, 300, 100], [300, 300, 50], [250, 310, 16]]"#;
+        assert_eq!(
+            drag(points),
+            Drag {
+                from: (400., 300.),
+                moves: vec![((300., 300.), ms(150)), ((250., 310.), ms(166))],
+                release: ms(166),
+            }
+        );
+        assert_eq!(
+            drag(&format!(r#"{points}, "hold_ms": 30"#)).release,
+            ms(196)
+        );
+    }
+
+    #[test]
+    fn a_step_for_the_pointer_says_what_is_wrong_with_it() {
+        for (step, wanted) in [
+            (r#"{"op": "click"}"#, r#"either "text" or "at""#),
+            (
+                r#"{"op": "click", "text": "OK", "at": [1, 2]}"#,
+                r#"either "text" or "at""#,
+            ),
+            (
+                r#"{"op": "click", "at": [1, 2], "index": 1}"#,
+                r#""index" goes with "text""#,
+            ),
+            (r#"{"op": "click", "at": [1]}"#, "tuple of size 2"),
+            (r#"{"op": "click", "on": [1, 2]}"#, "on"),
+            (r#"{"op": "wheel", "dy": 5}"#, "at"),
+            (r#"{"op": "drag", "from": [1, 2]}"#, r#"or "points""#),
+            (
+                r#"{"op": "drag", "from": [1, 2], "to": [3, 4], "points": [[1, 2, 3], [4, 5, 6]]}"#,
+                r#"or "points""#,
+            ),
+            (
+                r#"{"op": "drag", "points": [[1, 2, 3], [4, 5, 6]], "steps": 2}"#,
+                r#"or "points""#,
+            ),
+            (
+                r#"{"op": "drag", "points": [[1, 2, 3]]}"#,
+                "two or more [x, y, ms]",
+            ),
+            (r#"{"op": "drag", "points": []}"#, "two or more [x, y, ms]"),
+            (
+                r#"{"op": "drag", "from": [1, 2], "to": [3, 4], "steps": 0}"#,
+                r#""steps" is not a whole number from 1"#,
+            ),
+            (
+                r#"{"op": "drag", "from": [1, 2], "to": [3, 4], "hold_ms": -5}"#,
+                r#""hold_ms" has -5"#,
+            ),
+            (
+                r#"{"op": "drag", "points": [[1, 2, 30], [4, 5, -6]]}"#,
+                r#""points" has -6"#,
+            ),
+            (
+                r#"{"op": "drag", "from": [1, 2], "to": [3, 4], "speed": 2}"#,
+                "speed",
+            ),
+        ] {
+            let error = steps(&format!("[{step}]")).unwrap_err().to_string();
+            assert!(error.starts_with("step 0 ("), "{step}: {error}");
+            assert!(error.contains(wanted), "{step}: {error}");
+        }
     }
 
     #[test]

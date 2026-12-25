@@ -20,9 +20,14 @@ from pathlib import Path
 
 from PIL import Image
 
-REPO = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
 SCENES = REPO / "crates" / "airship-layout" / "tests" / "fixtures" / "scenes"
 MODAL = SCENES / "modal.json"
+# A link, a button with an address, and another background in the dark.
+LINKS = HERE / "testdata" / "links.json"
+# The middle of its link, which has no rectangle in the tree.
+READ_MORE = [240, 112]
 # A message that is a web page, which a window without a web view cannot draw.
 WEB_PAGE = SCENES.parent / "messages" / "html-sized-airship.json"
 STAGE = (0x1F, 0x23, 0x29)
@@ -126,6 +131,10 @@ class SceneShot(unittest.TestCase):
         path = self.out / "flow.json"
         path.write_text(json.dumps({"name": "test", "steps": list(steps)}), encoding="utf-8")
         return path
+
+    def pixel(self, shot, at):
+        with Image.open(self.out / "run" / f"{shot}.png") as picture:
+            return picture.convert("RGB").getpixel(at)
 
     def test_a_modal_is_drawn_at_the_size_of_the_viewport(self):
         code, _out, err = run("--scene", MODAL, "--out", self.out / "run")
@@ -258,6 +267,105 @@ class SceneShot(unittest.TestCase):
 
         result = self.result(self.out / "run")
         self.assertEqual(code, 0, err + json.dumps(result["steps"], indent=1))
+
+    def test_a_click_at_a_point_presses_what_is_there(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait", "ms": 800},
+            {"op": "click", "at": [240, 300]},
+            {"op": "wait", "ms": 800},
+            {"op": "wait_for", "what": "scene", "timeout_ms": 0},
+            # The middle of the button.
+            {"op": "click", "at": [240, 488]},
+            {"op": "wait_for", "what": "no_scene", "timeout_ms": 5000},
+        )
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+
+    def test_a_drag_turns_the_page_and_one_with_a_shape_turns_it_back(self):
+        first, second = (0xE6, 0x39, 0x46), (0x45, 0x7B, 0x9D)
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait", "ms": 500},
+            {"op": "shot", "name": "before"},
+            {"op": "drag", "from": [400, 100], "to": [80, 100], "hold_ms": 100},
+            {"op": "wait", "ms": 1000},
+            {"op": "shot", "name": "after"},
+            {"op": "drag", "points": [[80, 100, 40], [240, 110, 60], [400, 100, 60]]},
+            {"op": "wait", "ms": 1000},
+            {"op": "shot", "name": "back"},
+        )
+        scene = SCENES / "pager-100pct-by-200pt.json"
+        code, _out, err = run("--scene", scene, "--flow", flow, "--out", self.out / "run")
+
+        result = self.result(self.out / "run")
+        self.assertEqual(code, 0, err + json.dumps(result["steps"], indent=1))
+        self.assertEqual([self.pixel(shot, (20, 100)) for shot in ("before", "after", "back")],
+                         [first, second, first])
+        straight, shaped = (step["ms"] for step in result["steps"] if step["op"] == "drag")
+        self.assertGreaterEqual(straight, 20 * 20 + 100, "20 moves, one every 20 ms, and a rest")
+        self.assertGreaterEqual(shaped, 40 + 60 + 60)
+
+    def test_the_wheel_moves_what_scrolls_by_the_amount_that_a_browser_would(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait", "ms": 800},
+            {"op": "shot", "name": "before"},
+            {"op": "wheel", "at": [240, 300], "dy": 100},
+            {"op": "shot", "name": "down"},
+            {"op": "wheel", "at": [240, 300], "dy": -40},
+            {"op": "shot", "name": "up"},
+            {"op": "wheel", "at": [10, 10]},
+            {"op": "shot", "name": "beside"},
+        )
+        code, _out, err = run("--scene", MODAL, "--flow", flow, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        tops = []
+        for shot in ("before", "down", "up", "beside"):
+            tree = json.loads((self.out / "run" / f"tree-{shot}.json").read_text(encoding="utf-8"))
+            tops += [node["y"] for node in tree["nodes"]
+                     if (node["text"] or "").startswith("The World Wide Web (WWW)")]
+        self.assertEqual([top - tops[0] for top in tops], [0, -100, -60, -60])
+
+    def test_the_scene_is_drawn_in_the_colour_scheme_that_is_asked_for(self):
+        for scheme, background in (("light", (255, 255, 255)), ("dark", (0x10, 0x20, 0x30))):
+            code, _out, err = run("--scene", LINKS, "--color-scheme", scheme,
+                                  "--out", self.out / "run")
+
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.pixel("open", (20, 20)), background, scheme)
+            self.assertEqual(self.result(self.out / "run")["color_scheme"], scheme)
+
+    def test_an_address_that_a_scene_opens_is_listed(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait", "ms": 500},
+            {"op": "click", "at": READ_MORE},
+        )
+        code, _out, err = run("--scene", LINKS, "--flow", flow, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        (opened,) = self.result(self.out / "run")["opened"]
+        self.assertGreaterEqual(opened.pop("t_ms"), 500, "since the run began")
+        self.assertEqual(opened, {"url": "https://example.com/more?user=user-1", "target": None})
+
+    def test_an_address_that_is_hidden_is_nowhere_in_the_result(self):
+        flow = self.flow(
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait", "ms": 500},
+            {"op": "click", "at": READ_MORE},
+            {"op": "click", "text": "See the offer"},
+        )
+        code, _out, err = run("--scene", LINKS, "--flow", flow, "--hide-urls",
+                              "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        result = self.result(self.out / "run")
+        self.assertEqual([opened["url"] for opened in result["opened"]], ["https"])
+        self.assertIn("run_actions", [event["event"] for event in result["scene_events"]])
+        self.assertNotIn("example.com", json.dumps(result))
 
     def test_a_step_that_fails_is_reported_and_the_run_goes_on(self):
         flow = self.flow(

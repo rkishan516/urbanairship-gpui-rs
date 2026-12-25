@@ -14,9 +14,10 @@ usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
   --out DIR           where the pictures, the trees and result.json go
   --viewport WxH      the size of the window in pixels at scale 1 (480x640)
   --background RGB    the colour behind the scene (#1f2329)
-  --scheme NAME       light or dark (light)
+  --color-scheme NAME light or dark (light)
   --image-cache DIR   keep downloaded images here and use them again (--scene only)
   --styles-from FILE  with --mock: the scene file the mock serves, for the text styles in trees
+  --hide-urls         write only the scheme of an address into result.json
   --uia-helper FILE   the script that reads the geometry (tools/scene-parity/uia_tree.ps1)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,9 +27,10 @@ pub struct Args {
     pub out: PathBuf,
     pub viewport: Viewport,
     pub background: [u8; 3],
-    pub scheme: Scheme,
+    pub color_scheme: Scheme,
     pub image_cache: Option<PathBuf>,
     pub styles_from: Option<PathBuf>,
+    pub hide_urls: bool,
     pub uia_helper: Option<PathBuf>,
 }
 
@@ -71,9 +73,10 @@ impl Args {
         let mut out = None;
         let mut viewport = Viewport { w: 480, h: 640 };
         let mut background = [0x1f, 0x23, 0x29];
-        let mut scheme = Scheme::Light;
+        let mut color_scheme = Scheme::Light;
         let mut image_cache = None;
         let mut styles_from = None;
+        let mut hide_urls = false;
         let mut uia_helper = None;
 
         let mut arguments = arguments.into_iter();
@@ -90,9 +93,10 @@ impl Args {
                 "--out" => out = Some(PathBuf::from(value()?)),
                 "--viewport" => viewport = viewport_of(&value()?)?,
                 "--background" => background = colour_of(&value()?)?,
-                "--scheme" => scheme = scheme_of(&value()?)?,
+                "--color-scheme" => color_scheme = scheme_of(&value()?)?,
                 "--image-cache" => image_cache = Some(PathBuf::from(value()?)),
                 "--styles-from" => styles_from = Some(PathBuf::from(value()?)),
+                "--hide-urls" => hide_urls = true,
                 "--uia-helper" => uia_helper = Some(PathBuf::from(value()?)),
                 other => return Err(format!("{other} is not an option")),
             }
@@ -126,9 +130,10 @@ impl Args {
             out: out.ok_or("--out DIR is needed")?,
             viewport,
             background,
-            scheme,
+            color_scheme,
             image_cache,
             styles_from,
+            hide_urls,
             uia_helper,
         })
     }
@@ -193,7 +198,7 @@ fn scheme_of(text: &str) -> Result<Scheme, String> {
     match text {
         "light" => Ok(Scheme::Light),
         "dark" => Ok(Scheme::Dark),
-        _ => Err(format!("--scheme {text} is neither light nor dark")),
+        _ => Err(format!("--color-scheme {text} is neither light nor dark")),
     }
 }
 
@@ -213,7 +218,8 @@ mod tests {
         assert_eq!(args.out, PathBuf::from("runs/modal"));
         assert_eq!(args.viewport, Viewport { w: 480, h: 640 });
         assert_eq!(args.background, [0x1f, 0x23, 0x29]);
-        assert_eq!(args.scheme, Scheme::Light);
+        assert_eq!(args.color_scheme, Scheme::Light);
+        assert!(!args.hide_urls);
         assert_eq!(args.flow, None);
     }
 
@@ -228,14 +234,16 @@ mod tests {
             "360x500",
             "--background",
             "#FFffff",
-            "--scheme",
+            "--color-scheme",
             "dark",
+            "--hide-urls",
         ])
         .unwrap();
 
         assert_eq!(args.viewport, Viewport { w: 360, h: 500 });
         assert_eq!(args.background, [255, 255, 255]);
-        assert_eq!(args.scheme, Scheme::Dark);
+        assert_eq!(args.color_scheme, Scheme::Dark);
+        assert!(args.hide_urls);
     }
 
     #[test]
@@ -317,7 +325,7 @@ mod tests {
                 "blue",
             ),
             (
-                vec!["--scene", "a", "--out", "o", "--scheme", "sepia"],
+                vec!["--scene", "a", "--out", "o", "--color-scheme", "sepia"],
                 "sepia",
             ),
             (vec!["--scene", "a", "--out", "o", "--fast"], "--fast"),

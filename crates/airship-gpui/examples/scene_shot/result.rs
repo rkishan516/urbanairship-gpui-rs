@@ -17,9 +17,11 @@ pub struct RunResult {
     pub source: Value,
     pub viewport: Value,
     pub background: String,
-    pub scheme: &'static str,
+    pub color_scheme: &'static str,
     pub scale: Scale,
     pub shots: Vec<Shot>,
+    /// The addresses that the scene asked its host to open. None was opened.
+    pub opened: Vec<Opened>,
     /// What the scene told its host, in order.
     pub scene_events: Vec<SceneEventRecord>,
     /// Requests that did not go to the mock server: images, and pages that a scene loads.
@@ -70,6 +72,14 @@ pub struct Shot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Opened {
+    pub t_ms: u64,
+    pub url: String,
+    /// Always `null`: an app gets an address and no name of a tab or a frame.
+    pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SceneEventRecord {
     pub t_ms: u64,
     pub event: &'static str,
@@ -104,25 +114,45 @@ pub fn without(text: &str, secrets: &[&str]) -> String {
         })
 }
 
+/// `text` up to the scheme of the first address in it. The end of an address cannot be told, as
+/// it may hold a blank, so what follows it goes too.
+fn without_address(text: &str) -> &str {
+    let in_a_scheme = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
+    text.match_indices(':')
+        .map(|(colon, _)| text.split_at(colon))
+        .find(|(before, rest)| {
+            let scheme = &before[before.trim_end_matches(in_a_scheme).len()..];
+            // One letter is a drive of Windows.
+            scheme.len() > 1
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && rest[1..].starts_with(|c: char| !c.is_whitespace())
+        })
+        .map_or(text, |(before, _)| before)
+}
+
 impl RunResult {
     /// The text of `result.json`. `secrets` never reach it: each one is replaced where it occurs,
-    /// also inside an error text or a URL.
-    pub fn to_json(&self, secrets: &[&str]) -> String {
+    /// also inside an error text or a URL. With `hide_urls`, no text goes on after the scheme of
+    /// an address.
+    pub fn to_json(&self, secrets: &[&str], hide_urls: bool) -> String {
         let mut result = serde_json::to_value(self).unwrap_or_else(
             |error| serde_json::json!({"runner": RUNNER, "stopped": format!("no result: {error}")}),
         );
-        hide(&mut result, secrets);
+        change_texts(&mut result, &|text| without(text, secrets));
+        if hide_urls {
+            change_texts(&mut result, &|text| without_address(text).to_owned());
+        }
         format!("{result:#}\n")
     }
 }
 
-fn hide(value: &mut Value, secrets: &[&str]) {
+fn change_texts(value: &mut Value, change: &dyn Fn(&str) -> String) {
     match value {
-        Value::String(text) => *text = without(text, secrets),
-        Value::Array(items) => items.iter_mut().for_each(|item| hide(item, secrets)),
+        Value::String(text) => *text = change(text),
+        Value::Array(items) => items.iter_mut().for_each(|item| change_texts(item, change)),
         Value::Object(members) => members
             .values_mut()
-            .for_each(|member| hide(member, secrets)),
+            .for_each(|member| change_texts(member, change)),
         _ => {}
     }
 }
@@ -164,13 +194,14 @@ mod tests {
             source: json!({"mock": "http://127.0.0.1:4010/?t=s3cret-token-1"}),
             viewport: json!({"w": 480, "h": 640}),
             background: "#1f2329".into(),
-            scheme: "light",
+            color_scheme: "light",
             scale: Scale {
                 display: 2.0,
                 picture: 1.0,
                 method: "drawn again at scale 1",
             },
             shots: Vec::new(),
+            opened: Vec::new(),
             scene_events: Vec::new(),
             fetched: Vec::new(),
             stopped: None,
@@ -182,9 +213,13 @@ mod tests {
         }
     }
 
+    fn written(result: &RunResult, secrets: &[&str], hide_urls: bool) -> Value {
+        serde_json::from_str(&result.to_json(secrets, hide_urls)).unwrap()
+    }
+
     #[test]
     fn the_shared_members_have_the_shared_names() {
-        let written: Value = serde_json::from_str(&result().to_json(&[])).unwrap();
+        let written = written(&result(), &[], false);
 
         assert_eq!(written["flow"], "scene");
         assert_eq!(written["runner"], "gpui-window");
@@ -218,9 +253,8 @@ mod tests {
 
     #[test]
     fn the_result_says_whether_the_sdk_sent_what_it_had_at_the_end() {
-        let written: Value = serde_json::from_str(&result().to_json(&["s3cret-token-1"])).unwrap();
         assert_eq!(
-            written["sent_at_end"],
+            written(&result(), &["s3cret-token-1"], false)["sent_at_end"],
             json!({"ok": false, "ms": 10_000, "error": "no answer for Bearer <token>"})
         );
 
@@ -228,7 +262,7 @@ mod tests {
             sent_at_end: None,
             ..result()
         };
-        let written: Value = serde_json::from_str(&no_sdk.to_json(&[])).unwrap();
+        let written = written(&no_sdk, &[], false);
         assert!(
             written
                 .as_object()
@@ -239,7 +273,7 @@ mod tests {
 
     #[test]
     fn the_token_is_not_written_wherever_it_turns_up() {
-        let written = result().to_json(&["s3cret-token-1", ""]);
+        let written = result().to_json(&["s3cret-token-1", ""], false);
 
         assert!(!written.contains("s3cret-token-1"), "{written}");
         let written: Value = serde_json::from_str(&written).unwrap();
@@ -252,5 +286,63 @@ mod tests {
             "http://127.0.0.1:4010/?t=<token>"
         );
         assert_eq!(written["flow"], "scene");
+    }
+
+    #[test]
+    fn a_hidden_address_leaves_its_scheme_wherever_it_turns_up() {
+        let opened = |url: &str| Opened {
+            t_ms: 7,
+            url: url.into(),
+            target: None,
+        };
+        let event = |detail| SceneEventRecord {
+            t_ms: 7,
+            event: "run_actions",
+            detail,
+        };
+        let mut result = RunResult {
+            opened: vec![
+                opened("https://example.com/a?user=user-1"),
+                opened("mailto:user-1@example.com?subject=Need help"),
+                opened("exampleapp://orders/7"),
+            ],
+            scene_events: vec![
+                event(json!({"open_external_url_action": "https://example.com/an offer"})),
+                event(json!({"share_action": "At 10:30: \"https://example.com/b\", or call"})),
+            ],
+            ..result()
+        };
+        result.steps[1].error = Some(
+            "the scene cannot be drawn: there is no web view to show https://example.com/c d"
+                .into(),
+        );
+        result.source = json!({"scene": "C:\\scenes\\modal.json", "shape": null});
+
+        let hidden = written(&result, &[], true);
+
+        assert_eq!(
+            hidden["opened"],
+            json!([
+                {"t_ms": 7, "url": "https", "target": null},
+                {"t_ms": 7, "url": "mailto", "target": null},
+                {"t_ms": 7, "url": "exampleapp", "target": null},
+            ])
+        );
+        assert!(!hidden.to_string().contains("example.com"), "{hidden:#}");
+        assert_eq!(
+            hidden["scene_events"][1]["detail"]["share_action"],
+            "At 10:30: \"https"
+        );
+        assert_eq!(
+            hidden["steps"][1]["error"],
+            "the scene cannot be drawn: there is no web view to show https"
+        );
+        assert_eq!(hidden["source"]["scene"], "C:\\scenes\\modal.json");
+
+        let in_full = written(&result, &[], false);
+        assert_eq!(
+            in_full["opened"][0]["url"],
+            "https://example.com/a?user=user-1"
+        );
     }
 }

@@ -23,10 +23,15 @@ from PIL import Image
 
 import run_all
 
-REPO = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
 FIXTURES = REPO / "crates" / "airship-layout" / "tests" / "fixtures"
 MODAL = FIXTURES / "scenes" / "modal.json"
 BANNER = FIXTURES / "scenes" / "banner.json"
+# A link, a button with an address, and another background in the dark.
+LINKS = HERE / "testdata" / "links.json"
+# The middle of its link, which has no rectangle in the tree.
+READ_MORE = [240, 112]
 # A message that is a web page, which a window without a web view cannot draw.
 WEB_PAGE = FIXTURES / "messages" / "html-sized-airship.json"
 # Where the first and the second picture of a sheet are.
@@ -137,6 +142,23 @@ class RunAll(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertEqual([scene["name"] for scene in self.report()["scenes"]], ["a", "b"])
 
+    def test_the_colour_scheme_and_the_wish_to_hide_addresses_reach_every_run(self):
+        flow = self.folder / "flow.json"
+        flow.write_text(json.dumps({"name": "click", "steps": [
+            {"op": "wait_for", "what": "scene"},
+            {"op": "wait", "ms": 500},
+            {"op": "shot", "name": "open"},
+            {"op": "click", "at": READ_MORE},
+        ]}), encoding="utf-8")
+        code, said = self.run_all("--color-scheme", "dark", "--hide-urls", "--flow", flow, LINKS)
+
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.report()["color_scheme"], "dark")
+        self.assertEqual(self.pixels("links/gpui/open.png", (20, 20, 21, 21)), b"\x10\x20\x30")
+        result = (self.out / "links" / "gpui" / "result.json").read_text(encoding="utf-8")
+        self.assertEqual([opened["url"] for opened in json.loads(result)["opened"]], ["https"])
+        self.assertNotIn("example.com", result)
+
     def test_a_run_that_takes_too_long_is_ended(self):
         code, said = self.run_all("--timeout", 1, MODAL)
 
@@ -183,7 +205,7 @@ class RunAll(unittest.TestCase):
 
     @needs_mock_server
     def test_a_flow_calls_the_sdk_as_an_app_does_and_clicks_the_scene_away(self):
-        flow = json.loads((run_all.HERE / "scene-flow.json").read_text(encoding="utf-8"))
+        flow = json.loads((HERE / "scene-flow.json").read_text(encoding="utf-8"))
         flow["steps"] = [
             {"op": "create"},
             {"op": "channel.id", "save_as": "channel"},
@@ -220,6 +242,26 @@ class RunAll(unittest.TestCase):
         resolution = next(event for request in requests if request["path"] == "/warp9/"
                           for event in request["body"] if event["type"] == "in_app_resolution")
         self.assertEqual(resolution["data"]["resolution"]["type"], "button_click")
+
+    @needs_mock_server
+    def test_every_address_that_the_sdk_opens_is_listed_once(self):
+        flow = json.loads((HERE / "scene-flow.json").read_text(encoding="utf-8"))
+        flow["steps"] += [
+            {"op": "click", "at": READ_MORE},
+            {"op": "wait", "ms": 300},
+            {"op": "click", "text": "See the offer"},
+            {"op": "wait", "ms": 300},
+        ]
+        file = self.folder / "flow.json"
+        file.write_text(json.dumps(flow), encoding="utf-8")
+        code, said = self.run_all("--mock", "--mock-bin", MOCK_SERVER, "--flow", file, LINKS)
+
+        self.assertEqual(code, 0, said)
+        result = json.loads((self.out / "links" / "gpui" / "result.json")
+                            .read_text(encoding="utf-8"))
+        self.assertEqual([(opened["url"], opened["target"]) for opened in result["opened"]],
+                         [("https://example.com/more?user=user-1", None),
+                          ("https://example.com/offer?user=user-1", None)])
 
     @needs_mock_server
     def test_a_scene_that_the_sdk_cannot_draw_is_told_with_the_reason(self):
