@@ -14,7 +14,9 @@ cargo run -p airship --example live_check -- --flow tools/flows/desktop-flow.jso
 | --- | --- |
 | `--flow FILE` | The flow file |
 | `--out DIR` | The directory for the files of the run. The tool creates it. In a directory that exists, the tool replaces `requests.jsonl`, `result.json`, `automations.json`, `remote-data`, and `scenes`, and leaves everything else alone |
-| `--storage DIR` | The directory in which the SDK keeps its state. Without this argument, each run is a fresh install in a temporary directory, and the tool removes that directory at the end |
+| `--storage DIR` | The directory in which the SDK keeps its state. The tool creates it. Without this argument, each run is a fresh install in a temporary directory, and the tool removes that directory at the end |
+
+When the tool creates one of these two directories, it puts a `.gitignore` with the single line `*` there, so git ignores the whole directory. A directory that existed before gets no such file. If you name one inside a repository, tell git yourself to ignore it.
 
 `--help` prints the arguments and the exit codes.
 

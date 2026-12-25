@@ -1233,6 +1233,44 @@ async fn storage_keeps_the_install_and_signing_out_leaves_the_contact() {
     assert_eq!(fresh.result()["storage"]["left_on_disk"], Value::Null);
 }
 
+/// A `git add` must not take a recording, nor an install with the token of its contact.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_ignores_the_directories_that_the_tool_creates() {
+    let bench = Bench::new().await;
+    let flow = bench.flow("start", json!(["contacts"]), json!([{"op": "create"}]));
+    let recording = bench.storage("recordings/first");
+    let install = bench.storage("installs/first");
+
+    let run = bench
+        .run(&flow, &["--out", &recording, "--storage", &install])
+        .await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    for dir in [recording, install] {
+        let ignored = fs::read_to_string(Path::new(&dir).join(".gitignore"));
+        assert_eq!(ignored.ok().as_deref(), Some("*\n"), "{dir}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_directory_that_existed_before_gets_no_gitignore() {
+    let bench = Bench::new().await;
+    let flow = bench.flow("start", json!(["contacts"]), json!([{"op": "create"}]));
+    let install = bench.storage("install");
+    fs::create_dir(&install).unwrap();
+
+    let run = bench.run(&flow, &["--storage", &install]).await;
+
+    assert_eq!(run.code, 0, "{}", run.printed);
+    for (dir, holds) in [
+        (run.dir.path(), "result.json"),
+        (Path::new(&install), "lock"),
+    ] {
+        assert!(dir.join(holds).exists(), "{}", dir.display());
+        assert!(!dir.join(".gitignore").exists(), "{}", dir.display());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_data_for_the_contact_alone_is_not_taken_for_all_that_the_project_serves() {
     let bench = Bench::new().await;

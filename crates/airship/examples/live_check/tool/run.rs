@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     flow::{Action, Awaited, Flow, Settings, Step},
-    out::Output,
+    out::{Output, create_dir},
     project::{self, Project},
     record::{Exchange, Recorder, Stopwatch},
     stage::{Arrival, DelegateCall, Stage},
@@ -863,7 +863,11 @@ enum Home {
 impl Home {
     fn open(storage: Option<&Path>) -> Result<Self, String> {
         match storage {
-            Some(dir) => Ok(Self::Kept(dir.to_owned())),
+            Some(dir) => {
+                let created = create_dir(dir);
+                created.map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+                Ok(Self::Kept(dir.to_owned()))
+            }
             None => {
                 let dir = tempfile::Builder::new().prefix("live-check-").tempdir();
                 let dir = dir.map_err(|error| format!("cannot make a directory: {error}"))?;
