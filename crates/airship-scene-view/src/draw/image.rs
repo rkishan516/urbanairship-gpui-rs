@@ -86,21 +86,31 @@ impl SceneView {
             self.keep_picture(key, &picture, cx);
         }
         let image = self.images[&key].entity.clone();
-        if picture.holds_page
-            && image.read(cx).state() == ImageState::Loading
-            && self.held_media.insert(key.0)
-        {
-            self.later.push(SceneEvent::MediaLoading(key.0));
+        if picture.holds_page {
+            if image.read(cx).state() != ImageState::Loading {
+                if self.held_media.remove(&key.0) {
+                    self.later.push(SceneEvent::MediaReady(key.0));
+                }
+            } else if self.held_media.insert(key.0) {
+                self.later.push(SceneEvent::MediaLoading(key.0));
+            }
         }
         image.into_any_element()
     }
 
     fn keep_picture(&mut self, key: (NodeId, usize), picture: &Picture, cx: &mut Context<Self>) {
-        let entity = match self.images.get(&key) {
-            Some(kept) => kept.entity.clone(),
-            None => {
+        let kept = self.images.get(&key);
+        let same_url = kept.is_some_and(|kept| kept.picture.url == picture.url);
+        let loaded = (!same_url).then(|| self.services.loaded_image(&picture.url, cx));
+        let url = picture.url.clone();
+        let entity = match (loaded.flatten(), kept) {
+            (Some(image), _) => {
                 let loader = self.services.image_loader();
-                let url = picture.url.clone();
+                cx.new(|cx| RemoteImage::loaded(url, image, loader, cx))
+            }
+            (None, Some(kept)) => kept.entity.clone(),
+            (None, None) => {
+                let loader = self.services.image_loader();
                 cx.new(|cx| RemoteImage::new(url, loader, cx))
             }
         };

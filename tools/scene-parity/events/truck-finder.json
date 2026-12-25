@@ -1,0 +1,79 @@
+{
+  "scene": "../../../crates/airship-layout/tests/fixtures/scenes/truck-finder.json",
+  "runs": {
+    "reserve": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "type",
+        "label": "e.g. 2-bedroom apartment, mostly furniture and boxes",
+        "text": "Two rooms"
+      },
+      {
+        "op": "wait",
+        "ms": 2500
+      },
+      {
+        "op": "click",
+        "at": [
+          240,
+          306
+        ]
+      },
+      {
+        "op": "wait",
+        "ms": 3500
+      },
+      {
+        "op": "click",
+        "text": "Cargo Van"
+      },
+      {
+        "op": "wait",
+        "ms": 2500
+      },
+      {
+        "op": "click",
+        "at": [
+          240,
+          469
+        ]
+      },
+      {
+        "op": "wait",
+        "ms": 2500
+      },
+      {
+        "op": "click",
+        "at": [
+          240,
+          304
+        ]
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ],
+    "escape": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "key",
+        "key": "Escape"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ]
+  }
+}

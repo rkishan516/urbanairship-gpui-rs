@@ -1,5 +1,6 @@
 mod element;
 mod layout;
+mod placement;
 
 use std::rc::Rc;
 
@@ -75,6 +76,7 @@ pub struct RichText {
     max_lines: Option<usize>,
     fills_height: bool,
     letter_spacing: Pixels,
+    raised: Pixels,
     focus_ring: FocusRing,
     on_link: Option<LinkHandler>,
     alert: Option<SharedString>,
@@ -92,6 +94,7 @@ impl RichText {
             max_lines: None,
             fills_height: false,
             letter_spacing: px(0.),
+            raised: px(0.),
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             on_link: None,
             alert: None,
@@ -112,6 +115,13 @@ impl RichText {
     pub fn fill_height(mut self) -> Self {
         self.base = self.base.h_full();
         self.fills_height = true;
+        self
+    }
+
+    /// Moves the text up without a change to the layout around it, also by a part of a device
+    /// pixel. It takes the place of [`Styled::top`].
+    pub fn raised(mut self, by: Pixels) -> Self {
+        self.raised = by;
         self
     }
 
@@ -171,6 +181,7 @@ pub(crate) fn plain_text(
         max_lines,
         fills_height: false,
         letter_spacing,
+        raised: px(0.),
         link_press: None,
         selection: None,
         focused_link: None,
@@ -269,6 +280,9 @@ impl RenderOnce for RichText {
             }
         }
 
+        // GPUI moves a box by whole device pixels only. The words move by the rest.
+        let scale = window.scale_factor();
+        let whole = px((self.raised.as_f32() * scale).round() / scale);
         let element = RichTextElement {
             drawn: drawn.clone(),
             text: text.clone(),
@@ -276,11 +290,13 @@ impl RenderOnce for RichText {
             max_lines: self.max_lines,
             fills_height: self.fills_height,
             letter_spacing: self.letter_spacing,
+            raised: self.raised - whole,
             link_press: self.on_link.is_some().then(|| pressed.clone()),
             selection: self.selection,
             focused_link,
         };
         self.base
+            .when(self.raised != px(0.), |base| base.top(-whole))
             .map(|base| match self.alert {
                 Some(name) => base
                     .role(Role::Alert)

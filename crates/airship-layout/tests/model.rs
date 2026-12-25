@@ -556,3 +556,93 @@ fn a_role_that_nobody_knows_leaves_the_view_as_it_is() {
     assert_eq!(roles("list_view", "list_item"), list);
     assert_eq!(roles("table", "row"), (None, None));
 }
+
+#[test]
+fn a_scene_opens_with_the_pictures_of_its_views() {
+    let media = |kind: &str, url: &str| json!({ "type": "media", "media_type": kind, "url": url });
+    let image_url = |url: &str| json!({ "type": "image_url", "url": url });
+    let url = |url: &str| json!({ "type": "url", "url": url });
+    let behind = |view: Value, url: &str| {
+        let mut view = view;
+        view["backgrounds"] = json!([
+            { "type": "color", "color": { "default": { "type": "hex", "hex": "#FFFFFF" } } },
+            media("image", url),
+        ]);
+        view
+    };
+    let mut dark = media("image", "light");
+    dark["url_selectors"] = json!([
+        { "platform": "web", "dark_mode": true, "url": "dark" },
+    ]);
+    let mut later = media("image", "now");
+    later["view_overrides"] = json!({ "url": [{ "value": "later" }] });
+    let empty = json!({ "type": "empty_view" });
+    let toggle = json!({
+        "type": "basic_toggle_layout",
+        "identifier": "toggle",
+        "view": empty,
+    });
+    let cases = [
+        (media("image", "a"), vec!["a"]),
+        (media("video", "a"), vec![]),
+        (media("youtube", "a"), vec![]),
+        (dark, vec!["dark"]),
+        (later, vec!["now"]),
+        (
+            column(vec![
+                media("image", "a"),
+                media("image", "b"),
+                media("image", "a"),
+            ]),
+            vec!["a", "b"],
+        ),
+        (
+            json!({ "type": "stack_image_view", "items": [image_url("a"), image_url("b")] }),
+            vec!["a", "b"],
+        ),
+        (
+            json!({ "type": "image_button", "identifier": "it", "image": url("a") }),
+            vec!["a"],
+        ),
+        (
+            json!({ "type": "stack_image_button", "identifier": "it", "items": [image_url("a")] }),
+            vec!["a"],
+        ),
+        (
+            behind(
+                json!({ "type": "button_layout", "identifier": "it", "view": media("image", "b") }),
+                "a",
+            ),
+            vec!["a", "b"],
+        ),
+        (behind(column(vec![]), "a"), vec!["a"]),
+        (
+            behind(json!({ "type": "container", "items": [] }), "a"),
+            vec!["a"],
+        ),
+        (
+            behind(json!({ "type": "scroll_layout", "view": empty }), "a"),
+            vec!["a"],
+        ),
+        (behind(toggle, "a"), vec!["a"]),
+        (
+            behind(
+                json!({ "type": "pager", "items": [
+                    { "identifier": "one", "view": label("One", json!({})) },
+                    { "identifier": "two", "view": media("image", "b") },
+                ] }),
+                "a",
+            ),
+            vec!["a", "b"],
+        ),
+    ];
+    for (view, pictures) in cases {
+        let layout = AirshipLayout::from_value(document(view.clone())).unwrap();
+        assert!(layout.unsupported_views().is_empty(), "{view}");
+        let environment = layout.environment(Environment {
+            dark_mode: true,
+            ..Environment::default()
+        });
+        assert_eq!(layout.pictures(&environment), pictures, "{view}");
+    }
+}

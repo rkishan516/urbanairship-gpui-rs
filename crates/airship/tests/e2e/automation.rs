@@ -137,9 +137,10 @@ async fn an_event_shows_a_scene_and_every_report_about_it_arrives() {
     assert_eq!(field(&taps, "/data/button_identifier"), ["close"]);
     let resolutions = app.until_events("in_app_resolution", 1).await;
     let resolution = &resolutions[0]["data"]["resolution"];
-    assert_eq!(resolution["type"], "button_click");
-    assert_eq!(resolution["button_id"], "close");
-    assert_eq!(resolution["display_time"], "3.000");
+    assert_eq!(
+        *resolution,
+        json!({ "type": "user_dismissed", "display_time": "3.000" })
+    );
     let usage = app
         .until("metered usage", || app.server.metered_usage().pop())
         .await;
@@ -225,8 +226,8 @@ async fn a_screen_shows_a_scene_whose_button_opens_a_link() {
     assert_eq!(field(&taps, metadata), ["midweek"]);
     let resolutions = app.until_events("in_app_resolution", 1).await;
     assert_eq!(
-        field(&resolutions, "/data/resolution/button_id"),
-        ["see_deals"]
+        field(&resolutions, "/data/resolution/type"),
+        ["user_dismissed"]
     );
     app.finish().await;
 }

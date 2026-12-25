@@ -100,7 +100,7 @@ pub struct ViewedPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormInfo {
     pub identifier: String,
-    /// `form` or `nps`.
+    /// `nps` if `response_type` says so, otherwise `form`.
     pub form_type: &'static str,
     pub response_type: Option<String>,
 }
@@ -285,13 +285,12 @@ impl ViewedPage {
 
 impl FormResult {
     pub(crate) fn to_json(&self) -> Value {
-        let mut body = json!({ "type": self.form.form_type });
-        body = with(
-            body,
-            "response_type",
-            self.form.response_type.clone().map(Value::from),
-        );
-        body = with(body, "score_id", self.score_id.clone().map(Value::from));
+        let response_type = match self.form.form_type {
+            "nps" => "nps",
+            _ => "user_feedback",
+        };
+        let body = json!({ "type": self.form.form_type, "response_type": response_type });
+        let body = with(body, "score_id", self.score_id.clone().map(Value::from));
         let children: Map<_, _> = self
             .answers
             .iter()

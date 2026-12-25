@@ -1,0 +1,19 @@
+{
+  "scene": "../../../crates/airship-layout/tests/fixtures/scenes/banner.json",
+  "runs": {
+    "button": [
+      {
+        "op": "wait",
+        "ms": 800
+      },
+      {
+        "op": "click",
+        "text": "Dial Modem"
+      },
+      {
+        "op": "wait",
+        "ms": 1500
+      }
+    ]
+  }
+}

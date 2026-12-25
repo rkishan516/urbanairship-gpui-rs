@@ -106,11 +106,9 @@ impl SceneView {
     ) -> StyleRefinement {
         let layout = self.text_style(appearance, cx).flex().items_center();
         let layout = match appearance.alignment {
-            // A label that states none is centred, as on Android and iOS. A
-            // text field is not, so the text style leaves it at the start.
-            Some(TextAlignment::Center) | None => layout.justify_center().text_center(),
+            Some(TextAlignment::Center) => layout.justify_center(),
             Some(TextAlignment::End) => layout.justify_end(),
-            Some(TextAlignment::Start) => layout.justify_start(),
+            Some(TextAlignment::Start) | None => layout.justify_start(),
         };
         if self.is_rtl() {
             layout.flex_row_reverse()
@@ -161,7 +159,7 @@ impl SceneView {
         // What a layout adds to the height of a row goes below the words.
         let raised = (line_height(content.appearance) - 1.) / 2. * size;
         if content.appearance.line_height_multiplier.is_some() && raised > 0. {
-            words = words.top(style::points(-raised));
+            words = words.raised(style::points(raised));
         }
         let words = if hugs(slot.height) {
             words.into_any_element()
@@ -372,7 +370,7 @@ const HIGHLIGHT: Hsla = Hsla {
     a: 0.3,
 };
 
-/// The first font of the list that this computer has.
+/// The font for a list of families on this computer, or none to keep the font of the app.
 fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedString> {
     let text_system = cx.text_system();
     let is_installed = |name: &str| {

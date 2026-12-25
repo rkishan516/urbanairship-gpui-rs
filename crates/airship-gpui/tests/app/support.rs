@@ -248,6 +248,17 @@ impl App {
         });
     }
 
+    /// Holds the clock still. A tick moves it so far that the push service would run out of time
+    /// before it can answer.
+    pub fn until_opted_in(&mut self) {
+        let start = Instant::now();
+        while !self.airship.push().is_opted_in() {
+            assert!(start.elapsed() < PATIENCE, "no opt-in. {}", self.history());
+            std::thread::sleep(Duration::from_millis(1));
+            self.window.run_until_parked();
+        }
+    }
+
     pub fn click(&mut self, selector: &'static str) {
         self.until_seen(selector);
         // It may have come with an animation.

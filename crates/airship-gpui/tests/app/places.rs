@@ -261,7 +261,7 @@ fn two_places_with_one_id_show_the_message(cx: &mut TestAppContext) {
     app.click(OFFER);
     app.settle();
     let resolutions = app.until_events("in_app_resolution", 1);
-    assert_eq!(resolution_types(&resolutions), ["button_click"]);
+    assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
     assert_eq!(app.count("in_app_display"), 2);
     for folder in [first, second] {
         assert_eq!(app.heard(&folder), ["deals", "nothing"]);

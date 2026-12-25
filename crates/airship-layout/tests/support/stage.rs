@@ -13,6 +13,9 @@ pub struct Stage {
     pub scene: SceneState,
     /// Everything since the last [`Stage::take`].
     pub effects: Vec<SceneEffect>,
+    /// The scene takes its time to leave, so the test itself sends
+    /// `SceneEvent::Gone`.
+    pub lingers: bool,
 }
 
 pub fn layout(view: Value) -> AirshipLayout {
@@ -74,6 +77,7 @@ impl Stage {
         Self {
             scene: SceneState::new(Arc::new(layout(view)), Environment::default(), "seed"),
             effects: Vec::new(),
+            lingers: false,
         }
     }
 
@@ -82,11 +86,25 @@ impl Stage {
     }
 
     pub fn send(&mut self, event: SceneEvent) {
-        self.effects.extend(self.scene.apply(event));
+        let effects = self.scene.apply(event);
+        let leaves = effects
+            .iter()
+            .any(|it| matches!(it, SceneEffect::Dismiss { .. }));
+        self.effects.extend(effects);
+        if leaves && !self.lingers {
+            self.effects.extend(self.scene.apply(SceneEvent::Gone));
+        }
     }
 
     pub fn tap(&mut self, name: &str) {
         self.send(SceneEvent::Tapped(self.id(name)));
+    }
+
+    /// Taps a button that validates its form, and waits until that is over,
+    /// also when a text was typed just before.
+    pub fn tap_and_validate(&mut self, name: &str) {
+        self.tap(name);
+        self.wait(2.0);
     }
 
     pub fn type_text(&mut self, name: &str, text: &str) {
