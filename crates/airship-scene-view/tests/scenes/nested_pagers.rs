@@ -1,6 +1,7 @@
 //! A pager on a page of another one, as measured in the Web SDK.
 
 use airship_layout::environment::LayoutDirection;
+use airship_scene_view::SceneViewEvent;
 use gpui::{Pixels, Point, TestAppContext, point, px};
 use serde_json::{Value, json};
 
@@ -364,4 +365,50 @@ fn every_gesture_of_a_press_is_reported_when_one_closes_the_scene(cx: &mut TestA
         });
         assert_eq!(names.collect::<Vec<_>>(), [expected, end].concat());
     }
+}
+
+/// Both taps set a value and close the scene. In the Web SDK the trigger that waits for the
+/// values runs its actions once, after both gestures are reported.
+#[gpui::test]
+fn a_trigger_runs_once_when_two_gestures_close_the_scene(cx: &mut TestAppContext) {
+    let set = |key: &str| {
+        json!([
+            { "type": "state_action", "action": { "type": "set", "key": key, "value": true } },
+            { "type": "dismiss" },
+        ])
+    };
+    let pager = |name: &str| {
+        json!({ "gestures": [{
+            "type": "tap", "identifier": format!("{name}-tap"), "location": "any",
+            "outcomes": set(name),
+        }] })
+    };
+    let equals = |key: &str| json!({ "scope": [key], "value": { "equals": true } });
+    let mut view = around(pager("o"), tour(pager("i"), pages(&["in1", "in2"]), vec![]));
+    view["state_triggers"] = json!([{
+        "identifier": "both",
+        "trigger_when_state_matches": { "and": [equals("i"), equals("o")] },
+        "on_trigger": { "outcomes": [{ "type": "airship_action", "actions": { "fired": true } }] },
+    }]);
+    let view = json!({ "type": "state_controller", "view": view });
+    let mut scene = Scene::settled(cx, measured(view));
+    let at = blank(&mut scene);
+    scene.take_events();
+    scene.click_at(at);
+    scene.wait(1.);
+    let happened = scene
+        .take_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            SceneViewEvent::Report { report, .. } if report.event_type() == "in_app_gesture" => {
+                Some(report.body()["gesture_identifier"].as_str()?.to_owned())
+            }
+            SceneViewEvent::RunActions { .. } => Some("trigger".to_owned()),
+            SceneViewEvent::Dismissed { .. } => Some("end".to_owned()),
+            _ => None,
+        });
+    assert_eq!(
+        happened.collect::<Vec<_>>(),
+        ["i-tap", "o-tap", "trigger", "end"]
+    );
 }
