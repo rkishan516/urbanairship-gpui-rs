@@ -293,7 +293,11 @@ host says that the model cannot be used, the field is `failed` at once and the f
 A form child is `{"type", "value"}` with type `text_input`, `email_input`, `sms_input`, `score`,
 `toggle`, `single_choice` (radio and dropdown) or `multiple_choice`. A nested form has the shape of a
 form. With `redact_input` it is `{"type": "text_input", "value": "REDACTED", "is_redacted": true}`.
-iOS adds the registration options to email and SMS children; web does not, and neither does this.
+An email or SMS child whose address the form registers also has `registration`. It holds the options
+that go into `RegisterChannels`, which are the `email_registration` after the overrides of the form
+or the `registration` of the chosen country. Web 2.25.2 and Android add it too. Web leaves it out for
+the inputs of a nested form, whose addresses it does not register. This registers them, as Android
+does, and reports them with it. View state never has `registration` or `ai_inference`.
 
 The page view goes out before the completion it causes. A dismissal reports the resolution, then a
 summary for each pager. A timeout has no summaries.
@@ -371,4 +375,7 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 Unconfirmed: how web reports the accessibility actions of a page (here they run without a report);
 whether web reads `![text](address)` as an image (here it is a link after an exclamation mark);
 `AsyncViewError` handling of redirects; whether web reports a dropdown that was set back to its
-first entry as `single_choice` with the value `""` or leaves it out.
+first entry as `single_choice` with the value `""` or leaves it out; whether web reports every
+submitted form whose `response_type` is not `nps` as `{"type": "form", "response_type":
+"user_feedback"}`, whatever its view type and `response_type` are (here the type follows the view
+type and the `response_type` of the layout goes out, as on Android).
