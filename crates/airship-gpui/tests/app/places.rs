@@ -1,11 +1,13 @@
 //! The app around Airship: tabs that come and go, windows, and a look of its own.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use airship_core::seams::AppEvent;
 use airship_gpui::{
     AirshipExt, AirshipLayer, EmbeddedView, EmbeddedViewEvent, Error, Feature,
-    layout::environment::Breakpoints, open_preference_center, ui::Scheme,
+    layout::environment::Breakpoints, open_preference_center, scene_view::HostStyle, ui::Scheme,
 };
 use futures::{FutureExt, StreamExt};
 use gpui::{
@@ -490,6 +492,21 @@ fn the_app_decides_between_light_and_dark(cx: &mut TestAppContext) {
     app.until_seen(OFFER);
     app.settle();
     assert_eq!(app.until_seen(OFFER).size.width, px(300.));
+}
+
+#[gpui::test]
+fn the_app_is_asked_how_its_messages_look(cx: &mut TestAppContext) {
+    let world = fitted();
+    let questions = Rc::new(Cell::new(0));
+    let count = questions.clone();
+    let options = world.options().host_style(move |_, _| {
+        count.set(count.get() + 1);
+        HostStyle::default()
+    });
+    let mut app = world.launch_with(options, cx);
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    assert!(questions.get() > 0);
 }
 
 #[gpui::test]
