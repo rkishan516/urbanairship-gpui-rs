@@ -298,7 +298,7 @@ fn a_scene_that_has_closed_moves_the_focus_no_more(cx: &mut TestAppContext) {
             let mut cx = cx.clone();
             let mut desk = Desk::new(&mut cx);
             let scene = desk.open(&present(story("a")));
-            desk.dismiss(&[scene.clone()]);
+            desk.dismiss(std::slice::from_ref(&scene));
             desk.wait();
             assert_eq!(desk.stop(), "Field", "{kind}");
             drop(scene);
