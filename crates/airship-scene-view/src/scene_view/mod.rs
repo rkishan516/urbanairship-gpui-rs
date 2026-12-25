@@ -3,6 +3,7 @@
 mod clock;
 mod effects;
 mod pager_gesture;
+mod selection;
 mod text_model;
 
 use std::collections::{HashMap, HashSet};
@@ -22,6 +23,7 @@ use gpui::{
 
 use clock::Clock;
 pub(crate) use pager_gesture::{Press, Wheel};
+pub(crate) use selection::{PressOn, Texts};
 
 use crate::check::can_display;
 use crate::draw::{Controls, GridWidths, Hosted, LabelRuns, PagerMotion, Radial, RetainedImage};
@@ -88,7 +90,6 @@ pub struct SceneView {
     pub(crate) state: SceneState,
     pub(crate) services: Rc<dyn SceneServices>,
     /// The answer of the services for the frame that is being drawn.
-    #[allow(dead_code)] // The rings, scroll bars and texts that read it follow.
     pub(crate) host_style: HostStyle,
     pub(crate) phase: Phase,
     /// An embedded scene can be on a part of the app that does not show.
@@ -107,6 +108,7 @@ pub struct SceneView {
     pub(crate) held_media: HashSet<NodeId>,
     media_timeouts: HashMap<NodeId, Task<()>>,
     pub(crate) label_runs: LabelRuns,
+    pub(crate) texts: Texts,
     pub(crate) controls: Controls,
     pub(crate) hosted: HashMap<NodeId, Hosted>,
     pub(crate) grid_widths: GridWidths,
@@ -156,6 +158,7 @@ impl SceneView {
                 this.sync_clock(window, cx);
             }),
             cx.on_focus_lost(window, Self::keep_focus),
+            cx.observe_keystrokes(Self::copy_on_key),
             cx.on_release_in(window, |this, window, cx| {
                 this.free_gradients(window);
                 this.restore_focus(window, cx);
@@ -184,6 +187,7 @@ impl SceneView {
             held_media: HashSet::new(),
             media_timeouts: HashMap::new(),
             label_runs: LabelRuns::default(),
+            texts: Texts::default(),
             controls: Controls::default(),
             hosted: HashMap::new(),
             grid_widths: GridWidths::new(),
@@ -239,6 +243,12 @@ impl SceneView {
     }
 
     pub(crate) fn take_press(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.is_press_taken = true;
+        self.note_press(PressOn::Control);
+    }
+
+    /// A press on a view that does something when it is tapped. Its text can be selected.
+    pub(crate) fn take_tap(&mut self, _: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
         self.is_press_taken = true;
     }
 
@@ -334,6 +344,7 @@ impl Focusable for SceneView {
 impl Render for SceneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.phase == Phase::Closed {
+            self.texts = Texts::default();
             return div().into_any_element();
         }
         if self.phase == Phase::Waiting {
@@ -342,6 +353,7 @@ impl Render for SceneView {
         self.draws_progress = false;
         self.host_style = self.services.host_style(window, cx);
         let scene: AnyElement = self.present(window, cx);
+        self.keep_texts(cx);
         self.plan_tick(window, cx);
         let later = std::mem::take(&mut self.later);
         if !later.is_empty() {

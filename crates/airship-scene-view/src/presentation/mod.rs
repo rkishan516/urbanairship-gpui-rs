@@ -14,14 +14,14 @@ use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::{RoundClip, round_clip};
 use gpui::{
-    Anchored, AnyElement, Bounds, Context, Div, KeyDownEvent, Length, Pixels, Stateful, Window,
-    anchored, canvas, div, point, prelude::*, px, relative,
+    Anchored, AnyElement, Bounds, Context, Div, KeyDownEvent, Length, Modifiers, MouseButton,
+    Pixels, Stateful, Window, anchored, canvas, div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::{ease, exit_duration};
 
-use crate::scene_view::{Phase, SceneView};
+use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style::{self, Extent, Slot};
 
 /// The box that a placement puts around the layout.
@@ -181,8 +181,13 @@ impl SceneView {
         }
         let element = element
             .overflow_hidden()
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.is_press_taken = false))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.is_press_taken = false;
+                this.texts.press = PressOn::Nothing;
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
             .child(self.measure_frame(cx))
+            .child(self.follow_selection(cx))
             .children(content);
         round_clip(element)
     }
@@ -220,6 +225,14 @@ impl SceneView {
     }
 
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "a"
+            && event.keystroke.modifiers == Modifiers::secondary_key(cx)
+            && self.host_style.selectable_text
+        {
+            self.select_all(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.modifiers.modified() {
             return;
         }

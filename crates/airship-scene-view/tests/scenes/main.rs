@@ -18,5 +18,6 @@ mod inference;
 mod modal;
 mod pagers;
 mod sample;
+mod selection;
 mod support;
 mod texts;

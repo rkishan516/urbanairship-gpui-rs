@@ -224,6 +224,7 @@ impl SceneView {
         home: Position,
         cx: &mut Context<Self>,
     ) {
+        let can_drag = can_drag && !self.is_selecting();
         let Some(press) = &mut self.banner.press else {
             return;
         };

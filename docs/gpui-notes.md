@@ -266,6 +266,8 @@ div()
 - `StyledText::with_highlights` styles runs, but one element has one font size.
 - `InteractiveText` cannot be reached by keyboard, and its hit testing ignores text alignment. (S)
   `RichText` handles mixed sizes, alignment and keyboard links. (T)
+- No text of GPUI can be selected. `RichText::track_text` says which character is at a point and
+  `RichText::selection` shows a part as selected. The view keeps what is selected. (T)
 - Left and right in a `TextInput` go to the previous and next character, also in right-to-left text,
   where they move the other way on screen.
 - Use `on_scroll` and `ScrollEvent`. `on_scroll_wheel` is deprecated.

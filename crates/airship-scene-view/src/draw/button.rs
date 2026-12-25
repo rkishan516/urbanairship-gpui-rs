@@ -1,6 +1,7 @@
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use gpui::{AnyElement, Context, Window, prelude::*, px};
 
+use super::label::WordsOf;
 use super::{Frame, Name, hugs};
 use crate::scene_view::SceneView;
 use crate::style::Slot;
@@ -29,18 +30,21 @@ impl SceneView {
                     ButtonImage::Url(url) => self.draw_button_image(view.id, &url, inside, cx),
                     ButtonImage::Icon(icon) => self.draw_glyph(view.id, &icon, inside),
                 }));
+                frame.children.extend(self.add_blank(view.id));
             }
             ButtonContent::Stack { .. } => {
                 let items = self.state.stack_items(view.id).to_vec();
                 frame
                     .children
                     .push(self.draw_stack(view.id, &items, inside, cx));
+                frame.children.extend(self.add_blank(view.id));
             }
             ButtonContent::Layout {
                 view: content,
                 accessibility_role,
                 backgrounds,
             } => {
+                self.add_line_break(view.id);
                 frame.children = self.draw_backdrops(view.id, backgrounds, inside, cx);
                 frame
                     .children
@@ -77,6 +81,6 @@ impl SceneView {
         }
         frame.layout = layout;
         frame.name = Name::Else(self.plain(view.id, &content, &text));
-        frame.children = self.draw_words(view.id, &content, &text, slot, None, cx);
+        frame.children = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
     }
 }

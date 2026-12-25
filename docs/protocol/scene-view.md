@@ -76,6 +76,18 @@ What a screen reader is told by itself, as Windows UI Automation raises it for a
 
 The example `show` and the script `listen.ps1` beside it tell these for any layout file.
 
+## Selecting text
+
+As in a browser, people select the text of labels with the mouse, across labels too, and copy it with
+Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragraph. Ctrl+A takes the scene.
+
+- Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
+  an empty line in between. The text of a label button is left out.
+- A drag selects nothing if it starts on a button or a link. A link that is dragged 3 px does not open.
+- A pager with several pages turns when it is dragged, so its text is selected with clicks.
+- A banner whose text is dragged stays where it is.
+- `HostStyle::selectable_text` switches this off. It stands for `user-select: none` on a page.
+
 Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
 
 ## What GPUI cannot show

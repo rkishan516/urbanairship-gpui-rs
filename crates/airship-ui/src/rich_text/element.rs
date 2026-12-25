@@ -1,29 +1,57 @@
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontFeatures, FontStyle,
-    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId,
-    Pixels, Point, SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle,
-    UnderlineStyle, Window, outline, px, relative, size,
+    App, AvailableSpace, Bounds, ContentMask, CursorStyle, DispatchPhase, Element, ElementId,
+    Entity, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Point, ShapedLine, SharedString, Size,
+    StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window, fill, outline, point,
+    px, relative, size,
 };
 
 use super::{
-    SpanStyle, TextSpan,
-    layout::{Flow, Mark, Run, Source},
+    LinkPress, SpanStyle, TextSpan,
+    layout::{Flow, Mark, Run, Source, TextPlace},
 };
 use crate::focus::ring_around;
 
-/// The text as last drawn, which clicks are looked up in.
+/// Where the words of a [`RichText`](super::RichText) were last drawn. All positions are in
+/// the window. Before the text is drawn it finds nothing.
 #[derive(Clone, Default)]
-pub(super) struct Drawn(Rc<RefCell<Option<Painted>>>);
+pub struct DrawnText(Rc<RefCell<Option<Painted>>>);
 
 struct Painted {
     flow: Flow,
     source: Rc<Source>,
     bounds: Bounds<Pixels>,
+    visible: Bounds<Pixels>,
 }
 
-impl Drawn {
+/// Selected text and how it looks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSelection {
+    /// In bytes of the text of all spans together.
+    pub range: Range<usize>,
+    pub background: Hsla,
+    pub color: Hsla,
+}
+
+impl DrawnText {
+    /// The place in the text that is nearest to `position`, wherever that is.
+    pub fn place_at(&self, position: Point<Pixels>) -> Option<TextPlace> {
+        let drawn = self.0.borrow();
+        let drawn = drawn.as_ref()?;
+        drawn.flow.place_at(position - drawn.bounds.origin)
+    }
+
+    /// The part of the text's box that nothing around it cuts off.
+    pub fn visible_bounds(&self) -> Option<Bounds<Pixels>> {
+        Some(self.0.borrow().as_ref()?.visible)
+    }
+
+    pub fn is_on_link(&self, position: Point<Pixels>) -> bool {
+        self.link_at(position).is_some()
+    }
+
     pub(super) fn link_at(&self, position: Point<Pixels>) -> Option<usize> {
         let drawn = self.0.borrow();
         let drawn = drawn.as_ref()?;
@@ -39,6 +67,7 @@ impl Drawn {
             flow,
             source,
             bounds,
+            ..
         } = drawn.as_ref()?;
         let parts = flow.link_bounds(source).into_iter();
         let parts = parts.filter(|part| part.0 == link).map(|part| part.1);
@@ -47,7 +76,7 @@ impl Drawn {
 }
 
 pub(super) struct RichTextElement {
-    pub(super) drawn: Drawn,
+    pub(super) drawn: DrawnText,
     /// The text of all spans together.
     pub(super) text: SharedString,
     /// Every span with the index of its link.
@@ -55,7 +84,9 @@ pub(super) struct RichTextElement {
     pub(super) max_lines: Option<usize>,
     pub(super) fills_height: bool,
     pub(super) letter_spacing: Pixels,
-    pub(super) clickable: bool,
+    /// The press on a link, if links can be clicked.
+    pub(super) link_press: Option<Entity<Option<LinkPress>>>,
+    pub(super) selection: Option<TextSelection>,
     /// A link to outline and the colour to do it in.
     pub(super) focused_link: Option<(usize, Hsla)>,
 }
@@ -220,7 +251,7 @@ impl Element for RichTextElement {
         let area = size(Some(width), self.fills_height.then_some(height));
         let mut flow = Flow::new(source, area, self.max_lines, window);
         flow.align(window.text_style().text_align, width);
-        let hitboxes = if self.clickable {
+        let hitboxes = if self.link_press.is_some() {
             flow.link_bounds(source)
                 .into_iter()
                 .map(|(_, link)| window.insert_hitbox(link + bounds.origin, HitboxBehavior::Normal))
@@ -232,6 +263,7 @@ impl Element for RichTextElement {
             flow,
             source: source.clone(),
             bounds,
+            visible: bounds.intersect(&window.content_mask().bounds),
         });
         hitboxes
     }
@@ -256,17 +288,25 @@ impl Element for RichTextElement {
         for mark in flow.marks(bounds.origin) {
             window.paint_quad(mark);
         }
-        // A glyph that cannot be painted is skipped. The rest of the text still is.
-        for (origin, line, height) in flow.segments() {
-            line.paint(
-                bounds.origin + origin,
-                height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            )
-            .ok();
+        let words = flow.segments();
+        let words = words.map(|(at, line, height)| (bounds.origin + at, line, height));
+        match &self.selection {
+            Some(selection) => {
+                let words: Vec<_> = words.collect();
+                paint_selected(flow, source, selection, bounds.origin, &words, window, cx);
+            }
+            None => words.for_each(|it| paint_words(it, window, cx)),
+        }
+        if let Some(press) = self.link_press.clone() {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    press.update(cx, |press, _| {
+                        if let Some(press) = press {
+                            press.follow(event.position);
+                        }
+                    });
+                }
+            });
         }
         if let Some((focused, color)) = self.focused_link {
             for (link, area) in flow.link_bounds(source) {
@@ -280,9 +320,59 @@ impl Element for RichTextElement {
     }
 }
 
+type Words<'a> = (Point<Pixels>, &'a ShapedLine, Pixels);
+
+fn paint_words((origin, line, height): Words<'_>, window: &mut Window, cx: &mut App) {
+    // A glyph that cannot be painted is skipped. The rest of the text still is.
+    line.paint(origin, height, TextAlign::Left, None, window, cx)
+        .ok();
+}
+
+/// Paints the words of a text at `origin`. The selected ones are cut out of the others, since
+/// the colour behind them lets through what is under it.
+fn paint_selected(
+    flow: &Flow,
+    source: &Source,
+    selection: &TextSelection,
+    origin: Point<Pixels>,
+    words: &[Words<'_>],
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let rows = flow.selected(source, &selection.range, selection.color, window);
+    let all = window.content_mask().bounds;
+    let within = |top: Pixels, bottom: Pixels, left: Pixels, right: Pixels| ContentMask {
+        bounds: Bounds::from_corners(point(left, top), point(right.max(left), bottom.max(top))),
+    };
+    let mut top = all.top();
+    for row in &rows {
+        let area = row.area + origin;
+        for mask in [
+            within(top, area.top(), all.left(), all.right()),
+            within(area.top(), area.bottom(), all.left(), area.left()),
+            within(area.top(), area.bottom(), area.right(), all.right()),
+        ] {
+            window.with_content_mask(Some(mask), |window| {
+                words.iter().for_each(|it| paint_words(*it, window, cx));
+            });
+        }
+        window.paint_quad(fill(area, selection.background));
+        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+            for (at, line, height) in &row.words {
+                paint_words((origin + *at, line, *height), window, cx);
+            }
+        });
+        top = area.bottom();
+    }
+    let rest = within(top, all.bottom(), all.left(), all.right());
+    window.with_content_mask(Some(rest), |window| {
+        words.iter().for_each(|it| paint_words(*it, window, cx));
+    });
+}
+
 #[cfg(test)]
 mod tests {
-    use gpui::{Empty, ParentElement, Styled, TestAppContext, div, point};
+    use gpui::{Empty, ParentElement, Styled, TestAppContext, div};
 
     use super::*;
 
@@ -294,7 +384,7 @@ mod tests {
             (" or ", None),
             ("that one", Some(1)),
         ];
-        let drawn = Drawn::default();
+        let drawn = DrawnText::default();
         let element = RichTextElement {
             drawn: drawn.clone(),
             text: spans.iter().map(|it| it.0).collect::<String>().into(),
@@ -304,7 +394,8 @@ mod tests {
             max_lines: None,
             fills_height: false,
             letter_spacing: px(0.),
-            clickable: true,
+            link_press: None,
+            selection: None,
             focused_link: None,
         };
         // A character is 12 px wide, so the row breaks before "one".

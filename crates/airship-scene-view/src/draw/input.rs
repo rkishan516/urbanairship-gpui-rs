@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
-use crate::scene_view::SceneView;
+use crate::scene_view::{PressOn, SceneView};
 use crate::style::{self, Slot};
 
 /// The room between the border of a field and its text.
@@ -94,6 +94,7 @@ impl SceneView {
                     .into_any_element(),
             );
         }
+        children.extend(self.add_blank(view.id));
         self.frame_field(view, slot, children, cx)
     }
 
@@ -177,7 +178,13 @@ impl SceneView {
             .w_full()
             .when(!hugs(slot.height), |row| row.h_full())
             // A press in a field selects text. It is no gesture of the pager.
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.note_press(PressOn::Field);
+                    this.take_press(event, window, cx);
+                }),
+            )
             .children(children);
         let mut children = vec![row.into_any_element()];
         if self.state.shows_error(view.id) {

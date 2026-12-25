@@ -441,6 +441,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -53,6 +53,15 @@ impl LabelRuns {
     }
 }
 
+/// What the words of a label are drawn for.
+pub(super) enum WordsOf {
+    /// A screen reader says `alert` when the text appears.
+    Label {
+        alert: Option<SharedString>,
+    },
+    Button,
+}
+
 impl SceneView {
     pub(super) fn draw_label(
         &mut self,
@@ -69,7 +78,8 @@ impl SceneView {
             described.unwrap_or_else(|| self.plain(view.id, &content, &text))
         });
         let is_alert = alert.is_some();
-        let children = self.draw_words(view.id, &content, &text, slot, alert, cx);
+        let words = WordsOf::Label { alert };
+        let children = self.draw_words(view.id, &content, &text, slot, words, cx);
         let mut frame = Frame::column(children);
         frame.layout = self.words_layout(&appearance, cx);
         match label.accessibility_role {
@@ -110,14 +120,13 @@ impl SceneView {
     }
 
     /// The text of a label between its icons, for a label or button in `slot`.
-    /// A screen reader says `alert` when the text appears.
     pub(super) fn draw_words(
         &self,
         node: NodeId,
         content: &LabelContent<'_>,
         text: &str,
         slot: Slot,
-        alert: Option<SharedString>,
+        words_of: WordsOf,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let runs = self.label_runs.read(node, content, text);
@@ -129,8 +138,19 @@ impl SceneView {
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
             .letter_spacing(self.letter_spacing(content.appearance))
-            .focus_ring(self.focus_ring())
-            .when_some(alert, RichText::alert);
+            .focus_ring(self.focus_ring());
+        let mut aside = None;
+        match words_of {
+            WordsOf::Label { alert } => {
+                let (drawn, selection) = self.add_words(node, self.plain(node, content, text));
+                words = words
+                    .track_text(&drawn)
+                    .selection(selection)
+                    .when(self.has_text_cursor(), |words| words.cursor_text())
+                    .when_some(alert, RichText::alert);
+            }
+            WordsOf::Button => aside = self.add_aside(node),
+        }
         if has_link {
             words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
                 this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
@@ -165,7 +185,8 @@ impl SceneView {
         };
         let start = icon("icon_start", content.icon_start, true);
         let end = icon("icon_end", content.icon_end, false);
-        start.into_iter().chain([words]).chain(end).collect()
+        let words = start.into_iter().chain([words]).chain(end);
+        words.chain(aside).collect()
     }
 
     fn span(&self, run: &Run, content: &LabelContent<'_>) -> TextSpan {

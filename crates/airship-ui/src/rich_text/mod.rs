@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window,
+    ParentElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window,
     accesskit::{Live, Rect},
     div, hsla,
     prelude::FluentBuilder,
@@ -14,7 +14,9 @@ use gpui::{
 };
 
 use crate::focus::{clickable, control_focus};
-use element::{Drawn, RichTextElement};
+use element::RichTextElement;
+pub use element::{DrawnText, TextSelection};
+pub use layout::TextPlace;
 
 /// How a [`TextSpan`] differs from the text style around the element.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -73,6 +75,8 @@ pub struct RichText {
     focus_ring: Hsla,
     on_link: Option<LinkHandler>,
     alert: Option<SharedString>,
+    drawn: DrawnText,
+    selection: Option<TextSelection>,
 }
 
 impl RichText {
@@ -88,6 +92,8 @@ impl RichText {
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
             on_link: None,
             alert: None,
+            drawn: DrawnText::default(),
+            selection: None,
         }
     }
 
@@ -125,7 +131,20 @@ impl RichText {
         self
     }
 
-    /// Makes links interactive. The handler gets the `link` of the span.
+    /// Tells `drawn` where the words are, for an app that selects text in them.
+    pub fn track_text(mut self, drawn: &DrawnText) -> Self {
+        self.drawn = drawn.clone();
+        self
+    }
+
+    /// Shows a part of the text as selected.
+    pub fn selection(mut self, selection: impl Into<Option<TextSelection>>) -> Self {
+        self.selection = selection.into();
+        self
+    }
+
+    /// Makes links interactive. The handler gets the `link` of the span. A link that is dragged
+    /// does not open.
     pub fn on_link(
         mut self,
         handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
@@ -147,11 +166,30 @@ struct Link {
     text: String,
 }
 
+/// How far a link follows the pointer before it counts as dragged. Browsers on Windows still
+/// open it after 2 px.
+const DRAG_DISTANCE: Pixels = px(3.);
+
+/// The mouse button is down on a link.
+struct LinkPress {
+    link: usize,
+    start: Point<Pixels>,
+    is_dragged: bool,
+}
+
+impl LinkPress {
+    fn follow(&mut self, position: Point<Pixels>) {
+        let moved = position - self.start;
+        self.is_dragged |= moved.x.abs().max(moved.y.abs()) >= DRAG_DISTANCE;
+    }
+}
+
 impl RenderOnce for RichText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (links, mut spans) = join_links(self.spans);
         let pressed = window.use_keyed_state((self.id.clone(), "pressed"), cx, |_, _| None);
-        let pressed_link: Option<usize> = *pressed.read(cx);
+        let press: &Option<LinkPress> = pressed.read(cx);
+        let pressed_link = press.as_ref().map(|press| press.link);
         for (span, link) in &mut spans {
             if link.is_some() && *link == pressed_link {
                 span.style.color = span.style.pressed_color.or(span.style.color);
@@ -163,7 +201,7 @@ impl RenderOnce for RichText {
             .collect::<String>()
             .into();
 
-        let drawn = Drawn::default();
+        let drawn = self.drawn;
         let mut stops = Vec::new();
         let mut focused_link = None;
         if let Some(on_link) = &self.on_link {
@@ -210,7 +248,8 @@ impl RenderOnce for RichText {
             max_lines: self.max_lines,
             fills_height: self.fills_height,
             letter_spacing: self.letter_spacing,
-            clickable: self.on_link.is_some(),
+            link_press: self.on_link.is_some().then(|| pressed.clone()),
+            selection: self.selection,
             focused_link,
         };
         self.base
@@ -228,19 +267,27 @@ impl RenderOnce for RichText {
                 let away = pressed.clone();
                 let under = drawn.clone();
                 base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    let link = under.link_at(event.position);
-                    down.update(cx, |pressed, cx| set_pressed(pressed, link, cx));
+                    let press = under.link_at(event.position).map(|link| LinkPress {
+                        link,
+                        start: event.position,
+                        is_dragged: false,
+                    });
+                    down.update(cx, |pressed, cx| set_pressed(pressed, press, cx));
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
                     away.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                 })
                 .on_mouse_up(MouseButton::Left, move |event, window, cx| {
                     let pressed = pressed.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
-                    if let Some(link) = pressed
-                        && drawn.link_at(event.position) == pressed
+                    if let Some(mut press) = pressed
+                        && drawn.link_at(event.position) == Some(press.link)
                     {
+                        press.follow(event.position);
+                        if press.is_dragged {
+                            return;
+                        }
                         cx.stop_propagation();
-                        on_link(&links[link].target, window, cx);
+                        on_link(&links[press.link].target, window, cx);
                     }
                 })
             })
@@ -249,16 +296,17 @@ impl RenderOnce for RichText {
     }
 }
 
-/// Returns the link that was pressed before.
+/// Returns the press before this one.
 fn set_pressed(
-    pressed: &mut Option<usize>,
-    link: Option<usize>,
-    cx: &mut Context<Option<usize>>,
-) -> Option<usize> {
-    if *pressed != link {
+    pressed: &mut Option<LinkPress>,
+    press: Option<LinkPress>,
+    cx: &mut Context<Option<LinkPress>>,
+) -> Option<LinkPress> {
+    let link = |it: &Option<LinkPress>| it.as_ref().map(|it| it.link);
+    if link(pressed) != link(&press) {
         cx.notify();
     }
-    std::mem::replace(pressed, link)
+    std::mem::replace(pressed, press)
 }
 
 /// The links in `spans`, and each span with the index of the link it is part of.

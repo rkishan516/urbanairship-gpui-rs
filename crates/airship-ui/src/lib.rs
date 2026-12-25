@@ -30,7 +30,7 @@ pub use focus::is_focus_before_scope;
 pub use focus_ring::FocusRing;
 pub use modal::{DismissReason, Modal};
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
-pub use rich_text::{RichText, SpanStyle, TextSpan};
+pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 pub use round_clip::{RoundClip, round_clip};
 pub use scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub use select::{Select, SelectColors, SelectEvent, SelectOption};
