@@ -1,0 +1,378 @@
+// What the harness decides before a browser runs: where a request may go, what a flow may hold,
+// which options the SDK gets and what a recording line looks like.
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { API_HOSTS, chooseTargets, parseArguments, routeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
+import { loadFlow, resolveFlow, sdkOptions } from '../lib/flow.mjs';
+import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const MOCK = 'http://127.0.0.1:4010';
+const MOCK_RUN = {
+  mode: 'mock',
+  mock: MOCK,
+  site: 'eu',
+  origin: 'http://localhost:8080',
+  scriptHost: SCRIPT_HOSTS.eu,
+  allowHosts: ['video.example'],
+};
+const LIVE_RUN = { ...MOCK_RUN, mode: 'live', mock: null, allowHosts: [] };
+const PREFLIGHT = { 'Access-Control-Request-Method': 'POST', Origin: 'http://localhost:8080' };
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+
+function withDirectory(use) {
+  const directory = mkdtempSync(join(tmpdir(), 'web-reference-'));
+  try {
+    return use(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function flowWith(steps, config = {}) {
+  return {
+    name: 'made up',
+    config: { app_key: 'appKey0000000000000000', token: 'made-up-token', site: 'eu', ...config },
+    steps,
+  };
+}
+
+test('a mock run answers every request to one of Airship\'s API hosts itself', () => {
+  for (const host of API_HOSTS) {
+    for (const method of METHODS) {
+      const route = routeOf({ method, url: `https://${host}/api/web-channels`, headers: {} }, MOCK_RUN);
+      assert.equal(route, 'api', `${method} ${host}`);
+    }
+    const preflight = routeOf({ method: 'OPTIONS', url: `https://${host}/warp9/`, headers: PREFLIGHT }, MOCK_RUN);
+    assert.equal(preflight, 'preflight', host);
+  }
+});
+
+test('naming an API host as allowed does not let a mock run reach it', () => {
+  const targets = { ...MOCK_RUN, allowHosts: [...API_HOSTS] };
+  for (const host of API_HOSTS) {
+    const route = routeOf({ method: 'POST', url: `https://${host}/warp9/`, headers: {} }, targets);
+    assert.equal(route, 'api', host);
+  }
+  assert.throws(() => parseArguments(['--flow', 'f', '--out', 'o', '--allow-host', 'aswpapieu.com']), /never reaches/);
+});
+
+test('a mock run blocks every host it was not told about', () => {
+  const urls = [
+    'https://example.com/pixel.gif',
+    'https://api.example.org/v1/collect',
+    'https://sub.aswpapieu.com.example/api/web-channels',
+    'http://192.0.2.1/',
+    'not a url',
+  ];
+  for (const url of urls) assert.equal(routeOf({ method: 'GET', url, headers: {} }, MOCK_RUN), 'blocked', url);
+});
+
+test('a mock run loads the SDK script and sends nothing to the host it comes from', () => {
+  const script = `https://${SCRIPT_HOSTS.eu}/notify/v2/ua-sdk.min.js`;
+  assert.equal(routeOf({ method: 'GET', url: script, headers: {} }, MOCK_RUN), 'script');
+  assert.equal(routeOf({ method: 'POST', url: script, headers: {} }, MOCK_RUN), 'blocked');
+  assert.equal(routeOf({ method: 'GET', url: script.replace('https:', 'http:'), headers: {} }, MOCK_RUN), 'blocked');
+  const other = `https://${SCRIPT_HOSTS.us}/notify/v2/ua-sdk.min.js`;
+  assert.equal(routeOf({ method: 'GET', url: other, headers: {} }, MOCK_RUN), 'blocked');
+});
+
+test('the page, the mock, an allowed host and a data URL each get their own route', () => {
+  const route = (method, url, headers = {}) => routeOf({ method, url, headers }, MOCK_RUN);
+  assert.equal(route('GET', 'http://localhost:8080/push-worker.js'), 'page');
+  assert.equal(route('POST', `${MOCK}/audience-check`), 'mock');
+  assert.equal(route('OPTIONS', `${MOCK}/audience-check`, PREFLIGHT), 'preflight');
+  assert.equal(route('GET', `${MOCK}/images/harbor.png`), 'mock');
+  assert.equal(route('GET', 'https://video.example/embed/abc'), 'allowed');
+  assert.equal(route('GET', 'data:text/plain,hello'), 'internal');
+  assert.equal(route('GET', 'http://localhost:9999/'), 'blocked');
+});
+
+test('a live run lets every request through and tells the API hosts from the rest', () => {
+  const route = (method, url) => routeOf({ method, url, headers: {} }, LIVE_RUN);
+  assert.equal(route('POST', 'https://aswpapieu.com/api/web-channels'), 'api');
+  assert.equal(route('GET', 'https://example.com/picture.png'), 'other');
+  assert.equal(route('GET', `https://${SCRIPT_HOSTS.eu}/notify/v2/ua-sdk.min.js`), 'script');
+  assert.equal(route('GET', 'http://localhost:8080/'), 'page');
+});
+
+test('the defaults are the window of the desktop app', () => {
+  const options = parseArguments(['--flow', 'flow.json', '--out', 'out', '--mock', `${MOCK}/`]);
+  assert.deepEqual(options.viewport, { width: 480, height: 640 });
+  assert.equal(options.origin, 'http://localhost:8080');
+  assert.equal(options.background, '#1f2329');
+  assert.equal(options.colorScheme, 'light');
+  assert.equal(options.mock, MOCK);
+  assert.equal(options.live, false);
+});
+
+test('the arguments set the viewport, the origin, the colour scheme and the SDK options', () => {
+  const options = parseArguments([
+    '--flow', 'flow.json', '--out', 'out', '--live',
+    '--viewport', '800x600',
+    '--origin', 'http://tauri.localhost/some/page',
+    '--color-scheme', 'dark',
+    '--background', '#ffffff',
+    '--allow-host', 'Video.Example',
+    '--sdk-options', '{"components":{"inAppAutomation":{"matchBrowserDarkMode":false}}}',
+  ]);
+  assert.deepEqual(options.viewport, { width: 800, height: 600 });
+  assert.equal(options.origin, 'http://tauri.localhost');
+  assert.equal(options.colorScheme, 'dark');
+  assert.equal(options.background, '#ffffff');
+  assert.deepEqual(options.allowHosts, ['video.example']);
+  assert.deepEqual(options.sdkOptions, { components: { inAppAutomation: { matchBrowserDarkMode: false } } });
+  assert.equal(options.live, true);
+});
+
+test('arguments that cannot be run are refused with the reason', () => {
+  const refused = (argv, reason) => assert.throws(() => parseArguments(argv), reason, argv.join(' '));
+  refused(['--out', 'o', '--live'], /--flow is missing/);
+  refused(['--flow', 'f', '--live'], /--out is missing/);
+  refused(['--flow', 'f', '--out', 'o', '--mock', MOCK, '--live'], /exclude each other/);
+  refused(['--flow', 'f', '--out', 'o', '--viewport', '480'], /--viewport/);
+  refused(['--flow', 'f', '--out', 'o', '--color-scheme', 'sepia'], /--color-scheme/);
+  refused(['--flow', 'f', '--out', 'o', '--site', 'asia'], /--site/);
+  refused(['--flow', 'f', '--out', 'o', '--mock', 'ftp://127.0.0.1/'], /--mock is not an http URL/);
+  refused(['--flow', 'f', '--out', 'o', '--origin', 'nowhere'], /--origin is not a URL/);
+  refused(['--flow', 'f', '--out', 'o', '--sdk-options', '{'], /--sdk-options is not JSON/);
+  refused(['--flow', 'f', '--out'], /--out needs a value/);
+  refused(['--flow', 'f', '--out', 'o', '--fast'], /unknown argument --fast/);
+});
+
+test('the usage names every argument the tool reads', () => {
+  const flags = [
+    '--flow', '--out', '--mock', '--live', '--site', '--origin', '--background', '--viewport', '--color-scheme',
+    '--allow-host', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--strict',
+  ];
+  for (const flag of flags) assert.ok(USAGE.includes(flag), flag);
+  assert.equal(parseArguments(['--help']).help, true);
+});
+
+test('a flow that names a real site runs only when told against what', () => {
+  const real = { site: 'eu' };
+  assert.throws(() => chooseTargets({ live: false }, real), /--mock URL .* or --live/);
+  assert.deepEqual(chooseTargets({ live: false, mock: MOCK }, real), { mode: 'mock', mock: MOCK, site: 'eu' });
+  assert.deepEqual(chooseTargets({ live: true }, { site: 'us' }), { mode: 'live', mock: null, site: 'us' });
+});
+
+test('a flow whose site is a mock URL runs against that mock and never live', () => {
+  const mocked = { site: `${MOCK}/` };
+  assert.deepEqual(chooseTargets({ live: false }, mocked), { mode: 'mock', mock: MOCK, site: 'eu' });
+  assert.deepEqual(chooseTargets({ live: false, site: 'us' }, mocked), { mode: 'mock', mock: MOCK, site: 'us' });
+  assert.throws(() => chooseTargets({ live: true }, mocked), /--live needs a flow whose site is eu or us/);
+});
+
+test('names in ${} are filled in from the environment, wherever they stand', () => {
+  const flow = resolveFlow(
+    flowWith([{ op: 'contact.identify', id: '${TEST_USER}' }, { op: 'event', name: 'app_opened', properties: { who: ['${TEST_USER}'] } }], {
+      app_key: '${APP_KEY}',
+    }),
+    { TEST_USER: 'user-1', APP_KEY: 'appKey0000000000000000' },
+  );
+  assert.equal(flow.config.app_key, 'appKey0000000000000000');
+  assert.equal(flow.steps[0].id, 'user-1');
+  assert.deepEqual(flow.steps[1].properties, { who: ['user-1'] });
+});
+
+test('a flow does not start while a name it needs is not set, and says which', () => {
+  const flow = flowWith([{ op: 'contact.identify', id: '${TEST_USER}' }], { app_key: '${APP_KEY}', token: '${TOKEN}' });
+  assert.throws(() => resolveFlow(flow, { TOKEN: '' }), (error) => {
+    for (const name of ['APP_KEY', 'TOKEN', 'TEST_USER']) assert.ok(error.message.includes(name), name);
+    return true;
+  });
+});
+
+test('an unknown op stops the flow before it starts and is named', () => {
+  const flow = flowWith([{ op: 'create' }, { op: 'channel.rename', to: 'x' }]);
+  assert.throws(() => resolveFlow(flow, {}), /step 1: unknown op "channel.rename"/);
+});
+
+test('a step that lacks a member, a wait for something unknown and an unknown key are named', () => {
+  const flow = flowWith([
+    { op: 'locale.set', language: 'en' },
+    { op: 'wait_for', what: 'banner' },
+    { op: 'key', key: 'F5' },
+    { op: 'type', label: 'Email' },
+  ]);
+  assert.throws(() => resolveFlow(flow, {}), (error) => {
+    assert.match(error.message, /step 0 \(locale\.set\): "country" is missing/);
+    assert.match(error.message, /step 1 \(wait_for\): "what" is "banner"/);
+    assert.match(error.message, /step 2 \(key\): "F5" is not one of/);
+    assert.match(error.message, /step 3 \(type\): "text" is missing/);
+    return true;
+  });
+});
+
+test('a site that is neither eu, us nor a URL is refused', () => {
+  assert.throws(() => resolveFlow(flowWith([], { site: 'asia' }), {}), /config\.site is "asia"/);
+  assert.equal(resolveFlow(flowWith([], { site: 'us' }), {}).config.site, 'us');
+  assert.equal(resolveFlow(flowWith([], { site: `${MOCK}/` }), {}).config.site, `${MOCK}/`);
+});
+
+test('the desktop flow of this directory loads and makes the options the desktop app passes', () => {
+  const env = { AIRSHIP_APP_KEY: 'appKey0000000000000000', AIRSHIP_TOKEN: 'made-up-token', AIRSHIP_SITE: 'eu', TEST_USER: 'user-1' };
+  const flow = loadFlow(join(HERE, '..', 'flows', 'desktop-flow.json'), env);
+  assert.equal(flow.steps.length, 24);
+  assert.equal(flow.steps.find((step) => step.op === 'contact.identify').id, 'user-1');
+  assert.deepEqual(sdkOptions(flow.config), {
+    appKey: 'appKey0000000000000000',
+    token: 'made-up-token',
+    appVersion: flow.config.app_version,
+    enabledFeatures: ['contacts', 'tags_and_attributes'],
+    components: { inAppAutomation: { enabled: true, startInPausedState: true } },
+    debug: false,
+  });
+  assert.throws(() => loadFlow(join(HERE, '..', 'flows', 'desktop-flow.json'), {}), /AIRSHIP_APP_KEY/);
+});
+
+test('a flow file that is not JSON is an error that names the file', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'broken.json');
+    writeFileSync(file, '{ "name": ');
+    assert.throws(() => loadFlow(file, {}), (error) => error.message.includes('broken.json'));
+  });
+});
+
+test('SDK options leave out what the flow does not set and merge extra ones into a component', () => {
+  const plain = sdkOptions({ app_key: 'k', token: 't', app_version: '1.0.0' });
+  assert.deepEqual(plain, { appKey: 'k', token: 't', appVersion: '1.0.0', debug: false });
+  const merged = sdkOptions(
+    { app_key: 'k', token: 't', in_app_automation: { enabled: true, start_paused: false } },
+    { components: { inAppAutomation: { displayIntervalMs: 4000 } }, dataCollectionOptInEnabled: true },
+  );
+  assert.deepEqual(merged.components, {
+    inAppAutomation: { enabled: true, startInPausedState: false, displayIntervalMs: 4000 },
+  });
+  assert.equal(merged.dataCollectionOptInEnabled, true);
+});
+
+test('a recording line holds the request and its answer in the shared format', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'requests.jsonl');
+    const recorder = new Recorder({ file, recorder: 'web', token: 'made-up-token', startedAt: Date.now() });
+    const seq = recorder.begin({
+      method: 'POST',
+      url: 'https://aswpapieu.com/api/web-channels?tag=a&tag=b&name=caf%C3%A9',
+      headers: [{ name: 'Content-Type', value: 'application/json' }, { name: 'X-UA-Appkey', value: 'appKey0000000000000000' }],
+      body: Buffer.from('{"channel":{"device_type":"web"}}'),
+    });
+    recorder.finish(seq, { status: 201, headers: { 'Content-Type': 'application/json' }, body: Buffer.from('{"ok":true}') });
+    recorder.close();
+    const [line] = readRecording(file);
+    assert.deepEqual(Object.keys(line), [
+      'seq', 't_ms', 'recorder', 'method', 'url', 'path', 'query', 'headers', 'body', 'status', 'response_headers', 'response_body',
+    ]);
+    assert.equal(line.seq, 1);
+    assert.equal(line.recorder, 'web');
+    assert.equal(line.path, '/api/web-channels');
+    assert.deepEqual(line.query, { tag: 'b', name: 'café' });
+    assert.deepEqual(line.headers, { 'content-type': 'application/json', 'x-ua-appkey': 'appKey0000000000000000' });
+    assert.deepEqual(line.body, { channel: { device_type: 'web' } });
+    assert.equal(line.status, 201);
+    assert.deepEqual(line.response_headers, { 'content-type': 'application/json' });
+    assert.deepEqual(line.response_body, { ok: true });
+    assert.equal(typeof line.t_ms, 'number');
+  });
+});
+
+test('a body that is not JSON is recorded as text or base64, and an empty one as null', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'requests.jsonl');
+    const recorder = new Recorder({ file, recorder: 'web', token: '', startedAt: Date.now() });
+    const bodies = [Buffer.from('plain words'), Buffer.from([0xff, 0xfe, 0x00, 0x01]), Buffer.alloc(0), undefined];
+    for (const body of bodies) recorder.finish(recorder.begin({ method: 'POST', url: 'http://127.0.0.1:1/x', headers: {}, body }), { status: 200 });
+    recorder.close();
+    const recorded = readRecording(file).map((line) => line.body);
+    assert.deepEqual(recorded, [{ text: 'plain words' }, { base64: '//4AAQ==' }, null, null]);
+  });
+});
+
+test('lines stand in the order the requests started, and a request without an answer has status null', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'requests.jsonl');
+    const recorder = new Recorder({ file, recorder: 'web', token: '', startedAt: Date.now() });
+    const first = recorder.begin({ method: 'GET', url: 'http://127.0.0.1:1/first', headers: {} });
+    const second = recorder.begin({ method: 'GET', url: 'http://127.0.0.1:1/second', headers: {} });
+    const third = recorder.begin({ method: 'GET', url: 'http://127.0.0.1:1/third', headers: {} });
+    recorder.finish(second, { status: 200 });
+    assert.equal(readFileSync(file, 'utf8'), '', 'the second line waits for the first');
+    recorder.finish(first, { status: 404 });
+    assert.deepEqual(readRecording(file).map((line) => line.path), ['/first', '/second']);
+    recorder.close();
+    const lines = readRecording(file);
+    assert.deepEqual(lines.map((line) => [line.seq, line.path, line.status]), [[1, '/first', 404], [2, '/second', 200], [3, '/third', null]]);
+    assert.equal(third, 3);
+  });
+});
+
+test('the SDK token and the value of an authorization header never reach a recording', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'requests.jsonl');
+    const token = 'made up/token+1';
+    const recorder = new Recorder({ file, recorder: 'web', token, startedAt: Date.now() });
+    const seq = recorder.begin({
+      method: 'POST',
+      url: `https://aswpapieu.com/api/web-channels?token=${encodeURIComponent(token)}`,
+      headers: { Authorization: `Bearer ${token}`, 'X-Other': `seen ${token}` },
+      body: Buffer.from(JSON.stringify({ note: `the token is ${token}`, basic: Buffer.from(token).toString('base64') })),
+    });
+    recorder.finish(seq, { status: 401, headers: { Authorization: 'Bearer another-secret' }, body: Buffer.from(`no ${token} here`) });
+    recorder.close();
+    const text = readFileSync(file, 'utf8');
+    for (const spelling of [token, encodeURIComponent(token), Buffer.from(token).toString('base64'), 'another-secret']) {
+      assert.ok(!text.includes(spelling), spelling);
+    }
+    const [line] = readRecording(file);
+    assert.equal(line.headers.authorization, '<redacted>');
+    assert.equal(line.response_headers.authorization, '<redacted>');
+    assert.equal(line.headers['x-other'], 'seen <token>');
+    assert.equal(line.query.token, '<token>');
+    assert.equal(line.body.note, 'the token is <token>');
+    assert.deepEqual(line.response_body, { text: 'no <token> here' });
+  });
+});
+
+test('a token that the server issues is not written either, where it is issued or where it is used', () => {
+  withDirectory((directory) => {
+    const file = join(directory, 'requests.jsonl');
+    const issued = 'contact-token-0123456789abcdef';
+    const recorder = new Recorder({ file, recorder: 'web', token: 'made-up-token', startedAt: Date.now() });
+    const identify = recorder.begin({ method: 'POST', url: 'https://aswpapieu.com/api/contacts/identify/v2_web', headers: {} });
+    recorder.finish(identify, {
+      status: 200,
+      body: Buffer.from(JSON.stringify({ ok: true, contact: { contact_id: 'c-1' }, token: issued, token_expires_in: 3600000 })),
+    });
+    const later = recorder.begin({
+      method: 'GET',
+      url: `https://aswpapieu.com/api/remote-data-contact/web/c-1?seen=${issued}`,
+      headers: { 'X-Echo': issued },
+    });
+    recorder.finish(later, { status: 200 });
+    recorder.close();
+    assert.ok(!readFileSync(file, 'utf8').includes(issued));
+    const lines = readRecording(file);
+    assert.equal(lines[0].response_body.token, '<issued token>');
+    assert.equal(lines[0].response_body.token_expires_in, 3600000);
+    assert.equal(lines[1].headers['x-echo'], '<issued token>');
+    assert.equal(lines[1].query.seen, '<issued token>');
+    assert.ok(!JSON.stringify(recorder.lines()).includes(issued));
+  });
+});
+
+test('a redactor that the harness shares with its recorder hides an issued token in the other outputs too', () => {
+  withDirectory((directory) => {
+    const redact = redactor('made-up-token');
+    const recorder = new Recorder({ file: join(directory, 'requests.jsonl'), recorder: 'web', redact, startedAt: Date.now() });
+    const seq = recorder.begin({ method: 'POST', url: 'https://aswpapieu.com/api/contacts/identify/v2_web', headers: {} });
+    recorder.finish(seq, { status: 200, body: Buffer.from('{"token":"contact-token-0123456789abcdef"}') });
+    recorder.close();
+    assert.equal(redact.text('log: contact-token-0123456789abcdef and made-up-token'), 'log: <issued token> and <token>');
+    assert.deepEqual(redact.value({ note: ['contact-token-0123456789abcdef'] }), { note: ['<issued token>'] });
+  });
+});

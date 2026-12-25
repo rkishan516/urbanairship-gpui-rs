@@ -3,20 +3,25 @@
 import { closeSync, openSync, readFileSync, writeSync } from 'node:fs';
 
 /**
- * Returns a function that removes the SDK token and every `authorization` value from a value that
- * is about to be written. It works on the serialised text, so the token is caught in a URL, a
- * header, a body or an error message alike.
+ * Returns what removes the SDK token and every `authorization` value from a value that is about to
+ * be written. It works on the serialised text, so the token is caught in a URL, a header, a body
+ * or an error message alike. `add` names one more secret, learned while the run goes on.
  */
 export function redactor(token) {
-  const spellings = new Set();
-  if (token) {
-    spellings.add(token);
-    spellings.add(JSON.stringify(token).slice(1, -1));
-    spellings.add(encodeURIComponent(token));
-    spellings.add(Buffer.from(token).toString('base64'));
-  }
-  const ordered = [...spellings].filter(Boolean).sort((a, b) => b.length - a.length);
-  const text = (line) => ordered.reduce((out, spelling) => out.replaceAll(spelling, '<token>'), line);
+  const secrets = [];
+  const add = (secret, placeholder) => {
+    if (!secret || secrets.some(([spelling]) => spelling === secret)) return;
+    const spellings = new Set([
+      secret,
+      JSON.stringify(secret).slice(1, -1),
+      encodeURIComponent(secret),
+      Buffer.from(secret).toString('base64'),
+    ]);
+    for (const spelling of spellings) secrets.push([spelling, placeholder]);
+    secrets.sort((a, b) => b[0].length - a[0].length);
+  };
+  add(token, '<token>');
+  const text = (line) => secrets.reduce((out, [spelling, placeholder]) => out.replaceAll(spelling, placeholder), line);
   const value = (input) => {
     if (typeof input === 'string') return text(input);
     if (Array.isArray(input)) return input.map(value);
@@ -30,8 +35,12 @@ export function redactor(token) {
     }
     return input;
   };
-  return { text, value, line: (input) => text(JSON.stringify(value(input))) };
+  return { text, value, line: (input) => text(JSON.stringify(value(input))), add };
 }
+
+// A server hands a client a token of its own in a member of this name, as the contact token comes.
+// A shorter text is not taken for one, so that an ordinary word is not cut out of every line.
+const SHORTEST_ISSUED_TOKEN = 16;
 
 /** A body as the recording holds it: parsed JSON, `{text}`, `{base64}` or `null`. */
 export function recordedBody(bytes) {
@@ -84,9 +93,10 @@ export class Recorder {
   #lines = [];
   #written = 0;
 
-  constructor({ file, recorder, token, startedAt }) {
+  /** `redact` is a redactor to share with the caller's other outputs. Without one, `token` makes one. */
+  constructor({ file, recorder, token, redact, startedAt }) {
     this.#file = openSync(file, 'w');
-    this.#redact = redactor(token);
+    this.#redact = redact ?? redactor(token);
     this.#recorder = recorder;
     if (startedAt !== undefined) this.#started = startedAt;
   }
@@ -120,6 +130,8 @@ export class Recorder {
     entry.line.response_headers = recordedHeaders(headers);
     entry.line.response_body = replaceBody !== undefined ? replaceBody : recordedBody(body);
     Object.assign(entry.line, extra);
+    const issued = entry.line.response_body?.token;
+    if (typeof issued === 'string' && issued.length >= SHORTEST_ISSUED_TOKEN) this.#redact.add(issued, '<issued token>');
     entry.done = true;
     this.#flush(false);
   }

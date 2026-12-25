@@ -74,6 +74,9 @@ const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: true, flatten: t
 const LARGEST_RECORDED_BODY = 256 * 1024;
 const SETTLE_LIMIT_MS = 3000;
 const TARGET_WAIT_MS = 3000;
+// The SDK sends what it has queued within a second, so a run ends after it was quiet for longer.
+const END_QUIET_MS = 1500;
+const END_QUIET_LIMIT_MS = 8000;
 
 class UsageError extends Error {}
 
@@ -295,7 +298,7 @@ async function run(options) {
   const redact = redactor(flow.config.token);
   const startedAt = Date.now();
   const since = () => Date.now() - startedAt;
-  const recorder = new Recorder({ file: join(out, 'requests.jsonl'), recorder: 'web', token: flow.config.token, startedAt });
+  const recorder = new Recorder({ file: join(out, 'requests.jsonl'), recorder: 'web', redact, startedAt });
   const consoleFile = join(out, 'console.jsonl');
   writeFileSync(consoleFile, '');
   const report = {
@@ -318,6 +321,7 @@ async function run(options) {
     shots: [],
     storage: null,
     harness_errors: [],
+    end: null,
     profile_left: null,
     error: null,
   };
@@ -791,6 +795,12 @@ async function run(options) {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: event.key, code: event.code, windowsVirtualKeyCode: event.windowsVirtualKeyCode });
       return { focus: await inPage('focus') };
     },
+    // A click at a point, for what has no name to find it by, such as the shade around a modal.
+    'web.click_at': async (step) => {
+      await motionEnds();
+      await mouse(step.x, step.y);
+      return { x: step.x, y: step.y };
+    },
     'web.eval': async (step, result) => {
       const value = took(await withSdk(`async (sdk) => { ${step.expression} }`, {}, result.index, options.pendingAfter), result);
       if (step.save_as && value !== undefined) report.saved[step.save_as] = value;
@@ -854,6 +864,10 @@ async function run(options) {
       }
       result.ms = Date.now() - began;
     }
+    // What the last step started belongs to the recording, whatever the flow's last step is.
+    const endBegan = Date.now();
+    const quiet = await until(END_QUIET_LIMIT_MS, () => inFlight.size === 0 && Date.now() - lastStart >= END_QUIET_MS, 'not quiet').then(() => true, () => false);
+    report.end = { quiet, waited_ms: Date.now() - endBegan };
     report.storage = await inPage('storage').catch((error) => ({ error: firstLine(error.message) }));
     const cookies = await cdp.send('Storage.getCookies').catch(() => ({ cookies: [] }));
     if (report.storage && !report.storage.error) {

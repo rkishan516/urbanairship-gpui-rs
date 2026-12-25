@@ -29,6 +29,7 @@ export const SHARED_OPS = {
 /** Ops that only this runner knows. A flow that uses one cannot be run by the other tools. */
 export const WEB_ONLY_OPS = {
   'web.eval': ['expression'],
+  'web.click_at': ['x', 'y'],
 };
 
 const OPS = { ...SHARED_OPS, ...WEB_ONLY_OPS };
