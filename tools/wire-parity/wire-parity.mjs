@@ -9,7 +9,7 @@ import { endBrowserOf } from '../web-reference/lib/cdp.mjs';
 import { readRecording } from '../web-reference/lib/recording.mjs';
 import { compare, nothingCompared, renderText } from '../web-reference/wirediff.mjs';
 import { exitCode, flowLine, languageOf, refusedIn, runProblem } from './lib/outcome.mjs';
-import { allowListFrom, builtPrograms, CARGO_BUILD, chosenFlows, flowsFrom, parseArguments, USAGE, UsageError } from './lib/plan.mjs';
+import { allowListFrom, builtPrograms, cargoBuild, chosenFlows, flowsFrom, parseArguments, programsToBuild, USAGE, UsageError } from './lib/plan.mjs';
 import { Processes } from './lib/processes.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -153,15 +153,16 @@ function claim(out) {
   writeFileSync(join(out, SUMMARY), '{}\n');
 }
 
-function build() {
-  const { status, stdout, error } = spawnSync('cargo', CARGO_BUILD, {
+function build(names) {
+  if (names.length === 0) return {};
+  const { status, stdout, error } = spawnSync('cargo', cargoBuild(names), {
     cwd: here('../..'),
     encoding: 'utf8',
     maxBuffer: 2 ** 30,
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   if (error || status !== 0) throw new Error(`cargo could not build the programs${error ? `: ${error.message}` : ''}`);
-  return builtPrograms(stdout);
+  return builtPrograms(stdout, names);
 }
 
 async function main(argv) {
@@ -191,7 +192,7 @@ async function main(argv) {
     const out = resolve(options.out);
     claim(out);
     const given = Object.fromEntries(['mockServer', 'liveCheck', 'sceneShot'].filter((name) => options[name]).map((name) => [name, options[name]]));
-    const programs = programsFrom(Object.keys(given).length === 3 ? given : { ...build(), ...given });
+    const programs = programsFrom({ ...build(programsToBuild(chosen, given)), ...given });
     return await compareFlows({ flows: chosen, allowFor, out, programs, print, processes });
   } catch (error) {
     if (interrupted) return 130;

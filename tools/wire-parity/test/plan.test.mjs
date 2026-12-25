@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { allowListFrom, builtPrograms, chosenFlows, flowsFrom, parseArguments } from '../lib/plan.mjs';
+import { allowListFrom, builtPrograms, cargoBuild, chosenFlows, flowsFrom, parseArguments, programsToBuild } from '../lib/plan.mjs';
 
 test('the arguments name the output directory, the flows, the allow list and programs that are built already', () => {
   assert.deepEqual(parseArguments(['--out', 'runs']), { out: 'runs', flows: [] });
@@ -100,6 +100,17 @@ test('an allow list is refused when an entry gives no reason or stands under a f
   assert.throws(list([], { dekstop: [] }), /the allow list names the flow "dekstop", which does not exist/);
 });
 
+test('only the programs are built that the flows need and nobody names', () => {
+  const [plain, shown] = [{ name: 'desktop' }, { name: 'scene-form', window: true }];
+  assert.deepEqual(programsToBuild([plain], {}), ['mockServer', 'liveCheck']);
+  assert.deepEqual(programsToBuild([plain, shown], {}), ['mockServer', 'liveCheck', 'sceneShot']);
+  assert.deepEqual(programsToBuild([shown], { liveCheck: 'l.exe' }), ['mockServer', 'sceneShot']);
+  assert.deepEqual(programsToBuild([plain], { liveCheck: 'l.exe', mockServer: 'm.exe' }), []);
+  const built = cargoBuild(['mockServer', 'liveCheck']);
+  assert.ok(built.includes('airship-mock-server') && built.includes('live_check'));
+  assert.ok(!built.includes('scene_shot') && !built.includes('airship-gpui'));
+});
+
 test('the paths of the programs come from what cargo prints, whatever else it prints', () => {
   const artifact = (name, executable) => JSON.stringify({ reason: 'compiler-artifact', target: { name }, executable });
   const printed = [
@@ -110,10 +121,11 @@ test('the paths of the programs come from what cargo prints, whatever else it pr
     artifact('scene_shot', 'C:/t/debug/examples/scene_shot.exe'),
     JSON.stringify({ reason: 'build-finished', success: true }),
   ].join('\n');
-  assert.deepEqual(builtPrograms(printed), {
+  assert.deepEqual(builtPrograms(printed, ['liveCheck']), { liveCheck: 'C:/t/debug/examples/live_check.exe' });
+  assert.deepEqual(builtPrograms(printed, ['mockServer', 'liveCheck', 'sceneShot']), {
     mockServer: 'C:/t/debug/airship-mock-server.exe',
     liveCheck: 'C:/t/debug/examples/live_check.exe',
     sceneShot: 'C:/t/debug/examples/scene_shot.exe',
   });
-  assert.throws(() => builtPrograms(artifact('live_check', 'x')), /cargo named no program for airship-mock-server/);
+  assert.throws(() => builtPrograms(artifact('live_check', 'x'), ['mockServer', 'liveCheck']), /cargo named no program for airship-mock-server/);
 });

@@ -19,7 +19,7 @@ The exit code is 0 when no difference is open, 1 when one is open, and 2 when th
 ## What it needs
 
 - Node 24 and Microsoft Edge. Set `WEB_REFERENCE_EDGE` when Edge is not in its usual place.
-- A Rust toolchain. The tool builds `airship-mock-server`, `live_check` and `scene_shot` with cargo. `--mock-server FILE`, `--live-check FILE` and `--scene-shot FILE` name programs that are built already. It builds as long as one of the three is not named.
+- A Rust toolchain. The tool builds `airship-mock-server` and `live_check` with cargo, and `scene_shot` when one of the flows shows a scene. `--mock-server FILE`, `--live-check FILE` and `--scene-shot FILE` name programs that are built already, and the tool builds only what is not named. The build goes to `target` in the repository, or to the directory that `CARGO_TARGET_DIR` names. With `scene_shot` it takes about 6 GB there.
 - The network, for the script of the Web SDK. Nothing else leaves the machine: the tool gives both clients the address of a mock server and an invented key and token, whatever the environment holds.
 
 ## Options

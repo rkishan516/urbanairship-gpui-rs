@@ -297,7 +297,7 @@ Colours are written as `#rrggbbaa`. The label of a button belongs to the button 
 
 ## `run_all.py` reference
 
-`run_all.py --help` lists the options with their defaults. `run_all.py` first builds `scene_shot` with cargo, unless `--bin` or `SCENE_SHOT_BIN` in the environment names a built one. With `--mock` it also builds the mock server, unless `--mock-bin` names one.
+`run_all.py --help` lists the options with their defaults. `run_all.py` first builds `scene_shot` with cargo, unless `--bin` or `SCENE_SHOT_BIN` in the environment names a built one. With `--mock` it also builds the mock server, unless `--mock-bin` names one. The build goes to `target` in the repository, or to the directory that `CARGO_TARGET_DIR` names, and takes several GB there.
 
 `<out>/<name>/gpui` gets the pictures, the trees and the `result.json` of `scene_shot`, and `scene_shot.log` with what it printed. With `--mock` it also gets `requests.jsonl` and `mock.log`. `run_all.py` first removes what an earlier run left there. It refuses two scene files of the same name.
 
