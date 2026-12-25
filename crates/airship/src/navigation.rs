@@ -77,7 +77,7 @@ impl AppHost for NoHost {}
 ///             // Tell the window to show the page, and wait for its answer here.
 ///             return Ok(());
 ///         }
-///         Err(format!("no page at {path}"))
+///         Err("no such page")
 ///     })
 /// }
 /// ```
@@ -92,8 +92,9 @@ where
     R: Future<Output = Result<(), E>> + Send,
     E: fmt::Display,
 {
-    /// `navigate` gets the path, and fails when the router has no place for it. It runs on the
-    /// SDK's runtime, not on the UI thread.
+    /// `navigate` gets the path, and fails when the router has no place for it. The SDK logs the
+    /// error, so leave out of it what the query holds. `navigate` runs on the SDK's runtime, not on
+    /// the UI thread.
     pub fn new(base: Url, navigate: F) -> Self {
         Self { base, navigate }
     }
@@ -131,10 +132,11 @@ where
         let Some(route) = self.route(url) else {
             return false;
         };
+        let path = without_query(&route).to_owned();
         match (self.navigate)(route).await {
             Ok(()) => true,
             Err(error) => {
-                tracing::warn!(%error, url, "the router refused a path, so the URL opens outside");
+                tracing::warn!(%error, path, "the router refused a path, so the URL opens outside");
                 false
             }
         }
@@ -143,6 +145,11 @@ where
     fn base_url(&self) -> Option<&Url> {
         Some(&self.base)
     }
+}
+
+/// What may get into a log. A query or a fragment can hold a token.
+fn without_query(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or_default()
 }
 
 /// Opens URLs through the app's handler, or else through its host.
@@ -178,10 +185,10 @@ impl Links {
             return Ok(());
         }
         let base = handler.as_ref().and_then(|handler| handler.base_url());
-        let url = Url::options()
-            .base_url(base)
-            .parse(url)
-            .map_err(|error| Error::InvalidValue(format!("cannot open {url:?}: {error}")))?;
+        let url = Url::options().base_url(base).parse(url).map_err(|error| {
+            let url = without_query(url);
+            Error::InvalidValue(format!("cannot open {url:?}: {error}"))
+        })?;
         if !EXTERNAL_SCHEMES.contains(&url.scheme()) {
             return Err(Error::InvalidValue(format!(
                 "a {}: URL needs a navigation handler",
@@ -194,7 +201,34 @@ impl Links {
 
 #[cfg(test)]
 mod tests {
+    use parking_lot::Mutex;
+    use tracing::{Event, Metadata, Subscriber, field::Field, span};
+
     use super::*;
+
+    /// Collects the fields of everything that is logged.
+    struct Log(Arc<Mutex<String>>);
+
+    impl Subscriber for Log {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+
+        fn event(&self, event: &Event<'_>) {
+            event.record(&mut |field: &Field, value: &dyn fmt::Debug| {
+                self.0.lock().push_str(&format!("{field}={value:?} "));
+            });
+        }
+
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
 
     fn route(base: &str, url: &str) -> Option<String> {
         let navigate = |_| async { Ok::<(), Error>(()) };
@@ -222,6 +256,24 @@ mod tests {
             route("https://ferry.example", "https://ferry.example/cart").as_deref(),
             Some("/cart")
         );
+    }
+
+    #[tokio::test]
+    async fn neither_the_log_nor_an_error_names_the_query_of_a_url() {
+        let log = Arc::default();
+        let _logging = tracing::subscriber::set_default(Log(Arc::clone(&log)));
+        let base = Url::parse("https://ferry.example/app").expect("base url");
+        let router = RouterNavigation::new(base, |_| async { Err::<(), _>("no such page") });
+        let url = "https://ferry.example/app/orders/17?token=abc#pay";
+        assert!(!router.open_url(url, true).await);
+
+        let links = Links::new(Arc::new(NoHost));
+        let opened = links.open("/orders/17?token=abc#pay", true).await;
+        let error = opened.expect_err("nothing says where the path starts");
+        for text in [log.lock().clone(), error.to_string()] {
+            assert!(text.contains("/orders/17"), "{text}");
+            assert!(!text.contains("token") && !text.contains("pay"), "{text}");
+        }
     }
 
     #[tokio::test]
