@@ -324,7 +324,7 @@ fn a_highlight_has_the_corners_that_the_layout_gives_it(cx: &mut TestAppContext)
             "color": hex("#ffee00"), "corner_radius": 4,
         } } },
     });
-    let mut scene = Scene::settled(cx, full(column(vec![label])));
+    let scene = Scene::settled(cx, full(column(vec![label])));
     let (quads, scale) = scene
         .cx
         .update(|window, _| (window.painted_quads(), window.scale_factor()));
@@ -346,7 +346,7 @@ fn raised_and_lowered_words_are_where_a_browser_puts_them(cx: &mut TestAppContex
                 "styles": ["underlined"],
             },
         });
-        let mut scene = Scene::settled(cx, full(column(vec![label])));
+        let scene = Scene::settled(cx, full(column(vec![label])));
         let (lines, scale) = scene
             .cx
             .update(|window, _| (window.painted_underlines(), window.scale_factor()));
