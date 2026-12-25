@@ -121,7 +121,7 @@ async fn edits_that_nothing_can_join_do_not_wait() {
 #[tokio::test]
 async fn edits_of_one_group_keep_the_order_of_the_app_and_collapse_as_on_the_web() {
     type Edit = (&'static str, &'static [&'static str]);
-    let cases: [(&[Edit], Value, &[&str]); 7] = [
+    let cases: [(&[Edit], Value, &[&str]); 9] = [
         (
             &[("add", &["b", "a", "b"])],
             json!({ "add": { "device": ["b", "a"] } }),
@@ -141,6 +141,16 @@ async fn edits_of_one_group_keep_the_order_of_the_app_and_collapse_as_on_the_web
             &[("add", &["b", "a"]), ("set", &["d", "c"])],
             json!({ "set": { "device": ["d", "c"] } }),
             &["c", "d"],
+        ),
+        (
+            &[("add", &["a"]), ("set", &[])],
+            json!({ "set": { "device": [] } }),
+            &[],
+        ),
+        (
+            &[("remove", &["a", "b"]), ("add", &["a"])],
+            json!({ "add": { "device": ["a"] }, "remove": { "device": ["b"] } }),
+            &["a"],
         ),
         (
             &[("set", &["a", "b"]), ("set", &["b", "a"])],
@@ -453,4 +463,15 @@ async fn edits_need_the_tags_feature_and_turning_it_off_forgets_them() {
     session.pass(3600).await;
     assert_eq!(session.sent(CHANNEL_EDITS).len(), 0);
     assert_eq!(session.sent("/api/contacts/anon").len(), 0);
+}
+
+#[tokio::test]
+async fn an_edit_of_the_contact_is_refused_for_the_contacts_first() {
+    let session = Session::new();
+    let privacy = &session.harness.context.privacy;
+    privacy
+        .disable([Feature::Contacts, Feature::TagsAndAttributes])
+        .unwrap();
+    let edit = session.identity.contact.edit_tags().add("crm", ["a"]);
+    assert_eq!(edit.apply(), Err(Error::FeatureDisabled(Feature::Contacts)));
 }
