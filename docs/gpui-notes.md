@@ -234,8 +234,13 @@ img("https://example.com/red.png")     // through the app's http client
   card, 16384 pixels with Direct3D 11. (S)
 - GPUI frees an image on the graphics card when its last `Arc` is gone and no frame shows it. (S)
   `cx.drop_image(image, Some(window))` does that at once. `RemoteImage` uses it.
-- A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
-  the texture atlas. GPUI's `img` has the same fringe. (W)
+- GPUI packs images side by side into one texture and smooths each pixel with those next to it. An
+  image that is drawn larger than it is takes colours of other images at its edges, also with `img`.
+  (W) `RemoteImage` repeats the outermost pixels of each copy once around it. (T)
+- `window.paint_image(bounds, image_bounds, ..)` cuts an image between two of its own pixels, so the
+  rest is up to half a pixel of the image aside. `RemoteImage` paints the whole image under a content
+  mask, unless a corner is round. The edges of a mask go outwards to whole device pixels, and the
+  last digits of a whole one are enough for the next. (S, W)
 
 ## Animation
 

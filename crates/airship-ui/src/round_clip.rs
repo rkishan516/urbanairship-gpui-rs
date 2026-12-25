@@ -51,7 +51,7 @@ impl RoundedRect {
         Self { bounds, radii }
     }
 
-    fn is_square(&self) -> bool {
+    pub fn is_square(&self) -> bool {
         self.radii == Corners::default()
     }
 

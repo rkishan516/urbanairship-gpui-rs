@@ -359,20 +359,10 @@ impl Render for RemoteImage {
             let mut rounded = gpui::Style::default();
             rounded.corner_radii.refine(&corners);
             let radii = rounded.corner_radii.to_pixels(window.rem_size());
-            let scale = window.scale_factor();
-            let placed = area.pixels(fit.place(area.exact, natural), scale);
+            let placed = area.pixels(fit.place(area.exact, natural), window.scale_factor());
             let outline = RoundedRect::new(area.painted, radii);
-            let Some(shown) = round_clip::picture(outline, placed) else {
-                return;
-            };
-            let drawn = placed.size.map(|side| f32::from(side) * scale);
-            for copy in copies.for_size(drawn).iter().cloned() {
-                // Fails if the graphics card takes no texture of this size.
-                let painted =
-                    window.paint_image(shown.bounds, placed, shown.radii, copy, frame, false);
-                if painted.is_ok() {
-                    break;
-                }
+            if let Some(shown) = round_clip::picture(outline, placed) {
+                copies.paint(frame, placed, shown, window);
             }
         }))
     }
@@ -415,14 +405,14 @@ mod tests {
     }
 
     /// The widths in pixels of the copies that the graphics card has.
-    fn on_the_card(image: &Entity<RemoteImage>, cx: &mut VisualTestContext) -> Vec<i32> {
+    fn on_the_card(image: &Entity<RemoteImage>, cx: &mut VisualTestContext) -> Vec<f32> {
         image.update_in(cx, |image, window, _| {
             let Load::Ready(picture) = &image.load else {
                 return Vec::new();
             };
             let copies = picture.loaded.copies.iter();
             let on_it = copies.filter(|copy| window.has_image_frame_atlas_entry(copy.id, 0));
-            on_it.map(|copy| copy.size(0).width.into()).collect()
+            on_it.map(|copy| copies::size_in(copy, 0).width).collect()
         })
     }
 
@@ -433,7 +423,7 @@ mod tests {
         let natural = size(px(7360.), px(4912.));
         assert_eq!(photo, (ImageState::Ready, Some(natural)));
         // The test window has two pixels for each logical one, so it takes 960.
-        assert_eq!(on_the_card(&image, cx), [1840]);
+        assert_eq!(on_the_card(&image, cx), [1840.]);
     }
 
     #[gpui::test]
@@ -442,7 +432,7 @@ mod tests {
         let logo = br#"<svg xmlns="http://www.w3.org/2000/svg" width="576" height="92"/>"#;
         let (image, cx) = show(logo, 289.5, cx);
         // An image that keeps its proportions in 92 pixels takes the copy of 576 pixels.
-        assert_eq!(on_the_card(&image, cx), [1152]);
+        assert_eq!(on_the_card(&image, cx), [1152.]);
     }
 
     #[derive(Clone, Default)]
