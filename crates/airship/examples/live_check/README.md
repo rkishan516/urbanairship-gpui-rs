@@ -63,32 +63,31 @@ That run prints a table like this one:
 
 ```text
 live_check: flow desktop-flow, 24 steps, against mock server at http://127.0.0.1:8400, as a fresh install
- #  op                    result      ms  http           note
-    (start)                               200            sent by the SDK on its own when it started
- 0  privacy.disable       ok           6  -              enabled: tags_and_attributes, contacts
- 1  privacy.enable        ok           9  -              enabled: tags_and_attributes, contacts
- 2  create                ok          47  201 200x2 304  channel f7c02796-3313-41ac-8eea-a2f179083690
- 3  contact.reset         ok          24  200x2 304
- 4  privacy.enable        ok          14  -              enabled: tags_and_attributes, contacts
- 5  contact.identify      ok          11  200x2 304
- 6  contact.attributes    ok           5  200
- 7  locale.set            ok           5  200x3
- 8  channel.tags          ok          13  200
- 9  channel.id            ok           0  -              f7c02796-3313-41ac-8eea-a2f179083690
-10  privacy.enable        ok           7  200x2          enabled: in_app_automation, tags_and_attributes, contacts, analytics
+ #  op                    result      ms  http       note
+ 0  privacy.disable       ok           4  -          enabled: tags_and_attributes, contacts
+ 1  privacy.enable        ok          21  -          enabled: tags_and_attributes, contacts
+ 2  create                ok         225  201 200x3  channel ddaa2d0f-3172-4914-bf04-ebdea20b8134
+ 3  contact.reset         ok           8  200x2 304
+ 4  privacy.enable        ok           3  -          enabled: tags_and_attributes, contacts
+ 5  contact.identify      ok           9  200
+ 6  contact.attributes    ok           6  -
+ 7  locale.set            ok          20  200x3
+ 8  channel.tags          ok           3  -
+ 9  channel.id            ok           0  -          ddaa2d0f-3172-4914-bf04-ebdea20b8134
+10  privacy.enable        ok           8  200x3      enabled: in_app_automation, tags_and_attributes, contacts, analytics
 11  iaa.display_delegate  ok           0  -
 12  iaa.paused            ok           0  -
 13  screen                ok           0  -
-14  event                 ok          20  -
-15  wait_for              ok        1148  200x2
-16  wait_for              FAILED   10026  -              no in-app message came up within 10000 ms (schedules: 1 executing, 7 idle)
-17  shot                  skipped      0  -              needs a window
-18  click                 skipped      0  -              needs a window
-19  type                  skipped      0  -              needs a window
-20  key                   skipped      0  -              needs a window
-21  wait                  ok         505  -
-22  data_collection       ok          30  200x2          nothing is enabled
-23  privacy.disable       ok           7  -              nothing is enabled
+14  event                 ok          16  -
+15  wait_for              ok        1131  200
+16  wait_for              FAILED   10000  -          no in-app message came up within 10000 ms (schedules: 1 executing, 7 idle)
+17  shot                  skipped      0  -          needs a window
+18  click                 skipped      0  -          needs a window
+19  type                  skipped      0  -          needs a window
+20  key                   skipped      0  -          needs a window
+21  wait                  ok         512  -
+22  data_collection       ok          91  200x2      nothing is enabled
+23  privacy.disable       ok           3  -          nothing is enabled
 
 4 of the 24 steps need a window and were skipped
 1 step failed:
@@ -96,8 +95,8 @@ live_check: flow desktop-flow, 24 steps, against mock server at http://127.0.0.1
 no in-app message was handed over for display
   in the embedded view home_hero: 690b91b4-fbe4-5ce6-a011-2becebf3151a "Home hero"
   schedules in the engine after the last step: 8 idle
-the project serves 8 automations in 6 answers with remote data: 6 messages, of which this SDK can display 6
-22 requests recorded; 15 files in live-check-out
+the project serves 8 automations in 5 answers with remote data: 6 messages, of which this SDK can display 6
+17 requests recorded; 14 files in live-check-out
 ```
 
 | Column | Meaning |
@@ -122,7 +121,7 @@ The lines below the table hold these facts:
 
 Most calls into the SDK return before the SDK sends anything. After each step, the tool therefore waits until the SDK has neither started nor finished a request for 150 ms. It waits for 5 seconds at most. The tool does not wait after `wait`, after `wait_for`, or after a step that needs a window.
 
-A request that starts later belongs to the step that runs at that time. Analytics gathers events for half a second before it sends them. In the table above, the event of step 14 leaves during step 15.
+A request that starts later belongs to the step that runs at that time. The SDK gathers events for half a second before it sends them, and edits of tags, attributes, and subscription lists as well. In the table above, the edits of steps 6 and 8 leave during step 10, and the event of step 14 leaves during step 15.
 
 ## Write a flow file
 

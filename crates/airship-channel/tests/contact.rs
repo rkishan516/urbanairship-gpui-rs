@@ -214,7 +214,7 @@ async fn a_refused_identify_is_dropped_with_the_edits_that_depended_on_it() {
     assert_eq!(outcome.unwrap_err().status(), Some(400));
     session.recover();
     add_tag(&session, "for-anon");
-    settle().await;
+    session.pass(1).await;
     assert_eq!(contact.named_user_id(), None);
     assert_eq!(session.bodies(ANON), [tagged("for-anon")]);
     assert_eq!(session.trace(), ["identify", "POST /api/contacts/anon"]);

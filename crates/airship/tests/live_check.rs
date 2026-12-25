@@ -406,6 +406,7 @@ async fn a_request_is_listed_under_the_step_that_set_it_off() {
             {"op": "contact.identify", "id": "${TEST_USER}"},
             {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
             {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+            {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
             {"op": "locale.set", "language": "en", "country": "GB"},
         ]),
     );
@@ -427,18 +428,19 @@ async fn a_request_is_listed_under_the_step_that_set_it_off() {
     };
     let channel = bench.server.channels()[0].id.clone();
     let contact = bench.server.named_users()[USER].clone();
+    // Edits wait for others to join them, so they leave during the wait.
     assert!(
-        caused(2).contains(&format!("POST /api/contacts/{contact}")),
+        caused(4).contains(&format!("POST /api/contacts/{contact}")),
         "{}",
         run.printed
     );
     assert!(
-        caused(3).contains(&format!("PUT /api/channels/sdk/batch/{channel}")),
+        caused(4).contains(&format!("PUT /api/channels/sdk/batch/{channel}")),
         "{}",
         run.printed
     );
     assert!(
-        caused(4).contains(&format!("PUT /api/web-channels/{channel}")),
+        caused(5).contains(&format!("PUT /api/web-channels/{channel}")),
         "{}",
         run.printed
     );

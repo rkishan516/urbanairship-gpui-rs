@@ -57,7 +57,7 @@ async fn edits_made_before_the_channel_exists_go_out_as_one_request() {
         .unwrap();
 
     channel.create().await.unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS),
         [json!({
@@ -81,6 +81,40 @@ async fn edits_made_before_the_channel_exists_go_out_as_one_request() {
             ],
         })]
     );
+}
+
+/// The Web SDK 2.25.2 does the same with edits that follow each other within 500 ms.
+#[tokio::test]
+async fn edits_in_a_row_go_out_together_half_a_second_after_the_last() {
+    let session = Session::with_channel().await;
+    let (channel, contact) = (&session.identity.channel, &session.identity.contact);
+    for tag in ["a", "b", "c"] {
+        session.pass_ms(300).await;
+        channel.edit_tags().add("device", [tag]).apply().unwrap();
+        contact.edit_tags().add("crm", [tag]).apply().unwrap();
+    }
+    session.pass_ms(499).await;
+    assert_eq!(session.trace(), Vec::<String>::new());
+
+    session.pass_ms(1).await;
+    let all = |group: &str| json!({ "tags": { "add": { group: ["a", "b", "c"] } } });
+    assert_eq!(session.bodies(CHANNEL_EDITS), [all("device")]);
+    assert_eq!(session.bodies("/api/contacts/anon"), [all("crm")]);
+}
+
+#[tokio::test]
+async fn edits_that_nothing_can_join_do_not_wait() {
+    let session = Session::with_channel().await;
+    let (channel, contact) = (&session.identity.channel, &session.identity.contact);
+    channel.edit_tags().add("device", ["a"]).apply().unwrap();
+    contact.edit_tags().add("crm", ["a"]).apply().unwrap();
+    contact.identify("ann").await.unwrap();
+    assert_eq!(session.trace(), ["POST /api/contacts/anon", "identify"]);
+
+    contact.edit_tags().add("crm", ["b"]).apply().unwrap();
+    session.identity.flush().await.unwrap();
+    assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
+    assert_eq!(session.sent("/api/contacts/contact-ann").len(), 1);
 }
 
 /// The requests are the ones of the Web SDK 2.25.2 for the same calls.
@@ -146,7 +180,7 @@ async fn edits_of_one_group_keep_the_order_of_the_app_and_collapse_as_on_the_web
             editor.apply().unwrap();
         }
         channel.create().await.unwrap();
-        settle().await;
+        session.pass(1).await;
         let sent = session.bodies(CHANNEL_EDITS);
         assert_eq!(sent, [json!({ "tags": expected })], "{edits:?}");
         let known = session.identity.device_tags();
@@ -194,7 +228,7 @@ async fn json_attributes_are_kept_per_instance() {
         .remove_json("booking", "44")
         .apply()
         .unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS)[0]["attributes"],
         json!([
@@ -245,7 +279,7 @@ async fn one_invalid_edit_rejects_the_whole_batch() {
             "case {index}: {outcome:?}"
         );
     }
-    settle().await;
+    session.pass(1).await;
     assert_eq!(session.bodies(CHANNEL_EDITS), Vec::<Value>::new());
 }
 
@@ -271,9 +305,9 @@ async fn undelivered_edits_are_retried_and_absorb_later_ones() {
     let channel = &session.identity.channel;
     session.answer(CHANNEL_EDITS, 429, json!({}));
     channel.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     channel.edit_tags().add("g", ["b"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(session.sent(CHANNEL_EDITS).len(), 1);
 
     session.recover();
@@ -299,7 +333,8 @@ async fn an_edit_made_while_another_is_in_flight_is_not_lost() {
     });
     let channel = &session.identity.channel;
     channel.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS),
         [
@@ -323,7 +358,8 @@ async fn a_contact_edit_made_while_another_is_in_flight_is_not_lost() {
     });
     let contact = &session.identity.contact;
     contact.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies("/api/contacts/anon"),
         [
@@ -340,10 +376,10 @@ async fn refused_edits_are_dropped() {
     let channel = &session.identity.channel;
     session.answer(CHANNEL_EDITS, 400, json!({}));
     channel.edit_tags().add("g", ["a"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     session.recover();
     channel.edit_tags().add("g", ["b"]).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
     assert_eq!(
         session.bodies(CHANNEL_EDITS)[1],
         json!({ "tags": { "add": { "g": ["b"] } } })
@@ -365,7 +401,7 @@ async fn edits_survive_a_restart() {
         .unwrap();
     let lists = identity.contact.subscriptions().edit();
     lists.subscribe("news", Scope::App).apply().unwrap();
-    settle().await;
+    session.pass(1).await;
 
     let session = session.restart().await;
     settle().await;
@@ -395,7 +431,7 @@ async fn edits_need_the_tags_feature_and_turning_it_off_forgets_them() {
         .set("k", "v")
         .apply()
         .unwrap();
-    settle().await;
+    session.pass(1).await;
 
     let privacy = &session.harness.context.privacy;
     privacy.disable([Feature::TagsAndAttributes]).unwrap();

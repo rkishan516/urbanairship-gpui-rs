@@ -13,6 +13,8 @@ use crate::engine::{Engine, Reply};
 
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 const LAST_RETRY: Duration = Duration::from_secs(600);
+/// How long edits wait for others to join them, counted from the last one.
+const GATHER: Duration = Duration::from_millis(500);
 /// The longest pause a server can ask for.
 const LONGEST_PAUSE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -141,9 +143,11 @@ pub(crate) async fn run_lane(engine: Arc<Engine>, lane: Lane) {
         signals.urgent.mark_unchanged();
         signals.insistent.mark_unchanged();
         flushes.append(&mut engine.flushes.0.lock()[lane as usize]);
+        // What failed before has waited long enough.
+        let hurry = !flushes.is_empty() || retry > FIRST_RETRY;
         let step = match lane {
-            Lane::Channel => engine.channel_step().await,
-            Lane::Contact => engine.contact_step().await,
+            Lane::Channel => engine.channel_step(hurry).await,
+            Lane::Contact => engine.contact_step(hurry).await,
         };
         let delay = match step {
             Step::Worked => {
@@ -174,6 +178,20 @@ pub(crate) async fn run_lane(engine: Arc<Engine>, lane: Lane) {
     }
 }
 
+/// How much longer the edits at the head of a queue wait for others to join them, if they do.
+///
+/// `last_edit_ms` is the time of the last edit in this process, whether of the channel or of the
+/// contact, because the Web SDK has one wait for both.
+pub(crate) fn gathering(queued: usize, last_edit_ms: Option<i64>, now_ms: i64) -> Option<Duration> {
+    if queued > 1 {
+        return None;
+    }
+    // An edit from the future was made before the clock was set back.
+    let passed = u64::try_from(now_ms - last_edit_ms?).ok()?;
+    let rest = GATHER.saturating_sub(Duration::from_millis(passed));
+    (!rest.is_zero()).then_some(rest)
+}
+
 fn answer(flushes: &mut Vec<Reply>, outcome: &Result<()>) {
     for reply in flushes.drain(..) {
         let _ = reply.send(outcome.clone());
@@ -191,4 +209,22 @@ async fn sleep_or_forever(engine: &Engine, duration: Option<Duration>) {
 /// including an unreadable answer, which is what a captive portal produces.
 pub(crate) fn is_refusal(error: &Error) -> bool {
     error.is_client_error() && !error.is_retryable()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_wait_for_half_a_second_after_the_last_one() {
+        let rest = |queued, last_edit_ms| {
+            gathering(queued, last_edit_ms, 10_000).map(|rest| rest.as_millis())
+        };
+        assert_eq!(rest(1, Some(10_000)), Some(500));
+        assert_eq!(rest(1, Some(9_501)), Some(1));
+        assert_eq!(rest(1, Some(9_500)), None);
+        assert_eq!(rest(2, Some(10_000)), None, "something else is queued");
+        assert_eq!(rest(1, None), None, "stored by an earlier process");
+        assert_eq!(rest(1, Some(10_001)), None, "the clock was set back");
+    }
 }
