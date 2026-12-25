@@ -279,6 +279,7 @@ async fn a_batch_that_is_too_large_is_sent_in_parts() {
 #[tokio::test]
 async fn a_failing_endpoint_does_not_hold_up_the_other() {
     let f = Fixture::new();
+    f.analytics.app_init();
     f.harness.transport.set_handler(|request| {
         let status = if request.url.contains(WARP9) {
             503
