@@ -62,6 +62,8 @@ pub struct Plan {
     subject: Subject,
     /// What the scene file says about its labels, for the trees.
     styles: Vec<TextStyle>,
+    /// What the dropdowns of the scene show while nothing is chosen.
+    placeholders: Vec<String>,
     pictures: Arc<Pictures>,
     helper: PathBuf,
 }
@@ -93,15 +95,21 @@ impl Plan {
                 .map_err(|error| format!("{}: {error}", file.display())),
             None => Ok(Flow::for_scene()),
         };
-        let (subject, styles, flow) = match &args.source {
+        let (subject, styles, placeholders, flow) = match &args.source {
             Source::Scene(file) => {
                 let scene = read_scene(file)?;
                 let styles = scene.text_styles(dark);
+                let placeholders = scene.dropdown_placeholders();
                 let subject = Subject::Scene {
                     layout: Arc::new(scene.layout),
                     shape: scene.shape,
                 };
-                (subject, styles, read_flow(ConfigUse::Ignored)?)
+                (
+                    subject,
+                    styles,
+                    placeholders,
+                    read_flow(ConfigUse::Ignored)?,
+                )
             }
             Source::Mock(mock) => {
                 let flow = read_flow(ConfigUse::Required)?;
@@ -110,11 +118,14 @@ impl Plan {
                     .as_ref()
                     .ok_or("--mock needs a flow with a config")?;
                 let subject = Subject::Mock(Box::new(sdk::config(settings, mock)?));
-                let styles = match &args.styles_from {
-                    Some(file) => read_scene(file)?.text_styles(dark),
-                    None => Vec::new(),
+                let (styles, placeholders) = match &args.styles_from {
+                    Some(file) => {
+                        let scene = read_scene(file)?;
+                        (scene.text_styles(dark), scene.dropdown_placeholders())
+                    }
+                    None => Default::default(),
                 };
-                (subject, styles, flow)
+                (subject, styles, placeholders, flow)
             }
         };
         let pictures = Arc::new(Pictures::read(&args.pictures)?);
@@ -129,6 +140,7 @@ impl Plan {
             flow,
             subject,
             styles,
+            placeholders,
             pictures,
             helper,
         })
@@ -724,9 +736,12 @@ impl Run {
 
     async fn read_tree(&self, cx: &mut AsyncApp) -> Result<UiaDump, String> {
         let script = self.plan.helper.clone();
-        cx.background_executor()
+        let mut dump = cx
+            .background_executor()
             .spawn(async move { uia::read(&script) })
-            .await
+            .await?;
+        dump.tell_placeholders(&self.plan.placeholders);
+        Ok(dump)
     }
 
     fn in_window<R>(

@@ -51,6 +51,21 @@ pub struct UiaNode {
     pub selected: Option<bool>,
 }
 
+impl UiaDump {
+    /// UI Automation tells the placeholder of a text field only. That of a dropdown is one of
+    /// these, which the scene file declares: the only one, or the one that is also its name.
+    pub fn tell_placeholders(&mut self, declared: &[String]) {
+        for node in &mut self.nodes {
+            if kind_of(node) == Kind::Dropdown {
+                node.placeholder = match declared {
+                    [only] => Some(only.clone()),
+                    _ => node.name.clone().filter(|name| declared.contains(name)),
+                };
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Rect {
     pub x: f64,
@@ -922,7 +937,7 @@ impl Tree {
             let is_field = matches!(kind, Kind::Dropdown | Kind::Input);
             let text = match kind {
                 Kind::Container | Kind::Shade => None,
-                _ if is_field => Some(node.value.clone().unwrap_or_default()),
+                _ if is_field => node.value.clone(),
                 _ => name.cloned(),
             };
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
@@ -1732,8 +1747,8 @@ mod tests {
             nodes(&tree),
             [
                 json!(["container", null, 30.0, 190.0, 420.0, 200.0]),
-                json!(["dropdown", "", 39.0, 202.0, 402.0, 48.0]),
-                json!(["dropdown", "", 40.0, 306.0, 400.0, 28.0]),
+                json!(["dropdown", null, 39.0, 202.0, 402.0, 48.0]),
+                json!(["dropdown", null, 40.0, 306.0, 400.0, 28.0]),
             ]
         );
         let dropdown = by_path(&tree, "1");
@@ -1786,9 +1801,9 @@ mod tests {
             said,
             [
                 [json!("North pier"), json!(["Harbour"])],
-                [json!(""), json!(["Harbour"])],
+                [json!(null), json!(["Harbour"])],
                 [json!("South pier"), json!(["Harbour"])],
-                [json!(""), json!(["Harbour"])],
+                [json!(null), json!(["Harbour"])],
                 [json!("Harbour"), json!([])],
                 [json!("South pier"), json!([null])],
                 [json!("Any pier"), json!(["Harbour"])],
@@ -1796,6 +1811,43 @@ mod tests {
                 [json!("South pier"), json!(["Harbour"])],
             ]
         );
+    }
+
+    #[test]
+    fn a_dropdown_in_which_nothing_is_chosen_says_the_placeholder_of_the_scene_file() {
+        let texts = |placeholders: &[&str]| {
+            let empty = |name| node(1, "ComboBox", name, [2504., 1032., 400., 28.]);
+            let mut chosen = empty("Pick a pier");
+            chosen.value = Some("North pier".into());
+            let mut dump = dump_of([empty("Pick a pier"), empty("Your harbour"), chosen]);
+            // Windows reports an empty help text for them.
+            for node in &mut dump.nodes {
+                node.placeholder = Some(String::new());
+            }
+            dump.tell_placeholders(
+                &placeholders
+                    .iter()
+                    .map(|it| it.to_string())
+                    .collect::<Vec<_>>(),
+            );
+            let tree = build(&dump, &[], &[]);
+            nodes(&tree)
+                .iter()
+                .map(|node| node[1].clone())
+                .collect::<Vec<_>>()
+        };
+
+        let known = json!("Pick a pier");
+        let chosen = json!("North pier");
+        assert_eq!(
+            texts(&["Pick a pier"]),
+            [known.clone(), known.clone(), chosen.clone()]
+        );
+        assert_eq!(
+            texts(&["Pick a pier", "Any"]),
+            [known, json!(null), chosen.clone()]
+        );
+        assert_eq!(texts(&[]), [json!(null), json!(null), chosen]);
     }
 
     #[test]
