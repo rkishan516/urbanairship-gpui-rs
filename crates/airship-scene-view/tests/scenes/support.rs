@@ -853,3 +853,42 @@ impl Scene<'_> {
             .any(|event| matches!(event, SceneViewEvent::OpenUrl(_)))
     }
 }
+
+impl Scene<'_> {
+    /// The shadows, from the top left of `origin`: left, top, width and height without the blur,
+    /// the blur, the radius of the top left corner, and the colour.
+    pub fn shadows(&mut self, origin: &'static str) -> Vec<([f32; 4], f32, f32, u32)> {
+        let origin = self.at(origin).origin;
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let origin = origin.scale(scale);
+            let shadows = window.rendered_scene().shadows.iter().map(|shadow| {
+                let length = |it: ScaledPixels| it.as_f32() / scale;
+                let (at, size) = (
+                    shadow.shape_bounds.origin - origin,
+                    shadow.shape_bounds.size,
+                );
+                (
+                    [at.x, at.y, size.width, size.height].map(length),
+                    length(shadow.blur_radius),
+                    length(shadow.shape_corner_radii.top_left),
+                    u32::from(Rgba::from(shadow.color)) >> 8,
+                )
+            });
+            shadows.collect()
+        })
+    }
+}
+
+impl Scene<'_> {
+    /// The middle of each picture, also of one that is partly cut off, from the top left of `origin`.
+    pub fn picture_middles(&mut self, origin: &'static str) -> Vec<Point<Pixels>> {
+        let origin = self.at(origin).origin;
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let pictures = window.rendered_scene().polychrome_sprites.iter();
+            let middles = pictures.map(|it| it.bounds.center().map(|at| px(at.as_f32() / scale)));
+            middles.map(|at| at - origin).collect()
+        })
+    }
+}

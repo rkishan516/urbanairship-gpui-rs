@@ -1,11 +1,12 @@
 //! Round corners cut what is inside them, also while it moves.
 
+use airship_layout::environment::LayoutDirection;
 use airship_layout::model::AirshipLayout;
 use gpui::{Background, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, layout};
+use crate::support::{Host, Scene, layout};
 
 const RED: &str = "#FF0000";
 const BLUE: &str = "#0000FF";
@@ -119,4 +120,91 @@ fn a_button_that_is_off_is_cut_by_round_corners(cx: &mut TestAppContext) {
     let mut color = |inset: f32| scene.color_at(panel.origin + point(px(inset), px(inset)));
     assert_eq!(color(10.), 0xFFFF61, "the pale button");
     assert_eq!(color(2.), 0xFFFFFF, "the window");
+}
+
+#[gpui::test]
+fn an_item_is_round_where_it_reaches_a_corner_of_its_container(cx: &mut TestAppContext) {
+    let item = |size: [Value; 2], (horizontal, vertical): (&str, &str)| {
+        json!({
+            "position": { "horizontal": horizontal, "vertical": vertical },
+            "size": { "width": size[0], "height": size[1] }, "view": empty(RED),
+        })
+    };
+    let (all, some) = (json!("100%"), json!(80));
+    let clockwise =
+        |size: [&Value; 2], place, round: [bool; 4]| (item(size.map(Value::clone), place), round);
+    for (item, round) in [
+        clockwise([&all, &all], ("center", "center"), [true; 4]),
+        clockwise([&all, &some], ("center", "top"), [true, true, false, false]),
+        clockwise([&some, &all], ("end", "center"), [false, true, true, false]),
+        clockwise(
+            [&some, &some],
+            ("start", "bottom"),
+            [false, false, false, true],
+        ),
+        clockwise([&some, &some], ("center", "center"), [false; 4]),
+    ] {
+        let mut cx = cx.clone();
+        let view = json!({ "type": "container", "items": [item] });
+        let mut scene = Scene::settled(&mut cx, rounded(view));
+        let [left, top, width, height] = scene.boxes("panel", 0xFF0000)[0];
+        let (right, bottom) = (left + width, top + height);
+        let corners = [(left, top), (right, top), (right, bottom), (left, bottom)];
+        let inward = [(2., 2.), (-2., 2.), (-2., -2.), (2., -2.)];
+        let mut is_round = [false; 4];
+        for (at, is_round) in is_round.iter_mut().enumerate() {
+            let ((x, y), (by_x, by_y)) = (corners[at], inward[at]);
+            *is_round = seen(&mut scene, x + by_x, y + by_y) != "red";
+        }
+        assert_eq!(is_round, round, "{item}");
+    }
+}
+
+/// The bar of 15 points has the round corners on its side.
+#[gpui::test]
+fn what_scrolls_is_square_beside_its_bar(cx: &mut TestAppContext) {
+    // The corners of the content, clockwise from the top left.
+    for (direction, way, round) in [
+        (
+            "vertical",
+            LayoutDirection::LeftToRight,
+            [true, false, false, true],
+        ),
+        (
+            "vertical",
+            LayoutDirection::RightToLeft,
+            [false, true, true, false],
+        ),
+        (
+            "horizontal",
+            LayoutDirection::LeftToRight,
+            [true, true, false, false],
+        ),
+    ] {
+        let is_vertical = direction == "vertical";
+        let (width, height) = if is_vertical {
+            (json!("100%"), json!(600))
+        } else {
+            (json!(900), json!("100%"))
+        };
+        let long = list(direction, vec![sized(width, height, empty(RED))]);
+        let view = json!({ "type": "scroll_layout", "direction": direction, "view": long });
+        let mut cx = cx.clone();
+        let mut scene = Scene::with(&mut cx, rounded(view), Host::default(), move |options| {
+            options.environment.direction = way;
+        });
+        scene.wait(0.5);
+        let is_rtl = way == LayoutDirection::RightToLeft;
+        let left = if is_vertical && is_rtl { 15. } else { 0. };
+        let right = if is_vertical && !is_rtl { 285. } else { 300. };
+        let bottom = if is_vertical { 200. } else { 185. };
+        let corners = [
+            (left + 2., 2.),
+            (right - 2., 2.),
+            (right - 2., bottom - 2.),
+            (left + 2., bottom - 2.),
+        ];
+        let is_round = corners.map(|(x, y)| seen(&mut scene, x, y) != "red");
+        assert_eq!(is_round, round, "{direction} {way:?}");
+    }
 }

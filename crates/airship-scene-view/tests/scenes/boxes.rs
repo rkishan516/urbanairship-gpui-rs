@@ -238,3 +238,17 @@ fn a_shape_lies_in_the_square_of_the_shorter_side(cx: &mut TestAppContext) {
     );
     assert!(drawn(60, 40, json!({ "aspect_ratio": 0 })).is_empty());
 }
+
+#[gpui::test]
+fn a_view_has_the_shadow_that_the_layout_names(cx: &mut TestAppContext) {
+    let shadow = json!({ "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#0000FF"), "radius": 3, "blur_radius": 10, "offset_x": 1, "offset_y": 2,
+    } } }] });
+    let card = merged(
+        empty("#FFFFFF"),
+        json!({ "shadow": shadow, "border": { "radius": 6 } }),
+    );
+    let mut scene = Scene::settled(cx, layout(&placed(json!(100), json!(40), card)));
+    let around = [-2., -1., 106., 46.];
+    assert_eq!(scene.shadows("panel"), [(around, 5., 6., BLUE)]);
+}

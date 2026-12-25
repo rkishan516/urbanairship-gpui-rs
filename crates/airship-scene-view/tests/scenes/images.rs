@@ -138,3 +138,27 @@ fn a_scaled_picture_keeps_its_width(cx: &mut TestAppContext) {
     } });
     assert_eq!(size(button), size_of(100., 40.));
 }
+
+#[gpui::test]
+fn a_cropped_picture_shows_the_part_that_the_layout_names(cx: &mut TestAppContext) {
+    // The picture is a square as wide or as high as the longer side of the box.
+    for (horizontal, vertical, [width, height], middle) in [
+        ("start", "top", [100, 40], [50., 50.]),
+        ("start", "center", [100, 40], [50., 20.]),
+        ("start", "bottom", [100, 40], [50., -10.]),
+        ("start", "bottom", [40, 100], [50., 50.]),
+        ("center", "bottom", [40, 100], [20., 50.]),
+        ("end", "bottom", [40, 100], [-10., 50.]),
+    ] {
+        let position = json!({ "horizontal": horizontal, "vertical": vertical });
+        let view = media(json!({ "media_fit": "fit_crop", "position": position }));
+        let size = json!({ "size": { "width": width, "height": height } });
+        let mut scene = Scene::settled(cx, layout(&modal(size, json!({}), view)));
+        let middle = point(px(middle[0]), px(middle[1]));
+        assert_eq!(
+            scene.picture_middles("panel"),
+            [middle],
+            "{position} {width}"
+        );
+    }
+}
