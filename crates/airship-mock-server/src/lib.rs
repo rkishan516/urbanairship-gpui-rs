@@ -371,7 +371,7 @@ impl MockServer {
     /// Makes `scene` the only in-app automation of the app. It is shown each time the custom
     /// event `event` is tracked: no audience condition, no delay and no limit hold it back.
     /// `scene` is a message (`display_type` and `display`) or a layout (`presentation` and
-    /// `view`).
+    /// `view`), or an object that holds one of them as `in_app_message.message` or as `layout`.
     pub fn set_only_scene(&self, scene: Value, event: &str) -> Result<(), NotAScene> {
         let data = scene::only(scene, event)?;
         self.set_remote_data_payload("in_app_messages", data);

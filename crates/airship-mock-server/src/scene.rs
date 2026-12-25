@@ -6,10 +6,13 @@ use uuid::Uuid;
 /// The custom event that shows the scene when no other is named.
 pub const DEFAULT_SCENE_EVENT: &str = "show_scene";
 
+/// The members that tell a message, and those that tell a layout.
+const MESSAGE: [&str; 2] = ["display_type", "display"];
+const LAYOUT: [&str; 2] = ["presentation", "view"];
 const MESSAGE_NAME: &str = "Scene";
 const CREATED: &str = "2026-01-05T09:00:00";
 
-/// The file given as a scene is neither of the two things a scene file can be.
+/// The file given as a scene holds neither of the two things a scene can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error(
     "a scene file holds a message (\"display_type\" and \"display\") or a layout (\"presentation\" and \"view\")"
@@ -48,16 +51,38 @@ pub fn only(scene: Value, event: &str) -> Result<Value, NotAScene> {
     Ok(json!({ "frequency_constraints": [], "in_app_messages": [schedule] }))
 }
 
+fn has(members: &Map<String, Value>, names: [&str; 2]) -> bool {
+    names.iter().all(|name| members.contains_key(*name))
+}
+
+/// What a scene file is about: the file itself, or else the message in `in_app_message.message`
+/// or the layout in `layout`.
+fn unwrapped(mut file: Value) -> Value {
+    let holds = |place: &str, names| {
+        let members = file.pointer(place).and_then(Value::as_object);
+        members.is_some_and(|members| has(members, names))
+    };
+    if holds("", MESSAGE) || holds("", LAYOUT) {
+        return file;
+    }
+    let inner = [("/in_app_message/message", MESSAGE), ("/layout", LAYOUT)]
+        .into_iter()
+        .find(|(place, names)| holds(place, *names));
+    match inner.and_then(|(place, _)| file.pointer_mut(place)) {
+        Some(inner) => inner.take(),
+        None => file,
+    }
+}
+
 /// A message is served with its own members. A layout is wrapped in a message.
 fn message(scene: Value) -> Result<Value, NotAScene> {
-    let Value::Object(mut members) = scene else {
+    let Value::Object(mut members) = unwrapped(scene) else {
         return Err(NotAScene);
     };
-    let has = |names: [&str; 2]| names.iter().all(|name| members.contains_key(*name));
-    if has(["display_type", "display"]) {
+    if has(&members, MESSAGE) {
         // An audience condition would let the SDK skip the scene.
         members.remove("audience");
-    } else if has(["presentation", "view"]) {
+    } else if has(&members, LAYOUT) {
         let layout = Value::Object(std::mem::take(&mut members));
         members.insert("display_type".into(), "layout".into());
         members.insert("display".into(), json!({ "layout": layout }));

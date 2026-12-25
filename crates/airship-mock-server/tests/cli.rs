@@ -449,6 +449,53 @@ async fn a_message_file_is_served_as_it_is_and_the_event_can_be_named() {
 }
 
 #[tokio::test]
+async fn an_object_around_a_message_or_a_layout_serves_what_is_in_it() {
+    let served = async |name: &str, content: Value| {
+        let file = scratch_with(name, &content);
+        let server = Running::start(&["--scene", file.to_str().unwrap()]);
+        let data = server.automations().await;
+        data["in_app_messages"][0].clone()
+    };
+    let message = json!({
+        "name": "Low fuel",
+        "display_type": "layout",
+        "display": { "layout": layout("Hello") },
+        "audience": { "new_user": true }
+    });
+    let bare = served("inner-message.json", message.clone()).await;
+    let around = json!({ "in_app_message": {
+        "message": message,
+        "triggers": [{ "type": "app_init", "goal": 9 }],
+        "scopes": ["app"]
+    } });
+    assert_eq!(served("around-message.json", around).await, bare);
+
+    let bare = served("inner-layout.json", layout("Hello")).await;
+    let around = json!({ "_comment": "c", "layout": layout("Hello"), "variants": [] });
+    assert_eq!(served("around-layout.json", around).await, bare);
+}
+
+#[test]
+fn an_object_around_something_else_is_refused() {
+    for (name, content) in [
+        ("empty-layout.json", json!({ "layout": {} })),
+        ("half-layout.json", json!({ "layout": { "view": {} } })),
+        (
+            "no-message.json",
+            json!({ "in_app_message": { "message": { "name": "n" } } }),
+        ),
+        (
+            "bare-message.json",
+            json!({ "message": { "display_type": "layout", "display": {} } }),
+        ),
+    ] {
+        let file = scratch_with(name, &content);
+        let problem = start_failure(&["--scene", file.to_str().unwrap()]);
+        assert!(problem.contains(name), "{problem}");
+    }
+}
+
+#[tokio::test]
 async fn the_same_scene_keeps_its_schedule_id_and_another_scene_gets_another() {
     let id_of = async |name: &str, content: Value, event: &str| {
         let file = scratch_with(name, &content);

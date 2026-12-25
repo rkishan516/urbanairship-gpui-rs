@@ -174,7 +174,7 @@ usage: airship-mock-server [--port N] [--record FILE] [--scene FILE [--scene-eve
 
 `--record FILE` writes every request the mock handles to FILE in the recording format, with `recorder` set to `mock`.
 
-`--scene FILE` makes the scene the only in-app automation in remote data. One custom event named NAME, `show_scene` by default, triggers it. It has no audience condition, no delay and no frequency limit, and it may be shown again each time the event fires. The file is a message object with `display_type` and `display`, or a bare layout with `presentation` and `view`. Any other shape is refused at start.
+`--scene FILE` makes the scene the only in-app automation in remote data. One custom event named NAME, `show_scene` by default, triggers it. It has no audience condition, no delay and no frequency limit, and it may be shown again each time the event fires. The file is a message object with `display_type` and `display`, or a bare layout with `presentation` and `view`. It may also be an object that holds a message as `in_app_message.message` or a layout as `layout`. The mock then serves what is inside and nothing of what is around it. Any other shape is refused at start.
 
 The mock prints its app key and its app token when it starts. Both are fixed made-up values.
 
