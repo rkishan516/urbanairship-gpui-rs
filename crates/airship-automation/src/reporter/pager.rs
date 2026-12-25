@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::display_time;
@@ -35,6 +36,21 @@ struct Visit {
 struct Pager {
     visits: Vec<Visit>,
     is_completed: bool,
+    /// The last visit began with the report that it completed the pager, which can come before
+    /// the report of the view.
+    awaits_view: bool,
+    is_completion_reported: bool,
+    is_summarized: bool,
+}
+
+/// What the reports of a scene about a page have in common.
+#[derive(Deserialize)]
+struct Page {
+    pager_identifier: String,
+    page_identifier: String,
+    page_index: usize,
+    #[serde(default)]
+    completed: bool,
 }
 
 /// Every pager of one message, and the pages seen in each.
@@ -59,6 +75,57 @@ impl Pagers {
         completes
     }
 
+    /// Corrects what one of several views of a message reports about its pages. Each view knows
+    /// only its own, and a message has one history. `None` for what another view has reported.
+    pub fn merge(&mut self, event_type: &str, mut body: Value, now_ms: i64) -> Option<Value> {
+        match event_type {
+            "in_app_page_view" => {
+                let Ok(page) = Page::deserialize(&body) else {
+                    return Some(body);
+                };
+                let pager = self.pager(&page.pager_identifier);
+                if !std::mem::take(&mut pager.awaits_view) {
+                    pager.visit(&page, now_ms);
+                }
+                pager.is_completed |= page.completed;
+                body["viewed_count"] = pager.views_of(&page.page_identifier).into();
+                body["completed"] = pager.is_completed.into();
+                body["page_history"] = pager.pages_before(now_ms).into();
+            }
+            "in_app_pager_completed" => {
+                let Ok(page) = Page::deserialize(&body) else {
+                    return Some(body);
+                };
+                let pager = self.pager(&page.pager_identifier);
+                if std::mem::replace(&mut pager.is_completion_reported, true) {
+                    return None;
+                }
+                pager.is_completed = true;
+                let current = pager.visits.last();
+                if current.is_none_or(|visit| visit.page_identifier != page.page_identifier) {
+                    pager.visit(&page, now_ms);
+                    pager.awaits_view = true;
+                }
+            }
+            "in_app_pager_summary" => {
+                let identifier = body["pager_identifier"].as_str()?.to_owned();
+                if let Some(pager) = self.by_id.get_mut(&identifier) {
+                    if std::mem::replace(&mut pager.is_summarized, true) {
+                        return None;
+                    }
+                    body["viewed_pages"] = pager.history(now_ms).into();
+                }
+            }
+            _ => {}
+        }
+        Some(body)
+    }
+
+    fn pager(&mut self, identifier: &str) -> &mut Pager {
+        self.latest = Some(identifier.to_owned());
+        self.by_id.entry(identifier.to_owned()).or_default()
+    }
+
     pub fn is_completed(&self, pager_identifier: &str) -> bool {
         self.by_id
             .get(pager_identifier)
@@ -70,15 +137,13 @@ impl Pagers {
         let identifier = self.latest.as_ref()?;
         let pager = self.by_id.get(identifier)?;
         let current = pager.visits.last()?;
-        let mut history = pager.history(now_ms);
-        history.pop();
         Some(json!({
             "identifier": identifier,
             "completed": pager.is_completed,
             "count": pager.views_of(&current.page_identifier),
             "page_identifier": current.page_identifier,
             "page_index": current.page_index,
-            "page_history": history,
+            "page_history": pager.pages_before(now_ms),
         }))
     }
 
@@ -104,6 +169,21 @@ impl Pager {
             .iter()
             .filter(|visit| visit.page_identifier == page_identifier)
             .count()
+    }
+
+    fn visit(&mut self, page: &Page, now_ms: i64) {
+        self.visits.push(Visit {
+            page_identifier: page.page_identifier.clone(),
+            page_index: page.page_index,
+            since_ms: now_ms,
+        });
+    }
+
+    /// The history without the page on screen.
+    fn pages_before(&self, now_ms: i64) -> Vec<Value> {
+        let mut history = self.history(now_ms);
+        history.pop();
+        history
     }
 
     fn history(&self, now_ms: i64) -> Vec<Value> {
