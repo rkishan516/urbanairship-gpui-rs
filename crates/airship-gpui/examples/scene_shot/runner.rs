@@ -186,6 +186,9 @@ async fn perform(plan: Plan, cx: &mut AsyncApp) -> u8 {
     let file = run.plan.args.out.join(outputs::RESULT);
     let hide_urls = run.plan.args.hide_urls;
     let result = run.into_result(steps, stopped, end);
+    for failure in result.failures(&secrets, hide_urls) {
+        complain(failure);
+    }
     if let Err(error) = std::fs::write(&file, result.to_json(&secrets, hide_urls)) {
         complain(format!("{} could not be written: {error}", file.display()));
         return STEP_FAILED;

@@ -174,6 +174,7 @@ class SceneShot(unittest.TestCase):
         self.assertEqual(code, 1, err)
         shot = self.result(self.out / "run")["shots"][0]
         self.assertIn("nothing of it is on show", shot["error"])
+        self.assertEqual(err.strip(), f"scene_shot: step 4 (shot open): {shot['error']}")
         self.assertEqual((shot["png"], shot["tree"]), ("open.png", "tree-open.json"))
 
     def test_a_picture_after_the_scene_has_gone_is_no_failure(self):

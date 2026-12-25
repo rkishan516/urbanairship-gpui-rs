@@ -141,6 +141,8 @@ To run each scene through the whole SDK, add `--mock` and leave out `--image-cac
 | `compare.py` | no limit was exceeded | a limit was exceeded, or the sizes differ | the pictures could not be compared: one of them has one flat colour, or no text could be judged for `--max-ink-distance`. Or an input cannot be read, and nothing was written |
 | `treediff.py` | the trees say the same | the trees differ | the trees could not be compared: one of them shows nothing of a scene, only a shade, boxes without a fill, or no visible node. Or a tree cannot be read, and there is no report |
 
+A run that ends with 1 says why on stderr. `scene_shot` names each step that failed, with the name of the shot, and `run_all.py` puts the name of the scene before it.
+
 Without a limit, `compare.py` judges nothing and ends with 0. The 2 of `compare.py` and `treediff.py` is never a pass. When the scene did not come up on either side, the two pictures and the two trees are equal and say nothing about the scene.
 
 ## `scene_shot` reference

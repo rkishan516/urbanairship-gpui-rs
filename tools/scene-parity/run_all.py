@@ -454,6 +454,12 @@ def main(argv=None):
     (out / "run_all.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
     )
+    for entry in entries:
+        for step in entry["failed_steps"]:
+            print(f"run_all: {entry['name']}: step {step['index']} ({step['op']}): {step['error']}",
+                  file=sys.stderr)
+        if entry["error"]:
+            print(f"run_all: {entry['name']}: {entry['error']}", file=sys.stderr)
     print(f"run_all: {len(entries) - len(failed)} of {len(entries)} scenes ran to the end"
           + (f", not: {', '.join(failed)}" if failed else "")
           + (f"; nothing to see in: {', '.join(unseen)}" if unseen else ""), file=sys.stderr)

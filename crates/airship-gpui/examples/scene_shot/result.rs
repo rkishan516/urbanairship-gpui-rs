@@ -167,6 +167,34 @@ fn scheme_of(address: &str) -> Value {
 }
 
 impl RunResult {
+    /// A line for each thing that failed, with the same left out as in `result.json`.
+    pub fn failures(&self, secrets: &[&str], hide_urls: bool) -> Vec<String> {
+        let mut shots = self.shots.iter();
+        let mut lines = Vec::new();
+        for step in &self.steps {
+            let shot = (step.op == "shot").then(|| shots.next()).flatten();
+            if step.ok {
+                continue;
+            }
+            let op = shot.map_or(step.op.clone(), |shot| format!("shot {}", shot.name));
+            let error = step.error.as_deref().unwrap_or("no reason given");
+            lines.push(format!("step {} ({op}): {error}", step.index));
+        }
+        if let Some(end) = self.sent_at_end.as_ref().filter(|end| !end.ok) {
+            let error = end.error.as_deref().unwrap_or("no reason given");
+            lines.push(format!(
+                "the SDK did not send everything at the end: {error}"
+            ));
+        }
+        for line in &mut lines {
+            *line = without(line, secrets);
+            if hide_urls {
+                *line = without_address(line).to_owned();
+            }
+        }
+        lines
+    }
+
     /// The text of `result.json`. `secrets` never reach it: each one is replaced where it occurs,
     /// also inside an error text or a URL. With `hide_urls`, only the scheme of an address stays,
     /// and a text that mentions one ends there.
@@ -338,6 +366,41 @@ mod tests {
             "http://127.0.0.1:4010/?t=<token>"
         );
         assert_eq!(written["flow"], "scene");
+    }
+
+    #[test]
+    fn each_failure_is_a_line_that_names_its_step_and_its_shot() {
+        let shot = |name: &str, error: Option<&str>| Shot {
+            name: name.into(),
+            png: None,
+            tree: None,
+            tree_nodes: 0,
+            error: error.map(str::to_owned),
+        };
+        let step = |index, op: &str, error: Option<&str>| StepResult {
+            index,
+            op: op.into(),
+            ok: error.is_none(),
+            error: error.map(str::to_owned),
+            ..StepResult::default()
+        };
+        let mut result = result();
+        result.shots = vec![shot("open", None), shot("gone", Some("no tree"))];
+        result.steps.extend([
+            step(2, "shot", None),
+            step(3, "shot", Some("no tree")),
+            step(4, "wait_for", Some("no page at https://example.com/a")),
+        ]);
+
+        assert_eq!(
+            result.failures(&["s3cret-token-1"], true),
+            [
+                "step 1 (event): the server refused Bearer <token>",
+                "step 3 (shot gone): no tree",
+                "step 4 (wait_for): no page at https",
+                "the SDK did not send everything at the end: no answer for Bearer <token>",
+            ]
+        );
     }
 
     #[test]
