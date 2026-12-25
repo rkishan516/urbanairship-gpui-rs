@@ -72,6 +72,63 @@ fn a_field_with_a_width_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(width(&mut scene, "name"), 300.);
 }
 
+fn dropdown(extra: Value) -> Value {
+    let dropdown = json!({
+        "type": "dropdown_input", "identifier": "size",
+        "text_appearance": { "font_size": 16, "color": hex("#000000") },
+        "options": { "type": "default", "options": [{ "reporting_value": "s", "label": "S" }] },
+    });
+    merged(dropdown, extra)
+}
+
+/// Measured with the Web SDK: a row is as high as the letters of the font reach, 21 px here. The
+/// rows of a `<textarea>` and a `<select>` are 1.15 of the font size.
+#[gpui::test]
+fn a_field_without_a_height_is_one_row_high(cx: &mut TestAppContext) {
+    let border = json!({ "border": { "stroke_color": hex("#ff0000"), "stroke_width": 3 } });
+    let views = vec![
+        auto(text_input("name", "text", json!({}))),
+        auto(text_input("age", "number", border)),
+        auto(text_input("notes", "text_multiline", json!({}))),
+        auto(dropdown(json!({}))),
+    ];
+    let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
+    for (field, wanted) in [("name", 31.), ("age", 37.), ("notes", 28.4), ("size", 28.4)] {
+        let height = scene.at(field).size.height.as_f32();
+        assert!((height - wanted).abs() < 0.26, "{field}: {height}");
+    }
+}
+
+/// On the web the control itself is as high as its view, so a press at the edge is in it, and
+/// assistive technology finds it there.
+#[gpui::test]
+fn a_field_is_as_high_as_its_view(cx: &mut TestAppContext) {
+    let locales = json!({ "locales": [{ "country_code": "US", "prefix": "+1" }] });
+    let views = [
+        text_input("name", "text", json!({ "place_holder": "Name" })),
+        text_input("age", "number", json!({ "place_holder": "Age" })),
+        text_input("phone", "sms", json!({ "place_holder": "Phone" })),
+        dropdown(json!({ "place_holder": "Size" })),
+        text_input("mobile", "sms", locales),
+    ];
+    let views = views.map(|view| sized(json!(300), json!(60), view));
+    let mut scene = Scene::open(cx, full(form(vec![list("vertical", views.into())])));
+    for (field, name) in [
+        ("name", "Name"),
+        ("age", "Age"),
+        ("phone", "Phone"),
+        ("size", "Size"),
+        ("mobile", "Country code"),
+    ] {
+        for from_edge in [3., 57.] {
+            let position = scene.at(field).origin + point(px(12.), px(from_edge));
+            scene.click_at(position);
+            assert_eq!(scene.focused(), name, "{from_edge} px below the top");
+            scene.press("escape");
+        }
+    }
+}
+
 /// How far the caret is from the top left corner of the text in a field.
 fn caret(scene: &mut Scene<'_>, field: &'static str) -> [f32; 2] {
     let corner = scene.at(field).origin + point(px(5.), px(5.));

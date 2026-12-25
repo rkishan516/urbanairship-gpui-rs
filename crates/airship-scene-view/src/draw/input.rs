@@ -10,8 +10,8 @@ use airship_ui::{
 };
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
-    SharedString, StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, prelude::*,
-    px, relative,
+    SharedString, StyleRefinement, Subscription, TextStyle, Window, accesskit::Live, div, hsla,
+    prelude::*, px, relative,
 };
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
@@ -21,7 +21,7 @@ use crate::style::{self, Slot};
 
 /// The room between the border of a field and its text.
 const PADDING: f32 = 5.;
-/// How high a row in a field is in parts of the font size.
+/// How high a row in a dropdown or in a field for many lines is in parts of the font size.
 const LINE_HEIGHT: f32 = 1.15;
 
 /// The fields that keep a caret, a selection or an open list between frames.
@@ -70,10 +70,16 @@ struct Look {
     is_clearable: bool,
 }
 
-/// How much room for text a field in this style has when nothing says its width.
-fn own_width(style: &StyleRefinement, window: &Window) -> Pixels {
+/// The text of a control in this style.
+fn text_style(style: &StyleRefinement, window: &Window) -> TextStyle {
     let mut text = window.text_style();
     text.refine(&style.text);
+    text
+}
+
+/// How much room for text a field in this style has when nothing says its width.
+fn own_width(style: &StyleRefinement, window: &Window) -> Pixels {
+    let text = text_style(style, window);
     let size = text.font_size.to_pixels(window.rem_size());
     let fonts = window.text_system();
     let font = fonts.resolve_font(&text.font());
@@ -81,6 +87,22 @@ fn own_width(style: &StyleRefinement, window: &Window) -> Pixels {
         fonts.layout_width(font, size, 'x'),
         fonts.bounding_box(font, size).size.width,
     )
+}
+
+/// How high the row of a field for one line is.
+fn only_row(style: &StyleRefinement, window: &Window) -> Pixels {
+    let text = text_style(style, window);
+    let size = text.font_size.to_pixels(window.rem_size());
+    let fonts = window.text_system();
+    let font = fonts.resolve_font(&text.font());
+    let scale = window.scale_factor();
+    let height = fonts::row_height(
+        &text.font_family,
+        fonts.ascent(font, size) * scale,
+        fonts.descent(font, size) * scale,
+        size * scale,
+    );
+    height / scale
 }
 
 impl SceneView {
@@ -96,8 +118,12 @@ impl SceneView {
         let placeholder = input.placeholder.clone().unwrap_or_default();
         let mut look = self.look(view, &input.text_appearance, placeholder.into(), window);
         let mut children = Vec::new();
-        if input.input_type == TextInputType::Sms && !input.locales.is_empty() {
+        let has_countries = input.input_type == TextInputType::Sms && !input.locales.is_empty();
+        if has_countries {
             children.push(self.draw_locales(view, input, &look, window, cx));
+        } else if !is_multiline {
+            let height = only_row(&look.style, window);
+            look.style = look.style.line_height(height);
         }
         look.style = if hugs(slot.width) && !is_multiline {
             let width = own_width(&look.style, window) + px(2. * PADDING);
@@ -105,7 +131,8 @@ impl SceneView {
         } else {
             look.style.flex_1().min_w_0()
         };
-        if is_multiline && !hugs(slot.height) {
+        // The Web SDK leaves a field beside countries as high as its row.
+        if !hugs(slot.height) && !has_countries {
             look.style = look.style.h_full();
         }
         children.push(self.sync_text_input(view.id, is_multiline, look, window, cx));
@@ -140,7 +167,12 @@ impl SceneView {
             SelectOption::new(index.to_string(), label)
         });
         let look = Look {
-            style: look.style.clone().flex_none().max_w(px(140.)),
+            style: look
+                .style
+                .clone()
+                .flex_none()
+                .self_stretch()
+                .max_w(px(140.)),
             name: self.words(&["ua_country_code"], "Country code"),
             options: options.collect(),
             ..look.clone()
@@ -164,6 +196,9 @@ impl SceneView {
         let placeholder = dropdown.placeholder.clone().unwrap_or_default();
         let mut look = self.look(view, &dropdown.text_appearance, placeholder.into(), window);
         look.style = look.style.flex_1().min_w_0();
+        if !hugs(slot.height) {
+            look.style = look.style.h_full();
+        }
         let order = self.state.item_order(view.id);
         look.options = order
             .into_iter()

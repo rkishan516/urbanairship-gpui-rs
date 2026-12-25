@@ -84,6 +84,21 @@ pub(crate) fn field_width(letter: Pixels, widest: Pixels) -> Pixels {
     (letter.max(letter.round()) * 19.).ceil() + widest.round()
 }
 
+/// How high the row of an `<input>` is, which is `line-height: normal`. All lengths are in
+/// pixels of the screen, as browsers round each part of it to one of these.
+pub(crate) fn row_height(family: &str, ascent: Pixels, descent: Pixels, size: Pixels) -> Pixels {
+    ascent.abs().round() + descent.abs().round() + (size * line_gap(family)).round()
+}
+
+/// The room that a font wants between two rows, in parts of its size. GPUI does not tell it.
+fn line_gap(family: &str) -> f32 {
+    match family {
+        "Arial" => 67. / 2048.,
+        "Times New Roman" => 87. / 2048.,
+        _ => 0.,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::px;
@@ -187,6 +202,28 @@ mod tests {
         let installed = &["Arial", "Helvetica"];
         let chosen = chosen(&["Helvetica"], System::Windows, installed);
         assert_eq!(chosen.as_deref(), Some("Helvetica"));
+    }
+
+    /// Measured with Edge 159 on Windows 11, without the padding.
+    #[test]
+    fn a_row_is_as_high_as_the_letters_and_the_gap_of_the_font() {
+        for (family, ascent, descent, size, height) in [
+            ("Times New Roman", 1825., 443., 16., 18.),
+            ("Arial", 1854., 434., 14., 16.),
+            ("Segoe UI", 2210., 514., 14., 19.),
+            ("Segoe UI", 2210., 514., 20., 27.),
+            ("Georgia", 1878., 449., 14., 16.),
+            ("Georgia", 1878., 449., 20., 22.),
+            ("Courier New", 1705., 615., 20., 23.),
+            ("Consolas", 1884., 514., 14., 17.),
+            ("Consolas", 1884., 514., 20., 23.),
+            ("Verdana", 2059., 430., 14., 17.),
+            ("Verdana", 2059., 430., 20., 24.),
+        ] {
+            let [ascent, descent] = [ascent, descent].map(|it: f32| px(it / 2048. * size));
+            let row = row_height(family, ascent, descent, px(size));
+            assert_eq!(row, px(height), "{family}, {size} px");
+        }
     }
 
     /// Measured with Edge 159 on Windows 11, without the padding. Without a size it is 16 px.
