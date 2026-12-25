@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { API_HOSTS, chooseTargets, parseArguments, routeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
-import { loadFlow, resolveFlow, sdkOptions } from '../lib/flow.mjs';
+import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -24,6 +24,8 @@ const MOCK_RUN = {
 const LIVE_RUN = { ...MOCK_RUN, mode: 'live', mock: null, allowHosts: [] };
 const PREFLIGHT = { 'Access-Control-Request-Method': 'POST', Origin: 'http://localhost:8080' };
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+// The variables that the README's commands set.
+const README_ENV = { AIRSHIP_APP_KEY: 'appKey0000000000000000', AIRSHIP_TOKEN: 'made-up-token', AIRSHIP_SITE: 'eu', TEST_USER: 'user-1' };
 
 function withDirectory(use) {
   const directory = mkdtempSync(join(tmpdir(), 'web-reference-'));
@@ -219,15 +221,47 @@ test('a step that lacks a member, a wait for something unknown and an unknown ke
   });
 });
 
+test('a drag needs its two ends or its list of points, in the shape a point has', () => {
+  resolveFlow(flowWith([
+    { op: 'drag', from: [400, 300], to: [100, 300] },
+    { op: 'drag', points: [[400, 300, 0], [100, 300, 16]] },
+  ]), {});
+  const flow = flowWith([
+    { op: 'drag', from: [400, 300] },
+    { op: 'drag', from: [400, 300], to: [100, 300], points: [[400, 300, 0], [100, 300, 16]] },
+    { op: 'drag', from: { x: 400, y: 300 }, to: [100, 300] },
+    { op: 'drag', points: [[400, 300, 0]] },
+    { op: 'drag', points: [[400, 300], [100, 300]] },
+    { op: 'drag', from: [400, 300], to: [100, 300], steps: 0, step_ms: '20', hold_ms: -1 },
+  ]);
+  assert.throws(() => resolveFlow(flow, {}), (error) => {
+    assert.match(error.message, /step 0 \(drag\): needs either "from" and "to", or "points"/);
+    assert.match(error.message, /step 1 \(drag\): needs either "from" and "to", or "points"/);
+    assert.match(error.message, /step 2 \(drag\): "from" is not \[x, y\]/);
+    assert.match(error.message, /step 3 \(drag\): "points" is not a list of two or more \[x, y, ms\]/);
+    assert.match(error.message, /step 4 \(drag\): "points" is not a list of two or more \[x, y, ms\]/);
+    assert.match(error.message, /step 5 \(drag\): "steps" is not a whole number from 1/);
+    assert.match(error.message, /step 5 \(drag\): "step_ms" is not a number from 0/);
+    assert.match(error.message, /step 5 \(drag\): "hold_ms" is not a number from 0/);
+    return true;
+  });
+});
+
 test('a site that is neither eu, us nor a URL is refused', () => {
   assert.throws(() => resolveFlow(flowWith([], { site: 'asia' }), {}), /config\.site is "asia"/);
   assert.equal(resolveFlow(flowWith([], { site: 'us' }), {}).config.site, 'us');
   assert.equal(resolveFlow(flowWith([], { site: `${MOCK}/` }), {}).config.site, `${MOCK}/`);
 });
 
-test('the desktop flow of this directory loads and makes the options the desktop app passes', () => {
-  const env = { AIRSHIP_APP_KEY: 'appKey0000000000000000', AIRSHIP_TOKEN: 'made-up-token', AIRSHIP_SITE: 'eu', TEST_USER: 'user-1' };
-  const flow = loadFlow(join(HERE, '..', 'flows', 'desktop-flow.json'), env);
+test('the flows of this directory load and use only ops that the other tools have too', () => {
+  for (const name of ['desktop-flow.json', 'pointer-flow.json', 'scene.json']) {
+    const flow = loadFlow(join(HERE, '..', 'flows', name), README_ENV);
+    for (const { op } of flow.steps) assert.ok(op in SHARED_OPS, `${name}: ${op}`);
+  }
+});
+
+test('the desktop flow makes the options the desktop app passes', () => {
+  const flow = loadFlow(join(HERE, '..', 'flows', 'desktop-flow.json'), README_ENV);
   assert.equal(flow.steps.length, 24);
   assert.equal(flow.steps.find((step) => step.op === 'contact.identify').id, 'user-1');
   assert.deepEqual(sdkOptions(flow.config), {

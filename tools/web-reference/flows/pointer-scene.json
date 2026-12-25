@@ -1,0 +1,463 @@
+{
+  "version": 1,
+  "presentation": {
+    "type": "modal",
+    "dismiss_on_touch_outside": false,
+    "default_placement": {
+      "size": {
+        "width": 400,
+        "height": 400
+      },
+      "position": {
+        "horizontal": "center",
+        "vertical": "center"
+      },
+      "shade_color": {
+        "default": {
+          "type": "hex",
+          "hex": "#000000",
+          "alpha": 0.5
+        }
+      },
+      "border": {
+        "radius": 12
+      },
+      "background_color": {
+        "default": {
+          "type": "hex",
+          "hex": "#FFFFFF",
+          "alpha": 1
+        }
+      }
+    }
+  },
+  "view": {
+    "type": "pager_controller",
+    "identifier": "line_pages",
+    "view": {
+      "type": "container",
+      "items": [
+        {
+          "size": {
+            "width": "100%",
+            "height": "100%"
+          },
+          "position": {
+            "horizontal": "center",
+            "vertical": "center"
+          },
+          "view": {
+            "type": "pager",
+            "items": [
+              {
+                "identifier": "stops",
+                "view": {
+                  "type": "scroll_layout",
+                  "direction": "vertical",
+                  "background_color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#FFFFFF",
+                      "alpha": 1
+                    }
+                  },
+                  "view": {
+                    "type": "linear_layout",
+                    "direction": "vertical",
+                    "items": [
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 32,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "All stops",
+                          "text_appearance": {
+                            "font_size": 24,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [
+                              "bold"
+                            ],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 40,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Stop 1: the harbour gate",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 40,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Stop 2: the old mill",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 40,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Stop 3: the station bridge",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 40,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Stop 4: the market square",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 40,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Stop 5: the museum pier",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 40,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Stop 6: the north beach",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 40,
+                          "bottom": 64,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Stop 7: the lighthouse",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "identifier": "tickets",
+                "view": {
+                  "type": "scroll_layout",
+                  "direction": "vertical",
+                  "background_color": {
+                    "default": {
+                      "type": "hex",
+                      "hex": "#E3EEF7",
+                      "alpha": 1
+                    }
+                  },
+                  "view": {
+                    "type": "linear_layout",
+                    "direction": "vertical",
+                    "items": [
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 32,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "Tickets",
+                          "text_appearance": {
+                            "font_size": 24,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [
+                              "bold"
+                            ],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "size": {
+                          "width": "100%",
+                          "height": "auto"
+                        },
+                        "margin": {
+                          "top": 12,
+                          "bottom": 0,
+                          "start": 24,
+                          "end": 24
+                        },
+                        "view": {
+                          "type": "label",
+                          "text": "A ticket is good for one day on every line.",
+                          "text_appearance": {
+                            "font_size": 16,
+                            "color": {
+                              "default": {
+                                "type": "hex",
+                                "hex": "#1B2A38",
+                                "alpha": 1
+                              }
+                            },
+                            "alignment": "start",
+                            "styles": [],
+                            "font_families": [
+                              "sans-serif"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "size": {
+            "width": "100%",
+            "height": 10
+          },
+          "margin": {
+            "bottom": 16
+          },
+          "position": {
+            "horizontal": "center",
+            "vertical": "bottom"
+          },
+          "view": {
+            "type": "pager_indicator",
+            "spacing": 6,
+            "bindings": {
+              "selected": {
+                "shapes": [
+                  {
+                    "type": "ellipse",
+                    "aspect_ratio": 1,
+                    "scale": 1,
+                    "color": {
+                      "default": {
+                        "type": "hex",
+                        "hex": "#1B2A38",
+                        "alpha": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              "unselected": {
+                "shapes": [
+                  {
+                    "type": "ellipse",
+                    "aspect_ratio": 1,
+                    "scale": 1,
+                    "color": {
+                      "default": {
+                        "type": "hex",
+                        "hex": "#1B2A38",
+                        "alpha": 0.4
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

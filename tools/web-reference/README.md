@@ -68,6 +68,17 @@ AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE
   --out out --mock http://127.0.0.1:8400
 ```
 
+The pointer flow uses the mouse and the keyboard on a scene with two pages and takes a picture after each step, so the pictures show what turns the page:
+
+```sh
+cargo run -p airship-mock-server -- --port 8400 \
+  --scene tools/web-reference/flows/pointer-scene.json
+
+AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token AIRSHIP_SITE=eu \
+  node tools/web-reference/drive.mjs --flow tools/web-reference/flows/pointer-flow.json \
+  --out out --mock http://127.0.0.1:8400
+```
+
 The exit code is 0 when the run finished, 1 when the harness failed, a required step failed or steps were skipped, 2 for wrong arguments and 130 after an interrupt. With `--strict` any failed step gives 1.
 
 ### What the tool does
@@ -126,7 +137,7 @@ Measured with Web SDK 2.25.2 in Edge 159.
 | `dom-<name>.txt` | the elements the SDK added to the page, as an outline |
 | `harness.log` | what the tool did, with times |
 
-A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `click` or `type` waits up to 3 seconds for its target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
+A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `drag` waits for the same before it presses. A `click` or `type` waits up to 3 seconds for its target, since the step before may have started a page change. At the end the tool waits until the page has been quiet for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
 
 ## The mock server's flags
 
@@ -227,6 +238,7 @@ A recording holds the time zone and the locale of the machine the browser ran on
 | `wait_for` | `what`, `timeout_ms` | `idle`, `scene` or `no_scene` |
 | `shot` | `name` | |
 | `click` | `text`, `index` from 0 | |
+| `drag` | `from`, `to`, `steps`, `step_ms`, `hold_ms`, or `points`, `hold_ms` | |
 | `type` | `label`, `text` | |
 | `key` | `key` | `Escape`, `Enter`, `Tab`, `ArrowLeft`, `ArrowRight`, `Space` |
 
@@ -236,6 +248,12 @@ A recording holds the time zone and the locale of the machine the browser ran on
 - An unknown op stops the run with an error that names it. This tool finds it before the browser starts.
 - A failed step does not stop the run unless it has `"required": true`. `create` is always required.
 - Mouse and key input is synthetic input inside the headless page. Nothing touches the real pointer or keyboard.
+
+`drag` presses the left mouse button at `from`, moves to `to` in `steps` equal parts, one every `step_ms`, rests there for `hold_ms`, and releases. The defaults are 20 parts, 20 ms and 400 ms. `from` and `to` are `[x, y]` in pixels from the top left corner of the viewport.
+
+A drag with a shape has `points` instead, a list of `[x, y, ms]`. It presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is a wait between the press and the first move, on top of the second point's own `ms`. Such a drag rests at its end only when `hold_ms` says so.
+
+A `drag` returns `late_ms`, the longest delay of any of its events. The page saw a slower movement than the step describes when that number is large.
 
 Two ops exist only here, and a flow that uses one cannot be run by the other tools. `web.eval` has `expression`, the body of `async (sdk) => { ... }`, and an optional `save_as`. `web.click_at` has `x` and `y`, for what has no name, such as the shade around a modal.
 

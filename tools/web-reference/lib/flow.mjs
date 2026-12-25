@@ -2,7 +2,12 @@
 
 import { readFileSync } from 'node:fs';
 
-/** Every op of the shared format, with the members a step of it must have. */
+const oneOf = (...forms) => ({ forms });
+
+/**
+ * Every op of the shared format, with the members a step of it must have. An op with `oneOf` has
+ * several forms, and a step has the members of exactly one of them.
+ */
 export const SHARED_OPS = {
   'privacy.enable': ['features'],
   'privacy.disable': ['features'],
@@ -22,6 +27,7 @@ export const SHARED_OPS = {
   wait_for: ['what'],
   shot: ['name'],
   click: ['text'],
+  drag: oneOf(['from', 'to'], ['points']),
   type: ['label', 'text'],
   key: ['key'],
 };
@@ -33,6 +39,20 @@ export const WEB_ONLY_OPS = {
 };
 
 const OPS = { ...SHARED_OPS, ...WEB_ONLY_OPS };
+
+const numbers = (value, count) => Array.isArray(value) && value.length === count && value.every((each) => typeof each === 'number');
+const POINT = { looks: '[x, y]', fits: (value) => numbers(value, 2) };
+const POINTS = {
+  looks: 'a list of two or more [x, y, ms]',
+  fits: (value) => Array.isArray(value) && value.length >= 2 && value.every((each) => numbers(each, 3)),
+};
+const COUNT = { looks: 'a whole number from 1', fits: (value) => Number.isInteger(value) && value >= 1 };
+const TIME = { looks: 'a number from 0', fits: (value) => typeof value === 'number' && value >= 0 };
+
+/** What the members of the steps for the mouse look like. */
+const SHAPES = {
+  drag: { from: POINT, to: POINT, points: POINTS, steps: COUNT, step_ms: TIME, hold_ms: TIME },
+};
 
 export const KEYS = ['Escape', 'Enter', 'Tab', 'ArrowLeft', 'ArrowRight', 'Space'];
 const WAIT_FOR = ['idle', 'scene', 'no_scene'];
@@ -75,9 +95,7 @@ export function resolveFlow(parsed, env) {
       problems.push(`step ${index}: unknown op "${op}"`);
       continue;
     }
-    for (const member of OPS[op]) {
-      if (step[member] === undefined) problems.push(`step ${index} (${op}): "${member}" is missing`);
-    }
+    problems.push(...memberProblems(step).map((problem) => `step ${index} (${op}): ${problem}`));
     if (op === 'wait_for' && !WAIT_FOR.includes(step.what)) {
       problems.push(`step ${index} (wait_for): "what" is "${step.what}", which is not ${WAIT_FOR.join(', ')}`);
     }
@@ -87,6 +105,25 @@ export function resolveFlow(parsed, env) {
   }
   if (problems.length > 0) throw new Error(`the flow cannot be run: ${problems.join('; ')}`);
   return flow;
+}
+
+function memberProblems(step) {
+  const has = (member) => step[member] !== undefined;
+  const needed = OPS[step.op];
+  const problems = [];
+  if (needed.forms) {
+    const used = needed.forms.filter((form) => form.some(has));
+    if (used.length !== 1 || !used[0].every(has)) {
+      const forms = needed.forms.map((form) => form.map((member) => `"${member}"`).join(' and '));
+      problems.push(`needs either ${forms.join(', or ')}`);
+    }
+  } else {
+    problems.push(...needed.filter((member) => !has(member)).map((member) => `"${member}" is missing`));
+  }
+  for (const [member, shape] of Object.entries(SHAPES[step.op] ?? {})) {
+    if (has(member) && !shape.fits(step[member])) problems.push(`"${member}" is not ${shape.looks}`);
+  }
+  return problems;
 }
 
 function isHttpUrl(text) {

@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { launchEdge } from './lib/cdp.mjs';
 import { loadFlow, sdkOptions } from './lib/flow.mjs';
 import { harnessPage, pageLibrary, SDK_OPS } from './lib/page.mjs';
+import { dragEvents } from './lib/pointer.mjs';
 import { Recorder, redactor } from './lib/recording.mjs';
 
 export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
@@ -704,8 +705,9 @@ async function run(options) {
       await sleep(50);
     }
   };
+  const pointAt = (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   const mouse = async (x, y) => {
-    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await pointAt(x, y);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
   };
@@ -782,6 +784,21 @@ async function run(options) {
       );
       await mouse(target.x, target.y);
       return target;
+    },
+    drag: async (step) => {
+      const events = dragEvents(step);
+      await motionEnds();
+      await pointAt(events[0].x, events[0].y);
+      const began = Date.now();
+      let late = 0;
+      for (const { at_ms, ...event } of events) {
+        // Each event is due on one clock, so one that the machine delays does not push the next ones back.
+        const early = at_ms - (Date.now() - began);
+        if (early > 0) await sleep(early);
+        late = Math.max(late, Date.now() - began - at_ms);
+        await send('Input.dispatchMouseEvent', event);
+      }
+      return { late_ms: late };
     },
     type: async (step) => {
       const target = await targetOf(
