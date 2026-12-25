@@ -405,7 +405,7 @@ impl Render for Home {
 }
 ```
 
-The view is as wide as its parent, and as high as the message with its margins. If the parent is higher and the message should be in its middle, center the view there, for example with `.flex().items_center()`. A message whose height is a percentage takes that share of the parent's height, so give the parent a height and no other children. Without a height, a percentage below 100 cuts the message off. Without a message, the view is as high as its placeholder.
+The view is as wide as its parent, and as high as the message with its margins. If the parent is higher and the message should be in its middle, make the parent `.flex().flex_col().overflow_hidden()` and put a `div().flex_1()` before and after the view. A message that is higher than the parent then starts at its top and is cut off, as on the web. A message whose height is a percentage takes that share of the parent's height, so give the parent a height and nothing else that needs room. Without a height, a percentage below 100 cuts the message off. Without a message, the view is as high as its placeholder.
 
 You can keep the view while another tab of your app is open. A message counts as displayed when the view is first drawn with it, and a story in it stands still while the view is not drawn. If you drop the view and make a new one, the message starts on its first page and counts as displayed again.
 
