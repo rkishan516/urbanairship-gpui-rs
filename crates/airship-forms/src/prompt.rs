@@ -112,8 +112,8 @@ pub struct OptInPrompt {
     options: PromptOptions,
     services: Arc<dyn OptInServices>,
     environment: Environment,
-    strings: Strings<PromptString>,
-    logo: Option<Entity<RemoteImage>>,
+    /// What the last call asked with.
+    call: Call,
     schedule: Schedule,
     /// Waiting for the status of the user.
     check: Option<Task<()>>,
@@ -122,6 +122,36 @@ pub struct OptInPrompt {
     toast: Option<Entity<Toast>>,
     /// What waits for an answer. The toast keeps showing it while it slides out.
     face: Option<Entity<Face>>,
+}
+
+/// The options of one call, and what is made of them.
+struct Call {
+    options: PromptOptions,
+    strings: Strings<PromptString>,
+    logo: Option<Entity<RemoteImage>>,
+}
+
+impl Call {
+    fn new(
+        options: PromptOptions,
+        environment: &Environment,
+        cx: &mut Context<OptInPrompt>,
+    ) -> Self {
+        let (language, text) = options.text.pick(&environment.locale);
+        let strings = Strings::new(language, text.own.clone());
+        let logo = options.logo.clone().map(|url| {
+            cx.new(|cx| {
+                let mut logo = RemoteImage::new(url, environment.images.clone(), cx);
+                logo.set_style(|style| style.size(px(48.)).flex_none(), cx);
+                logo
+            })
+        });
+        Self {
+            options,
+            strings,
+            logo,
+        }
+    }
 }
 
 impl EventEmitter<PromptEvent> for OptInPrompt {}
@@ -133,18 +163,9 @@ impl OptInPrompt {
         environment: Environment,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (language, text) = options.text.pick(&environment.locale);
-        let strings = Strings::new(language, text.own.clone());
-        let logo = options.logo.clone().map(|url| {
-            cx.new(|cx| {
-                let mut logo = RemoteImage::new(url, environment.images.clone(), cx);
-                logo.set_style(|style| style.size(px(48.)).flex_none(), cx);
-                logo
-            })
-        });
         let mut prompt = Self {
-            strings,
-            logo,
+            // The logo of a prompt is fetched before the first call needs it.
+            call: Call::new(options.clone(), &environment, cx),
             schedule: Schedule::new(options.timing, Stay::SinceStart),
             options,
             services,
@@ -164,11 +185,31 @@ impl OptInPrompt {
     /// Asks the user after the appear delay, unless there is no point or it is too soon. The
     /// outcome comes as [`PromptEvent`]s. Does nothing while this prompt is on its way or
     /// shown.
+    ///
+    /// The user counts as asked from this call on, also if the prompt is hidden before it
+    /// appears. That is the rule of the Web SDK.
     pub fn prompt(&mut self, cx: &mut Context<Self>) {
+        self.prompt_with(self.options.clone(), cx);
+    }
+
+    /// Asks like [`OptInPrompt::prompt`], this once with other options than the prompt was
+    /// made with. This is `prompt(options)` of the Web SDK. To change what the call needs and
+    /// keep the rest, pass `PromptOptions { edge, ..prompt.options().clone() }`.
+    ///
+    /// Kind, place, delays, texts, logo and theme are those of the call. The kind also says
+    /// which memory of the last time counts, the one of alerts or the one of bells. A theme
+    /// that names no scheme keeps the one of the prompt. `automatic` means nothing here. The
+    /// next call without options asks as the prompt was made.
+    pub fn prompt_with(&mut self, mut options: PromptOptions, cx: &mut Context<Self>) {
         let is_waiting = self.schedule.is_waiting();
         if self.check.is_some() || self.opt_in.is_some() || is_waiting || self.is_shown() {
             return;
         }
+        options.theme.scheme = options.theme.scheme.or(self.options.theme.scheme);
+        if self.call.options != options {
+            self.call = Call::new(options, &self.environment, cx);
+        }
+        self.schedule = Schedule::new(self.call.options.timing, Stay::SinceStart);
         let services = self.services.clone();
         self.check = Some(cx.spawn(async move |prompt, cx| {
             let status = services.status().await;
@@ -179,6 +220,11 @@ impl OptInPrompt {
                 })
                 .ok();
         }));
+    }
+
+    /// The options that the prompt was made with.
+    pub fn options(&self) -> &PromptOptions {
+        &self.options
     }
 
     pub fn is_shown(&self) -> bool {
@@ -206,7 +252,8 @@ impl OptInPrompt {
         self.hide(cx);
     }
 
-    /// Takes the prompt off the screen, or cancels it on its way there.
+    /// Takes the prompt off the screen, or cancels it on its way there. The user still counts
+    /// as asked.
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         self.check = None;
         self.schedule.stop();
@@ -228,7 +275,7 @@ impl OptInPrompt {
             OptInStatus::Undecided => {
                 let now_ms = self.environment.clock.now_ms();
                 let history = self.environment.history(&self.history_id());
-                let wait = self.options.timing.ask_again_after;
+                let wait = self.call.options.timing.ask_again_after;
                 if history.may_ask(wait, now_ms, Grain::Second) {
                     // The Web SDK counts the user as asked from the call, seen or not.
                     self.environment
@@ -251,7 +298,7 @@ impl OptInPrompt {
     }
 
     fn history_id(&self) -> String {
-        format!("prompt.{}", self.options.kind.id())
+        format!("prompt.{}", self.call.options.kind.id())
     }
 
     fn on_step(&mut self, step: Step, cx: &mut Context<Self>) {
@@ -262,18 +309,23 @@ impl OptInPrompt {
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {
+        let Call {
+            options: asked,
+            strings,
+            logo,
+        } = &self.call;
         let face = Face {
-            kind: self.options.kind,
-            theme: self.options.theme.clone(),
-            strings: self.strings.clone(),
-            logo: self.logo.clone(),
+            kind: asked.kind,
+            theme: asked.theme.clone(),
+            strings: strings.clone(),
+            logo: logo.clone(),
             focus: cx.focus_handle(),
             came_from: None,
             is_retired: false,
         };
         let options = ToastOptions {
-            edge: self.options.edge,
-            align: self.options.align,
+            edge: asked.edge,
+            align: asked.align,
             margin: px(20.),
             ..ToastOptions::default()
         };

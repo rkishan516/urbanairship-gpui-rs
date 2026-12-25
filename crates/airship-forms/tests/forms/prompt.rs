@@ -2,10 +2,10 @@ use std::{sync::Arc, time::Duration};
 
 use airship_core::Error;
 use airship_forms::{
-    OptInPrompt, OptInStatus, PromptEvent, PromptOptions, PromptString, PromptText, Suppression,
-    ToastAlign, ToastEdge,
+    OptInPrompt, OptInStatus, PromptEvent, PromptKind, PromptOptions, PromptString, PromptText,
+    Scheme, Suppression, ToastAlign, ToastEdge,
 };
-use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px};
+use gpui::{AppContext, Entity, Hsla, Modifiers, TestAppContext, VisualTestContext, px, red};
 
 use crate::support::{Computer, Notifications, click, press, quit, says, settle, show};
 
@@ -54,6 +54,12 @@ fn ask(
 fn is_shown(cx: &mut VisualTestContext) -> bool {
     settle(cx);
     cx.debug_bounds("alert").is_some()
+}
+
+fn paints(cx: &mut VisualTestContext, color: Hsla) -> bool {
+    settle(cx);
+    let quads = cx.update(|window, _| window.painted_quads());
+    quads.iter().any(|quad| quad.background == color.into())
 }
 
 #[gpui::test]
@@ -299,6 +305,130 @@ fn a_prompt_stays_away_while_the_last_time_lies_ahead(cx: &mut TestAppContext) {
     let events = ask(&prompt, &computer, |_| {}, cx);
     let asked = PromptEvent::Suppressed(Suppression::AskedRecently);
     assert_eq!(events, [asked], "as on the web");
+}
+
+/// Asks once with the options of the prompt as `change` leaves them.
+fn ask_once(
+    prompt: &Entity<OptInPrompt>,
+    change: impl FnOnce(&mut PromptOptions),
+    cx: &mut VisualTestContext,
+) {
+    prompt.update(cx, |prompt, cx| {
+        let mut options = prompt.options().clone();
+        change(&mut options);
+        prompt.prompt_with(options, cx);
+    });
+    settle(cx);
+}
+
+#[gpui::test]
+fn one_call_can_ask_in_its_own_way(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    let mut events = cx.events(&prompt);
+    let as_a_bell = |options: &mut PromptOptions| {
+        options.kind = PromptKind::Bell;
+        options.edge = ToastEdge::Bottom;
+        options.align = ToastAlign::End;
+        options.timing.appear_after = Duration::from_secs(5);
+        options.timing.disappear_after = Some(Duration::from_secs(8));
+    };
+    ask_once(&prompt, as_a_bell, cx);
+    computer.wait(4, cx);
+    assert!(!is_shown(cx) && cx.debug_bounds("bell").is_none());
+    assert!(events.try_recv().is_err(), "it waits as the call says");
+
+    computer.wait(1, cx);
+    computer.wait(1, cx);
+    let window = cx.update(|window, _| window.viewport_size());
+    let bell = cx.debug_bounds("bell").expect("a bell, as the call says");
+    assert!(bell.right() > window.width - px(40.));
+    assert!(bell.bottom() > window.height - px(40.));
+    assert!(!is_shown(cx), "no alert beside it");
+
+    computer.wait(2, cx);
+    computer.wait(1, cx);
+    assert!(
+        cx.debug_bounds("bell").is_none(),
+        "it leaves as the call says"
+    );
+    let seen: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert_eq!(seen, [PromptEvent::Shown, PromptEvent::Hidden]);
+
+    // The next call asks as the prompt was made. The bell and the alert are remembered apart.
+    let look = |cx: &mut VisualTestContext| {
+        let alert = cx.debug_bounds("alert").expect("an alert again");
+        assert!(alert.top() < px(40.));
+        assert!(cx.debug_bounds("bell").is_none());
+    };
+    assert_eq!(ask(&prompt, &computer, look, cx), [PromptEvent::Shown]);
+}
+
+#[gpui::test]
+fn one_call_can_bring_its_own_texts_and_its_own_wait(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let (prompt, cx) = start(cx, &computer, &services, PromptOptions::alert());
+    let deny = |cx: &mut _| click(cx, "deny");
+    ask(&prompt, &computer, deny, cx);
+    let asked = PromptEvent::Suppressed(Suppression::AskedRecently);
+    assert_eq!(ask(&prompt, &computer, |_| {}, cx), [asked.clone()]);
+
+    let mut events = cx.events(&prompt);
+    let sooner = |options: &mut PromptOptions| {
+        options.timing.ask_again_after = Duration::from_secs(1);
+        let text = PromptText::default().set(PromptString::Title, "News from the shop?");
+        options.text = options.text.clone().with("en", text);
+    };
+    ask_once(&prompt, sooner, cx);
+    computer.wait(1, cx);
+    assert_eq!(events.try_recv().ok(), Some(PromptEvent::Shown));
+    assert!(says(cx, "News from the shop?"));
+    assert!(says(cx, "Not now"), "the other texts stay");
+    click(cx, "deny");
+    computer.wait(1, cx);
+
+    // That call counts as asked, and the prompt itself still waits two weeks.
+    assert_eq!(ask(&prompt, &computer, |_| {}, cx), [asked]);
+    computer.wait(TWO_WEEKS, cx);
+    let look = |cx: &mut VisualTestContext| {
+        assert!(says(cx, "Turn on notifications?"));
+        assert!(!says(cx, "News from the shop?"));
+    };
+    assert_eq!(ask(&prompt, &computer, look, cx), [PromptEvent::Shown]);
+}
+
+#[gpui::test]
+fn a_call_with_options_waits_for_the_prompt_that_is_on_its_way(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.timing.appear_after = Duration::from_secs(5);
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    prompt.update(cx, |prompt, cx| prompt.prompt(cx));
+    settle(cx);
+    ask_once(&prompt, |options| options.kind = PromptKind::Bell, cx);
+    computer.wait(5, cx);
+    computer.wait(1, cx);
+    assert!(is_shown(cx), "the first call stands");
+    assert!(cx.debug_bounds("bell").is_none());
+}
+
+#[gpui::test]
+fn a_call_that_names_no_scheme_keeps_the_one_of_the_prompt(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let services = Notifications::new(OptInStatus::Undecided);
+    let mut options = PromptOptions::alert();
+    options.theme.scheme = Some(Scheme::Dark);
+    let (prompt, cx) = start(cx, &computer, &services, options);
+    let mut once = PromptOptions::alert();
+    once.theme.dark.background = red();
+    prompt.update(cx, |prompt, cx| prompt.prompt_with(once, cx));
+    settle(cx);
+    computer.wait(1, cx);
+    assert!(is_shown(cx));
+    assert!(paints(cx, red()), "the window of the test is light");
 }
 
 #[gpui::test]
