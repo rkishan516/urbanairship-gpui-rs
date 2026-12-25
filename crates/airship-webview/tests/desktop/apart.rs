@@ -103,14 +103,19 @@ fn stop(id: u32) {
     }
 }
 
-/// Stops the browsers that this program started.
-pub fn stop_browsers() {
+/// The browsers that this program started.
+pub fn browsers() -> Vec<u32> {
     let own = w::GetCurrentProcessId();
-    for (id, parent, name) in programs() {
-        if parent == own && name.eq_ignore_ascii_case("msedgewebview2.exe") {
-            stop(id);
-        }
-    }
+    let is_browser = |name: &str| name.eq_ignore_ascii_case("msedgewebview2.exe");
+    programs()
+        .into_iter()
+        .filter(|(_, parent, name)| *parent == own && is_browser(name))
+        .map(|(id, _, _)| id)
+        .collect()
+}
+
+pub fn stop_browsers() {
+    browsers().into_iter().for_each(stop);
 }
 
 /// Presses and looks in the window of the test, with pixels of the window's inside.

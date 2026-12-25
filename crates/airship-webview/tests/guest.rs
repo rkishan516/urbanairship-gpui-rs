@@ -555,6 +555,38 @@ fn a_page_that_keeps_a_message_of_a_frame_cannot_use_it_again() {
     assert_eq!(events, [GuestEvent::Press]);
 }
 
+/// A page can move focus to its own end, and with a tab the keyboard then leaves it.
+#[test]
+fn a_tab_in_a_frame_lets_the_keyboard_leave_once_and_only_at_once() {
+    let forward = GuestEvent::Leave { forward: true };
+    for (name, frame, leaves) in [
+        ("tab_again", r#""""#, vec![forward]),
+        (
+            "tab_held_back",
+            r#""Date.now = () => " + (Date.now() - 6000)"#,
+            vec![],
+        ),
+    ] {
+        let calls = format!(
+            r#"
+            const real = globalThis.postMessage;
+            const kept = [];
+            globalThis.postMessage = (data, source) => {{ kept.push([data, source]); }};
+            addFrame({{}}, {frame})(`key("Tab", {{ repeat: true }})`);
+            for (let tries = 0; tries < 3; tries += 1) {{
+              real(...kept[0]);
+              root.lastChild.focus();
+              clock += 1000;
+            }}
+            "#
+        );
+        let Some((events, _)) = run(name, &calls) else {
+            return;
+        };
+        assert_eq!(events, leaves, "{name}");
+    }
+}
+
 #[test]
 fn a_message_that_a_page_held_back_for_long_is_nothing() {
     let Some((events, _)) = run(

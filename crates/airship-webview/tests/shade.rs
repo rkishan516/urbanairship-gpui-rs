@@ -45,12 +45,39 @@ fn a_page_shows_only_shades_that_are_seen_on_it() {
 }
 
 #[test]
-fn a_page_is_covered_when_one_shade_lies_over_all_that_shows_of_it() {
+fn a_page_is_covered_when_shades_lie_over_all_that_shows_of_it() {
+    let web = patch(place(100., 50., 300., 200.));
+    let of = |places: &[Bounds<Pixels>]| {
+        let shades: Vec<_> = places.iter().map(|at| shade(*at, red())).collect();
+        covers(&web, &shades)
+    };
+    let left = place(0., 0., 250., 300.);
+    let right = place(250., 50., 150., 200.);
+    let top = place(100., 50., 300., 150.);
+    assert!(of(&[place(0., 0., 400., 250.)]));
+    assert!(of(&[left, right]));
+    assert!(of(&[
+        place(100., 50., 100., 200.),
+        top,
+        place(150., 150., 250., 100.)
+    ]));
+    // The edges of neighbours are rounded.
+    assert!(of(&[left, place(250.4, 50., 149.4, 200.)]));
+
+    assert!(!of(&[]));
+    assert!(!of(&[top]));
+    assert!(!of(&[left, place(260., 50., 140., 200.)]));
+    // All four corners are covered, the middle is not.
+    let bars = [place(100., 50., 50., 200.), place(350., 50., 50., 200.)];
+    assert!(!of(&bars));
+    let ends = [place(100., 50., 300., 50.), place(100., 200., 300., 50.)];
+    assert!(!of(&ends));
+}
+
+#[test]
+fn a_clear_shade_covers_what_shows_of_a_page_too() {
     let mut web = patch(place(100., 50., 300., 200.));
-    let part = shade(place(100., 50., 300., 150.), red().opacity(0.5));
-    assert!(!covers(&web, &[part]));
-    let clear = shade(place(0., 0., 400., 250.), red().opacity(0.));
-    assert!(covers(&web, &[part, clear]));
     web.visible = place(100., 50., 300., 100.);
-    assert!(covers(&web, &[part]));
+    let clear = shade(place(100., 50., 300., 150.), red().opacity(0.));
+    assert!(covers(&web, &[clear]));
 }

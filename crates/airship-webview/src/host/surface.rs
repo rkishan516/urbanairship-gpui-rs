@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use airship_gpui::scene_view::{HostPatch, HostPlace};
+use airship_gpui::scene_view::{HostPatch, HostPlace, HostShade};
 use gpui::{
     App, BackgroundExecutor, Bounds, Corners, DispatchPhase, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, MouseDownEvent, Pixels, Point, Style, Window, relative,
@@ -120,7 +120,7 @@ impl Web {
         }
     }
 
-    /// Lets nobody press the page while a shade lies over all of it.
+    /// Lets nobody press the page while shades lie over all of it.
     fn set_shaded(&self, is_shaded: bool) {
         if self.is_shaded.replace(is_shaded) == is_shaded {
             return;
@@ -463,7 +463,13 @@ impl Element for Surface {
                 corners: shape.map_or_else(Corners::default, |shape| shape.corners),
             };
             web.cut(Outline::of(&patch, &covers, scale));
-            web.set_shaded(shade::covers(&patch, &shades));
+            // Between solid covers a shade can lie over all the rest.
+            let solid = covers.into_iter().map(|patch| HostShade {
+                patch,
+                color: gpui::black(),
+            });
+            let over: Vec<_> = shades.iter().copied().chain(solid).collect();
+            web.set_shaded(!shades.is_empty() && shade::covers(&patch, &over));
             if shows_shades {
                 web.show_shades(Shade::of(&patch, &shades));
             }

@@ -110,8 +110,9 @@ fn without_a_runtime(cx: &mut TestAppContext) {
 /// Making a web view takes the messages of the thread, and the one that ends the app is one.
 #[cfg(target_os = "windows")]
 #[gpui::test]
-fn the_app_still_quits_when_it_does_so_while_a_web_view_is_made(cx: &mut TestAppContext) {
+fn the_app_still_quits_when_it_does_so_while_web_views_are_made(cx: &mut TestAppContext) {
     use std::{
+        collections::HashSet,
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -123,21 +124,24 @@ fn the_app_still_quits_when_it_does_so_while_a_web_view_is_made(cx: &mut TestApp
     use winsafe::{MSG, PeekMessage, PostQuitMessage, co};
 
     let data = concat!(env!("CARGO_TARGET_TMPDIR"), "/webview-quit");
-    let content = cx.update(WebContent::new).data_directory(data);
-    if !content.is_available() {
+    let contents = [(); 3].map(|()| cx.update(WebContent::new).data_directory(data));
+    if !contents[0].is_available() {
         return;
     }
-    cx.update(|cx| content.prepare(PAGE, cx));
+    // Each of them makes a web view of its own.
+    for content in &contents {
+        cx.update(|cx| content.prepare(PAGE, cx));
+    }
     let is_over = Arc::new(AtomicBool::new(false));
     let watch = thread::spawn({
         let is_over = is_over.clone();
         move || {
-            let mut has_started = false;
+            let mut ran = HashSet::new();
             while !is_over.load(Ordering::Relaxed) {
-                has_started |= has_running_browser();
+                ran.extend(running_browsers());
                 thread::sleep(Duration::from_millis(20));
             }
-            has_started
+            ran
         }
     });
     PostQuitMessage(0);
@@ -150,14 +154,16 @@ fn the_app_still_quits_when_it_does_so_while_a_web_view_is_made(cx: &mut TestApp
         quits |= message.message == co::WM::QUIT;
     }
     assert!(quits);
-    // A browser that the app leaves behind before it runs can stay for ever.
-    assert!(watch.join().expect("the watch"), "the browser did not run");
+    // A browser that the app leaves behind before it runs can stay for ever, so the app waits for
+    // one, but not again for each page.
+    let ran = watch.join().expect("the watch");
+    assert_eq!(ran.len(), 1, "browsers that ran");
 }
 
-/// Whether a browser that this program started has started programs of its own. It does so as
-/// soon as it runs.
+/// The browsers of this program that have started programs of their own. They do so as soon as
+/// they run.
 #[cfg(target_os = "windows")]
-fn has_running_browser() -> bool {
+fn running_browsers() -> Vec<u32> {
     use winsafe::{GetCurrentProcessId, HPROCESSLIST, co};
 
     let mut list = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None)
@@ -169,8 +175,11 @@ fn has_running_browser() -> bool {
         .map(|it| (it.th32ProcessID, it.th32ParentProcessID))
         .collect();
     let own = GetCurrentProcessId();
-    let mut browsers = programs.iter().filter(|(_, parent)| *parent == own);
-    browsers.any(|(browser, _)| programs.iter().any(|(_, parent)| parent == browser))
+    let browsers = programs.iter().filter(|(_, parent)| *parent == own);
+    browsers
+        .map(|(browser, _)| *browser)
+        .filter(|browser| programs.iter().any(|(_, parent)| parent == browser))
+        .collect()
 }
 
 #[test]

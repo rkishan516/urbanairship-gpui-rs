@@ -1,12 +1,19 @@
 //! What only shows with a real browser in a real window: who has the keyboard and the mouse, what
 //! of a page shows, and what happens when the browser is gone.
 
-use std::{rc::Rc, time::Duration};
+use std::{
+    fs,
+    os::windows::process::CommandExt,
+    path::Path,
+    process::Command,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use airship_webview::WebContent;
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px};
 use serde_json::{Value, json};
-use winsafe as w;
+use winsafe::{self as w, co};
 
 use crate::{
     Outcome, Run, Server, Services, TITLE,
@@ -198,54 +205,81 @@ pub async fn a_layer_of_the_app_is_over_a_page(
     check("the page was not pressed", !ours.heard("page%20pressed"))
 }
 
-pub async fn a_page_shows_through_a_faint_colour_that_takes_the_mouse(
+pub async fn a_page_shows_through_faint_colours_that_take_the_mouse(
     run: &mut Run<'_>,
     hands: &Hands,
     ours: &Server,
 ) -> Outcome {
+    // Each of them lies at a side of the page, with a part of its width and an alpha.
+    for (name, veils) in [
+        ("whole", vec![("center", "100%", 0.5)]),
+        ("halves", vec![("start", "50%", 0.5), ("end", "50%", 0.5)]),
+        ("mixed", vec![("start", "50%", 1.), ("end", "50%", 0.5)]),
+    ] {
+        a_page_below_veils_takes_no_press(run, hands, ours, name, veils)
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+    }
+    Ok(())
+}
+
+async fn a_page_below_veils_takes_no_press(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+    name: &str,
+    veils: Vec<(&str, &str, f32)>,
+) -> Outcome {
     // The rules of the page forbid every style in its text, and a dialog is above all else in it.
-    let script = "const rules = document.createElement('meta'); \
-                  rules.httpEquiv = 'Content-Security-Policy'; rules.content = \"style-src 'none'\"; \
-                  document.head.append(rules); \
-                  const dialog = document.createElement('dialog'); \
-                  dialog.style.cssText = 'width: 100vw; height: 100vh; max-width: none; \
-                    max-height: none; margin: 0; padding: 0; border: 0; background: #00ff00'; \
-                  document.body.append(dialog); dialog.showModal(); \
-                  document.addEventListener('mousedown', () => say('veiled page pressed')); \
-                  say('veiled');";
-    let whole = json!({ "width": "100%", "height": "100%" });
-    let middle = json!({ "horizontal": "center", "vertical": "center" });
-    let mut red = color("#FF0000");
-    red["default"]["alpha"] = json!(0.5);
-    let lift = json!({ "type": "set", "key": "lifted", "value": true });
-    let veil = json!({
-        "type": "container", "items": [], "background_color": red,
-        "event_handlers": [{ "type": "tap", "state_actions": [lift] }],
-        "visibility": { "default": true, "invert_when_state_matches": {
-            "scope": ["lifted"], "value": { "equals": true },
-        } },
+    let script = format!(
+        "const rules = document.createElement('meta'); \
+         rules.httpEquiv = 'Content-Security-Policy'; rules.content = \"style-src 'none'\"; \
+         document.head.append(rules); \
+         const dialog = document.createElement('dialog'); \
+         dialog.style.cssText = 'width: 100vw; height: 100vh; max-width: none; \
+           max-height: none; margin: 0; padding: 0; border: 0; background: #00ff00'; \
+         document.body.append(dialog); dialog.showModal(); \
+         document.addEventListener('mousedown', () => say('{name} pressed')); \
+         say('{name} veiled');"
+    );
+    let page = json!({
+        "position": { "horizontal": "center", "vertical": "center" },
+        "size": { "width": "100%", "height": "100%" },
+        "view": web(&ours.page(name, &script)),
     });
+    let veils = veils.into_iter().map(|(side, width, alpha)| {
+        let mut red = color("#FF0000");
+        red["default"]["alpha"] = json!(alpha);
+        let lift = json!({ "type": "set", "key": "lifted", "value": true });
+        json!({
+            "position": { "horizontal": side, "vertical": "center" },
+            "size": { "width": width, "height": "100%" },
+            "view": {
+                "type": "container", "items": [], "background_color": red,
+                "event_handlers": [{ "type": "tap", "state_actions": [lift] }],
+                "visibility": { "default": true, "invert_when_state_matches": {
+                    "scope": ["lifted"], "value": { "equals": true },
+                } },
+            },
+        })
+    });
+    let items: Vec<_> = [page].into_iter().chain(veils).collect();
     run.open(scene(json!({ "type": "state_controller", "view": {
-        "type": "container", "items": [
-            { "position": middle, "size": whole, "view": web(&ours.page("veil", script)) },
-            { "position": middle, "size": whole, "view": veil },
-        ],
+        "type": "container", "items": items,
     } })))?;
-    run.until("the page loaded", |_| ours.heard("veiled"))
-        .await?;
-    let (x, y) = run.pixels(210., 210.)?;
+    run.until("the page loaded", |_| {
+        ours.heard(&format!("{name}%20veiled"))
+    })
+    .await?;
+    let (x, y) = run.pixels(280., 210.)?;
     until_color(run, hands, (x, y), [128, 128, 0]).await?;
     hands.press(x, y).await?;
     until_color(run, hands, (x, y), [0, 255, 0]).await?;
-    check(
-        "the page was not pressed",
-        !ours.heard("veiled%20page%20pressed"),
-    )?;
+    let pressed = format!("{name}%20pressed");
+    check("the page was not pressed", !ours.heard(&pressed))?;
     hands.press(x, y).await?;
-    run.until("the page is pressed again", |_| {
-        ours.heard("veiled%20page%20pressed")
-    })
-    .await
+    run.until("the page is pressed again", |_| ours.heard(&pressed))
+        .await
 }
 
 pub async fn the_disc_of_a_close_button_shows_once_over_its_page(
@@ -328,16 +362,50 @@ pub async fn an_html_message_ends_with_its_browser(run: &mut Run<'_>, ours: &Ser
         .await
 }
 
+/// A browser that cannot use its directory asks the user about it, and WebView2 waits a minute
+/// for an answer.
 pub async fn an_html_message_without_a_browser_closes(run: &mut Run<'_>, ours: &Server) -> Outcome {
-    run.stage(|stage, _, cx| {
-        // A browser cannot keep its data below a file.
-        let nowhere = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/inner");
-        let content = WebContent::new(cx).data_directory(nowhere);
-        stage.services = Rc::new(Services(content));
-    })?;
-    run.open(json!({ "html": html(&ours.page("never", "")) }))?;
-    run.until("the message closed", |run| run.told("Dismissed"))
-        .await
+    let nowhere = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webview-nowhere");
+    let closed = nowhere.join("closed");
+    // Longer than a path of the browser may be.
+    let long = nowhere.join("a".repeat(120)).join("b".repeat(120));
+    fs::create_dir_all(&closed).map_err(|error| error.to_string())?;
+    let is_closed = Command::new("icacls.exe")
+        .arg(&closed)
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(W)"])
+        .creation_flags(co::CREATE::NO_WINDOW.raw())
+        .output()
+        .is_ok_and(|output| output.status.success());
+    check("nobody may write to the closed directory", is_closed)?;
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+
+    let short = Duration::from_secs(5);
+    for (what, directory, limit) in [
+        ("a file", file.clone(), short),
+        ("below a file", file.join("inner"), short),
+        ("closed", closed, short),
+        ("too long", long, Duration::from_secs(15)),
+    ] {
+        apart::stop_browsers();
+        run.until("the browsers of before ended", |_| {
+            apart::browsers().is_empty()
+        })
+        .await?;
+        run.stage(|stage, _, cx| {
+            let content = WebContent::new(cx).data_directory(directory);
+            stage.services = Rc::new(Services(content));
+        })?;
+        run.open(json!({ "html": html(&ours.page("never", "")) }))?;
+        let began = Instant::now();
+        run.until("the message closed", |run| run.told("Dismissed"))
+            .await?;
+        let took = began.elapsed();
+        eprintln!("{what}: {took:?}");
+        check(&format!("{what}: closed after {took:?}"), took < limit)?;
+        let left = apart::browsers();
+        check(&format!("{what}: {left:?} stay"), left.is_empty())?;
+    }
+    Ok(())
 }
 
 fn html(url: &str) -> Value {
