@@ -97,9 +97,11 @@ impl SceneView {
     ) -> StyleRefinement {
         let layout = self.text_style(appearance, cx).flex().items_center();
         let layout = match appearance.alignment {
-            Some(TextAlignment::Center) => layout.justify_center(),
+            // A label that states none is centred, as on Android and iOS. A
+            // text field is not, so the text style leaves it at the start.
+            Some(TextAlignment::Center) | None => layout.justify_center().text_center(),
             Some(TextAlignment::End) => layout.justify_end(),
-            Some(TextAlignment::Start) | None => layout.justify_start(),
+            Some(TextAlignment::Start) => layout.justify_start(),
         };
         if self.is_rtl() {
             layout.flex_row_reverse()

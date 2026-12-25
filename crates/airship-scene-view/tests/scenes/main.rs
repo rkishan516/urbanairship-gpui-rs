@@ -16,3 +16,4 @@ mod modal;
 mod pagers;
 mod sample;
 mod support;
+mod texts;
