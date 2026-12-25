@@ -109,6 +109,16 @@ a dot do not. The rules and numbers are those of the Web SDK 2.25.2, measured wi
   takes them over where they are. Where the system asks for less motion they are there at once.
 - A page that comes by the clock ends a drag.
 
+A press on a pager can also be a gesture that the scene waits for:
+
+- A tap ends within 0.4 s and at most 30 px from where it began. The area where it ends is the one that was tapped.
+- From 0.4 s on a press holds the page, until the button comes up, wherever that is.
+- A swipe up or down goes 250 px or more and leans to a side by 15 degrees at most. It can take any time. It also
+  counts where `disable_swipe` keeps the pages from being dragged.
+- A tap and a swipe have to end on the pager.
+- A press that drags the pages is no tap, and holds the page only if it already did. It can still be a swipe up or
+  down. The scene then hears of the page first, of the end of the hold next, and of the swipe last.
+
 ## What GPUI cannot show
 
 GPUI has neither web views nor videos. `SceneServices::provides` says which of them the host has.

@@ -5,24 +5,28 @@ use std::time::Instant;
 
 use airship_layout::model::{AccessibilityActionKind, GestureKind, NodeId, Pager, View, ViewKind};
 use airship_layout::scene::{SceneEvent, Swipe};
-use gpui::{Bounds, Context, Pixels, Point, Window, px};
+use gpui::{Bounds, Context, Pixels, Point, Task, Window};
 
 use super::SceneView;
-use super::page_drag::{PageDrag, Pointer, RESISTANCE, Track};
-
-/// A press that moved less than this is a tap.
-const SLOP: Pixels = px(6.);
-const SWIPE: Pixels = px(60.);
+use super::page_drag::{HOLD, PageDrag, Pointer, RESISTANCE, Track};
 
 /// A press on the pages of a pager.
 pub(super) struct PagerPress {
     pager: NodeId,
-    start: Point<Pixels>,
     /// Where the pager was when the press began.
     area: Bounds<Pixels>,
     drag: PageDrag,
-    /// Whether the scene knows that the pager is held.
-    is_held: bool,
+    hold: Hold,
+}
+
+/// Whether a press holds the page.
+enum Hold {
+    /// It does not, or not any more.
+    No,
+    /// It will if it goes on. The pager has a gesture for that.
+    Waits { _until: Task<()> },
+    /// The scene knows of it.
+    Runs,
 }
 
 /// GPUI's events do not say when they happened, so `time` is when they arrive.
@@ -47,15 +51,26 @@ impl SceneView {
         let area = self.pagers.entry(node).or_default().area.get();
         let (width, height) = (area.size.width.into(), area.size.height.into());
         let can_turn = self.state.can_swipe(node);
-        let is_held = self.has_gesture(node, |kind| matches!(kind, GestureKind::Hold { .. }));
+        let mut hold = Hold::No;
+        if self.can_be_held(node) {
+            let _until = cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(HOLD).await;
+                this.update_in(cx, |this, window, cx| this.start_hold(node, window, cx))
+                    .ok();
+            });
+            hold = Hold::Waits { _until };
+        }
         self.pager_press = Some(PagerPress {
             pager: node,
-            start,
             area,
             drag: PageDrag::new(pointer(start, area, now), width, height, can_turn),
-            is_held,
+            hold,
         });
-        if is_held {
+    }
+
+    fn start_hold(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(press) = self.press_on(node) {
+            press.hold = Hold::Runs;
             self.hold_pager(node, true, window, cx);
         }
     }
@@ -98,6 +113,9 @@ impl SceneView {
         let Some(mut offset) = press.drag.follow(at, rest) else {
             return;
         };
+        if matches!(press.hold, Hold::Waits { .. }) {
+            press.hold = Hold::No;
+        }
         if !self.has_page_beside(node, offset) {
             offset *= RESISTANCE;
         }
@@ -117,30 +135,35 @@ impl SceneView {
         let Some(press) = self.press_on(node) else {
             return;
         };
-        let moved = position - press.start;
-        let turn = press.drag.turn(pointer(position, press.area, now));
-        let swipe = turn.or_else(|| {
-            let is_far = moved.y.abs() >= SWIPE && moved.y.abs() > moved.x.abs();
-            let swipe = if moved.y < px(0.) {
-                Swipe::Up
-            } else {
-                Swipe::Down
-            };
-            (is_far && press.area.contains(&position)).then_some(swipe)
-        });
-        let is_dragging = press.drag.is_dragging();
-        if mem::take(&mut press.is_held) {
-            self.hold_pager(node, false, window, cx);
-        }
-        if is_dragging {
+        let up = pointer(position, press.area, now);
+        let (turn, swipe) = (press.drag.turn(up), press.drag.swipe(up));
+        let hold = mem::replace(&mut press.hold, Hold::No);
+        if press.drag.is_dragging() {
             // Nothing on the page takes the end of a drag for a click.
             cx.stop_propagation();
             self.pager_press = None;
         }
+        // All of them can be true of one press. The Web SDK has this order.
+        if let Some(swipe) = turn {
+            self.swipe_pager(node, swipe, window, cx);
+        }
+        if matches!(hold, Hold::Runs) {
+            self.hold_pager(node, false, window, cx);
+        }
         if let Some(swipe) = swipe {
-            self.apply(SceneEvent::PagerSwiped { pager: node, swipe }, window, cx);
+            self.swipe_pager(node, swipe, window, cx);
         }
         cx.notify();
+    }
+
+    fn swipe_pager(
+        &mut self,
+        node: NodeId,
+        swipe: Swipe,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply(SceneEvent::PagerSwiped { pager: node, swipe }, window, cx);
     }
 
     /// The button came up on the pager, and nothing on the page kept that for
@@ -155,8 +178,8 @@ impl SceneView {
         let Some(press) = self.pager_press.take_if(|it| it.pager == node) else {
             return;
         };
-        let moved = position - press.start;
-        if moved.x.abs() > SLOP || moved.y.abs() > SLOP {
+        let now = cx.background_executor().now();
+        if !press.drag.is_tap(pointer(position, press.area, now)) {
             return;
         }
         let at = position - press.area.origin;
@@ -173,7 +196,7 @@ impl SceneView {
         let Some(press) = self.pager_press.take() else {
             return;
         };
-        if press.is_held {
+        if matches!(press.hold, Hold::Runs) {
             self.hold_pager(press.pager, false, window, cx);
         }
         cx.notify();
@@ -234,8 +257,9 @@ impl SceneView {
         }
     }
 
-    fn has_gesture(&self, node: NodeId, wanted: impl Fn(&GestureKind) -> bool) -> bool {
+    fn can_be_held(&self, node: NodeId) -> bool {
+        let is_hold = |kind: &GestureKind| matches!(kind, GestureKind::Hold { .. });
         self.pager_model(node)
-            .is_some_and(|pager| pager.gestures.iter().any(|it| wanted(&it.kind)))
+            .is_some_and(|pager| pager.gestures.iter().any(|it| is_hold(&it.kind)))
     }
 }

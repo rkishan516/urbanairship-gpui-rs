@@ -52,6 +52,17 @@ fn shown(scene: &mut Scene<'_>) -> Vec<&'static str> {
         .collect()
 }
 
+/// The gestures that were reported, "page" for a drag that turned the page.
+fn gestures_of(scene: &mut Scene<'_>) -> Vec<String> {
+    let reports = scene.reports().into_iter();
+    let names = reports.filter_map(|report| match report[0].as_str()? {
+        "in_app_page_swipe" => Some("page".to_string()),
+        "in_app_gesture" => report[1]["gesture_identifier"].as_str().map(Into::into),
+        _ => None,
+    });
+    names.collect()
+}
+
 fn page_swipes(scene: &mut Scene<'_>) -> usize {
     let reports = scene.reports();
     reports
@@ -398,15 +409,39 @@ fn a_story_goes_by_taps_at_its_sides(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_tap_is_short_and_ends_where_it_began(cx: &mut TestAppContext) {
+    // From the press to the release, and the page after it.
+    for (ms, way, page) in [
+        (360, 30., "two text"),
+        (360, 31., "one text"),
+        (500, 0., "one text"),
+    ] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, full(story()));
+        let area = scene.at("pages");
+        let right = point(area.right() - px(60.), area.center().y);
+        let end = scene.pull(right, &[(way, 0., ms)]);
+        scene.release(end);
+        assert_eq!(shown(&mut scene), [page], "{way} px in {ms} ms");
+    }
+}
+
+#[gpui::test]
 fn a_story_stands_still_while_it_is_held(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(cx, full(story()));
-    let middle = scene.at("pages").center();
-    scene.start_drag(middle, point(px(0.), px(0.)));
-    scene.wait(5.);
-    assert_eq!(shown(&mut scene), ["one text"]);
-    scene.release(middle);
-    scene.wait(2.);
-    assert_eq!(shown(&mut scene), ["two text"]);
+    // For how long it is pressed, and what is left of the 2 s of the page then.
+    // A press only holds it from 0.4 s on.
+    for (pressed, left) in [(0.3, 1.7), (5., 1.6)] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, full(story()));
+        let middle = scene.at("pages").center();
+        scene.pull(middle, &[]);
+        scene.wait(pressed);
+        scene.release(middle);
+        scene.wait(left - 0.7);
+        assert_eq!(shown(&mut scene), ["one text"], "{pressed} s");
+        scene.wait(0.1);
+        assert_eq!(shown(&mut scene), ["two text"], "{pressed} s");
+    }
 }
 
 /// The Web SDK would hold it for good.
@@ -488,11 +523,48 @@ fn a_page_waits_for_its_picture_while_another_shows(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_story_closes_by_a_swipe_down(cx: &mut TestAppContext) {
-    let mut scene = Scene::open(cx, full(story()));
-    let middle = scene.at("pages").center();
-    scene.drag(middle, point(px(0.), px(120.)));
-    scene.wait(0.5);
-    assert!(scene.is_dismissed());
+    for (way, closes) in [(240., false), (260., true)] {
+        let mut cx = cx.clone();
+        let mut scene = Scene::open(&mut cx, full(story()));
+        let middle = scene.at("pages").center();
+        scene.drag(middle, point(px(0.), px(way)));
+        scene.wait(0.5);
+        assert_eq!(scene.is_dismissed(), closes, "{way} px");
+    }
+}
+
+/// What a press comes to can be more than one thing, in the order of the Web SDK.
+#[gpui::test]
+fn a_press_can_turn_the_page_and_hold_it_and_swipe(cx: &mut TestAppContext) {
+    let gestures = json!([
+        { "type": "hold", "identifier": "hold", "press_behavior": {}, "release_behavior": {} },
+        { "type": "swipe", "identifier": "up", "direction": "up", "behavior": {} },
+        { "type": "tap", "identifier": "tap", "location": "any", "behavior": {} },
+    ]);
+    type Way = (&'static [(f32, f32, u64)], &'static [&'static str]);
+    let ways: [Way; 7] = [
+        (&[(5., 0., 100)], &["tap"]),
+        (&[(-5., 0., 500)], &["hold"]),
+        (&[(0., -300., 500)], &["hold", "up"]),
+        // A drag of the pages takes the place of what has not begun yet.
+        (&[(-10., 0., 100)], &[]),
+        (&[(-10., 0., 300), (-10., 0., 900)], &[]),
+        (&[(-10., 0., 100), (-112., -430., 100)], &["page", "up"]),
+        (
+            &[(-10., 0., 500), (-112., -430., 100)],
+            &["page", "hold", "up"],
+        ),
+    ];
+    for (way, expected) in ways {
+        let mut cx = cx.clone();
+        let view = tour(json!({ "gestures": gestures }), three(), vec![]);
+        let mut scene = Scene::settled(&mut cx, measured(view));
+        scene.take_events();
+        let start = scene.at("pages").bottom_right() - point(px(56.), px(4.));
+        let end = scene.pull(start, way);
+        scene.release(end);
+        assert_eq!(gestures_of(&mut scene), expected, "{way:?}");
+    }
 }
 
 #[gpui::test]

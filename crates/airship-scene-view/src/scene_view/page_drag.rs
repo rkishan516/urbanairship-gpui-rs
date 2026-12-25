@@ -1,5 +1,5 @@
-//! When a drag turns the page, and how pages come to their place. The rules and
-//! their numbers are those of the Web SDK, measured with `tools/web-reference`.
+//! What a press on a pager comes to, and how pages come to their place. The rules
+//! and their numbers are those of the Web SDK, measured with `tools/web-reference`.
 
 use std::mem;
 use std::time::{Duration, Instant};
@@ -19,6 +19,14 @@ const TURN: f32 = 0.25;
 pub(crate) const RESISTANCE: f32 = 0.35;
 /// How long pages take to their place, whatever moved them.
 pub(crate) const SLIDE: Duration = Duration::from_millis(500);
+/// How long a press lasts before it holds the page. Then it is no tap any more.
+pub(crate) const HOLD: Duration = Duration::from_millis(400);
+/// How far from the press a tap ends at most, in px.
+const TAP: f32 = 30.;
+/// How far a swipe up or down goes at least, in px.
+const SWIPE: f32 = 250.;
+/// How far it leans to a side at most, in degrees.
+const SWIPE_LEAN: f32 = 15.;
 
 /// How far the pages are from their place, in px to the right.
 #[derive(Debug, Clone, Copy, Default)]
@@ -104,8 +112,9 @@ impl PageDrag {
     }
 
     fn start(&self, at: Pointer, rest: f32) -> Stage {
-        let is_inside = (0. ..=self.width).contains(&at.x) && (0. ..=self.height).contains(&at.y);
-        let (x, y) = ((at.x - self.down.x).abs(), (at.y - self.down.y).abs());
+        let is_inside = self.is_inside(at);
+        let (x, y) = self.way_to(at);
+        let (x, y) = (x.abs(), y.abs());
         if is_inside && x.max(y) < START {
             Stage::Open
         } else if is_inside && x > y {
@@ -132,6 +141,30 @@ impl PageDrag {
         } else {
             Swipe::Right
         })
+    }
+
+    /// Up or down, if the press was a swipe. The pages may have followed it too.
+    pub fn swipe(&self, up: Pointer) -> Option<Swipe> {
+        let (x, y) = self.way_to(up);
+        let lean = x.abs().atan2(y.abs()).to_degrees();
+        let is_swipe = self.is_inside(up) && x.hypot(y) >= SWIPE && lean <= SWIPE_LEAN;
+        is_swipe.then_some(if y < 0. { Swipe::Up } else { Swipe::Down })
+    }
+
+    pub fn is_tap(&self, up: Pointer) -> bool {
+        let (x, y) = self.way_to(up);
+        let time = up.time.saturating_duration_since(self.down.time);
+        let is_near = self.is_inside(up) && x.hypot(y) <= TAP;
+        is_near && time < HOLD && !self.is_dragging()
+    }
+
+    fn is_inside(&self, at: Pointer) -> bool {
+        (0. ..=self.width).contains(&at.x) && (0. ..=self.height).contains(&at.y)
+    }
+
+    /// How far it is from the press, to the right and down.
+    fn way_to(&self, at: Pointer) -> (f32, f32) {
+        (at.x - self.down.x, at.y - self.down.y)
     }
 
     /// Another page came. A press that waits goes on with that one.
@@ -258,6 +291,42 @@ mod tests {
         432x448 3 0>0 24.4  76,204,0  86,204,45.5  96,204,87.3  116,204,121.9  136,204,163.6  136,204,362.7
     ";
 
+    /// Presses in the Web SDK 2.25.2 and what each came to, a drag to another
+    /// page aside. A row has that, the size of the pager, whether its pages
+    /// follow a drag, and then the pointer as above.
+    const GESTURES: &str = "
+        # A tap is over before 0.4 s, and ends 30 px from where it began at most.
+        tap   432x448 fixed  216,204,0  216,204,364
+        none  432x448 fixed  216,204,0  216,204,468
+        tap   432x448 fixed  216,204,0  246,204,84
+        none  432x448 fixed  216,204,0  247,204,79
+        tap   432x448 fixed  216,204,0  216,234,93
+        none  432x448 fixed  216,204,0  216,236,96
+        tap   432x448 fixed  216,204,0  234,222,85
+        none  432x448 fixed  216,204,0  238,226,82
+        # A swipe goes 250 px, takes any time, and leans to a side by 15 degrees at most.
+        none  432x448 fixed  216,434,0  216,185,163
+        up    432x448 fixed  216,434,0  216,184,182
+        down  432x448 fixed  216,34,0  216,404,111
+        up    432x448 fixed  216,434,0  216,134,2508
+        up    432x448 fixed  216,434,0  280,192,239
+        up    432x448 fixed  216,439,0  296,139,166
+        none  432x448 fixed  216,439,0  306,139,165
+        up    432x448 fixed  216,439,0  137,139,156
+        none  432x448 fixed  216,439,0  135,139,174
+        up    432x448 fixed  216,439,0  322,39,175
+        none  432x448 fixed  216,439,0  324,39,174
+        # Neither ends beside the pager.
+        tap   432x256 fixed  216,8,0  216,2,90
+        none  432x256 fixed  216,8,0  216,-1,56
+        none  432x256 fixed  216,253,0  216,-72,171
+        # Where the pages follow, that is no tap, wherever it ends. It can be a swipe.
+        tap   432x448 free   276,204,0  271,204,92  271,204,99
+        none  432x448 free   276,204,0  267.7,204,64  266,204,95
+        none  432x448 free   216,204,0  228,204,51  218,204,127
+        up    432x448 free   216,404,0  206,404,32  206,104,114  206,104,415
+    ";
+
     fn pointer(text: &str, start: Instant) -> Pointer {
         let mut numbers = text.split(',');
         let mut number = || numbers.next().unwrap();
@@ -301,6 +370,39 @@ mod tests {
             };
             if page.to_string() != after {
                 wrong.push(format!("{page} instead of {after}: {row}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_press_is_the_gesture_of_the_web_sdk() {
+        let start = Instant::now();
+        let mut wrong = Vec::new();
+        for row in rows(GESTURES) {
+            let mut words = row.split_whitespace();
+            let mut word = || words.next().unwrap();
+            let expected = word();
+            let (width, height) = word().split_once('x').unwrap();
+            let can_turn = word() == "free";
+            let pointers: Vec<_> = words.map(|it| pointer(it, start)).collect();
+            let [down, moves @ .., up] = pointers.as_slice() else {
+                panic!("no press: {row}");
+            };
+            let (width, height) = (width.parse().unwrap(), height.parse().unwrap());
+            let mut press = PageDrag::new(*down, width, height, can_turn);
+            for at in moves {
+                press.follow(*at, 0.);
+            }
+            let gesture = match (press.is_tap(*up), press.swipe(*up)) {
+                (true, None) => "tap",
+                (false, Some(Swipe::Up)) => "up",
+                (false, Some(Swipe::Down)) => "down",
+                (false, None) => "none",
+                both => panic!("{both:?}: {row}"),
+            };
+            if gesture != expected {
+                wrong.push(format!("{gesture}: {row}"));
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
