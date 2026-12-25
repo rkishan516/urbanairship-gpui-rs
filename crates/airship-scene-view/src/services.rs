@@ -54,6 +54,29 @@ pub trait SceneServices: 'static {
         let _ = (view, window, cx);
         None
     }
+
+    /// Whether the app has a model that derives values from what the user
+    /// types, and whether it can be used now. `None` when the app has none. A
+    /// text input that asks for a model is then a plain input, as in the Web
+    /// SDK. Read when the scene opens. [`SceneView::set_text_model`] tells a
+    /// later change.
+    fn text_model(&self) -> Option<bool> {
+        None
+    }
+
+    /// Derives from `text` what `inference` asks for, with the model of the
+    /// app. `None` when the model gave no answer. An answer that does not fit
+    /// `inference.output_schema` counts as none. The scene asks once for a
+    /// text and again when the text has changed, and it gives up on an answer
+    /// after two minutes.
+    fn infer_from_text(
+        &self,
+        text: String,
+        inference: airship_layout::model::AiInference,
+    ) -> BoxFuture<'static, Option<Value>> {
+        let _ = (text, inference);
+        async { None }.boxed()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

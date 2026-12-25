@@ -47,6 +47,16 @@ pub struct Host {
     pub slow_images: Option<BackgroundExecutor>,
     pub inputs: RefCell<Vec<(InputToValidate, oneshot::Sender<InputVerdict>)>>,
     pub loads: RefCell<Vec<(String, LoadAnswer)>>,
+    /// Whether the app has a model for typed text, and whether it can be used.
+    pub text_model: Option<bool>,
+    pub texts: RefCell<Vec<TextToInfer>>,
+}
+
+/// What the model of the app was asked, and the way to answer by hand.
+pub struct TextToInfer {
+    pub text: String,
+    pub inference: airship_layout::model::AiInference,
+    pub answer: oneshot::Sender<Option<Value>>,
 }
 
 impl SceneServices for Host {
@@ -93,6 +103,24 @@ impl SceneServices for Host {
 
     fn host_view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         self.host_view.as_ref()?(view, window, cx)
+    }
+
+    fn text_model(&self) -> Option<bool> {
+        self.text_model
+    }
+
+    fn infer_from_text(
+        &self,
+        text: String,
+        inference: airship_layout::model::AiInference,
+    ) -> BoxFuture<'static, Option<Value>> {
+        let (answer, answered) = oneshot::channel();
+        self.texts.borrow_mut().push(TextToInfer {
+            text,
+            inference,
+            answer,
+        });
+        async { answered.await.unwrap_or(None) }.boxed()
     }
 }
 

@@ -3,6 +3,7 @@
 mod clock;
 mod effects;
 mod pager_gesture;
+mod text_model;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -247,6 +248,7 @@ impl SceneView {
             since: cx.background_executor().now(),
         };
         self.previous_focus = window.focused(cx);
+        self.meet_text_model(window, cx);
         let takes_focus = self.is_modal();
         cx.defer_in(window, move |this, window, cx| {
             cx.emit(SceneViewEvent::Displayed);
