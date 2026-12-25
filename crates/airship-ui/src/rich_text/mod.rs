@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::{
     App, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels,
     RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div, hsla, prelude::FluentBuilder, px,
+    Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
 };
 
 use crate::focus::{clickable, control_focus};
@@ -59,6 +59,7 @@ pub struct RichText {
     max_lines: Option<usize>,
     focus_ring: Hsla,
     on_link: Option<LinkHandler>,
+    alert: Option<SharedString>,
 }
 
 impl RichText {
@@ -71,6 +72,7 @@ impl RichText {
             max_lines: None,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
             on_link: None,
+            alert: None,
         }
     }
 
@@ -83,6 +85,13 @@ impl RichText {
     /// The outline colour of a link with keyboard focus.
     pub fn focus_ring(mut self, color: Hsla) -> Self {
         self.focus_ring = color;
+        self
+    }
+
+    /// Makes the text an alert. A screen reader says `name` at once when the
+    /// text appears, and again when `name` changes.
+    pub fn alert(mut self, name: impl Into<SharedString>) -> Self {
+        self.alert = Some(name.into());
         self
     }
 
@@ -151,8 +160,13 @@ impl RenderOnce for RichText {
             focused_link,
         };
         self.base
-            .role(Role::Label)
-            .aria_value(text)
+            .map(|base| match self.alert {
+                Some(name) => base
+                    .role(Role::Alert)
+                    .aria_label(name)
+                    .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Assertive)),
+                None => base.role(Role::Label).aria_value(text),
+            })
             .when_some(self.on_link, |base, on_link| {
                 // `on_click` would tell assistive technology that the whole text can be
                 // clicked. The links in it can.

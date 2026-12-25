@@ -294,11 +294,18 @@ div().id("save").role(Role::Button).on_click(..).child(gpui::text!("Save changes
   | Call | Effect on Windows and macOS (S) |
   | --- | --- |
   | `set_disabled()`, `set_required()`, `set_modal()` | reported |
-  | `set_live(Live::Polite)` | reads the element and what is in it when it appears or its name changes. Children inherit it. |
+  | `set_live(Live::Polite)` | reads the element when it appears or its name changes. Children inherit it, and on Windows each child with a name raises an event of its own, in no order (W). Name the element and keep named elements out of it. |
   | `set_hidden()` | leaves out the element and everything in it, so it cannot hide the app around a dialog |
   | `set_invalid(..)`, `set_error_message(..)` | none. Show a `Role::Alert` with `set_live(Live::Assertive)`. |
 
 - `Role::Status` and `Role::Alert` alone announce nothing. Add `set_live`. (S)
+- A live region without a name raises no event by itself on Windows. Only what has a name in it
+  does. (S)
+- The Invoke pattern of Windows UI Automation brings a window that is not in front to the front
+  and gives it the keyboard (W). A script that only listens must press keys inside the app, as
+  `crates/airship-scene-view/examples/show` does with `Window::dispatch_keystroke`.
+- A focused element is clicked when enter or space is released after it was pressed, so a script
+  sends a `KeyUpEvent` after `Window::dispatch_keystroke`. (W)
 - `debug_a11y_tree_json` leaves these states out. `src/probe.rs` reads them in a test. (T)
 - A disabled control also needs its click handler and tab stop removed. Keep `.track_focus(..)` on a
   control that has focus when it is turned off, or the keyboard loses its place. (T)

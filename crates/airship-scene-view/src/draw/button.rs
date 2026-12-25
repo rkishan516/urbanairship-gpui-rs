@@ -77,6 +77,6 @@ impl SceneView {
         }
         frame.layout = layout;
         frame.name = Name::Else(self.plain(view.id, &content, &text));
-        frame.children = self.draw_words(view.id, &content, &text, cx);
+        frame.children = self.draw_words(view.id, &content, &text, None, cx);
     }
 }

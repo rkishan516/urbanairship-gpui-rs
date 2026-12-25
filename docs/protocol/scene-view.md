@@ -58,8 +58,19 @@ A modal or banner is never larger than the window without its margin, whatever `
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
 
-Disabled and required controls say so to assistive technology. A page is read out when the pager turns to it.
+Disabled and required controls say so to assistive technology.
 A wrong input is read out once the user changed it, or once an `on_demand` form was checked.
+
+What a screen reader is told by itself, as Windows UI Automation raises it for a window that is not in front:
+
+| When | Told |
+| --- | --- |
+| A modal opens | the opening of a dialog that has the first text of the scene as its name |
+| A pager turns | one polite status, "2 / 3" and then the words of the page in reading order. The page that a scene opens with is not told. |
+| A label with `is_accessibility_alert` appears, or its text changes | its `content_description`, or else its text, at once |
+| A wrong input | "Invalid input", at once |
+
+The example `show` and the script `listen.ps1` beside it tell these for any layout file.
 
 Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
 

@@ -65,7 +65,12 @@ impl SceneView {
         let content = self.state.label(view.id, label);
         let text = self.words(&content.refs, content.text);
         let appearance = content.appearance.clone();
-        let children = self.draw_words(view.id, &content, &text, cx);
+        let alert = label.is_accessibility_alert.then(|| {
+            let described = self.description(view.id);
+            described.unwrap_or_else(|| self.plain(view.id, &content, &text))
+        });
+        let is_alert = alert.is_some();
+        let children = self.draw_words(view.id, &content, &text, alert, cx);
         let mut frame = Frame::column(children);
         frame.layout = self.words_layout(&appearance, cx);
         match label.accessibility_role {
@@ -76,6 +81,10 @@ impl SceneView {
                     Name::Else(self.plain(view.id, &self.state.label(view.id, label), &text));
             }
             None => frame.role = Role::Label,
+        }
+        // The text has the name then. With a second one it would be read twice.
+        if is_alert {
+            frame.name = Name::Inside;
         }
         self.frame(view, slot, frame, cx)
     }
@@ -99,12 +108,14 @@ impl SceneView {
         }
     }
 
-    /// The text of a label between its icons.
+    /// The text of a label between its icons. A screen reader says `alert`
+    /// when the text appears.
     pub(super) fn draw_words(
         &self,
         node: NodeId,
         content: &LabelContent<'_>,
         text: &str,
+        alert: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let runs = self.label_runs.read(node, content, text);
@@ -115,7 +126,8 @@ impl SceneView {
         let has_link = spans.iter().any(|span| span.style.link.is_some());
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
-            .focus_ring(self.focus_ring());
+            .focus_ring(self.focus_ring())
+            .when_some(alert, RichText::alert);
         if has_link {
             words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {
                 this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);

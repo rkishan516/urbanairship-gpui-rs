@@ -155,10 +155,6 @@ impl SceneView {
         };
         let pages = pages.when(count > 1, |pages| {
             pages
-                // A screen reader then reads what comes with a new page.
-                .when(has_turned, |pages| {
-                    pages.a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
-                })
                 .role(Role::Group)
                 .aria_label(format!("{} / {count}", place + 1))
                 .track_focus(&focus.tab_stop(true))
@@ -190,9 +186,39 @@ impl SceneView {
                 })
         });
         children.push(pages.into_any_element());
+        if has_turned && count > 1 {
+            children.push(self.draw_page_news(view.id, pager, page, place, count));
+        }
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+
+    /// One sentence about the page that came, for a screen reader. Were the
+    /// pages a live region, everything on a new page would be read out for
+    /// itself, in no order.
+    fn draw_page_news(
+        &self,
+        node: NodeId,
+        pager: &Pager,
+        page: usize,
+        place: usize,
+        count: usize,
+    ) -> AnyElement {
+        let mut news = format!("{} / {count}", place + 1);
+        let words = pager.items.get(page).map(|item| self.spoken(&item.view));
+        if let Some(words) = words.filter(|words| !words.is_empty()) {
+            news.push_str(". ");
+            news.push_str(&words);
+        }
+        div()
+            .id(part_id(node, "news"))
+            .absolute()
+            .size(px(0.))
+            .role(Role::Status)
+            .aria_label(news)
+            .a11y_synthetic_children(|it| it.parent_node().set_live(Live::Polite))
+            .into_any_element()
     }
 
     fn pager_focus(
