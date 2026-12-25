@@ -1,0 +1,35 @@
+{
+  "name": "channel-tags",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "enabled_features": ["tags_and_attributes"],
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "channel.tags", "group": "device", "set": ["zulu", "alpha", "mike"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "channel.tags", "group": "device", "add": ["yankee", "alpha", "yankee", "bravo"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "channel.tags", "group": "device", "set": ["delta", "charlie"]},
+    {"op": "channel.tags", "group": "device", "add": ["bravo", "delta"]},
+    {"op": "channel.tags", "group": "device", "remove": ["charlie"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "channel.tags", "group": "device", "add": ["whiskey"]},
+    {"op": "channel.tags", "group": "device", "remove": ["whiskey"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "channel.tags", "group": "device", "add": ["victor"]},
+    {"op": "channel.tags", "group": "loyalty", "set": ["silver", "gold"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

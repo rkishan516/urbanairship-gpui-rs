@@ -103,11 +103,11 @@ impl PushManager {
     ///
     /// Without a permission delegate the platform is taken to need no permission.
     ///
-    /// Fails with `DataCollectionDisabled` or `FeatureDisabled` when privacy forbids push,
-    /// `InvalidConfiguration` without a usable VAPID key, `UserDeniedPermission` unless the user
-    /// agrees, and with a retryable error when the push service cannot be reached. After a
-    /// failure the user is as opted in as before. An [`opt_out`](Self::opt_out) in the meantime
-    /// wins, and this fails with `UserDeniedPermission`.
+    /// Fails with `FeatureDisabled` when privacy forbids push, `InvalidConfiguration` without a
+    /// usable VAPID key, `UserDeniedPermission` unless the user agrees, and with a retryable error
+    /// when the push service cannot be reached. After a failure the user is as opted in as
+    /// before. An [`opt_out`](Self::opt_out) in the meantime wins, and this fails with
+    /// `UserDeniedPermission`.
     pub fn opt_in(&self) -> impl Future<Output = Result<PushSubscription>> + Send + use<> {
         let shared = self.0.shared.clone();
         let runtime = shared.core.runtime.clone();

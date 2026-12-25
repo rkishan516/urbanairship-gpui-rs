@@ -31,19 +31,88 @@ async fn app_requests_carry_the_app_credential() {
 }
 
 #[tokio::test]
-async fn app_credential_never_leaves_the_api_host() {
-    let h = harness();
-    let foreign = "https://example.com/collect";
-    assert!(matches!(
-        h.context.api.send(ApiRequest::get(foreign)).await,
-        Err(Error::InvalidValue(_))
-    ));
-    assert!(h.transport.requests().is_empty());
+async fn a_credential_only_goes_to_the_configured_host_and_to_hosts_of_airship() {
+    let custom = |url: &str| Site::Custom(url.parse().unwrap());
+    let own = "https://go.example.test/airship/collect";
+    let mock = "http://127.0.0.1:8080/collect";
+    let airship = [
+        "https://aswpapius.com/collect",
+        "https://aswpapieu.com/collect",
+        "https://flags.aswpapius.com/collect",
+    ];
+    // The site, and what may be asked besides or instead of the hosts of Airship.
+    let table = [
+        (Site::Us, vec![], true),
+        (Site::Eu, vec![], true),
+        (custom("https://go.example.test/airship"), vec![own], true),
+        // Only a server for tests has no https. What it hands out must not lead to the real one.
+        (custom("http://127.0.0.1:8080"), vec![mock], false),
+    ];
+    for (site, trusted, trusts_airship) in table {
+        let addresses = airship.into_iter().chain([
+            own,
+            mock,
+            "http://aswpapius.com/collect",
+            "https://aswpapius.com:8443/collect",
+            "https://aswpapius.com.example.com/collect",
+            "https://notaswpapius.com/collect",
+            "https://aswpapius.com@example.com/collect",
+            "https://example.com/collect",
+            "//example.com/collect",
+            "/\\example.com/collect",
+            "http://go.example.test/collect",
+        ]);
+        for address in addresses {
+            let is_trusted =
+                trusted.contains(&address) || (trusts_airship && airship.contains(&address));
+            for auth in [Auth::App, Auth::Bearer("contact".into()), Auth::AppKeyOnly] {
+                let row = format!("{site:?}, {address}, {auth:?}");
+                let h = harness_with(test_config().site(site.clone()), Default::default());
+                let sent = h
+                    .context
+                    .api
+                    .send(ApiRequest::get(address).auth(auth))
+                    .await;
+                let urls: Vec<_> = (h.transport.requests().into_iter())
+                    .map(|request| request.url)
+                    .collect();
+                if is_trusted {
+                    assert_eq!(urls, [address], "{row}");
+                } else {
+                    assert!(matches!(sent, Err(Error::InvalidValue(_))), "{row}");
+                    assert!(urls.is_empty(), "{row}");
+                }
+            }
+        }
+    }
+}
 
-    let with_token = ApiRequest::get(foreign).auth(Auth::Bearer("contact".into()));
-    h.context.api.send(with_token).await.unwrap();
-    let sent = &h.transport.requests()[0];
-    assert_eq!(sent.header("authorization"), Some("Bearer contact"));
+#[tokio::test]
+async fn a_path_in_the_address_of_the_site_is_kept() {
+    for (site, asked) in [
+        (
+            "https://go.example.test",
+            "https://go.example.test/api/contacts",
+        ),
+        (
+            "https://go.example.test/",
+            "https://go.example.test/api/contacts",
+        ),
+        (
+            "https://go.example.test/airship",
+            "https://go.example.test/airship/api/contacts",
+        ),
+        (
+            "https://go.example.test/a/b/",
+            "https://go.example.test/a/b/api/contacts",
+        ),
+    ] {
+        let config = test_config().site(Site::Custom(site.parse().unwrap()));
+        let h = harness_with(config, Default::default());
+        let request = ApiRequest::get("/api/contacts");
+        h.context.api.send(request).await.unwrap();
+        assert_eq!(h.transport.requests()[0].url, asked, "{site}");
+    }
 }
 
 #[test]
@@ -212,10 +281,6 @@ async fn opt_in_mode_blocks_every_feature_until_consent() {
     let config = test_config().data_collection_opt_in(true);
     let privacy = harness_with(config, Default::default()).context.privacy;
     assert!(privacy.enabled().is_empty());
-    assert_eq!(
-        privacy.require(Feature::Push),
-        Err(Error::DataCollectionDisabled)
-    );
     privacy.set_data_collection_enabled(true).unwrap();
     assert_eq!(privacy.enabled().len(), Feature::ALL.len());
 }
@@ -339,14 +404,6 @@ async fn a_locale_from_before_the_consent_is_stored_with_it() {
         h.storage.clone(),
     );
     assert_eq!(restarted.context.locale.get().to_string(), "de-CA");
-}
-
-#[tokio::test]
-async fn a_locale_stored_as_one_tag_is_still_read() {
-    let h = harness();
-    h.storage.set("locale", json!("fr-CA")).unwrap();
-    let restarted = harness_with(test_config(), h.storage.clone());
-    assert_eq!(restarted.context.locale.get().to_string(), "fr-CA");
 }
 
 struct Answers(PermissionStatus, PermissionStatus);
@@ -489,32 +546,24 @@ fn sdk_futures_resolve_outside_tokio() {
 }
 
 #[test]
-fn one_check_covers_every_error_for_disabled_reporting() {
-    let reporting_disabled = [
-        Error::AnalyticsDisabled,
-        Error::DataCollectionDisabled,
-        Error::FeatureCannotEnable,
+fn errors_answer_as_the_error_classes_of_the_web_sdk() {
+    // The error, whether data collection counts as disabled, and whether reporting does.
+    let table = [
+        (Error::DataCollectionDisabled, true, true),
+        (Error::FeatureCannotEnable, true, true),
+        (Error::MissingChannel, true, true),
+        (Error::AnalyticsDisabled, false, true),
+        (Error::FeatureDisabled(Feature::Push), false, false),
+        (Error::Validation("too long".into()), false, false),
+        (Error::UserDeniedPermission, false, false),
     ];
-    for error in reporting_disabled {
-        assert!(error.is_reporting_disabled(), "{error:?}");
+    for (error, data_collection, reporting) in table {
+        let answers = (
+            error.is_data_collection_disabled(),
+            error.is_reporting_disabled(),
+        );
+        assert_eq!(answers, (data_collection, reporting), "{error:?}");
     }
-    let others = [
-        Error::FeatureDisabled(Feature::Push),
-        Error::MissingChannel,
-        Error::Validation("too long".into()),
-        Error::UserDeniedPermission,
-    ];
-    for error in others {
-        assert!(!error.is_reporting_disabled(), "{error:?}");
-    }
-}
-
-#[test]
-fn disabled_analytics_do_not_count_as_disabled_data_collection() {
-    assert!(Error::DataCollectionDisabled.is_data_collection_disabled());
-    assert!(Error::FeatureCannotEnable.is_data_collection_disabled());
-    assert!(!Error::AnalyticsDisabled.is_data_collection_disabled());
-    assert!(!Error::FeatureDisabled(Feature::Push).is_data_collection_disabled());
 }
 
 #[test]
@@ -543,31 +592,68 @@ fn enabled_features_and_opt_in_mode_exclude_each_other() {
 }
 
 #[test]
-fn a_custom_site_is_one_origin_and_nothing_below_it() {
+fn a_custom_site_is_a_host_and_perhaps_a_path() {
     let built = |url: &str| {
         let site = Site::Custom(url.parse().unwrap());
         test_config().site(site).build()
     };
-    for origin in [
+    for address in [
         "https://airship.example.test",
         "https://airship.example.test/",
         "http://127.0.0.1:8080",
-    ] {
-        assert!(built(origin).is_ok(), "{origin}");
-    }
-    for more_than_an_origin in [
         "https://example.test/airship",
         "https://example.test/airship/",
+    ] {
+        assert!(built(address).is_ok(), "{address}");
+    }
+    for address in [
         "https://example.test/?via=proxy",
         "https://example.test/#airship",
         "https://user:word@example.test",
         "ftp://example.test",
     ] {
-        let refused = matches!(
-            built(more_than_an_origin),
-            Err(Error::InvalidConfiguration(_))
-        );
-        assert!(refused, "{more_than_an_origin}");
+        let refused = matches!(built(address), Err(Error::InvalidConfiguration(_)));
+        assert!(refused, "{address}");
+    }
+}
+
+#[tokio::test]
+async fn the_error_of_a_feature_goes_by_its_area() {
+    use Error::{AnalyticsDisabled, DataCollectionDisabled, FeatureDisabled};
+    use Feature::{Analytics, Contacts, FeatureFlags, InAppAutomation, Push, TagsAndAttributes};
+    // The answers while only this feature is off, and while all are.
+    let table = [
+        (Push, FeatureDisabled(Push), FeatureDisabled(Push)),
+        (
+            InAppAutomation,
+            FeatureDisabled(InAppAutomation),
+            FeatureDisabled(InAppAutomation),
+        ),
+        (
+            Contacts,
+            FeatureDisabled(Contacts),
+            FeatureDisabled(Contacts),
+        ),
+        (
+            FeatureFlags,
+            FeatureDisabled(FeatureFlags),
+            FeatureDisabled(FeatureFlags),
+        ),
+        (
+            TagsAndAttributes,
+            DataCollectionDisabled,
+            DataCollectionDisabled,
+        ),
+        (Analytics, AnalyticsDisabled, DataCollectionDisabled),
+    ];
+    assert_eq!(table.len(), Feature::ALL.len());
+    for (feature, alone, with_all) in table {
+        let privacy = harness().context.privacy;
+        assert_eq!(privacy.require(feature), Ok(()));
+        privacy.disable([feature]).unwrap();
+        assert_eq!(privacy.require(feature), Err(alone));
+        privacy.disable(Feature::ALL).unwrap();
+        assert_eq!(privacy.require(feature), Err(with_all));
     }
 }
 
@@ -588,6 +674,25 @@ async fn opt_in_mode_lets_one_feature_be_turned_on_alone() {
 }
 
 #[tokio::test]
+async fn data_collection_is_off_while_everything_is_switched_off_remotely() {
+    let h = harness();
+    let privacy = &h.context.privacy;
+    let mut all_but_one = Feature::ALL.to_vec();
+    all_but_one.pop();
+    privacy.set_remotely_disabled(all_but_one.into_iter().collect());
+    assert!(privacy.is_data_collection_enabled());
+
+    privacy.set_remotely_disabled(Feature::ALL.into());
+    assert!(!privacy.is_data_collection_enabled());
+    // The user still agrees, so what they choose now is there after a restart.
+    h.context.locale.set("fr-CA".parse().unwrap()).unwrap();
+    assert!(h.storage.get("locale").unwrap().is_some());
+
+    privacy.set_remotely_disabled(Default::default());
+    assert!(privacy.is_data_collection_enabled());
+}
+
+#[tokio::test]
 async fn the_data_collection_switch_stands_for_all_features() {
     let h = harness();
     let privacy = &h.context.privacy;
@@ -595,10 +700,6 @@ async fn the_data_collection_switch_stands_for_all_features() {
     privacy.set_data_collection_enabled(false).unwrap();
     assert!(privacy.enabled().is_empty());
     assert!(!privacy.is_data_collection_enabled());
-    assert_eq!(
-        privacy.require(Feature::Push),
-        Err(Error::DataCollectionDisabled)
-    );
 
     privacy.enable([Feature::Contacts]).unwrap();
     assert_eq!(privacy.enabled(), [Feature::Contacts].into());

@@ -215,7 +215,7 @@ impl Engine {
         let current = [state.refused.as_ref(), last]
             .into_iter()
             .flatten()
-            .find(|report| report.payload == payload && remaining(report) > 0);
+            .find(|report| says_the_same(&report.payload, &payload) && remaining(report) > 0);
         let tags_due = replace_tags && state.refused.is_none();
         match current {
             Some(report) if channel.id.is_some() && !tags_due => {
@@ -364,6 +364,20 @@ impl Engine {
     }
 }
 
+/// Whether two payloads differ in nothing but what only comes with analytics. As on the web, that
+/// is no reason to register again. The next registration carries it.
+fn says_the_same(one: &Map<String, Value>, other: &Map<String, Value>) -> bool {
+    let without_analytics = |payload: &Map<String, Value>| {
+        let mut payload = payload.clone();
+        payload.retain(|key, _| key != "app_version");
+        if let Some(Value::Object(web)) = payload.get_mut("web") {
+            web.retain(|key, _| key != "user_agent_string" && !key.starts_with("browser_"));
+        }
+        payload
+    };
+    without_analytics(one) == without_analytics(other)
+}
+
 fn payload(core: &CoreContext, push: Option<&PushSubscription>) -> Map<String, Value> {
     let locale = core.locale.get();
     let push = push.filter(|_| core.privacy.is_enabled(Feature::Push));
@@ -373,6 +387,10 @@ fn payload(core: &CoreContext, push: Option<&PushSubscription>) -> Map<String, V
     if analytics {
         web.insert("user_agent_string".into(), json!(user_agent()));
         web.insert("browser_name".into(), json!("unknown"));
+        web.insert(
+            "browser_version".into(),
+            json!(concat!("unknown-", env!("CARGO_PKG_VERSION"))),
+        );
         web.insert("browser_type".into(), json!("desktop"));
     }
     web.insert("web_sdk_version".into(), json!(PARITY_VERSION));

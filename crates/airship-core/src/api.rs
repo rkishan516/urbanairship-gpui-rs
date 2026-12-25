@@ -59,7 +59,8 @@ impl fmt::Debug for ApiRequest {
 }
 
 impl ApiRequest {
-    /// `path` is relative to the API host, or an absolute URL that Airship supplied.
+    /// `path` is a path below the API address, or an absolute URL that Airship supplied. A URL that
+    /// the site does not [trust](crate::config::Site::trusts) gets no request.
     pub fn new(method: Method, path: impl Into<String>) -> Self {
         Self {
             method,
@@ -139,15 +140,10 @@ impl ApiClient {
     }
 
     fn build(&self, request: ApiRequest) -> Result<HttpRequest> {
-        let mut url = self
-            .config
-            .site
-            .api_url()
-            .join(&request.path)
-            .map_err(|e| Error::InvalidValue(e.to_string()))?;
-        if request.auth == Auth::App && !self.config.site.trusts(&url) {
+        let mut url = self.config.site.resolve(&request.path)?;
+        if !self.config.site.trusts(&url) {
             return Err(Error::InvalidValue(format!(
-                "refusing to send the app credential to {}",
+                "refusing to send a request to {}",
                 url.host_str().unwrap_or_default()
             )));
         }

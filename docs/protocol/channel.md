@@ -35,6 +35,7 @@ Every request here is JSON and carries the app credential, except for two that c
     "web": {
       "user_agent_string": "airship-gpui/0.1.0 (windows; x86_64)",
       "browser_name": "unknown",
+      "browser_version": "unknown-0.1.0",
       "browser_type": "desktop",
       "web_sdk_version": "2.25.2",
       "subscription": { "p256dh": "BPk...", "auth": "k9..." }
@@ -48,8 +49,9 @@ Every request here is JSON and carries the app credential, except for two that c
 - `push_address` and `web.subscription` are present only while opted in.
 - With the analytics feature off, `app_version` is left out and `web` holds only `web_sdk_version`.
 - `set_tags: true` with `tags` replaces the device tags. It is sent once in an update after the tags feature was turned off while the server may have known device tags, normally with an empty list. It also restores the tags on a channel that replaces another one. All other device tag changes go through the edit endpoint, as group `device`.
-- The payload is sent again when it differs from the last accepted one, and otherwise every 24 hours.
-- Unconfirmed: whether the server accepts `browser_name: "unknown"` and a missing `browser_version` for a client that is not a browser.
+- The payload is sent again when it differs from the last accepted one, and otherwise every 24 hours. What only comes with analytics (`app_version`, `user_agent_string` and the `browser_` members) is no reason to send it: switching analytics on or off and a new version of the app send nothing. The next registration carries the values of its time. Measured on the Web SDK 2.25.2.
+- `browser_version` is the name of the browser and its version. The Web SDK sends `unknown-159.0.0.0` in Edge. This SDK sends its own version there.
+- Unconfirmed: whether the server accepts `browser_name: "unknown"` for a client that is not a browser.
 - 409 to an update means the channel can no longer be used. A new one is created at once, as the Android SDK does. Custom events tracked before it exists wait for it. Any other refusal is not repeated until the payload changes or 24 hours pass.
 - A creation that is accepted without `ok` or a channel id is repeated twice, then given up until the app asks for a channel again. Unconfirmed: when the server answers like this.
 - Unconfirmed: whether the server answers 409 or something else for a channel it has deleted.
@@ -80,7 +82,8 @@ The channel and contact endpoints take the same body. Empty sections are left ou
 - Numbers and dates are sent as strings, a date in the timestamp form above.
 - A JSON attribute has the key `name#instance`. It must not be empty or contain `exp`, which holds the expiry in epoch seconds. The expiry lies in the future and at most 731 days away. Neither name nor instance may contain `#`. These limits come from the Android SDK and the public docs.
 - `scope` is `app`, `web`, `email` or `sms`. It is present for contacts and absent for channels.
-- Pending edits collapse. The last edit of a tag, attribute or list wins. Adds and removes that follow a `set` of the same group are folded into it.
+- Pending edits collapse. The last edit of a tag, attribute or list wins. Tags stay in the order of the app, a repeated one at its first place. A `set` replaces all earlier edits of its group. What is added and removed after it stands beside it: `set` of `b` and `a`, then `remove` of `b` sends `{"remove": {"device": ["b"]}, "set": {"device": ["b", "a"]}}`. We take it that the server applies `set` first, as the mock server does (unconfirmed).
+- A `set` without tags names its group with an empty list, which clears the group (ours). The web SDK sends `{"tags": {}}` for it, which names no group.
 
 ## Contact
 
@@ -234,7 +237,7 @@ Unconfirmed: what the server answers if the contact does not have the channel.
 | `push` | The channel reports `opt_in: false`. The stored push address is used again if the feature comes back. |
 | `tags_and_attributes` | Pending edits, cached lists and device tags are forgotten. Device tags are cleared on the server. |
 | `contacts` | The named user, the contact id and its token are forgotten at once, and the contact is a new local one. The contact queue is replaced by one reset, if the server may tie the channel to the old contact. That includes an identify that was sent and never answered, also before a restart. |
-| `analytics` | Registration leaves out the app version and user agent details. |
+| `analytics` | The next registration leaves out the app version and user agent details. Nothing is sent for the change itself. |
 | Data collection | All of the above, then no more requests. |
 
 The channel, contact and list records are first stored once a feature is on (ours).

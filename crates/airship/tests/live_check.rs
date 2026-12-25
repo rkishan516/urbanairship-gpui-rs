@@ -382,11 +382,11 @@ async fn the_desktop_flow_reaches_the_server_as_the_app_would() {
 
     // The device tags replace the group, in one request.
     let tags = [
-        "app_version_1.0.0",
         "desktop",
-        "dev",
-        "locale_en",
         "windows",
+        "dev",
+        "app_version_1.0.0",
+        "locale_en",
     ];
     let edits = run.requests("PUT", &format!("/api/channels/sdk/batch/{}", channel.id));
     assert_eq!(edits.len(), 1, "{edits:?}");

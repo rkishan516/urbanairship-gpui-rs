@@ -1,0 +1,21 @@
+{
+  "name": "deferred-message",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "channel.tags", "group": "device", "set": ["desktop"]},
+    {"op": "wait", "ms": 1000},
+    {"op": "iaa.paused", "value": false},
+    {"op": "event", "name": "points_redeemed", "value": 2.5, "properties": {"points": 40}},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

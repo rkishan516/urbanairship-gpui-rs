@@ -1,0 +1,32 @@
+{
+  "name": "sign-out-everything",
+  "config": {
+    "app_key": "${AIRSHIP_APP_KEY}",
+    "token": "${AIRSHIP_TOKEN}",
+    "site": "${AIRSHIP_SITE}",
+    "app_version": "1.0.0",
+    "enabled_features": ["contacts", "tags_and_attributes", "in_app_automation"],
+    "in_app_automation": {"enabled": true, "start_paused": true}
+  },
+  "steps": [
+    {"op": "create"},
+    {"op": "contact.identify", "id": "${TEST_USER}"},
+    {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
+    {"op": "channel.tags", "group": "device", "set": ["desktop", "app_version_1.0.0"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
+    {"op": "iaa.paused", "value": true},
+    {"op": "wait", "ms": 1500},
+    {"op": "data_collection", "enabled": false},
+    {"op": "wait", "ms": 1500},
+    {"op": "privacy.disable", "features": ["all"]},
+    {"op": "wait", "ms": 1500},
+    {"op": "privacy.enable", "features": ["contacts"]},
+    {"op": "wait", "ms": 1500},
+    {"op": "contact.reset"},
+    {"op": "wait", "ms": 1500},
+    {"op": "privacy.disable", "features": ["all"]},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000}
+  ]
+}

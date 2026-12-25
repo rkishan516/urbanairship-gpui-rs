@@ -38,7 +38,7 @@ pub use editors::{
 };
 pub use edits::{
     AttributeMutation, AudienceEdits, DEVICE_GROUP, Scope, SubscriptionAction,
-    SubscriptionMutation, TagGroupMutation, TagMutations,
+    SubscriptionMutation, TagGroupChange, TagGroupMutation, TagMutations,
 };
 pub use registration::PushSubscription;
 
