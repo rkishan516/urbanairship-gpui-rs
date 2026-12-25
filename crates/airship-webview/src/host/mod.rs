@@ -6,7 +6,7 @@ mod page_view;
 mod surface;
 mod video_view;
 
-use std::{path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 use airship_gpui::scene_view::{HostPlace, VideoPlayer};
 use gpui::{AnyView, App, AppContext, SharedString, Window};
@@ -17,7 +17,13 @@ use self::{
 };
 use crate::{close_button, content::Settings, page, player::Player};
 
-pub(crate) struct Host;
+/// How long the browser waits for the message that it was started for.
+const EARLY: Duration = Duration::from_secs(30);
+
+pub(crate) struct Host {
+    /// Whether a web view that nobody sees keeps the browser running.
+    is_early: Rc<Cell<bool>>,
+}
 
 impl Host {
     /// `None` without the WebView2 runtime.
@@ -26,7 +32,27 @@ impl Host {
             tracing::warn!(%error, "no WebView2 runtime, so web pages stay out of the window");
             return None;
         }
-        Some(Self)
+        nursery::open();
+        Some(Self {
+            is_early: Rc::default(),
+        })
+    }
+
+    /// Starts the browser, so that the wait for it falls before a message shows.
+    pub(crate) fn prepare(&self, settings: &Settings, cx: &mut App) {
+        if self.is_early.replace(true) {
+            return;
+        }
+        let is_early = self.is_early.clone();
+        let data_directory = data_directory(settings);
+        cx.spawn(async move |cx| {
+            match nursery::make(data_directory, |builder| builder) {
+                Ok(_kept) => cx.background_executor().timer(EARLY).await,
+                Err(error) => tracing::warn!(%error, "the browser did not start early"),
+            }
+            is_early.set(false);
+        })
+        .detach();
     }
 
     /// The view for the page at `url` that the scene of `place` asks for.

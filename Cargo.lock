@@ -472,6 +472,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "webview2-com",
  "winsafe",
  "wry",
 ]

@@ -9,7 +9,7 @@ use airship_gpui::{
 };
 use airship_webview::{UrlAllowList, WebContent};
 use futures::{FutureExt, future::BoxFuture};
-use gpui::TestAppContext;
+use gpui::{App, Global, TestAppContext};
 use serde_json::{Value, json};
 
 const VIDEOS: [MediaType; 3] = [MediaType::Video, MediaType::Youtube, MediaType::Vimeo];
@@ -18,12 +18,21 @@ const PAGE: HostNeed<'_> = HostNeed::WebView {
     url: "https://example.com/message",
 };
 
+/// Is there once the app's own extension was asked to prepare something.
+struct Prepared;
+
+impl Global for Prepared {}
+
 /// An app with a web view, a video player and a text model of its own.
 struct Own;
 
 impl SceneExtensions for Own {
     fn provides(&self, _: HostNeed<'_>) -> bool {
         true
+    }
+
+    fn prepare(&self, _: HostNeed<'_>, cx: &mut App) {
+        cx.set_global(Prepared);
     }
 
     fn text_model(&self) -> Option<bool> {
@@ -94,6 +103,31 @@ fn without_a_runtime(cx: &mut TestAppContext) {
             "{media_type:?}"
         );
     }
+    cx.update(|cx| content.prepare(PAGE, cx));
+    assert!(cx.has_global::<Prepared>());
+}
+
+/// Making a web view takes the messages of the thread, and the one that ends the app is one.
+#[cfg(target_os = "windows")]
+#[gpui::test]
+fn the_app_still_quits_when_it_does_so_while_a_web_view_is_made(cx: &mut TestAppContext) {
+    use winsafe::{MSG, PeekMessage, PostQuitMessage, co};
+
+    let data = concat!(env!("CARGO_TARGET_TMPDIR"), "/webview-quit");
+    let content = cx.update(WebContent::new).data_directory(data);
+    if !content.is_available() {
+        return;
+    }
+    cx.update(|cx| content.prepare(PAGE, cx));
+    PostQuitMessage(0);
+    cx.run_until_parked();
+
+    let mut message = MSG::default();
+    let mut quits = false;
+    while PeekMessage(&mut message, None, 0, 0, co::PM::REMOVE) {
+        quits |= message.message == co::WM::QUIT;
+    }
+    assert!(quits);
 }
 
 #[test]

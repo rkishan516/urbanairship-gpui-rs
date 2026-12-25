@@ -101,6 +101,19 @@ impl SceneExtensions for WebContent {
         }
     }
 
+    fn prepare(&self, need: HostNeed<'_>, cx: &mut App) {
+        let is_ours = !matches!(need, HostNeed::CustomView(_));
+        match (&self.host, &self.app) {
+            (Some(host), _) if is_ours => {
+                if self.provides(need) {
+                    host.prepare(&self.settings, cx);
+                }
+            }
+            (_, Some(app)) => app.prepare(need, cx),
+            _ => {}
+        }
+    }
+
     fn view(&self, view: HostView, window: &mut Window, cx: &mut App) -> Option<AnyView> {
         match (view, &self.host) {
             (HostView::Web { url, place }, Some(host)) => {

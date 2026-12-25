@@ -15,6 +15,10 @@ impl Host {
         None
     }
 
+    pub(crate) fn prepare(&self, _: &Settings, _: &mut App) {
+        match *self {}
+    }
+
     pub(crate) fn page(
         &self,
         _: String,
