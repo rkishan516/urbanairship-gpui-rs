@@ -43,6 +43,14 @@ LINE_PLAY = 2
 LETTER_EDGE = 0.35
 # The same letters may lie a pixel further in the other picture.
 LETTER_PLAY = 1
+# The words of a line are this far apart, or by this share of the height of their letters, and the
+# lines by more than LINE_GAP. Below WORD_WIDTH the edges of the letters are most of a word.
+WORD_GAP = 3
+WORD_GAP_SHARE = 0.2
+LINE_GAP = 2
+WORD_WIDTH = 8
+WORD_MARGIN = 2
+SLIVER = 4
 # The pieces between such gaps. The bars of letters are shorter.
 PIECE_LENGTH = 8
 GAP_SHARE = 0.6
@@ -317,20 +325,18 @@ def amount(grey):
     return sum(value * count for value, count in enumerate(grey.histogram()))
 
 
-def letters_apart(areas, grounds, holes, tolerance):
-    """How many pixels the edges of the letters in two areas lie apart, and the share of their ink
-    that lies elsewhere. The share allows for a pixel of play, and for letters that are lighter as
-    a whole. None when one of the areas has no letters."""
-    pictures = [coverage(area, ground, holes) for area, ground in zip(areas, grounds)]
-    boxes = []
-    for grey in pictures:
-        strongest = grey.getextrema()[1]
-        if strongest <= tolerance:
-            return None
-        boxes.append(grey.point(
-            [255 if value > LETTER_EDGE * strongest else 0 for value in range(256)]).getbbox())
-    off = max(abs(one - other) for one, other in zip(*boxes))
+def letters_of(grey):
+    """White where a grey picture of a text has its letters, without their softest edges."""
+    strongest = grey.getextrema()[1]
+    return grey.point([255 if value > LETTER_EDGE * strongest else 0 for value in range(256)])
+
+
+def ink_elsewhere(pictures):
+    """The share of the ink of two grey pictures that lies elsewhere. It allows for a pixel of
+    play, and for letters that are lighter as a whole."""
     amounts = [amount(grey) for grey in pictures]
+    if not min(amounts):
+        return 1.0 if max(amounts) else 0.0
     evened = []
     for grey, own in zip(pictures, amounts):
         room = Image.new("L", (grey.width + 2 * LETTER_PLAY, grey.height + 2 * LETTER_PLAY))
@@ -343,4 +349,52 @@ def letters_apart(areas, grounds, holes, tolerance):
         amount(ImageChops.difference(evened[0], ImageChops.offset(evened[1], right, down)))
         for right in play for down in play
     )
-    return {"off": off, "elsewhere": round(elsewhere / sum(map(amount, evened)), 4)}
+    return round(elsewhere / sum(map(amount, evened)), 4)
+
+
+def letters_apart(pictures, tolerance):
+    """How many pixels the edges of the letters in two grey pictures lie apart, and the share of
+    their ink that lies elsewhere. None when one of them has no letters."""
+    if min(grey.getextrema()[1] for grey in pictures) <= tolerance:
+        return None
+    boxes = [letters_of(grey).getbbox() for grey in pictures]
+    return {
+        "off": max(abs(one - other) for one, other in zip(*boxes)),
+        "elsewhere": ink_elsewhere(pictures),
+    }
+
+
+def stretches(is_inked, gap):
+    """The inked stretches of a row of flags, as pairs of the first and the one behind the last.
+    Stretches with no more than `gap` between them are one."""
+    found = []
+    for at, inked in enumerate(is_inked):
+        if inked and found and at - found[-1][1] <= gap:
+            found[-1][1] = at + 1
+        elif inked:
+            found.append([at, at + 1])
+    return found
+
+
+def words_of(pictures):
+    """The boxes of the words in two grey pictures of a text. A word that only one of them has
+    counts too. A word that is too narrow to be judged is taken together with its neighbour, and
+    a sliver at the edge of the pictures belongs to a text next to them."""
+    letters = ImageChops.lighter(*map(letters_of, pictures))
+    width, height = letters.size
+    rows = [bool(letters.crop((0, y, width, y + 1)).getbbox()) for y in range(height)]
+    for top, bottom in stretches(rows, LINE_GAP):
+        if bottom - top <= SLIVER and (top == 0 or bottom == height):
+            continue
+        columns = [bool(letters.crop((x, top, x + 1, bottom)).getbbox()) for x in range(width)]
+        words = []
+        for left, right in stretches(columns, max(WORD_GAP, WORD_GAP_SHARE * (bottom - top))):
+            if right - left <= SLIVER and (left == 0 or right == width):
+                continue
+            if words and min(words[-1][1] - words[-1][0], right - left) < WORD_WIDTH:
+                words[-1][1] = right
+            else:
+                words.append([left, right])
+        for left, right in words:
+            yield (max(left - WORD_MARGIN, 0), max(top - WORD_MARGIN, 0),
+                   min(right + WORD_MARGIN, width), min(bottom + WORD_MARGIN, height))

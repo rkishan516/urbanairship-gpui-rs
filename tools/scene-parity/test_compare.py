@@ -334,10 +334,13 @@ class Pictures(unittest.TestCase):
 
         code, report, err = self.compare(self.letters(dark), self.letters(red), *limits)
         self.assertEqual((code, report["verdict"]), (1, "above"))
+        word = {"x": 34, "y": 22, "w": 24, "h": 9, "elsewhere": 0,
+                "reference": "#1a1a1a", "candidate": "#ff0000", "distance": 229}
         self.assertEqual(
             report["ink"]["texts"],
             [{"kind": "label", "text": "text", "x": 30, "y": 20, "w": 40, "h": 12,
               "letters": {"off": 0, "elsewhere": 0},
+              "words": {"count": 1, "worst_elsewhere": word, "worst_distance": word},
               "reference": "#1a1a1a", "candidate": "#ff0000", "distance": 229}],
         )
         self.assertIn('the ink of label "text" is 229 off (#1a1a1a, #ff0000)', err)
@@ -713,6 +716,43 @@ class Pictures(unittest.TestCase):
 
         self.assertEqual(code, 0, err)
         self.assertEqual(report["ink"]["texts"][0]["letters"], {"off": 1, "elsewhere": 0})
+
+    def words(self, changed=None, ink=(0, 0, 0), width=1, lean=0, strokes=4):
+        """A picture with a long label of three lines. One of its words may be another one, and
+        0 strokes leave it out."""
+        drawn = []
+        for word in range(36):
+            is_changed = word == changed
+            left, top = 24 + 24 * (word % 12), 20 + 16 * (word // 12)
+            for stroke in range(strokes if is_changed else 4):
+                for row in range(10):
+                    drawn.append((
+                        left + 4 * stroke + (lean * (9 - row) // 9 if is_changed else 0),
+                        top + row, width if is_changed else 1, 1, ink if is_changed else (0, 0, 0)))
+        made = Image.new("RGB", (320, 80), WHITE)
+        for x, y, w, h, colour in drawn:
+            made.paste(colour, (x, y, x + w, y + h))
+        return made
+
+    def test_one_word_of_a_long_label_that_is_another_is_above(self):
+        shown = self.save("tree.json", tree(("label", 22, 18, 290, 48, True)))
+        limits = ("--reference-tree", shown, "--max-ink-distance", "32")
+        place = 'the word at 142, 34 of label "text"'
+        for changed, message in (
+            ({"strokes": 0}, f"the ink of {place} is 255 off (#000000, no ink)"),
+            ({"ink": (90, 0, 0)}, f"the ink of {place} is 90 off (#000000, #5a0000)"),
+            ({"width": 2}, f"the letters of {place} have another shape: "),
+            ({"lean": 3}, f"the letters of {place} have another shape: "),
+        ):
+            with self.subTest(changed=changed):
+                code, report, err = self.compare(
+                    self.words(), self.words(changed=17, **changed), *limits)
+
+                self.assertEqual(code, 1, err)
+                self.assertEqual([message in it for it in report["above"]], [True], err)
+
+        code, _report, err = self.compare(self.words(), self.words(changed=17), *limits)
+        self.assertEqual(code, 0, err)
 
     def test_the_letters_at_the_top_of_a_high_input_are_judged(self):
         shown = self.save("tree.json", tree(("input", 22, 12, 76, 56, True)))
