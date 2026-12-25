@@ -271,7 +271,7 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 | `nps_identifier` | the score input of an `nps_form_controller`, reported as `score_id` |
 | `submit` | `submit_event` on a form that reports. A form without it is a field of the form around it, once submitted. With no form around it, it reports as well. |
 | `validation_mode.type` | `immediate` (default) or `on_demand`, see below |
-| `form_enabled` | what the inputs need to stay usable |
+| `form_enabled` | nothing. The inputs of a form stay usable until the form itself is submitted, whatever this lists. |
 
 Fields have `required`, `on_edit`, `on_valid`, `on_error`, and mostly `attribute_name {channel, contact}`
 with an `attribute_value`. A form and each of its fields have a status, as in Web SDK 2.25.2:
@@ -312,6 +312,10 @@ Submitting emits, in this order where present, the form result report, `SetAttri
 attribute, and spaces alone count as an answer. `email_registration` and
 `locales[].registration` say how to register; `registration_overrides.email[]` can change that by state.
 A valid form without any answer is submitted too, one without any field is not.
+
+A form inside another one has its own status, at any depth. Submitting one leaves the others as they
+are, so a form with its own `submit` sends its answers before the form around it or after. The answers of
+a child form are lost when the form around it goes out first, as on the web.
 
 A `dropdown_input` holds one choice. Its `options` are a list, the name of a preset,
 `{"type": "preset", "preset"}`, or `{"options"}` with or without a `type`. `selection_mode` is not

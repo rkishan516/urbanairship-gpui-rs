@@ -31,6 +31,7 @@ pub struct FormController {
     /// Copied into reports.
     #[serde(default, deserialize_with = "lossy::field")]
     pub response_type: Option<String>,
+    /// `form_enabled`. A scene does not go by it, nor does the Web SDK.
     #[serde(default, rename = "form_enabled", deserialize_with = "lossy::list")]
     pub enable_behaviors: Vec<EnableBehavior>,
     #[serde(default, deserialize_with = "lossy::field")]

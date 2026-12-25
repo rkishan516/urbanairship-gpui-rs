@@ -135,7 +135,7 @@ impl SceneState {
                     },
                     _ => true,
                 };
-                has_room && it.scope.form.is_none_or(|it| self.is_form_enabled(it))
+                has_room && it.scope.form.is_none_or(|it| !self.is_submitted(it))
             }
             _ => true,
         }
@@ -250,7 +250,7 @@ impl SceneState {
     /// The status of the form around a view.
     pub fn form_status(&self, node: NodeId) -> Option<FormStatus> {
         let form = self.nodes.get(&node)?.scope.form?;
-        Some(self.form_status_of(form))
+        Some(self.forms[form].status)
     }
 
     /// The position in the pager of the nearest pager controller, for the

@@ -26,7 +26,6 @@ pub(super) struct Form {
     response_type: Option<String>,
     pub is_child: bool,
     pub mode: ValidationMode,
-    enable_behaviors: Vec<EnableBehavior>,
     overrides: RegistrationOverrides,
     pub status: FormStatus,
     /// The fields that count at the moment. See `is_active`.
@@ -93,7 +92,6 @@ impl Form {
             response_type: controller.response_type.clone(),
             is_child: controller.is_child() && parent.is_some(),
             mode: controller.validation_mode,
-            enable_behaviors: controller.enable_behaviors.clone(),
             overrides: controller.registration_overrides.clone(),
             status: FormStatus::PendingValidation,
             active: Vec::new(),
@@ -167,16 +165,10 @@ impl SceneState {
         }
     }
 
+    /// Whether the form itself was handed in. The forms around it and inside it
+    /// go their own way, so each of them can still be answered and sent.
     pub(super) fn is_submitted(&self, form: usize) -> bool {
-        let it = &self.forms[form];
-        it.status == FormStatus::Submitted || it.parent.is_some_and(|it| self.is_submitted(it))
-    }
-
-    pub(super) fn is_form_enabled(&self, form: usize) -> bool {
-        let it = &self.forms[form];
-        it.status != FormStatus::Submitted
-            && self.allows(&it.enable_behaviors, it.node)
-            && it.parent.is_none_or(|it| self.is_form_enabled(it))
+        self.forms[form].status == FormStatus::Submitted
     }
 
     /// Whether every behaviour lets the view `node` be used.
@@ -220,7 +212,7 @@ impl SceneState {
         for form in (0..self.forms.len()).rev() {
             // What a child form handed in is part of its parent's answers, so
             // it stays when the user turns the page.
-            if self.forms[form].parent.is_none() || !self.is_submitted(form) {
+            if !self.forms[form].is_child || !self.is_submitted(form) {
                 has_changed |= self.refresh_active(form);
             }
             if self.is_submitted(form) {
@@ -265,7 +257,7 @@ impl SceneState {
     /// being checked, and when there is no validation.
     pub(super) fn verdict_at(&self, form: usize) -> Option<Duration> {
         let it = &self.forms[form];
-        if it.status != FormStatus::Validating || self.is_submitted(form) {
+        if it.status != FormStatus::Validating {
             return None;
         }
         let mut settled_at = Duration::ZERO;
@@ -286,9 +278,7 @@ impl SceneState {
     /// When an immediate form repeats the checks that failed.
     pub(super) fn next_retry(&self, form: usize) -> Option<Duration> {
         let it = &self.forms[form];
-        let repeats = it.mode == ValidationMode::Immediate
-            && it.status == FormStatus::Error
-            && !self.is_submitted(form);
+        let repeats = it.mode == ValidationMode::Immediate && it.status == FormStatus::Error;
         let retries = it
             .active
             .iter()
@@ -299,7 +289,7 @@ impl SceneState {
     /// Goes on with `tap` once the form is valid. A form that is known to be
     /// wrong drops it.
     pub(super) fn validate_for(&mut self, form: usize, tap: PendingTap) {
-        match self.form_status_of(form) {
+        match self.forms[form].status {
             FormStatus::Valid => return self.finish_taps(form, vec![tap]),
             FormStatus::Invalid | FormStatus::Submitted => return,
             FormStatus::Validating => {}
@@ -540,14 +530,6 @@ impl SceneState {
         }
     }
 
-    pub(super) fn form_status_of(&self, form: usize) -> FormStatus {
-        if self.is_submitted(form) {
-            FormStatus::Submitted
-        } else {
-            self.forms[form].status
-        }
-    }
-
     /// `$forms.current`. The first form speaks for views outside all forms.
     pub(super) fn form_payload(&self, form: Option<usize>) -> Value {
         let index = form.unwrap_or(0);
@@ -573,6 +555,6 @@ impl SceneState {
         if let Some(score_id) = form.kind.score_id() {
             data["score_id"] = score_id.into();
         }
-        json!({ "data": data, "status": { "type": self.form_status_of(index).as_str() } })
+        json!({ "data": data, "status": { "type": self.forms[index].status.as_str() } })
     }
 }
