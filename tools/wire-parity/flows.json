@@ -18,6 +18,11 @@
       "runs": ["flows/first-visit.json", "flows/create.json"]
     },
     {
+      "name": "late-channel",
+      "covers": "two starts that create no channel, and a third with kept storage that creates one after three seconds",
+      "runs": ["flows/no-channel.json", "flows/no-channel.json", "flows/late-channel.json"]
+    },
+    {
       "name": "sign-out",
       "covers": "a sign-out that removes tags and attributes and resets the contact",
       "runs": ["flows/sign-out.json"]
@@ -100,33 +105,28 @@
     {
       "name": "audience-edits",
       "covers": "tags and subscription lists of the contact, attributes and subscription lists of the channel, several groups in one edit",
-      "runs": ["flows/audience-edits.json"],
-      "left_out": "live_check has no op for contact.tags, contact.subscriptions, channel.attributes, channel.subscriptions and groups yet"
+      "runs": ["flows/audience-edits.json"]
     },
     {
       "name": "event-fields",
       "covers": "a custom event with every field, and associated identifiers",
-      "runs": ["flows/event-fields.json"],
-      "left_out": "live_check has no op for identifiers and drops transaction_id, interaction_type and interaction_id of an event yet"
+      "runs": ["flows/event-fields.json"]
     },
     {
       "name": "flags",
       "covers": "feature flags, one of them decided by the server, and their interactions",
-      "runs": ["flows/flags.json"],
-      "left_out": "live_check has no op for flag.get and flag.interaction yet"
+      "runs": ["flows/flags.json"]
     },
     {
       "name": "flags-before-create",
       "covers": "feature flag and preference center calls before create, which the Web SDK refuses",
       "runs": ["flows/flags-before-create.json"],
-      "may_fail": ["flag.get", "preference_center.list", "preference_center.get"],
-      "left_out": "live_check has no op for flag.get and preference_center.get yet"
+      "may_fail": ["flag.get", "preference_center.list", "preference_center.get"]
     },
     {
       "name": "preference-centers",
       "covers": "preference center calls",
-      "runs": ["flows/preference-centers.json"],
-      "left_out": "live_check has no op for preference_center.list and preference_center.get yet"
+      "runs": ["flows/preference-centers.json"]
     }
   ]
 }

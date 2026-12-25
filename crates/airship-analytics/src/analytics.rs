@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     custom_event::{self, CustomEvent},
-    delivery::{Delivery, Lane},
+    delivery::{Delivery, LOOKUP_RETRY, Lane},
     event::{
         ASSOCIATE_IDENTIFIERS, SCREEN_TRACKING, add_common_fields, anonymize_usage, app_event,
         channel_block, envelope, screen_visit, usage_entry,
@@ -66,6 +66,7 @@ impl Analytics {
         let recorder = Arc::new(Recorder {
             sessions: Sessions::open(core.storage.clone()),
             presence: Mutex::default(),
+            session_report: Mutex::default(),
             recording: ReentrantMutex::default(),
             delivery: delivery.clone(),
             identity,
@@ -284,6 +285,20 @@ struct Presence {
     url: Option<String>,
 }
 
+async fn report_session_with_channel(
+    clock: Arc<dyn Clock>,
+    identity: Arc<dyn Identity>,
+    recorder: Weak<Recorder>,
+) {
+    while let Err(error) = identity.channel_id().await {
+        tracing::debug!(%error, "the session waits for a channel");
+        clock.sleep(LOOKUP_RETRY).await;
+    }
+    if let Some(recorder) = recorder.upgrade() {
+        recorder.report_session(clock.now_ms());
+    }
+}
+
 /// Keeps the time of the last use fresh while the user is there, because a crash tells nobody.
 async fn note_activity(clock: Arc<dyn Clock>, recorder: Weak<Recorder>) {
     loop {
@@ -305,6 +320,8 @@ pub(crate) struct Recorder {
     delivery: Arc<Delivery>,
     pub(crate) sessions: Sessions,
     presence: Mutex<Presence>,
+    /// Waits for a channel to report the session.
+    session_report: Mutex<Option<TaskGuard>>,
     /// Held while something is recorded and while a privacy change discards what was recorded.
     /// So whatever is accepted after a change outlives it.
     recording: ReentrantMutex<()>,
@@ -458,10 +475,29 @@ impl Recorder {
         Ok(())
     }
 
-    /// Reports a session only if analytics are on when it begins, as the Web SDK does.
-    fn arrive(&self, now: &Moment, is_start: bool) {
+    /// A session that begins is reported at once, or as soon as there is a channel.
+    fn arrive(self: &Arc<Self>, now: &Moment, is_start: bool) {
         let _recording = self.recording.lock();
-        let Some(session) = self.sessions.arrive(now.now_ms, is_start) else {
+        if !self.sessions.arrive(now.now_ms, is_start) {
+            return;
+        }
+        if self.identity.has_channel() {
+            self.report_session(now.now_ms);
+            return;
+        }
+        let report = report_session_with_channel(
+            self.core.clock.clone(),
+            self.identity.clone(),
+            Arc::downgrade(self),
+        );
+        *self.session_report.lock() = Some(self.core.runtime.spawn(report));
+    }
+
+    /// For the Web SDK a run begins with the creation of the channel. So that is the time it
+    /// reports, and analytics have to be on then.
+    fn report_session(&self, now_ms: i64) {
+        let _recording = self.recording.lock();
+        let Some(session) = self.sessions.take_unreported() else {
             return;
         };
         if self.require_enabled().is_ok() {
@@ -470,16 +506,16 @@ impl Recorder {
             if let Some(send_id) = session.send_id {
                 fields.insert("send_id".into(), send_id.into());
             }
-            self.report_web_event("session", fields, now);
+            self.report_web_event("session", fields, now_ms);
         }
     }
 
-    pub fn report_web_event(&self, event_type: &str, fields: Map<String, Value>, now: &Moment) {
+    pub fn report_web_event(&self, event_type: &str, fields: Map<String, Value>, now_ms: i64) {
         let id = Uuid::new_v4().to_string();
         let mut body = json!({
             "event_type": event_type,
             "event_id": id,
-            "occurred": iso8601(now.now_ms),
+            "occurred": iso8601(now_ms),
         });
         if let Value::Object(body) = &mut body {
             body.extend(fields);
