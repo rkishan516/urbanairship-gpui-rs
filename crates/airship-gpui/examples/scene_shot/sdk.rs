@@ -10,8 +10,9 @@ use std::{
 
 use airship_core::{CoreContext, Runtime, SystemClock, Transport};
 use airship_gpui::{
-    Airship, AttributeValue, Config, Credential, CustomEvent, DisplayDelegate, Feature, FeatureSet,
-    Locale, MemoryStorage, MessageDetails, Options, ScheduleState, Site, ui::Scheme,
+    Action, ActionContext, Airship, AttributeValue, Config, Credential, CustomEvent,
+    DisplayDelegate, Feature, FeatureSet, Locale, MemoryStorage, MessageDetails, Options,
+    ScheduleState, Site, ui::Scheme,
 };
 use async_trait::async_trait;
 use futures::future::{Either, select};
@@ -158,6 +159,16 @@ impl DisplayDelegate for Delegate {
     }
 }
 
+/// Takes the place of an action that would change something outside the window.
+struct LeftOut;
+
+#[async_trait]
+impl Action for LeftOut {
+    async fn run(&self, _: &Value, _: &ActionContext) -> airship_gpui::Result<()> {
+        Ok(())
+    }
+}
+
 /// The SDK of a run, started.
 pub struct Session {
     airship: Airship,
@@ -172,7 +183,8 @@ impl Session {
     /// nothing is read from disk and nothing stays there.
     ///
     /// `asked` hears what the SDK asks of the app, a URL to open or a text to share. The run
-    /// does neither, so that it opens no browser and leaves the clipboard as it is.
+    /// does neither, and it copies nothing, so that it opens no browser and leaves the clipboard
+    /// as it is.
     pub fn start(
         config: Config,
         transport: Arc<dyn Transport>,
@@ -200,6 +212,9 @@ impl Session {
             })
             .on_share(move |text, _| shared("app_share", json!({"text": text})));
         let airship = airship_gpui::init(options, cx).map_err(not_started)?;
+        airship
+            .actions()
+            .register("clipboard_action", Arc::new(LeftOut));
         // An app says this when its window becomes the active one, which the window of a run
         // never is.
         airship.foreground();
@@ -406,8 +421,9 @@ fn enabled(sdk: &Airship) -> String {
 
 #[cfg(test)]
 mod tests {
-    use airship_gpui::{Feature, Site};
-    use serde_json::json;
+    use airship_core::testing::{MockTransport, json_response};
+    use airship_gpui::ActionOutcome;
+    use gpui::TestAppContext;
 
     use super::*;
     use crate::flow::InAppAutomationConfig;
@@ -555,6 +571,24 @@ mod tests {
             ]),
             "schedules: 2 idle, 1 executing, 1 finished"
         );
+    }
+
+    #[gpui::test]
+    async fn a_text_that_a_scene_copies_does_not_reach_the_clipboard(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let config = config(&settings(MOCK), &Url::parse(MOCK).unwrap()).unwrap();
+        let transport = MockTransport::new(|_| json_response(200, json!({})));
+        let session = cx.update(|cx| {
+            let asked = |_, _| {};
+            Session::start(config, transport, Scheme::Light, Instant::now(), asked, cx).unwrap()
+        });
+
+        let copy = Map::from_iter([("clipboard_action".to_owned(), json!("A text"))]);
+        let actions = session.airship.actions();
+        let outcomes = actions.run(&copy, ActionContext::user_interaction()).await;
+
+        assert_eq!(outcomes, [("clipboard_action".into(), ActionOutcome::Done)]);
+        assert_eq!(cx.read_from_clipboard(), None);
     }
 
     #[test]

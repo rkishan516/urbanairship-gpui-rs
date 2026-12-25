@@ -1,6 +1,6 @@
 """What treediff.py says about two geometry trees.
 
-    python -I -m unittest discover -s tools/scene-parity -p "test_treediff.py"
+    python -m unittest discover -s tools/scene-parity -p "test_treediff.py"
 """
 
 import contextlib

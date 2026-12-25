@@ -1,6 +1,6 @@
 """Runs the real scene_shot on scenes of the layout tests and looks at what it wrote.
 
-    python -I -m unittest discover -s tools/scene-parity -p "test_scene_shot.py"
+    python -m unittest discover -s tools/scene-parity -p "test_scene_shot.py"
 
 Each test opens a small window at the bottom right of the screen for a few seconds. The
 window does not take the keyboard and the pointer is not moved. SCENE_SHOT_BIN names a built

@@ -1,0 +1,354 @@
+# Scene parity tools
+
+These tools show an in-app scene in a real GPUI window and compare it with what the Airship Web SDK draws.
+
+- `scene_shot` draws a scene in a window of 480x640 pixels and takes pictures of it. Each picture comes with a tree, which lists the labels, buttons, images and boxes of the scene with their places, sizes and styles.
+- `run_all.py` runs `scene_shot` over many scene files and puts the pictures on contact sheets.
+- `compare.py` compares two pictures pixel by pixel.
+- `treediff.py` compares two trees node by node.
+
+`scene_shot` is an example program of the crate `airship-gpui`, in `crates/airship-gpui/examples/scene_shot`. The Web SDK's half of a comparison comes from `drive.mjs`, one of the [Web SDK reference tools](../web-reference/README.md). Both programs run the same flow files.
+
+## What you need
+
+- Windows with a desktop session. `scene_shot` asks Windows UI Automation for the place of each node, through a PowerShell script. It has not been run on another system.
+- Python 3 with Pillow, for the Python tools and their tests. They were run with Python 3.12 and Pillow 12.1.
+- For a comparison with the Web SDK, what the [Web SDK reference tools](../web-reference/README.md) need.
+
+`scene_shot` opens a small window at the bottom right of the main display and closes it when the run ends. The window does not take the keyboard focus, and the mouse pointer stays where it is. Other windows may cover it, because the picture comes from the renderer and not from the screen. A run opens no link and leaves the clipboard as it is.
+
+Run the commands below in Git Bash, from the root of the repository. They write into `target`, which git ignores.
+
+## Draw a scene
+
+Give `scene_shot` a scene file and a folder for its output:
+
+```sh
+cargo run -p airship-gpui --example scene_shot -- \
+	--scene crates/airship-layout/tests/fixtures/scenes/modal.json \
+	--out target/scene-parity/modal/gpui
+```
+
+The folder then holds the picture `open.png`, the tree `tree-open.json` and the record of the run, `result.json`. This run uses neither the SDK nor a server. It loads the images of the scene from the addresses in its file.
+
+## Act on a scene before the picture
+
+Without `--flow`, `scene_shot` waits for the scene and its images and takes one picture. To do something first, write the steps into a flow file. This one drags a pager to its second page:
+
+```json
+{
+	"name": "second-page",
+	"steps": [
+		{ "op": "wait_for", "what": "scene", "required": true },
+		{ "op": "wait", "ms": 500 },
+		{ "op": "drag", "from": [400, 320], "to": [80, 320], "hold_ms": 0 },
+		{ "op": "wait", "ms": 1000 },
+		{ "op": "shot", "name": "second-page" }
+	]
+}
+```
+
+Save it as `target/second-page.json` and name it with `--flow`:
+
+```sh
+cargo run -p airship-gpui --example scene_shot -- \
+	--scene crates/airship-layout/tests/fixtures/messages/modal-pager-accessibility-actions.json \
+	--flow target/second-page.json --out target/scene-parity/second-page
+```
+
+The section [Flow files](#flow-files) lists every step.
+
+## Compare a scene with the Web SDK
+
+Both SDKs get the scene from the mock server here, as an app gets it from Airship.
+
+1. Start the mock server with the scene. It prints its address, its app key and its token. The key and the token are fixed, made-up values.
+
+	```sh
+	cargo run -p airship-mock-server -- --port 8400 \
+		--scene crates/airship-layout/tests/fixtures/scenes/modal.json
+	```
+
+2. Open a second terminal and set the values that the flow file asks for:
+
+	```sh
+	export AIRSHIP_SITE=http://127.0.0.1:8400
+	export AIRSHIP_APP_KEY=mockAppKey000000000000 AIRSHIP_TOKEN=mock-app-token
+	```
+
+3. Run the same flow in both programs:
+
+	```sh
+	RUN=target/scene-parity/modal
+	cargo run -p airship-gpui --example scene_shot -- --mock $AIRSHIP_SITE \
+		--flow tools/scene-parity/scene-flow.json \
+		--styles-from crates/airship-layout/tests/fixtures/scenes/modal.json --out $RUN/gpui
+	node tools/web-reference/drive.mjs --mock $AIRSHIP_SITE \
+		--flow tools/scene-parity/scene-flow.json --out $RUN/web
+	```
+
+4. Compare the pictures and the trees:
+
+	```sh
+	python tools/scene-parity/compare.py $RUN/web/open.png $RUN/gpui/open.png --out $RUN/compare \
+		--reference-tree $RUN/web/tree-open.json --candidate-tree $RUN/gpui/tree-open.json
+	python tools/scene-parity/treediff.py $RUN/web/tree-open.json $RUN/gpui/tree-open.json \
+		--out $RUN/treediff.json
+	```
+
+5. Look into `target/scene-parity/modal`. There `compare/sheet.png` shows the Web SDK's picture, the picture of `scene_shot` and their difference side by side. `treediff.json` lists the places, sizes, colours and fonts that differ.
+
+6. Stop the mock server with Ctrl+C.
+
+Two text engines draw a letter with different pixels, so two pictures with text never match. Judge the text by the trees and the rest by the pictures. `compare.py` counts the two apart when it has a tree. With `--max-other-share 0.01` it ends with exit code 1 when more than one percent of the pixels outside the text differ.
+
+## Draw many scenes
+
+```sh
+python tools/scene-parity/run_all.py --out target/scene-parity/all --image-cache target/scene-images \
+	crates/airship-layout/tests/fixtures/messages crates/airship-layout/tests/fixtures/scenes
+```
+
+Each scene gets the folder `target/scene-parity/all/<name>/gpui`. The contact sheets `sheet-1.png`, `sheet-2.png` and so on show every picture with the name of its scene, and `run_all.json` says how each run went. The four `html-*` messages are web pages, which `scene_shot` cannot draw, so this command ends with exit code 1 and names them.
+
+To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server.
+
+## Exit codes
+
+| Program | 0 | 1 | 2 |
+| --- | --- | --- | --- |
+| `scene_shot` | every step went well, and the SDK sent what it had queued | a step failed, or the SDK did not send everything | the run did not start, and there is no `result.json` |
+| `run_all.py` | every scene ended with 0 | at least one scene did not | nothing ran |
+| `compare.py` | no limit was exceeded | a limit was exceeded, or the sizes differ | an input cannot be read, and nothing was written |
+| `treediff.py` | the trees say the same | the trees differ | a tree cannot be read, and there is no report |
+
+Without a limit, `compare.py` judges nothing and ends with 0.
+
+## `scene_shot` reference
+
+### Options
+
+```
+usage: scene_shot (--scene FILE | --mock URL --flow FILE) --out DIR [options]
+
+  --scene FILE        draw this scene file, without the SDK and without a server
+  --mock URL          start the SDK against the mock server at URL, which is on this computer;
+                      the flow triggers the scene
+  --flow FILE         the steps to run (--scene alone: one shot "open" when the images are in)
+  --out DIR           where the pictures, the trees and result.json go
+  --viewport WxH      the size of the window in pixels at scale 1 (480x640)
+  --background RGB    the colour behind the scene (#1f2329)
+  --color-scheme NAME light or dark (light)
+  --image-cache DIR   keep downloaded images here and use them again (--scene only)
+  --styles-from FILE  with --mock: the scene file the mock serves, for the text styles in trees
+  --hide-urls         write only the scheme of an address into result.json
+  --uia-helper FILE   the script that reads the geometry (tools/scene-parity/uia_tree.ps1)
+```
+
+`scene_shot` prints this text when an option is wrong or missing.
+
+A scene file is a message with `display_type` and `display`, or a layout with `presentation` and `view`. It may also be an object that holds a message as `in_app_message.message` or a layout as `layout`.
+
+### Flow files
+
+A flow file says what the app does, step by step. `scene-flow.json` in this folder is the one that the comparison above uses. This shorter one shows every part:
+
+```json
+{
+	"name": "welcome",
+	"config": {
+		"app_key": "${AIRSHIP_APP_KEY}",
+		"token": "${AIRSHIP_TOKEN}",
+		"site": "${AIRSHIP_SITE}",
+		"app_version": "1.0.0",
+		"enabled_features": ["in_app_automation", "contacts", "analytics"],
+		"in_app_automation": { "enabled": true, "start_paused": false }
+	},
+	"steps": [
+		{ "op": "create" },
+		{ "op": "event", "name": "show_scene" },
+		{ "op": "wait_for", "what": "scene", "required": true },
+		{ "op": "shot", "name": "open" }
+	]
+}
+```
+
+- `${NAME}` stands for the environment variable `NAME`. The run does not start when one is missing.
+- `config` is the configuration of the SDK. A `--mock` run needs it. A `--scene` run ignores it and does not ask for its variables.
+- `site` is the address of the mock server that `--mock` names.
+- `app_version`, `enabled_features` and `in_app_automation` may be left out. Every feature is then on, and in-app automation is on and not paused.
+- The features are `push`, `in_app_automation`, `tags_and_attributes`, `contacts`, `feature_flags` and `analytics`. `all` stands for every one of them. Neither SDK shows a scene unless both `in_app_automation` and `contacts` are on.
+- A step that fails does not stop the run unless it has `"required": true`. `create` is always required.
+- An unknown op keeps the run from starting, and so does an unknown member of a step or of `config`.
+
+These steps ask something of the SDK. A `--scene` run has no SDK and skips them.
+
+| Op | Members | What it does |
+| --- | --- | --- |
+| `create` | | starts the SDK and waits for its channel |
+| `privacy.enable`, `privacy.disable` | `features` | turns features on or off |
+| `data_collection` | `enabled` | turns data collection on or off |
+| `contact.identify` | `id` | names the contact |
+| `contact.reset` | | makes the contact anonymous again |
+| `contact.attributes` | `set`, `remove` | sets attributes from an object, whose values are texts or numbers, and removes those in a list of names |
+| `locale.set` | `language`, `country` | overrides the locale. `country` may be left out |
+| `channel.tags` | `group`, `set`, `add`, `remove` | changes the tags of a group. Each of the last three is a list and may be left out |
+| `channel.id` | `save_as` | keeps the channel id under that name in `saved` of `result.json` |
+| `iaa.paused` | `value` | pauses in-app automation with `true` and resumes it with `false` |
+| `iaa.display_delegate` | `ready` | sets a display delegate that answers `ready` for every message |
+| `screen` | `name` | reports a screen |
+| `event` | `name`, `value`, `properties` | sends a custom event. The number `value` and the object `properties` may be left out |
+
+These steps are done in the window.
+
+| Op | Members and their defaults | What it does |
+| --- | --- | --- |
+| `wait` | `ms` | waits |
+| `wait_for` | `what`, `timeout_ms` 10000 | waits for `scene`, `no_scene` or `idle` |
+| `shot` | `name` | writes `<name>.png` and `tree-<name>.json` |
+| `click` | `text`, `index` 0 | clicks the middle of the element with that text |
+| `click` | `at` | clicks a point |
+| `drag` | `from`, `to`, `steps` 20, `step_ms` 20, `hold_ms` 400 | presses the left button at `from`, moves to `to` in equal parts, rests there and releases |
+| `drag` | `points`, `hold_ms` 0 | drags along a list of `[x, y, ms]` |
+| `wheel` | `at`, `dx` 0, `dy` 120 | turns the wheel once over a point |
+| `type` | `label`, `text` | clicks the text input with that name or placeholder, or the only one there is, and types the text |
+| `key` | `key` | presses `Escape`, `Enter`, `Tab`, `ArrowLeft`, `ArrowRight` or `Space` |
+
+- A point is `[x, y]` in pixels from the top left corner of the viewport.
+- `idle` means that no request is in flight and none has started for 500 ms.
+- A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
+- A `shot` takes the picture and then reads the tree. That takes one to three seconds, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
+- A `click` on a text and a `type` read the tree first, so they take as long.
+- A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is no element of its own, so click it with `at`.
+- A `drag` with `points` presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is an extra wait between the press and the first move.
+- The note of a `drag` step says how late its events came at most. When that number is large, the window saw a slower movement than the flow describes.
+- The amounts of a `wheel` are pixels as a browser counts them. A positive `dy` shows what is further down.
+- Clicks, moves and keys go to the window from inside the program. They need neither the pointer nor the keyboard focus.
+
+`drive.mjs` reads the same format, with these differences:
+
+- It waits until motion has ended before a `shot`, a `drag`, a `wheel` and a `click` at a point. `scene_shot` does not, so put a `wait` before such a step.
+- It waits up to 3 seconds for the target of a `click` on a text and of a `type`. `scene_shot` looks for the target once.
+- It has the op `web.eval` and the member `settle` of a `shot`. `scene_shot` refuses both.
+- It also takes `eu` and `us` as the `site` of a mock run. `scene_shot` takes only the address of the mock server.
+
+### Output files
+
+| File | Content |
+| --- | --- |
+| `<name>.png` | the picture of a `shot` step, in the size of the viewport |
+| `tree-<name>.json` | the tree, read right after the picture |
+| `result.json` | the record of the run |
+
+`result.json` has these members. Times in `t_ms` are milliseconds since the start of the run.
+
+| Member | Content |
+| --- | --- |
+| `flow`, `runner` | the name of the flow, and `gpui-window` |
+| `steps` | `index`, `op`, `ok`, `ms`, `skipped`, `error` and `note` of each step that ran |
+| `saved` | what the `channel.id` steps kept |
+| `delegate_calls` | `t_ms`, `callback`, `message_id` and `answer` of each call of the display delegate. `answer` is `null` for every callback but `isMessageReadyToDisplay` |
+| `source` | the scene file and its shape, or the address of the mock server |
+| `viewport`, `background`, `color_scheme` | the values of the options |
+| `scale` | the scale of the display, the scale of the pictures, which is 1, and how the pictures are taken |
+| `shots` | `name`, `png`, `tree`, `tree_nodes` and `error` of each `shot` step |
+| `opened` | `t_ms`, `url` and `target` of each address that the scene asked its host to open. `target` is always `null` |
+| `scene_events` | `t_ms`, `event` and `detail` of what the scene and the SDK told the app |
+| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache` and `error` of each request that did not go to the mock server, such as an image |
+| `stopped` | why the run ended before its last step, or `null` |
+| `sent_at_end` | `ok`, `ms` and `error` of the last upload of the SDK, or `null` in a run without the SDK |
+
+- A scene tells the events `displayed`, `not_displayable`, `report`, `run_actions`, `set_attributes`, `register_channels`, `open_url`, `dismissed` and `removed`. The SDK adds `app_open_url` and `app_share`.
+- A text that a button copies is only in the `run_actions` of that button.
+- The token of the flow becomes `<token>` wherever it occurs in `result.json`.
+- With `--hide-urls` an address becomes its scheme, for example `https`, and `null` when it names none. A longer text that mentions an address ends after the scheme.
+- A `--scene` run lists only links in `opened`, because the SDK is what runs the action of a button.
+
+A tree has these members:
+
+| Member | Content |
+| --- | --- |
+| `viewport` | the size `w` and `h` |
+| `sources` | where each group of members comes from, and how many nodes could not be read |
+| `written_as` | kinds that UI Automation does not tell from another kind, each with the kind that is written instead |
+| `left_out` | kinds that can be on screen without a node in the tree |
+| `nodes` | the nodes, in the order of painting |
+
+A node has these members. `null` means that `scene_shot` cannot tell.
+
+| Member | Content |
+| --- | --- |
+| `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
+| `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `shade` or `other` |
+| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport |
+| `background`, `radius` | the colour and the corner radius of the rectangle that was painted there |
+| `color`, `font_family`, `font_size`, `font_weight` | what the scene file declares for this text. Where it declares nothing they are black, no family, 14 and 400. A `--mock` run knows them only with `--styles-from` |
+| `opacity` | always `null` |
+| `visible` | whether the rectangle reaches into the viewport. What a scroll area cuts off counts as visible |
+
+Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. A page indicator is written as `image`, and so is an icon, unless it has no node at all. A pager has no node, and a video is a button with the text `Watch video`.
+
+## `run_all.py` reference
+
+`run_all.py --help` lists the options with their defaults. `run_all.py` first builds `scene_shot` with cargo, unless `--bin` or `SCENE_SHOT_BIN` in the environment names a built one. With `--mock` it also builds the mock server, unless `--mock-bin` names one.
+
+`<out>/<name>/gpui` gets the pictures, the trees and the `result.json` of `scene_shot`, and `scene_shot.log` with what it printed. With `--mock` it also gets `requests.jsonl` and `mock.log`. `run_all.py` first removes what an earlier run left there. It refuses two scene files of the same name.
+
+With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_TOKEN` for each flow by itself.
+
+`run_all.json` lists the scenes with their exit code, time, pictures, failed steps and events. `failed` names the scenes that did not end with 0. `flat` names those with a picture of one flat colour, where nothing was drawn.
+
+## `compare.py` reference
+
+`compare.py --help` lists the options with their defaults. The distance of two pixels is the largest difference of their red, green and blue values, from 0 to 255. A pixel differs when its distance is more than `--tolerance`. What only one of the pictures has is 255 away.
+
+| File in `--out` | Content |
+| --- | --- |
+| `compare.json` | the numbers |
+| `difference.png` | the reference in faint grey with every differing pixel in red, and a blue frame around each listed cluster |
+| `sheet.png` | the reference, the candidate and the difference side by side |
+
+In `compare.json`, `share` is the share of the pixels that differ, `mean` and `max` are their distances, and `areas` has the same numbers for `text` and for `other`. The text is the rectangles of the visible labels, buttons, text inputs and dropdowns in the trees, with two pixels around them. `clusters` lists the places where the most pixels differ. `verdict` is `above` when a limit was exceeded, `within` when none was, and `not judged` without a limit.
+
+## `treediff.py` reference
+
+`treediff.py --help` lists the options with their defaults. The report goes to standard output or into the file that `--out` names.
+
+`treediff.py` first pairs nodes of equal kind and text in their order, then those at another place in the order. What is left it pairs by equal kind when the two rectangles cover at least half of the larger one. The `verdict` is `same` when the viewports are equal, no pair differs and every visible node has a partner. Otherwise it is `different`.
+
+| Member of the report | Content |
+| --- | --- |
+| `differing` | the pairs that differ, with both values of each member |
+| `only_reference`, `only_candidate` | visible nodes without a partner |
+| `hidden_only_reference`, `hidden_only_candidate` | hidden nodes without a partner |
+| `left_out` | nodes of a kind that the other tree says it leaves out |
+| `kinds_not_told` | pairs whose kinds differ because one tree cannot tell them apart |
+| `not_compared` | how often only one of the trees knew a member |
+| `visible` | pairs of which only one node is visible |
+| `out_of_order` | pairs at another place in the order |
+
+A `background` of `null` is a value, because nothing is painted there. Any other `null` means that the member is not compared. Of a list of font families only the first name counts.
+
+## Limits
+
+- The pictures are drawn at scale 1 whatever the scale of the display is, but only a display at scale 1 has been tried.
+- The Web SDK does not show messages whose `display_type` is `modal`, `banner` or `fullscreen`, so there is nothing to compare them with.
+- `scene_shot` has no web view. The `wait_for` step of an `html` message fails and gives this reason.
+- An embedded scene has no place in the window of a `--mock` run. Draw it with `--scene`.
+- The mock server reads only a message or a layout, and it refuses a scene file that is an object around one of them. Draw such a file with `--scene` too.
+- The tree of `drive.mjs` has a `container` at the place of each button. `treediff.py` lists it under `only_reference`, so it never says `same` for a scene with a button.
+- `scene_shot` gives a page indicator its whole place and lists each dot as a box, while `drive.mjs` lists one node as wide as the dots. The two do not pair.
+- An animated image keeps moving, and so does the progress bar of a pager that turns its pages by itself. Two runs of such a scene give different pictures.
+- The font in a tree of `scene_shot` is the one that the scene file asks for, also when the computer does not have it.
+- In a `--scene` run each request for an image has 30 seconds, and an image may be redirected five times.
+- At the end of a `--mock` run the window closes. The SDK reports an open scene as dismissed by the user. It then has 10 seconds to send its queue, while an app that quits gives it 200 ms.
+- `--hide-urls` changes only `result.json`. The pictures and the trees still show an address that is a text of the scene.
+
+## Run the tests
+
+```sh
+cargo test -p airship-gpui --example scene_shot
+python -m unittest discover -s tools/scene-parity -p "test_*.py"
+```
+
+The Python tests open windows of `scene_shot`, which they build with cargo first. To use a program that is already built, name it in `SCENE_SHOT_BIN`. The tests of `run_all.py --mock` run only when `MOCK_SERVER_BIN` names a built `airship-mock-server`.
