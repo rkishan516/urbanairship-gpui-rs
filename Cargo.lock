@@ -316,6 +316,7 @@ dependencies = [
  "airship-preference-view",
  "airship-scene-view",
  "airship-ui",
+ "airship-webview",
  "async-trait",
  "futures",
  "gpui",
