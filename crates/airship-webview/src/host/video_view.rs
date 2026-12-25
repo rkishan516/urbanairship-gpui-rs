@@ -2,7 +2,10 @@
 
 use std::{borrow::Cow, rc::Rc};
 
-use airship_gpui::scene_view::{SceneViewEvent, VideoPlayer};
+use airship_gpui::{
+    layout::model::MediaFit,
+    scene_view::{SceneViewEvent, VideoPlayer},
+};
 use futures::{
     StreamExt,
     channel::mpsc::{self, UnboundedSender},
@@ -61,7 +64,12 @@ impl VideoView {
         cx: &mut Context<Self>,
     ) -> Self {
         let options = PlayerSettings::of(&video.options);
-        let page = player.page(options, video.is_background);
+        let fit = if video.is_background {
+            MediaFit::CenterCrop
+        } else {
+            video.fit
+        };
+        let page = player.page(options, fit);
         let takes_mouse = player.takes_mouse(options);
         video.loading(window, cx);
         let watch = video.scene.upgrade().map(|scene| {

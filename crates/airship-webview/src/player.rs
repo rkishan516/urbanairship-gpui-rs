@@ -1,7 +1,7 @@
 //! How a video of a scene is played: its settings, its player and the page that holds it.
 
 use airship_gpui::layout::{
-    model::{MediaType, VideoOptions},
+    model::{MediaFit, MediaType, VideoOptions},
     scene::VideoPlayback,
 };
 use serde_json::{Value, json};
@@ -79,11 +79,12 @@ impl Player {
         settings.controls || matches!(self, Self::Page { .. })
     }
 
-    /// The page that plays the video. `None` for [`Player::Page`], which is loaded as it is.
+    /// The page that plays the video, filling its place as `fit` says. `None` for
+    /// [`Player::Page`], which is loaded as it is.
     ///
     /// The page tells the app what happens with `window.ipc.postMessage`, read by
     /// [`parse_event`], and does what the scripts of [`PlayerCommand`] ask.
-    pub fn page(&self, settings: PlayerSettings, is_background: bool) -> Option<String> {
+    pub fn page(&self, settings: PlayerSettings, fit: MediaFit) -> Option<String> {
         let (kind, source) = match self {
             Self::File { url } => ("file", json!({ "url": url })),
             Self::Youtube { video_id } => ("youtube", json!({ "videoId": video_id })),
@@ -96,7 +97,11 @@ impl Player {
             "autoplay": settings.autoplay,
             "muted": settings.muted,
             "loop": settings.loops,
-            "fit": if is_background { "cover" } else { "contain" },
+            // As the Web SDK does, which crops around the middle whatever position is asked for.
+            "fit": match fit {
+                MediaFit::CenterCrop | MediaFit::FitCrop => "cover",
+                MediaFit::CenterInside | MediaFit::Center => "contain",
+            },
         });
         if let (Value::Object(config), Value::Object(source)) = (&mut config, source) {
             config.extend(source);

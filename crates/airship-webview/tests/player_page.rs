@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use airship_gpui::layout::model::MediaFit;
 use airship_webview::player::{Player, PlayerCommand, PlayerEvent, PlayerSettings, parse_event};
 use serde_json::{Value, json};
 
@@ -93,7 +94,9 @@ fn vimeo() -> Player {
 
 /// What the page of `player` printed with `report(..)` after it ran `calls`.
 fn run(name: &str, player: &Player, settings: PlayerSettings, calls: &str) -> Option<Value> {
-    let page = player.page(settings, false).expect("a page");
+    let page = player
+        .page(settings, MediaFit::CenterInside)
+        .expect("a page");
     let (_, script) = page.split_once("<script>").expect("a script");
     let (script, _) = script.split_once("</script>").expect("its end");
     let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.js"));
