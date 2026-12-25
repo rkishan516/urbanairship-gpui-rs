@@ -126,7 +126,7 @@ An embedded scene shows only in a place of the app. To compare one, give `scene_
 
 The Web SDK does not show a message when a picture in it cannot be loaded. To compare such a scene, name a picture for its address with `--picture "https://pictures.example/harbor.png=harbor.png"`, and give `drive.mjs` the same option. `scene_shot`, `run_all.py` and `drive.mjs` answer exactly this address, with its query, from the file, and nothing else changes: any other picture that is missing stays missing. The address ends at the last `=`, so the name of the file cannot hold one. The file is a PNG, a JPEG, a GIF or a WebP. `result.json` lists the file under `pictures` with `asked`, the number of requests it answered. A 0 there means that the scene asked for another address. An address of the mock server is always answered by the mock server. A run with `--picture` puts nothing into the `--image-cache`.
 
-To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server.
+To run each scene through the whole SDK, add `--mock` and leave out `--image-cache`. Every scene then has a mock server of its own, and its folder also gets `requests.jsonl`, the record of that server. As with `drive.mjs`, no other server is asked. A picture at another address, or behind a redirect to one, stays missing unless `--picture` names a file for it, and the SDK then does not show the message. `result.json` lists each such request under `fetched` with `ok` false.
 
 ## Exit codes
 
@@ -277,7 +277,7 @@ At its start a run removes these files of an earlier run from the folder, also w
 | `shots` | `name`, `png`, `tree`, `tree_nodes` and `error` of each `shot` step |
 | `opened` | `t_ms`, `url` and `target` of each address that the scene asked its host to open. `target` is always `null` |
 | `scene_events` | `t_ms`, `event` and `detail` of what the scene and the SDK told the app |
-| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache`, `from_file` and `error` of each request that did not go to the mock server, such as an image. `from_file` is `true` for an answer of `--picture` |
+| `fetched` | `url`, `ok`, `status`, `bytes`, `from_cache`, `from_file` and `error` of each request for an address that is not the mock server's, such as an image. With `--mock` only `--picture` answers them, and none of them is sent. `from_file` is `true` for an answer of `--picture` |
 | `pictures` | `url`, `file` and `asked` of each `--picture`. `asked` says how many requests got the file |
 | `stopped` | why the run ended before its last step, or `null` |
 | `sent_at_end` | `ok`, `ms` and `error` of the last upload of the SDK, or `null` in a run without the SDK |

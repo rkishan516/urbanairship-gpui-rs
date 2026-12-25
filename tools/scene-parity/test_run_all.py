@@ -9,12 +9,16 @@ airship-mock-server that knows --scene. Without it the tests that need one are s
 """
 
 import contextlib
+import http.client
+import http.server
 import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,7 +26,7 @@ from unittest import mock
 from PIL import Image
 
 import run_all
-from test_scene_shot import PAGER, layout, modal_with_image, serve_slowly
+from test_scene_shot import PAGER, layout, modal_with_image
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -69,6 +73,14 @@ class RunAll(unittest.TestCase):
     def pixels(self, name, box=None):
         with Image.open(self.out / name) as picture:
             return picture.convert("RGB").crop(box).tobytes()
+
+    def server_with(self, handler):
+        """A server on a free local port until the test ends."""
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
 
     def no_scene(self, name):
         file = self.folder / name
@@ -272,24 +284,87 @@ class RunAll(unittest.TestCase):
         self.assertIn("--embedded goes with --mock", said)
 
     @needs_mock_server
-    def test_with_a_mock_server_the_picture_waits_for_the_images_too(self):
-        red = io.BytesIO()
-        Image.new("RGB", (64, 64), (255, 0, 0)).save(red, "PNG")
-        server = serve_slowly(red.getvalue(), seconds=3)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        scene = self.folder / "slow-image.json"
-        scene.write_text(
-            json.dumps(modal_with_image(f"http://127.0.0.1:{server.server_port}/red.png")),
-            encoding="utf-8")
+    def test_with_a_mock_server_no_other_server_is_asked(self):
+        asked = []
+
+        class Stranger(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_error(404)
+
+            def log_message(self, *_said):
+                pass
+
+        address = f"http://127.0.0.1:{self.server_with(Stranger).server_port}/red.png"
+        scene = self.folder / "foreign.json"
+        scene.write_text(json.dumps(modal_with_image(address)), encoding="utf-8")
 
         code, said = self.run_all("--mock", "--mock-bin", MOCK_SERVER, scene)
 
-        self.assertEqual(code, 0, said)
-        with Image.open(self.out / "slow-image" / "gpui" / "open.png") as picture:
-            seen = {colour: count for count, colour in picture.convert("RGB").getcolors(1 << 24)}
-        self.assertGreater(seen.get((255, 0, 0), 0), 1000,
-                           "the image, which took 3 seconds to come")
+        self.assertEqual(asked, [])
+        self.assertEqual(code, 1, "the SDK shows no message whose picture is missing: " + said)
+        folder = self.out / "foreign" / "gpui"
+        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        self.assertIn(address, {it["url"] for it in result["fetched"]})
+        self.assertEqual({it["ok"] for it in result["fetched"]}, {False})
+
+    @needs_mock_server
+    def test_with_a_mock_server_the_picture_waits_for_the_images_too(self):
+        class SlowImages(http.server.BaseHTTPRequestHandler):
+            """Hands every request on to the mock server, those for images 3 seconds late.
+
+            The mock server names its own address in its answers. It becomes the address of this
+            one, because scene_shot asks nobody else.
+            """
+
+            def do_GET(self):
+                if self.path.startswith("/images/"):
+                    time.sleep(3)
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                mock_server = http.client.HTTPConnection(self.server.behind, timeout=30)
+                mock_server.request(self.command, self.path, body or None, dict(self.headers))
+                answer = mock_server.getresponse()
+                body = answer.read().replace(self.server.behind.encode(),
+                                             self.headers["Host"].encode())
+                mock_server.close()
+                self.send_response(answer.status)
+                for name, value in answer.getheaders():
+                    if name.lower() not in ("content-length", "transfer-encoding", "connection"):
+                        self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_POST = do_PUT = do_GET
+
+            def log_message(self, *_said):
+                pass
+
+        slow = self.server_with(SlowImages)
+        site = f"http://127.0.0.1:{slow.server_port}"
+        scene = self.folder / "slow-image.json"
+        scene.write_text(json.dumps(modal_with_image(f"{site}/images/harbor.png")),
+                         encoding="utf-8")
+        running = run_all.Running()
+        self.addCleanup(running.stop_all)
+        server = run_all.Mock(running, MOCK_SERVER, 0, scene, self.folder / "requests.jsonl",
+                              self.folder / "mock.log")
+        self.addCleanup(server.stop)
+        environment = server.environment()
+        slow.behind = environment["AIRSHIP_SITE"].removeprefix("http://")
+
+        scene_shot = (os.environ.get("SCENE_SHOT_BIN")
+                      or run_all.built("airship-gpui", "--example", "scene_shot"))
+        done = subprocess.run(
+            [scene_shot, "--mock", site, "--flow", str(HERE / "scene-flow.json"),
+             "--out", str(self.out)],
+            env={**os.environ, **environment, "AIRSHIP_SITE": site}, capture_output=True,
+            text=True, encoding="utf-8", timeout=90)
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with Image.open(self.out / "open.png") as picture:
+            colours = {colour for _, colour in picture.convert("RGB").getcolors(1 << 24)}
+        self.assertIn((0xf2, 0xc1, 0x4e), colours, "the sun in the image that took 3 seconds")
 
     def red_with_a_picture_for(self, address, *arguments):
         """How many pixels are red when the picture at an address with nobody behind it is given."""
