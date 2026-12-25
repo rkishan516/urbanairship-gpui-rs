@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>A page that calls the bridge</title>
+<style>
+  body { margin: 0; padding: 52px 16px 16px; font: 14px/1.4 system-ui, sans-serif;
+    background: #F8FAFC; color: #0F172A; }
+  h1 { margin: 0 0 8px; font-size: 18px; }
+  button, a { display: block; margin: 8px 0; font: inherit; }
+  pre { margin: 12px 0 0; padding: 8px; border-radius: 6px; background: #E2E8F0;
+    white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>A page of the app</h1>
+<button id="action">Run an action</button>
+<button id="dismiss">Dismiss as a button</button>
+<button id="close">Close</button>
+<a href="uairship://close">Close through a link</a>
+<pre id="log">Waiting for the UAirship object</pre>
+<script>
+const log = document.getElementById("log");
+const say = (words) => {
+  log.textContent += "\n" + words;
+};
+const steps = {
+  action: () =>
+    UAirship.runAction("add_tags_action", "from-a-page", (error, value) => {
+      say(error ? "action failed: " + error.message : "action finished: " + JSON.stringify(value));
+    }),
+  dismiss: () =>
+    UAirship.dismiss({
+      type: "button_click",
+      button_info: { id: "ok", label: { text: "OK" }, behavior: "dismiss" },
+    }),
+  close: () => UAirship.close(),
+  link: () => {
+    window.location.href = "uairship://close";
+  },
+};
+for (const name of ["action", "dismiss", "close"]) {
+  document.getElementById(name).addEventListener("click", () => steps[name]());
+}
+document.addEventListener("ualibraryready", () => {
+  log.textContent = "UAirship is here";
+  say("channel: " + UAirship.getChannelId());
+  say("app key: " + UAirship.getAppKey());
+  say("named user: " + UAirship.getNamedUser());
+  // A step that the address names runs by itself, for a run without a pointer.
+  const step = steps[new URLSearchParams(window.location.search).get("then")];
+  if (step) {
+    say("taking the step of the address in a moment");
+    setTimeout(step, 1500);
+  }
+});
+</script>
+</body>
+</html>
