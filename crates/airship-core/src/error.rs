@@ -60,7 +60,8 @@ impl Error {
         }
     }
 
-    /// Whether the call was refused because the user's privacy choices rule out reporting.
+    /// Whether the call was refused because reporting is off, by a privacy choice or by the
+    /// configuration.
     ///
     /// The counterpart of the Web SDK's `ReportingDisabledError`, the parent class of
     /// `AnalyticsDisabledError`, `DataCollectionDisabledError` and, through the latter,

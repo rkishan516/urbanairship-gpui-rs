@@ -113,7 +113,7 @@ pub struct Config {
     pub request_timeout: Duration,
     /// When true, a custom event that is tracked while there is no channel waits for one and is
     /// sent then. When false, tracking it fails with `Error::MissingChannel`, as the Web SDK
-    /// rejects `track()` while no channel is registered.
+    /// refuses a custom event while no channel is registered.
     pub custom_events_wait_for_channel: bool,
 }
 
