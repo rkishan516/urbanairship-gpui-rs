@@ -183,11 +183,17 @@ pub(crate) fn step_unless_modal(
     }
 }
 
-/// Whether an open modal has the focus. It keeps it until it closes.
-#[doc(hidden)]
-pub fn is_in_modal(window: &Window) -> bool {
+fn is_in_modal(window: &Window) -> bool {
     let contexts = window.context_stack();
     contexts.iter().any(|it| it.contains(MODAL_CONTEXT))
+}
+
+/// Whether what has the focus keeps it until the user leaves. An open modal does, and so does what
+/// appeared over the app by itself.
+#[doc(hidden)]
+pub fn keeps_focus(window: &Window) -> bool {
+    let contexts = window.context_stack();
+    is_in_modal(window) || contexts.iter().any(|it| it.contains(EXIT_ONLY))
 }
 
 /// Focuses the first tab stop in `container`, or `container` itself if it has none.

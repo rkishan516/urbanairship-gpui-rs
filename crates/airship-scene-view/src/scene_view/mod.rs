@@ -17,7 +17,7 @@ use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
-use airship_ui::{Scheme, ScrollState, focus_first, is_in_modal};
+use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
 use gpui::{
     AnyElement, App, BackgroundExecutor, Context, FocusHandle, Focusable, IntoElement,
     MouseDownEvent, Render, Subscription, Task, Window, div,
@@ -325,13 +325,14 @@ impl SceneView {
     }
 
     /// As in the Web SDK, a page takes the focus from whatever has it, except from an open modal.
+    /// It leaves it to a notification too, which on the web is no part of the page.
     fn focus_page(&mut self, page: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_shown() {
             return;
         }
         let focused = window.focused(cx).filter(|it| it.is_rendered(window));
         if let Some(outside) = focused.filter(|it| !self.focus.contains(it, window)) {
-            if is_in_modal(window) {
+            if keeps_focus(window) {
                 return;
             }
             self.previous_focus = Some(outside);

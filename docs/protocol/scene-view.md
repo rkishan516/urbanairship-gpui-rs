@@ -176,7 +176,7 @@ Measured with the web SDK 2.25.2 in Chromium.
 | any other scene | nothing. The app keeps the focus |
 
 - Each new page takes the focus, whatever turned it and whatever had the focus, also a control of the app. Only an
-  open modal keeps it from a page behind.
+  open modal keeps it from a page behind, and here also a notification card, as a notification of the system does.
 - A pager of two pages or more that appears later takes the focus too. Of several that appear at once the last one
   gets it, or the one that is on the page of another.
 - Tab comes to the box of the `pager_controller`, then to the pager, to its page, and to what is on the page.
