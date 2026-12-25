@@ -860,7 +860,11 @@ impl Tree {
                 style_taken[style] = true;
             }
             let style = style.map(|index| &styles[index]);
-            let has_text = !matches!(kind, Kind::Container | Kind::Shade) && !node.text.is_empty();
+            let written = node.value.as_ref().filter(|value| {
+                matches!(kind, Kind::Dropdown | Kind::Input) && !value.trim().is_empty()
+            });
+            let text = written.unwrap_or(&node.text);
+            let has_text = !matches!(kind, Kind::Container | Kind::Shade) && !text.is_empty();
             let is_in_viewport = node.rect.is_some_and(|rect| rect.overlaps(whole));
             let letters = || {
                 glyphs
@@ -888,7 +892,7 @@ impl Tree {
                 Node {
                     path: node.path.clone(),
                     kind,
-                    text: has_text.then(|| node.text.clone()),
+                    text: has_text.then(|| text.clone()),
                     x: rect.map(|rect| rect.x),
                     y: rect.map(|rect| rect.y),
                     w: rect.map(|rect| rect.w),
@@ -1576,6 +1580,32 @@ mod tests {
         let dropdown = by_path(&tree, "1");
         assert_eq!(dropdown["background"], "#f9f9f9ff");
         assert_eq!(dropdown["radius"], 8.0);
+    }
+
+    #[test]
+    fn a_dropdown_and_a_field_say_what_is_in_them() {
+        let holding = |control: &str, value: Option<&str>| {
+            let mut node = node(1, control, "Harbour", [2504., 1032., 400., 28.]);
+            node.value = value.map(Into::into);
+            node
+        };
+        let tree = build(
+            &dump_of([
+                holding("ComboBox", Some("North pier")),
+                holding("ComboBox", None),
+                holding("Edit", Some("South pier")),
+                holding("Edit", Some("")),
+                holding("CheckBox", Some("on")),
+            ]),
+            &[],
+            &[],
+        );
+
+        let texts: Vec<_> = nodes(&tree).iter().map(|node| node[1].clone()).collect();
+        assert_eq!(
+            texts,
+            ["North pier", "Harbour", "South pier", "Harbour", "Harbour"]
+        );
     }
 
     #[test]

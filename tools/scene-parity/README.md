@@ -304,7 +304,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | --- | --- |
 | `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
-| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it |
+| `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. The text of a dropdown or a text field is what was chosen or typed, else its name |
 | `background`, `radius` | the colour and the corner radius of the rectangle that was painted there. A scroll bar has `null` for both, and only `compare.py` sees its colours |
 | `color` | the colour that most letters inside the rectangle of a label or a button were painted in. A label counts without the letters of its links. The letters of a link over several lines are found by their place in the text of the label. When that is not possible, as with a ligature, the link and the label have `null`, and `treediff.py` counts the member as one that only one tree knew |
 | `font_family`, `font_size`, `font_weight` | always `null`, because the painted letters do not say it |
