@@ -318,6 +318,12 @@ form the other two always do. A name that is not listed here is passed over. All
   end where they began view nothing. Coming to the last page on the way completes a pager without
   `branching`. One with `branching` is completed on the page where the turn ends. When the last step
   closes the scene, the page before it is not viewed either.
+- A pager that the state switches off and on again (`visibility`, its own or of a view around it) starts
+  its page anew, as on web: it is viewed once more, `display_outcomes` and `automated_actions` run again
+  and the clock begins at 0. The time without the pager counts for the view before. A turn ends when the
+  pager shows: until then the new page is neither viewed nor does it complete the pager. When one list of
+  outcomes hides the pager first and then ends on the page where it began, Web 2.25.2 completes it at
+  once.
 - A page that is left at once by its own `display_outcomes` or by a trigger is viewed and those actions
   run, but none of its `automated_actions`, also those without a delay. As on web.
 
