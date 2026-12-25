@@ -67,20 +67,27 @@ iOS SDKs count the same way.
 | `linear_layout` | a flex row or column. Rows turn round in RTL. Like a container, it cuts off what does not fit, as on the web. |
 | `scroll_layout` | airship-ui `ScrollArea`, always a focus stop, as on the web. Keys scroll it as a browser on Windows does: arrows 40 px, a page 7/8 of the area, Space only while the area or a link has the focus. A notch of the wheel scrolls 100 px. The arrows, the track and the thumb of its bar work as there. A control that gets the focus from the keyboard comes into view. |
 | `grid_layout` | rows of fixed columns, measured once and sent back as `GridResized` |
-| `label` | airship-ui `RichText`, or a wrapping row of words if there are icons in it. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
+| `label` | airship-ui `RichText`, between its icons if it has any. Such an icon is as large as the font size, whatever scale it states, as on the web. Links are focus stops. A label or button of a stated height shows the rows that fit and ends in an ellipsis if there are more. |
 | `media` | airship-ui `RemoteImage`. Videos: see below. |
-| `stack_image_view` | images, icons and shapes over each other |
-| `icon_view` | paths drawn in `draw/icon.rs`, in the manner of the named icons |
-| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. A pressed button fades unless its tap effect is `none`. |
+| `stack_image_view` | images, icons and shapes over each other. A shape takes the square in the middle of its box, or what its `aspect_ratio` leaves of that square, and is cut to the box, as on the web. The shapes of a control do the same. |
+| `icon_view` | paths drawn in `draw/icon.rs`, our own drawings, as large and as heavy as the icons of the Web SDK |
+| `label_button`, `image_button`, `stack_image_button`, `button_layout` | airship-ui `Button`. It looks the same under the pointer and while it is held, whatever its `tap_effect` says, as on the web. One that cannot be pressed shows at 38% of its strength, a label or an image in it on white. |
 | `text_input` | airship-ui `TextInput`, with a `Select` for the country of an SMS number. Fields and dropdowns write with the font and the size of the app around the scene, as on the web, and take only colour, weight, style and alignment from the layout. A field for many lines starts with one row and grows. |
 | `dropdown_input` | airship-ui `Select` |
 | `checkbox`, `radio_input`, `toggle`, `score`, and their `_layout` types | shapes in a `Button` with the role and state of the control |
 | `pager` | the page, and during a drag or a turn its neighbour. Turning takes 300 ms, a swipe needs 60 px or 20% of a narrow pager. |
-| `pager_indicator`, `story_indicator` | shapes and bars that read out their numbers. A dot is at most 32 px high. The bars of a story are equal and lie in a row, whatever its `direction` and `sizing` say, as on the web. |
+| `pager_indicator`, `story_indicator` | shapes and bars. A screen reader does not find them, whatever `content_description` says, as on the web. It finds the number of the page on the pager. A dot is at most 32 px high. The bars of a story are equal and lie in a row, whatever its `direction` and `sizing` say, as on the web. |
 | controllers, `async_view_controller` | their child, or their placeholder |
 | `custom_view`, `web_view`, videos | a view of the host, from `SceneServices::host_view` |
 
-Disabled and required controls say so to assistive technology.
+A negative margin pulls a view over the edge of its parent or over the view before it. A side whose
+size is a percentage ignores it, as on the web.
+
+The `border` of `media`, an `image_button` or a `stack_image_button` only rounds the corners and draws no
+line, and a `stack_image_button` shows no `background_color`, as on the web.
+
+Disabled and required controls say so to assistive technology. A list tells how many items show, and an
+item which one of them it is.
 A wrong input is read out once the user changed it, or once an `on_demand` form was checked.
 
 What a screen reader is told by itself, as Windows UI Automation raises it for a window that is not in front:
@@ -148,10 +155,10 @@ Without one:
 | Pager with an `auto` height | as high as the current page |
 | Text | the `kerning` of a text field and a dropdown is ignored |
 | Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |
-| Images | An image in its natural size is cut at a box of known height, and else shrinks to the width of its parent. |
 | Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
+| Buttons that cannot be pressed | Over a plain colour the whole button fades as one picture, as on the web. Over an image, a gradient or another view each part of it fades for itself, so its words are fainter than on the web. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |

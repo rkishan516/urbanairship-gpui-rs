@@ -440,6 +440,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "resvg",
  "serde_json",
 ]
 
@@ -455,6 +456,8 @@ dependencies = [
  "resvg",
  "simplecss",
  "svgtypes",
+ "tracing",
+ "tracing-subscriber",
  "unicode-segmentation",
 ]
 

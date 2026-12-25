@@ -104,6 +104,9 @@ pub struct SceneView {
     pub(crate) hosted: HashMap<NodeId, Hosted>,
     pub(crate) grid_widths: GridWidths,
     pub(crate) pagers: HashMap<NodeId, PagerMotion>,
+    /// The list items that are still to be drawn in this frame, each with its
+    /// place in the list, counted from 0. An item outside of a list has none.
+    pub(crate) list_places: HashMap<NodeId, Option<usize>>,
     /// Events that came up while drawing.
     pub(crate) later: Vec<SceneEvent>,
 
@@ -179,6 +182,7 @@ impl SceneView {
             hosted: HashMap::new(),
             grid_widths: GridWidths::new(),
             pagers: HashMap::new(),
+            list_places: HashMap::new(),
             later: Vec::new(),
             clock: Clock::default(),
             draws_progress: false,

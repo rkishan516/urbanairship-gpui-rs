@@ -14,8 +14,8 @@ use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::{FocusRing, RoundClip, focus_ring_layer, round_clip, shows_focus_ring};
 use gpui::{
-    Anchored, AnyElement, Bounds, Context, Corners, Div, KeyDownEvent, Length, Pixels, Stateful,
-    Window, anchored, canvas, div, point, prelude::*, px, relative,
+    Anchored, AnyElement, Bounds, Context, Corners, Div, Hsla, KeyDownEvent, Length, Pixels,
+    Stateful, Window, anchored, canvas, div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
@@ -151,6 +151,9 @@ impl SceneView {
         let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
+        let background = panel.background.as_ref();
+        let background = background.map(|it| style::hsla(self.state.color(it)));
+        inside.behind = background.filter(Hsla::is_opaque);
         let view = self.state.layout().view.clone();
         let hugs = !inside.height.is_known();
         let scrolls = hugs && can_scroll(&view);
@@ -183,18 +186,11 @@ impl SceneView {
             None => None,
         }
         .or(limits.max_size.height);
-        if let Some(color) = &panel.background {
-            element = element.bg(style::hsla(self.state.color(color)));
+        let border = style::points(border_width);
+        if let Some(color) = background {
+            element = element.bg(color);
         }
-        let mut border = px(0.);
-        if let Some(color) = &panel.border.stroke_color
-            && border_width > 0.
-        {
-            border = style::points(border_width);
-            element = element
-                .border(border)
-                .border_color(style::hsla(self.state.color(color)));
-        }
+        element = style::outline(element, &panel.border, &self.state);
         let shadow = panel.shadow.as_ref();
         if let Some(shadow) = shadow.and_then(|it| style::shadow(it, &self.state)) {
             element = element.shadow(vec![shadow]);

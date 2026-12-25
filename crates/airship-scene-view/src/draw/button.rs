@@ -1,5 +1,6 @@
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
-use gpui::{AnyElement, Context, Window, prelude::*, px};
+use airship_ui::round_clip;
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, white};
 
 use super::{Frame, Name, hugs};
 use crate::scene_view::SceneView;
@@ -7,6 +8,8 @@ use crate::style::Slot;
 
 /// The room around the text of a button that is as large as its text.
 const PADDING: f32 = 12.;
+/// How strong the Web SDK shows a button that cannot be pressed.
+const OFF: f32 = 0.38;
 
 impl SceneView {
     pub(super) fn draw_button(
@@ -51,6 +54,45 @@ impl SceneView {
             }
         }
         self.frame(view, slot, frame, cx)
+    }
+
+    /// Makes a button that cannot be pressed as pale as the Web SDK does. It fades
+    /// the whole button as one picture, in which a label or an image lies on white.
+    pub(super) fn fade_if_off(
+        &self,
+        element: airship_ui::Button,
+        view: &View,
+        slot: Slot,
+    ) -> airship_ui::Button {
+        let ViewKind::Button(button) = &view.kind else {
+            return element;
+        };
+        if self.state.is_enabled(view.id) {
+            return element;
+        }
+        let own = self.fill(view);
+        let fill = match button.content {
+            ButtonContent::Label { .. } => Some(own.map_or(white(), |own| white().blend(own))),
+            ButtonContent::Image { .. } => Some(white()),
+            ButtonContent::Stack { .. } | ButtonContent::Layout { .. } => own,
+        };
+        let mut element = element.when_some(fill, |element, fill| element.bg(fill));
+        let Some(behind) = slot.behind else {
+            return element.opacity(OFF);
+        };
+        // GPUI fades each thing for itself, so that words nearly vanish in their
+        // box. A veil in the colour behind the button fades them all together.
+        let look = element.style();
+        if let Some(line) = &mut look.border_color {
+            // It is painted over the veil.
+            let line_at_full_strength = fill.map_or(behind, |it| behind.blend(it)).blend(*line);
+            *line = behind.blend(line_at_full_strength.opacity(OFF));
+        }
+        for shadow in look.box_shadow.iter_mut().flatten() {
+            shadow.color = shadow.color.opacity(OFF);
+        }
+        let veil = div().absolute().inset_0().bg(behind.opacity(1. - OFF));
+        element.opacity(1.).child(round_clip(veil))
     }
 
     fn fill_label_button(

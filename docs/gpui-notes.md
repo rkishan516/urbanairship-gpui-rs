@@ -186,7 +186,7 @@ img("https://example.com/red.png")     // through the app's http client
   It draws svg at twice its size. `window.paint_image(..)` paints a frame and panics on a frame
   index that does not exist.
 - `Image::to_image_data` has no limit, and a small gif can hold gigabytes of frames. `RemoteImage`
-  keeps at most 128 MB.
+  keeps at most 128 MB, and a third more for smaller copies.
 - A gif frame can be larger than the gif, and is decoded at its own size. A webp frame can hold a
   picture of another size than it says, on which `image` panics. `RemoteImage` counts the first with
   their own size, and ends an animation before the second. (T)
@@ -196,6 +196,12 @@ img("https://example.com/red.png")     // through the app's http client
   too long. What `usvg` makes of a file can be far larger than the file: copies through `href`,
   `url(#..)` and CSS, a marker on every point, and arcs, which get more curves the larger they are. (T)
 - GPUI ignores the rotation that a camera writes into a JPEG. `RemoteImage` applies it. (T)
+- GPUI keeps one size of an image on the graphics card, and looks at four of its pixels for each one
+  on the screen. An image that is drawn much smaller loses the rest and gets hard steps. (W)
+  `RemoteImage` makes copies, each with half the pixels of the one before in both directions, and
+  paints the smallest that is large enough. (T)
+- `window.paint_image(..)` is an error for an image with a side that is too long for the graphics
+  card, 16384 pixels with Direct3D 11. (S)
 - Free a decoded image with `cx.drop_image(image, Some(window))`. `RemoteImage` does this.
 - A tiny image drawn many times larger shows a coloured fringe at its edges, from its neighbours in
   the texture atlas. GPUI's `img` has the same fringe. (W)

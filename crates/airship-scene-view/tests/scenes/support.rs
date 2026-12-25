@@ -612,3 +612,66 @@ impl Scene<'_> {
         self.cx.run_until_parked();
     }
 }
+
+impl Scene<'_> {
+    /// The colour at `position`, with all boxes painted over each other on a white
+    /// window. Text and images do not count.
+    pub fn color_at(&mut self, position: Point<Pixels>) -> u32 {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let quads = window.painted_quads().into_iter();
+            let shown = quads
+                .filter(|quad| quad.content_mask.bounds.contains(&at) && is_inside(quad, at))
+                .fold(rgb(0xFFFFFF), |below, quad| {
+                    let fill = quad.background.as_solid().expect("a plain colour");
+                    let shown = below.blend(fill.into());
+                    if is_on_border(&quad, at) {
+                        shown.blend(quad.border_color.into())
+                    } else {
+                        shown
+                    }
+                });
+            [shown.r, shown.g, shown.b]
+                .into_iter()
+                .fold(0, |color, part| color << 8 | (part * 255.).round() as u32)
+        })
+    }
+}
+
+fn is_on_border(quad: &Quad, at: Point<ScaledPixels>) -> bool {
+    let inside = quad.bounds.extend(quad.border_widths.map(|width| -*width));
+    !inside.contains(&at)
+}
+
+impl Scene<'_> {
+    /// What assistive technology finds in everything with this role. What lies
+    /// in something is indented below it. An item says which one of how many it
+    /// is, as Windows and Linux tell it: it counts itself from 0, and the list
+    /// around it knows how many there are.
+    pub fn outline(&mut self, role: &str) -> Vec<String> {
+        let tree = self.accessibility();
+        let mut lines = Vec::new();
+        let mut open = vec![(tree["root"].clone(), None, Value::Null)];
+        while let Some((id, depth, count)) = open.pop() {
+            let node = &tree["nodes"][id.as_str().unwrap()];
+            let aria = &node["aria"];
+            let depth = depth.or((aria["role"] == role).then_some(0));
+            if let Some(depth) = depth {
+                let words = [&aria["role"], &aria["label"], &aria["value"]];
+                let words: Vec<&str> = words.into_iter().filter_map(Value::as_str).collect();
+                let mut line = format!("{}{}", "  ".repeat(depth), words.join(" "));
+                if let Some(place) = aria["position_in_set"].as_u64() {
+                    line += &format!(", {} of {count}", place + 1);
+                }
+                lines.push(line);
+            }
+            let count = match &aria["size_of_set"] {
+                Value::Null => count,
+                own => own.clone(),
+            };
+            let children = node["children"].as_array().into_iter().flatten().rev();
+            open.extend(children.map(|it| (it.clone(), depth.map(|it| it + 1), count.clone())));
+        }
+        lines
+    }
+}

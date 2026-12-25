@@ -7,8 +7,8 @@ mod support;
 use airship_layout::VersionMatcher;
 use airship_layout::environment::{Environment, Extent, Orientation, WindowSize};
 use airship_layout::model::{
-    AirshipLayout, Dimension, LayoutColor, LayoutError, Presentation, Rgba, Unsupported, View,
-    ViewKind,
+    AirshipLayout, Dimension, ItemRole, LayoutColor, LayoutError, LayoutRole, Presentation, Rgba,
+    Unsupported, View, ViewKind,
 };
 use airship_layout::predicate::Predicate;
 use serde_json::{Value, json};
@@ -528,4 +528,31 @@ fn a_size_is_a_number_that_can_be_drawn() {
             size
         );
     }
+}
+
+#[test]
+fn a_role_that_nobody_knows_leaves_the_view_as_it_is() {
+    let roles = |layout: &str, item: &str| {
+        let view = json!({
+            "type": "linear_layout",
+            "direction": "vertical",
+            "accessibility_role": { "type": layout, "hierarchical": true },
+            "items": [{
+                "size": { "width": "auto", "height": "auto" },
+                "accessibility_role": { "type": item },
+                "view": label("a", json!({})),
+            }],
+        });
+        let layout = AirshipLayout::from_value(document(view)).unwrap();
+        let ViewKind::LinearLayout(linear) = &layout.view.kind else {
+            panic!()
+        };
+        (
+            linear.accessibility_role,
+            linear.items[0].accessibility_role,
+        )
+    };
+    let list = (Some(LayoutRole::ListView), Some(ItemRole::ListItem));
+    assert_eq!(roles("list_view", "list_item"), list);
+    assert_eq!(roles("table", "row"), (None, None));
 }

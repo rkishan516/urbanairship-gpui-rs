@@ -100,3 +100,23 @@ fn pages_that_slide_are_cut_by_round_corners(cx: &mut TestAppContext) {
     assert_eq!(in_corners(&mut scene, 10.), ["blue"; 4]);
     assert_eq!(in_corners(&mut scene, 2.), ["other"; 4], "at rest again");
 }
+
+#[gpui::test]
+fn a_button_that_is_off_is_cut_by_round_corners(cx: &mut TestAppContext) {
+    let go = button("go", json!({ "enabled": ["pager_next"] }));
+    let items = vec![
+        sized(json!("100%"), json!(60), go),
+        sized(json!("100%"), json!(600), empty(BLUE)),
+    ];
+    let view = json!({
+        "type": "scroll_layout", "direction": "vertical", "background_color": hex("#FFFF00"),
+        "view": list("vertical", items),
+    });
+    let pages = vec![page("last", json!({ "view": view }))];
+    let mut scene = Scene::settled(cx, rounded(tour(json!({}), pages, vec![])));
+    let panel = scene.at("panel");
+    scene.wheel(panel.center(), point(px(0.), px(-30.)));
+    let mut color = |inset: f32| scene.color_at(panel.origin + point(px(inset), px(inset)));
+    assert_eq!(color(10.), 0xFFFF61, "the pale button");
+    assert_eq!(color(2.), 0xFFFFFF, "the window");
+}
