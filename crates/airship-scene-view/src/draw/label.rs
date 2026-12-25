@@ -372,7 +372,7 @@ const HIGHLIGHT: Hsla = Hsla {
     a: 0.3,
 };
 
-/// The first font of the list that this computer has.
+/// The font for a list of families on this computer, or none to keep the font of the app.
 fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedString> {
     let text_system = cx.text_system();
     let is_installed = |name: &str| {

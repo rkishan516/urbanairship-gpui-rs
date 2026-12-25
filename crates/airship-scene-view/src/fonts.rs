@@ -21,15 +21,20 @@ impl System {
     };
 }
 
-/// The first font of the list that is `installed`, as in CSS.
+/// The first font of the list that is `installed`, as in CSS. With none of them, a browser takes
+/// its default font, which is the one of `serif`. An empty list names nothing, so the font of the
+/// app stays.
 pub(crate) fn first_installed(
     families: &[String],
     system: System,
     installed: impl Fn(&str) -> bool,
 ) -> Option<String> {
-    families.iter().find_map(|family| {
-        let names = [family.as_str()].into_iter();
-        let mut names = names.chain(stand_ins(family, system).iter().copied());
+    let default = (!families.is_empty()).then_some("serif");
+    let mut families = families.iter().map(String::as_str).chain(default);
+    families.find_map(|family| {
+        let mut names = [family]
+            .into_iter()
+            .chain(stand_ins(family, system).iter().copied());
         names.find(|name| installed(name)).map(str::to_owned)
     })
 }
@@ -145,11 +150,34 @@ mod tests {
             (&["No Such Font", "sans-serif"], Some("Arial")),
             (&["ui-sans-serif", "Georgia"], Some("Georgia")),
             (&["Georgia", "serif"], Some("Georgia")),
-            (&["No Such Font"], None),
-            (&[], None),
         ] {
             let chosen = chosen(families, System::Windows, WINDOWS);
             assert_eq!(chosen.as_deref(), font, "{families:?}");
+        }
+    }
+
+    /// Measured with Edge 159 on Windows 11, for labels, buttons and scores.
+    #[test]
+    fn families_that_are_all_missing_leave_it_to_the_browser_and_none_to_the_app() {
+        for (system, installed, families, font) in [
+            (System::Windows, WINDOWS, &[][..], None),
+            (
+                System::Windows,
+                WINDOWS,
+                &["geo", "casual"],
+                Some("Times New Roman"),
+            ),
+            (System::Windows, &["Arial"], &["geo", "casual"], None),
+            (System::MacOs, &["Times"], &["geo"], Some("Times")),
+            (
+                System::Linux,
+                &["DejaVu Serif"],
+                &["geo"],
+                Some("DejaVu Serif"),
+            ),
+        ] {
+            let chosen = chosen(families, system, installed);
+            assert_eq!(chosen.as_deref(), font, "{families:?} on {system:?}");
         }
     }
 

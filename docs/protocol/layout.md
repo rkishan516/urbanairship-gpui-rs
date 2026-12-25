@@ -106,7 +106,7 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
 - Text appearance: `color`, `font_size` (default 16, as on the web), `alignment` (default `center`, and `start` in a text field), `styles` (`bold`, `italic`,
-  `underlined`), `font_families`, `font_weight` (100 to 900, wins over `bold`, and 0 is none), `kerning`,
+  `underlined`), `font_families` (without any, the font of the app; if none is installed, the one of `serif`), `font_weight` (100 to 900, wins over `bold`, and 0 is none), `kerning`,
   `line_height_multiplier` (a row is that many font sizes high, and 1.2 without it).
 
 ### Conditions
