@@ -207,3 +207,16 @@ fn the_sample_scene_stays_on_its_first_page_in_an_app_without_a_model(cx: &mut T
     assert!(is_on_page(&mut scene, "How was your experience?"));
     assert!(scene.names_of("Button").contains(&"Next".to_owned()));
 }
+
+#[gpui::test]
+async fn an_answer_that_comes_between_two_windows_counts(cx: &mut TestAppContext) {
+    let mut scene = with_model(cx, true);
+    scene.fill("feedback", "the parcel came late");
+    scene.wait(2.);
+    let sort = |scene: &mut Scene<'_>| {
+        let asked = scene.host.texts.borrow_mut().pop().expect("a question");
+        asked.answer.send(Some(json!("shipping"))).ok();
+    };
+    scene.change_window(sort).await;
+    assert!(scene.has(LATE_PARCEL));
+}
