@@ -146,6 +146,22 @@ test('a flow in which a client sent nothing has no result', async () => {
   removed(out);
 });
 
+/** A web client that sends nothing in its second run. */
+const QUIET_LATER = SILENT.replace("''", `out.endsWith('2') ? '' : '{"method":"POST","path":"/a","headers":{},"query":{},"body":{},"status":200}'`);
+
+test('a client that sent in an earlier run may send nothing in the last one, and what the other sends is open', async () => {
+  const runs = ['first.json', 'second.json'];
+  const later = await compared({ flow: { runs }, webClient: QUIET_LATER });
+  assert.equal(later.code, 1, later.printed);
+  assert.match(later.printed, /^small +differs +\d+ open/m);
+  const never = await compared({ flow: { runs }, webClient: SILENT });
+  assert.equal(never.code, 2);
+  assert.match(never.printed, /^small +failed +Web SDK: no request of the SDK/m);
+  const accepted = await compared({ flow: { runs }, webClient: QUIET_LATER, allow: [{ endpoint: '*', reason: 'known' }] });
+  assert.equal(accepted.code, 2, 'nothing was compared, so nothing is equal');
+  for (const { out } of [later, never, accepted]) removed(out);
+});
+
 /** A web client that sends just what the client with a window sends. */
 const PLAIN = SILENT.replace("''", "['a', 'b'].map((word) => JSON.stringify({ method: 'POST', path: '/' + word, headers: {}, query: {}, body: {}, status: 200 })).join('\\n')");
 

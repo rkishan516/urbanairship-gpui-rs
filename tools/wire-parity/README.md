@@ -14,7 +14,7 @@ first-visit              ok       0 open, 29 accepted
 events                   differs  2 open, 33 accepted
 ```
 
-The exit code is 0 when no difference is open, 1 when one is open, and 2 when the tool or a flow could not run. A flow also counts as not run when a request was refused or got no answer, when the mock server ended before the flow did, and when a client sent nothing. Its line then says so.
+The exit code is 0 when no difference is open, 1 when one is open, and 2 when the tool or a flow could not run. A flow also counts as not run when a request was refused or got no answer, when the mock server ended before the flow did, and when a client sent nothing in any run. Its line then says so. A client that sent something in an earlier run may be silent in the last one. What the other client sends then is open, and the flow has no result when nothing is open.
 
 ## What it needs
 

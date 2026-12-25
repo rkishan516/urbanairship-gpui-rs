@@ -54,6 +54,8 @@ function remove(directory) {
   }
 }
 
+const sentSomething = (lines) => nothingCompared(compare(lines, lines)) === null;
+
 /** Runs the flows one after another, prints a line for each, and returns the exit code of the tool. */
 export async function compareFlows({ flows, allowFor, out, programs, print, processes = new Processes() }) {
   const started = Date.now();
@@ -70,6 +72,7 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
     const server = await processes.serve({ ...programs.mock(flow, record), log: join(directory, 'mock.log') });
     try {
       let last;
+      let sentBefore = false;
       for (const [index, file] of flow.runs.entries()) {
         if (index > 0) await processes.pause(flow.pause_ms ?? 0);
         last = join(directory, String(index + 1));
@@ -88,8 +91,9 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
         if (told && drawn) told.problems = refusedIn(readRecording(record));
         const problem = runProblem(ended, told, flow.may_fail);
         if (problem) return { problem: `${side}, run ${index + 1}: ${problem}` };
+        if (index + 1 < flow.runs.length) sentBefore ||= sentSomething(readRecording(join(last, 'requests.jsonl')));
       }
-      return { lines: readRecording(join(last, 'requests.jsonl')) };
+      return { lines: readRecording(join(last, 'requests.jsonl')), sentBefore };
     } finally {
       await server.stop();
     }
@@ -118,7 +122,9 @@ export async function compareFlows({ flows, allowFor, out, programs, print, proc
         const report = compare(web.lines, ours.lines, { allow, names: { left: 'Web SDK', right: 'this SDK' } });
         writeFileSync(join(directory, 'wirediff.txt'), renderText(report));
         writeFileSync(join(directory, 'wirediff.json'), `${JSON.stringify(report, null, 2)}\n`);
-        const nothing = nothingCompared(report);
+        // With kept storage a client can have nothing to send. An earlier run shows that it does send.
+        const isQuiet = web.sentBefore && ours.sentBefore && report.open > 0;
+        const nothing = isQuiet ? null : nothingCompared(report);
         Object.assign(outcome, nothing ? { problem: nothing } : { open: report.open, covered: report.covered });
         for (const entry of allow) {
           seen.add(entry);
