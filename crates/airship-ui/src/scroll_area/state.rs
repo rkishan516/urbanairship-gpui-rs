@@ -42,6 +42,8 @@ pub(super) enum Press {
     },
     /// The thumb, with the pointer and the content where the drag began.
     Drag { pointer: f32, gone: f32 },
+    /// What does nothing now, such as the arrow at the end where the content is.
+    Idle,
 }
 
 impl ScrollState {
@@ -134,7 +136,11 @@ impl Inner {
 
     /// Presses what is `pointer` pixels along the bar.
     pub fn press(&self, axis: Axis, pointer: f32, window: &mut Window, cx: &App) {
-        let Some(part) = self.rail.get().and_then(|rail| rail.part_at(pointer)) else {
+        let Some(rail) = self.rail.get() else {
+            return;
+        };
+        let Some(part) = rail.part_at(pointer) else {
+            self.press.set(Some(Press::Idle));
             return;
         };
         if let Some(step) = part.step() {
@@ -172,6 +178,7 @@ impl Inner {
                 let way = if is_far { 0. } else { pointer - start };
                 self.go_to(axis, gone + rail.dragged(way));
             }
+            Press::Idle => return,
         }
         window.refresh();
     }

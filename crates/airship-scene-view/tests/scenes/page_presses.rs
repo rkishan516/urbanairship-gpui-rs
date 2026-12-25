@@ -229,6 +229,9 @@ fn a_press_on_a_scroll_bar_is_one_on_the_page(cx: &mut TestAppContext) {
         (100., &[(-50., 0., 100)], ""),
         (100., far, ""),
         (400., UP, "up"),
+        // The arrow at the end where the page already is.
+        (8., SHORT, "tap"),
+        (8., LONG, "hold"),
     ] {
         let mut cx = cx.clone();
         let mut scene = Scene::settled(&mut cx, form_of(pages.clone()));
