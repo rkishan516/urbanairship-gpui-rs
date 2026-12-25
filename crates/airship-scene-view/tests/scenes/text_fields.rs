@@ -7,8 +7,8 @@ use crate::sample::*;
 use crate::support::{Scene, full};
 
 /// What a field without a width takes in the font of the tests at 16 px: 19 letters of 9.6 px,
-/// the 24 px of the widest one and 5 px of padding on each side.
-const OWN_WIDTH: f32 = 217.;
+/// which count as 10, the 24 px of the widest one and 5 px of padding on each side.
+const OWN_WIDTH: f32 = 224.;
 
 fn auto(view: Value) -> Value {
     sized(json!("auto"), json!("auto"), view)

@@ -78,9 +78,10 @@ fn stand_ins(family: &str, system: System) -> &'static [&'static str] {
 }
 
 /// The room for text in a field that has no width of its own. Browsers give an
-/// `<input>` 20 letters, and take the widest glyph of the font for the last one.
+/// `<input>` 20 letters, and take the widest glyph of the font for the last one. A letter that
+/// is just short of a whole pixel counts as that pixel.
 pub(crate) fn field_width(letter: Pixels, widest: Pixels) -> Pixels {
-    (letter * 19.).ceil() + widest.round()
+    (letter.max(letter.round()) * 19.).ceil() + widest.round()
 }
 
 #[cfg(test)]
@@ -188,7 +189,7 @@ mod tests {
         assert_eq!(chosen.as_deref(), Some("Helvetica"));
     }
 
-    /// Measured with Edge 159 on Windows 11, at 16 px and without the padding.
+    /// Measured with Edge 159 on Windows 11, without the padding. Without a size it is 16 px.
     #[test]
     fn a_field_has_room_for_nineteen_letters_and_the_widest_glyph() {
         for (font, letter, widest, room) in [
@@ -198,6 +199,10 @@ mod tests {
             ("Georgia", 8.078, 21.438, 175.),
             ("Verdana", 9.469, 33.32, 213.),
             ("Comic Sans MS", 9.445, 51.281, 231.),
+            ("Courier New", 9.602, 11.906, 202.),
+            ("Consolas", 8.797, 17.75, 189.),
+            ("Consolas, 14 px", 7.697, 15.53, 168.),
+            ("Verdana, 20 px", 11.836, 41.65, 270.),
         ] {
             assert_eq!(field_width(px(letter), px(widest)), px(room), "{font}");
         }
