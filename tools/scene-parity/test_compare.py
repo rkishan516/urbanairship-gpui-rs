@@ -1,0 +1,383 @@
+"""What compare.py says about two pictures of one scene.
+
+    python -I -m unittest discover -s tools/scene-parity -p "test_compare.py"
+"""
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+import compare
+
+HERE = Path(__file__).resolve().parent
+STAGE = (0x1F, 0x23, 0x29)
+WHITE = (255, 255, 255)
+SIZE = (120, 80)
+
+
+def picture(*blocks, size=SIZE):
+    """A dark stage with a white card on it, and then each block as (x, y, w, h, colour)."""
+    made = Image.new("RGB", size, STAGE)
+    made.paste(WHITE, (20, 10, 100, 70))
+    for x, y, w, h, colour in blocks:
+        made.paste(colour, (x, y, x + w, y + h))
+    return made
+
+
+def tree(*nodes):
+    return {
+        "viewport": {"w": SIZE[0], "h": SIZE[1]},
+        "nodes": [
+            {"path": str(index), "kind": kind, "text": "text", "x": x, "y": y, "w": w, "h": h,
+             "visible": visible}
+            for index, (kind, x, y, w, h, visible) in enumerate(nodes)
+        ],
+    }
+
+
+class Pictures(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="compare-test-")
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.out = self.folder / "out"
+
+    def save(self, name, content):
+        path = self.folder / name
+        if isinstance(content, Image.Image):
+            content.save(path)
+        else:
+            path.write_text(json.dumps(content), encoding="utf-8")
+        return path
+
+    def run_on(self, reference, candidate, *options):
+        """The exit code, the report that was written, and standard error."""
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = compare.main(
+                [str(reference), str(candidate), "--out", str(self.out), *map(str, options)]
+            )
+        written = self.out / "compare.json"
+        report = json.loads(written.read_text(encoding="utf-8")) if written.exists() else None
+        return code, report, err.getvalue()
+
+    def stored(self, name):
+        with Image.open(self.out / name) as picture:
+            return picture.convert("RGB")
+
+    def compare(self, reference, candidate, *options):
+        return self.run_on(
+            self.save("reference.png", reference), self.save("candidate.png", candidate), *options
+        )
+
+    def test_two_pictures_that_are_the_same_do_not_differ(self):
+        code, report, _err = self.compare(picture(), picture(), "--max-share", "0")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["verdict"], "within")
+        self.assertEqual(
+            report["size"], {"reference": [120, 80], "candidate": [120, 80], "same": True}
+        )
+        self.assertEqual((report["pixels"], report["differing"], report["share"]), (9600, 0, 0))
+        self.assertEqual((report["mean"], report["max"]), (0, 0))
+        self.assertEqual(report["clusters"], [])
+
+    def test_a_block_of_another_colour_is_counted_and_found(self):
+        changed = picture((30, 20, 20, 10, (255, 215, 255)))
+
+        code, report, _err = self.compare(picture(), changed)
+
+        self.assertEqual(report["differing"], 200)
+        self.assertEqual(report["share"], round(200 / 9600, 6))
+        self.assertEqual((report["mean"], report["max"]), (40, 40))
+        self.assertEqual(
+            report["clusters"],
+            [{"x": 30, "y": 20, "w": 20, "h": 10, "pixels": 200, "mean": 40, "max": 40}],
+        )
+        self.assertEqual(report["clusters_total"], 1)
+
+    def test_without_a_limit_nothing_is_judged(self):
+        code, report, _err = self.compare(picture(), picture((30, 20, 20, 10, (0, 0, 0))))
+
+        self.assertEqual(code, 0)
+        self.assertEqual(report["verdict"], "not judged")
+        self.assertEqual(report["above"], [])
+
+    def test_more_than_the_limit_is_exit_code_1(self):
+        changed = picture((30, 20, 20, 10, (0, 0, 0)))
+
+        code, report, err = self.compare(picture(), changed, "--max-share", "0.02")
+        self.assertEqual(code, 1)
+        self.assertEqual(report["verdict"], "above")
+        self.assertEqual(report["above"], ["share 0.020833 is above 0.02"])
+        self.assertIn("share 0.020833 is above 0.02", err)
+
+        code, report, _err = self.compare(picture(), changed, "--max-share", "0.021")
+        self.assertEqual(code, 0)
+        self.assertEqual(report["verdict"], "within")
+
+    def test_a_pixel_differs_when_a_channel_is_further_off_than_the_tolerance(self):
+        changed = picture((30, 20, 20, 10, (255, 252, 254)))
+
+        self.assertEqual(self.compare(picture(), changed, "--tolerance", "3")[1]["differing"], 0)
+        self.assertEqual(self.compare(picture(), changed, "--tolerance", "2")[1]["differing"], 200)
+        self.assertEqual(self.compare(picture(), changed)[1]["tolerance"], 8)
+        self.assertEqual(self.compare(picture(), changed)[1]["differing"], 0)
+
+    def test_mean_and_max_are_those_of_the_pixels_that_differ(self):
+        within_the_tolerance = (30, 40, 10, 10, (250, 255, 255))
+        changed = picture(
+            (30, 20, 10, 10, (255, 255, 215)), (40, 20, 10, 10, (175, 255, 255)),
+            within_the_tolerance,
+        )
+
+        _code, report, _err = self.compare(picture(), changed)
+
+        self.assertEqual((report["differing"], report["mean"], report["max"]), (200, 60, 80))
+
+    def test_differences_far_apart_are_clusters_of_their_own_with_the_largest_first(self):
+        changed = picture((24, 14, 4, 4, (0, 0, 0)), (70, 40, 20, 20, (255, 0, 0)))
+
+        _code, report, _err = self.compare(picture(), changed)
+
+        self.assertEqual(report["clusters_total"], 2)
+        self.assertEqual(
+            report["clusters"],
+            [
+                {"x": 70, "y": 40, "w": 20, "h": 20, "pixels": 400, "mean": 255, "max": 255},
+                {"x": 24, "y": 14, "w": 4, "h": 4, "pixels": 16, "mean": 255, "max": 255},
+            ],
+        )
+
+    def test_specks_close_to_each_other_are_one_cluster(self):
+        specks = [(30 + 3 * step, 20 + 2 * step, 1, 1, (0, 0, 0)) for step in range(10)]
+
+        _code, report, _err = self.compare(picture(), picture(*specks))
+
+        self.assertEqual(
+            report["clusters"],
+            [{"x": 30, "y": 20, "w": 28, "h": 19, "pixels": 10, "mean": 255, "max": 255}],
+        )
+
+    def test_only_the_largest_clusters_are_listed(self):
+        changed = picture((24, 14, 4, 4, (0, 0, 0)), (70, 40, 20, 20, (255, 0, 0)))
+
+        _code, report, _err = self.compare(picture(), changed, "--clusters", "1")
+
+        self.assertEqual(report["clusters_total"], 2)
+        self.assertEqual([cluster["pixels"] for cluster in report["clusters"]], [400])
+
+    def test_pictures_of_another_size_are_above_any_limit(self):
+        wide = picture(size=(130, 80))
+
+        code, report, err = self.compare(picture(), wide)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(report["verdict"], "above")
+        self.assertEqual(
+            report["size"], {"reference": [120, 80], "candidate": [130, 80], "same": False}
+        )
+        self.assertEqual(report["above"], ["the sizes differ: reference 120x80, candidate 130x80"])
+        self.assertIn("the sizes differ", err)
+        self.assertEqual((report["pixels"], report["differing"]), (10400, 800))
+        self.assertEqual(
+            report["clusters"],
+            [{"x": 120, "y": 0, "w": 10, "h": 80, "pixels": 800, "mean": 255, "max": 255}],
+        )
+        self.assertEqual(self.stored("difference.png").size, (130, 80))
+
+    def test_with_a_tree_text_and_the_rest_are_counted_apart(self):
+        label = tree(("label", 30, 20, 40, 12, True))
+        in_text = (32, 22, 10, 5, (0, 0, 0))
+        elsewhere = (70, 50, 10, 10, (0, 0, 0))
+
+        _code, report, _err = self.compare(
+            picture(), picture(in_text, elsewhere),
+            "--candidate-tree", self.save("candidate-tree.json", label),
+        )
+
+        # The rectangle of the label, and 2 pixels around it for letters that reach over.
+        text_pixels = 44 * 16
+        self.assertEqual(
+            report["areas"],
+            {
+                "from": ["candidate tree"],
+                "text": {"pixels": text_pixels, "differing": 50,
+                         "share": round(50 / text_pixels, 6), "mean": 255, "max": 255},
+                "other": {"pixels": 9600 - text_pixels, "differing": 100,
+                          "share": round(100 / (9600 - text_pixels), 6), "mean": 255, "max": 255},
+            },
+        )
+        self.assertEqual(
+            [(cluster["pixels"], cluster["text_pixels"]) for cluster in report["clusters"]],
+            [(100, 0), (50, 50)],
+        )
+
+    def test_each_area_has_a_limit_of_its_own(self):
+        label = self.save("tree.json", tree(("label", 30, 20, 40, 12, True)))
+        in_text = picture((32, 22, 10, 5, (0, 0, 0)))
+        elsewhere = picture((70, 50, 10, 10, (0, 0, 0)))
+        limits = (
+            "--reference-tree", str(label), "--max-text-share", "0.2", "--max-other-share", "0",
+        )
+
+        code, report, _err = self.compare(picture(), in_text, *limits)
+        self.assertEqual((code, report["verdict"]), (0, "within"))
+
+        code, report, _err = self.compare(picture(), elsewhere, *limits)
+        self.assertEqual((code, report["verdict"]), (1, "above"))
+        self.assertEqual(
+            report["above"], [f"share of the rest {100 / (9600 - 704):.6f} is above 0.0"]
+        )
+
+        code, report, _err = self.compare(
+            picture(), in_text, "--reference-tree", str(label), "--max-text-share", "0.05"
+        )
+        self.assertEqual((code, report["verdict"]), (1, "above"))
+        self.assertEqual(report["above"], [f"share of the text {50 / 704:.6f} is above 0.05"])
+
+    def test_text_areas_are_the_shown_text_nodes_of_both_trees(self):
+        reference = tree(("label", 30, 20, 40, 12, True), ("container", 20, 10, 80, 60, True))
+        candidate = tree(("button", 30, 50, 40, 12, True), ("label", 0, 0, 20, 8, False),
+                         ("image", 60, 12, 20, 6, True))
+
+        _code, report, _err = self.compare(
+            picture(), picture(),
+            "--reference-tree", self.save("reference-tree.json", reference),
+            "--candidate-tree", self.save("candidate-tree.json", candidate),
+        )
+
+        self.assertEqual(report["areas"]["from"], ["reference tree", "candidate tree"])
+        self.assertEqual(report["areas"]["text"]["pixels"], 2 * 44 * 16)
+
+    def test_a_node_of_a_kind_that_holds_letters_is_a_text_area(self):
+        kinds = {
+            "label": True, "button": True, "input": True, "dropdown": True,
+            "container": False, "image": False, "icon": False, "pager": False,
+            "indicator": False, "toggle": False, "checkbox": False, "radio": False,
+            "video": False, "web": False, "shade": False, "other": False,
+        }
+        for kind, holds_letters in kinds.items():
+            with self.subTest(kind=kind):
+                one = self.save("tree.json", tree((kind, 30, 20, 40, 12, True)))
+
+                _code, report, _err = self.compare(picture(), picture(), "--reference-tree", one)
+
+                self.assertEqual(
+                    report["areas"]["text"]["pixels"], 44 * 16 if holds_letters else 0
+                )
+
+    def test_a_tolerance_that_is_no_distance_is_refused(self):
+        for tolerance in ("-1", "256"):
+            with self.subTest(tolerance=tolerance):
+                code, report, err = self.compare(
+                    picture(), picture(), "--tolerance", tolerance, "--max-share", "0"
+                )
+
+                self.assertEqual(code, 2)
+                self.assertIsNone(report)
+                self.assertIn("--tolerance", err)
+
+    def test_a_limit_for_text_without_a_tree_is_refused(self):
+        for option in ("--max-text-share", "--max-other-share"):
+            with self.subTest(option=option):
+                code, report, err = self.compare(picture(), picture(), option, "0.1")
+
+                self.assertEqual(code, 2)
+                self.assertIsNone(report)
+                self.assertIn("tree", err)
+
+    def test_a_picture_or_tree_that_cannot_be_read_is_refused(self):
+        good = self.save("good.png", picture())
+        text = self.folder / "text.png"
+        text.write_text("no picture", encoding="utf-8")
+        cases = {
+            "missing reference": (self.folder / "none.png", good, ()),
+            "missing candidate": (good, self.folder / "none.png", ()),
+            "no picture": (good, text, ()),
+            "missing tree": (good, good, ("--reference-tree", str(self.folder / "none.json"))),
+            "no tree": (good, good, ("--candidate-tree", str(self.save("flat.json", {"a": 1})))),
+        }
+        for name, (reference, candidate, options) in cases.items():
+            with self.subTest(name=name):
+                code, report, err = self.run_on(reference, candidate, *options)
+
+                self.assertEqual(code, 2)
+                self.assertIsNone(report)
+                self.assertFalse((self.out / "sheet.png").exists())
+                self.assertIn("compare: ", err)
+
+    def test_the_difference_picture_marks_what_differs(self):
+        changed = picture((30, 20, 20, 10, (0, 0, 0)))
+
+        _code, report, _err = self.compare(picture(), changed)
+
+        difference = self.stored(report["files"]["difference"])
+        self.assertEqual(difference.size, SIZE)
+        red, green, blue = difference.getpixel((35, 25))
+        self.assertGreater(red, green + 100)
+        self.assertGreater(red, blue + 100)
+        for same in ((5, 5), (60, 60)):
+            red, green, blue = difference.getpixel(same)
+            self.assertTrue(red == green == blue, (same, red, green, blue))
+        # A frame goes around the cluster, 2 pixels outside it.
+        for on_the_frame in ((28, 18), (40, 18), (51, 31), (28, 25)):
+            red, green, blue = difference.getpixel(on_the_frame)
+            self.assertGreater(blue, red + 100, on_the_frame)
+
+    def test_the_sheet_holds_reference_candidate_and_difference_side_by_side(self):
+        reference, changed = picture(), picture((30, 20, 20, 10, (0, 0, 0)))
+
+        _code, report, _err = self.compare(reference, changed)
+
+        sheet = self.stored(report["files"]["sheet"])
+        panels = {panel["name"]: panel for panel in report["files"]["panels"]}
+        self.assertEqual(list(panels), ["reference", "candidate", "difference"])
+
+        def cut(name):
+            panel = panels[name]
+            box = (panel["x"], panel["y"], panel["x"] + panel["w"], panel["y"] + panel["h"])
+            return sheet.crop(box)
+
+        difference = self.stored(report["files"]["difference"])
+        self.assertEqual(cut("reference").tobytes(), reference.tobytes())
+        self.assertEqual(cut("candidate").tobytes(), changed.tobytes())
+        self.assertEqual(cut("difference").tobytes(), difference.tobytes())
+        self.assertLess(panels["reference"]["x"] + SIZE[0], panels["candidate"]["x"] + 1)
+        self.assertLess(panels["candidate"]["x"] + SIZE[0], panels["difference"]["x"] + 1)
+
+    def test_it_runs_as_a_script(self):
+        reference = self.save("reference.png", picture())
+        candidate = self.save("candidate.png", picture((30, 20, 20, 10, (0, 0, 0))))
+
+        done = subprocess.run(
+            [sys.executable, "-I", str(HERE / "compare.py"), str(reference), str(candidate),
+             "--out", str(self.out), "--max-share", "0.01"],
+            capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+
+        self.assertEqual(done.returncode, 1, done.stderr)
+        report = json.loads((self.out / "compare.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["reference"], str(reference))
+        self.assertEqual(report["candidate"], str(candidate))
+        self.assertEqual(report["limits"], {"max_share": 0.01, "max_text_share": None,
+                                            "max_other_share": None})
+        self.assertIn("above", done.stderr)
+
+    def test_an_option_that_does_not_exist_is_refused(self):
+        code, report, err = self.compare(picture(), picture(), "--max-shair", "0.1")
+
+        self.assertEqual(code, 2)
+        self.assertIsNone(report)
+        self.assertIn("--max-shair", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
