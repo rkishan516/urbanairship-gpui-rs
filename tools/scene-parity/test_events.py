@@ -323,6 +323,25 @@ class Events(unittest.TestCase):
                     events.side(name, {}, [], out, {"mock": "", "scene_shot": ""}, running, 30)
                 self.assertFalse((out / "mock.jsonl").exists())
 
+    def test_scene_shot_gets_the_scene_file_so_that_its_tree_can_tell_where_words_are(self):
+        running, begun = events.Running(), []
+        self.addCleanup(running.stop_all)
+        start = running.start
+
+        def record(command, **options):
+            begun.append(command)
+            return start([sys.executable, "-c", ""], **options)
+
+        running.start = record
+        with mock.patch.object(events, "Mock") as server:
+            server.return_value.environment.return_value = {"AIRSHIP_SITE": "http://127.0.0.1"}
+            with self.assertRaises(events.Refusal):
+                events.side("here", {}, [], self.folder / "here", {"mock": "", "scene_shot": ""},
+                            running, 30)
+        command, = begun
+        self.assertEqual(command[command.index("--styles-from") + 1],
+                         str(self.folder / "here" / "scene.json"))
+
     def run_attempts(self, *attempts):
         """Runs one case whose attempts have these events, a pair of web and here for each."""
         (self.folder / "out").mkdir(exist_ok=True)

@@ -5,18 +5,22 @@
 
 use std::path::Path;
 
-use gpui::{App, Bounds, Hsla, ScaledPixels, Window};
+use airship_gpui::ui::text_baseline;
+use gpui::{
+    App, Bounds, FontStyle, FontWeight, Hsla, ScaledPixels, SharedString, Window, font, px,
+};
 use image::{RgbImage, RgbaImage};
 
 use crate::{
     args::Viewport,
-    tree::{Glyph, PaintedQuad, QuadPart, Rect},
+    tree::{Corners, Glyph, PaintedQuad, QuadPart, Rect, Rows, TextStyle},
 };
 
 pub const METHOD: &str = "the window is drawn again at scale 1 and that frame is read back from \
                           the renderer; the picture is its top left corner of the size of the \
                           viewport";
 
+#[derive(PartialEq)]
 pub struct Picture {
     pub image: RgbImage,
     pub quads: Vec<PaintedQuad>,
@@ -50,7 +54,7 @@ pub fn take(
 }
 
 /// The rectangles of the window as it draws itself now.
-pub fn quads(window: &mut Window, cx: &mut App) -> Vec<PaintedQuad> {
+fn quads(window: &mut Window, cx: &mut App) -> Vec<PaintedQuad> {
     draw_at_scale_one(window, cx);
     PaintedQuad::from_parts(&parts_of(window))
 }
@@ -86,6 +90,41 @@ pub fn save(image: &RgbImage, file: &Path) -> Result<(), String> {
         .map_err(|error| format!("{} could not be written: {error}", file.display()))
 }
 
+/// How high a row of a text is where the file asks for no height, in parts of the font size.
+const LINE_HEIGHT: f64 = 1.2;
+
+/// What a text of the scene is written with. The first family of the file counts, or that of the
+/// page when the file names none. `None` when this computer does not have it, because another
+/// font then stands in for it.
+pub fn rows_of(style: &TextStyle, page_font: Option<&str>, window: &Window) -> Option<Rows> {
+    if style.line_height.is_some() {
+        return None;
+    }
+    let family = style.font_family.as_deref().or(page_font)?;
+    let mut wanted = font(SharedString::from(family.to_owned()));
+    wanted.weight = FontWeight(style.font_weight? as f32);
+    if style.is_italic {
+        wanted.style = FontStyle::Italic;
+    }
+    let fonts = window.text_system();
+    let id = fonts.resolve_font(&wanted);
+    if fonts.get_font_for_id(id)?.family != wanted.family {
+        return None;
+    }
+    let size = style.font_size?;
+    let height = size * LINE_HEIGHT;
+    let in_pixels = px(size as f32);
+    let below = |letter| {
+        let bounds = fonts.typographic_bounds(id, in_pixels, letter).ok()?;
+        Some((letter, -f64::from(bounds.origin.y)))
+    };
+    Some(Rows {
+        height,
+        baseline: f64::from(text_baseline(&wanted, in_pixels, px(height as f32), window)),
+        below: style.text.chars().filter_map(below).collect(),
+    })
+}
+
 fn rect_of(bounds: Bounds<ScaledPixels>, scale: f64) -> Rect {
     Rect {
         x: f64::from(bounds.origin.x) / scale,
@@ -93,6 +132,16 @@ fn rect_of(bounds: Bounds<ScaledPixels>, scale: f64) -> Rect {
         w: f64::from(bounds.size.width) / scale,
         h: f64::from(bounds.size.height) / scale,
     }
+}
+
+fn corners_of(radii: gpui::Corners<ScaledPixels>, scale: f64) -> Corners {
+    [
+        radii.top_left,
+        radii.top_right,
+        radii.bottom_right,
+        radii.bottom_left,
+    ]
+    .map(|radius| f64::from(radius) / scale)
 }
 
 fn bytes_of(colour: Hsla) -> [u8; 4] {
@@ -114,24 +163,30 @@ fn glyphs_of(window: &Window) -> Vec<Glyph> {
     let plain = scene
         .monochrome_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
+        .map(|it| (it.bounds, it.content_mask, Some(it.color), None, it.order));
     let smoothed = scene
         .subpixel_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
-    let coloured = scene
-        .polychrome_sprites
-        .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, None, it.order));
+        .map(|it| (it.bounds, it.content_mask, Some(it.color), None, it.order));
+    let coloured = scene.polychrome_sprites.iter().map(|it| {
+        (
+            it.bounds,
+            it.content_mask,
+            None,
+            Some(it.corner_radii),
+            it.order,
+        )
+    });
     plain
         .chain(smoothed)
         .chain(coloured)
-        .filter_map(|(bounds, mask, color, order)| {
-            let mask = rect_of(mask, scale);
+        .filter_map(|(bounds, mask, color, radii, order)| {
+            let mask = rect_of(mask.bounds, scale);
             Some(Glyph {
                 rect: rect_of(bounds, scale).common(mask)?,
                 mask,
                 color: color.map(bytes_of),
+                radius: radii.map_or([0.0; 4], |radii| corners_of(radii, scale)),
                 order,
             })
         })
@@ -146,20 +201,13 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
         .into_iter()
         .map(|quad| {
             let widths = quad.border_widths;
-            let radii = quad.corner_radii;
             let has_width = [widths.top, widths.right, widths.bottom, widths.left]
                 .into_iter()
                 .any(|width| f64::from(width) > 0.0);
             QuadPart {
                 rect: rect(quad.bounds),
                 background: quad.background.as_solid().map(bytes_of),
-                radius: [
-                    radii.top_left,
-                    radii.top_right,
-                    radii.bottom_right,
-                    radii.bottom_left,
-                ]
-                .map(|radius| f64::from(radius) / scale),
+                radius: corners_of(quad.corner_radii, scale),
                 bordered: has_width && !quad.border_color.is_transparent(),
                 mask: rect(quad.content_mask.bounds),
                 order: quad.order,

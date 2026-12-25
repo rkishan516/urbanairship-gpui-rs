@@ -101,11 +101,19 @@ impl Reader {
 
     /// The accessibility tree of this process's window. It blocks until the script has answered,
     /// and the thread that draws the window is the one that answers the script, so call it from
-    /// another.
+    /// another. A tree that lost a node while it was read is read once more.
     pub fn read(&mut self) -> Result<UiaDump, String> {
+        let first = parse(&self.ask()?);
+        if first.as_ref().is_ok_and(|dump| dump.unreadable == 0) {
+            return first;
+        }
+        self.ask().and_then(|line| parse(&line)).or(first)
+    }
+
+    fn ask(&mut self) -> Result<String, String> {
         // A script that has ended cannot be asked. The wait for its answer says why it ended.
         let _ = self.questions.write_all(b"read\n");
-        parse(&self.line("answer", self.limits.answer)?)
+        self.line("answer", self.limits.answer)
     }
 
     fn line(&mut self, what: &str, limit: Duration) -> Result<String, String> {
@@ -294,6 +302,28 @@ mod tests {
             let error = reader.read().unwrap_err();
 
             assert!(error.contains("did not answer within 1 s"), "{error}");
+        }
+
+        #[test]
+        fn a_node_that_vanishes_costs_one_more_reading_and_not_the_tree() {
+            const WHOLE: &str = r#"{"ready":true,"unreadable":0,"nodes":[]}"#;
+            const LACKING: &str = r#"{"ready":true,"unreadable":1,"nodes":[]}"#;
+            const TORN: &str = r#"{"ready":true,"unreadable":0,"nodes":[{"depth":0,"type":null}]}"#;
+            let answers = |said: [&str; 3]| {
+                let (_folder, file) = script(&format!(
+                    "'started'\nforeach ($it in '{}') {{ [void][Console]::In.ReadLine(); $it }}",
+                    said.join("', '")
+                ));
+                let mut reader = Reader::start(&file).unwrap();
+                reader.read().map(|dump| dump.unreadable)
+            };
+
+            assert_eq!(answers([WHOLE, LACKING, LACKING]), Ok(0));
+            assert_eq!(answers([LACKING, WHOLE, LACKING]), Ok(0));
+            assert_eq!(answers([TORN, WHOLE, LACKING]), Ok(0));
+            assert_eq!(answers([LACKING, LACKING, WHOLE]), Ok(1), "one retry");
+            assert_eq!(answers([LACKING, TORN, WHOLE]), Ok(1));
+            assert!(answers([TORN, TORN, WHOLE]).is_err());
         }
 
         #[test]

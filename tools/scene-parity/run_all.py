@@ -14,13 +14,16 @@ nothing ran.
 """
 
 import argparse
+import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from ctypes import wintypes
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -84,6 +87,23 @@ def built(package, *target):
     raise Refusal(f"cargo built no {name}")
 
 
+def end_with_children(pid):
+    """Ends a program of Windows with all that it started, which has its output files open too."""
+    said = subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True,
+                          check=False).stdout
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    may_wait_for = 0x00100000
+    # It names each program that it ended and the parent of it, and does not wait for their end.
+    for ended in set(map(int, re.findall(rb"\d+", said))) - {os.getpid()}:
+        handle = kernel.OpenProcess(may_wait_for, False, ended)
+        if handle:
+            kernel.WaitForSingleObject(handle, 5000)
+            kernel.CloseHandle(handle)
+
+
 class Running:
     """The programs that this run started and that have not ended."""
 
@@ -102,6 +122,8 @@ class Running:
 
     def stop(self, process):
         if process.poll() is None:
+            if sys.platform == "win32":
+                end_with_children(process.pid)
             process.kill()
         process.wait()
         with self.lock:

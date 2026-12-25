@@ -346,7 +346,7 @@ def side(name, scene, steps, out, binaries, running, seconds):
             values["AIRSHIP_SITE"] = "eu"
         else:
             command = [binaries["scene_shot"], "--mock", values["AIRSHIP_SITE"],
-                       "--uia-helper", str(HERE / "uia_tree.ps1")]
+                       "--styles-from", str(scene_file), "--uia-helper", str(HERE / "uia_tree.ps1")]
         command += ["--flow", str(flow_file), "--out", str(out)]
         with open(out / "run.log", "w", encoding="utf-8", newline="\n") as log:
             process = running.start(command, cwd=REPO, env={**os.environ, **values}, stdout=log,

@@ -51,7 +51,8 @@ def modal(**title):
         node("container", None, 60, 128, 360, 384, background="#ffffffff", radius=8),
         {**node("label", "Welcome", 80, 150, 320, 28), **title},
         node("label", "Thanks for booking.", 80, 190, 320, 40),
-        node("button", "Continue", 80, 440, 320, 48, background="#0044ccff", radius=4),
+        node("button", "Continue", 80, 440, 320, 48, path="4", background="#0044ccff",
+             radius=4),
     )
 
 
@@ -198,6 +199,35 @@ class Trees(unittest.TestCase):
         )
         self.assertEqual(self.diff(modal(radius=oval), modal(radius=oval))[0], 0)
 
+    def test_the_corners_of_an_image_are_those_of_its_picture_and_of_the_box_behind_it(self):
+        def photo(radius, behind=None):
+            boxes = [] if behind is None else [
+                node("container", None, 60, 150, 200, 100, background="#eeeeeeff", radius=behind)]
+            return tree(*boxes, node("image", "A boat", 60, 150, 200, 100, radius=radius))
+
+        def filled(radius):
+            made = photo(radius)
+            made["nodes"][0]["background"] = "#eeeeeeff"
+            return made
+
+        square, one_round = [0, 0, 0, 0], [12, 0, 0, 0]
+        for other in (one_round, [12] * 4, [0, 0, 0, 1]):
+            self.assertEqual(self.diff(photo(square), photo(other))[0], 1, other)
+            self.assertEqual(self.diff(photo(other), photo(square))[0], 1, other)
+
+        unknown = [None, 0, 0, 0]
+        code, report, _err = self.diff(photo(square), photo(unknown))
+        self.assertEqual((code, report["not_compared"]), (0, {"radius": 1}))
+        self.assertEqual(self.diff(photo([0, 0, 0, 12]), photo(unknown))[0], 1)
+
+        for reference, picture, behind, code in (
+            (12, 12, 12, 0), (12, 12, 0, 1), (12, 0, 12, 1), (0, 12, 0, 1), (0, 0, 12, 1),
+            (12, [None] * 4, 12, 0), (12, [None] * 4, 0, 1),
+        ):
+            with self.subTest(reference=reference, picture=picture, behind=behind):
+                self.assertEqual(
+                    self.diff(filled(reference), photo(picture, behind))[0], code)
+
     def test_another_radius_or_opacity_is_reported(self):
         self.assertEqual(
             self.differences(modal(radius=6, opacity=0.5), modal()),
@@ -343,6 +373,27 @@ class Trees(unittest.TestCase):
         code, report, _ = self.diff(field("Harbor", name="Your harbor"), field("Harbor", name=None))
         self.assertEqual((code, report["not_compared"]), (0, {"name": 1}))
 
+    def test_a_field_with_nothing_written_in_it_is_not_one_with_unknown_words(self):
+        for kind in ("dropdown", "input"):
+            for one, other, code in (
+                ("", None, 1), (None, "", 1), ("Harbor", "", 1), ("Harbor", None, 0), ("", "", 0),
+            ):
+                with self.subTest(kind=kind, one=one, other=other):
+                    found, report, _err = self.diff(
+                        tree(node(kind, one, 10, 10, 200, 40)),
+                        tree(node(kind, other, 10, 10, 200, 40)))
+
+                    self.assertEqual(found, code)
+                    told = report["differing"][0]["differences"] if code else {}
+                    self.assertEqual(
+                        told, {"text": {"reference": one, "candidate": other}} if code else {})
+
+            hidden = [tree(node("label", "Hello", 10, 80, 50, 20),
+                           node(kind, text, 10, 10, 200, 40, visible=False)) for text in ("", None)]
+            self.assertEqual(self.diff(*hidden)[0], 0)
+        self.assertEqual(self.diff(tree(node("button", "", 10, 10, 200, 40)),
+                                   tree(node("button", None, 10, 10, 200, 40)))[0], 0)
+
     def test_a_name_that_could_not_be_read_is_counted_and_not_compared(self):
         code, report, err = self.diff(modal(), modal(text=None))
 
@@ -449,14 +500,14 @@ class Trees(unittest.TestCase):
 
     def ringed(self, *outlines):
         """The modal of the Web SDK, whose button has these outlines."""
-        button = {"path": "0", "x": 80, "y": 440, "w": 320, "h": 48}
+        button = {"path": "4", "x": 80, "y": 440, "w": 320, "h": 48}
         return {**modal(), "rings": [{**button, **outline} for outline in outlines]}
 
-    def boxed(self, *rooms, **members):
+    def boxed(self, *rooms, radius=4, **members):
         """The modal of scene_shot with a box this far around the button for each of `rooms`."""
         return tree(*modal()["nodes"], *(
             node("container", None, 80 - room, 440 - room, 320 + 2 * room, 48 + 2 * room,
-                 path=f"q{room}", radius=4, **members)
+                 path=f"q{room}", radius=radius, **members)
             for room in rooms
         ))
 
@@ -465,6 +516,7 @@ class Trees(unittest.TestCase):
         at = (52, 165, 376, 160)
         fill = {"background": "#20a060ff", "radius": [16, 16, 16, 16]}
         picture, box = node("image", "A boat", *at), node("container", None, *at, **fill)
+        picture["radius"] = fill["radius"]
         filled = {**picture, **fill}
         self.assertEqual(self.diff(tree(filled), tree(box, picture))[0], 0)
         self.assertEqual(self.diff(tree(box, picture), tree(box, picture))[0], 0)
@@ -490,16 +542,56 @@ class Trees(unittest.TestCase):
                     self.assertTrue(report[f"only_{only_in}"])
 
     def test_a_focus_ring_that_both_draw_is_left_to_compare_py(self):
-        for name, outline, rooms in (
-            ("the browser's own", AUTO, (2, 1)),
-            ("the browser's own over a border", AUTO, (1, 0)),
-            ("one of the page", OF_THE_PAGE, (4,)),
-            ("one inside of the edge", {**OF_THE_PAGE, "offset": -4}, (-2,)),
+        for name, outline, rooms, radius in (
+            ("the browser's own", AUTO, (2, 1), 5),
+            ("the browser's own over a border", AUTO, (1, 0), 5),
+            ("one of the page", OF_THE_PAGE, (4,), 8),
+            ("one inside of the edge", {**OF_THE_PAGE, "offset": -4}, (-2,), 2),
         ):
             with self.subTest(name=name):
-                code, report, err = self.diff(self.ringed(outline), self.boxed(*rooms))
+                here = self.boxed(*rooms, radius=radius)
+                code, report, err = self.diff(self.ringed(outline), here)
                 self.assertEqual((code, [it["in"] for it in report["rings"]]), (0, ["both"]), err)
                 self.assertIn("1 focus ring in both, whose look compare.py judges", err)
+
+    def test_a_focus_ring_tells_how_round_a_button_without_a_fill_is(self):
+        """scene_shot cannot tell the corners of such a button, and its ring follows them."""
+        at = (80, 440, 320, 48)
+
+        def sides(outline, rooms, corner, drawn):
+            web = tree(node("button", "Close", *at, radius=corner))
+            here = tree(node("button", "Close", *at, radius=None), *(
+                node("container", None, 80 - by, 440 - by, 320 + 2 * by, 48 + 2 * by,
+                     radius=drawn, path=f"q{by}") for by in rooms))
+            return {**web, "rings": [{"path": "0", "x": 80, "y": 440, "w": 320, "h": 48,
+                                      **outline}]}, here
+
+        for outline, rooms, corner, drawn, differs in (
+            (AUTO, (2, 1), 0, 4, False),
+            (AUTO, (2, 1), 12, 13, False),
+            (AUTO, (2, 1), 0, 13, True),
+            (AUTO, (2, 1), 12, 4, True),
+            (AUTO, (2, 1), [12, 12, 0, 12], [13, 13, 4, 13], False),
+            (AUTO, (2, 1), [12, 12, 0, 12], 13, True),
+            (AUTO, (2, 1), 24, [[25, 25]] * 4, False),
+            (OF_THE_PAGE, (4,), 0, 0, False),
+            (OF_THE_PAGE, (4,), 6, 10, False),
+            (OF_THE_PAGE, (4,), 0, 4, True),
+            (OF_THE_PAGE, (4,), 24, 28, False),
+        ):
+            with self.subTest(outline=outline["style"], corner=corner, drawn=drawn):
+                web, here = sides(outline, rooms, corner, drawn)
+                for pair in ((web, here), (here, web)):
+                    code, report, err = self.diff(*pair)
+                    self.assertEqual(code, int(differs), err)
+                    told = [(it["kind"], it["text"], list(it["differences"]))
+                            for it in report["differing"]]
+                    self.assertEqual(told, [("ring", "Close", ["radius"])] * differs)
+
+    def test_a_focus_ring_whose_corners_cannot_be_told_is_counted(self):
+        web, here = self.ringed({**AUTO, "path": "elsewhere"}), self.boxed(2, 1, radius=13)
+        code, report, _err = self.diff(web, here)
+        self.assertEqual((code, report["not_compared"].get("radius")), (0, 2), "both lines")
 
     def test_the_lines_around_a_card_are_not_taken_for_the_card(self):
         page = {"x": 40, "y": 0, "w": 400, "h": 640}
@@ -513,11 +605,12 @@ class Trees(unittest.TestCase):
         self.assertEqual(code, 1, err)
 
     def test_a_focus_ring_excuses_no_other_box(self):
-        for outline, rooms, left in (
-            (AUTO, (3, 2, 1), ["q3"]), (AUTO, (3,), ["q3"]), (OF_THE_PAGE, (4, 2), ["q2"]),
+        for outline, rooms, radius, left in (
+            (AUTO, (3, 2, 1), 5, ["q3"]), (AUTO, (3,), 5, ["q3"]), (OF_THE_PAGE, (4, 2), 8, ["q2"]),
         ):
             with self.subTest(outline=outline, rooms=rooms):
-                code, report, _ = self.diff(self.ringed(outline), self.boxed(*rooms))
+                here = self.boxed(*rooms, radius=radius)
+                code, report, _ = self.diff(self.ringed(outline), here)
                 self.assertEqual(code, 1)
                 self.assertEqual([it["path"] for it in report["only_candidate"]], left)
 
@@ -638,6 +731,40 @@ class Trees(unittest.TestCase):
             [("Welcome", False, True)],
         )
 
+    def test_a_text_of_which_only_the_blank_edge_shows_is_on_show_in_neither(self):
+        def last_line(top, height, text="Boat number 3", **members):
+            """The line of the Web SDK, of which a parent leaves this much."""
+            shown = {"x": 58, "y": 264.8 + top, "w": 105, "h": height}
+            return tree(modal()["nodes"][1], node(
+                "label", text, 58, 264.8, 105, 19.2,
+                **{"line_height": "19.2px", "shown": shown, **members}))
+
+        def cut_off(text="Boat number 3", **members):
+            return tree(modal()["nodes"][1],
+                        node("label", text, 58, 265, 105, 19, visible=False, **members))
+
+        for blank in (last_line(0, 0.4), last_line(0, 2.44), last_line(18.2, 1)):
+            for pair in ((blank, cut_off()), (cut_off(), blank)):
+                code, report, err = self.diff(*pair)
+                self.assertEqual((code, report["visible"]), (0, []), err)
+
+        for case, seen, text in (
+            ("the tops of the letters", last_line(0, 5), "Boat number 3"),
+            ("the bottoms of the letters", last_line(14.2, 5), "Boat number 3"),
+            ("the tail of a letter", last_line(18.2, 1, "Boat of my age"), "Boat of my age"),
+            ("the accent of a letter", last_line(0, 2.4, "\u00c9t\u00e9"), "\u00c9t\u00e9"),
+            ("the whole line", last_line(0, 19.2), "Boat number 3"),
+            ("rows without a blank edge", last_line(0, 2.4, line_height="12px"), "Boat number 3"),
+            ("a font whose letters reach higher", last_line(0, 2.4, font_family="Consolas"),
+             "Boat number 3"),
+            ("rows of an unknown height", last_line(0, 2.4, line_height="normal"),
+             "Boat number 3"),
+        ):
+            with self.subTest(case):
+                code, report, _err = self.diff(seen, cut_off(text))
+                self.assertEqual(code, 1)
+                self.assertEqual([it["reference"] for it in report["visible"]], [True])
+
     def test_the_printed_line_counts_what_the_verdict_leaves_out(self):
         reference, candidate = modal(font_size=None, font_weight=None), modal()
         nodes = candidate["nodes"]
@@ -655,6 +782,25 @@ class Trees(unittest.TestCase):
 
         _code, _report, err = self.diff(modal(), modal())
         self.assertNotIn("not judged", err)
+
+    def test_a_tree_of_a_later_moment_than_its_picture_cannot_be_compared(self):
+        moved = {**modal(), "same_moment": False}
+        still = {**modal(), "same_moment": True}
+        self.assertEqual(self.diff(still, still)[0], 0)
+
+        for reference, candidate, sides in (
+            (still, moved, ["candidate"]),
+            (moved, still, ["reference"]),
+            (moved, {**modal(y=300), "same_moment": False}, ["reference", "candidate"]),
+        ):
+            with self.subTest(sides=sides):
+                code, report, err = self.diff(reference, candidate)
+
+                self.assertEqual((code, report["verdict"]), (2, "not compared"))
+                self.assertEqual(report["of_two_moments"], sides)
+                self.assertIn(
+                    f"not compared: the window changed between the picture and the tree of the "
+                    f"{' and the '.join(sides)}", err)
 
     def test_a_tree_with_nothing_on_show_cannot_be_compared(self):
         nothing = tree()

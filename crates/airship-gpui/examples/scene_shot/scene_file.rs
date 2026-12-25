@@ -123,6 +123,11 @@ impl SceneFile {
                 font_family: declared.font_families.first().cloned(),
                 font_size: Some(declared.size()),
                 font_weight: Some(weight),
+                is_italic: declared.has(model::TextStyle::Italic),
+                line_height: declared
+                    .line_height_multiplier
+                    .map(|it| it * declared.size()),
+                rows: None,
             });
         });
         styles
@@ -238,7 +243,7 @@ mod tests {
                 {"size": {"width": "100%", "height": "auto"}, "view": {
                     "type": "label", "text": "Title",
                     "text_appearance": {
-                        "font_size": 24, "styles": ["bold"], "font_families": ["Georgia", "serif"],
+                        "font_size": 24, "styles": ["bold", "italic"], "line_height_multiplier": 1.5, "font_families": ["Georgia", "serif"],
                         "color": {"default": {"hex": "#102030", "alpha": 0.5},
                                   "selectors": [{"dark_mode": true, "color": {"hex": "#ffffff"}}]}
                     }}},
@@ -259,6 +264,9 @@ mod tests {
                     font_family: Some("Georgia".into()),
                     font_size: Some(24.0),
                     font_weight: Some(700),
+                    is_italic: true,
+                    line_height: Some(36.0),
+                    rows: None,
                 },
                 TextStyle {
                     text: "Body".into(),
@@ -266,6 +274,7 @@ mod tests {
                     font_family: None,
                     font_size: Some(16.0),
                     font_weight: Some(300),
+                    ..TextStyle::default()
                 },
             ]
         );
@@ -297,6 +306,7 @@ mod tests {
                 font_family: None,
                 font_size: Some(16.0),
                 font_weight: Some(400),
+                ..TextStyle::default()
             },
             "black text of 16 pixels and of normal weight"
         );

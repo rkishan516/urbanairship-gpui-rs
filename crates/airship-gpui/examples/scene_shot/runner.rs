@@ -634,22 +634,30 @@ impl Run {
             ref out,
             ..
         } = self.plan.args;
-        let picture = self.in_window(cx, move |window, cx| {
-            shot::take(window, cx, viewport, background)
-        })??;
+        let take =
+            move |window: &mut Window, cx: &mut App| shot::take(window, cx, viewport, background);
+        let picture = self.in_window(cx, take)??;
         let png = outputs::picture(&shot.name);
         shot::save(&picture.image, &out.join(&png))?;
         shot.png = Some(png);
 
         let dump = self.read_tree(cx).await?;
-        let after = self.in_window(cx, shot::quads)?;
+        let same_moment = dump.unreadable == 0 && self.in_window(cx, take)?? == picture;
+        let page_font = self.plan.args.font.as_ref().map(|font| font.family.clone());
+        let mut styles = self.plan.styles.clone();
+        self.in_window(cx, |window, _| {
+            for style in &mut styles {
+                style.rows = shot::rows_of(style, page_font.as_deref(), window);
+            }
+        })?;
         let tree = Tree::build(
             viewport,
             &dump,
             &picture.quads,
             &picture.glyphs,
-            &self.plan.styles,
+            &styles,
             background,
+            same_moment,
         )?;
         let file = outputs::tree(&shot.name);
         let text = serde_json::to_string_pretty(&tree)
@@ -661,7 +669,7 @@ impl Run {
         if self.watch.borrow().is_on_screen() && !tree.nodes.iter().any(Node::shows_the_scene) {
             return Err("a scene is on screen, and nothing of it is on show".into());
         }
-        Ok((after != picture.quads).then(|| {
+        Ok((!same_moment).then(|| {
             "the window changed while the geometry was read, so the tree may be of a later \
              moment than the picture"
                 .into()
