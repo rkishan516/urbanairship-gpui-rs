@@ -580,6 +580,25 @@ async fn opt_in_mode_lets_one_feature_be_turned_on_alone() {
 }
 
 #[tokio::test]
+async fn data_collection_is_off_while_everything_is_switched_off_remotely() {
+    let h = harness();
+    let privacy = &h.context.privacy;
+    let mut all_but_one = Feature::ALL.to_vec();
+    all_but_one.pop();
+    privacy.set_remotely_disabled(all_but_one.into_iter().collect());
+    assert!(privacy.is_data_collection_enabled());
+
+    privacy.set_remotely_disabled(Feature::ALL.into());
+    assert!(!privacy.is_data_collection_enabled());
+    // The user still agrees, so what they choose now is there after a restart.
+    h.context.locale.set("fr-CA".parse().unwrap()).unwrap();
+    assert!(h.storage.get("locale").unwrap().is_some());
+
+    privacy.set_remotely_disabled(Default::default());
+    assert!(privacy.is_data_collection_enabled());
+}
+
+#[tokio::test]
 async fn the_data_collection_switch_stands_for_all_features() {
     let h = harness();
     let privacy = &h.context.privacy;

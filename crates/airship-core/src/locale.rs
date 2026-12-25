@@ -136,7 +136,7 @@ impl Inner {
         if *choice == Choice::default() {
             return self.storage.remove(KEY);
         }
-        if !self.privacy.is_data_collection_enabled() && self.storage.get(KEY)?.is_none() {
+        if self.privacy.chosen().is_empty() && self.storage.get(KEY)?.is_none() {
             return Ok(());
         }
         self.storage.write(KEY, choice)

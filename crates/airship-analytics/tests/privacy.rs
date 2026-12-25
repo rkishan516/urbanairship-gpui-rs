@@ -54,6 +54,14 @@ async fn nothing_is_recorded_while_analytics_are_off() {
 }
 
 #[tokio::test]
+async fn analytics_are_enabled_only_with_a_channel() {
+    let f = Fixture::new();
+    assert!(f.analytics.is_enabled());
+    f.identity.channel.send_replace(None);
+    assert!(!f.analytics.is_enabled());
+}
+
+#[tokio::test]
 async fn an_event_is_checked_before_the_channel_and_the_channel_before_privacy() {
     // What is in effect, and the answers without a channel and with one.
     let missing = Err(Error::MissingChannel);
@@ -224,18 +232,14 @@ async fn a_remote_switch_off_is_not_time_on_a_screen() {
 }
 
 #[tokio::test]
-async fn a_remote_switch_off_is_told_from_a_data_collection_opt_out() {
+async fn a_remote_switch_off_of_everything_answers_as_an_opt_out() {
     let f = Fixture::new();
     let privacy = f.harness.context.privacy.clone();
     privacy.set_remotely_disabled(Feature::ALL.into());
     let tracked = f.analytics.track(CustomEvent::new("one")).await;
-    assert_eq!(tracked, Err(Error::AnalyticsDisabled));
-    let recorded = f.analytics.record_usage(usage("u-1")).await;
-    assert_eq!(recorded, Err(Error::AnalyticsDisabled));
-
-    privacy.set_data_collection_enabled(false).unwrap();
-    let tracked = f.analytics.track(CustomEvent::new("one")).await;
     assert_eq!(tracked, Err(Error::DataCollectionDisabled));
+    let recorded = f.analytics.record_usage(usage("u-1")).await;
+    assert_eq!(recorded, Err(Error::DataCollectionDisabled));
 }
 
 #[tokio::test]

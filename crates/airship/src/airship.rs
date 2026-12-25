@@ -243,7 +243,8 @@ impl Airship {
             && self.0.push.permission().await != PermissionStatus::Denied
     }
 
-    /// Whether any privacy feature is on. None is at the first start of an app that starts with
+    /// Whether any privacy feature is on. None is while Airship has switched all of them off
+    /// remotely, and at the first start of an app that starts with
     /// [`data_collection_opt_in`](airship_core::ConfigBuilder::data_collection_opt_in), until the
     /// app turns on data collection or a single feature.
     pub fn is_data_collection_enabled(&self) -> bool {

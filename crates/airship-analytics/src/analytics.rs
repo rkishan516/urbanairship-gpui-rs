@@ -86,8 +86,12 @@ impl Analytics {
         }
     }
 
+    /// Whether a report could be sent now: the feature is on and there is a channel. Ask
+    /// [`PrivacyManager::is_enabled`](airship_core::PrivacyManager::is_enabled) for the feature
+    /// alone.
     pub fn is_enabled(&self) -> bool {
         self.recorder.core.privacy.is_enabled(Feature::Analytics)
+            && self.recorder.identity.has_channel()
     }
 
     /// Turning analytics off discards every report that has not been sent, and the associated

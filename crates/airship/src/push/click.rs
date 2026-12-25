@@ -37,7 +37,7 @@ impl Clicks {
             // Failures are logged one by one.
             let _ = self.audience.apply(audience_changes(&actions));
         }
-        let can_report = self.analytics.is_enabled() && !push_id.is_empty();
+        let can_report = self.core.privacy.is_enabled(Feature::Analytics) && !push_id.is_empty();
         if can_report {
             let reported = match button_id {
                 Some(id) => self

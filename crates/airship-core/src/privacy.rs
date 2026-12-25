@@ -165,13 +165,13 @@ impl PrivacyManager {
         self.enabled().contains(&feature)
     }
 
-    /// Fails with `DataCollectionDisabled` while no feature at all is chosen. While others are but
-    /// this one is not in effect, fails with `AnalyticsDisabled` for analytics and with
+    /// Fails with `DataCollectionDisabled` while no feature at all is in effect. While others are
+    /// but this one is not, fails with `AnalyticsDisabled` for analytics and with
     /// `FeatureDisabled` for any other feature.
     pub fn require(&self, feature: Feature) -> Result<()> {
         if self.is_enabled(feature) {
             Ok(())
-        } else if self.chosen().is_empty() {
+        } else if !self.is_data_collection_enabled() {
             Err(Error::DataCollectionDisabled)
         } else if feature == Feature::Analytics {
             Err(Error::AnalyticsDisabled)
@@ -197,10 +197,11 @@ impl PrivacyManager {
         self.update(|enabled| enabled.retain(|f| !features.contains(f)))
     }
 
-    /// Whether any feature is chosen. The Web SDK keeps no switch of its own for this either: its
+    /// Whether any feature is in effect. Also false while Airship has switched off remotely
+    /// whatever was [`chosen`](Self::chosen). The Web SDK keeps no switch of its own for this either: its
     /// `setDataCollectionEnabled` stands for all features at once.
     pub fn is_data_collection_enabled(&self) -> bool {
-        !self.chosen().is_empty()
+        !self.enabled().is_empty()
     }
 
     /// Turns all features on, or all of them off: [`enable`](Self::enable) and
