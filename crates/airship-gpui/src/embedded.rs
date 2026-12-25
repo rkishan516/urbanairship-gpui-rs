@@ -28,7 +28,7 @@ fn placeholder<E: IntoElement>(draw: impl Fn(&mut Window, &mut App) -> E + 'stat
 ///
 /// The view is as wide as its parent, and as high as the message with its margins. GPUI does not
 /// tell it whether the parent has more room, so an app that wants the message in the middle of a
-/// higher parent centres the view there.
+/// higher parent centres the view there, for example with `flex().items_center()`.
 ///
 /// A message whose height is a percentage takes it of the parent instead, and is in the middle
 /// of it. Give the parent a height then, and no other children. Without a height, a percentage

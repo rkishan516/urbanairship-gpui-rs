@@ -486,6 +486,45 @@ fn a_place_is_as_high_as_the_content_of_a_message_without_a_height(cx: &mut Test
     assert_eq!(height, app.until_seen(OFFER).size.height);
 }
 
+/// A place of 240 points that centres its view, as the doc of `EmbeddedView` advises.
+struct HighPlace(Entity<EmbeddedView>);
+
+impl Render for HighPlace {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .debug_selector(|| "place".into())
+            .h(px(240.))
+            .flex()
+            .items_center()
+            .child(self.0.clone())
+    }
+}
+
+fn is_in_the_middle(cx: &mut TestAppContext, height: Value, points: f32) {
+    let own = json!({ "width": 300, "height": height });
+    let mut app = world_of([sized(offer_for("side_note"), own)]).launch(cx);
+    app.add_view(|window, cx| {
+        let view = cx.new(|cx| EmbeddedView::new("side_note", window, cx));
+        cx.new(|_| HighPlace(view))
+    });
+    app.open_screen("deals");
+    app.until_seen(OFFER);
+    app.settle();
+    let (panel, place) = (app.until_seen("panel"), app.until_seen("place"));
+    assert_eq!(panel.size, size(px(300.), px(points)));
+    assert_eq!(panel.center(), place.center());
+}
+
+#[gpui::test]
+fn a_message_with_its_own_height_can_be_in_the_middle_of_a_higher_place(cx: &mut TestAppContext) {
+    is_in_the_middle(cx, json!(80), 80.);
+}
+
+#[gpui::test]
+fn a_message_with_a_share_of_the_height_is_in_the_middle_of_its_place(cx: &mut TestAppContext) {
+    is_in_the_middle(cx, json!("50%"), 120.);
+}
+
 /// A message for `home_hero` that comes on `screen`, with a button of its name that closes it.
 fn note(name: &'static str, screen: &str, priority: i64) -> Value {
     let button = json!({
