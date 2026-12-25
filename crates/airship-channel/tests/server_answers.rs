@@ -8,10 +8,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use airship_core::{Error, Feature, HttpResponse, Result, seams::Identity, testing::json_response};
+use airship_core::{
+    CoreContext, Error, Feature, HttpRequest, HttpResponse, MemoryStorage, Result, Runtime,
+    Transport,
+    seams::Identity,
+    testing::{MockTransport, harness_with, json_response, test_config},
+};
+use async_trait::async_trait;
 use futures::FutureExt;
 use serde_json::json;
 use support::*;
+use tokio::sync::watch;
 
 const UPDATE: &str = "/api/web-channels/channel-1";
 
@@ -41,13 +48,18 @@ async fn an_opt_in_that_is_refused_is_undone_although_nobody_waits() {
     assert_eq!(session.stored("channel.registration")["push"], json!(null));
 }
 
-/// A server that has deleted `channel-1` and hands out `channel-2`.
 async fn session_with_a_deleted_channel() -> Session {
     let session = Session::with_channel().await;
     let editor = session.identity.channel.edit_tags();
     editor.add("device", ["vip"]).apply().unwrap();
     session.pass(1).await;
     session.harness.transport.clear();
+    delete_channel(&session);
+    session
+}
+
+/// From now on the server has no `channel-1` and hands out `channel-2`.
+fn delete_channel(session: &Session) {
     session.answer_with(CREATE, |request| {
         if request.url.ends_with(CREATE) {
             json_response(200, json!({ "ok": true, "channel_id": "channel-2" }))
@@ -57,7 +69,6 @@ async fn session_with_a_deleted_channel() -> Session {
             json_response(200, json!({ "ok": true }))
         }
     });
-    session
 }
 
 #[tokio::test]
@@ -82,6 +93,68 @@ async fn a_channel_in_conflict_is_replaced_by_a_new_one() {
     let restored = session.bodies("/api/web-channels/channel-2");
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0]["channel"]["tags"], json!(["vip"]));
+}
+
+/// Keeps contact requests on their way while `is_held`.
+struct SlowContacts {
+    inner: Arc<MockTransport>,
+    is_held: watch::Sender<bool>,
+}
+
+#[async_trait]
+impl Transport for SlowContacts {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse> {
+        let answer = self.inner.send(request.clone()).await;
+        if request.url.ends_with(IDENTIFY) {
+            let mut is_held = self.is_held.subscribe();
+            let _ = is_held.wait_for(|is_held| !is_held).await;
+        }
+        answer
+    }
+}
+
+#[tokio::test]
+async fn a_contact_token_for_a_channel_replaced_meanwhile_is_not_used() {
+    let mut harness = harness_with(test_config(), MemoryStorage::default());
+    let transport = Arc::new(SlowContacts {
+        inner: harness.transport.clone(),
+        is_held: watch::Sender::new(false),
+    });
+    harness.context = CoreContext::with_services(
+        test_config().build().unwrap(),
+        Runtime::current(),
+        Arc::new(harness.clock.clone()),
+        Arc::new(harness.storage.clone()),
+        transport.clone(),
+        "en-US".parse().unwrap(),
+    )
+    .unwrap();
+    let session = Session::from_harness(harness);
+    let identity = session.identity.clone();
+    identity.channel.create().await.unwrap();
+    settle().await;
+    session.answer_with(IDENTIFY, |request| {
+        let mut answer = contact("anon", true);
+        answer["token"] = json!(request.header("X-UA-Channel-ID"));
+        json_response(200, answer)
+    });
+    delete_channel(&session);
+    session.harness.transport.clear();
+
+    transport.is_held.send_replace(true);
+    identity.expire_contact_token("token-of-anon").await;
+    let waiting = identity.clone();
+    let token = tokio::spawn(async move { waiting.contact_token().await });
+    settle().await;
+    assert_eq!(session.trace(), ["resolve"]);
+    identity.channel.opt_in(subscription()).await.unwrap();
+    assert_eq!(identity.channel.id(), Some("channel-2".into()));
+    assert_eq!(session.sent(IDENTIFY).len(), 1);
+
+    transport.is_held.send_replace(false);
+    let of_new_channel = ("anon".into(), "channel-2".to_owned());
+    assert_eq!(token.await.unwrap(), Ok(of_new_channel));
+    assert_eq!(session.sent(IDENTIFY).len(), 2);
 }
 
 #[tokio::test]
