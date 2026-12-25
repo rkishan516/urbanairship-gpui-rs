@@ -36,7 +36,7 @@ pub use actions::{Action, ActionContext, ActionOutcome, Actions};
 pub use airship::{Airship, Components, WeakAirship};
 pub use builder::AirshipBuilder;
 pub use embedded::EmbeddedViews;
-pub use navigation::{AppHost, NavigationHandler, RouterNavigation};
+pub use navigation::{AppHost, NavigationHandler, RouterNavigation, is_plain_web_link};
 pub use preferences::PreferenceCenters;
 pub use push::NotificationPermission;
 pub use push::{Push, PushEvent};

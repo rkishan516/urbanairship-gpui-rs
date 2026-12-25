@@ -11,6 +11,19 @@ use url::Url;
 /// installed, so only a [`NavigationHandler`] gets to see them.
 const EXTERNAL_SCHEMES: [&str; 5] = ["http", "https", "mailto", "tel", "sms"];
 
+/// Whether `url` leads to a web page and to nothing else: a full `http` or `https` address
+/// without a user name or a password.
+///
+/// A login in an address may leak, or make it look as if it led to another host. The SDK opens
+/// such an address all the same, as the Web SDK does. A host that wants less asks this first.
+pub fn is_plain_web_link(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
+
 /// Lets the app open URLs in its own windows.
 #[async_trait]
 pub trait NavigationHandler: Send + Sync + 'static {
@@ -233,6 +246,31 @@ mod tests {
     fn route(base: &str, url: &str) -> Option<String> {
         let navigate = |_| async { Ok::<(), Error>(()) };
         RouterNavigation::new(Url::parse(base).expect("base url"), navigate).route(url)
+    }
+
+    #[test]
+    fn only_a_web_address_without_a_login_is_a_plain_web_link() {
+        for (url, expected) in [
+            ("https://ferry.example/cart?id=1#top", true),
+            ("http://ferry.example", true),
+            ("HTTPS://ferry.example/", true),
+            ("https://ferry.example/@ada", true),
+            ("https://ada@ferry.example/", false),
+            ("https://ada:secret@ferry.example/", false),
+            ("https://:secret@ferry.example/", false),
+            ("https://ferry.example@other.example/", false),
+            ("mailto:ada@ferry.example", false),
+            ("javascript:alert(1)", false),
+            ("file:///C:/ferry.txt", false),
+            ("ferry://cart", false),
+            ("ferry.example/cart", false),
+            ("//ferry.example/cart", false),
+            ("/cart", false),
+            ("https://", false),
+            ("", false),
+        ] {
+            assert_eq!(is_plain_web_link(url), expected, "{url}");
+        }
     }
 
     #[test]

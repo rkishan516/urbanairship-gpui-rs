@@ -245,7 +245,8 @@ impl Options {
 
     /// Sees every URL that an action opens, and every link in a scene, a form or a preference
     /// center. Returning false leaves it to the system. The flag is false when nobody clicked,
-    /// as with an automation's actions.
+    /// as with an automation's actions. [`airship::is_plain_web_link`] tells web pages from
+    /// everything else.
     pub fn on_open_url(mut self, open: impl Fn(&str, bool, &mut App) -> bool + 'static) -> Self {
         self.hooks.open_url = Some(Rc::new(open));
         self
