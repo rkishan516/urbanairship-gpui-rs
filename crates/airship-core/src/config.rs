@@ -71,7 +71,8 @@ pub struct Config {
     pub storage_dir: Option<PathBuf>,
     pub notification_defaults: NotificationDefaults,
     /// When true, nothing is collected, sent or stored until `set_data_collection_enabled(true)`.
-    /// `enabled_features` then says what the user's consent turns on.
+    /// It cannot be combined with a list of `enabled_features`. Both say what is on at the
+    /// first start, and the Web SDK refuses to start when it is given both.
     pub data_collection_opt_in: bool,
     /// Features that are on before the user changes anything.
     pub enabled_features: FeatureSet,
@@ -118,6 +119,7 @@ impl Config {
                 feature_flag_deferred_ttl: Duration::from_secs(10 * 60),
                 request_timeout: Duration::from_secs(60),
             },
+            enabled_features_given: false,
         }
     }
 }
@@ -134,6 +136,7 @@ macro_rules! setters {
 #[derive(Debug, Clone)]
 pub struct ConfigBuilder {
     config: Config,
+    enabled_features_given: bool,
 }
 
 impl ConfigBuilder {
@@ -141,7 +144,6 @@ impl ConfigBuilder {
         site: Site,
         notification_defaults: NotificationDefaults,
         data_collection_opt_in: bool,
-        enabled_features: FeatureSet,
         disable_analytics: bool,
         in_app_automation_enabled: bool,
         start_in_paused_state: bool,
@@ -168,7 +170,20 @@ impl ConfigBuilder {
         self
     }
 
+    /// The features that are on before the user changes anything. `build` refuses a list
+    /// together with `data_collection_opt_in(true)`, whatever the list holds.
+    pub fn enabled_features(mut self, features: FeatureSet) -> Self {
+        self.config.enabled_features = features;
+        self.enabled_features_given = true;
+        self
+    }
+
     pub fn build(self) -> Result<Config> {
+        if self.enabled_features_given && self.config.data_collection_opt_in {
+            return Err(Error::InvalidConfiguration(
+                "enabled_features and data_collection_opt_in cannot be set together".into(),
+            ));
+        }
         let config = self.config;
         if config.app_key.trim().is_empty() {
             return Err(Error::InvalidConfiguration("app key is empty".into()));

@@ -237,17 +237,6 @@ async fn opt_in_mode_blocks_every_feature_until_consent() {
 }
 
 #[tokio::test]
-async fn consent_turns_on_the_configured_features() {
-    let config = test_config()
-        .data_collection_opt_in(true)
-        .enabled_features([Feature::Push].into());
-    let privacy = harness_with(config, Default::default()).context.privacy;
-    assert!(privacy.enabled().is_empty());
-    privacy.set_data_collection_enabled(true).unwrap();
-    assert_eq!(privacy.enabled(), [Feature::Push].into());
-}
-
-#[tokio::test]
 async fn analytics_ruled_out_by_the_configuration_stay_off() {
     let config = || test_config().disable_analytics(true);
     let h = harness_with(config(), Default::default());
@@ -538,4 +527,29 @@ fn a_refused_enable_counts_as_disabled_data_collection() {
     assert!(Error::FeatureCannotEnable.is_data_collection_disabled());
     assert!(!Error::AnalyticsDisabled.is_data_collection_disabled());
     assert!(!Error::FeatureDisabled(Feature::Push).is_data_collection_disabled());
+}
+
+#[test]
+fn enabled_features_and_opt_in_mode_exclude_each_other() {
+    let push_only = || -> airship_core::FeatureSet { [Feature::Push].into() };
+    let both = test_config()
+        .data_collection_opt_in(true)
+        .enabled_features(push_only());
+    assert!(matches!(both.build(), Err(Error::InvalidConfiguration(_))));
+    let other_order = test_config()
+        .enabled_features(Feature::ALL.into())
+        .data_collection_opt_in(true);
+    assert!(matches!(
+        other_order.build(),
+        Err(Error::InvalidConfiguration(_))
+    ));
+
+    let opt_in = test_config().data_collection_opt_in(true).build();
+    assert!(opt_in.is_ok_and(|config| config.data_collection_opt_in));
+    let features = test_config().enabled_features(push_only()).build();
+    assert!(features.is_ok_and(|config| config.enabled_features == push_only()));
+    let opt_in_off = test_config()
+        .enabled_features(push_only())
+        .data_collection_opt_in(false);
+    assert!(opt_in_off.build().is_ok());
 }
