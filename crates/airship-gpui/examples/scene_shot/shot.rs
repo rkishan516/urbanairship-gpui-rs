@@ -10,7 +10,7 @@ use image::{RgbImage, RgbaImage};
 
 use crate::{
     args::Viewport,
-    tree::{Glyph, PaintedQuad, QuadPart, Rect},
+    tree::{Corners, Glyph, PaintedQuad, QuadPart, Rect},
 };
 
 pub const METHOD: &str = "the window is drawn again at scale 1 and that frame is read back from \
@@ -95,6 +95,16 @@ fn rect_of(bounds: Bounds<ScaledPixels>, scale: f64) -> Rect {
     }
 }
 
+fn corners_of(radii: gpui::Corners<ScaledPixels>, scale: f64) -> Corners {
+    [
+        radii.top_left,
+        radii.top_right,
+        radii.bottom_right,
+        radii.bottom_left,
+    ]
+    .map(|radius| f64::from(radius) / scale)
+}
+
 fn bytes_of(colour: Hsla) -> [u8; 4] {
     let colour = colour.to_rgb();
     let byte = |part: f32| (part.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -114,24 +124,30 @@ fn glyphs_of(window: &Window) -> Vec<Glyph> {
     let plain = scene
         .monochrome_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
+        .map(|it| (it.bounds, it.content_mask, Some(it.color), None, it.order));
     let smoothed = scene
         .subpixel_sprites
         .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, Some(it.color), it.order));
-    let coloured = scene
-        .polychrome_sprites
-        .iter()
-        .map(|it| (it.bounds, it.content_mask.bounds, None, it.order));
+        .map(|it| (it.bounds, it.content_mask, Some(it.color), None, it.order));
+    let coloured = scene.polychrome_sprites.iter().map(|it| {
+        (
+            it.bounds,
+            it.content_mask,
+            None,
+            Some(it.corner_radii),
+            it.order,
+        )
+    });
     plain
         .chain(smoothed)
         .chain(coloured)
-        .filter_map(|(bounds, mask, color, order)| {
-            let mask = rect_of(mask, scale);
+        .filter_map(|(bounds, mask, color, radii, order)| {
+            let mask = rect_of(mask.bounds, scale);
             Some(Glyph {
                 rect: rect_of(bounds, scale).common(mask)?,
                 mask,
                 color: color.map(bytes_of),
+                radius: radii.map_or([0.0; 4], |radii| corners_of(radii, scale)),
                 order,
             })
         })
@@ -146,20 +162,13 @@ fn parts_of(window: &Window) -> Vec<QuadPart> {
         .into_iter()
         .map(|quad| {
             let widths = quad.border_widths;
-            let radii = quad.corner_radii;
             let has_width = [widths.top, widths.right, widths.bottom, widths.left]
                 .into_iter()
                 .any(|width| f64::from(width) > 0.0);
             QuadPart {
                 rect: rect(quad.bounds),
                 background: quad.background.as_solid().map(bytes_of),
-                radius: [
-                    radii.top_left,
-                    radii.top_right,
-                    radii.bottom_right,
-                    radii.bottom_left,
-                ]
-                .map(|radius| f64::from(radius) / scale),
+                radius: corners_of(quad.corner_radii, scale),
                 bordered: has_width && !quad.border_color.is_transparent(),
                 mask: rect(quad.content_mask.bounds),
                 order: quad.order,

@@ -338,8 +338,48 @@ pub struct Glyph {
     pub color: Option<[u8; 4]>,
     /// Where it may paint.
     pub mask: Rect,
+    /// The corners of a picture. A letter has none.
+    pub radius: Corners,
     /// As in `PaintedQuad`.
     pub order: u32,
+}
+
+/// The radius that `picture` was painted with at each corner of its image, which lies at `rect`.
+/// `None` for a corner that the picture does not reach, and for one that is no rounder than what
+/// the round corner of a box around the image leaves of it.
+fn corners_of_image(rect: Rect, picture: &Glyph, boxes: &[PaintedQuad]) -> [Option<f64>; 4] {
+    let corner = |rect: Rect, at: usize| {
+        let is_right = matches!(at, 1 | 2);
+        let is_low = at >= 2;
+        (
+            rect.x + if is_right { rect.w } else { 0.0 },
+            rect.y + if is_low { rect.h } else { 0.0 },
+        )
+    };
+    let away = |one: Rect, other: Rect, at| {
+        let (one, other) = (corner(one, at), corner(other, at));
+        ((one.0 - other.0).abs(), (one.1 - other.1).abs())
+    };
+    std::array::from_fn(|at| {
+        let (across, down) = away(rect, picture.rect, at);
+        if across > 1.0 || down > 1.0 {
+            return None;
+        }
+        let radius = picture.radius[at];
+        let cut = boxes
+            .iter()
+            .filter(|it| {
+                it.rect
+                    .common(picture.rect)
+                    .is_some_and(|both| both.is_about(picture.rect))
+            })
+            .map(|it| {
+                let (across, down) = away(it.rect, picture.rect, at);
+                it.radius[at] - across.max(down)
+            })
+            .fold(0.0, f64::max);
+        (radius == 0.0 || radius > cut + 0.5).then(|| round(radius))
+    })
 }
 
 /// The colour that most of `glyphs` have, the first of equally many.
@@ -477,7 +517,7 @@ pub struct Node {
     pub font_family: Option<String>,
     pub font_size: Option<f64>,
     pub font_weight: Option<u32>,
-    pub radius: Option<Corners>,
+    pub radius: Option<[Option<f64>; 4]>,
     pub opacity: Option<f64>,
     pub visible: bool,
     /// The part of a text that shows, when a parent cuts it.
@@ -992,7 +1032,15 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: quad.map(|quad| quad.radius.map(round)),
+                    radius: match quad {
+                        Some(quad) => Some(quad.radius.map(|it| Some(round(it)))),
+                        None => node.rect.filter(|_| is_picture).and_then(|rect| {
+                            letters()
+                                .filter(|glyph| glyph.color.is_none())
+                                .max_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+                                .map(|picture| corners_of_image(rect, picture, quads))
+                        }),
+                    },
                     opacity: None,
                     visible: is_in_viewport && (!is_unwritten || quad.is_some()),
                     checked: node
@@ -1031,7 +1079,7 @@ impl Tree {
                     font_family: None,
                     font_size: None,
                     font_weight: None,
-                    radius: (!is_track).then(|| quad.radius.map(round)),
+                    radius: (!is_track).then(|| quad.radius.map(|it| Some(round(it)))),
                     opacity: None,
                     visible: quad.rect.overlaps(whole),
                     checked: None,
@@ -1057,7 +1105,9 @@ impl Tree {
                 background_and_radius: "the rectangle the window painted at the place of the \
                                         node, as measured; null when it painted none there. \
                                         A rectangle at the place of an image is a node of \
-                                        its own. \
+                                        its own, and its radii are those its picture was \
+                                        painted with. One is null where the picture does not \
+                                        reach the corner or a box around it cuts the corner. \
                                         The four radii are those of the top left, top right, \
                                         bottom right and bottom left corner",
                 color: "the colour that most letters inside the rectangle were painted in, as \
@@ -1186,6 +1236,7 @@ mod tests {
             },
             color: Some(color),
             mask: quad([0., 0., 480., 640.], [0; 4], 0.).rect,
+            radius: [0.; 4],
             order: 0,
         }
     }
@@ -1644,6 +1695,7 @@ mod tests {
             rect: boxed([0; 4], 0).rect,
             color: None,
             mask: boxed([0; 4], 0).rect,
+            radius: [0.; 4],
             order: 2,
         };
         let quads = [boxed([255; 4], 2), boxed([0, 0, 0, 0x66], 3)];
@@ -1664,6 +1716,52 @@ mod tests {
                 json!(["2", "label", null]),
                 json!(["q1", "container", "#00000066"]),
             ]
+        );
+    }
+
+    #[test]
+    fn an_image_has_the_corners_its_picture_was_painted_with() {
+        let dump = dump_of([node(1, "Image", "A boat", [2504., 920., 400., 300.])]);
+        let radius_of = |rect: [f64; 4], radius: Corners, around: &[PaintedQuad]| {
+            let picture = Glyph {
+                rect: quad(rect, [0; 4], 0.).rect,
+                color: None,
+                radius,
+                ..glyph([0., 0.], [0; 4])
+            };
+            let small = Glyph {
+                color: None,
+                ..glyph([60., 125.], [0; 4])
+            };
+            let tree = build_with(&dump, around, &[small, picture], &[]);
+            by_path(&tree, "1")["radius"].clone()
+        };
+        const AT: [f64; 4] = [40., 100., 400., 300.];
+        let one_round = [12., 0., 0., 4.5];
+
+        assert_eq!(radius_of(AT, one_round, &[]), json!(one_round));
+        assert_eq!(radius_of(AT, [0.; 4], &[]), json!([0., 0., 0., 0.]));
+        assert_eq!(
+            radius_of([40., 150., 400., 250.], one_round, &[]),
+            json!([null, null, 0., 4.5]),
+            "the picture does not reach the upper corners"
+        );
+
+        let card = |radius| [quad([40., 100., 400., 500.], [255; 4], radius)];
+        assert_eq!(
+            radius_of(AT, [12., 12., 0., 0.], &card(12.)),
+            json!([null, null, 0., 0.]),
+            "the card cuts the picture"
+        );
+        assert_eq!(
+            radius_of(AT, [24., 0., 0., 0.], &card(12.)),
+            json!([24., 0., 0., 0.])
+        );
+        let framed = [quad([39., 99., 402., 302.], [255; 4], 16.)];
+        assert_eq!(
+            radius_of(AT, [15.; 4], &framed),
+            json!([null, null, null, null]),
+            "the card cuts the picture inside its line"
         );
     }
 

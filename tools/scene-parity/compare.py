@@ -55,6 +55,11 @@ PICTURE_DISTANCE = 32
 # detailed picture smaller mix its pixels in different ways.
 PICTURE_MEAN = 1
 PICTURE_SHARE = 0.02
+# A round corner of a large image is too little of it to show in the whole. So the triangles in each
+# corner with sides of so many pixels are judged on their own, by the same distance.
+CORNERS = ("top left", "top right", "bottom right", "bottom left")
+CORNER_SIDES = (12, 24, 48)
+CORNER_SHARE = 0.05
 # The smallest square of something else, outside all that is judged on its own, that is a mark. The
 # edge of a shape that lies a pixel off, and its corner with another curve, are thinner.
 MARK_SIDE = 5
@@ -403,9 +408,30 @@ def out_of_reach(reference, candidate, size):
     return furthest
 
 
+def corners_apart(beyond, box, without_text):
+    """The corners of an image that show something else, such as a round one that is square in the
+    other picture."""
+    left, top, right, bottom = box
+    found = []
+    for named, across, down in zip(CORNERS, (1, -1, -1, 1), (1, 1, -1, -1)):
+        x, y = left if across > 0 else right - 1, top if down > 0 else bottom - 1
+        for side in CORNER_SIDES:
+            reach = min(side, (right - left) // 2, (bottom - top) // 2) - 1
+            if reach < 1:
+                continue
+            judged = Image.new("L", beyond.size, 0)
+            ImageDraw.Draw(judged).polygon(
+                [(x, y), (x + across * reach, y), (x, y + down * reach)], fill=255)
+            histogram = beyond.histogram(ImageChops.darker(judged, without_text))
+            if sum(histogram[PICTURE_DISTANCE + 1:]) > CORNER_SHARE * sum(histogram):
+                found.append(named)
+                break
+    return found
+
+
 def compare_pictures(trees, text, reference, candidate):
-    """How much of each picture and each small control is something else. The words over it do not
-    count."""
+    """How much of each picture and each small control is something else, and which corners of an
+    image are. The words over it do not count."""
     size = text.size
     smooth = ImageFilter.BoxBlur(PICTURE_MEAN)
     beyond = out_of_reach(reference, candidate, size)
@@ -426,6 +452,8 @@ def compare_pictures(trees, text, reference, candidate):
             found.append({
                 "kind": node["kind"], "text": node.get("text"), "x": x, "y": y, "w": w, "h": h,
                 "pixels": pixels, "differing": differing, "share": round(differing / pixels, 6),
+                "corners": corners_apart(judged, box, without_text)
+                if node["kind"] == "image" else [],
             })
     return found
 
@@ -434,6 +462,9 @@ def faults_of_pictures(pictures):
     for node in pictures:
         if node["share"] > PICTURE_SHARE:
             yield f'{name_of(node)} shows something else in {node["share"]:.1%} of its pixels'
+        elif node["corners"]:
+            several = "s" if len(node["corners"]) > 1 else ""
+            yield f'{name_of(node)} has another {" and ".join(node["corners"])} corner{several}'
 
 
 def find_marks(trees, judged, reference, candidate):

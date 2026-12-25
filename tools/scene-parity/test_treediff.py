@@ -198,6 +198,35 @@ class Trees(unittest.TestCase):
         )
         self.assertEqual(self.diff(modal(radius=oval), modal(radius=oval))[0], 0)
 
+    def test_the_corners_of_an_image_are_those_of_its_picture_and_of_the_box_behind_it(self):
+        def photo(radius, behind=None):
+            boxes = [] if behind is None else [
+                node("container", None, 60, 150, 200, 100, background="#eeeeeeff", radius=behind)]
+            return tree(*boxes, node("image", "A boat", 60, 150, 200, 100, radius=radius))
+
+        def filled(radius):
+            made = photo(radius)
+            made["nodes"][0]["background"] = "#eeeeeeff"
+            return made
+
+        square, one_round = [0, 0, 0, 0], [12, 0, 0, 0]
+        for other in (one_round, [12] * 4, [0, 0, 0, 1]):
+            self.assertEqual(self.diff(photo(square), photo(other))[0], 1, other)
+            self.assertEqual(self.diff(photo(other), photo(square))[0], 1, other)
+
+        unknown = [None, 0, 0, 0]
+        code, report, _err = self.diff(photo(square), photo(unknown))
+        self.assertEqual((code, report["not_compared"]), (0, {"radius": 1}))
+        self.assertEqual(self.diff(photo([0, 0, 0, 12]), photo(unknown))[0], 1)
+
+        for reference, picture, behind, code in (
+            (12, 12, 12, 0), (12, 12, 0, 1), (12, 0, 12, 1), (0, 12, 0, 1), (0, 0, 12, 1),
+            (12, [None] * 4, 12, 0), (12, [None] * 4, 0, 1),
+        ):
+            with self.subTest(reference=reference, picture=picture, behind=behind):
+                self.assertEqual(
+                    self.diff(filled(reference), photo(picture, behind))[0], code)
+
     def test_another_radius_or_opacity_is_reported(self):
         self.assertEqual(
             self.differences(modal(radius=6, opacity=0.5), modal()),
@@ -486,6 +515,7 @@ class Trees(unittest.TestCase):
         at = (52, 165, 376, 160)
         fill = {"background": "#20a060ff", "radius": [16, 16, 16, 16]}
         picture, box = node("image", "A boat", *at), node("container", None, *at, **fill)
+        picture["radius"] = fill["radius"]
         filled = {**picture, **fill}
         self.assertEqual(self.diff(tree(filled), tree(box, picture))[0], 0)
         self.assertEqual(self.diff(tree(box, picture), tree(box, picture))[0], 0)

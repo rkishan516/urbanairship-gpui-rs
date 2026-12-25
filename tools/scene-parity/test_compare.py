@@ -702,6 +702,40 @@ class Pictures(unittest.TestCase):
 
         self.assertLess(report["pictures"][0]["share"], 0.02, err)
 
+    def test_a_corner_of_an_image_that_is_round_in_one_picture_is_above(self):
+        size, ends = (400, 300), (31, 21, 370, 270)
+
+        def photo(radius, *corners, by=0):
+            made = picture(size=size)
+            place = ends[0], ends[1] + by, ends[2], ends[3] + by
+            ImageDraw.Draw(made).rounded_rectangle(place, radius, (43, 96, 122), corners=corners)
+            return made
+
+        every = (True,) * 4
+        shown = self.save("tree.json", tree(("image", 31, 21, 340, 250, True)))
+        for one, other, told in (
+            (photo(0), photo(12, *every), compare.CORNERS),
+            (photo(12, *every), photo(24, *every), compare.CORNERS),
+            (photo(24, *every), photo(40, *every), compare.CORNERS),
+            *((photo(0), photo(12, *(at == lone for at in range(4))),
+               [("top left", "top right", "bottom right", "bottom left")[lone]])
+              for lone in range(4)),
+        ):
+            for pictures in ((one, other), (other, one)):
+                with self.subTest(told=told):
+                    code, report, err = self.compare(
+                        *pictures, "--reference-tree", shown, "--max-ink-distance", "32",
+                    )
+                    self.assertEqual(code, 1, err)
+                    self.assertEqual(report["pictures"][0]["corners"], list(told))
+                    self.assertIn(f'image "text" has another {" and ".join(told)} corner', err)
+
+        code, report, err = self.compare(
+            photo(12, *every), photo(12, *every, by=1),
+            "--reference-tree", shown, "--max-ink-distance", "32",
+        )
+        self.assertEqual((code, report["pictures"][0]["corners"]), (0, []), err)
+
     def test_a_mark_that_no_node_names_is_above(self):
         shown = self.save("tree.json", tree(("label", 24, 12, 40, 12, True)))
         bar = (90, 20, 9, 40)

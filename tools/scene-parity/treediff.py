@@ -71,17 +71,37 @@ def colour(value):
 
 def corners(value):
     """How far each of the four corners reaches across and down. One number stands for all four
-    corners, and for both ways of one corner."""
+    corners, and for both ways of one corner. A corner that the tool could not read is None."""
     radii = value if isinstance(value, list) else [value] * 4
     reaches = [tuple(map(number, radius if isinstance(radius, list) else [radius] * 2))
                for radius in radii]
-    is_read = len(reaches) == 4 and all(len(it) == 2 and None not in it for it in reaches)
-    return reaches if is_read else None
+    reaches = [it if len(it) == 2 and None not in it else None for it in reaches]
+    return reaches if len(reaches) == 4 and any(reaches) else None
 
 
 def told_corners(reaches):
-    return [plain(across) if across == down else [plain(across), plain(down)]
-            for across, down in reaches]
+    return [it and (plain(it[0]) if it[0] == it[1] else list(map(plain, it))) for it in reaches]
+
+
+def corners_apart(reference, candidate, limit):
+    """The corners of two nodes that differ, those of the box behind a picture too, and whether a
+    tool could not read one of them."""
+    is_unread, found = False, None
+    members = ("radius", "radius_behind")
+    for one, other in ((one, other) for one in members for other in members):
+        if one not in reference or other not in candidate:
+            continue
+        ones, others = corners(reference[one]), corners(candidate[other])
+        if ones is None or others is None:
+            is_unread |= ones is not others
+            continue
+        pairs = [pair for pair in zip(ones, others) if None not in pair]
+        is_unread |= len(pairs) < 4
+        by = max((b - a for pair in pairs for a, b in zip(*pair)), key=abs, default=0)
+        if abs(by) > limit and (found is None or abs(by) > abs(found["by"])):
+            found = {"reference": told_corners(ones), "candidate": told_corners(others),
+                     "by": plain(round(by, 2))}
+    return found, is_unread
 
 
 def spelled(channels):
@@ -223,8 +243,10 @@ class Side:
             if (self.kinds[box] == "container" and colour(fill) is not None
                     and self.rects[box] is not None and is_on_show(self.nodes[box])
                     and is_near(self.rects[box], self.rects[at], FILLED[self.kinds[at]])):
-                shown[at] = {**self.nodes[at], "background": fill,
-                             "radius": self.nodes[box].get("radius")}
+                behind = self.nodes[box].get("radius")
+                shown[at] = {**self.nodes[at], "background": fill}
+                is_round_itself = self.kinds[at] == "image" and corners(self.nodes[at].get("radius"))
+                shown[at]["radius_behind" if is_round_itself else "radius"] = behind
                 free.remove(box)
                 return
 
@@ -400,18 +422,11 @@ def compare_pair(reference, candidate, tolerance):
     for member, named in MEASURES.items():
         measure(member, tolerance[named] if named else 0)
 
-    one, other = corners(reference.get("radius")), corners(candidate.get("radius"))
-    if one is None or other is None:
-        if one is not other:
-            unread.append("radius")
-    else:
-        by = max((b - a for pair in zip(one, other) for a, b in zip(*pair)), key=abs)
-        if abs(by) > tolerance["radius"]:
-            differences["radius"] = {
-                "reference": told_corners(one),
-                "candidate": told_corners(other),
-                "by": plain(round(by, 2)),
-            }
+    radius, is_unread = corners_apart(reference, candidate, tolerance["radius"])
+    if radius:
+        differences["radius"] = radius
+    elif is_unread:
+        unread.append("radius")
 
     for member in COLOURS:
         one, other = colour(reference.get(member)), colour(candidate.get(member))
