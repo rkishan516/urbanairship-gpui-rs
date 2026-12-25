@@ -12,8 +12,10 @@ use super::{
 };
 
 const ELLIPSIS: &str = "\u{2026}";
-/// Rounding must not wrap text that was measured to fit.
-const TOLERANCE: Pixels = px(0.5);
+/// How much too long a text may be, so that no inexact sum makes a row or an ellipsis.
+const TOLERANCE: Pixels = px(0.01);
+/// GPUI rounds the height of a box, which must not hide the last row.
+const HEIGHT_TOLERANCE: Pixels = px(0.5);
 
 /// A stretch of text in one style.
 #[derive(Clone)]
@@ -176,7 +178,8 @@ impl Flow {
         window: &Window,
     ) -> Self {
         let Size { width, height } = area;
-        let fitting = height.map(|it| ((it + TOLERANCE) / source.line_height).max(1.) as usize);
+        let fitting =
+            height.map(|it| ((it + HEIGHT_TOLERANCE) / source.line_height).max(1.) as usize);
         let max_lines = fitting.into_iter().chain(max_lines).min();
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
@@ -253,7 +256,7 @@ impl Flow {
     }
 
     pub(super) fn size(&self) -> Size<Pixels> {
-        size(self.size.width.ceil(), self.size.height)
+        self.size
     }
 
     /// The link under a position relative to the top left of the text.

@@ -761,3 +761,100 @@ fn a_box_around_a_text_has_room_for_the_blank_at_its_end(cx: &mut TestAppContext
         assert_eq!(text.size.width, px(width), "{words:?}");
     }
 }
+
+/// GPUI would round each text of 24.72 device pixels up to 25.
+#[gpui::test]
+fn texts_side_by_side_start_where_the_one_before_ends(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| DrawnText::default(),
+        |drawn, _, _| {
+            let text = |ix: usize| RichText::new(("text", ix), [span("at")]);
+            div()
+                .flex()
+                .text_size(px(10.3))
+                .line_height(px(LINE))
+                .children((0..20).map(text))
+                .child(text(20).track_text(drawn))
+                .into_any_element()
+        },
+    );
+    let drawn = stage.read_with(cx, |stage, _| stage.state.clone());
+    let under = |x: f32| drawn.place_at(point(px(x), px(1.))).expect("a row").under;
+    // A browser makes each a sixty-fourth of a device pixel wider at the most.
+    assert_eq!(under(247.1), None);
+    assert_eq!(under(247.5), Some(0));
+}
+
+/// "ten letter" is 60 px wide at this size and 61.8 px at 10.3 px.
+#[gpui::test]
+fn a_row_that_is_a_little_too_wide_wraps(cx: &mut TestAppContext) {
+    for (font, width, rows) in [
+        (10., 60., 1.),
+        (10., 59.5, 2.),
+        (10.3, 62., 1.),
+        (10.3, 61.5, 2.),
+    ] {
+        let (stage, cx) = stage(
+            cx,
+            move |_, _| (font, width, DrawnText::default()),
+            |(font, width, drawn), _, _| {
+                let text = RichText::new("text", [span("ten letter")]).track_text(drawn);
+                let text = div().w(px(*width)).child(text);
+                let below = div().debug_selector(|| "below".into()).size(px(LINE));
+                div()
+                    .text_size(px(*font))
+                    .line_height(px(LINE))
+                    .child(text)
+                    .child(below)
+                    .into_any_element()
+            },
+        );
+        let below = cx.debug_bounds("below").expect("the box is drawn");
+        assert_eq!(below.top(), px(rows * LINE), "{font} px in {width} px");
+        let drawn = stage.read_with(cx, |stage, _| stage.state.2.clone());
+        let in_second_row = drawn.place_at(point(px(1.), px(1.5 * LINE)));
+        let is_drawn = in_second_row.is_some_and(|it| it.under.is_some());
+        assert_eq!(is_drawn, rows == 2., "{font} px in {width} px");
+    }
+}
+
+/// What is drawn has the rows that were measured, wherever the text is.
+#[gpui::test]
+fn a_text_that_fits_exactly_stays_in_one_row(cx: &mut TestAppContext) {
+    let (stage, cx) = stage(
+        cx,
+        |_, _| (0., 0., DrawnText::default()),
+        |(font, left, drawn), _, _| {
+            let text = RichText::new("text", [span("ten letter words")]).track_text(drawn);
+            div()
+                .flex()
+                .pl(gpui::relative(*left))
+                .text_size(px(*font))
+                .line_height(px(LINE))
+                .child(div().px(px(3.)).child(text))
+                .into_any_element()
+        },
+    );
+    let mut wrong = Vec::new();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for font in 0..20 {
+            for left in 0..8 {
+                let (font, left) = (10. + font as f32 * 0.37, left as f32 * 0.000_13);
+                stage.update(cx, |stage, cx| {
+                    (stage.state.0, stage.state.1) = (font, left);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let drawn = stage.read_with(cx, |stage, _| stage.state.2.clone());
+                let start = drawn.visible_bounds().expect("it is drawn").left();
+                let lower = drawn.place_at(point(start + px(1.), px(1.5 * LINE)));
+                if lower.is_some_and(|it| it.under.is_some()) {
+                    wrong.push((scale, font, left));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:?}", wrong.len());
+}
