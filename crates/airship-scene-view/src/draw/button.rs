@@ -4,7 +4,7 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px, white};
 
 use super::{Frame, Name, hugs};
 use crate::scene_view::SceneView;
-use crate::style::{self, Slot};
+use crate::style::Slot;
 
 /// The room around the text of a button that is as large as its text.
 const PADDING: f32 = 12.;
@@ -70,7 +70,7 @@ impl SceneView {
         if self.state.is_enabled(view.id) {
             return element;
         }
-        let own = self.state.background_color(view.id).map(style::hsla);
+        let own = self.fill(view);
         let fill = match button.content {
             ButtonContent::Label { .. } => Some(own.map_or(white(), |own| white().blend(own))),
             ButtonContent::Image { .. } => Some(white()),

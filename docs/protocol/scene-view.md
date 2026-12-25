@@ -65,6 +65,9 @@ for `min_width`, `max_width`, `min_height` and `max_height`. The Android and iOS
 A negative margin pulls a view over the edge of its parent or over the view before it. A side whose
 size is a percentage ignores it, as on the web.
 
+The `border` of `media`, an `image_button` or a `stack_image_button` only rounds the corners and draws no
+line, and a `stack_image_button` shows no `background_color`, as on the web.
+
 Disabled and required controls say so to assistive technology.
 A wrong input is read out once the user changed it, or once an `on_demand` form was checked.
 
