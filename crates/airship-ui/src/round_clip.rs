@@ -283,9 +283,13 @@ impl<E: Element + Styled> RoundClip<E> {
             return own;
         }
         // The element would paint these over the background that is painted here.
-        let shadows = style.box_shadow.take().unwrap_or_default();
+        let mut shadows = style.box_shadow.take().unwrap_or_default();
         style.background = None;
-        let fill = fill.opacity(style.opacity.unwrap_or(1.));
+        let opacity = style.opacity.unwrap_or(1.);
+        let fill = fill.opacity(opacity);
+        for shadow in &mut shadows {
+            shadow.color = shadow.color.opacity(opacity);
+        }
         let shape = cut.shape();
         window.paint_drop_shadows(bounds, own.radii, &shadows);
         let mask = ContentMask {
