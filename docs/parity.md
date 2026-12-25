@@ -212,9 +212,9 @@ What messages can contain, from the web guide and the mobile SDKs:
 | --- | --- | --- | --- |
 | Scenes and their forms, `EmailRegistrationReport`, `SmsRegistrationReport` | Drawn by `AirshipLayer` | different | Rounded corners do not clip what scrolls through them. There are no blend modes and no parallax |
 | Banners, modals and full-screen messages | Drawn by `AirshipLayer` | yes | |
-| HTML messages | `SceneExtensions` with `HostView::Web` | different | Shown only if the app supplies a web view |
-| Web views in scenes | `SceneExtensions` with `HostView::Web` | different | Without one, a button opens the page in the browser |
-| Videos in scenes | `SceneExtensions` with `HostView::Video` | different | Without a player, a button opens the video in the browser. A video in the background is left out |
+| HTML messages | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the window. On other systems they show only if the app supplies a web view |
+| Web views in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Web` | different | On Windows the crate `airship-webview` shows them inside the scene. On other systems, without a web view from the app, a button opens the page in the browser |
+| Videos in scenes | `airship_webview::WebContent`, or `SceneExtensions` with `HostView::Video` | different | On Windows the crate `airship-webview` plays files, YouTube and Vimeo inside the scene. On other systems, without a player from the app, a button opens the video in the browser. After a video has ended the first press on play starts it again; in the Web SDK the second one does. A video in the background is left out everywhere |
 | Multi-select dropdowns | | no | The web guide does not mention them |
 | AI inference | | no | Such settings are ignored. The web guide does not mention it |
 | Region triggers | | no | They never fire. The web guide does not list them as triggers either |

@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use airship_layout::model::{AsyncViewAuth, MediaType, NodeId, VideoOptions};
+use airship_layout::model::{AsyncViewAuth, MediaFit, MediaType, NodeId, Position, VideoOptions};
 use airship_layout::scene::{
     AsyncViewError, InputToValidate, InputVerdict, SceneEvent, VideoPlayback,
 };
@@ -15,6 +15,7 @@ use gpui::{
 use serde_json::{Map, Value};
 
 use crate::host_style::HostStyle;
+use crate::paint_order::HostPlace;
 use crate::scene_view::SceneView;
 
 /// What a scene needs from the app around it.
@@ -100,7 +101,10 @@ pub trait SceneServices: 'static {
 pub enum HostNeed<'a> {
     /// A `custom_view` with this name.
     CustomView(&'a str),
-    WebView,
+    /// A `web_view` with the page at this address.
+    WebView {
+        url: &'a str,
+    },
     Video(MediaType),
 }
 
@@ -112,6 +116,7 @@ pub enum HostView {
     },
     Web {
         url: String,
+        place: HostPlace,
     },
     Video(VideoPlayer),
 }
@@ -121,7 +126,7 @@ impl HostView {
     pub(crate) fn source(&self) -> &str {
         match self {
             Self::Custom { name, .. } => name,
-            Self::Web { url } => url,
+            Self::Web { url, .. } => url,
             Self::Video(video) => &video.url,
         }
     }
@@ -137,8 +142,13 @@ pub struct VideoPlayer {
     pub url: String,
     pub media_type: MediaType,
     pub options: VideoOptions,
+    /// How the picture fills the place.
+    pub fit: MediaFit,
+    /// Where [`MediaFit::FitCrop`] crops. The Web SDK crops every video around its middle.
+    pub position: Option<Position>,
     /// Whether it is a decoration behind other content.
     pub is_background: bool,
+    pub place: HostPlace,
     pub(crate) node: NodeId,
 }
 
@@ -149,6 +159,15 @@ impl VideoPlayer {
             .upgrade()
             .map(|scene| scene.read(cx).state().video(self.node))
             .unwrap_or_default()
+    }
+
+    /// Whether the pages around the video stand still, because a button or a long press paused
+    /// them. The video pauses with them, and [`Self::set_playing`] is not for that.
+    pub fn is_held(&self, cx: &App) -> bool {
+        self.scene
+            .upgrade()
+            .and_then(|scene| scene.read(cx).state().pager(self.node))
+            .is_some_and(|pager| pager.is_paused)
     }
 
     /// The user used the player's own play button.

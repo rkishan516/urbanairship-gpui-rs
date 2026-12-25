@@ -187,7 +187,7 @@ Beside its own keys, a predicate sees:
 | `$forms.current.data.type` | `form` or `nps`, then with `score_id` |
 | `$forms.current.data.children.<id>` | `{type, value, status: {type, result?}}`. An untouched text is `""` (null on Android). |
 | `$pagers.current.paused` | boolean |
-| `$video.current` | `playing`, `muted`. Both true without a controller, as on web. |
+| `$video.current` | `playing`, `muted`. Both true without a controller, and in one until something switches them, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
 | `$grids.current.conditions` | the values that `grid_state` picked for the grid's width |
 | `$ai.current.text_input_inference` | absent until the host sends `TextInferenceChanged`, as on web. Then whether the app's model can be used. |

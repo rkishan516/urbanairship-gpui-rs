@@ -150,13 +150,23 @@ when the scheme changes, and the next scene has the new ones. Scenes here do the
 
 ## What GPUI cannot show
 
-GPUI has neither web views nor videos. `SceneServices::provides` says which of them the host has.
-Without one:
+GPUI has neither web views nor videos. `SceneServices::provides` says which of them the host has. It is
+asked with the address of the page, so a host can refuse one page and show another. On Windows the
+crate `airship-webview` supplies both, in child windows over the window of the app. Without a host view:
 
 - `can_display` refuses an HTML in-app message, because only a web view can offer the bridge that closes
   it. The same goes for a custom view and for a view type that `airship-layout` does not know.
 - A `web_view` in a scene becomes a button that opens the page in the browser.
-- A video becomes a button that opens it. A background video is left out.
+- A video becomes a button that opens it.
+
+A background video is left out with and without a host view, because a child window would cover the
+content in front of it.
+
+A child window also covers what the scene draws later at the same place, for example the button that
+closes it. So a host view gets a `HostPlace`. It names the shape that the last frame gave the view, and
+the patches that later items painted over it, where that frame painted them. The host cuts those patches
+out of its window. Such a hole shows the background of the scene around the item, and not the page or
+the video.
 
 ## Known differences
 

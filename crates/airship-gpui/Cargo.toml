@@ -24,6 +24,8 @@ url.workspace = true
 [dev-dependencies]
 airship-core = { workspace = true, features = ["testing"] }
 airship-mock-server.workspace = true
+# The README shows it.
+airship-webview = { path = "../airship-webview" }
 # `bench-support` lets the example read the letters that a window painted.
 gpui = { workspace = true, features = ["bench-support", "test-support"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
