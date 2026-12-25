@@ -1,35 +1,39 @@
 //! Shows messages with pages and videos in a window, with the browser of this machine:
 //! `cargo test -p airship-webview --test desktop -- --ignored`.
 //!
-//! The window is small, opens without taking the keyboard, and closes after some seconds. Pages
-//! and videos come from a server inside the test.
+//! It runs on a Windows desktop of its own, so nothing of it shows, and neither the keyboard nor
+//! the mouse of the user is touched. Pages and videos come from a server inside the test.
 #![cfg(target_os = "windows")]
+
+mod apart;
+mod hosted;
+mod server;
 
 use std::{
     cell::RefCell,
     future::Future,
-    io::{BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream},
     pin::Pin,
     rc::Rc,
-    sync::{Arc, Mutex},
-    thread,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use airship_gpui::{
     SceneExtensions,
     layout::{legacy::DisplayContent, model::ViewKind},
+    over_pages,
     scene_view::{HostNeed, HostView, SceneOptions, SceneServices, SceneView, SceneViewEvent},
     ui::ImageLoader,
 };
 use airship_webview::{UrlAllowList, WebContent};
+use apart::Hands;
 use gpui::{
     AnyView, App, AppContext, AsyncApp, Bounds, Context, Entity, IntoElement, Render, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, point, prelude::*, px,
-    size,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, deferred, div, point,
+    prelude::*, px, size,
 };
 use serde_json::{Value, json};
+use server::Server;
 use tracing_subscriber::filter::LevelFilter;
 use winsafe::{self as w, co};
 
@@ -38,11 +42,20 @@ const TITLE: &str = "Airship web content test";
 type Outcome = Result<(), String>;
 
 #[test]
-#[ignore = "opens a window and needs the WebView2 runtime"]
+#[ignore = "needs the WebView2 runtime and takes a minute"]
 fn pages_and_videos_behave_in_a_window() {
+    if apart::is_apart() {
+        in_a_window();
+    } else {
+        apart::run("pages_and_videos_behave_in_a_window");
+    }
+}
+
+fn in_a_window() {
     // What goes wrong with a page is said in warnings.
     tracing_subscriber::fmt()
         .with_max_level(LevelFilter::WARN)
+        .with_ansi(false)
         .with_test_writer()
         .init();
     let ours = Server::start();
@@ -67,6 +80,17 @@ fn pages_and_videos_behave_in_a_window() {
     assert_eq!(*outcome.borrow(), Ok(()));
 }
 
+/// Runs one case, and says which one it was if that fails or hangs.
+macro_rules! case {
+    ($($name:ident)::+ ($($given:expr),*)) => {
+        let name = [$(stringify!($name)),+].join("::");
+        eprintln!("{name}");
+        $($name)::+($($given),*)
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+    };
+}
+
 async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut AsyncApp) -> Outcome {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -86,18 +110,46 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
                 services,
                 scene: None,
                 is_painted: true,
+                has_layer: false,
                 heard: Vec::new(),
             })
         })
     });
     let window = opening.await.map_err(|error| error.to_string())?;
+    let hands = Hands::start()?;
     let mut run = Run { window, cx };
-    a_page_that_is_not_on_the_list_does_not_load(&mut run, ours, other).await?;
-    a_page_loses_its_rights_when_it_goes_elsewhere(&mut run, ours, other).await?;
-    a_page_commands_the_scene(&mut run, ours).await?;
-    a_page_shows_where_and_while_the_scene_paints_it(&mut run, ours).await?;
-    a_video_plays_to_its_end(&mut run, ours).await?;
-    a_page_in_the_place_of_a_video_does_not_speak_for_it(&mut run, ours).await
+    case!(a_page_that_is_not_on_the_list_does_not_load(
+        &mut run, ours, other
+    ));
+    case!(a_page_loses_its_rights_when_it_goes_elsewhere(
+        &mut run, ours, other
+    ));
+    case!(a_page_commands_the_scene(&mut run, ours));
+    case!(a_page_shows_where_and_while_the_scene_paints_it(
+        &mut run, ours
+    ));
+    case!(a_video_plays_to_its_end(&mut run, ours));
+    case!(a_page_in_the_place_of_a_video_does_not_speak_for_it(
+        &mut run, ours
+    ));
+    case!(hosted::a_page_never_measures_another_size(&mut run, ours));
+    case!(hosted::the_keyboard_comes_to_a_page_and_back(
+        &mut run, ours
+    ));
+    case!(hosted::a_video_stands_still_with_its_story(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::a_page_has_the_corners_of_its_place(&mut run, ours));
+    case!(hosted::a_layer_of_the_app_is_over_a_page(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::a_page_opens_the_browser_for_the_user_only(
+        &mut run, &hands, ours
+    ));
+    case!(hosted::an_html_message_ends_with_its_browser(
+        &mut run, ours
+    ));
+    Ok(())
 }
 
 async fn a_page_that_is_not_on_the_list_does_not_load(
@@ -138,7 +190,8 @@ async fn a_page_loses_its_rights_when_it_goes_elsewhere(
 async fn a_page_commands_the_scene(run: &mut Run<'_>, ours: &Server) -> Outcome {
     let script = "document.addEventListener('ualibraryready', () => { \
                   location.href = 'uairship://run-basic-actions?add_tags_action=vip'; \
-                  setTimeout(() => { say('still here'); UAirship.close(); }, 500); });";
+                  setTimeout(async () => { await say('still here'); UAirship.close(); }, 500); \
+                  });";
     let page = ours.page("commands", script);
     run.open(json!({ "html": {
         "url": page, "width": 300, "height": 300, "border_radius": 0,
@@ -235,6 +288,14 @@ impl Run<'_> {
         self.stage(|stage, window, cx| stage.open(message, window, cx))
     }
 
+    /// Takes the message away, as an app does that closes it.
+    fn close(&mut self) -> Outcome {
+        self.stage(|stage, _, cx| {
+            stage.scene = None;
+            cx.notify();
+        })
+    }
+
     fn paint(&mut self, is_painted: bool) -> Outcome {
         self.stage(|stage, _, cx| {
             stage.is_painted = is_painted;
@@ -293,10 +354,15 @@ fn web_views() -> Vec<w::HWND> {
     found
 }
 
+/// Above the messages that the SDK draws on top of a window.
+const OVER_MODALS: usize = 1001;
+
 struct Stage {
     services: Rc<Services>,
     scene: Option<Entity<SceneView>>,
     is_painted: bool,
+    /// Whether the app draws something of its own over the message.
+    has_layer: bool,
     heard: Vec<String>,
 }
 
@@ -328,9 +394,23 @@ impl Stage {
 }
 
 impl Render for Stage {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scene = self.scene.clone().filter(|_| self.is_painted);
-        div().size_full().children(scene)
+        // Over the middle of the message and over its corner at the top right.
+        let layer = div()
+            .id("layer")
+            .absolute()
+            .left(px(150.))
+            .top(px(60.))
+            .w(px(210.))
+            .h(px(200.))
+            .bg(gpui::green())
+            .occlude()
+            .on_click(cx.listener(|this, _, _, _| this.heard.push("layer pressed".into())));
+        div().size_full().children(scene).children(
+            self.has_layer
+                .then(|| deferred(over_pages("layer", layer)).with_priority(OVER_MODALS)),
+        )
     }
 }
 
@@ -381,99 +461,4 @@ fn video(kind: &str, url: &str) -> Value {
         "video": { "show_controls": false, "autoplay": true, "muted": true, "loop": false },
     } }),
     )
-}
-
-/// Serves `/clip.wav`, a short silence, and the pages that a test gives it. A page tells
-/// something with `say`.
-#[derive(Clone)]
-struct Server {
-    address: String,
-    pages: Arc<Mutex<Vec<(String, String)>>>,
-    asked: Arc<Mutex<Vec<String>>>,
-}
-
-impl Server {
-    fn start() -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
-        let address = listener.local_addr().expect("an address");
-        let server = Self {
-            address: format!("http://{address}"),
-            pages: Arc::default(),
-            asked: Arc::default(),
-        };
-        let answering = server.clone();
-        thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let server = answering.clone();
-                thread::spawn(move || {
-                    // A browser that hangs up early is no news.
-                    let _ = server.answer(stream);
-                });
-            }
-        });
-        server
-    }
-
-    /// The address of a page that runs `script`.
-    fn page(&self, name: &str, script: &str) -> String {
-        let text = format!(
-            "<!doctype html><body><script>const say = (words) => \
-             fetch('/say?' + encodeURIComponent(words));\n{script}</script>"
-        );
-        self.pages
-            .lock()
-            .expect("the pages")
-            .push((format!("/{name}"), text));
-        format!("{}/{name}", self.address)
-    }
-
-    /// Whether the server was asked for something with these words.
-    fn heard(&self, words: &str) -> bool {
-        let asked = self.asked.lock().expect("the requests");
-        asked.iter().any(|path| path.contains(words))
-    }
-
-    fn answer(&self, mut stream: TcpStream) -> std::io::Result<()> {
-        let mut request = String::new();
-        let mut lines = BufReader::new(stream.try_clone()?);
-        lines.read_line(&mut request)?;
-        let mut line = String::new();
-        while lines.read_line(&mut line)? > 2 {
-            line.clear();
-        }
-        let path = request.split_whitespace().nth(1).unwrap_or_default();
-        self.asked.lock().expect("the requests").push(path.into());
-        let (kind, body) = if path == "/clip.wav" {
-            ("audio/wav", silence())
-        } else {
-            let pages = self.pages.lock().expect("the pages");
-            let page = pages.iter().find(|(name, _)| name == path);
-            let text = page.map(|(_, text)| text.as_str()).unwrap_or_default();
-            ("text/html", text.as_bytes().to_vec())
-        };
-        write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-             Connection: close\r\n\r\n",
-            body.len()
-        )?;
-        stream.write_all(&body)
-    }
-}
-
-/// Half a second of a WAV file with one byte for each of 8000 samples a second.
-fn silence() -> Vec<u8> {
-    const RATE: u32 = 8000;
-    const SAMPLES: u32 = RATE / 2;
-    let mut file = b"RIFF".to_vec();
-    file.extend((36 + SAMPLES).to_le_bytes());
-    file.extend(b"WAVEfmt ");
-    file.extend(16_u32.to_le_bytes());
-    file.extend([1_u16, 1].map(u16::to_le_bytes).concat());
-    file.extend([RATE, RATE].map(u32::to_le_bytes).concat());
-    file.extend([1_u16, 8].map(u16::to_le_bytes).concat());
-    file.extend(b"data");
-    file.extend(SAMPLES.to_le_bytes());
-    file.resize(file.len() + SAMPLES as usize, 128);
-    file
 }

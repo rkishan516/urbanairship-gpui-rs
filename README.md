@@ -700,7 +700,7 @@ Code that no longer compiles:
 cargo test --workspace
 ```
 
-The tests use GPUI's test platform and the mock server. They open no windows, and connect only to your own computer. The Rust examples in this file are part of the tests, so they compile.
+The tests use GPUI's test platform and the mock server. They open no windows, and connect only to your own computer. One more test shows web pages and videos in a real window. It needs Windows with the WebView2 runtime, runs on a desktop of its own that you do not see, and takes a minute: `cargo test -p airship-webview --test desktop -- --ignored`. The Rust examples in this file are part of the tests, so they compile.
 
 ## License
 
