@@ -218,7 +218,10 @@ impl SceneView {
                 let environment = this.state.environment().clone();
                 this.set_environment(environment, window, cx);
             }),
-            cx.observe_window_visibility(window, |this, _, window, cx| {
+            cx.observe_window_visibility(window, |this, visibility, window, cx| {
+                if !visibility.is_visible() {
+                    this.end_presses(window, cx);
+                }
                 this.sync_clock(window, cx);
             }),
             cx.on_focus_lost(window, Self::keep_focus),
