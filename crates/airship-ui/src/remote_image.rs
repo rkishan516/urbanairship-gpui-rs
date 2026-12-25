@@ -13,6 +13,8 @@ use gpui::{
 
 use decode::{Decoded, decode};
 
+use crate::round_clip::{self, RoundedRect};
+
 /// Fetches the bytes of an image. The entity polls the future on GPUI's
 /// executor, so a loader that needs tokio has to spawn there itself.
 pub type ImageLoader =
@@ -315,13 +317,15 @@ impl Render for RemoteImage {
                 move |area: Bounds<Pixels>, _, window, _| {
                     let mut rounded = gpui::Style::default();
                     rounded.corner_radii.refine(&corners);
-                    let radii = rounded
-                        .corner_radii
-                        .to_pixels(window.rem_size())
-                        .clamp_radii_for_quad_size(area.size);
+                    let radii = rounded.corner_radii.to_pixels(window.rem_size());
+                    let placed = fit.place(area, natural);
+                    let Some(shown) = round_clip::picture(RoundedRect::new(area, radii), placed)
+                    else {
+                        return;
+                    };
                     // An image that does not fit in the atlas is left out.
                     window
-                        .paint_image(area, fit.place(area, natural), radii, image, frame, false)
+                        .paint_image(shown.bounds, placed, shown.radii, image, frame, false)
                         .ok();
                 },
             )

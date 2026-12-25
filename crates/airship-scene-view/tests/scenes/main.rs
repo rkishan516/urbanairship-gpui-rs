@@ -5,6 +5,7 @@
 mod banner;
 mod clock;
 mod controls;
+mod corners;
 mod embedded;
 mod fixtures;
 mod forms;

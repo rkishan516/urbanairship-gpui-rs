@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
 use airship_layout::scene::SceneEvent;
-use airship_ui::Button;
+use airship_ui::{Button, round_clip};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, MouseButton, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, hsla, prelude::*,
@@ -249,14 +249,15 @@ impl SceneView {
             .debug_selector(|| selector)
             .relative();
         element.style().refine(&frame.layout);
-        self.dress(element, view, slot)
+        let element = self
+            .dress(element, view, slot)
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
             .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
-            .children(frame.children)
-            .into_any_element()
+            .children(frame.children);
+        round_clip(element).into_any_element()
     }
 
     /// A button that taps `view`. The press stays with it, so that the pager

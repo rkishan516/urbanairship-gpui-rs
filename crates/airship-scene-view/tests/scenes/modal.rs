@@ -2,7 +2,7 @@
 
 use airship_layout::model::AirshipLayout;
 use airship_layout::report::Resolution;
-use gpui::{TestAppContext, point, px, size};
+use gpui::{Background, TestAppContext, point, px, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -245,17 +245,24 @@ fn content_keeps_clear_of_round_corners(cx: &mut TestAppContext) {
     });
     let mut scene = Scene::open(cx, layout(&modal(placement, json!({}), view)));
     scene.wait(0.5);
-    let mut corners = |name| {
-        let radii = scene.quad_of(name).unwrap().corner_radii;
-        [
-            radii.top_left,
-            radii.top_right,
-            radii.bottom_right,
-            radii.bottom_left,
-        ]
-        .map(|radius| radius.as_f32() > 0.)
+    let panel = scene.at("panel");
+    assert_eq!(panel.size, size(px(300.), px(120.)));
+    let red = Background::from(gpui::rgb(0xFF0000));
+    let mut is_red = |x: f32, y: f32| {
+        let at = panel.origin + point(px(x), px(y));
+        scene.fill_at(at) == Some(red)
     };
-    assert_eq!(corners("photo"), [true, true, false, false]);
-    assert_eq!(corners("middle"), [false; 4]);
-    assert_eq!(corners("aside"), [false, false, true, false]);
+    // The arc of a corner of 20 points passes 5.9 points from it.
+    assert!(
+        is_red(8., 8.) && is_red(292., 8.),
+        "the photo fills the top"
+    );
+    assert!(!is_red(2., 2.) && !is_red(298., 2.), "inside the corners");
+    assert!(is_red(1., 41.) && is_red(299., 79.), "the middle is square");
+    assert!(is_red(292., 112.) && !is_red(298., 118.));
+    assert!(is_red(11., 81.), "the aside starts 10 points in");
+    assert!(
+        is_red(14., 114.) && !is_red(11., 119.),
+        "and ends at the arc"
+    );
 }

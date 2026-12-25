@@ -17,8 +17,8 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
     AnyView, App, Background, BackgroundExecutor, Entity, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Quad, ScrollDelta, ScrollEvent, SharedString, Size, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px, size,
+    MouseButton, Pixels, Point, Quad, ScaledPixels, ScrollDelta, ScrollEvent, SharedString, Size,
+    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 
@@ -428,4 +428,37 @@ impl<'a> Scene<'a> {
         node.unwrap_or_else(|| panic!("nothing is called {name}: {nodes:?}"))
             .clone()
     }
+
+    /// The fill of the box that shows at `position`. Text and images do not count.
+    pub fn fill_at(&mut self, position: Point<Pixels>) -> Option<Background> {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let quads = window.painted_quads().into_iter();
+            let mut shown = quads.rev().filter(|quad| {
+                !quad.background.is_transparent()
+                    && quad.content_mask.bounds.contains(&at)
+                    && is_inside(quad, at)
+            });
+            shown.next().map(|quad| quad.background)
+        })
+    }
+}
+
+/// Whether the point is in the box and not cut off by one of its round corners.
+fn is_inside(quad: &Quad, at: Point<ScaledPixels>) -> bool {
+    let bounds = quad.bounds;
+    let radii = quad.corner_radii;
+    let corners = [
+        (bounds.origin, radii.top_left, (1., 1.)),
+        (bounds.top_right(), radii.top_right, (-1., 1.)),
+        (bounds.bottom_right(), radii.bottom_right, (-1., -1.)),
+        (bounds.bottom_left(), radii.bottom_left, (1., -1.)),
+    ];
+    bounds.contains(&at)
+        && corners.into_iter().all(|(corner, radius, (across, down))| {
+            let radius = radius.as_f32();
+            let x = (at.x - corner.x).as_f32() * across - radius;
+            let y = (at.y - corner.y).as_f32() * down - radius;
+            x >= 0. || y >= 0. || x * x + y * y <= radius * radius
+        })
 }

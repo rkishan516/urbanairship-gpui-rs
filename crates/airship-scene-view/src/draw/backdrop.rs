@@ -5,6 +5,7 @@ use std::sync::Arc;
 use airship_layout::model::{
     Background, BackgroundFill, CornerRadius, Gradient, GradientStyle, MediaType, NodeId, Rgba,
 };
+use airship_ui::round_clip;
 use gpui::{
     AnyElement, Context, Div, ObjectFit, RenderImage, Window, div, img, linear_color_stop,
     linear_gradient, prelude::*,
@@ -53,7 +54,7 @@ impl SceneView {
                 BackgroundFill::Media(_) => continue,
             };
             let opacity = background.opacity.unwrap_or(1.).clamp(0., 1.);
-            layers.push(layer.opacity(opacity).into_any_element());
+            layers.push(round_clip(layer.opacity(opacity)).into_any_element());
         }
         layers
     }

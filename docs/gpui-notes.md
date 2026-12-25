@@ -121,6 +121,23 @@ deferred(
 
 If the host renders nothing of the SDK, open a window of your own instead.
 
+## Round corners
+
+- A content mask is a rectangle. `overflow_hidden` on a div with round corners cuts its children
+  at the square box, so they show in its corners. (T)
+- A div computes its style again when it paints. An element that wraps it can change
+  `style().corner_radii` or `style().background` in `paint`, when it knows where it lies. (T)
+- `window.paint_quad(fill(outline, color).corner_radii(radii))` inside
+  `window.with_content_mask(Some(ContentMask { bounds }), ..)` paints the part of a round box that
+  is in `bounds`. That is the exact shape of a fill that lies across a round corner. (T)
+- `window.paint_image(bounds, image_bounds, corner_radii, ..)` rounds the visible `bounds`, not
+  `image_bounds`. (S)
+- `window.with_element_opacity` is private. `paint_quad` applies the opacity of the elements around
+  it, so a fill painted by hand needs only the element's own opacity. (S)
+- `airship_ui::round_clip(div)` does this. Its own round outline cuts the wrapped boxes, buttons
+  and `RemoteImage`s inside it, and the outlines around it cut it. Text is not cut. A gradient, a
+  border and a shadow follow the corners only while the box lies wholly inside the outline's bounds.
+
 ## Extra windows
 
 ```rust

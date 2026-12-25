@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::focus::{clickable, control_focus, disable, with_focus_ring};
+use crate::round_clip::round_clip;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type Restyle = Box<dyn FnOnce(StyleRefinement) -> StyleRefinement>;
@@ -116,9 +117,9 @@ impl RenderOnce for Button {
             if base.style().opacity.is_none() {
                 base = base.opacity(0.5);
             }
-            return disable(base, &focus, window);
+            return round_clip(disable(base, &focus, window));
         }
-        with_focus_ring(
+        round_clip(with_focus_ring(
             base.track_focus(&focus)
                 .cursor_pointer()
                 .when_some(self.hover, |base, style| base.hover(style))
@@ -127,6 +128,6 @@ impl RenderOnce for Button {
             &focus,
             self.focus_ring,
             window,
-        )
+        ))
     }
 }

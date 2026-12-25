@@ -12,6 +12,7 @@ use airship_layout::model::{
 };
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
+use airship_ui::{RoundClip, round_clip};
 use gpui::{
     Anchored, AnyElement, Bounds, Context, Div, KeyDownEvent, Length, Pixels, Stateful, Window,
     anchored, canvas, div, point, prelude::*, px, relative,
@@ -70,7 +71,7 @@ impl SceneView {
         panel: Panel,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> RoundClip<Stateful<Div>> {
         let size = &panel.size;
         let outer = Size {
             width: size.width,
@@ -121,11 +122,12 @@ impl SceneView {
         if let Some(shadow) = shadow.and_then(|it| style::shadow(it, &self.state)) {
             element = element.shadow(vec![shadow]);
         }
-        element
+        let element = element
             .overflow_hidden()
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.is_press_taken = false))
             .child(self.measure_frame(cx))
-            .children(content)
+            .children(content);
+        round_clip(element)
     }
 
     /// Tells the scene how large it is, for the selectors that ask.

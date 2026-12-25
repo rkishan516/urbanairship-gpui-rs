@@ -12,7 +12,7 @@ use gpui::{
 use super::{Frame, part_id};
 use crate::presentation::ease;
 use crate::scene_view::{Press, SceneView, Wheel};
-use crate::style::{Extent, Slot};
+use crate::style::{Extent, SQUARE, Slot};
 
 pub(crate) const SLIDE: Duration = Duration::from_millis(300);
 
@@ -81,6 +81,14 @@ impl SceneView {
         let place = position.as_ref().map_or(0, |it| it.index);
         let count = position.as_ref().map_or(0, |it| it.path.len());
         let (offset, other) = self.move_pages(view.id, (page, place), window, cx);
+        // Pages on their way meet with square corners. The corners of the pager
+        // cut them where they pass.
+        let is_moving = offset != px(0.) || other.is_some();
+        let inside = if is_moving {
+            inside.with_corners(SQUARE)
+        } else {
+            inside
+        };
 
         let focus = self.pager_focus(view.id, window, cx);
         let motion = self.pagers.entry(view.id).or_default();
