@@ -173,6 +173,52 @@ fn the_view_of_a_page_that_completes_the_pager_comes_last() {
 }
 
 /// Two pages that lead to each other.
+/// Played on Web SDK 2.25.2.
+#[test]
+fn a_pager_is_complete_on_the_page_where_its_turn_ends() {
+    let done = json!({
+        "type": "state_action", "action": { "type": "set", "key": "done", "value": true },
+    });
+    let step = |to: &str| {
+        json!({
+            "type": "pager_step_navigation", "direction": to, "boundary_behavior": "ignore",
+        })
+    };
+    let act = json!({ "type": "airship_action", "actions": { "noted": true } });
+    for (outcomes, page) in [
+        (vec![done.clone(), step("next")], "two"),
+        (vec![done.clone(), act.clone(), step("next")], "two"),
+        (vec![step("next"), done.clone()], "two"),
+        (vec![step("next"), done.clone(), step("next")], "three"),
+        (vec![done.clone(), step("previous")], "one"),
+        (vec![done.clone(), act], "one"),
+    ] {
+        let pages = vec![
+            plain("one", json!([{ "page_id": "two" }])),
+            plain("two", json!([{ "page_id": "three" }])),
+            plain("three", json!([])),
+        ];
+        let what = format!("{outcomes:?}");
+        let go = button("go", json!({ "outcomes": outcomes }));
+        let mut view = controller(pages, vec![go]);
+        view["branching"] = json!({ "pager_completions": [{
+            "when_state_matches": key_equals("done", json!(true)),
+        }] });
+        let mut stage = Stage::new(with_state(view));
+        stage.tap("go");
+        let reports = stage.take_reports();
+        let of = |name: &str| {
+            let pages = reports.iter().filter(|it| it[0] == name);
+            pages
+                .map(|it| it[1]["page_identifier"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of("in_app_pager_completed"), [page], "{what}");
+        let viewed = if page == "one" { vec![] } else { vec![page] };
+        assert_eq!(of("in_app_page_view"), viewed, "{what}");
+    }
+}
+
 fn circle() -> Vec<Value> {
     vec![
         plain("one", json!([{ "page_id": "two" }])),

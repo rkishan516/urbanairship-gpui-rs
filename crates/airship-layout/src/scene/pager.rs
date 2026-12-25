@@ -345,9 +345,11 @@ impl SceneState {
                 self.pagers[index].position = position;
                 has_changed = true;
             }
-            // Completion counts from the first page view on.
+            // Completion counts from the first page view on, and names the page
+            // where a turn ends.
             let pager = &self.pagers[index];
-            if !outcomes.is_empty() && pager.is_page_announced && pager.turn.is_none() {
+            let is_at_rest = pager.is_page_announced && pager.turn.is_none();
+            if !outcomes.is_empty() && is_at_rest && !self.has_step_ahead(index) {
                 self.pagers[index].is_completed = true;
                 has_changed = true;
                 let origin = self.origin(self.pagers[index].node);
