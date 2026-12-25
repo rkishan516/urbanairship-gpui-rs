@@ -9,7 +9,7 @@ use gpui::{
 
 use super::{
     SpanStyle, TextSpan,
-    layout::{Flow, Run, Source},
+    layout::{Flow, Mark, Run, Source},
 };
 use crate::focus::ring_around;
 
@@ -67,8 +67,29 @@ impl RichTextElement {
         Source {
             text: self.text.clone(),
             runs,
+            marks: self.marks(base.background_color),
             line_height,
         }
+    }
+
+    /// The highlights, those of neighbouring spans joined.
+    fn marks(&self, background: Option<Hsla>) -> Vec<(Range<usize>, Mark)> {
+        let mut marks: Vec<(Range<usize>, Mark)> = Vec::new();
+        let mut end = 0;
+        for (span, _) in &self.spans {
+            let start = end;
+            end += span.text.len();
+            let Some(color) = span.style.highlight.or(background) else {
+                continue;
+            };
+            let radius = span.style.highlight_radius;
+            let mark = Mark { color, radius };
+            match marks.last_mut() {
+                Some((range, last)) if range.end == start && *last == mark => range.end = end,
+                _ => marks.push((start..end, mark)),
+            }
+        }
+        marks
     }
 }
 
@@ -95,9 +116,8 @@ fn run(
     if let Some(size) = span.size {
         style.font_size = size.into();
     }
-    if span.highlight.is_some() {
-        style.background_color = span.highlight;
-    }
+    // Painted as a mark.
+    style.background_color = None;
     if span.underline {
         style.underline = Some(UnderlineStyle {
             thickness: px(1.),
@@ -208,18 +228,10 @@ impl Element for RichTextElement {
         let Some(Painted { flow, source, .. }) = drawn.as_ref() else {
             return;
         };
-        // A glyph that cannot be painted is skipped. The rest of the text still is.
-        for (origin, line, height) in flow.segments() {
-            line.paint_background(
-                bounds.origin + origin,
-                height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            )
-            .ok();
+        for mark in flow.marks(bounds.origin) {
+            window.paint_quad(mark);
         }
+        // A glyph that cannot be painted is skipped. The rest of the text still is.
         for (origin, line, height) in flow.segments() {
             line.paint(
                 bounds.origin + origin,

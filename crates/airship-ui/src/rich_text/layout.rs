@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    Bounds, Pixels, Point, ShapedLine, SharedString, Size, TextAlign, TextRun, Window, point, px,
-    size,
+    Bounds, Corners, Hsla, PaintQuad, Pixels, Point, ShapedLine, SharedString, Size, TextAlign,
+    TextRun, Window, fill, point, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -20,11 +20,19 @@ pub(super) struct Run {
     pub(super) link: Option<usize>,
 }
 
+/// A colour behind a stretch of text, round at both ends.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Mark {
+    pub(super) color: Hsla,
+    pub(super) radius: Pixels,
+}
+
 /// The styled text of an element. The runs cover the text in order, and there is
 /// at least one.
 pub(super) struct Source {
     pub(super) text: SharedString,
     pub(super) runs: Vec<Run>,
+    pub(super) marks: Vec<(Range<usize>, Mark)>,
     /// How high a row without any style of its own is.
     pub(super) line_height: Pixels,
 }
@@ -46,6 +54,8 @@ struct Row {
     width: Pixels,
     indent: Pixels,
     segments: Vec<Segment>,
+    /// What is drawn behind the words, from the top left of the row.
+    marks: Vec<PaintQuad>,
 }
 
 /// Text broken into rows. Unlike GPUI's own text element it mixes font sizes on
@@ -96,7 +106,7 @@ impl Flow {
             } else {
                 source.shape(source.trim_end(row.range.clone()), window)
             };
-            flow.push(source, row, segments);
+            flow.push(source, row, segments, window);
         }
         if let Some(height) = height {
             let above = ((height - flow.size.height) / 2.).max(px(0.));
@@ -105,7 +115,7 @@ impl Flow {
         flow
     }
 
-    fn push(&mut self, source: &Source, row: BrokenRow, segments: Vec<Segment>) {
+    fn push(&mut self, source: &Source, row: BrokenRow, segments: Vec<Segment>, window: &Window) {
         let above = segments.iter().map(|it| it.baseline).reduce(Pixels::max);
         let below = segments.iter().map(|it| it.line_height - it.baseline);
         let height = match above.zip(below.reduce(Pixels::max)) {
@@ -113,10 +123,12 @@ impl Flow {
             None => source.run_at(row.range.start).line_height,
         };
         let shaped = width_of(&segments);
+        let baseline = above.unwrap_or_default();
         self.rows.push(Row {
             y: self.size.height,
             height,
-            baseline: above.unwrap_or_default(),
+            baseline,
+            marks: source.marks_in(row.range, baseline, &segments, window),
             width: shaped,
             indent: px(0.),
             segments,
@@ -175,6 +187,16 @@ impl Flow {
             }
         }
         found
+    }
+
+    /// What to paint behind the words of a text at `origin`.
+    pub(super) fn marks(&self, origin: Point<Pixels>) -> impl Iterator<Item = PaintQuad> {
+        self.rows.iter().flat_map(move |row| {
+            row.marks.iter().cloned().map(move |mut mark| {
+                mark.bounds.origin += origin + point(row.indent, row.y);
+                mark
+            })
+        })
     }
 
     /// Every segment with its top left corner and line height.
@@ -257,6 +279,63 @@ impl Source {
             kept.end -= last.map_or(0, str::len);
             kept = self.trim_end(kept);
         }
+    }
+
+    /// The marks of a row of these segments. Like a browser, a mark is as high as its
+    /// letters whatever the line height is, covers the spaces at which a row breaks,
+    /// and has corners only where it starts and ends.
+    fn marks_in(
+        &self,
+        row: Range<usize>,
+        baseline: Pixels,
+        segments: &[Segment],
+        window: &Window,
+    ) -> Vec<PaintQuad> {
+        let shown = segments.iter().filter_map(|it| Some((it.start?, it)));
+        let shown: Vec<_> = shown.collect();
+        let words_end = shown
+            .last()
+            .map_or(row.start, |(start, it)| start + it.line.len());
+        let is_cut = shown.len() < segments.len();
+        let mark_in = |(extent, mark): &(Range<usize>, Mark)| {
+            let covered = overlap(extent, &row)?;
+            let parts = shown.iter().filter_map(|(start, segment)| {
+                let part = overlap(&covered, &(*start..start + segment.line.len()))?;
+                let x = |at| segment.x + segment.line.x_for_index(at - start);
+                Some((x(part.start), x(part.end), &segment.line))
+            });
+            let (left, mut right, letters) = parts.reduce(|a, b| {
+                let largest = if b.2.font_size > a.2.font_size {
+                    b.2
+                } else {
+                    a.2
+                };
+                (a.0.min(b.0), a.1.max(b.1), largest)
+            })?;
+            if covered.end > words_end {
+                right = width_of(segments);
+                if !is_cut {
+                    right += self.width(words_end..covered.end, window);
+                }
+            }
+            let ascent = letters.ascent.round();
+            let bounds = Bounds::new(
+                point(left, baseline - ascent),
+                size(right - left, ascent + letters.descent.abs().round()),
+            );
+            let radius = |is_end| if is_end { mark.radius } else { px(0.) };
+            let start = radius(covered.start == extent.start);
+            let end = radius(covered.end == extent.end);
+            let corners = Corners {
+                top_left: start,
+                bottom_left: start,
+                top_right: end,
+                bottom_right: end,
+            };
+            let corners = corners.clamp_radii_for_quad_size(bounds.size);
+            Some(fill(bounds, mark.color).corner_radii(corners))
+        };
+        self.marks.iter().filter_map(mark_in).collect()
     }
 
     fn width(&self, range: Range<usize>, window: &Window) -> Pixels {

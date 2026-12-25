@@ -314,3 +314,22 @@ fn a_link_without_a_colour_of_its_own_is_red_while_the_mouse_is_down(cx: &mut Te
         assert_eq!(scene.urls(), [] as [&str; 0]);
     }
 }
+
+#[gpui::test]
+fn a_highlight_has_the_corners_that_the_layout_gives_it(cx: &mut TestAppContext) {
+    let label = json!({
+        "type": "label", "text": "a ==marked== word",
+        "text_appearance": { "font_size": 20, "color": hex("#000000"), "alignment": "start" },
+        "markdown": { "appearance": { "highlight": {
+            "color": hex("#ffee00"), "corner_radius": 4,
+        } } },
+    });
+    let mut scene = Scene::settled(cx, full(column(vec![label])));
+    let (quads, scale) = scene
+        .cx
+        .update(|window, _| (window.painted_quads(), window.scale_factor()));
+    let radii = quads
+        .iter()
+        .map(|it| it.corner_radii.top_left.as_f32() / scale);
+    assert_eq!(radii.fold(0., f32::max), 4.);
+}

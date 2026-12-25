@@ -179,7 +179,10 @@ impl SceneView {
             ..Default::default()
         };
         if run.style.highlight {
-            let color = markdown.highlight.as_ref().and_then(|it| it.color.as_ref());
+            let look = markdown.highlight.as_ref();
+            let radius = look.and_then(|it| it.corner_radius).unwrap_or(0.);
+            span.highlight_radius = style::points(radius.max(0.));
+            let color = look.and_then(|it| it.color.as_ref());
             span.highlight = Some(match color {
                 Some(color) => style::hsla(self.state.color(color)),
                 None => HIGHLIGHT,

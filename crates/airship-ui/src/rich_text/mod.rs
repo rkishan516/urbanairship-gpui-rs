@@ -24,6 +24,8 @@ pub struct SpanStyle {
     pub pressed_color: Option<Hsla>,
     /// The colour behind the text.
     pub highlight: Option<Hsla>,
+    /// The radius of the corners at both ends of a highlight.
+    pub highlight_radius: Pixels,
     pub size: Option<Pixels>,
     pub font_family: Option<SharedString>,
     /// Passed to [`RichText::on_link`]. A link looks like any other text unless styled.
