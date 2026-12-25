@@ -1539,7 +1539,10 @@ mod tests {
             node(2, "Text", "Tide table", [2480., 868., 113., 29.]),
         ]);
         let label = json!(["label", "Tide table", 16.0, 48.0, 113.0, 29.0]);
-        assert_eq!(nodes(&build(&heading, &[], &[])), [label.clone()]);
+        assert_eq!(
+            nodes(&build(&heading, &[], &[])),
+            std::slice::from_ref(&label)
+        );
 
         let filled = [quad([16., 48., 448., 29.], [9, 9, 9, 255], 0.)];
         assert_eq!(
