@@ -10,6 +10,8 @@
   },
   "steps": [
     {"op": "create"},
+    {"op": "wait", "ms": 2000},
+    {"op": "wait_for", "what": "idle", "timeout_ms": 15000},
     {"op": "contact.identify", "id": "${TEST_USER}"},
     {"op": "contact.attributes", "set": {"email": "someone@example.com"}},
     {"op": "channel.tags", "group": "device", "set": ["desktop", "app_version_1.0.0"]},
