@@ -1,7 +1,7 @@
 // Starts a headless Microsoft Edge and talks to it over the DevTools protocol.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -114,6 +114,8 @@ export class Connection {
 export async function launchEdge({ profileDir, width, height, resolverRules, extraArgs = [] }) {
   const edge = findEdge();
   mkdirSync(profileDir, { recursive: true });
+  // A kept profile still names the port of the browser that used it before.
+  rmSync(portFileOf(profileDir), { force: true });
   const args = [
     '--headless=new',
     '--remote-debugging-port=0',
@@ -176,8 +178,11 @@ export async function launchEdge({ profileDir, width, height, resolverRules, ext
   }
 }
 
+/** The file in which Edge writes the port and the path of its DevTools connection. */
+const portFileOf = (profileDir) => join(profileDir, 'DevToolsActivePort');
+
 async function devtoolsEndpoint(profileDir, stderr) {
-  const file = join(profileDir, 'DevToolsActivePort');
+  const file = portFileOf(profileDir);
   for (let waited = 0; waited < 30000; waited += 50) {
     if (existsSync(file)) {
       const [port, path] = readFileSync(file, 'utf8').split('\n');

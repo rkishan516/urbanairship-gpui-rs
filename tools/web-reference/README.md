@@ -323,6 +323,7 @@ Web SDK 2.25.2 in headless Edge 159 on Windows, 480x640, origin `http://localhos
 - Each time in-app automation goes from on to off, through the privacy manager or through data collection, the SDK logs one uncaught error that says so.
 - `setDataCollectionEnabled(false)` sends a registration update that clears the channel's tags and resets the contact. `setDataCollectionEnabled(true)` afterwards enables six features, not the ones that were on before.
 - After a reload the SDK starts from its stored channel by itself and keeps its session id.
+- With `--profile`, a later run into the same directory starts with what the SDK stored. The SDK keeps its channel. A second and a third run within the same minute sent no request to an API host.
 - The SDK created no cookie and no `localStorage` key. It created one `sessionStorage` key and three IndexedDB databases.
 
 ### Privacy, events, push
