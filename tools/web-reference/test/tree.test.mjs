@@ -352,12 +352,22 @@ test('every corner has its own radius, from the top left on in the order of the 
   assert.deepEqual(filled.radius, [12, 8, 16, 4], 'one of the two cuts each corner');
 });
 
-test('a corner is as round as the box lets it be, and not as round as the style asks for', () => {
-  const pill = (width, height, radius) =>
-    evenRadius(treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, ...rounded(radius) } })]).nodes[0]);
-  assert.equal(pill(168, 40, '100px'), 20);
-  assert.equal(pill(40, 168, '75%'), 20);
-  assert.equal(pill(168, 40, '8px'), 8);
+test('radii that do not fit beside each other shrink together, as CSS says', () => {
+  const drawn = (width, height, ...radii) =>
+    treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, ...rounded(...radii) } })]).nodes[0].radius;
+  assert.deepEqual(drawn(168, 40, '100px'), [20, 20, 20, 20]);
+  assert.deepEqual(drawn(168, 40, '8px'), [8, 8, 8, 8]);
+  assert.deepEqual(drawn(370, 46, '40px', '40px', '0px', '0px'), [40, 40, 0, 0], 'nothing beside them on the short sides');
+  assert.deepEqual(drawn(370, 46, '60px', '60px', '0px', '0px'), [46, 46, 0, 0]);
+  assert.deepEqual(drawn(100, 100, '90px', '60px', '10px', '0px'), [60, 40, 6.67, 0], 'the fullest side sets the scale for all');
+});
+
+test('a corner that is wider than high is written with both radii', () => {
+  const drawn = (width, height, ...radii) =>
+    treeOf([el('div', [0, 0, width, height], { style: { ...WHITE, ...rounded(...radii) } })]).nodes[0].radius;
+  assert.deepEqual(drawn(200, 80, '10%'), Array(4).fill([20, 8]));
+  assert.deepEqual(drawn(200, 80, '12px 6px', '0px'), [[12, 6], 0, [12, 6], [12, 6]]);
+  assert.deepEqual(drawn(80, 80, '50%'), [40, 40, 40, 40]);
 });
 
 test('a button that shows no words has a name to read out and no colour of a text', () => {

@@ -184,6 +184,15 @@ class Trees(unittest.TestCase):
         self.assertEqual(self.diff(modal(radius=[12, 12, 0, 0]), modal(radius=[12.5, 12, 0, 0]))[0], 0)
         self.assertEqual(self.diff(modal(radius=[8, 8, 8, 8]), modal(radius=8))[0], 0)
 
+    def test_a_corner_that_is_wider_than_high_is_no_round_one(self):
+        oval, round_one = [[20, 8], 8, 8, 8], [8, 8, 8, 8]
+
+        self.assertEqual(
+            self.differences(modal(radius=oval), modal(radius=round_one)),
+            {"Welcome": {"radius": {"reference": oval, "candidate": round_one, "by": -12}}},
+        )
+        self.assertEqual(self.diff(modal(radius=oval), modal(radius=oval))[0], 0)
+
     def test_another_radius_or_opacity_is_reported(self):
         self.assertEqual(
             self.differences(modal(radius=6, opacity=0.5), modal()),

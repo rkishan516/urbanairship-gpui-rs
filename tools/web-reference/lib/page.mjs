@@ -311,14 +311,35 @@ export function pageLibrary() {
 
   const LEAVES = new Set(['icon', 'image', 'video', 'radio', 'checkbox', 'toggle', 'indicator', 'input', 'dropdown']);
 
-  /** The radii of the top left, top right, bottom right and bottom left corner. */
-  const radiusOf = (style, rect) =>
-    ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((corner) => {
-      const first = style[`border${corner}Radius`].split(' ')[0];
-      const number = parseFloat(first);
-      if (!Number.isFinite(number)) return 0;
-      const side = Math.min(rect.width, rect.height);
-      return round(Math.min(first.endsWith('%') ? (side * number) / 100 : number, side / 2));
+  /**
+   * How far the top left, top right, bottom right and bottom left corner reach across and down.
+   * Radii that do not fit beside each other on a side shrink, all by the same factor:
+   * https://www.w3.org/TR/css-backgrounds-3/#corner-overlap
+   */
+  const cornersOf = (style, rect) => {
+    const asked = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map((corner) => {
+      const [across, down = across] = style[`border${corner}Radius`].split(' ');
+      return [[across, rect.width], [down, rect.height]].map(([value, side]) => {
+        const number = parseFloat(value) || 0;
+        return value.endsWith('%') ? (side * number) / 100 : number;
+      });
+    });
+    const [topLeft, topRight, bottomRight, bottomLeft] = asked;
+    const factor = Math.min(
+      1,
+      rect.width / (topLeft[0] + topRight[0]),
+      rect.width / (bottomLeft[0] + bottomRight[0]),
+      rect.height / (topLeft[1] + bottomLeft[1]),
+      rect.height / (topRight[1] + bottomRight[1]),
+    );
+    return asked.map((corner) => corner.map((reach) => reach * factor));
+  };
+
+  /** The corners as the tree holds them: one number, or two when a corner is wider than high. */
+  const radiusOf = (corners) =>
+    corners.map((corner) => {
+      const [across, down] = corner.map(round);
+      return across === down ? across : [across, down];
     });
 
   const intersect = (a, b) => {
@@ -356,14 +377,14 @@ export function pageLibrary() {
       const descend = visit(el, style, rect, path, { ...here, shown });
       if (descend === false) return;
       const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
-      const corners = radiusOf(style, rect);
+      const corners = cornersOf(style, rect);
       const next = {
         ...here,
         inButton: context.inButton || descend === 'button',
         inLabel: context.inLabel || descend === 'label',
         clip: clips ? (shown ?? { x: 0, y: 0, w: 0, h: 0 }) : clip,
         // The SDK may round a dialog on an element that paints nothing and cuts what is inside.
-        rounded: clips && corners.some((corner) => corner > 0) ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, radius: corners } : here.rounded,
+        rounded: clips && corners.flat().some((reach) => reach > 0) ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h, corners } : here.rounded,
       };
       let index = 0;
       if (el.shadowRoot) for (const child of el.shadowRoot.children) step(child, `${path}/${index++}`, next);
@@ -456,7 +477,7 @@ export function pageLibrary() {
     if (!found) return null;
     const [shape, style] = found;
     const isRound = ['ellipse', 'circle'].includes(shape.tagName.toLowerCase());
-    return { background: colour(style.fill), radius: isRound ? Array(4).fill(round(Math.min(whole.width, whole.height) / 2)) : null };
+    return { background: colour(style.fill), radius: isRound ? radiusOf(Array(4).fill([whole.width / 2, whole.height / 2])) : null };
   };
 
   /** The room that the scroll bars of an element take. What is painted there is not in the page. */
@@ -474,7 +495,7 @@ export function pageLibrary() {
 
   const CONTROLS = new Set(['button', 'input', 'toggle', 'checkbox', 'radio', 'dropdown']);
 
-  const hasSameCorners = (one, other) => String(one.radius) === String(other.radius);
+  const hasSameCorners = (one, other) => JSON.stringify(one.radius) === JSON.stringify(other.radius);
 
   /**
    * The nodes without the boxes that the SDK draws around a control and in its place. What shows of
@@ -551,6 +572,9 @@ export function pageLibrary() {
       const cut = context.rounded;
       const paints = background !== null || style.backgroundImage !== 'none' || ['image', 'video', 'web'].includes(kind);
       const fills = cut !== null && ['x', 'y', 'w', 'h'].every((side) => Math.abs(rect[side] - cut[side]) < 0.5);
+      const corners = cornersOf(style, rect).map((corner, at) =>
+        paints && fills ? corner.map((reach, way) => Math.max(reach, cut.corners[at][way])) : corner,
+      );
       const node = {
         path,
         kind,
@@ -574,7 +598,7 @@ export function pageLibrary() {
         font_family: hasText ? font.fontFamily : null,
         font_size: hasText ? round(parseFloat(font.fontSize)) : null,
         font_weight: hasText ? Number(font.fontWeight) || font.fontWeight : null,
-        radius: radiusOf(style, rect).map((radius, corner) => (paints && fills ? Math.max(radius, cut.radius[corner]) : radius)),
+        radius: radiusOf(corners),
         opacity: round(context.opacity),
         visible,
         tag: el.tagName.toLowerCase(),

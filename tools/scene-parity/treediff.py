@@ -65,10 +65,18 @@ def colour(value):
 
 
 def corners(value):
-    """The radii of the four corners. One number stands for all four."""
+    """How far each of the four corners reaches across and down. One number stands for all four
+    corners, and for both ways of one corner."""
     radii = value if isinstance(value, list) else [value] * 4
-    radii = [number(radius) for radius in radii]
-    return None if len(radii) != 4 or None in radii else radii
+    reaches = [tuple(map(number, radius if isinstance(radius, list) else [radius] * 2))
+               for radius in radii]
+    is_read = len(reaches) == 4 and all(len(it) == 2 and None not in it for it in reaches)
+    return reaches if is_read else None
+
+
+def told_corners(reaches):
+    return [plain(across) if across == down else [plain(across), plain(down)]
+            for across, down in reaches]
 
 
 def spelled(channels):
@@ -323,11 +331,11 @@ def compare_pair(reference, candidate, tolerance):
         if one is not other:
             unread.append("radius")
     else:
-        by = max((b - a for a, b in zip(one, other)), key=abs)
+        by = max((b - a for pair in zip(one, other) for a, b in zip(*pair)), key=abs)
         if abs(by) > tolerance["radius"]:
             differences["radius"] = {
-                "reference": [plain(radius) for radius in one],
-                "candidate": [plain(radius) for radius in other],
+                "reference": told_corners(one),
+                "candidate": told_corners(other),
                 "by": plain(round(by, 2)),
             }
 
