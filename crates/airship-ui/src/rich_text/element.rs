@@ -31,6 +31,19 @@ impl Drawn {
             .flow
             .link_at(&drawn.source, position - drawn.bounds.origin)
     }
+
+    /// The smallest rectangle around the words of a link, in the window.
+    pub(super) fn link_bounds(&self, link: usize) -> Option<Bounds<Pixels>> {
+        let drawn = self.0.borrow();
+        let Painted {
+            flow,
+            source,
+            bounds,
+        } = drawn.as_ref()?;
+        let parts = flow.link_bounds(source).into_iter();
+        let parts = parts.filter(|part| part.0 == link).map(|part| part.1);
+        Some(parts.reduce(|a, b| a.union(&b))? + bounds.origin)
+    }
 }
 
 pub(super) struct RichTextElement {
@@ -264,5 +277,50 @@ impl Element for RichTextElement {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Empty, ParentElement, Styled, TestAppContext, div, point};
+
+    use super::*;
+
+    #[gpui::test]
+    fn the_bounds_of_a_link_are_those_of_its_words(cx: &mut TestAppContext) {
+        let spans = [
+            ("see ", None),
+            ("this", Some(0)),
+            (" or ", None),
+            ("that one", Some(1)),
+        ];
+        let drawn = Drawn::default();
+        let element = RichTextElement {
+            drawn: drawn.clone(),
+            text: spans.iter().map(|it| it.0).collect::<String>().into(),
+            spans: spans
+                .map(|(text, link)| (TextSpan::new(text, SpanStyle::default()), link))
+                .into(),
+            max_lines: None,
+            fills_height: false,
+            letter_spacing: px(0.),
+            clickable: true,
+            focused_link: None,
+        };
+        // A character is 12 px wide, so the row breaks before "one".
+        let text = div().w(px(200.)).text_size(px(20.)).line_height(px(20.));
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        cx.draw(point(px(5.), px(7.)), size(px(500.), px(500.)), |_, _| {
+            text.child(element)
+        });
+        let area = |x, y, width, height| {
+            Some(Bounds::new(
+                point(px(x), px(y)),
+                size(px(width), px(height)),
+            ))
+        };
+        assert_eq!(drawn.link_bounds(0), area(53., 7., 48., 20.));
+        assert_eq!(drawn.link_bounds(1), area(5., 7., 192., 40.));
+        assert_eq!(drawn.link_bounds(2), None);
     }
 }

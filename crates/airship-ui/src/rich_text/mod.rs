@@ -6,7 +6,11 @@ use std::rc::Rc;
 use gpui::{
     App, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
+    StyleRefinement, Styled, Window,
+    accesskit::{Live, Rect},
+    div, hsla,
+    prelude::FluentBuilder,
+    px,
 };
 
 use crate::focus::{clickable, control_focus};
@@ -159,6 +163,7 @@ impl RenderOnce for RichText {
             .collect::<String>()
             .into();
 
+        let drawn = Drawn::default();
         let mut stops = Vec::new();
         let mut focused_link = None;
         if let Some(on_link) = &self.on_link {
@@ -170,20 +175,34 @@ impl RenderOnce for RichText {
                 }
                 let on_link = on_link.clone();
                 let target = link.target.clone();
+                let words = drawn.clone();
+                let scale = window.scale_factor();
                 let stop = div()
                     .id(id)
                     .absolute()
                     .size(px(0.))
                     .role(Role::Link)
                     .aria_label(link.text.clone())
-                    .track_focus(&focus);
+                    .track_focus(&focus)
+                    .a11y_synthetic_children(move |it| {
+                        // The words are placed by now: the text comes before its stops.
+                        if let Some(bounds) = words.link_bounds(ix) {
+                            let bounds = bounds.scale(scale);
+                            let end = bounds.bottom_right();
+                            it.parent_node().set_bounds(Rect {
+                                x0: bounds.origin.x.as_f32().into(),
+                                y0: bounds.origin.y.as_f32().into(),
+                                x1: end.x.as_f32().into(),
+                                y1: end.y.as_f32().into(),
+                            });
+                        }
+                    });
                 stops.push(clickable(stop, move |_, window, cx| {
                     on_link(&target, window, cx)
                 }));
             }
         }
 
-        let drawn = Drawn::default();
         let element = RichTextElement {
             drawn: drawn.clone(),
             text: text.clone(),
