@@ -74,7 +74,9 @@ impl VideoView {
         video.loading(window, cx);
         let watch = video.scene.upgrade().map(|scene| {
             cx.observe_in(&scene, window, |this, _, window, cx| {
-                let steps = this.screening.asked(this.video.playback(cx));
+                let wish = this.video.playback(cx);
+                let mut steps = this.screening.paused(this.video.is_held(cx), wish);
+                steps.extend(this.screening.asked(wish));
                 this.take(steps, window, cx);
             })
         });

@@ -416,6 +416,10 @@ pub struct Screening {
     is_shown: bool,
     /// What the user last did with the player itself.
     chosen: Option<bool>,
+    /// Whether the story around the video is paused.
+    is_paused: bool,
+    /// Whether the video stands still for that. The user can start it again in the player.
+    is_held: bool,
 }
 
 /// What the player last said of itself, or was asked for since. A second press on a button of the
@@ -447,6 +451,8 @@ impl Screening {
             state: None,
             is_shown: false,
             chosen: None,
+            is_paused: false,
+            is_held: false,
         }
     }
 
@@ -479,7 +485,11 @@ impl Screening {
                     return steps;
                 };
                 state.is_playing = is_playing;
-                if !self.is_shown {
+                if self.is_held && self.is_shown && is_playing && self.is_stoppable {
+                    self.is_held = false;
+                    self.chosen = Some(true);
+                    steps.push(Step::TellPlaying(true));
+                } else if self.is_held || !self.is_shown {
                     self.settle(wish, &mut steps);
                 } else if is_playing == self.plays(wish) {
                     // The player did what it was asked.
@@ -539,10 +549,23 @@ impl Screening {
         steps
     }
 
+    /// The story around the video was paused or goes on.
+    ///
+    /// The scene is not told that the video stands still, because the user did not stop it.
+    pub fn paused(&mut self, is_paused: bool, wish: VideoPlayback) -> Vec<Step> {
+        let mut steps = Vec::new();
+        if self.is_paused != is_paused {
+            self.is_paused = is_paused;
+            self.is_held = is_paused;
+            self.settle(wish, &mut steps);
+        }
+        steps
+    }
+
     /// Whether the video is to play now.
     fn plays(&self, wish: VideoPlayback) -> bool {
         let wanted = wish.is_playing.or(self.chosen);
-        self.is_shown && wanted.unwrap_or(self.settings.autoplay)
+        self.is_shown && !self.is_held && wanted.unwrap_or(self.settings.autoplay)
     }
 
     /// Asks the player for what it does not do yet.
