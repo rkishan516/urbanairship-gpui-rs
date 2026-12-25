@@ -17,6 +17,9 @@ const VERSION: &str = "automation.version";
 const SESSION: &str = "automation.session";
 /// How long the user may stay away before a return begins a new session, as on web.
 const LONGEST_BREAK_MS: u64 = 30 * 60 * 1000;
+/// How often to note that the user is still here. After a crash the break counts from the last
+/// note and so seems up to this much longer than it was. Each note is a write to the disk.
+const NOTE_EVERY_MS: u64 = 5 * 60 * 1000;
 /// What a configuration without an app version reports.
 const NO_VERSION: &str = "0.0.0";
 
@@ -158,6 +161,16 @@ impl Sessions {
         });
         self.is_stored = false;
         id
+    }
+
+    /// The user is still here. Returns when to say so again.
+    pub fn stay(&mut self, now_ms: i64) -> Option<i64> {
+        let last = self.last.as_mut()?;
+        if now_ms.abs_diff(last.last_active_ms) >= NOTE_EVERY_MS {
+            last.last_active_ms = now_ms;
+            self.is_stored = false;
+        }
+        Some(last.last_active_ms + NOTE_EVERY_MS as i64)
     }
 
     /// The user left. The break counts from here.

@@ -10,14 +10,13 @@ use super::{
     Engine,
     contact::settled,
     entry::{Entry, Stage},
-    recent::Doer,
+    recent::{Doer, Recent},
 };
 use crate::{
     experiments::Experiment,
     limits::FrequencyConstraint,
     schedule::Schedule,
     state::{ScheduleState, Transition},
-    trigger::TriggerEvent,
 };
 
 const PAYLOAD: &str = "in_app_messages";
@@ -83,17 +82,12 @@ impl Engine {
             .map(Arc::new)
     }
 
-    fn insert(
-        &mut self,
-        schedule: Arc<Schedule>,
-        info: &RemoteDataInfo,
-        recent_events: &[TriggerEvent],
-    ) {
+    fn insert(&mut self, schedule: Arc<Schedule>, info: &RemoteDataInfo, recent_events: &[Recent]) {
         let now_ms = self.core.clock.now_ms();
         let mut entry = Entry::new(schedule, info.clone(), now_ms);
         entry.apply(Transition::Update, &self.ledger, now_ms);
-        for event in recent_events {
-            entry.observe(event, &self.session, &self.ledger, now_ms);
+        for Recent { event, at_ms, .. } in recent_events {
+            entry.observe(event, *at_ms, &self.session, &self.ledger, now_ms);
         }
         self.entries.insert(entry.schedule.id.clone(), entry);
     }

@@ -221,10 +221,12 @@ impl Entry {
         Duration::from_millis(u64::try_from(now_ms - self.fired_ms()).unwrap_or(0))
     }
 
-    /// Shows `event` to the triggers that count now. Returns whether any count moved.
+    /// Shows `event`, which may have happened a while ago, to the triggers that count now.
+    /// Returns whether any count moved.
     pub fn observe(
         &mut self,
         event: &TriggerEvent,
+        happened_ms: i64,
         session: &SessionState,
         ledger: &Ledger,
         now_ms: i64,
@@ -262,12 +264,12 @@ impl Entry {
         }
         self.apply(Transition::Trigger, ledger, now_ms);
         if self.record.state == ScheduleState::Triggered {
-            self.record.firing = Some(Firing::new(trigger, event, now_ms));
+            self.record.firing = Some(Firing::new(trigger, event, happened_ms));
             for trigger in &schedule.delay.cancellation_triggers {
                 let progress = trigger.progress_from(session);
                 self.progress.insert(trigger.id.clone(), progress);
             }
-            ledger.record(self.ledger_event(LedgerEventKind::Triggered, now_ms));
+            ledger.record(self.ledger_event(LedgerEventKind::Triggered, happened_ms));
         }
         true
     }
