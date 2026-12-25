@@ -71,6 +71,9 @@ pub enum SceneEvent {
         pager: NodeId,
         is_pressed: bool,
     },
+    /// The hold that has paused the pager ends without a release, because the host has another
+    /// use for the pointer. The pages go on, and no gesture of the pager runs.
+    PagerResumed(NodeId),
     /// `index` counts into `PagerItem::accessibility_actions` of the page that
     /// is shown.
     PageAccessibilityAction {
@@ -148,6 +151,7 @@ impl SceneEvent {
             | Self::PagerSwiped { .. }
             | Self::PagerTapped { .. }
             | Self::PagerHeld { .. }
+            | Self::PagerResumed(_)
             | Self::PageAccessibilityAction { .. }
             | Self::VideoPlayingChanged { .. }
             | Self::VideoMutedChanged { .. }

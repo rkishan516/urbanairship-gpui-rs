@@ -238,6 +238,7 @@ impl SceneState {
             SceneEvent::PagerSwiped { pager, swipe } => self.swipe_pager(pager, swipe),
             SceneEvent::PagerTapped { pager, x, y } => self.tap_pager(pager, x, y),
             SceneEvent::PagerHeld { pager, is_pressed } => self.hold_pager(pager, is_pressed),
+            SceneEvent::PagerResumed(pager) => self.resume_pager(pager),
             SceneEvent::PageAccessibilityAction { pager, index } => {
                 self.run_page_accessibility_action(pager, index);
             }

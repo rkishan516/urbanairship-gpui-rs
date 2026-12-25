@@ -519,6 +519,34 @@ fn vertical_swipes_and_holds_run_gestures() {
     );
 }
 
+/// The host has taken the pointer for something else.
+#[test]
+fn a_story_goes_on_without_the_release_of_its_hold() {
+    let mut pages = pager(vec![page("one", ends_after(2.0)), plain("two")]);
+    pages["gestures"] = json!([gesture(
+        "hold",
+        json!({
+            "type": "hold",
+            "press_behavior": { "behaviors": ["pager_pause"] },
+            "release_behavior": { "behaviors": ["pager_resume", "dismiss"] },
+        })
+    )]);
+    let mut stage = Stage::new(controller(pages, vec![]));
+    let node = stage.id("pager");
+    stage.send(SceneEvent::PagerHeld {
+        pager: node,
+        is_pressed: true,
+    });
+    stage.wait(5.0);
+    assert_eq!(page_of(&stage), 0);
+    stage.take();
+    stage.send(SceneEvent::PagerResumed(node));
+    assert_eq!(stage.take(), []);
+    stage.wait(2.0);
+    assert_eq!(page_of(&stage), 1);
+    assert!(stage.scene.is_open());
+}
+
 /// Each sets a value and closes the scene. Both count, and what waits for both values runs once.
 #[test]
 fn events_of_one_press_count_together() {

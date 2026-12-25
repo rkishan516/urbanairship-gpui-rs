@@ -6,7 +6,8 @@ use super::SceneState;
 use super::outcome::{Origin, Step, Work};
 use super::protocol::Swipe;
 use crate::model::{
-    Gesture, GestureKind, NodeId, Outcome, PagerStep, SwipeDirection, TapLocation, View, ViewKind,
+    Gesture, GestureKind, NodeId, Outcome, PagerPlayback, PagerStep, SwipeDirection, TapLocation,
+    View, ViewKind,
 };
 use crate::predicate::applies;
 use crate::report::{Interaction, Report};
@@ -134,6 +135,12 @@ impl SceneState {
                     self.perform(node, gesture, release);
                 }
             }
+        }
+    }
+
+    pub(super) fn resume_pager(&mut self, node: NodeId) {
+        if let Some((_, index)) = self.pager_view(node) {
+            self.pagers[index].run_playback(PagerPlayback::Resume);
         }
     }
 

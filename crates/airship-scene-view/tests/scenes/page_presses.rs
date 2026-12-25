@@ -1,6 +1,7 @@
 //! What a press on a page is for: the page, the thing under the pointer, or both.
 
 use airship_layout::model::AirshipLayout;
+use airship_scene_view::SceneViewEvent;
 use gpui::{
     AnyView, Context, IntoElement, MouseButton, Pixels, Point, Render, TestAppContext, Window, div,
     point, prelude::*, px,
@@ -306,32 +307,75 @@ fn a_banner_that_is_dragged_takes_the_press_from_its_pages(cx: &mut TestAppConte
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The Web SDK leaves the story still for ever. That is one difference. What else the release
-/// would do is as in the Web SDK: nothing.
+/// The Web SDK runs nothing of the release. The one difference is that it leaves a story still for
+/// ever that the hold has paused.
 #[gpui::test]
 fn a_story_goes_on_when_its_banner_takes_the_press(cx: &mut TestAppContext) {
-    for (release, goes_on) in [
-        (json!(["pager_resume"]), true),
-        (json!(["pager_next"]), false),
-        (json!(["dismiss"]), false),
+    let resume = json!({ "type": "pager_playback", "command": "resume" });
+    let set =
+        json!({ "type": "state_action", "action": { "type": "set", "key": "a", "value": 1 } });
+    let act = json!({ "type": "airship_action", "actions": { "a": 1 } });
+    let next = json!({ "type": "pager_step_navigation", "direction": "next" });
+    let outcomes = json!([resume, act, set, next, { "type": "dismiss" }]);
+    let behaviors = |names: Value| json!({ "behaviors": names });
+    let (pause, none) = (json!(["pager_pause"]), json!([]));
+    for (press, release, is_still, goes_on) in [
+        (&pause, behaviors(json!(["pager_resume"])), false, true),
+        (
+            &pause,
+            behaviors(json!(["pager_toggle_pause"])),
+            false,
+            true,
+        ),
+        (
+            &pause,
+            behaviors(json!(["pager_resume", "pager_next"])),
+            false,
+            true,
+        ),
+        (
+            &pause,
+            behaviors(json!(["pager_resume", "dismiss"])),
+            false,
+            true,
+        ),
+        (&pause, json!({ "outcomes": outcomes }), false, true),
+        (&pause, behaviors(json!(["pager_next"])), false, false),
+        (&pause, behaviors(json!(["dismiss"])), false, false),
+        // This hold has not paused it.
+        (&none, behaviors(json!(["pager_pause"])), false, true),
+        (&none, behaviors(json!(["pager_toggle_pause"])), false, true),
+        (&none, behaviors(json!(["pager_resume"])), true, false),
+        (&pause, behaviors(json!(["pager_resume"])), true, false),
     ] {
         let mut cx = cx.clone();
         let hold = json!([{
             "type": "hold", "identifier": "hold",
-            "press_behavior": { "behaviors": ["pager_pause"] },
-            "release_behavior": { "behaviors": release },
+            "press_behavior": { "behaviors": press },
+            "release_behavior": release,
         }]);
         let pages = ["one", "two", "three"].map(|name| page(name, lasts(2.)));
-        let banner = low_banner(json!({ "gestures": hold }), pages.into());
-        let mut scene = Scene::settled(&mut cx, layout(&banner));
+        let still = button("still", json!({ "button_click": ["pager_pause"] }));
+        let story = tour(json!({ "gestures": hold }), pages.into(), vec![still]);
+        let mut scene = Scene::settled(&mut cx, layout(&banner("bottom", json!({}), story)));
         let middle = scene.at("panel").center();
+        if is_still {
+            scene.click("still");
+        }
         scene.take_events();
         let end = scene.pull(middle, &[(0., 0., 600), (0., 20., 60)]);
         scene.release(end);
-        assert_eq!(reported(&mut scene), [] as [&str; 0], "{release}");
+        let events = scene.take_events().into_iter();
+        let told = events.filter(|it| {
+            !matches!(it, SceneViewEvent::Report { report, .. }
+                if report.event_type() != "in_app_gesture")
+        });
+        let what = format!("{press} {release}, still: {is_still}");
+        assert_eq!(told.count(), 0, "{what}");
         scene.wait(2.);
-        assert!(!scene.is_dismissed(), "{release}");
-        assert_eq!(scene.has("two text"), goes_on, "{release}");
+        assert!(!scene.is_dismissed(), "{what}");
+        let on = if goes_on { "two text" } else { "one text" };
+        assert_eq!(shown(&mut scene), [on], "{what}");
     }
 }
 
