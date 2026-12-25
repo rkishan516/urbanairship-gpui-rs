@@ -6,7 +6,10 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::placement;
+use super::{
+    bidi::{Order, PieceKind},
+    placement,
+};
 
 const ELLIPSIS: &str = "\u{2026}";
 /// Rounding must not wrap text that was measured to fit.
@@ -75,6 +78,7 @@ pub(super) struct Mark {
 /// at least one.
 pub(super) struct Source {
     pub(super) text: SharedString,
+    pub(super) order: Order,
     pub(super) runs: Vec<Run>,
     pub(super) marks: Vec<(Range<usize>, Mark)>,
     /// How high a row without any style of its own is, and where its baseline is.
@@ -88,6 +92,7 @@ struct Segment {
     x: Pixels,
     /// Where the segment starts in the source, or `None` for the ellipsis.
     start: Option<usize>,
+    is_rtl: bool,
     line: ShapedLine,
     line_height: Pixels,
     letters: Letters,
@@ -126,7 +131,8 @@ pub struct TextPlace {
 
 /// A row of which something is selected. All places are from the top left of the text.
 pub(super) struct SelectedRow {
-    pub(super) area: Bounds<Pixels>,
+    /// From left to right. Text in two directions can be selected in more than one place.
+    pub(super) areas: Vec<Bounds<Pixels>>,
     /// All its words in the colour of a selection, with the place where their baseline starts.
     pub(super) words: Vec<(Point<Pixels>, ShapedLine)>,
 }
@@ -134,6 +140,27 @@ pub(super) struct SelectedRow {
 struct BrokenRow {
     range: Range<usize>,
     width: Pixels,
+}
+
+impl Segment {
+    /// Where the edge before a byte of the segment's text is in the row.
+    fn x_at(&self, index: usize) -> Pixels {
+        if !self.is_rtl {
+            return self.x + self.line.x_for_index(index);
+        }
+        let glyphs = self.line.runs.iter().flat_map(|run| run.glyphs.iter());
+        let before = glyphs.filter(|glyph| glyph.index < index);
+        let left = before.map(|glyph| glyph.position.x).reduce(Pixels::min);
+        self.x + left.unwrap_or(self.line.width())
+    }
+
+    /// The left and the right end of a part of the source in the row.
+    fn extent(&self, range: &Range<usize>) -> Option<(Pixels, Pixels)> {
+        let start = self.start?;
+        let part = overlap(range, &(start..start + self.line.len()))?;
+        let (a, b) = (self.x_at(part.start - start), self.x_at(part.end - start));
+        Some((a.min(b), a.max(b)))
+    }
 }
 
 impl Flow {
@@ -272,17 +299,14 @@ impl Flow {
         let mut found = Vec::new();
         for row in &self.rows {
             for segment in &row.segments {
-                let Some(start) = segment.start else { continue };
-                let covered = start..start + segment.line.len();
                 for run in &source.runs {
-                    let (Some(link), Some(part)) = (run.link, overlap(&run.range, &covered)) else {
+                    let (Some(link), Some((left, right))) = (run.link, segment.extent(&run.range))
+                    else {
                         continue;
                     };
-                    let from = segment.line.x_for_index(part.start - start);
-                    let to = segment.line.x_for_index(part.end - start);
                     let (top, height) = top_and_height(row, segment);
-                    let origin = point(row.indent + segment.x + from.min(to), top);
-                    let extent = size((to - from).abs(), height);
+                    let origin = point(row.indent + left, top);
+                    let extent = size(right - left, height);
                     found.push((link, Bounds::new(origin, extent)));
                 }
             }
@@ -313,8 +337,7 @@ impl Flow {
         for segment in &row.segments {
             let Some(start) = segment.start else { continue };
             for (ix, character) in segment.line.text.grapheme_indices(true) {
-                let at = |index| segment.x + segment.line.x_for_index(index);
-                let (left, right) = (at(ix), at(ix + character.len()));
+                let (left, right) = (segment.x_at(ix), segment.x_at(ix + character.len()));
                 if is_in_row && x >= left.min(right) && x < left.max(right) {
                     place.under = Some(start + ix);
                 }
@@ -350,33 +373,46 @@ impl Flow {
             }
             let part = part.unwrap_or(row.range.end..row.range.end);
             let shown = || row.segments.iter().filter_map(|it| Some((it.start?, it)));
-            let words_end = shown().next_back();
-            let words_end = words_end.map_or(row.range.start, |(start, it)| start + it.line.len());
+            let words_end = shown().map(|(start, it)| start + it.line.len()).max();
+            let words_end = words_end.unwrap_or(row.range.start);
             let is_cut = row.segments.iter().any(|it| it.start.is_none());
-            // Where a character starts, in the words or in the spaces after them.
-            let x = |at: usize| {
-                let segment = shown().find(|(start, it)| at <= start + it.line.len());
-                match segment {
-                    Some((start, it)) => it.x + it.line.x_for_index(at.max(start) - start),
-                    None if is_cut => shown()
-                        .next_back()
-                        .map_or(px(0.), |(_, it)| it.x + it.line.width()),
-                    None => row.width + source.width(words_end..at, window),
+            let extents = row.segments.iter().filter_map(|it| it.extent(&part));
+            let mut extents: Vec<_> = extents.collect();
+            if !is_cut && (breaks_line || part.end > words_end) {
+                // The spaces and the break are after the words, which is on their left in a
+                // paragraph from right to left.
+                let blanks = |at: usize| source.width(words_end..at.max(words_end), window);
+                let near = blanks(part.start);
+                let mut far = blanks(part.end);
+                if breaks_line {
+                    far += source.line_break_width(row.range.end, window);
                 }
-            };
-            let mut right = x(part.end);
-            if breaks_line && !is_cut {
-                right += source.line_break_width(row.range.end, window);
+                if source.order.is_rtl {
+                    extents.insert(0, (-far, -near));
+                } else {
+                    extents.push((row.width + near, row.width + far));
+                }
             }
-            let left = x(part.start).min(right);
-            let origin = point(row.indent + left, row.y);
-            let extent = size(right - left, row.height);
+            let mut areas: Vec<Bounds<Pixels>> = Vec::new();
+            for (left, right) in extents {
+                let left = row.indent + left;
+                let right = row.indent + right;
+                match areas.last_mut() {
+                    Some(last) if (left - last.right()).abs() < px(0.01) => {
+                        last.size.width = right - last.left();
+                    }
+                    _ => areas.push(Bounds::new(
+                        point(left, row.y),
+                        size(right - left, row.height),
+                    )),
+                }
+            }
             let words = shown().map(|(start, segment)| {
                 let line = source.recolored(segment, start, color, window);
                 (row.baseline_of(segment), line)
             });
             found.push(SelectedRow {
-                area: Bounds::new(origin, extent),
+                areas,
                 words: words.collect(),
             });
         }
@@ -426,28 +462,45 @@ impl Source {
     fn shape(&self, range: Range<usize>, window: &Window) -> Vec<Segment> {
         let mut segments = Vec::new();
         let mut x = px(0.);
-        let mut runs = self
-            .runs
-            .iter()
-            .filter_map(|run| Some((run, overlap(&run.range, &range)?)))
-            .peekable();
-        while let Some((first, mut part)) = runs.next() {
-            let mut styles = vec![TextRun {
-                len: part.len(),
-                ..first.style.clone()
-            }];
-            let is_alike = |run: &Run| (run.font_size, run.raise) == (first.font_size, first.raise);
-            while let Some((run, next)) = runs.next_if(|(run, _)| is_alike(run)) {
-                styles.push(TextRun {
-                    len: next.len(),
-                    ..run.style.clone()
-                });
-                part.end = next.end;
-            }
-            let text = SharedString::from(self.text[part.clone()].to_owned());
-            let segment = shape_segment(text, Some(part.start), first, &styles, x, window);
+        let mut push = |text: &str, start: usize, first: &Run, styles: &[TextRun], is_rtl| {
+            let text = SharedString::from(text.to_owned());
+            let mut segment = shape_segment(text, Some(start), first, styles, x, window);
+            segment.is_rtl = is_rtl;
             x += segment.line.width();
             segments.push(segment);
+        };
+        for piece in self.order.pieces(&self.text, range) {
+            let runs = self.runs.iter();
+            let runs = runs.filter_map(|run| Some((run, overlap(&run.range, &piece.range)?)));
+            let style = |run: &Run, len| TextRun {
+                len,
+                ..run.style.clone()
+            };
+            if piece.kind != PieceKind::LeftToRight {
+                // GPUI finds the colours of a line from left to right, so each style is a line.
+                for (run, part) in runs.collect::<Vec<_>>().into_iter().rev() {
+                    let styles = [style(run, part.len())];
+                    let start = part.start;
+                    match piece.kind {
+                        PieceKind::Mark(mark) => {
+                            push(mark.encode_utf8(&mut [0; 4]), start, run, &styles, false);
+                        }
+                        _ => push(&self.text[part], start, run, &styles, true),
+                    }
+                }
+                continue;
+            }
+            let mut runs = runs.peekable();
+            while let Some((first, mut part)) = runs.next() {
+                let mut styles = vec![style(first, part.len())];
+                let is_alike =
+                    |run: &Run| (run.font_size, run.raise) == (first.font_size, first.raise);
+                while let Some((run, next)) = runs.next_if(|(run, _)| is_alike(run)) {
+                    styles.push(style(run, next.len()));
+                    part.end = next.end;
+                }
+                push(&self.text[part.clone()], part.start, first, &styles, false);
+            }
         }
         segments
     }
@@ -468,10 +521,17 @@ impl Source {
                 len: ELLIPSIS.len(),
                 ..run.style.clone()
             };
-            let ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, window);
-            let fits = width.is_none_or(|width| x + ellipsis.line.width() <= width + TOLERANCE);
+            let mut ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, window);
+            let room = ellipsis.line.width();
+            let fits = width.is_none_or(|width| x + room <= width + TOLERANCE);
             if fits || kept.is_empty() {
-                segments.push(ellipsis);
+                if self.order.is_rtl {
+                    ellipsis.x = px(0.);
+                    segments.iter_mut().for_each(|it| it.x += room);
+                    segments.insert(0, ellipsis);
+                } else {
+                    segments.push(ellipsis);
+                }
                 return segments;
             }
             let last = self.text[kept.clone()].graphemes(true).next_back();
@@ -492,26 +552,30 @@ impl Source {
     ) -> Vec<PaintQuad> {
         let shown = segments.iter().filter_map(|it| Some((it.start?, it)));
         let shown: Vec<_> = shown.collect();
-        let words_end = shown
-            .last()
-            .map_or(row.start, |(start, it)| start + it.line.len());
+        let words_end = shown.iter().map(|(start, it)| start + it.line.len()).max();
+        let words_end = words_end.unwrap_or(row.start);
         let is_cut = shown.len() < segments.len();
         let mark_in = |(extent, mark): &(Range<usize>, Mark)| {
             let covered = overlap(extent, &row)?;
-            let parts = shown.iter().filter_map(|(start, segment)| {
-                let part = overlap(&covered, &(*start..start + segment.line.len()))?;
-                let x = |at| segment.x + segment.line.x_for_index(at - start);
-                Some((x(part.start), x(part.end), segment))
+            let parts = shown.iter().filter_map(|(_, segment)| {
+                let (left, right) = segment.extent(&covered)?;
+                Some((left, right, segment))
             });
-            let (left, mut right, largest) = parts.reduce(|a, b| {
+            let (mut left, mut right, largest) = parts.reduce(|a, b| {
                 let is_larger = b.2.line.font_size > a.2.line.font_size;
                 let largest = if is_larger { b.2 } else { a.2 };
                 (a.0.min(b.0), a.1.max(b.1), largest)
             })?;
             if covered.end > words_end {
-                right = width_of(segments);
-                if !is_cut {
-                    right += self.width(words_end..covered.end, window);
+                let blanks = if is_cut {
+                    px(0.)
+                } else {
+                    self.width(words_end..covered.end, window)
+                };
+                if self.order.is_rtl {
+                    left = -blanks;
+                } else {
+                    right = width_of(segments) + blanks;
                 }
             }
             let bounds = Bounds::new(
@@ -521,11 +585,16 @@ impl Source {
             let radius = |is_end| if is_end { mark.radius } else { px(0.) };
             let start = radius(covered.start == extent.start);
             let end = radius(covered.end == extent.end);
+            let (on_left, on_right) = if self.order.is_rtl {
+                (end, start)
+            } else {
+                (start, end)
+            };
             let corners = Corners {
-                top_left: start,
-                bottom_left: start,
-                top_right: end,
-                bottom_right: end,
+                top_left: on_left,
+                bottom_left: on_left,
+                top_right: on_right,
+                bottom_right: on_right,
             };
             let corners = corners.clamp_radii_for_quad_size(bounds.size);
             Some(fill(bounds, mark.color).corner_radii(corners))
@@ -667,6 +736,7 @@ fn shape_segment(
     Segment {
         x,
         start,
+        is_rtl: false,
         line_height: run.line_height,
         letters,
         baseline: letters.baseline(run.line_height, window),

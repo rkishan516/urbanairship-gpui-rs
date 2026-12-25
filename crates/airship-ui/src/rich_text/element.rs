@@ -14,6 +14,7 @@ use gpui::{
 
 use super::{
     LinkPress, SpanStyle, TextSpan,
+    bidi::Order,
     layout::{Flow, Mark, Run, Source, TextPlace},
     placement,
 };
@@ -88,6 +89,8 @@ pub(super) struct RichTextElement {
     pub(super) max_lines: Option<usize>,
     pub(super) fills_height: bool,
     pub(super) letter_spacing: Pixels,
+    /// Whether the paragraph runs from right to left.
+    pub(super) is_rtl: bool,
     /// The press on a link, if links can be clicked.
     pub(super) link_press: Option<Entity<Option<LinkPress>>>,
     pub(super) selection: Option<TextSelection>,
@@ -120,6 +123,7 @@ impl RichTextElement {
         }
         Source {
             text: self.text.clone(),
+            order: Order::of(&self.text, self.is_rtl),
             runs,
             marks: self.marks(base.background_color),
             line_height,
@@ -550,23 +554,32 @@ fn paint_selected(
     };
     let mut top = all.top();
     for row in &rows {
-        let area = row.area + origin;
-        for mask in [
-            within(top, area.top(), all.left(), all.right()),
-            within(area.top(), area.bottom(), all.left(), area.left()),
-            within(area.top(), area.bottom(), area.right(), all.right()),
-        ] {
+        let areas: Vec<_> = row.areas.iter().map(|area| *area + origin).collect();
+        let Some(area) = areas.first() else {
+            continue;
+        };
+        let (row_top, row_bottom) = (area.top(), area.bottom());
+        let mut others = vec![within(top, row_top, all.left(), all.right())];
+        let mut left = all.left();
+        for area in &areas {
+            others.push(within(row_top, row_bottom, left, area.left()));
+            left = area.right();
+        }
+        others.push(within(row_top, row_bottom, left, all.right()));
+        for mask in others {
             window.with_content_mask(Some(mask), |window| {
                 words.iter().for_each(|it| paint_words(*it, window, cx));
             });
         }
-        window.paint_quad(fill(area, selection.background));
-        window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-            for (at, line) in &row.words {
-                paint_words((origin + *at, line), window, cx);
-            }
-        });
-        top = area.bottom();
+        for area in areas {
+            window.paint_quad(fill(area, selection.background));
+            window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                for (at, line) in &row.words {
+                    paint_words((origin + *at, line), window, cx);
+                }
+            });
+        }
+        top = row_bottom;
     }
     let rest = within(top, all.bottom(), all.left(), all.right());
     window.with_content_mask(Some(rest), |window| {
@@ -598,6 +611,7 @@ mod tests {
             max_lines: None,
             fills_height: false,
             letter_spacing: px(0.),
+            is_rtl: false,
             raised: px(0.),
             link_press: None,
             selection: None,

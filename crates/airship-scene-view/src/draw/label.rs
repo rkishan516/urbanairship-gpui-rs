@@ -112,8 +112,11 @@ impl SceneView {
         let layout = self.text_style(appearance, cx).flex().items_center();
         let layout = match appearance.alignment {
             Some(TextAlignment::Center) | None => layout.justify_center(),
-            Some(TextAlignment::End) => layout.justify_end(),
-            Some(TextAlignment::Start) => layout.justify_start(),
+            // GPUI's start is the left side also in a reversed row.
+            Some(side) => match (side == TextAlignment::End) != self.is_rtl() {
+                true => layout.justify_end(),
+                false => layout.justify_start(),
+            },
         };
         if self.is_rtl() {
             layout.flex_row_reverse()
@@ -141,6 +144,7 @@ impl SceneView {
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
             .letter_spacing(self.letter_spacing(content.appearance))
+            .right_to_left(self.is_rtl())
             .focus_ring(FocusRing::Auto);
         let mut aside = None;
         match words_of {

@@ -1,10 +1,11 @@
 //! Where the words of a label and of a button are drawn.
 
+use airship_layout::environment::LayoutDirection;
 use gpui::{Hsla, Modifiers, MouseButton, TestAppContext, point, px, rgb};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{Host, Scene, full};
 
 fn appearance(alignment: Option<&str>) -> Value {
     let mut appearance = json!({
@@ -92,6 +93,60 @@ fn rows_in_a_button_that_state_no_alignment_are_in_the_middle(cx: &mut TestAppCo
             "{left} to {right} of {width}"
         );
     }
+}
+
+/// A label in a scene that is laid out from right to left.
+fn from_the_right(cx: &mut TestAppContext, label: Value) -> Scene<'_> {
+    Scene::with(cx, full(column(vec![label])), Host::default(), |options| {
+        options.environment.direction = LayoutDirection::RightToLeft;
+    })
+}
+
+#[gpui::test]
+fn from_right_to_left_a_row_starts_at_the_right(cx: &mut TestAppContext) {
+    let mut scene = from_the_right(cx, underlined(Some("start")));
+    let (left, right, width) = line(&mut scene);
+    assert!(
+        left > width / 2. && width - right <= 1.,
+        "start: {left} to {right}"
+    );
+
+    let mut scene = from_the_right(cx, underlined(Some("end")));
+    let (left, right, width) = line(&mut scene);
+    assert!(left <= 1. && right < width / 2., "end: {left} to {right}");
+
+    let mut scene = from_the_right(cx, underlined(None));
+    let (left, right, width) = line(&mut scene);
+    assert!(
+        (left - (width - right)).abs() <= 1.,
+        "none: {left} to {right} of {width}"
+    );
+
+    let mut scene = from_the_right(cx, long(None));
+    let width = scene.at("panel").size.width.as_f32();
+    let rows = rows(&mut scene);
+    assert!(
+        rows.len() > 1 && rows.iter().all(|it| width - it.1 <= 1.),
+        "{rows:?} of {width}"
+    );
+}
+
+/// A browser moves the full stop of an English sentence to the left there.
+#[gpui::test]
+fn from_right_to_left_the_mark_at_the_end_of_a_text_is_at_its_left(cx: &mut TestAppContext) {
+    let label = json!({
+        "type": "label", "text": "Read [this](https://example.com).",
+        "text_appearance": {
+            "font_size": 20, "color": hex("#000000"), "alignment": "start",
+        },
+        "markdown": { "appearance": { "anchor": { "styles": ["underlined"] } } },
+    });
+    let mut scene = from_the_right(cx, label);
+    let (left, right, width) = line(&mut scene);
+    assert!(
+        width - right <= 1. && width - left < 5. * 12.,
+        "{left} to {right} of {width}"
+    );
 }
 
 #[gpui::test]
