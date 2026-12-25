@@ -1,6 +1,7 @@
 //! Turns the views of a scene into elements.
 
 mod backdrop;
+mod blend;
 mod button;
 mod choice;
 mod container;

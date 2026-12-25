@@ -4,10 +4,11 @@ use airship_layout::model::{
     Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
 };
 use gpui::{
-    AlignSelf, AnyElement, BoxShadow, Context, KeyDownEvent, ScrollHandle, StyleRefinement, Window,
-    div, point, prelude::*, px,
+    AlignSelf, AnyElement, BoxShadow, Context, KeyDownEvent, Pixels, ScrollHandle, StyleRefinement,
+    Window, div, point, prelude::*, px,
 };
 
+use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Shrink, Sides, Slot};
@@ -192,6 +193,15 @@ impl SceneView {
             spread_radius: px(2.),
             inset: true,
         };
+        let along = move |offset: gpui::Point<Pixels>| {
+            if is_vertical { offset.y } else { offset.x }
+        };
+        let travel = Travel {
+            way: if is_vertical { Way::Down } else { Way::Right },
+            gone: -along(handle.offset()),
+            range: along(handle.max_offset()),
+        };
+        let layers = handle.clone();
         let region = div()
             .id(part_id(view.id, "scroll"))
             .flex()
@@ -218,8 +228,13 @@ impl SceneView {
                 }
             })
             .children(child);
-        let mut children = self.draw_backdrops(view.id, &scroll.backgrounds, inside, cx);
+        let mut children =
+            self.draw_backdrops_along(view.id, &scroll.backgrounds, inside, Some(travel), cx);
         children.push(region.into_any_element());
+        if backdrop::moves(&scroll.backgrounds) {
+            let range = move || along(layers.max_offset());
+            children.push(backdrop::draw_again_if(move || range() != travel.range));
+        }
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)

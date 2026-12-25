@@ -82,7 +82,8 @@ Without one:
 | Pager with an `auto` height | as high as the current page |
 | Text | no kerning control. Raised and lowered text is only smaller. A highlight has square corners. |
 | Generic font names | `serif` and `monospace` become a common font of the system, `sans-serif` the font of the window |
-| Images | no blend modes and no parallax. An image in its natural size is cut at a box of known height, and else shrinks to the width of its parent. |
+| Images | An image in its natural size is cut at a box of known height, and else shrinks to the width of its parent. |
+| Layers of `backgrounds` | Plain colours mix with their `blend_mode` as CSS defines the modes. A blend mode is not applied where a gradient or an image is among the layers that mix, and the layer covers what is below. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
 | Gradients | several stops are layers of two colours each. A radial one is a drawn image. |
 | Explode transition | fades and comes a little out of its corner, without scaling |
 | Orientation lock | ignored, as on the web |

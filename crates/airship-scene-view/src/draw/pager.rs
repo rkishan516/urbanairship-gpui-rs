@@ -9,6 +9,7 @@ use gpui::{
     point, prelude::*, px, relative,
 };
 
+use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
 use crate::presentation::ease;
 use crate::scene_view::{Press, SceneView, Wheel};
@@ -75,12 +76,14 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let inside = self.inside(view, slot);
-        let mut children = self.draw_backdrops(view.id, &pager.backgrounds, inside, cx);
         let position = self.state.pager(view.id);
         let page = position.as_ref().map_or(0, |it| it.page);
         let place = position.as_ref().map_or(0, |it| it.index);
         let count = position.as_ref().map_or(0, |it| it.path.len());
         let (offset, other) = self.move_pages(view.id, (page, place), window, cx);
+        let travel = self.travel_of_pages(view.id, place, count, offset);
+        let mut children =
+            self.draw_backdrops_along(view.id, &pager.backgrounds, inside, Some(travel), cx);
         // Pages on their way meet with square corners. The corners of the pager
         // cut them where they pass.
         let is_moving = offset != px(0.) || other.is_some();
@@ -103,7 +106,7 @@ impl SceneView {
             .min_h_0()
             .w_full()
             .when(inside.height.is_known(), |pages| pages.h_full())
-            .child(measure(area));
+            .child(measure(area, backdrop::moves(&pager.backgrounds)));
         if let Some((other, at)) = other
             && let Some(item) = pager.items.get(other)
         {
@@ -210,6 +213,29 @@ impl SceneView {
         focus.clone()
     }
 
+    /// How far the pages have gone from the first one, a width for each page.
+    fn travel_of_pages(
+        &mut self,
+        node: NodeId,
+        place: usize,
+        count: usize,
+        offset: Pixels,
+    ) -> Travel {
+        let width = self.pagers.entry(node).or_default().area.get().size.width;
+        // Pages go to the left for the next one, and to the right where reading
+        // goes from right to left.
+        let (way, back) = if self.is_rtl() {
+            (Way::Left, -offset)
+        } else {
+            (Way::Right, offset)
+        };
+        Travel {
+            way,
+            gone: width * place as f32 - back,
+            range: width * count.saturating_sub(1) as f32,
+        }
+    }
+
     /// How far the page is from its place right now, and the page next to it
     /// with its own distance.
     fn move_pages(
@@ -304,8 +330,15 @@ fn listen_for_gestures(
         }))
 }
 
-fn measure(area: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
-    canvas(move |bounds, _, _| area.set(bounds), |_, _, _, _| {})
+/// Keeps where the pager is. With `layers_move` it draws the pager once more
+/// when it got another width, for which its layers are not drawn yet.
+fn measure(area: Rc<Cell<Bounds<Pixels>>>, layers_move: bool) -> impl IntoElement {
+    let keep = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
+        if area.replace(bounds).size.width != bounds.size.width && layers_move {
+            window.request_animation_frame();
+        }
+    };
+    canvas(keep, |_, _, _, _| {})
         .absolute()
         .top_0()
         .left_0()
