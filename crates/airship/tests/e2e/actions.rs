@@ -385,6 +385,20 @@ async fn a_path_the_router_refuses_is_opened_by_the_sdk() {
 }
 
 #[tokio::test]
+async fn a_relative_url_starts_from_the_address_of_the_app() {
+    let app = App::registered().await;
+    let page = "https://tidewater.example/app/home".parse().unwrap();
+    app.airship.set_url(&page);
+    app.click(json!({ "open_external_url_action": "deals?id=1" }))
+        .await;
+    assert_eq!(
+        app.host.did(),
+        ["opened https://tidewater.example/app/deals?id=1"]
+    );
+    app.finish().await;
+}
+
+#[tokio::test]
 async fn a_relative_url_that_the_router_leaves_is_opened_from_its_base() {
     let app = App::registered().await;
     let went = Arc::default();

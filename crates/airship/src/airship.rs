@@ -289,12 +289,14 @@ impl Airship {
         self.0.analytics.clear_screen().await
     }
 
-    /// Where the user is, for automations that wait for a URL. Every custom event without an
+    /// Where the user is, for automations that wait for a URL. A relative URL that the SDK opens
+    /// starts from this address, unless the navigation handler has a base of its own. Every custom event without an
     /// interaction id also carries this address to Airship, with its query and fragment, as it
     /// carries the address of the page on the web.
     pub fn set_url(&self, url: &Url) {
         self.0.analytics.set_url(url.as_str());
         self.0.in_app.set_url(url);
+        self.0.links.set_page(url);
     }
 
     /// Asked first whenever the SDK opens a URL. What it refuses goes to the

@@ -5,7 +5,7 @@ use std::{fmt, sync::Arc};
 use airship_core::{Error, Result};
 use async_trait::async_trait;
 use parking_lot::RwLock;
-use url::Url;
+use url::{ParseError, Url};
 
 /// Schemes the SDK may hand to the operating system. Others could start any program the user has
 /// installed, so only a [`NavigationHandler`] gets to see them.
@@ -16,11 +16,16 @@ const EXTERNAL_SCHEMES: [&str; 5] = ["http", "https", "mailto", "tel", "sms"];
 pub trait NavigationHandler: Send + Sync + 'static {
     /// Returns false to have the URL opened outside the app.
     ///
+    /// A relative URL arrives whole once the app has told [`Airship::set_url`] where the user is.
+    /// It arrives as it is without that, or if this handler has a [`base_url`](Self::base_url).
+    ///
+    /// [`Airship::set_url`]: crate::Airship::set_url
     /// `is_user_interaction` is false when nobody clicked, as with an automation's actions.
     async fn open_url(&self, url: &str, is_user_interaction: bool) -> bool;
 
-    /// The address that a relative URL starts from when it is opened outside the app, as it starts
-    /// from the page on the web. Without one, a relative URL cannot be opened there.
+    /// The address that a relative URL starts from when it is opened outside the app, in place of
+    /// the one from [`Airship::set_url`](crate::Airship::set_url). Without either, a relative URL
+    /// cannot be opened there.
     fn base_url(&self) -> Option<&Url> {
         None
     }
@@ -158,6 +163,7 @@ pub(crate) struct Links(Arc<Inner>);
 
 struct Inner {
     handler: RwLock<Option<Arc<dyn NavigationHandler>>>,
+    page: RwLock<Option<Url>>,
     host: Arc<dyn AppHost>,
 }
 
@@ -165,6 +171,7 @@ impl Links {
     pub fn new(host: Arc<dyn AppHost>) -> Self {
         Self(Arc::new(Inner {
             handler: RwLock::default(),
+            page: RwLock::default(),
             host,
         }))
     }
@@ -173,18 +180,37 @@ impl Links {
         *self.0.handler.write() = handler;
     }
 
+    /// Where the user is.
+    pub fn set_page(&self, url: &Url) {
+        *self.0.page.write() = Some(url.clone());
+    }
+
     pub fn host(&self) -> &dyn AppHost {
         &*self.0.host
     }
 
+    /// The whole URL for a relative one, if the app has said where the user is.
+    fn from_page(&self, url: &str) -> Option<String> {
+        if Url::parse(url) != Err(ParseError::RelativeUrlWithoutBase) {
+            return None;
+        }
+        let page = self.0.page.read();
+        page.as_ref()?.join(url).ok().map(String::from)
+    }
+
     pub async fn open(&self, url: &str, is_user_interaction: bool) -> Result<()> {
         let handler = self.0.handler.read().clone();
+        let base = handler.as_ref().and_then(|handler| handler.base_url());
+        let from_page = match base {
+            Some(_) => None,
+            None => self.from_page(url),
+        };
+        let url = from_page.as_deref().unwrap_or(url);
         if let Some(handler) = &handler
             && handler.open_url(url, is_user_interaction).await
         {
             return Ok(());
         }
-        let base = handler.as_ref().and_then(|handler| handler.base_url());
         let url = Url::options().base_url(base).parse(url).map_err(|error| {
             let url = without_query(url);
             Error::InvalidValue(format!("cannot open {url:?}: {error}"))
@@ -274,6 +300,69 @@ mod tests {
             assert!(text.contains("/orders/17"), "{text}");
             assert!(!text.contains("token") && !text.contains("pay"), "{text}");
         }
+    }
+
+    /// Notes where a URL went: into the app, or outside.
+    #[derive(Default)]
+    struct Places(Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl AppHost for Places {
+        async fn open_url(&self, url: &Url) -> Result<()> {
+            self.0.lock().push(format!("outside {url}"));
+            Ok(())
+        }
+    }
+
+    /// An app that takes what is not a web page.
+    struct App(Arc<Places>);
+
+    #[async_trait]
+    impl NavigationHandler for App {
+        async fn open_url(&self, url: &str, _is_user_interaction: bool) -> bool {
+            self.0.0.lock().push(format!("app {url}"));
+            !url.starts_with("https:")
+        }
+    }
+
+    #[tokio::test]
+    async fn a_relative_url_starts_from_the_address_the_app_has_set() {
+        let places = Arc::new(Places::default());
+        let links = Links::new(places.clone());
+        links.set_handler(Some(Arc::new(App(places.clone()))));
+        let went = async |url: &str| {
+            links.open(url, true).await.expect("someone takes it");
+            std::mem::take(&mut *places.0.lock())
+        };
+        assert_eq!(went("deals?id=1").await, ["app deals?id=1"]);
+
+        links.set_page(&Url::parse("https://ferry.example/app/home#top").expect("page"));
+        for (url, whole) in [
+            ("deals?id=1", "https://ferry.example/app/deals?id=1"),
+            ("/deals", "https://ferry.example/deals"),
+            ("//other.example/x", "https://other.example/x"),
+            ("https://other.example", "https://other.example"),
+        ] {
+            let outside = Url::parse(whole).expect("a whole URL");
+            let expected = [format!("app {whole}"), format!("outside {outside}")];
+            assert_eq!(went(url).await, expected, "{url}");
+        }
+        assert_eq!(went("ferry:cart").await, ["app ferry:cart"]);
+
+        links.set_handler(None);
+        assert_eq!(
+            went("/deals").await,
+            ["outside https://ferry.example/deals"]
+        );
+
+        let base = Url::parse("https://ferry.example/app").expect("base url");
+        let router = RouterNavigation::new(base, |_| async { Err::<(), _>("no such page") });
+        links.set_handler(Some(Arc::new(router)));
+        links.set_page(&Url::parse("https://elsewhere.example/").expect("page"));
+        assert_eq!(
+            went("/deals").await,
+            ["outside https://ferry.example/deals"]
+        );
     }
 
     #[tokio::test]
