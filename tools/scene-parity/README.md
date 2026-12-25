@@ -358,6 +358,7 @@ In `compare.json`, `share` is the share of the pixels that differ, `mean` and `m
 | `only_reference`, `only_candidate` | visible nodes without a partner |
 | `hidden_only_reference`, `hidden_only_candidate` | hidden nodes without a partner |
 | `left_out` | nodes of a kind that the other tree says it leaves out |
+| `rings` | boxes without a fill that lie by the same 1 to 5 pixels around another node, as a focus ring does. Only the tree of `scene_shot` has them, so the verdict leaves them out and `compare.py` judges the ring |
 | `in_neither` | the kinds that both trees leave out. A scene may show them, and `treediff.py` cannot know |
 | `kinds_not_told` | pairs whose kinds differ because one tree cannot tell them apart |
 | `not_compared` | how often only one of the trees knew a member |

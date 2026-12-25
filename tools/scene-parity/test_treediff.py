@@ -398,6 +398,32 @@ class Trees(unittest.TestCase):
         self.assertEqual([lone["x"] for lone in report["only_candidate"]], [20])
         self.assertEqual([lone["x"] for lone in report["hidden_only_reference"]], [500])
 
+    def test_a_focus_ring_is_listed_and_left_to_compare_py(self):
+        """Only the tree of scene_shot has the boxes of a ring."""
+        def around(room, **members):
+            return node("container", None, 80 - room, 440 - room, 320 + 2 * room, 48 + 2 * room,
+                        radius=4, **members)
+
+        plain = modal()
+        for name, boxes, code, rings in (
+            ("a ring", [around(2), around(1)], 0, 2),
+            ("a filled box", [around(2, background="#ff0000ff")], 1, 0),
+            ("the border of a container",
+             [around(2, border={"width": 1, "color": "#000000ff"})], 1, 0),
+            ("a box further out", [around(9)], 1, 0),
+            ("a box that lies askew", [{**around(4), "x": 80}], 1, 0),
+        ):
+            for ringed_is in ("candidate", "reference"):
+                with self.subTest(name=name, ringed_is=ringed_is):
+                    sides = [plain, tree(*plain["nodes"], *boxes)]
+                    found, report, err = self.diff(
+                        *(sides if ringed_is == "candidate" else reversed(sides))
+                    )
+
+                    self.assertEqual(found, code, err)
+                    self.assertEqual(len(report["rings"]), rings)
+                    self.assertEqual("focus ring" in err, bool(rings))
+
     def test_the_box_at_the_place_of_a_label_is_the_background_of_the_label(self):
         behind = modal()["nodes"][1]
         plain = node("label", "Everything counts", 80, 200, 200, 24)
