@@ -88,7 +88,8 @@ impl ScrollArea {
         self
     }
 
-    /// Whether text runs from right to left, which puts the bar on the left.
+    /// Whether text runs from right to left. That puts a vertical bar on the left, and a row
+    /// starts at its right end.
     pub fn rtl(mut self, is_rtl: bool) -> Self {
         self.is_rtl = is_rtl;
         self
@@ -163,7 +164,11 @@ impl ScrollArea {
     ) {
         // One of an element before this area.
         let earlier = window.take_autoscroll();
+        let gone = self.state.0.gone(self.axis);
         region.prepaint(window, cx);
+        if self.is_rtl && !self.is_vertical() {
+            self.state.0.hold_end(self.axis, gone);
+        }
         // From here on and not from the region, as the content is in this element.
         window.set_focus_handle(&self.state.0.focus, cx);
         let offset = self.state.0.handle.offset();

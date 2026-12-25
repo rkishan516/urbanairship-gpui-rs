@@ -230,7 +230,7 @@ impl SceneView {
 
     fn background_picture(&self, node: NodeId, media: &BackgroundMedia) -> Picture {
         let url = self.state.background_url(node, media).to_owned();
-        Picture::new(url, media.media_fit, media.position, self.is_rtl())
+        Picture::behind(url, media.media_fit, media.position, self.is_rtl())
     }
 
     fn draw_gradient(&mut self, key: (NodeId, usize), gradient: &Gradient) -> AnyElement {

@@ -574,15 +574,10 @@ fn marks(icon: IconName) -> &'static [Mark] {
     }
 }
 
-/// Icons that point along the reading direction.
+/// Whether an icon is mirrored where text runs from right to left. As in the Web SDK, the
+/// two arrows are not.
 fn follows_reading_direction(icon: IconName) -> bool {
-    matches!(
-        icon,
-        IconName::ForwardArrow
-            | IconName::BackArrow
-            | IconName::ChevronForward
-            | IconName::ChevronBackward
-    )
+    matches!(icon, IconName::ChevronForward | IconName::ChevronBackward)
 }
 
 /// An icon with its colour, and what sets it apart when it is drawn.
@@ -808,6 +803,18 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn only_a_chevron_turns_where_text_runs_from_right_to_left() {
+        let turning: Vec<_> = IconName::ALL
+            .iter()
+            .filter(|icon| follows_reading_direction(**icon))
+            .collect();
+        assert_eq!(
+            turning,
+            [&IconName::ChevronForward, &IconName::ChevronBackward]
+        );
     }
 
     #[test]

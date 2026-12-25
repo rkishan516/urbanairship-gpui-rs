@@ -26,7 +26,14 @@ pub(super) struct Picture {
 }
 
 impl Picture {
-    pub fn new(url: String, fit: MediaFit, position: Option<Position>, is_rtl: bool) -> Self {
+    /// A picture with a place of its own. Its position is not mirrored where text runs from
+    /// right to left, as in the Web SDK.
+    pub fn new(url: String, fit: MediaFit, position: Option<Position>) -> Self {
+        Self::behind(url, fit, position, false)
+    }
+
+    /// A picture in the background of a view.
+    pub fn behind(url: String, fit: MediaFit, position: Option<Position>, is_rtl: bool) -> Self {
         let position = position.unwrap_or(Position {
             horizontal: HorizontalPosition::Center,
             vertical: VerticalPosition::Center,
@@ -158,7 +165,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let url = self.state.image_url(image).to_owned();
-        let picture = Picture::new(url, image.media_fit, image.position, self.is_rtl());
+        let picture = Picture::new(url, image.media_fit, image.position);
         let scale = image.scale.unwrap_or(1.).clamp(0., 1.) as f32;
         if scale == 1. || hugs(slot.height) {
             return self.draw_picture(key, picture.in_slot(slot), cx);
@@ -281,4 +288,35 @@ fn flush(node: NodeId, index: usize, layers: &mut Vec<graphic::Layer>) -> Option
     }
     let id = (part_id(node, "stack"), index.to_string());
     Some(graphic::stack(id, std::mem::take(layers)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cropped_picture_keeps_the_part_that_the_layout_names() {
+        let position = |horizontal, vertical| {
+            Some(Position {
+                horizontal,
+                vertical,
+            })
+        };
+        let crop = |horizontal, vertical| {
+            let position = position(horizontal, vertical);
+            Picture::new(String::new(), MediaFit::FitCrop, position).fit
+        };
+        let behind = |horizontal, is_rtl| {
+            let position = position(horizontal, VerticalPosition::Top);
+            Picture::behind(String::new(), MediaFit::FitCrop, position, is_rtl).fit
+        };
+        use {HorizontalPosition as H, VerticalPosition as V};
+        let at = |x, y| ImageFit::Crop { x, y };
+        assert_eq!(crop(H::Start, V::Top), at(0., 0.));
+        assert_eq!(crop(H::Center, V::Center), at(0.5, 0.5));
+        assert_eq!(crop(H::End, V::Bottom), at(1., 1.));
+        assert_eq!(behind(H::Start, false), at(0., 0.));
+        assert_eq!(behind(H::Start, true), at(1., 0.));
+        assert_eq!(behind(H::End, true), at(0., 0.));
+    }
 }

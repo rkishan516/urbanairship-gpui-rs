@@ -151,6 +151,47 @@ fn the_bar_is_on_the_left_where_text_runs_from_right_to_left(cx: &mut TestAppCon
     assert_eq!(scene.boxes("scroll", GREEN), [[15., 0., 417., 293.]]);
 }
 
+/// A browser counts from the right there, also when the content gets longer.
+#[gpui::test]
+fn a_row_begins_at_its_right_end_where_text_runs_from_right_to_left(cx: &mut TestAppContext) {
+    let content = list(
+        "horizontal",
+        vec![
+            sized(json!(100), json!(120), empty("#00FF00")),
+            sized(json!(900), json!(120), empty("#0000FF")),
+            sized(
+                json!(200),
+                json!(120),
+                visible_when(empty("#FF0000"), "more", json!(true)),
+            ),
+        ],
+    );
+    let content = merged(content, json!({ "identifier": "content" }));
+    let row = json!({ "type": "scroll_layout", "direction": "horizontal", "view": content });
+    let row = sized(json!("100%"), json!(200), row);
+    let button = sized(
+        json!("100%"),
+        json!(40),
+        setter("more", "more", json!(true)),
+    );
+    let view = with_state(list("vertical", vec![row, button]));
+    let mut scene = Scene::with(cx, around(view), Host::default(), |options| {
+        options.environment.direction = LayoutDirection::RightToLeft;
+    });
+    scene.wait(0.5);
+    let left = |scene: &mut Scene| scene.boxes("scroll", GREEN)[0][0];
+    assert_eq!(left(&mut scene), 332.);
+    scene.click("more");
+    scene.wait(0.5);
+    assert_eq!(left(&mut scene), 332., "with more at the left end");
+
+    let middle = scene.at("scroll").center();
+    scene.wheel(middle, point(px(-50.), px(0.)));
+    assert_eq!(left(&mut scene), 332.);
+    scene.wheel(middle, point(px(50.), px(0.)));
+    assert_eq!(left(&mut scene), 382.);
+}
+
 /// Presses the keys and waits until the content rests.
 fn gone_after(scene: &mut Scene, keys: &'static str) -> f32 {
     scene.press(keys);

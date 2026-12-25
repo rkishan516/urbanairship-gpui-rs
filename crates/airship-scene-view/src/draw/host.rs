@@ -52,7 +52,7 @@ impl SceneView {
     ) -> AnyElement {
         let url = self.state.media_url(view.id, media).to_owned();
         if media.media_type == MediaType::Image {
-            let picture = Picture::new(url, media.media_fit, media.position, self.is_rtl());
+            let picture = Picture::new(url, media.media_fit, media.position);
             return self.draw_media_image(view, picture, slot, cx);
         }
         let options = media.video.clone().unwrap_or_default();
