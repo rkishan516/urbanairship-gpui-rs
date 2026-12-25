@@ -240,8 +240,16 @@ impl Desk {
 
     fn opt_in(&mut self) {
         let airship = self.airship.clone();
-        self.wait_for(async move { airship.push().register().await })
-            .unwrap();
+        let register = self
+            .cx
+            .spawn(async move |_| airship.push().register().await.unwrap());
+        // At the usual pace the clock passes the time limit for the push service in half a second,
+        // and the service may need longer.
+        self.until("opt-in", |desk| {
+            std::thread::sleep(Duration::from_millis(10));
+            desk.airship.push().is_opted_in().then_some(())
+        });
+        drop(register);
         self.until("subscription at the server", |desk| {
             let id = desk.airship.channel().id()?.to_string();
             let channel = desk.server.channel(&id)?;
