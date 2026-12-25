@@ -588,7 +588,8 @@ impl Render for Select {
 }
 
 /// An arrow pointing down in a square with this side, in the text colour. It has the shape of the
-/// arrow in the dropdowns of the Web SDK.
+/// arrow in the dropdowns of the Web SDK. There it is a picture behind the text, so a large one
+/// does not make the row higher.
 fn chevron(side: Pixels) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -610,7 +611,8 @@ fn chevron(side: Pixels) -> impl IntoElement {
         },
     )
     .flex_none()
-    .size(side)
+    .w(side)
+    .h_0()
 }
 
 #[cfg(test)]

@@ -82,18 +82,34 @@ fn dropdown(extra: Value) -> Value {
 }
 
 /// Measured with the Web SDK: a row is as high as the letters of the font reach, 21 px here. The
-/// rows of a `<textarea>` and a `<select>` are 1.15 of the font size.
+/// rows of a `<textarea>` and a `<select>` are 1.15 of the font size. The arrow of a dropdown
+/// grows with the font of the layout, but not its row.
 #[gpui::test]
 fn a_field_without_a_height_is_one_row_high(cx: &mut TestAppContext) {
     let border = json!({ "border": { "stroke_color": hex("#ff0000"), "stroke_width": 3 } });
+    let look = |size: f64| json!({ "color": hex("#000000"), "font_size": size });
+    let mobile = json!({
+        "locales": [{ "country_code": "US", "prefix": "+1" }], "text_appearance": look(14.),
+    });
+    let large = dropdown(json!({ "text_appearance": look(40.) }));
     let views = vec![
         auto(text_input("name", "text", json!({}))),
         auto(text_input("age", "number", border)),
         auto(text_input("notes", "text_multiline", json!({}))),
         auto(dropdown(json!({}))),
+        auto(text_input("mobile", "sms", mobile)),
+        auto(merged(large, json!({ "identifier": "large" }))),
     ];
     let mut scene = Scene::open(cx, full(form(vec![list("vertical", views)])));
-    for (field, wanted) in [("name", 31.), ("age", 37.), ("notes", 28.4), ("size", 28.4)] {
+    let heights = [
+        ("name", 31.),
+        ("age", 37.),
+        ("notes", 28.4),
+        ("size", 28.4),
+        ("mobile", 28.5),
+        ("large", 28.4),
+    ];
+    for (field, wanted) in heights {
         let height = scene.at(field).size.height.as_f32();
         assert!((height - wanted).abs() < 0.26, "{field}: {height}");
     }
@@ -189,7 +205,7 @@ fn a_phone_number_shows_the_country_without_its_prefix(cx: &mut TestAppContext) 
         assert!((line - wanted).abs() < 0.51, "{line} instead of {wanted}");
     }
     let height = scene.at("phone").size.height.as_f32();
-    assert!((height - 26.1).abs() < 0.26, "{height}");
+    assert!((height - 28.5).abs() < 0.26, "{height}");
     assert_eq!(scene.named("Country code")["value"], "us +1");
 }
 

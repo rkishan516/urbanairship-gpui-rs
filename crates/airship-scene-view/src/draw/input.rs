@@ -171,7 +171,8 @@ impl SceneView {
                 .line_height(relative(LINE_HEIGHT))
                 .p(px(PADDING));
             children.push(self.draw_locales(view, input, &look, window, cx));
-        } else if !is_multiline {
+        }
+        if !is_multiline {
             let height = only_row(&look.style, window);
             look.style = look.style.line_height(height);
         }
