@@ -244,8 +244,9 @@ These steps are done in the window.
 - A point is `[x, y]` in pixels from the top left corner of the viewport.
 - `idle` means that no request is in flight and none has started for 500 ms.
 - A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
-- A `shot` takes the picture and then reads the tree. That takes one to three seconds, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
+- A `shot` takes the picture and then reads the tree. That takes about a second, and longer on a busy computer. The scene goes on meanwhile. If one of its painted rectangles changes, the note of the step says so, and the tree may be of a later moment than the picture.
 - A `click` on a text and a `type` read the tree first, so they take as long.
+- The script that reads the tree is a PowerShell that starts once, before the first step, when a step of the flow needs it. It has 75 seconds to start, which a busy computer can need, and 25 seconds for each answer. When the window has no tree after 5 seconds, the step fails.
 - A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is a control with a text of its own. The click goes to the middle of its rectangle, which holds other words when the link goes over several lines, so click such a link with `at`.
 - A `drag` with `points` presses at the first point and reaches each further point `ms` milliseconds after the one before it. The `ms` of the first point is an extra wait between the press and the first move.
 - The note of a `drag` step says how late its events came at most. When that number is large, the window saw a slower movement than the flow describes.

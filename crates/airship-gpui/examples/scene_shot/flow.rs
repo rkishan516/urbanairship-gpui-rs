@@ -35,7 +35,7 @@ const WINDOW_OPS: [&str; 8] = [
 const SCENE_FLOW: &str = r#"{
   "name": "scene",
   "steps": [
-    {"op": "wait_for", "what": "scene", "timeout_ms": 10000, "required": true},
+    {"op": "wait_for", "what": "scene", "timeout_ms": 30000, "required": true},
     {"op": "wait", "ms": 500},
     {"op": "wait_for", "what": "idle", "timeout_ms": 20000},
     {"op": "wait", "ms": 1500},
@@ -187,6 +187,16 @@ pub enum WindowOp {
     Type { label: String, text: String },
     #[serde(rename = "key")]
     Key { key: Key },
+}
+
+impl WindowOp {
+    /// Whether the step looks into the tree of the window.
+    pub fn reads_the_tree(&self) -> bool {
+        matches!(
+            self,
+            Self::Shot { .. } | Self::Click(Target::Text { .. }) | Self::Type { .. }
+        )
+    }
 }
 
 fn ten_seconds() -> u64 {

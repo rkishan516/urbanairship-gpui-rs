@@ -177,6 +177,19 @@ class SceneShot(unittest.TestCase):
         self.assertEqual(err.strip(), f"scene_shot: step 4 (shot open): {shot['error']}")
         self.assertEqual((shot["png"], shot["tree"]), ("open.png", "tree-open.json"))
 
+    def test_the_start_of_the_script_that_reads_the_tree_is_no_part_of_a_shot(self):
+        slow = self.out / "slow.ps1"
+        slow.write_text("Start-Sleep -Seconds 27\n"
+                        f"& '{HERE / 'uia_tree.ps1'}' -ProcessId $args[1] -Anchor $args[3] "
+                        "-TimeoutMs $args[5]\nexit $LASTEXITCODE\n", encoding="utf-8")
+
+        code, _out, err = run("--scene", MODAL, "--uia-helper", slow, "--out", self.out / "run")
+
+        self.assertEqual(code, 0, err)
+        steps = self.result(self.out / "run")["steps"]
+        self.assertLess(steps[-1]["ms"], 20000,
+                        "the scene goes on between the picture and the tree")
+
     def test_a_picture_after_the_scene_has_gone_is_no_failure(self):
         flow = self.flow(
             {"op": "wait_for", "what": "scene", "required": True},

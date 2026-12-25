@@ -1,7 +1,10 @@
 # Prints the accessibility tree of one process's window as JSON, with the
-# screen rectangle of every node. scene_shot calls it for each shot.
+# screen rectangle of every node. scene_shot starts it once for a run.
 #
 #   pwsh -NoProfile -File uia_tree.ps1 -ProcessId 1234 [-Anchor NAME] [-TimeoutMs 5000]
+#
+# The first line it prints says that it has started. Then it answers each line it is sent with
+# the tree of that moment on one line, until its input ends.
 #
 # It only reads. It does not move the pointer, press keys or focus a window.
 param(
@@ -95,24 +98,31 @@ function Read-Tree($root) {
     $nodes
 }
 
-$deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
-$nodes = @()
-$ready = $false
-do {
-    $window = Find-Window
-    if ($null -ne $window) {
-        $nodes = @(Read-Tree $window)
-        $ready = ($Anchor -eq "") -or (@($nodes | Where-Object { $_.name -eq $Anchor }).Count -gt 0)
-    }
-    if (-not $ready) { Start-Sleep -Milliseconds 150 }
-} while (-not $ready -and [DateTime]::UtcNow -lt $deadline)
+function Read-Window {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    $nodes = @()
+    $ready = $false
+    do {
+        $window = Find-Window
+        if ($null -ne $window) {
+            $nodes = @(Read-Tree $window)
+            $ready = ($Anchor -eq "") -or (@($nodes | Where-Object { $_.name -eq $Anchor }).Count -gt 0)
+        }
+        if (-not $ready) { Start-Sleep -Milliseconds 150 }
+    } while (-not $ready -and [DateTime]::UtcNow -lt $deadline)
+    [ordered]@{ ready = $ready; unreadable = $script:unreadable; nodes = $nodes }
+}
 
-$json = [ordered]@{ ready = $ready; unreadable = $script:unreadable; nodes = $nodes } |
-    ConvertTo-Json -Depth 4 -Compress
 # Written as bytes, because text sent to a pipe takes the code page of the console, and that
 # turns letters it does not have into others.
-$bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
 $stdout = [Console]::OpenStandardOutput()
-$stdout.Write($bytes, 0, $bytes.Length)
-$stdout.Flush()
-if (-not $ready) { exit 2 }
+
+function Write-Line($value) {
+    $json = ConvertTo-Json -InputObject $value -Depth 4 -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json + "`n")
+    $stdout.Write($bytes, 0, $bytes.Length)
+    $stdout.Flush()
+}
+
+Write-Line @{ started = $true }
+while ($null -ne [Console]::In.ReadLine()) { Write-Line (Read-Window) }
