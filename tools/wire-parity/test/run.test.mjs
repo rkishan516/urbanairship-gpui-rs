@@ -47,7 +47,10 @@ async function compared(options) {
   const out = mkdtempSync(join(tmpdir(), 'wire-parity-run-'));
   const flows = [{ name: 'small', covers: 'a test', runs: ['flow.json'], ...options.flow }];
   const printed = [];
-  const code = await compareFlows({ flows, allowFor: () => options.allow ?? [], out, programs: programs(options), print: (line) => printed.push(line) });
+  const code = await compareFlows({ flows, allowFor: () => options.allow ?? [], out, programs: programs(options), print: (line) => printed.push(line) }).catch((error) => {
+    removed(out);
+    throw error;
+  });
   const read = (file) => JSON.parse(readFileSync(join(out, file), 'utf8'));
   return { code, printed: printed.join('\n'), out, read };
 }
