@@ -173,8 +173,6 @@ impl Schedule {
                 .map(|value| date_ms(&value).ok_or_else(|| invalid(format!("bad date {value:?}"))))
                 .transpose()
         };
-        // A schedule can do without these two, so whatever is no date counts as missing.
-        let date_if_any = |value: Option<Value>| date_ms(value?.as_str()?);
         let created_ms = date_if_any(wire.created).unwrap_or(listed_ms);
         let triggers = wire
             .triggers
@@ -254,6 +252,11 @@ impl Schedule {
 fn member<T: serde::de::DeserializeOwned>(value: Option<Value>, name: &str) -> Result<T> {
     let value = present(value).ok_or_else(|| invalid(format!("`{name}` is missing")))?;
     serde_json::from_value(value).map_err(|error| invalid(format!("{name}: {error}")))
+}
+
+/// For a date that its owner can do without: whatever is no date counts as missing.
+pub(crate) fn date_if_any(value: Option<Value>) -> Option<i64> {
+    date_ms(value?.as_str()?)
 }
 
 /// A date without a time is its midnight in UTC.
