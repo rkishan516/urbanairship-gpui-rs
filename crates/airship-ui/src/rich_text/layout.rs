@@ -139,6 +139,8 @@ pub(super) struct SelectedRow {
 
 struct BrokenRow {
     range: Range<usize>,
+    /// What counts in its width, which is not the blanks at which it wraps.
+    words: Range<usize>,
     width: Pixels,
 }
 
@@ -198,7 +200,7 @@ impl Flow {
             let segments = if truncated && ix == last {
                 source.shape_truncated(row.range.clone(), width, window)
             } else {
-                source.shape(source.trim_end(row.range.clone()), window)
+                source.shape(row.words.clone(), window)
             };
             flow.push(source, row, segments, window);
         }
@@ -663,6 +665,23 @@ impl Source {
         })
     }
 
+    fn row(&self, range: Range<usize>, words: Range<usize>, window: &Window) -> BrokenRow {
+        BrokenRow {
+            width: self.width(words.clone(), window),
+            range,
+            words,
+        }
+    }
+
+    /// The last row of a line. As in a browser, the blanks at its end count if they fit.
+    fn last_row(&self, range: Range<usize>, limit: Option<Pixels>, window: &Window) -> BrokenRow {
+        let whole = self.row(range.clone(), range.clone(), window);
+        if limit.is_none_or(|limit| whole.width <= limit) {
+            return whole;
+        }
+        self.row(range.clone(), self.trim_end(range), window)
+    }
+
     fn break_line(
         &self,
         line: Range<usize>,
@@ -670,17 +689,14 @@ impl Source {
         window: &Window,
         rows: &mut Vec<BrokenRow>,
     ) {
-        let Some(limit) = width.map(|width| width + TOLERANCE) else {
-            let width = self.width(self.trim_end(line.clone()), window);
-            rows.push(BrokenRow { range: line, width });
-            return;
+        let limit = width.map(|width| width + TOLERANCE);
+        // The row is measured as a whole, as a letter can be closer to the space beside it.
+        let is_too_wide = |range| {
+            let words = self.trim_end(range);
+            limit.is_some_and(|limit| self.width(words, window) > limit)
         };
-        // Without the spaces at its end. The row is measured as a whole, as a letter can be
-        // closer to the space beside it.
-        let solid = |range| self.width(self.trim_end(range), window);
-        let width = solid(line.clone());
-        if width <= limit {
-            rows.push(BrokenRow { range: line, width });
+        if !is_too_wide(line.clone()) {
+            rows.push(self.last_row(line, limit, window));
             return;
         }
         let mut row = line.start;
@@ -689,32 +705,23 @@ impl Source {
             .map(|end| line.start + end)
             .chain([line.end])
         {
-            if chunk > row && solid(row..end) > limit {
-                rows.push(BrokenRow {
-                    range: row..chunk,
-                    width: solid(row..chunk),
-                });
+            if chunk > row && is_too_wide(row..end) {
+                rows.push(self.row(row..chunk, self.trim_end(row..chunk), window));
                 row = chunk;
             }
-            if row == chunk && solid(chunk..end) > limit {
+            if row == chunk && is_too_wide(chunk..end) {
                 // A word wider than the row breaks anywhere.
                 for (ix, grapheme) in self.text[self.trim_end(chunk..end)].grapheme_indices(true) {
                     let at = chunk + ix;
-                    if at > row && self.width(row..at + grapheme.len(), window) > limit {
-                        rows.push(BrokenRow {
-                            range: row..at,
-                            width: self.width(row..at, window),
-                        });
+                    if at > row && is_too_wide(row..at + grapheme.len()) {
+                        rows.push(self.row(row..at, row..at, window));
                         row = at;
                     }
                 }
             }
             chunk = end;
         }
-        rows.push(BrokenRow {
-            width: solid(row..line.end),
-            range: row..line.end,
-        });
+        rows.push(self.last_row(row..line.end, limit, window));
     }
 }
 

@@ -675,3 +675,63 @@ fn a_line_break_at_the_end_adds_no_row(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Edge counts a blank before the end of a text and before a line break, and leaves out the one
+/// where a row wraps. A character is 6 px wide.
+#[gpui::test]
+fn a_blank_at_the_end_of_a_row_counts_unless_the_row_wraps_there(cx: &mut TestAppContext) {
+    for (words, width, starts) in [
+        ("ten", 120., vec![51.]),
+        ("ten ", 120., vec![48.]),
+        ("ten    ", 120., vec![39.]),
+        (" ten", 120., vec![48.]),
+        ("ten \nletters", 120., vec![48., 39.]),
+        ("ten letters", 60., vec![21., 9.]),
+        // The blank does not fit, so it hangs over.
+        ("ten letters", 66., vec![0.]),
+        ("ten letters ", 66., vec![0.]),
+    ] {
+        let (stage, cx) = stage(
+            cx,
+            move |_, _| (words, width, DrawnText::default()),
+            |(words, width, drawn), _, _| {
+                let text = RichText::new("text", [span(words)]).track_text(drawn);
+                let text = div().w(px(*width)).text_center().child(text);
+                text.text_size(px(FONT))
+                    .line_height(px(LINE))
+                    .into_any_element()
+            },
+        );
+        let drawn = stage.read_with(cx, |stage, _| stage.state.2.clone());
+        let found = (0..starts.len()).map(|row| {
+            let y = px(LINE * (row as f32 + 0.5));
+            let is_word = |x: &i32| {
+                let place = drawn.place_at(point(px(*x as f32 + 0.5), y));
+                place.is_some_and(|it| it.under.is_some())
+            };
+            (0..120).find(is_word).expect("a character") as f32
+        });
+        assert_eq!(found.collect::<Vec<_>>(), starts, "{words:?} in {width}");
+    }
+}
+
+#[gpui::test]
+fn a_box_around_a_text_has_room_for_the_blank_at_its_end(cx: &mut TestAppContext) {
+    for (words, width) in [("ten", 18.), ("ten ", 24.), ("ten \nsix", 24.)] {
+        let (_, cx) = stage(
+            cx,
+            move |_, _| words,
+            |words, _, _| {
+                let text = RichText::new("text", [span(words)]);
+                let text = div().debug_selector(|| "text".into()).child(text);
+                div()
+                    .flex()
+                    .text_size(px(FONT))
+                    .child(text)
+                    .into_any_element()
+            },
+        );
+        let text = cx.debug_bounds("text").expect("it is drawn");
+        assert_eq!(text.size.width, px(width), "{words:?}");
+    }
+}
