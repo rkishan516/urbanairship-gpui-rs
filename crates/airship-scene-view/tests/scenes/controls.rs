@@ -45,20 +45,6 @@ fn a_button_sets_state_and_the_scene_follows(cx: &mut TestAppContext) {
     assert!(scene.has("Secret"));
 }
 
-/// The Web SDK draws nothing for it, and the button keeps the room around the text.
-#[gpui::test]
-fn a_button_whose_label_has_no_type_is_empty(cx: &mut TestAppContext) {
-    let looks = json!({ "font_size": 14, "color": hex("#000000") });
-    let go = json!({
-        "type": "label_button", "identifier": "go",
-        "label": { "text": "Go", "text_appearance": looks },
-    });
-    let go = sized(json!("auto"), json!("auto"), go);
-    let mut scene = Scene::open(cx, full(list("vertical", vec![go])));
-    assert_eq!(scene.at("go").size, size(px(24.), px(24.)));
-    assert_eq!(scene.names_of("Button"), ["Host", ""]);
-}
-
 #[gpui::test]
 fn a_button_works_with_the_keyboard(cx: &mut TestAppContext) {
     let view = with_state(column(vec![

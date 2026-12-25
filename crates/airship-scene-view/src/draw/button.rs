@@ -1,6 +1,6 @@
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_ui::round_clip;
-use gpui::{AnyElement, Context, StyleRefinement, Window, div, prelude::*, px, white};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px, white};
 
 use super::label::WordsOf;
 use super::{Frame, Name, hugs};
@@ -106,17 +106,6 @@ impl SceneView {
         slot: Slot,
         cx: &mut Context<Self>,
     ) {
-        let padded = |mut layout: StyleRefinement| {
-            if hugs(slot.width) {
-                layout = layout.px(px(PADDING));
-            }
-            if hugs(slot.height) {
-                layout = layout.py(px(PADDING));
-            }
-            layout
-        };
-        frame.layout = padded(frame.layout.clone());
-        // As on the web, a label without a type leaves the button empty.
         let ViewKind::Label(label) = &view.kind else {
             return;
         };
@@ -129,7 +118,13 @@ impl SceneView {
         if content.appearance.alignment.is_none() {
             layout = layout.justify_center().text_center();
         }
-        frame.layout = padded(layout);
+        if hugs(slot.width) {
+            layout = layout.px(px(PADDING));
+        }
+        if hugs(slot.height) {
+            layout = layout.py(px(PADDING));
+        }
+        frame.layout = layout;
         frame.name = Name::Else(self.plain(view.id, &content, &text));
         frame.children = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
     }

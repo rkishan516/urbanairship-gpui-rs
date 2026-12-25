@@ -21,7 +21,7 @@ use super::input::{
 use super::outcome::Outcomes;
 use super::pager::{Pager, PagerController, PagerIndicator, StoryIndicator};
 use super::style::{Border, Shadow};
-use super::widget::{Button, ButtonContent, IconView, Label, Media, StackImageView};
+use super::widget::{Button, IconView, Label, Media, StackImageView};
 use crate::lossy;
 use crate::predicate::Predicate;
 
@@ -305,12 +305,6 @@ impl View {
 
     /// Whether it comes down to nothing but views that this version cannot read.
     pub fn is_blank(&self) -> bool {
-        // It works as a button even if nothing can be read of its label.
-        if let ViewKind::Button(it) = &self.kind
-            && matches!(it.content, ButtonContent::Label { .. })
-        {
-            return false;
-        }
         let children = self.children();
         if children.is_empty() {
             return matches!(self.kind, ViewKind::Unsupported(_));

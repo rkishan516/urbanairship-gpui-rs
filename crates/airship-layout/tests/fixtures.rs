@@ -56,10 +56,7 @@ fn every_view_of_every_layout_decodes() {
     for (name, document) in layouts {
         let layout = AirshipLayout::from_value(document.clone())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        // Two of the layouts leave out the type of the labels of buttons, which are then empty.
-        let mut unsupported = layout.unsupported_views();
-        unsupported.retain(|it| !it.view_type.is_empty());
-        assert_eq!(unsupported, Vec::<&_>::new(), "{name}");
+        assert_eq!(layout.unsupported_views(), Vec::<&_>::new(), "{name}");
         let mut decoded = 0;
         layout.view.walk(&mut |_| decoded += 1);
         assert_eq!(decoded, raw_views(&document), "{name}");
