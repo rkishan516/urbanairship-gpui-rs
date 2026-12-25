@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { API_HOSTS, chooseTargets, parseArguments, routeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
+import { API_HOSTS, chooseTargets, parseArguments, routeOf, schemeOf, SCRIPT_HOSTS, USAGE } from '../drive.mjs';
 import { loadFlow, resolveFlow, sdkOptions, SHARED_OPS } from '../lib/flow.mjs';
 import { harnessPage, readStylesheet } from '../lib/page.mjs';
 import { readRecording, Recorder, redactor } from '../lib/recording.mjs';
@@ -114,6 +114,7 @@ test('the defaults are the window of the desktop app', () => {
   assert.equal(options.colorScheme, 'light');
   assert.equal(options.mock, MOCK);
   assert.equal(options.live, false);
+  assert.equal(options.hideUrls, false);
 });
 
 test('the arguments set the viewport, the origin, the colour scheme and the SDK options', () => {
@@ -238,6 +239,14 @@ test('a click that the scene handled itself or that hit no link is not reported'
   assert.deepEqual(reported, []);
 });
 
+test('a hidden address leaves its scheme, and nothing when it names none', () => {
+  assert.equal(parseArguments(['--flow', 'f', '--out', 'o', '--live', '--hide-urls']).hideUrls, true);
+  assert.equal(schemeOf('https://tidewater.example/fares?rider=user-1#top'), 'https');
+  assert.equal(schemeOf('mailto:desk@tidewater.example'), 'mailto');
+  assert.equal(schemeOf('Tidewater://line/7'), 'tidewater');
+  assert.equal(schemeOf('/tickets/user-1'), null);
+});
+
 test('arguments that cannot be run are refused with the reason', () => {
   const refused = (argv, reason) => assert.throws(() => parseArguments(argv), reason, argv.join(' '));
   refused(['--out', 'o', '--live'], /--flow is missing/);
@@ -259,7 +268,8 @@ test('arguments that cannot be run are refused with the reason', () => {
 test('the usage names every argument the tool reads', () => {
   const flags = [
     '--flow', '--out', '--mock', '--live', '--site', '--origin', '--background', '--viewport', '--color-scheme',
-    '--host-css', '--html-attr', '--allow-host', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--strict',
+    '--host-css', '--html-attr', '--allow-host', '--sdk-options', '--step-timeout', '--pending-after', '--profile', '--hide-urls',
+    '--strict',
   ];
   for (const flag of flags) assert.ok(USAGE.includes(flag), flag);
   assert.equal(parseArguments(['--help']).help, true);

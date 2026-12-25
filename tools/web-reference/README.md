@@ -45,6 +45,7 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --step-timeout MS    how long one step may take (default 30000)
   --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
   --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end)
+  --hide-urls          keep only the scheme of each address under "opened" in result.json
   --strict             exit with 1 when any step failed, not only a required one
 ```
 
@@ -285,6 +286,8 @@ A promise of the SDK that has not settled after `--pending-after` is noted on th
 ```
 
 `opened` has one entry for each address that the scene asked the host to open. `url` is the address as the scene names it. `target` is the target of the `window.open` call or of the link, and `null` when it has none. For a tab from the page of a web view, `url` is the address that the browser resolved, and `target` is the tab's name or `_blank`.
+
+With `--hide-urls`, `url` is only the scheme, for example `https`, and `null` for an address that names none. The option changes nothing else. The recording, the trees and the outlines still name the addresses in the scene.
 
 This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `arguments` to a delegate call, and these members to the result: `mode`, `site`, `script_url`, `sdk_script`, `origin`, `page`, `viewport`, `background`, `host_css`, `html_attributes`, `color_scheme`, `sdk_options`, `blocked`, `web_sockets`, `shots`, `storage`, `harness_errors`, `end`, `profile_left`, `error`, `requests`. `storage` holds names only: the keys of `localStorage` and `sessionStorage`, the IndexedDB databases, the cookies, the caches and the service workers the SDK created.
 

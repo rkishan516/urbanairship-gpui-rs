@@ -33,6 +33,7 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --step-timeout MS    how long one step may take (default 30000)
   --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
   --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end)
+  --hide-urls          keep only the scheme of each address under "opened" in result.json
   --strict             exit with 1 when any step failed, not only a required one
 `;
 
@@ -98,6 +99,7 @@ export function parseArguments(argv) {
     stepTimeout: 30000,
     pendingAfter: 5000,
     live: false,
+    hideUrls: false,
     strict: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -170,6 +172,9 @@ export function parseArguments(argv) {
       case '--profile':
         options.profile = value();
         break;
+      case '--hide-urls':
+        options.hideUrls = true;
+        break;
       case '--strict':
         options.strict = true;
         break;
@@ -219,6 +224,11 @@ export function chooseTargets(options, config) {
     throw new UsageError('the flow names a real site. Pass --mock URL to answer it from the mock server, or --live');
   }
   return { mode: 'mock', mock, site: siteIsUrl ? (options.site ?? 'eu') : config.site };
+}
+
+/** What `--hide-urls` keeps of an address: `https` or `mailto`, and `null` for one that names no scheme. */
+export function schemeOf(url) {
+  return URL.canParse(url) ? new URL(url).protocol.slice(0, -1) : null;
 }
 
 /** What happens to a request. Pure, so that the rule that keeps a mock run off the network is tested. */
@@ -350,6 +360,9 @@ async function run(options) {
   const problem = (where, error) => {
     // A request that the end of the run cuts off is not a fault of the harness.
     if (!closing) report.harness_errors.push({ t_ms: since(), where, error: firstLine(error?.message ?? error) });
+  };
+  const recordOpened = (url, target) => {
+    report.opened.push({ t_ms: since(), url: options.hideUrls ? schemeOf(url) : url, target });
   };
   const logConsole = (entry) => appendFileSync(consoleFile, `${redact.line({ t_ms: since(), ...entry })}\n`);
   const traceFile = join(out, 'harness.log');
@@ -620,7 +633,7 @@ async function run(options) {
         if (params.name === '__webrefReport') {
           const call = JSON.parse(params.payload);
           if (call.opened) {
-            report.opened.push({ t_ms: since(), ...call.opened });
+            recordOpened(call.opened.url, call.opened.target);
             break;
           }
           if (call.late !== undefined) {
@@ -644,7 +657,7 @@ async function run(options) {
         }
         break;
       case 'Page.windowOpen':
-        report.opened.push({ t_ms: since(), url: params.url, target: params.windowName || '_blank' });
+        recordOpened(params.url, params.windowName || '_blank');
         break;
       case 'Network.webSocketCreated':
         report.web_sockets.push({ t_ms: since(), url: params.url });
