@@ -652,7 +652,10 @@ If your app used an earlier state of this SDK, these changes can show.
 Errors and data:
 
 - `track` fails with `Error::MissingChannel` while there is no channel. `custom_events_wait_for_channel` keeps the events instead.
-- `build()` fails if `data_collection_opt_in` and `enabled_features` are combined, and for a custom site with user info, a query, or a fragment.
+- `build()` fails if `data_collection_opt_in` and `enabled_features` are combined, and for a custom site with user info, a query, a fragment, or a path that begins with two slashes.
+- On Windows the reported country is the one of the regional format, for example `IN` instead of `US` with the interface in English (US) and the format English (India). Audiences by country follow it.
+- A session goes on after a crash, for up to 30 minutes after the app was last in use.
+- A permission delegate hears `true` for `is_user_interaction` for every request of a scene.
 - With `disable_analytics`, `set_data_collection_enabled(true)` fails and turns nothing on.
 - `Analytics::is_enabled` is false until there is a channel.
 - After `Airship::set_url`, relative URLs reach your handler as whole URLs, and custom events without an interaction id carry that address.
@@ -695,7 +698,7 @@ Code that no longer compiles:
 - `TagGroupMutation` is a struct with `set` and `change` instead of an enum.
 - `SpanStyle` and `RunStyle` have new fields. Add `..Default::default()` where you build one.
 - If you drive `SceneState` yourself, send `SceneEvent::Gone` once the scene has left the screen. `SceneView::end` does it for a view.
-- `FormAnswer::Nested` no longer has the response type in its report.
+- If you implement `Identity`, `contact_token` returns the contact together with the token. `RemoteDataSnapshot` has the new field `is_confirmed`.
 - `Transition::enter` and `Transition::exit` are an `Option<TransitionEffect>`, and `ModalPlacement` has the new field `web`.
 
 ## Tests
