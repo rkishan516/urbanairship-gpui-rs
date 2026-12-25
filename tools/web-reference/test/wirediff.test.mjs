@@ -69,7 +69,7 @@ function smallFlow(recorder, run) {
             session_id: uuid(run * 10 + 4),
             entered_time: `179817322${run}.100`,
             exited_time: `179817323${run}.302`,
-            duration: `1${run}.202`,
+            duration: `10.20${run}`,
             device: { channel_id: channel, contact_id: contact },
           },
         },
@@ -225,11 +225,11 @@ const event = (type, data = {}, n = 1) => ({ type, event_id: uuid(900 + n), time
 test('events are paired however each side split them into batches', () => {
   const display = { id: { message_id: 'm-1' }, context: { display: { is_first_display: true } } };
   const left = recording('web', [
-    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173236.302' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }), event('in_app_display', display, 2), event('in_app_resolution', { resolution: { type: 'user_dismissed' } }, 3)] }],
+    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173233.902' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }), event('in_app_display', display, 2), event('in_app_resolution', { resolution: { type: 'user_dismissed' } }, 3)] }],
   ]);
   const right = recording('gpui', [
-    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173240.001' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }, 2)] }],
-    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173241.001' }, body: [event('in_app_display', display, 3), event('in_app_resolution', { resolution: { type: 'user_dismissed' } }, 4)] }],
+    ['POST', '/warp9/', { headers: { 'x-ua-sent-at': '1798173233.902' }, body: [event('enhanced_custom_event', { event_name: 'app_opened' }, 2)] }],
+    ['POST', '/warp9/', { t_ms: 1500, headers: { 'x-ua-sent-at': '1798173235.402' }, body: [event('in_app_display', display, 3), event('in_app_resolution', { resolution: { type: 'user_dismissed' } }, 4)] }],
   ]);
   const report = compare(left, right);
   assert.deepEqual(report.differences, []);
@@ -424,16 +424,71 @@ test('a time that is far from its request on one side only is a difference', () 
     assert.match(difference.left, /at its request>$/);
     assert.match(difference.right, /(before|after) its request>$/);
   }
-  const nearby = compare(visit(1), visit(2, (ids, at) => ({ time: (at - 20).toFixed(3) })));
-  assert.deepEqual(nearby.differences, []);
+});
+
+/** A visit of five events, one in each request. `steps` holds when each request goes out. */
+function journey(run, { steps = [0, 1, 2, 4, 7], change = (times) => times, span = '1.600', dated = true } = {}) {
+  const at = 1798173230 + run * 5000;
+  const times = change(steps.map((step) => at + step - 0.1));
+  const server = (step) => (dated ? { response_headers: { date: new Date((at + step) * 1000).toUTCString() } } : {});
+  return recording(`run ${run}`, steps.map((step, index) => ['POST', '/warp9/', {
+    t_ms: step * 1000,
+    headers: { 'x-ua-sent-at': (at + step).toFixed(3) },
+    ...server(step),
+    body: [{ type: `event_${index + 1}`, time: times[index].toFixed(3), data: { duration: span } }],
+  }]));
+}
+
+const paths = (report) => report.differences.map(({ path }) => path);
+
+test('events whose times are seconds off, equal or in another order are a difference', () => {
+  assert.deepEqual(compare(journey(1), journey(2)).differences, []);
+  const changes = {
+    late: (times) => times.map((time) => time + 55),
+    'a little late': (times) => times.map((time) => time + 3),
+    'one late': (times) => times.with(3, times[3] + 3),
+    equal: (times) => times.map(() => times[0]),
+    'equal to the last': (times) => times.map(() => times.at(-1)),
+    reversed: (times) => times.toReversed(),
+  };
+  for (const dated of [true, false]) {
+    for (const [name, change] of Object.entries(changes)) {
+      for (const report of [compare(journey(1, { dated }), journey(2, { dated, change })), compare(journey(1, { dated, change }), journey(2, { dated }))]) {
+        assert.ok(paths(report).includes('$.time'), `${name}, ${dated ? 'with' : 'without'} the clock of the server`);
+        for (const { left, right } of report.differences) assert.notEqual(left, right);
+      }
+    }
+  }
+});
+
+test('events of one request keep their order and their distance', () => {
+  const batch = (offsets) => {
+    const at = 1798173230;
+    return recording('web', [['POST', '/warp9/', { headers: { 'x-ua-sent-at': at.toFixed(3) }, body: offsets.map((offset, index) => ({ type: `event_${index}`, time: (at - 1 + offset).toFixed(3) })) }]]);
+  };
+  assert.deepEqual(compare(batch([0, 0.02, 0.4]), batch([0.02, 0, 0.7])).differences, []);
+  assert.match(one(compare(batch([0, 0.02, 0.4]), batch([0, 0.02, 0])), { path: '$.time' }).right, /with the event before>$/);
+  assert.match(one(compare(batch([0, 0.02, 0.4]), batch([0.4, 0.42, 0])), { path: '$.time' }).right, /0\.4 seconds before the event before>$/);
+});
+
+test('a client that is slower between two steps has the same times', () => {
+  const slower = journey(2, { steps: [0, 1.3, 3.9, 7.4, 11] });
+  assert.deepEqual(compare(journey(1), slower).differences, []);
 });
 
 test('a span that one side did not measure is a difference', () => {
-  assert.deepEqual(compare(visit(1), visit(2, { duration: '9.100' })).differences, []);
+  assert.deepEqual(compare(visit(1), visit(2, { duration: '12.600' })).differences, []);
   for (const duration of ['0.000', '12200.000']) {
     const difference = one(compare(visit(1), visit(2, { duration })), {});
     assert.deepEqual([difference.kind, difference.path, difference.left, difference.right], ['value', '$.data.duration', '12.200', duration]);
   }
+});
+
+test('a span may be longer when the same two events are further apart, and no more', () => {
+  const longer = [0, 1.5, 3, 6, 10.5];
+  const spans = (span) => found(compare(journey(1, { span: '2.000' }), journey(2, { steps: longer, span })), { path: '$.data.duration' });
+  assert.deepEqual(spans('3.000'), []);
+  for (const span of ['0.000', '1.300', '6.000']) assert.equal(spans(span).length, 5, span);
 });
 
 test('what the app put into an event is compared as it stands', () => {

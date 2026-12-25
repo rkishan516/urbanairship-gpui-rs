@@ -87,8 +87,21 @@ async fn an_event_is_checked_before_the_channel_and_the_channel_before_privacy()
             let row = format!("off: {off:?}, channel: {channel:?}");
             let tracked = f.analytics.track(CustomEvent::new("app_opened")).await;
             assert_eq!(tracked.map(drop), answer, "{row}");
-            let invalid = f.analytics.track(CustomEvent::new("")).await;
-            assert!(matches!(invalid, Err(Error::Validation(_))), "{row}");
+            let too_long = "a".repeat(256);
+            for (what, event) in [
+                ("empty name", CustomEvent::new("")),
+                ("long name", CustomEvent::new(&too_long)),
+                (
+                    "long transaction id",
+                    CustomEvent::new("app_opened").transaction_id(&too_long),
+                ),
+            ] {
+                let invalid = f.analytics.track(event).await;
+                assert!(
+                    matches!(invalid, Err(Error::Validation(_))),
+                    "{what}, {row}"
+                );
+            }
         }
     }
 }
@@ -204,6 +217,44 @@ async fn switching_analytics_off_ends_the_session_until_a_start_after_a_break() 
         assert_eq!(event["data"].get("session_id").is_some(), begins);
         assert_eq!(later.sent(WEB_EVENTS).len(), usize::from(begins));
         storage = later.harness.storage.clone();
+    }
+}
+
+#[tokio::test]
+async fn an_opt_out_without_a_session_forgets_the_clicked_push() {
+    let stored = |f: &Fixture| f.harness.storage.get("analytics_session").unwrap();
+    let names_push = |f: &Fixture| stored(f).is_some_and(|it| it.to_string().contains("send-1"));
+    for all in [false, true] {
+        let opt_out = |f: &Fixture| {
+            let privacy = &f.harness.context.privacy;
+            if all {
+                privacy.set_data_collection_enabled(false).unwrap();
+            } else {
+                f.analytics.set_enabled(false).unwrap();
+            }
+        };
+
+        let before_the_start = Fixture::new();
+
+        let after_a_switch = Fixture::new();
+        after_a_switch.analytics.app_init();
+        opt_out(&after_a_switch);
+        let privacy = &after_a_switch.harness.context.privacy;
+        privacy.set_data_collection_enabled(true).unwrap();
+
+        for f in [before_the_start, after_a_switch] {
+            assert_eq!(f.analytics.session_id(), None);
+            f.analytics.notification_clicked("send-1").unwrap();
+            assert!(names_push(&f));
+            let of_the_click = stored(&f).unwrap();
+            opt_out(&f);
+            assert!(!names_push(&f), "all: {all}");
+
+            // Left by a run that ended before it could forget.
+            let storage = f.harness.storage.clone();
+            storage.set("analytics_session", of_the_click).unwrap();
+            assert!(!names_push(&Fixture::restart(storage)), "all: {all}");
+        }
     }
 }
 

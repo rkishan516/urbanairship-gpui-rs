@@ -99,8 +99,8 @@ impl Identity for AirshipIdentity {
         self.contact.settled().await
     }
 
-    async fn contact_token(&self) -> Result<String> {
-        self.contact.token().await
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
+        self.contact.engine().contact_token().await
     }
 
     async fn expire_contact_token(&self, token: &str) {

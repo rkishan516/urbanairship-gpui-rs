@@ -38,7 +38,7 @@ impl Identity for CountingIdentity {
         self.inner.contact().await
     }
 
-    async fn contact_token(&self) -> Result<String> {
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
         self.inner.contact_token().await
     }
 

@@ -609,6 +609,7 @@ fn a_custom_site_is_a_host_and_perhaps_a_path() {
     for address in [
         "https://example.test/?via=proxy",
         "https://example.test/#airship",
+        "https://example.test//airship",
         "https://user:word@example.test",
         "ftp://example.test",
     ] {

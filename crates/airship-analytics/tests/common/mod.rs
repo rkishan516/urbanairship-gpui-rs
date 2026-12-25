@@ -73,7 +73,7 @@ impl Identity for FakeIdentity {
         Err(Error::MissingChannel)
     }
 
-    async fn contact_token(&self) -> Result<String> {
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
         Err(Error::MissingChannel)
     }
 

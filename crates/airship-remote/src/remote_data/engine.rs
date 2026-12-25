@@ -277,15 +277,23 @@ impl Engine {
     }
 
     async fn fetch_contact_listing(&self, contact_id: &ContactId) -> Result<Record> {
-        let token = within_limit(&*self.core.clock, self.identity.contact_token()).await?;
+        let token = self.token_of(contact_id).await?;
         match self.fetch_as_contact(contact_id, token.clone()).await {
             Err(error) if error.status() == Some(401) => {
                 self.identity.expire_contact_token(&token).await;
-                let token = within_limit(&*self.core.clock, self.identity.contact_token()).await?;
+                let token = self.token_of(contact_id).await?;
                 self.fetch_as_contact(contact_id, token).await
             }
             result => result,
         }
+    }
+
+    async fn token_of(&self, contact_id: &ContactId) -> Result<String> {
+        let (owner, token) = within_limit(&*self.core.clock, self.identity.contact_token()).await?;
+        if owner != *contact_id {
+            return Err(Error::Validation("the contact changed meanwhile".into()));
+        }
+        Ok(token)
     }
 
     async fn fetch_as_contact(&self, contact_id: &ContactId, token: String) -> Result<Record> {
@@ -443,10 +451,14 @@ impl Engine {
 
     fn publish(&self) {
         self.snapshot.send_if_modified(|current| {
-            let app = self.app.state.lock().record.clone();
+            let (app, is_confirmed) = {
+                let state = self.app.state.lock();
+                (state.record.clone(), state.is_confirmed)
+            };
             let contact = self.contact.state.lock().record.clone();
             let next = RemoteDataSnapshot {
                 is_loaded: app.is_some() || self.first_refresh_ended.load(Ordering::Acquire),
+                is_confirmed,
                 payloads: [app, contact]
                     .into_iter()
                     .flatten()

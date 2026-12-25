@@ -235,6 +235,38 @@ async fn a_delegate_learns_whether_a_user_gesture_ran_the_action() {
     app.finish().await;
 }
 
+/// As on the web, where a scene does not tell its own requests from those of the user.
+#[tokio::test]
+async fn a_request_of_a_scene_counts_as_one_of_the_user() {
+    let world = World::new().await;
+    let page = json!({
+        "identifier": "welcome",
+        "display_actions": { "prompt_permission_action": { "permission": "location" } },
+        "view": { "type": "empty_view" },
+    });
+    let view = json!({
+        "type": "pager_controller",
+        "identifier": "pages",
+        "view": { "type": "pager", "items": [page] },
+    });
+    let messages = json!({ "in_app_messages": [scene_on_screen("harbour", view)] });
+    world
+        .server
+        .set_remote_data_payload("in_app_messages", messages);
+    let app = world.launch();
+    let delegate = Arc::new(NotesGestures::default());
+    let permissions = app.airship.permissions();
+    permissions.set_delegate(Permission::Location, delegate.clone());
+    app.create_channel().await;
+    app.wait_for(app.airship.track_screen("harbour"))
+        .await
+        .unwrap();
+    let _scene = app.next_display().await.open_scene();
+    app.until_events("in_app_permission_result", 1).await;
+    assert_eq!(*delegate.0.lock(), [true]);
+    app.finish().await;
+}
+
 #[tokio::test]
 async fn schedules_can_be_added_and_cancelled() {
     let app = App::registered().await;

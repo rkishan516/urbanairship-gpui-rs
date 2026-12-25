@@ -1,8 +1,14 @@
 // What still says something about an id or a time after its value is known to differ from run to
 // run: which ids of the two runs stand for each other, and how far a time is from its request.
 
-/** Above this, two times or spans are not the two clients doing the same thing at another speed. */
-export const FAR_APART = 60;
+// Two runs of one client differed by 0.6 seconds in how far a time is from its request, by 0.25
+// seconds in the distance of two events beyond what their requests show, and by 0.1 in a span.
+/** Seconds that a time may be nearer to its request in one run. The server tells whole seconds. */
+export const TIME_PLAY = 1.5;
+/** Seconds that a span, or the distance of two events, may be longer in one run. */
+export const SPAN_PLAY = 0.5;
+/** Seconds from which two events count as one after the other, and a span as measured. */
+export const APART = 0.1;
 
 const pairKey = (left, right) => JSON.stringify([left, right]);
 
@@ -55,27 +61,67 @@ export function secondsOf(value) {
 const median = (numbers) => [...numbers].sort((a, b) => a - b)[Math.floor(numbers.length / 2)];
 
 /**
- * When a recording began, in seconds since 1970. The clock of the server says it. A recording
- * whose answers have no date is measured by `sent`, the times it holds with the requests they
- * were in, of which most have to be right.
+ * When a recording began, in seconds since 1970. The clock of the server says it, in whole
+ * seconds that have begun, so each answer leaves a second in which it can have been. `lines` are
+ * requests to one server. A recording whose answers have no date is measured by `sent`, the times
+ * at which the client says it sent a request, of which most have to be right.
  */
 export function startOf(lines, sent) {
   const start = (line, seconds) => seconds - (line.t_ms ?? 0) / 1000;
-  const dated = lines.filter((line) => line.response_headers?.date).map((line) => start(line, secondsOf(line.response_headers.date)));
-  const known = (dated.length > 0 ? dated : sent.map(({ line, value }) => start(line, secondsOf(value)))).filter(Number.isFinite);
-  return known.length > 0 ? median(known) : 0;
+  const starts = (slots) => slots.map(({ line, value }) => start(line, secondsOf(value))).filter(Number.isFinite);
+  const dated = starts(lines.filter((line) => line.response_headers?.date).map((line) => ({ line, value: line.response_headers.date })));
+  if (dated.length > 0) {
+    const [earliest, latest] = [Math.max(...dated), Math.min(...dated) + 1];
+    return earliest <= latest ? (earliest + latest) / 2 : median(dated) + 0.5;
+  }
+  const told = starts(sent);
+  return told.length > 0 ? median(told) : 0;
 }
 
-/** How far a time is from its request, in words that are the same for times that are alike. */
-export function distance(seconds) {
-  const far = Math.abs(seconds);
-  if (far < FAR_APART) return 'at its request';
-  const [unit, length] = [['days', 86400], ['hours', 3600], ['minutes', 60]].find(([, size]) => far >= 2 * size) ?? ['minutes', 60];
-  return `${Math.round(far / length)} ${unit} ${seconds < 0 ? 'before' : 'after'} its request`;
+function lengthOf(seconds) {
+  const [size, unit] = [[86400, 'days'], [3600, 'hours'], [60, 'minutes']].find(([least]) => seconds >= 2 * least) ?? [1, 'seconds'];
+  return `${size === 1 ? seconds.toFixed(1) : Math.round(seconds / size)} ${unit}`;
 }
 
-/** Whether only one of two spans was measured, or both in different units. */
-export function spansDisagree(left, right) {
-  const [short, long] = [Number(left), Number(right)].sort((a, b) => a - b);
-  return long - short > FAR_APART || (long - short >= 1 && short < long / 10);
+/** How far a time is from its request, in words. */
+export function fromRequest(seconds) {
+  if (Math.abs(seconds) <= TIME_PLAY) return 'at its request';
+  return `${lengthOf(Math.abs(seconds))} ${seconds < 0 ? 'before' : 'after'} its request`;
+}
+
+/** How far an event is from the one before it, in words. */
+export function fromEvent(seconds) {
+  if (Math.abs(seconds) < 0.05) return 'with the event before';
+  return `${lengthOf(Math.abs(seconds))} ${seconds < 0 ? 'before' : 'after'} the event before`;
+}
+
+/**
+ * Whether a time is nearer to its request in one of two runs, which took `lengths` seconds from
+ * their first request to their last. A time from long before its request may be further off by its
+ * share of what one run took longer.
+ */
+export function timesDisagree(left, right, lengths) {
+  const part = Math.min(1, ...[[left, lengths.left], [right, lengths.right]].map(([seconds, run]) => (run > 0 ? Math.abs(seconds) / run : 1)));
+  return Math.abs(left - right) > TIME_PLAY + part * Math.abs(lengths.left - lengths.right);
+}
+
+/**
+ * Whether two events are in another order or at another distance in the other run. `requests` holds
+ * how far the requests that carried them are apart in the two runs.
+ */
+export function gapsDisagree(left, right, requests) {
+  const [low, high] = [Math.min(left, right), Math.max(left, right)];
+  const isTurned = (high >= APART && low <= 0) || (low <= -APART && high >= 0);
+  return isTurned || high - low > SPAN_PLAY + Math.abs(requests.left - requests.right);
+}
+
+/**
+ * Whether two spans are not the same thing measured twice. They are when they are as long, or when
+ * each is as long as the time between the same two `moments` of its run.
+ */
+export function spansDisagree(left, right, moments) {
+  if (Math.min(left, right) === 0 && Math.max(left, right) >= APART) return true;
+  if (Math.abs(left - right) <= SPAN_PLAY) return false;
+  const fits = (side, span, from, to) => Math.abs(to[side] - from[side] - span) <= SPAN_PLAY;
+  return !moments.some((from) => moments.some((to) => fits('left', left, from, to) && fits('right', right, from, to)));
 }

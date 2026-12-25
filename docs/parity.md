@@ -13,11 +13,11 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 130 |
-| different | 44 |
+| yes | 129 |
+| different | 46 |
 | no | 3 |
 | no, browser only | 7 |
-| All | 184 |
+| All | 185 |
 <!-- /counts -->
 
 `python docs/parity_counts.py` counts the rows of this page and writes this table. With `--check` it changes nothing, and fails if the table is out of date. A row can stand for several names.
@@ -94,7 +94,7 @@ Airship's class reference also lists names from the inside of its SDK. They are 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
 | `identify()`, `reset()` | `Contact::identify`, `Contact::reset` | different | Without a channel, the Web SDK rejects the call and forgets it. Here it is kept and sent once there is a channel. After a failure that may pass, this SDK tries again and the Web SDK does not, so an error does not mean that the change will not happen |
-| `editTags()`, `editAttributes()` | `Contact::edit_tags`, `Contact::edit_attributes` | yes | |
+| `editTags()`, `editAttributes()` | `Contact::edit_tags`, `Contact::edit_attributes` | different | An edit right before `identify` or `reset` goes to the contact it was made for. The Web SDK sends it to the next one |
 | `subscriptions.list()`, `subscriptions.edit()` | `Contact::subscriptions` with `list` and `edit` | yes | |
 | `associateChannel()` | `Contact::associate_channel` | yes | |
 | `registerEmail()`, `TrackingConsent` | `Contact::register_email`, `EmailOptions`, `TrackingConsent` | yes | Opt-in dates, double opt-in, properties, and consent to open and click tracking. Returns the channel id |
@@ -145,7 +145,7 @@ In all of them, `apply` stores the change and returns, as on the web when there 
 
 Sessions differ in two ways:
 
-- The half hour after which a new session begins counts from the last time the user came to the app or left it. On the web it counts from the last load of a page. An app that stays open keeps its session, as an open page does.
+- The half hour after which a new session begins counts from the last time the user came to the app or left it. On the web it counts from the last load of a page. An app that stays open keeps its session, as an open page does. While the app is in front the SDK notes the time every five minutes, so a crash does not end the session.
 - A click on a push begins a new session that is credited to the push if the user comes to the app within 20 seconds. It is enough that a running app comes to the front. On the web it takes the load of a page.
 
 ## `CustomEvent`
@@ -222,7 +222,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Scene chaining, frequency limits, display windows | Evaluated inside the SDK | yes | |
 | Actions in scenes | `Actions` | yes | Whatever the user does in a scene counts as an interaction, be it a click, a key, a gesture, or an answer. Only actions that run by themselves are passive. The SDK refuses to share or copy for those |
 | Copy to clipboard | Action `clipboard_action` | yes | |
-| Permission requests from scenes | Action `prompt_permission_action` | different | Needs a delegate for each permission. `airship-gpui` sets the one for notifications, and on Windows the one for the location. On the web this action does nothing in a scene |
+| Permission requests from scenes | Action `prompt_permission_action` | different | Needs a delegate for each permission. `airship-gpui` sets the one for notifications, and on Windows the one for the location. A delegate always hears `true` for `is_user_interaction` when a scene asks. On the web this action does nothing in a scene |
 | Email tracking consent in scenes | Sent with the registration | yes | |
 | Text input redaction | Applied to reports | yes | An input that nobody filled in says `REDACTED` too, as on the web |
 | Live announcements for screen readers | Made by the SDK | different | Errors, notifications and new pages are live regions. Nobody has tried it with a screen reader |
@@ -234,6 +234,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | The app beside a banner | Drawn by `AirshipLayer` | different | It takes clicks as usual. On the web, the element around a banner takes every click |
 | Timed actions of a page | Run by the SDK | different | A delay can have a fraction of a second. In tests of the Web SDK, an action with a delay of 1.5 seconds never ran, and one with 1 second did |
 | A button whose label names no `type` | Drawn by the SDK | different | The button shows its text here. On the web it is empty |
+| Deferred content and audience checks at the server | Evaluated inside the SDK | different | Only hosts of Airship are asked, because the request carries the credential of the contact or channel. The Web SDK asks any host. When the contact changes while a message waits, the check is made again. The Web SDK keeps the first answer |
 
 ## Embedded views
 
@@ -279,7 +280,7 @@ There is one handler at a time. `Options::on_open_url` sets it, and `Airship::se
 
 | Web | Here | Status | Note |
 | --- | --- | --- | --- |
-| `get()`, `ResolvedLocale` | `LocaleManager::get`, `Locale` | yes | `changes` reports a new locale |
+| `get()`, `ResolvedLocale` | `LocaleManager::get`, `Locale` | yes | `changes` reports a new locale. On Windows the country is the one of the regional format if that has the language of the user interface, as in Edge |
 | `set()`, `Locale` | `LocaleManager::set`, `set_language`, `set_country` | yes | |
 | `clear()` | `LocaleManager::clear` | yes | |
 
