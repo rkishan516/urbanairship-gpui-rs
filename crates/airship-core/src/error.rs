@@ -11,6 +11,7 @@ pub enum Error {
     DataCollectionDisabled,
     #[error("feature `{0}` is disabled")]
     FeatureDisabled(Feature),
+    /// The counterpart of the Web SDK's `FeatureCannotEnableError`. No call returns it.
     #[error("the configuration rules out enabling this feature")]
     FeatureCannotEnable,
     #[error("the user denied permission")]

@@ -103,7 +103,9 @@ pub struct Config {
     pub data_collection_opt_in: bool,
     /// Features that are on before the user changes anything.
     pub enabled_features: FeatureSet,
-    /// Keeps `Feature::Analytics` off for good. Nothing can turn it on at runtime.
+    /// Keeps `Feature::Analytics` off for good. A call that would turn it on, alone or with other
+    /// features, fails with `Error::AnalyticsDisabled` and changes nothing.
+    /// `set_data_collection_enabled(true)` is such a call.
     pub disable_analytics: bool,
     pub in_app_automation_enabled: bool,
     pub start_in_paused_state: bool,

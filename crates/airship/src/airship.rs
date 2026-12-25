@@ -255,6 +255,11 @@ impl Airship {
     ///
     /// Turning it off deletes what is stored: events and edits that were not sent yet, and what was
     /// cached about the user. Turning it on again does not bring them back.
+    ///
+    /// Turning it on fails with [`Error::AnalyticsDisabled`], and changes nothing, in an app that
+    /// rules out analytics with
+    /// [`disable_analytics`](airship_core::ConfigBuilder::disable_analytics). Such an app turns on
+    /// the other features by name, through [`privacy`](Self::privacy).
     pub fn set_data_collection_enabled(&self, is_enabled: bool) -> Result<()> {
         self.0.core.privacy.set_data_collection_enabled(is_enabled)
     }

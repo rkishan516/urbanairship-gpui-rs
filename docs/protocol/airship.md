@@ -113,7 +113,7 @@ The scene counts its own pages, forms and time. Bodies are in `layout.md`, the e
 | --- | --- |
 | `dataCollectionOptInEnabled` | `data_collection_opt_in`: every feature is off until the user agrees |
 | `enabledFeatures` | `enabled_features`: what is on for a new user |
-| `disableAnalytics` | `disable_analytics`: analytics stays off, and turning it on fails |
+| `disableAnalytics` | `disable_analytics`: analytics stays off. A call that would turn it on fails and changes nothing, also `set_data_collection_enabled(true)` |
 
 Web refuses the first two together, and so does the builder. In opt-in mode the first start stores
 that everything is off, as the first visit does on web. A user who never answered then stays off in a
