@@ -39,21 +39,31 @@ fn start_with<'a>(
     channels: FormChannels,
     automatic: Option<Automatic>,
 ) -> (Entity<SubscriptionModal>, &'a mut VisualTestContext) {
-    show(cx, make(computer, server, channels, automatic))
+    let options = ModalOptions {
+        automatic,
+        ..ModalOptions::default()
+    };
+    show(cx, make(computer, server, channels, options))
+}
+
+fn start_as<'a>(
+    cx: &'a mut TestAppContext,
+    computer: &Computer,
+    server: &Arc<Server>,
+    options: ModalOptions,
+) -> (Entity<SubscriptionModal>, &'a mut VisualTestContext) {
+    let channels = FormChannels::Email(EmailChannel::default());
+    show(cx, make(computer, server, channels, options))
 }
 
 fn make(
     computer: &Computer,
     server: &Arc<Server>,
     channels: FormChannels,
-    automatic: Option<Automatic>,
+    options: ModalOptions,
 ) -> impl FnOnce(&mut Window, &mut App) -> Entity<SubscriptionModal> + use<> {
     let texts = Translations::new("en", FormText::new("I accept the terms."));
     let form = SubscriptionOptions::new(channels, texts);
-    let options = ModalOptions {
-        automatic,
-        ..ModalOptions::default()
-    };
     let services = server.clone();
     let environment = computer.environment("en-US");
     |window, cx| {
@@ -116,7 +126,7 @@ fn typing_keeps_the_modal(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_registered_user_is_not_asked_again(cx: &mut TestAppContext) {
+fn a_registered_user_is_asked_again_like_anyone_else(cx: &mut TestAppContext) {
     let (computer, server) = (Computer::new(), Arc::new(Server::default()));
     let (_, first) = start(cx, &computer, &server, Some(automatic()));
     computer.wait(20, first);
@@ -129,11 +139,111 @@ fn a_registered_user_is_not_asked_again(cx: &mut TestAppContext) {
     assert!(!is_open(first));
     quit(first);
 
+    let (_, second) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, second);
+    assert!(!is_open(second), "asked less than a week ago");
+    quit(second);
+
+    computer.clock.advance(Duration::from_secs(WEEK));
+    let (_, third) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, third);
+    assert!(
+        is_open(third),
+        "the Web SDK does not remember a registration"
+    );
+}
+
+#[gpui::test]
+fn the_app_can_spare_registered_users(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let sparing = Automatic {
+        skip_registered: true,
+        ..automatic()
+    };
+    let (_, first) = start(cx, &computer, &server, Some(sparing.clone()));
+    computer.wait(20, first);
+    sign_up(first);
+    computer.wait(5, first);
+    assert!(!is_open(first));
+    quit(first);
+
     computer.clock.advance(Duration::from_secs(100 * WEEK));
-    let (modal, second) = start(cx, &computer, &server, Some(automatic()));
+    let (modal, second) = start(cx, &computer, &server, Some(sparing));
     computer.wait(20, second);
     assert!(!is_open(second));
     assert!(open(&modal, second), "the app still can");
+}
+
+#[gpui::test]
+fn modals_share_one_memory_unless_the_app_names_them(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let (_, news) = start(cx, &computer, &server, Some(automatic()));
+    computer.wait(20, news);
+    assert!(is_open(news));
+    quit(news);
+
+    let texts = FormChannels::Sms(SmsChannel::new("15035550100"));
+    let (_, offers) = start_with(cx, &computer, &server, texts, Some(automatic()));
+    computer.wait(20, offers);
+    assert!(!is_open(offers), "the other modal asked a moment ago");
+    quit(offers);
+
+    let named = ModalOptions {
+        id: "survey".into(),
+        automatic: Some(automatic()),
+        ..ModalOptions::default()
+    };
+    let (_, survey) = start_as(cx, &computer, &server, named);
+    computer.wait(20, survey);
+    assert!(is_open(survey));
+}
+
+#[gpui::test]
+fn a_modal_stays_away_while_the_last_time_lies_ahead(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let at_once = || Some(Automatic::new(Timing::default()));
+    let (_, first) = start(cx, &computer, &server, at_once());
+    assert!(is_open(first));
+    quit(first);
+
+    computer.clock.set_back(Duration::from_secs(60));
+    let (_, second) = start(cx, &computer, &server, at_once());
+    assert!(!is_open(second), "as on the web");
+    computer.wait(59, second);
+    assert!(!is_open(second), "decided once per start");
+    quit(second);
+
+    computer.clock.advance(Duration::from_secs(2));
+    let (_, third) = start(cx, &computer, &server, at_once());
+    assert!(is_open(third));
+}
+
+#[gpui::test]
+fn a_time_on_screen_of_zero_keeps_the_modal(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::default());
+    let timing = Timing {
+        disappear_after: Some(Duration::ZERO),
+        ..Timing::default()
+    };
+    let (_, cx) = start(cx, &computer, &server, Some(Automatic::new(timing)));
+    assert!(is_open(cx));
+    computer.wait(60, cx);
+    assert!(is_open(cx), "zero means that it does not leave by itself");
+}
+
+#[gpui::test]
+fn a_delay_of_zero_after_success_keeps_the_modal(cx: &mut TestAppContext) {
+    let (computer, server) = (Computer::new(), Arc::new(Server::default()));
+    let options = ModalOptions {
+        dismiss_after_success: Some(Duration::ZERO),
+        ..ModalOptions::default()
+    };
+    let (modal, cx) = start_as(cx, &computer, &server, options);
+    open(&modal, cx);
+    sign_up(cx);
+    assert_eq!(server.sent().len(), 1);
+    computer.wait(60, cx);
+    assert!(is_open(cx), "zero means that the user closes it");
 }
 
 #[gpui::test]
@@ -269,7 +379,7 @@ fn beside(
     server: &Arc<Server>,
 ) -> Entity<SubscriptionModal> {
     let channels = FormChannels::Email(EmailChannel::default());
-    cx.update(make(computer, server, channels, None))
+    cx.update(make(computer, server, channels, ModalOptions::default()))
 }
 
 #[gpui::test]
@@ -373,7 +483,11 @@ fn a_registration_outlives_the_modal(cx: &mut TestAppContext) {
     assert_eq!(server.sent().len(), 2, "the user asked for both addresses");
 
     computer.clock.advance(Duration::from_secs(2 * WEEK));
-    let (_, second) = start(cx, &computer, &server, Some(automatic()));
+    let sparing = Automatic {
+        skip_registered: true,
+        ..automatic()
+    };
+    let (_, second) = start(cx, &computer, &server, Some(sparing));
     computer.wait(20, second);
     assert!(!is_open(second), "signed up already");
 }

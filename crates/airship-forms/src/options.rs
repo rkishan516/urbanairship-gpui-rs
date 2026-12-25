@@ -5,7 +5,10 @@ use airship_core::Result;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value};
 
-use crate::{address::Country, i18n::Translations, text::FormText, theme::Theme};
+use crate::{
+    CustomView, SubscriptionForm, address::Country, i18n::Translations, text::FormText,
+    theme::Theme,
+};
 
 /// What a subscription form asks for and how it looks.
 #[derive(Clone)]
@@ -14,6 +17,47 @@ pub struct SubscriptionOptions {
     pub size: FormSize,
     pub text: Translations<FormText>,
     pub theme: Theme,
+    /// Draws the form in place of this crate, also in a modal. The fields still take their look
+    /// from the theme.
+    ///
+    /// ```
+    /// use airship_forms::{CustomView, FormString, SubscriptionForm, SubscriptionOptions};
+    /// use airship_ui::{Button, Toggle};
+    /// use gpui::{ParentElement, Styled, StatefulInteractiveElement, div, green, red};
+    ///
+    /// fn draw_it_myself(options: &mut SubscriptionOptions) {
+    ///     options.view = Some(CustomView::new(|form: &SubscriptionForm, _, cx| {
+    ///         let page = div().flex().flex_col().gap_2();
+    ///         if form.is_complete() {
+    ///             return page.child(form.text(FormString::SuccessHeading));
+    ///         }
+    ///         let accept = cx.listener(|form: &mut SubscriptionForm, accepts: &bool, _, cx| {
+    ///             form.set_accepts_terms(*accepts, cx);
+    ///         });
+    ///         let fields = form.fields().map(|field| {
+    ///             let error = div().text_color(red()).children(field.error());
+    ///             div().child(field.input()).child(error)
+    ///         });
+    ///         page.child(form.text(FormString::Heading))
+    ///             .children(fields)
+    ///             .child(
+    ///                 Toggle::checkbox("terms", form.accepts_terms())
+    ///                     .focus_handle(form.terms_focus())
+    ///                     .on_change(accept)
+    ///                     .child(form.terms()),
+    ///             )
+    ///             .children(form.terms_error())
+    ///             .children(form.problem())
+    ///             .child(
+    ///                 Button::new("submit")
+    ///                     .bg(green())
+    ///                     .on_click(cx.listener(|form, _, window, cx| form.submit(window, cx)))
+    ///                     .child(form.text(FormString::Submit)),
+    ///             )
+    ///     }));
+    /// }
+    /// ```
+    pub view: Option<CustomView<SubscriptionForm>>,
 }
 
 impl SubscriptionOptions {
@@ -23,6 +67,7 @@ impl SubscriptionOptions {
             size: FormSize::default(),
             text,
             theme: Theme::default(),
+            view: None,
         }
     }
 }
