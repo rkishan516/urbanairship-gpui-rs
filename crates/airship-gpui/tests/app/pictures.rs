@@ -83,6 +83,7 @@ fn a_picture_is_asked_for_once(cx: &mut TestAppContext) {
         app.open_screen("deals");
         app.click("see_deals");
         app.until_gone("see_deals");
+        app.until_it_can_show_again();
     }
     assert_eq!(asked(&app, HARBOR), 1);
 }

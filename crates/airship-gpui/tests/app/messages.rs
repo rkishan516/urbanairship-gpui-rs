@@ -30,6 +30,7 @@ fn a_click_on_a_message_closes_it_and_reaches_the_server(cx: &mut TestAppContext
     assert_eq!(resolution_types(&resolutions), ["user_dismissed"]);
     assert_eq!(app.server.events_of_type("in_app_display").len(), 1);
 
+    app.until_it_can_show_again();
     app.open_screen("home");
     app.open_screen("deals");
     app.until_seen("see_deals");
