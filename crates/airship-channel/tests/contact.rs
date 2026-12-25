@@ -321,7 +321,8 @@ async fn a_contact_replaced_by_the_server_is_a_conflict_and_old_edits_stay_with_
 async fn the_token_is_reused_until_it_is_about_to_expire() {
     let session = Session::with_channel().await;
     let identity = &session.identity;
-    assert_eq!(identity.contact_token().await.unwrap(), "token-of-anon");
+    let anonymous = ("anon".into(), "token-of-anon".to_owned());
+    assert_eq!(identity.contact_token().await, Ok(anonymous));
     session.pass(3600 - 31).await;
     identity.contact_token().await.unwrap();
     assert_eq!(session.trace(), Vec::<String>::new());
@@ -436,8 +437,8 @@ async fn contacts_that_come_back_stay_with_the_contact_of_the_reset() {
     privacy.enable([Feature::Contacts]).unwrap();
     settle().await;
     assert_eq!(session.identity.contact.id(), Some(ContactId::new("fresh")));
-    let token = session.identity.contact_token().await.unwrap();
-    assert_eq!(token, "token-of-fresh");
+    let fresh = ("fresh".into(), "token-of-fresh".to_owned());
+    assert_eq!(session.identity.contact_token().await, Ok(fresh));
     assert!(session.sent(IDENTIFY).is_empty(), "{:?}", session.trace());
 
     privacy.disable([Feature::Contacts]).unwrap();

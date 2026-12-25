@@ -50,20 +50,22 @@ fn not_modified() -> airship_core::Result<HttpResponse> {
 
 /// Serves an app listing that switches the contact source on, and a listing per contact.
 pub(super) fn serve_with_contact(harness: &TestHarness) {
-    harness.transport.set_handler(|request| {
-        if request.url.contains(APP_PATH) {
-            return listing(json!([payload(
-                "app_config",
-                json!({ "fetch_contact_remote_data": true })
-            )]));
-        }
-        let personal = if request.url.contains("contact-1") {
-            "for_contact_1"
-        } else {
-            "for_contact_2"
-        };
-        listing(json!([payload(personal, json!({}))]))
-    });
+    harness.transport.set_handler(answer_with_contact);
+}
+
+fn answer_with_contact(request: &HttpRequest) -> airship_core::Result<HttpResponse> {
+    if request.url.contains(APP_PATH) {
+        return listing(json!([payload(
+            "app_config",
+            json!({ "fetch_contact_remote_data": true })
+        )]));
+    }
+    let personal = if request.url.contains("contact-1") {
+        "for_contact_1"
+    } else {
+        "for_contact_2"
+    };
+    listing(json!([payload(personal, json!({}))]))
 }
 
 #[tokio::test]
@@ -525,6 +527,27 @@ async fn a_new_token_may_come_with_another_contact() {
     let of_the_previous = harness.transport.requests_to("contact-1");
     assert!(of_the_previous.is_empty());
     assert_eq!(listings(&harness), [APP_PATH, CONTACT_PATH]);
+    assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
+}
+
+#[tokio::test]
+async fn a_token_of_another_contact_is_not_sent() {
+    let harness = harness();
+    let identity = FakeIdentity::new();
+    let changing = identity.clone();
+    harness.transport.set_handler(move |request| {
+        if request.url.contains("contact-1") {
+            *changing.contact_of_next_token.lock() = Some("contact-2".into());
+            return json_response(401, Value::Null);
+        }
+        answer_with_contact(request)
+    });
+    let remote = RemoteData::new(harness.context.clone(), identity).unwrap();
+    remote.latest().await.unwrap();
+    assert_eq!(harness.transport.requests_to("contact-1").len(), 1);
+
+    remote.refresh().await.unwrap();
+    assert_eq!(harness.transport.requests_to("contact-1").len(), 1);
     assert_eq!(types(&remote), ["app_config", "for_contact_2"]);
 }
 

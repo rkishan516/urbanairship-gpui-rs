@@ -419,8 +419,9 @@ impl Identity for FakeIdentity {
         })
     }
 
-    async fn contact_token(&self) -> Result<String> {
-        Ok("contact-token".into())
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
+        let contact = self.current_contact_id().expect("a known contact");
+        Ok((contact, "contact-token".into()))
     }
 
     async fn expire_contact_token(&self, _: &str) {}

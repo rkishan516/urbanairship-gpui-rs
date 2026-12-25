@@ -119,8 +119,9 @@ pub trait Identity: Send + Sync + 'static {
     }
     /// The contact after every queued identify or reset has settled.
     async fn contact(&self) -> Result<ContactInfo>;
-    /// Bearer token for contact-scoped endpoints, refreshed when it is about to expire.
-    async fn contact_token(&self) -> Result<String>;
+    /// Bearer token for contact-scoped endpoints, refreshed when it is about to expire, and the
+    /// contact it is for. The contact may have changed since the caller learned of one.
+    async fn contact_token(&self) -> Result<(ContactId, String)>;
     /// Drops a token the server rejected.
     async fn expire_contact_token(&self, token: &str);
     /// Tags in the `device` group, pending edits included.

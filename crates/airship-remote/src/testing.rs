@@ -87,11 +87,11 @@ impl Identity for FakeIdentity {
         })
     }
 
-    async fn contact_token(&self) -> Result<String> {
+    async fn contact_token(&self) -> Result<(ContactId, String)> {
         if let Some(contact) = self.contact_of_next_token.lock().take() {
             *self.contact_id.lock() = contact;
         }
-        Ok(self.token.lock().clone())
+        Ok((self.contact_id.lock().clone(), self.token.lock().clone()))
     }
 
     async fn expire_contact_token(&self, token: &str) {
