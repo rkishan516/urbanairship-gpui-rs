@@ -13,7 +13,7 @@ use gpui::{
 use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
 use crate::presentation::ease;
-use crate::scene_view::{Press, SceneView, Wheel};
+use crate::scene_view::{Press, PressOn, SceneView, Wheel};
 use crate::style::{Extent, SQUARE, Slot};
 
 pub(crate) const SLIDE: Duration = Duration::from_millis(300);
@@ -331,6 +331,9 @@ fn listen_for_gestures(
             MouseButton::Left,
             cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                 if !std::mem::replace(&mut this.is_press_taken, true) {
+                    if this.is_dragged_by_pointer(node) {
+                        this.note_press(PressOn::Pager);
+                    }
                     this.press_pager(node, event.position, window, cx);
                 }
             }),

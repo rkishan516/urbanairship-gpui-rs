@@ -5,6 +5,8 @@
 
 mod accessibility;
 mod controls;
+#[cfg(windows)]
+mod kerning;
 mod modal;
 mod remote_image;
 mod rich_text;

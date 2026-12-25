@@ -1,4 +1,7 @@
-//! Which font of a computer a family of a layout stands for.
+//! Which font of a computer a family of a layout stands for, and what a browser
+//! derives from the measures of a font.
+
+use gpui::Pixels;
 
 /// The systems whose browsers choose different fonts for the generic names.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,8 +72,16 @@ fn stand_ins(family: &str, system: System) -> &'static [&'static str] {
     }
 }
 
+/// The room for text in a field that has no width of its own. Browsers give an
+/// `<input>` 20 letters, and take the widest glyph of the font for the last one.
+pub(crate) fn field_width(letter: Pixels, widest: Pixels) -> Pixels {
+    (letter * 19.).ceil() + widest.round()
+}
+
 #[cfg(test)]
 mod tests {
+    use gpui::px;
+
     use super::*;
 
     const WINDOWS: &[&str] = &[
@@ -147,5 +158,20 @@ mod tests {
         let installed = &["Arial", "Helvetica"];
         let chosen = chosen(&["Helvetica"], System::Windows, installed);
         assert_eq!(chosen.as_deref(), Some("Helvetica"));
+    }
+
+    /// Measured with Edge 159 on Windows 11, at 16 px and without the padding.
+    #[test]
+    fn a_field_has_room_for_nineteen_letters_and_the_widest_glyph() {
+        for (font, letter, widest, room) in [
+            ("Times New Roman", 8., 41.828, 194.),
+            ("Arial", 8., 42.633, 195.),
+            ("Segoe UI", 7.344, 41.148, 181.),
+            ("Georgia", 8.078, 21.438, 175.),
+            ("Verdana", 9.469, 33.32, 213.),
+            ("Comic Sans MS", 9.445, 51.281, 231.),
+        ] {
+            assert_eq!(field_width(px(letter), px(widest)), px(room), "{font}");
+        }
     }
 }

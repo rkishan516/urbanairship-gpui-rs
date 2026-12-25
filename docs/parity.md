@@ -13,8 +13,8 @@ This page lists the public API of version 2.25.2 of the Airship Web SDK, and wha
 <!-- counts -->
 | Status | Rows |
 | --- | --- |
-| yes | 129 |
-| different | 45 |
+| yes | 130 |
+| different | 44 |
 | no | 3 |
 | no, browser only | 7 |
 | All | 184 |
@@ -229,7 +229,7 @@ What messages can contain, from the web guide and the mobile SDKs:
 | Left-to-right and right-to-left scenes | `Options::layout_direction` | different | The Web SDK follows the `dir` of the page. Here the language decides, unless the app names the direction |
 | Focus rings and scroll bars from the CSS of the page | `Options::host_style`, `HostStyle` | different | A scene has the focus rings and scroll bars of a browser by default. `button_focus_ring`, `scrollbar_width`, and `scrollbar_colors` change them. No CSS is read |
 | Pages with `color-scheme: dark` | `HostStyle::scrollbar_colors` | different | Such a page also gives a scene dark inputs and another color for selected text. Here an app can change only the scroll bar |
-| Letter spacing, `kerning` | Drawn by the SDK | different | Labels and buttons have it. Text fields and dropdowns do not |
+| Letter spacing, `kerning` | Drawn by the SDK | yes | |
 | Transitions of banners and modals | Drawn by the SDK | different | They look and last as on the web. A time that a scene states is cut to three seconds |
 | The app beside a banner | Drawn by `AirshipLayer` | different | It takes clicks as usual. On the web, the element around a banner takes every click |
 | Timed actions of a page | Run by the SDK | different | A delay can have a fraction of a second. In tests of the Web SDK, an action with a delay of 1.5 seconds never ran, and one with 1 second did |

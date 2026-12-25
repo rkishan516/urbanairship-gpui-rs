@@ -9,12 +9,14 @@ use airship_ui::{
     InputColors, Select, SelectColors, SelectEvent, SelectOption, TextInput, TextInputEvent,
 };
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Role, SharedString,
-    StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, prelude::*, px, relative,
+    AnyElement, App, Context, Entity, Focusable, Hsla, MouseButton, Pixels, Refineable, Role,
+    SharedString, StyleRefinement, Subscription, Window, accesskit::Live, div, hsla, prelude::*,
+    px, relative,
 };
 
 use super::{Frame, Name, graphic, hugs, is_required, part_id};
-use crate::scene_view::SceneView;
+use crate::fonts;
+use crate::scene_view::{PressOn, SceneView};
 use crate::style::{self, Slot};
 
 /// The room between the border of a field and its text.
@@ -55,6 +57,7 @@ struct Control<T> {
 #[derive(Debug, Clone, PartialEq)]
 struct Look {
     style: StyleRefinement,
+    letter_spacing: Pixels,
     name: SharedString,
     placeholder: SharedString,
     placeholder_color: Hsla,
@@ -65,6 +68,19 @@ struct Look {
     options: Vec<SelectOption>,
     /// Whether a select starts with a row that takes the choice back.
     is_clearable: bool,
+}
+
+/// How much room for text a field in this style has when nothing says its width.
+fn own_width(style: &StyleRefinement, window: &Window) -> Pixels {
+    let mut text = window.text_style();
+    text.refine(&style.text);
+    let size = text.font_size.to_pixels(window.rem_size());
+    let fonts = window.text_system();
+    let font = fonts.resolve_font(&text.font());
+    fonts::field_width(
+        fonts.layout_width(font, size, 'x'),
+        fonts.bounding_box(font, size).size.width,
+    )
 }
 
 impl SceneView {
@@ -79,13 +95,18 @@ impl SceneView {
         let is_multiline = input.input_type == TextInputType::TextMultiline;
         let placeholder = input.placeholder.clone().unwrap_or_default();
         let mut look = self.look(view, &input.text_appearance, placeholder.into(), window);
-        look.style = look.style.flex_1().min_w_0();
-        if is_multiline && !hugs(slot.height) {
-            look.style = look.style.h_full();
-        }
         let mut children = Vec::new();
         if input.input_type == TextInputType::Sms && !input.locales.is_empty() {
             children.push(self.draw_locales(view, input, &look, window, cx));
+        }
+        look.style = if hugs(slot.width) && !is_multiline {
+            let width = own_width(&look.style, window) + px(2. * PADDING);
+            look.style.w(width).min_w_0()
+        } else {
+            look.style.flex_1().min_w_0()
+        };
+        if is_multiline && !hugs(slot.height) {
+            look.style = look.style.h_full();
         }
         children.push(self.sync_text_input(view.id, is_multiline, look, window, cx));
         if let Some(icon) = self.state.icon(view.id) {
@@ -100,6 +121,7 @@ impl SceneView {
                     .into_any_element(),
             );
         }
+        children.extend(self.add_blank(view.id));
         let is_focused = self.controls.is_focused(view.id, window, cx);
         self.frame_field(view, slot, children, is_focused, cx)
     }
@@ -186,7 +208,13 @@ impl SceneView {
             .w_full()
             .when(!hugs(slot.height), |row| row.h_full())
             // A press in a field selects text. It is no gesture of the pager.
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::take_press))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.note_press(PressOn::Field);
+                    this.take_press(event, window, cx);
+                }),
+            )
             .children(children);
         let mut children = vec![row.into_any_element()];
         if self.state.shows_error(view.id) {
@@ -240,6 +268,7 @@ impl SceneView {
                 .text_size(size * self.text_scale() as f32)
                 .line_height(relative(LINE_HEIGHT))
                 .p(px(PADDING)),
+            letter_spacing: self.letter_spacing(appearance),
             name,
             placeholder,
             placeholder_color: placeholder_color
@@ -307,6 +336,7 @@ impl SceneView {
                 if input.is_disabled() != look.is_disabled {
                     input.set_disabled(look.is_disabled, cx);
                 }
+                input.set_letter_spacing(look.letter_spacing, cx);
                 input.set_style(|_| look.style.clone(), cx);
             });
             control.look = Some(look);
@@ -372,6 +402,7 @@ impl SceneView {
                     },
                     cx,
                 );
+                select.set_letter_spacing(look.letter_spacing, cx);
                 select.set_style(|_| look.style.clone(), cx);
             });
             control.look = Some(look);

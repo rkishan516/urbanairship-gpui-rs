@@ -81,6 +81,7 @@ pub struct TextInput {
     disabled: bool,
     required: bool,
     colors: InputColors,
+    letter_spacing: Pixels,
     style: StyleRefinement,
     focused_style: StyleRefinement,
     layout: Option<Rc<TextLayout>>,
@@ -120,6 +121,7 @@ impl TextInput {
             disabled: false,
             required: false,
             colors: InputColors::default(),
+            letter_spacing: px(0.),
             style: StyleRefinement::default(),
             focused_style: StyleRefinement::default(),
             layout: None,
@@ -181,6 +183,12 @@ impl TextInput {
 
     pub fn set_colors(&mut self, colors: InputColors, cx: &mut Context<Self>) {
         self.colors = colors;
+        cx.notify();
+    }
+
+    /// Adds this much room after every character, or takes it away if negative.
+    pub fn set_letter_spacing(&mut self, spacing: Pixels, cx: &mut Context<Self>) {
+        self.letter_spacing = spacing;
         cx.notify();
     }
 

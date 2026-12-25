@@ -9,6 +9,7 @@ mod button;
 mod color;
 mod focus;
 mod focus_ring;
+mod font_features;
 mod keys;
 mod modal;
 mod outline;
@@ -33,11 +34,12 @@ pub use focus::{is_focus_before_scope, shows_focus_ring};
 pub use focus_ring::FocusRing;
 #[doc(hidden)]
 pub use focus_ring::focus_ring_layer;
+pub use font_features::font_features;
 pub use modal::{DismissReason, Modal};
 #[doc(hidden)]
 pub use presses::track_presses;
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
-pub use rich_text::{RichText, SpanStyle, TextSpan};
+pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 pub use round_clip::{RoundClip, round_clip};
 pub use scroll_area::{ScrollArea, ScrollState};
 pub use scroll_style::{ScrollbarColors, ScrollbarWidth};

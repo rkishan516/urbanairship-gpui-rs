@@ -87,6 +87,7 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let inside = self.inside(view, slot);
+        self.add_line_break(view.id);
         let mut children = self.draw_backdrops(view.id, &toggle.backgrounds, inside, cx);
         children.extend(self.draw(&toggle.view, inside, window, cx));
         let mut frame = Frame::column(children).with_role(match toggle.kind {
