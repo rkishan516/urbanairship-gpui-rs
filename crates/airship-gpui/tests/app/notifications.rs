@@ -290,6 +290,32 @@ fn the_keyboard_goes_from_a_message_to_the_cards_and_back(cx: &mut TestAppContex
     assert!(app.sees("see_deals"));
 }
 
+/// The card cuts what sticks out of it.
+#[gpui::test]
+fn the_ring_of_a_button_lies_inside_its_card(cx: &mut TestAppContext) {
+    let mut app = World::new().launch(cx);
+    app.opt_in();
+    app.show(lasting("first"));
+    app.press("f6");
+    app.press("tab");
+    app.press("tab");
+    let button = app.window.debug_bounds(button_of("first")).unwrap();
+    let lines = app.window.update(|window, _| {
+        let (button, width) = (
+            button.scale(window.scale_factor()),
+            px(2.).scale(window.scale_factor()),
+        );
+        let quads = window.painted_quads();
+        // A square border is painted as one strip for each side.
+        let is_line = |quad: &&gpui::Quad| {
+            let strip = quad.content_mask.bounds.size;
+            quad.bounds == button && (strip.width == width || strip.height == width)
+        };
+        quads.iter().filter(is_line).count()
+    });
+    assert_eq!(lines, 4, "the ring ends at the edge of the button");
+}
+
 /// The message took the keyboard from a card that the user closes before it.
 #[gpui::test]
 fn the_keyboard_finds_the_page_when_its_card_went_before_the_message(cx: &mut TestAppContext) {

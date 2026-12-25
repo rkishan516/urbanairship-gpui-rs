@@ -3,10 +3,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
+use airship_ui::{FocusRing, focus_ring_layer, shows_focus_ring};
 use gpui::{
-    AccessibleAction, AnyElement, Bounds, BoxShadow, Context, Div, FocusHandle, KeyDownEvent,
+    AccessibleAction, AnyElement, Bounds, Context, Corners, Div, FocusHandle, KeyDownEvent,
     KeyUpEvent, MouseButton, Pixels, Role, Subscription, Window, accesskit::Live, canvas, div,
-    point, prelude::*, px, relative,
+    prelude::*, px, relative,
 };
 
 use super::backdrop::{self, Travel, Way};
@@ -94,11 +95,15 @@ impl SceneView {
         };
 
         let focus = self.pager_focus(view.id, window, cx);
+        let id = part_id(view.id, "pages");
+        let is_marked = count > 1 && shows_focus_ring(&id, &focus, window, cx);
+        // The pages cover it, and the frame around them cuts it.
+        let ring = is_marked.then(|| focus_ring_layer(FocusRing::Auto, Corners::default(), px(0.)));
         let motion = self.pagers.entry(view.id).or_default();
         let area = motion.area.clone();
         let has_turned = motion.has_turned;
         let mut pages = div()
-            .id(part_id(view.id, "pages"))
+            .id(id)
             .debug_selector(|| "pages".into())
             .relative()
             .flex()
@@ -106,6 +111,7 @@ impl SceneView {
             .min_h_0()
             .w_full()
             .when(inside.height.is_known(), |pages| pages.h_full())
+            .children(ring)
             .child(measure(area, backdrop::moves(&pager.backgrounds)));
         if let Some((other, at)) = other
             && let Some(item) = pager.items.get(other)
@@ -146,19 +152,11 @@ impl SceneView {
             pages
         };
         let node = view.id;
-        let ring = BoxShadow {
-            color: self.focus_ring(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            inset: true,
-        };
         let pages = pages.when(count > 1, |pages| {
             pages
                 .role(Role::Group)
                 .aria_label(format!("{} / {count}", place + 1))
                 .track_focus(&focus.tab_stop(true))
-                .focus_visible(move |style| style.shadow(vec![ring]))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     if this.press_pager_key(node, event, window, cx) {
                         cx.stop_propagation();

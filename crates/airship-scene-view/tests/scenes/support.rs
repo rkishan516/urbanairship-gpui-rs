@@ -17,8 +17,8 @@ use futures::channel::oneshot;
 use futures::future::BoxFuture;
 use gpui::{
     AnyView, App, Background, BackgroundExecutor, Bounds, Entity, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Quad, ScaledPixels, ScrollDelta, ScrollEvent, SharedString, Size,
-    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb, size,
+    MouseButton, Pixels, Point, Quad, Rgba, ScaledPixels, ScrollDelta, ScrollEvent, SharedString,
+    Size, TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 
@@ -534,4 +534,40 @@ fn is_inside(quad: &Quad, at: Point<ScaledPixels>) -> bool {
             let y = (at.y - corner.y).as_f32() * down - radius;
             x >= 0. || y >= 0. || x * x + y * y <= radius * radius
         })
+}
+
+/// One line around a box: its colour, its width, and how far its outer edge is outside the box.
+pub type Line = (u32, f32, f32);
+
+/// The ring of a browser, the lowest line first.
+pub const BROWSER_RING: [Line; 2] = [(0xffffff, 2., 2.), (0x101010, 2., 1.)];
+
+impl Scene<'_> {
+    /// The lines that run around the box at the same distance on all sides, with round corners
+    /// and nothing in them.
+    pub fn lines_around(&mut self, selector: &'static str) -> Vec<Line> {
+        let bounds = self.at(selector);
+        self.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let bounds = bounds.scale(scale);
+            let mut lines = Vec::new();
+            for quad in window.painted_quads() {
+                let reach = bounds.origin.x - quad.bounds.origin.x;
+                let width = quad.border_widths.top.max(quad.border_widths.left);
+                let is_around = reach.as_f32().abs() <= 4. * scale
+                    && quad.bounds == bounds.dilate(reach)
+                    && quad.background.is_transparent();
+                if !is_around || width.as_f32() == 0. || quad.border_color.a == 0. {
+                    continue;
+                }
+                let color = u32::from(Rgba::from(quad.border_color)) >> 8;
+                let line = (color, width.as_f32() / scale, reach.as_f32() / scale);
+                // A line with round corners is painted in pieces.
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+            lines
+        })
+    }
 }

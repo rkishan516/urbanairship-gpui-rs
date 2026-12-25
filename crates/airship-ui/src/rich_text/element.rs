@@ -2,16 +2,16 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
     App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontStyle, FontWeight,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, Pixels, Point,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId, Pixels, Point,
     SharedString, Size, StrikethroughStyle, Style, TextAlign, TextStyle, UnderlineStyle, Window,
-    outline, px, relative, size,
+    px, relative, size,
 };
 
 use super::{
     SpanStyle, TextSpan,
     layout::{Flow, Run, Source},
 };
-use crate::focus::ring_around;
+use crate::focus_ring::FocusRing;
 
 /// The text as last drawn, which clicks are looked up in.
 #[derive(Clone, Default)]
@@ -42,8 +42,8 @@ pub(super) struct RichTextElement {
     pub(super) max_lines: Option<usize>,
     pub(super) fills_height: bool,
     pub(super) clickable: bool,
-    /// A link to outline and the colour to do it in.
-    pub(super) focused_link: Option<(usize, Hsla)>,
+    /// The link with the keyboard focus, and its ring.
+    pub(super) focused_link: Option<(usize, FocusRing)>,
 }
 
 impl RichTextElement {
@@ -231,14 +231,17 @@ impl Element for RichTextElement {
             )
             .ok();
         }
-        if let Some((focused, color)) = self.focused_link {
-            for (link, area) in flow.link_bounds(source) {
-                if link == focused {
-                    let visible = window.content_mask().bounds;
-                    let ring = ring_around(area + bounds.origin, px(1.), visible);
-                    window.paint_quad(outline(ring, color, Default::default()));
-                }
-            }
+        if let Some((focused, ring)) = self.focused_link {
+            // The style sheets of browsers set the ring of a link off by a pixel.
+            let gap = px(if ring == FocusRing::Auto { 1. } else { 0. });
+            let areas = flow.letter_bounds(source).into_iter();
+            let areas = areas.filter(|(link, _)| *link == focused).map(|(_, area)| {
+                let area = area + bounds.origin;
+                let near = area.origin.map(|it| it.round());
+                let far = area.bottom_right().map(|it| it.round());
+                Bounds::from_corners(near, far).dilate(gap)
+            });
+            ring.paint_around(&areas.collect::<Vec<_>>(), window);
         }
     }
 }

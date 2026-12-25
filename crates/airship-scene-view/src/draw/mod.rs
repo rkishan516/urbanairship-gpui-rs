@@ -19,10 +19,10 @@ use std::sync::Arc;
 
 use airship_layout::model::{NodeId, TapEffect, ToggleLayoutKind, View, ViewKind};
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Button, round_clip};
+use airship_ui::{Button, FocusRing, round_clip};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, MouseButton, Refineable, Role, SharedString,
-    StyleRefinement, Toggled, Window, div, hsla, prelude::*,
+    StyleRefinement, Toggled, Window, div, prelude::*,
 };
 
 pub(crate) use backdrop::Radial;
@@ -50,6 +50,8 @@ struct Frame {
     level: Option<usize>,
     /// For what is on or off.
     toggled: Option<bool>,
+    /// Makes the border paler than the layout has it.
+    border_opacity: f32,
     children: Vec<AnyElement>,
 }
 
@@ -72,6 +74,7 @@ impl Frame {
             name: Name::Description,
             level: None,
             toggled: None,
+            border_opacity: 1.,
             children,
         }
     }
@@ -250,8 +253,11 @@ impl SceneView {
             .debug_selector(|| selector)
             .relative();
         element.style().refine(&frame.layout);
-        let element = self
-            .dress(element, view, slot)
+        let mut element = self.dress(element, view, slot);
+        if let Some(color) = &mut element.style().border_color {
+            *color = color.opacity(frame.border_opacity);
+        }
+        let element = element
             .when_some(name, |element, name| {
                 element.role(frame.role).aria_label(name)
             })
@@ -274,7 +280,7 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
-            .focus_ring(self.focus_ring())
+            .focus_ring(FocusRing::Auto)
             .when(gives_way, |button| {
                 button
                     .hover(|style| style.opacity(0.9))
@@ -284,15 +290,6 @@ impl SceneView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(SceneEvent::Tapped(node), window, cx);
             }))
-    }
-
-    /// Blue that stands out from white and from black.
-    pub(crate) fn focus_ring(&self) -> gpui::Hsla {
-        if self.state.environment().dark_mode {
-            hsla(0.58, 1., 0.7, 1.)
-        } else {
-            hsla(0.6, 0.9, 0.45, 1.)
-        }
     }
 
     /// What assistive technology calls `node`, unless the layout says nothing.

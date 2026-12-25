@@ -78,6 +78,25 @@ The example `show` and the script `listen.ps1` beside it tell these for any layo
 
 Left and right arrows turn a pager to the side they point to, so left goes forward in RTL.
 
+## Focus rings
+
+Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints them.
+
+| What has the focus | Its mark |
+| --- | --- |
+| button, link, checkbox, radio button, toggle, score, a banner that is one button | the ring of the browser |
+| `scroll_layout` | a line of 2 px in `rgb(0, 120, 215)` inside its edge, above the content |
+| `pager` | the ring of the browser, below the page |
+| `text_input`, `dropdown_input` | no ring. The border has 0.7 of its opacity |
+
+- The ring of the browser is a white line of 2 px from the edge outward, and over it a line of 2 px in
+  `rgb(16, 16, 16)`, half of it inside the edge. The outer radius of both is `max(corner, 3) + 1`. If the
+  control has a border, both lie 1 px further in.
+- The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
+  other have one line around all of them.
+- A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes.
+- A box that cuts its content cuts the ring too.
+
 ## What GPUI cannot show
 
 GPUI has neither web views nor videos. `SceneServices::provides` says which of them the host has.

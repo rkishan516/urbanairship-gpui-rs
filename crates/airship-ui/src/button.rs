@@ -1,10 +1,11 @@
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Interactivity,
-    IntoElement, ParentElement, RenderOnce, Role, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
+    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, Interactivity, IntoElement,
+    ParentElement, RenderOnce, Role, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
+    Window, div, hsla, prelude::FluentBuilder,
 };
 
-use crate::focus::{clickable, control_focus, disable, with_focus_ring};
+use crate::focus::{clickable, control_focus, disable, shows_focus_ring};
+use crate::focus_ring::FocusRing;
 use crate::round_clip::round_clip;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -24,7 +25,7 @@ pub struct Button {
     base: Stateful<Div>,
     disabled: bool,
     focus: Option<FocusHandle>,
-    focus_ring: Hsla,
+    focus_ring: FocusRing,
     hover: Option<Restyle>,
     pressed: Option<Restyle>,
     on_click: Option<ClickHandler>,
@@ -38,7 +39,7 @@ impl Button {
             id,
             disabled: false,
             focus: None,
-            focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
+            focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             hover: None,
             pressed: None,
             on_click: None,
@@ -56,9 +57,10 @@ impl Button {
         self
     }
 
-    /// The outline colour while the button has keyboard focus.
-    pub fn focus_ring(mut self, color: Hsla) -> Self {
-        self.focus_ring = color;
+    /// What shows that the button has the keyboard focus. A colour stands for a line of two
+    /// pixels.
+    pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
+        self.focus_ring = ring.into();
         self
     }
 
@@ -119,15 +121,13 @@ impl RenderOnce for Button {
             }
             return round_clip(disable(base, &focus, window));
         }
-        round_clip(with_focus_ring(
-            base.track_focus(&focus)
-                .cursor_pointer()
-                .when_some(self.hover, |base, style| base.hover(style))
-                .when_some(self.pressed, |base, style| base.active(style))
-                .when_some(self.on_click, |base, handler| clickable(base, handler)),
-            &focus,
-            self.focus_ring,
-            window,
-        ))
+        let is_marked = shows_focus_ring(&self.id, &focus, window, cx);
+        let base = base
+            .track_focus(&focus)
+            .cursor_pointer()
+            .when_some(self.hover, |base, style| base.hover(style))
+            .when_some(self.pressed, |base, style| base.active(style))
+            .when_some(self.on_click, |base, handler| clickable(base, handler));
+        round_clip(base).focus_ring(is_marked.then_some(self.focus_ring))
     }
 }

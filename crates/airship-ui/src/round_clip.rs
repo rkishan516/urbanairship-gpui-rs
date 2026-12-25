@@ -9,13 +9,15 @@ use std::cell::RefCell;
 use std::panic::Location;
 
 use gpui::{
-    A11ySubtreeBuilder, AnyElement, App, Bounds, ContentMask, Corners, CornersRefinement, Element,
-    ElementId, Fill, GlobalElementId, InspectorElementId, InteractiveElement, Interactivity,
-    LayoutId, ParentElement, Pixels, Refineable, Size, StatefulInteractiveElement, Style,
-    StyleRefinement, Styled, Window,
+    A11ySubtreeBuilder, AnyElement, App, Bounds, ContentMask, Corners, CornersRefinement, Edges,
+    Element, ElementId, Fill, GlobalElementId, InspectorElementId, InteractiveElement,
+    Interactivity, LayoutId, ParentElement, Pixels, Refineable, Size, StatefulInteractiveElement,
+    Style, StyleRefinement, Styled, Window,
     accesskit::{Node, Role},
     px,
 };
+
+use crate::focus_ring::{FocusRing, strips_around};
 
 thread_local! {
     /// The outlines around what is painted now, the outermost first.
@@ -171,15 +173,71 @@ impl Drop for Inside {
 /// Text is never cut.
 pub struct RoundClip<E> {
     element: E,
+    ring: Option<Ring>,
+}
+
+/// The mark of the keyboard focus on a [`RoundClip`].
+#[derive(Clone, Copy)]
+struct Ring {
+    look: FocusRing,
+    /// Leaves out what is inside the border. A layer below the content has that part.
+    is_outside: bool,
 }
 
 /// `element` inside the round corners around it, and with its own cutting what
 /// it holds.
 pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
-    RoundClip { element }
+    RoundClip {
+        element,
+        ring: None,
+    }
 }
 
 impl<E: Element + Styled> RoundClip<E> {
+    /// Draws `ring` over the element and what it holds. The element does not cut it, but a box
+    /// around it does.
+    pub fn focus_ring(mut self, ring: Option<FocusRing>) -> Self {
+        let is_outside = false;
+        self.ring = ring.map(|look| Ring { look, is_outside });
+        self
+    }
+
+    /// Draws the part of `ring` that a [`focus_ring_layer`](crate::focus_ring_layer) in the
+    /// element cannot show.
+    #[doc(hidden)]
+    pub fn focus_ring_outside(mut self, ring: Option<FocusRing>) -> Self {
+        let is_outside = true;
+        self.ring = ring.map(|look| Ring { look, is_outside });
+        self
+    }
+
+    /// What paints the ring once the element is painted. That can change the style.
+    fn prepare_ring(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+    ) -> Option<impl FnOnce(&mut Window) + use<E>> {
+        let Ring { look, is_outside } = self.ring?;
+        let style = self.element.style();
+        let radii = radii_of(style, bounds.size, window);
+        let opacity = style.opacity.unwrap_or(1.);
+        let mut whole = Style::default();
+        whole.border_widths.refine(&style.border_widths);
+        let border = whole.border_widths.to_pixels(window.rem_size());
+        let has_border = border != Edges::default();
+        Some(move |window: &mut Window| {
+            if !is_outside {
+                return look.paint(bounds, radii, has_border, opacity, window);
+            }
+            let inner = bounds.extend(border.map(|width| -*width));
+            for strip in strips_around(inner, bounds.dilate(look.reach())) {
+                window.with_content_mask(Some(ContentMask { bounds: strip }), |window| {
+                    look.paint(bounds, radii, has_border, opacity, window);
+                });
+            }
+        })
+    }
+
     /// Gives the element the corners that are left of it, and returns its outline
     /// for what is inside.
     fn cut_to_outlines(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> RoundedRect {
@@ -292,10 +350,15 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let ring = self.prepare_ring(bounds, window);
         let outline = self.cut_to_outlines(bounds, window);
-        let _inside = (!outline.is_square()).then(|| Inside::enter(outline));
+        let inside = (!outline.is_square()).then(|| Inside::enter(outline));
         self.element
             .paint(id, inspector, bounds, layout, prepaint, window, cx);
+        drop(inside);
+        if let Some(paint_ring) = ring {
+            paint_ring(window);
+        }
     }
 }
 

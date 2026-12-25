@@ -3,9 +3,10 @@ use std::sync::Arc;
 use airship_layout::model::{
     Container, Dimension, Direction, LinearLayout, Margin, ScrollLayout, View, ViewKind,
 };
+use airship_ui::{FocusRing, round_clip, shows_focus_ring};
 use gpui::{
-    AlignSelf, AnyElement, BoxShadow, Context, KeyDownEvent, Pixels, ScrollHandle, StyleRefinement,
-    Window, div, point, prelude::*, px,
+    AlignSelf, AnyElement, Context, KeyDownEvent, Pixels, ScrollHandle, StyleRefinement, Window,
+    div, point, prelude::*, px, rgb,
 };
 
 use super::backdrop::{self, Travel, Way};
@@ -192,13 +193,10 @@ impl SceneView {
         let inside = self.inside(view, slot);
         let child = self.draw(&scroll.view, content, window, cx);
         let overflows = handle.max_offset().x > px(0.) || handle.max_offset().y > px(0.);
-        let ring = BoxShadow {
-            color: self.focus_ring(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            inset: true,
-        };
+        let id = part_id(view.id, "scroll");
+        let focus = window.use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle());
+        let focus = focus.read(cx).clone();
+        let is_marked = overflows && shows_focus_ring(&id, &focus, window, cx);
         let along = move |offset: gpui::Point<Pixels>| {
             if is_vertical { offset.y } else { offset.x }
         };
@@ -209,7 +207,7 @@ impl SceneView {
         };
         let layers = handle.clone();
         let region = div()
-            .id(part_id(view.id, "scroll"))
+            .id(id)
             .flex()
             .min_h_0()
             .w_full()
@@ -223,9 +221,7 @@ impl SceneView {
             .when(inside.height.is_known(), |region| region.h_full())
             .track_scroll(&handle)
             .when(overflows, |region| {
-                region
-                    .tab_index(0)
-                    .focus_visible(move |region| region.shadow(vec![ring]))
+                region.track_focus(&focus.tab_stop(true))
             })
             .on_key_down(move |event, window, cx| {
                 if scroll_by_key(event, &handle, is_vertical) {
@@ -236,6 +232,7 @@ impl SceneView {
             .children(child);
         let mut children =
             self.draw_backdrops_along(view.id, &scroll.backgrounds, inside, Some(travel), cx);
+        let region = round_clip(region).focus_ring(is_marked.then(scroll_ring));
         children.push(region.into_any_element());
         if backdrop::moves(&scroll.backgrounds) {
             let range = move || along(layers.max_offset());
@@ -244,6 +241,15 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = frame.layout.min_h_0().overflow_hidden();
         self.frame(view, slot, frame, cx)
+    }
+}
+
+/// The ring that the Web SDK gives a scroll area. It covers the content.
+fn scroll_ring() -> FocusRing {
+    FocusRing::Solid {
+        width: px(2.),
+        color: rgb(0x0078d7).into(),
+        offset: px(-2.),
     }
 }
 

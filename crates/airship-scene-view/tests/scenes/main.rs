@@ -17,6 +17,7 @@ mod host_style;
 mod inference;
 mod modal;
 mod pagers;
+mod rings;
 mod sample;
 mod support;
 mod texts;

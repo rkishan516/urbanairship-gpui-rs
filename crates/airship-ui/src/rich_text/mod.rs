@@ -9,7 +9,8 @@ use gpui::{
     Window, accesskit::Live, div, hsla, prelude::FluentBuilder, px,
 };
 
-use crate::focus::{clickable, control_focus};
+use crate::focus::{clickable, control_focus, shows_focus_ring};
+use crate::focus_ring::FocusRing;
 use element::{Drawn, RichTextElement};
 
 /// How a [`TextSpan`] differs from the text style around the element.
@@ -58,7 +59,7 @@ pub struct RichText {
     spans: Vec<TextSpan>,
     max_lines: Option<usize>,
     fills_height: bool,
-    focus_ring: Hsla,
+    focus_ring: FocusRing,
     on_link: Option<LinkHandler>,
     alert: Option<SharedString>,
 }
@@ -72,7 +73,7 @@ impl RichText {
             spans: spans.into_iter().collect(),
             max_lines: None,
             fills_height: false,
-            focus_ring: hsla(0.6, 0.9, 0.55, 1.0),
+            focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
             on_link: None,
             alert: None,
         }
@@ -93,9 +94,10 @@ impl RichText {
         self
     }
 
-    /// The outline colour of a link with keyboard focus.
-    pub fn focus_ring(mut self, color: Hsla) -> Self {
-        self.focus_ring = color;
+    /// What shows that a link has the keyboard focus. It follows the letters over all rows of the
+    /// link. A colour stands for a line of two pixels.
+    pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
+        self.focus_ring = ring.into();
         self
     }
 
@@ -143,7 +145,7 @@ impl RenderOnce for RichText {
             for (ix, link) in links.iter().enumerate() {
                 let id = ElementId::from((self.id.clone(), format!("link-{ix}")));
                 let focus = control_focus(&id, None, false, window, cx);
-                if focus.is_focused(window) && window.last_input_was_keyboard() {
+                if shows_focus_ring(&id, &focus, window, cx) {
                     focused_link = Some((ix, self.focus_ring));
                 }
                 let on_link = on_link.clone();

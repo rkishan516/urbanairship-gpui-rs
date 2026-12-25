@@ -3,7 +3,7 @@
 
 use airship_layout::model::{CustomView, Media, MediaType, View, WebView};
 use airship_layout::scene::SceneEvent;
-use airship_ui::Button;
+use airship_ui::{Button, FocusRing};
 use gpui::{
     AnyElement, AnyView, Context, FontWeight, MouseButton, SharedString, Window, div, hsla,
     prelude::*, px, white,
@@ -202,7 +202,7 @@ impl SceneView {
         let button = Button::new(part_id(view.id, "way_out"))
             .debug_selector(|| "way_out".into())
             .aria_label(name)
-            .focus_ring(self.focus_ring())
+            .focus_ring(FocusRing::Auto)
             .relative()
             .max_w_full()
             .px_4()

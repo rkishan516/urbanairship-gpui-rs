@@ -1,10 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
 use airship::PushMessage;
-use airship_ui::{Button, ImageFit, ImageState, RemoteImage, Scheme};
+use airship_ui::{Button, FocusRing, ImageFit, ImageState, RemoteImage, Scheme};
 use gpui::{
     Animation, AnimationExt, App, AppContext, Context, Entity, FocusHandle, FontWeight, Hsla,
-    IntoElement, Pixels, Point, Role, SharedString, accesskit::Live, div, ease_out_quint,
+    IntoElement, Pixels, Point, Role, SharedString, accesskit::Live, div, ease_out_quint, hsla,
     prelude::*, px, rgb,
 };
 
@@ -180,11 +180,18 @@ impl Card {
 
     fn draw_buttons(&self, colors: &Colors, cx: &mut Context<Cards>) -> impl IntoElement {
         let hovered = colors.hovered;
+        // The card would cut a line around the button.
+        let ring = FocusRing::Solid {
+            width: px(2.),
+            color: hsla(0.6, 0.9, 0.55, 1.),
+            offset: px(-2.),
+        };
         let buttons = self.push.buttons.iter().enumerate().map(|(index, button)| {
             let (tag, id) = (self.tag.clone(), button.id.clone());
             let selector = format!("airship-notification-{id}");
             Button::new(("button", index))
                 .debug_selector(move || selector.clone())
+                .focus_ring(ring)
                 .flex_1()
                 .min_w_0()
                 .flex()

@@ -11,6 +11,7 @@ mod focus;
 mod focus_ring;
 mod keys;
 mod modal;
+mod outline;
 #[cfg(test)]
 mod probe;
 mod remote_image;
@@ -26,8 +27,10 @@ pub use button::Button;
 pub use color::{Scheme, parse_hex, parse_hex_alpha};
 pub use focus::FocusScope;
 #[doc(hidden)]
-pub use focus::is_focus_before_scope;
+pub use focus::{is_focus_before_scope, shows_focus_ring};
 pub use focus_ring::FocusRing;
+#[doc(hidden)]
+pub use focus_ring::focus_ring_layer;
 pub use modal::{DismissReason, Modal};
 pub use remote_image::{ImageFit, ImageLoader, ImageState, RemoteImage, RemoteImageEvent};
 pub use rich_text::{RichText, SpanStyle, TextSpan};

@@ -95,10 +95,6 @@ impl SceneView {
             .aria_label(self.title())
             .track_focus(&self.focus.clone().tab_stop(is_tappable))
             .on_key_down(cx.listener(Self::press_key))
-            .focus_visible({
-                let ring = self.focus_ring();
-                move |style| style.border_2().border_color(ring)
-            })
             .left(appearance.shift.x)
             .top(appearance.shift.y + drag)
             .on_hover(cx.listener(|this, is_hovered: &bool, window, cx| {

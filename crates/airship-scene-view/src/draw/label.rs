@@ -8,7 +8,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::{LabelContent, SceneEvent};
-use airship_ui::{RichText, SpanStyle, TextSpan};
+use airship_ui::{FocusRing, RichText, SpanStyle, TextSpan};
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, Role, SharedString, StyleRefinement, div, font,
     prelude::*, relative,
@@ -130,7 +130,7 @@ impl SceneView {
         let has_link = spans.iter().any(|span| span.style.link.is_some());
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
-            .focus_ring(self.focus_ring())
+            .focus_ring(FocusRing::Auto)
             .when_some(alert, RichText::alert);
         if has_link {
             words = words.on_link(cx.listener(|this, link: &SharedString, window, cx| {

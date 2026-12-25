@@ -155,8 +155,25 @@ impl Flow {
         source.run_at(offset).link
     }
 
-    /// Where each link is drawn, one rectangle for each run and row.
+    /// Where each link can be clicked, one rectangle as high as the row for each run and row.
     pub(super) fn link_bounds(&self, source: &Source) -> Vec<(usize, Bounds<Pixels>)> {
+        self.bounds_of_links(source, |row, _| (row.y, row.height))
+    }
+
+    /// The same rectangles, but only as high as the font.
+    pub(super) fn letter_bounds(&self, source: &Source) -> Vec<(usize, Bounds<Pixels>)> {
+        self.bounds_of_links(source, |row, segment| {
+            let ascent = segment.line.ascent.round();
+            let height = ascent + segment.line.descent.round();
+            (row.y + row.baseline - ascent, height)
+        })
+    }
+
+    fn bounds_of_links(
+        &self,
+        source: &Source,
+        top_and_height: impl Fn(&Row, &Segment) -> (Pixels, Pixels),
+    ) -> Vec<(usize, Bounds<Pixels>)> {
         let mut found = Vec::new();
         for row in &self.rows {
             for segment in &row.segments {
@@ -168,8 +185,9 @@ impl Flow {
                     };
                     let from = segment.line.x_for_index(part.start - start);
                     let to = segment.line.x_for_index(part.end - start);
-                    let origin = point(row.indent + segment.x + from.min(to), row.y);
-                    let extent = size((to - from).abs(), row.height);
+                    let (top, height) = top_and_height(row, segment);
+                    let origin = point(row.indent + segment.x + from.min(to), top);
+                    let extent = size((to - from).abs(), height);
                     found.push((link, Bounds::new(origin, extent)));
                 }
             }
