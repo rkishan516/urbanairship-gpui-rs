@@ -318,6 +318,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 | `checked` | `true`, `false` or `mixed` of a checkbox, a radio button or a toggle. Other nodes do not have it |
 | `loaded` | whether the picture of an `image` was painted. An icon has `false`. An image outside the viewport does not have it |
 | `visible` | whether the rectangle reaches into the viewport. A label is visible only when one of its letters was painted there. Any other node that a scroll area cuts off counts as visible |
+| `shown` | on a label or a button that a scroll area or another parent cuts: `x`, `y`, `w` and `h` of the part that is left. The place of the node is still that of the whole. `compare.py` judges only the letters in that part when both trees have it, and `treediff.py` does not compare it |
 
 Colours are written as `#rrggbbaa`. The label of a button belongs to the button and has no node of its own. A node that only holds others is in the tree when it paints something. An icon is written as `image`, unless it has no node at all. A page indicator has no node, and each of its dots is a box. A scroll bar is one node, thumb included. A pager has no node, and a video is a button with the text `Watch video`.
 

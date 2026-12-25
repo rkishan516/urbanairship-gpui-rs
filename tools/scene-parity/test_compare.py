@@ -759,6 +759,42 @@ class Pictures(unittest.TestCase):
                 self.assertEqual(code, 1, err)
                 self.assertIn(message, err)
 
+    def test_the_letters_of_a_cut_text_are_judged_where_it_shows(self):
+        """A scroll area ends at 40, and the text of a button lies below it."""
+        def drawn(top=34, ends=40):
+            made = self.strokes(top=top)
+            made.paste(WHITE, (20, ends, 100, 70))
+            for at in range(6):
+                made.paste((0, 0, 0), (40 + 5 * at, 60, 42 + 5 * at, 68))
+            return made
+
+        def label(name, shown):
+            text = tree(("label", 22, 26, 76, 48, True))
+            text["nodes"][0].update(shown and {"shown": dict(zip("xywh", shown))})
+            return self.save(name, text)
+
+        whole, cut = label("whole.json", {}), label("cut.json", (22, 26, 76, 14))
+        deeper = label("deeper.json", (22, 26, 76, 20))
+
+        def faults(candidate, reference_tree=cut, candidate_tree=cut):
+            _code, _report, err = self.compare(
+                drawn(), candidate, "--reference-tree", reference_tree,
+                "--candidate-tree", candidate_tree,
+                "--max-other-share", "1", "--max-ink-distance", "32")
+            return err
+
+        moved_below = drawn()
+        moved_below.paste(WHITE, (20, 60, 100, 68))
+        for at in range(6):
+            moved_below.paste((0, 0, 0), (52 + 5 * at, 60, 54 + 5 * at, 68))
+        about_letters = 'the letters of label "text"'
+        self.assertIn(about_letters, faults(moved_below, whole, whole))
+        self.assertNotIn(about_letters, faults(moved_below))
+        self.assertIn(f"{about_letters} lie 4 pixels off", faults(drawn(top=30)))
+        for trees in [(cut, whole), (whole, cut)]:
+            self.assertIn(about_letters, faults(moved_below, *trees), "only one side cuts it")
+        self.assertIn(about_letters, faults(drawn(ends=46), cut, deeper))
+
     def test_the_same_letters_one_pixel_off_are_within(self):
         shown = self.save("tree.json", tree(("button", 22, 16, 76, 40, True)))
         code, report, err = self.compare(

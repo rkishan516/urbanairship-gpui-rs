@@ -318,6 +318,8 @@ pub struct Glyph {
     pub rect: Rect,
     /// Red, green, blue, alpha. `None` for a picture letter, which brings its own colours.
     pub color: Option<[u8; 4]>,
+    /// Where it may paint.
+    pub mask: Rect,
     /// As in `PaintedQuad`.
     pub order: u32,
 }
@@ -460,6 +462,9 @@ pub struct Node {
     pub radius: Option<Corners>,
     pub opacity: Option<f64>,
     pub visible: bool,
+    /// The part of a text that shows, when a parent cuts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Rect>,
     /// Whether a checkbox, a radio button or a toggle is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<&'static str>,
@@ -933,6 +938,17 @@ impl Tree {
                     None => main_color(letters()),
                 }
             };
+            // Letters of what lies behind the cut part may be in the rectangle too. Theirs is the
+            // wider mask, because a parent that cuts lies in what holds both.
+            let shown = node
+                .rect
+                .filter(|_| matches!(kind, Kind::Label | Kind::Button))
+                .zip(
+                    letters()
+                        .map(|glyph| glyph.mask)
+                        .min_by(|a, b| a.area().total_cmp(&b.area())),
+                )
+                .and_then(|(rect, mask)| rect.common(mask).filter(|shown| *shown != rect));
             placed.push((
                 place,
                 Node {
@@ -958,6 +974,7 @@ impl Tree {
                     loaded: (kind == Kind::Image && is_in_viewport)
                         .then(|| letters().any(|glyph| glyph.color.is_none())),
                     declared: style.map(Declared::from),
+                    shown,
                 },
             ));
         }
@@ -993,6 +1010,7 @@ impl Tree {
                     checked: None,
                     loaded: None,
                     declared: None,
+                    shown: None,
                 },
             ));
         }
@@ -1028,7 +1046,8 @@ impl Tree {
                 opacity: "cannot be read, always null",
                 visible: "whether the rectangle reaches into the viewport and, for a text, \
                           whether a letter of it was painted. What a parent cuts off, as a \
-                          scrolling one does, still counts as visible when it is no text",
+                          scrolling one does, still counts as visible when it is no text. \
+                          shown is the part of a text that its parents leave, when they cut it",
                 checked_and_loaded: "checked is what a checkbox, a radio button or a toggle \
                                      tells UI Automation. loaded says whether a picture was \
                                      painted in the rectangle of an image",
@@ -1138,6 +1157,7 @@ mod tests {
                 h: 10.,
             },
             color: Some(color),
+            mask: quad([0., 0., 480., 640.], [0; 4], 0.).rect,
             order: 0,
         }
     }
@@ -1507,6 +1527,28 @@ mod tests {
     }
 
     #[test]
+    fn a_text_that_a_parent_cuts_says_which_part_of_it_shows() {
+        let dump = dump_of([
+            node(1, "Text", "Whole", [2504., 920., 100., 20.]),
+            node(1, "Text", "Cut", [2504., 950., 100., 60.]),
+        ]);
+        let area = quad([40., 90., 200., 60.], [255; 4], 0.).rect;
+        let inside = |at| Glyph {
+            mask: area,
+            ..glyph(at, BLACK)
+        };
+        let below = glyph([60., 170.], BLACK);
+        let glyphs = [inside([42., 105.]), inside([42., 135.]), below];
+        let tree = build_with(&dump, &[], &glyphs, &[]);
+
+        assert_eq!(by_path(&tree, "1").get("shown"), None);
+        assert_eq!(
+            by_path(&tree, "2")["shown"],
+            json!({"x": 40., "y": 130., "w": 100., "h": 20.})
+        );
+    }
+
+    #[test]
     fn a_text_of_picture_letters_is_on_show_without_a_colour() {
         let picture = Glyph {
             color: None,
@@ -1573,6 +1615,7 @@ mod tests {
         let picture = Glyph {
             rect: boxed([0; 4], 0).rect,
             color: None,
+            mask: boxed([0; 4], 0).rect,
             order: 2,
         };
         let quads = [boxed([255; 4], 2), boxed([0, 0, 0, 0x66], 3)];
@@ -1612,7 +1655,7 @@ mod tests {
                 h: 50.,
             },
             color: None,
-            order: 0,
+            ..glyph([x, 20.], BLACK)
         };
         let tree = build_with(&dump, &[], &[picture(10.), glyph([130., 40.], BLACK)], &[]);
 

@@ -617,6 +617,9 @@ export function pageLibrary() {
         visible,
         tag: el.tagName.toLowerCase(),
       };
+      const part = hasText && visible ? intersect(box, context.clip) : null;
+      const shown = part && { x: round(part.x), y: round(part.y), w: round(part.w), h: round(part.h) };
+      if (shown && ['x', 'y', 'w', 'h'].some((side) => shown[side] !== node[side])) node.shown = shown;
       const role = el.getAttribute('role');
       if (role) node.role = role;
       if (el.hasAttribute('data-scene-item-id')) node.item_id = el.getAttribute('data-scene-item-id');

@@ -127,8 +127,10 @@ fn glyphs_of(window: &Window) -> Vec<Glyph> {
         .chain(smoothed)
         .chain(coloured)
         .filter_map(|(bounds, mask, color, order)| {
+            let mask = rect_of(mask, scale);
             Some(Glyph {
-                rect: rect_of(bounds, scale).common(rect_of(mask, scale))?,
+                rect: rect_of(bounds, scale).common(mask)?,
+                mask,
                 color: color.map(bytes_of),
                 order,
             })

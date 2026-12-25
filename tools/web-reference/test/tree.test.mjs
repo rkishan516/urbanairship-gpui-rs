@@ -382,6 +382,24 @@ test('a button that shows no words has a name to read out and no colour of a tex
   assert.deepEqual([button([], 'x').text, button([], 'x').color], ['Close', '#000000ff']);
 });
 
+test('a text that an ancestor cuts says which part of it shows', () => {
+  const tree = treeOf([
+    el('div', [24, 96, 432, 200], { style: { ...WHITE, overflowX: 'hidden', overflowY: 'hidden' } }, [
+      el('span', [48, 120, 200, 20], { text: 'Whole' }),
+      el('span', [48, 280, 200, 40], { text: 'Cut' }),
+    ]),
+  ]);
+
+  assert.deepEqual(
+    tree.nodes.map((node) => [node.text, node.h, node.shown]),
+    [
+      [null, 200, undefined],
+      ['Whole', 20, undefined],
+      ['Cut', 40, { x: 48, y: 280, w: 200, h: 16 }],
+    ],
+  );
+});
+
 test('rounded corners of an ancestor that lets its content overflow are not those of the box inside', () => {
   const tree = treeOf([
     el('div', [24, 128, 432, 384], { style: { ...rounded('12px') } }, [el('div', [24, 128, 432, 384], { style: WHITE })]),
