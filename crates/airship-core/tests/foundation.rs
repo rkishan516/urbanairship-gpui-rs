@@ -406,14 +406,6 @@ async fn a_locale_from_before_the_consent_is_stored_with_it() {
     assert_eq!(restarted.context.locale.get().to_string(), "de-CA");
 }
 
-#[tokio::test]
-async fn a_locale_stored_as_one_tag_is_still_read() {
-    let h = harness();
-    h.storage.set("locale", json!("fr-CA")).unwrap();
-    let restarted = harness_with(test_config(), h.storage.clone());
-    assert_eq!(restarted.context.locale.get().to_string(), "fr-CA");
-}
-
 struct Answers(PermissionStatus, PermissionStatus);
 
 #[async_trait]

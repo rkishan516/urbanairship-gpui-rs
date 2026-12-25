@@ -93,33 +93,9 @@ impl fmt::Display for Locale {
 
 /// The parts the host chose. A missing one comes from the system.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "StoredChoice")]
 struct Choice {
     language: Option<String>,
     country: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum StoredChoice {
-    /// Written by earlier versions.
-    Whole(Locale),
-    Parts {
-        language: Option<String>,
-        country: Option<String>,
-    },
-}
-
-impl From<StoredChoice> for Choice {
-    fn from(stored: StoredChoice) -> Self {
-        match stored {
-            StoredChoice::Whole(locale) => Self {
-                language: Some(locale.language),
-                country: locale.country,
-            },
-            StoredChoice::Parts { language, country } => Self { language, country },
-        }
-    }
 }
 
 struct Inner {
