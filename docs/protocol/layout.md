@@ -378,4 +378,6 @@ whether web reads `![text](address)` as an image (here it is a link after an exc
 first entry as `single_choice` with the value `""` or leaves it out; whether web reports every
 submitted form whose `response_type` is not `nps` as `{"type": "form", "response_type":
 "user_feedback"}`, whatever its view type and `response_type` are (here the type follows the view
-type and the `response_type` of the layout goes out, as on Android).
+type and the `response_type` of the layout goes out, as on Android); whether Airship keeps a form
+result with `ai_inference` that comes from a web channel (the Android SDK sends the key, Web SDK
+2.25.2 never does, and the mock server of this workspace refuses it).
