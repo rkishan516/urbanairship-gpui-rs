@@ -117,7 +117,9 @@ impl Curtain {
                         Word::Mouse { at, keys, deed } => {
                             let told = cx.update(|window, cx| {
                                 let input = input_of(at, keys, deed, window.scale_factor());
-                                window.dispatch_event(input, cx);
+                                if !is_at_rest(&input, window) {
+                                    window.dispatch_event(input, cx);
+                                }
                             });
                             if told.is_err() {
                                 return;
@@ -419,6 +421,12 @@ fn pressed(keys: co::MK) -> Option<MouseButton> {
     ]
     .into_iter()
     .find_map(|(key, button)| keys.has(key).then_some(button))
+}
+
+/// GPUI leaves out such a move of its own window too: it would end the use of the keyboard.
+fn is_at_rest(input: &PlatformInput, window: &Window) -> bool {
+    matches!(input, PlatformInput::MouseMove(it)
+        if it.pressed_button.is_none() && it.position == window.mouse_position())
 }
 
 fn input_of(at: w::POINT, keys: co::MK, deed: Deed, scale: f32) -> PlatformInput {

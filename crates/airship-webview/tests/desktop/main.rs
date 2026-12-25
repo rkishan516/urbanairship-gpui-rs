@@ -223,6 +223,9 @@ async fn play(services: Rc<Services>, ours: &Server, other: &Server, cx: &mut As
     case!(hosted::a_faint_layer_loses_no_turn_of_the_wheel(
         &mut run, &hands, ours
     ));
+    case!(
+        hosted::a_mouse_at_rest_on_a_faint_layer_leaves_the_keyboard_in_use(&mut run, &hands, ours)
+    );
     case!(hosted::a_faint_layer_hears_all_buttons(
         &mut run, &hands, ours
     ));

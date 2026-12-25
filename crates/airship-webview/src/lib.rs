@@ -7,6 +7,7 @@ mod content;
 pub mod guest;
 #[cfg(target_os = "windows")]
 mod host;
+#[doc(hidden)]
 pub mod mouse;
 #[cfg(not(target_os = "windows"))]
 mod no_host;

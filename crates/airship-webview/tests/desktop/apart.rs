@@ -232,6 +232,10 @@ impl Hands {
         self.act(format!("press {x} {y} {button} {times}")).await
     }
 
+    pub async fn move_to(&self, (x, y): (i32, i32)) -> Result<(), String> {
+        self.act(format!("move {x} {y}")).await
+    }
+
     /// Turns the wheel of `message` by `way`, of which a notch has 120.
     pub async fn turn(
         &self,

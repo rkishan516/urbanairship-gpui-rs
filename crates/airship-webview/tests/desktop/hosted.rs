@@ -12,7 +12,9 @@ use std::{
 };
 
 use airship_webview::WebContent;
-use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px, size};
+use gpui::{
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, point, px, size,
+};
 use serde_json::{Value, json};
 use winsafe::{self as w, co};
 
@@ -530,6 +532,50 @@ pub async fn a_faint_layer_loses_no_turn_of_the_wheel(
     Ok(())
 }
 
+/// Windows tells of a move also when only what lies under the mouse has changed.
+pub async fn a_mouse_at_rest_on_a_faint_layer_leaves_the_keyboard_in_use(
+    run: &mut Run<'_>,
+    hands: &Hands,
+    ours: &Server,
+) -> Outcome {
+    for (name, width) in [("near", "50%"), ("under", "100%")] {
+        let items = [
+            at("start", width, page_that_feels(ours, name)),
+            at("end", "50%", veil("container", 0.5)),
+        ];
+        run.open(scene(json!({ "type": "container", "items": items })))?;
+        run.until_loaded("the page loaded", |_| ours.heard(&format!("{name}%20up")))
+            .await?;
+        run.wait(Duration::from_millis(500)).await;
+        let place = run.pixels(280., 210.)?;
+        let elsewhere = run.pixels(290., 210.)?;
+        hands.move_to(place).await?;
+        let there = point(px(280.), px(210.));
+        run.until("the mouse is there", |run| {
+            run.stage(|_, window, _| window.mouse_position() == there)
+                .unwrap_or(false)
+        })
+        .await?;
+        run.stage(|_, window, cx| {
+            window.defer(cx, |window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("tab").expect("a key"), cx);
+            });
+        })?;
+        run.until("the keyboard is in use", Run::is_keyboard_in_use)
+            .await?;
+        hands.move_to(place).await?;
+        run.wait(Duration::from_millis(500)).await;
+        check(
+            &format!("{name}: the keyboard is still in use"),
+            run.is_keyboard_in_use(),
+        )?;
+        hands.move_to(elsewhere).await?;
+        run.until("a real move is heard", |run| !run.is_keyboard_in_use())
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn a_faint_layer_hears_all_buttons(
     run: &mut Run<'_>,
     hands: &Hands,
@@ -884,6 +930,11 @@ impl Run<'_> {
                 window.dispatch_event(PlatformInput::MouseUp(up), cx);
             });
         })
+    }
+
+    fn is_keyboard_in_use(&mut self) -> bool {
+        self.stage(|_, window, _| window.last_input_was_keyboard())
+            .unwrap_or(false)
     }
 
     /// The pixel of the window's inside at this place.

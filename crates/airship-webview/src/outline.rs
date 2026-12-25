@@ -92,6 +92,7 @@ impl Outline {
     }
 
     /// The same, counted from a point that is so far to the left and above.
+    #[doc(hidden)]
     pub fn moved(mut self, x: i32, y: i32) -> Self {
         for area in self.shows.iter_mut().chain(&mut self.holes) {
             area.left += x;
