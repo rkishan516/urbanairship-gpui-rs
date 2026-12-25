@@ -229,7 +229,7 @@ These steps are done in the window.
 | `drag` | `points`, `hold_ms` 0 | drags along a list of `[x, y, ms]` |
 | `wheel` | `at`, `dx` 0, `dy` 120 | turns the wheel once over a point |
 | `type` | `label`, `text` | clicks the text input with that name or placeholder, or the only one there is, and types the text |
-| `key` | `key` | presses `Escape`, `Enter`, `Tab`, `ArrowLeft`, `ArrowRight` or `Space` |
+| `key` | `key` | presses `Escape`, `Enter`, `Tab`, `ArrowLeft`, `ArrowRight` or `Space` and lets it go. A button with the focus is pressed by the release |
 
 - A point is `[x, y]` in pixels from the top left corner of the viewport.
 - `idle` means that no request is in flight and none has started for 500 ms.
