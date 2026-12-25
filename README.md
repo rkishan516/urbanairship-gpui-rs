@@ -319,6 +319,12 @@ The place of a custom view that your app does not provide stays empty. With `Opt
 
 If you port an app from the Web SDK, `airship_gpui::set_custom_view_delegate` may be closer to what you have. It takes a `CustomViewDelegate` at any time, as `setCustomViewDelegate()` does.
 
+Scenes and preference centers are light or dark as the window is. A scene keeps the colors that it opened with, and the next one follows the window again. If your app has a theme of its own, choose with `Options::scheme`. It applies to forms and prompts too.
+
+The language decides whether a scene runs from left to right or from right to left. If your app knows better, say it with `Options::layout_direction`.
+
+Scenes have the focus rings and scroll bars of a browser. `Options::host_style` changes them, where a web page would use its style sheet.
+
 ### Web pages and videos
 
 GPUI has no web view and no video player. On Windows the crate `airship-webview` adds both. It shows HTML messages, and the web pages and videos of a scene, inside the window of your app. It needs the WebView2 runtime, which is part of Windows 11.
@@ -344,12 +350,6 @@ The browser lies over what GPUI draws. A button or a text that a scene puts over
 `cargo run -p airship-webview --example web_content` opens a window with a button for each kind. The sample `video` needs a video file as second argument.
 
 Without the crate, and on macOS and Linux, a video or a web view in a scene is a button that opens it in the browser, and an HTML message is not shown. You can supply your own views through `SceneExtensions`.
-
-Scenes and preference centers are light or dark as the window is. A scene keeps the colors that it opened with, and the next one follows the window again. If your app has a theme of its own, choose with `Options::scheme`. It applies to forms and prompts too.
-
-The language decides whether a scene runs from left to right or from right to left. If your app knows better, say it with `Options::layout_direction`.
-
-Scenes have the focus rings and scroll bars of a browser. `Options::host_style` changes them, where a web page would use its style sheet.
 
 ## Embedded views
 
