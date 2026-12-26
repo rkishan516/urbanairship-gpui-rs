@@ -5,7 +5,8 @@ use airship_ui::{
 };
 use gpui::{
     AppContext, Entity, Focusable, InteractiveElement, IntoElement, Modifiers, ParentElement,
-    Pixels, Styled, TestAppContext, VisualTestContext, div, point, px, size,
+    Pixels, ScrollDelta, ScrollEvent, Styled, TestAppContext, VisualTestContext, div, point, px,
+    size,
 };
 
 use crate::{Stage, click, press, stage};
@@ -404,43 +405,98 @@ fn a_select_that_is_disabled_while_open_chooses_what_the_keys_led_to(cx: &mut Te
     }
 }
 
+/// Measured in the popup of Edge 159: the highlight and what the keys led to stay in their rows,
+/// whatever option stands there now.
 #[gpui::test]
-fn new_options_leave_the_list_open_at_the_same_option(cx: &mut TestAppContext) {
-    let country = |name: &str| SelectOption::new(name.to_lowercase(), name.to_owned());
-    // The keys have led to India by then.
-    for (now, key, chosen) in [
-        (
-            &["Germany", "India", "Nepal", "Oman"][..],
-            "escape",
-            "india*",
-        ),
-        (&["Germany", "India", "Nepal"], "escape", "india*"),
-        (&["Åland", "Chad", "Germany", "India"], "escape", "india*"),
-        (&["India", "Nepal"], "enter", "india*"),
-        // India is gone, so the list is as if it had just been opened.
-        (&["Germany", "Nepal"], "escape", "germany"),
-        (&["Germany", "Nepal"], "enter", "germany"),
-        (&["Germany", "Nepal"], "down", "germany open"),
-        (&["Chad"], "enter", "none"),
+fn new_options_leave_the_highlight_in_its_row(cx: &mut TestAppContext) {
+    let options = |rows: &[usize]| -> Vec<_> {
+        let of = |row: &usize| SelectOption::new(row.to_string(), format!("Row {row}"));
+        rows.iter().map(of).collect()
+    };
+    // The list has rows 0 to 5 with row 1 chosen, and the keys have led to row 3 by then.
+    for (now, keys, chosen) in [
+        (&[0, 1, 2, 3, 4, 5][..], "escape", "3*"),
+        (&[0, 1, 2, 3, 4, 5, 7], "escape", "3*"),
+        (&[0, 1, 2, 4, 5], "escape", "4*"),
+        (&[0, 1, 2, 4, 5], "enter", "4*"),
+        (&[0, 1, 2, 4, 5], "down enter", "5*"),
+        (&[0, 1, 2, 4, 5], "up enter", "2*"),
+        (&[1, 2, 4, 5], "escape", "5*"),
+        (&[0, 2, 4, 5], "escape", "5*"),
+        (&[1, 2, 3, 4, 5], "escape", "4*"),
+        (&[9, 0, 1, 2, 3, 4, 5], "escape", "2*"),
+        (&[9, 0, 1, 2, 3, 4, 5], "down enter", "3*"),
+        (&[9, 0, 1, 2, 3, 4, 5], "up enter", "1"),
+        // No row is left there, so nothing is highlighted. On the web escape then leaves the
+        // control empty, here the choice stays.
+        (&[0, 1], "enter", "1"),
+        (&[0, 1], "escape", "1"),
+        (&[0, 1], "down enter", "0*"),
+        (&[], "escape", "none"),
     ] {
         let mut cx = cx.clone();
         let (select, _, cx) = host(&mut cx);
         select.update(cx, |select, cx| {
-            select.set_options(["Germany", "India", "Nepal"].map(country).into(), cx);
-            select.set_selected(Some("germany"), cx);
+            select.set_options(options(&[0, 1, 2, 3, 4, 5]), cx);
+            select.set_selected(Some("1"), cx);
         });
-        press(cx, "tab f4 down");
-        select.update(cx, |select, cx| {
-            select.set_options(now.iter().map(|name| country(name)).collect(), cx)
-        });
+        press(cx, "tab f4 down down");
+        select.update(cx, |select, cx| select.set_options(options(now), cx));
         cx.run_until_parked();
         assert!(is_open(&select, cx), "{now:?}");
-        assert_eq!(
-            after_each(&select, key, cx),
-            [format!("{key}: {chosen}")],
-            "{now:?}"
-        );
+        let seen = after_each(&select, keys, cx);
+        let last = seen.last().unwrap();
+        assert!(last.ends_with(&format!(": {chosen}")), "{now:?}: {seen:?}");
     }
+}
+
+#[gpui::test]
+fn new_options_leave_the_highlight_of_the_mouse_in_its_row(cx: &mut TestAppContext) {
+    for (key, chosen) in [("enter", "germany"), ("escape", "chad")] {
+        let mut cx = cx.clone();
+        let (select, _, cx) = host(&mut cx);
+        press(cx, "tab f4 down");
+        let trigger = cx.debug_bounds("select").expect("the select is drawn");
+        let row = trigger.bottom_left() + point(px(20.), px(ROW * 2.5));
+        cx.simulate_mouse_move(row, None, Modifiers::none());
+        select.update(cx, |select, cx| {
+            let names = ["Chad", "Åland", "Germany", "India"];
+            let options = names.map(|name| SelectOption::new(name.to_lowercase(), name));
+            select.set_options(options.into(), cx);
+        });
+        cx.run_until_parked();
+        press(cx, key);
+        assert_eq!(selected(&select, cx).as_deref(), Some(chosen), "{key}");
+    }
+}
+
+/// Edge does so too, also if only the label of one option is another.
+#[gpui::test]
+fn new_options_scroll_the_list_back_to_the_highlight(cx: &mut TestAppContext) {
+    let options = || (0..60).map(|n| SelectOption::new(n.to_string(), format!("Row {n}")));
+    let clicked_after = |has_new: bool| {
+        let mut cx = cx.clone();
+        let (select, _, cx) = host(&mut cx);
+        select.update(cx, |select, cx| select.set_options(options().collect(), cx));
+        press(cx, "tab f4 down down");
+        let trigger = cx.debug_bounds("select").expect("the select is drawn");
+        let position = trigger.bottom_left() + point(px(20.), px(ROW * 2.5));
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        if has_new {
+            select.update(cx, |select, cx| select.set_options(options().collect(), cx));
+            cx.run_until_parked();
+        }
+        click_row(cx, 2);
+        let chosen = selected(&select, cx).unwrap();
+        chosen.parse::<usize>().unwrap()
+    };
+    assert!(clicked_after(false) > 15);
+    assert!(clicked_after(true) < 5);
 }
 
 /// A select with a choice that the user can take back.
