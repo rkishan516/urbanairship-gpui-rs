@@ -186,21 +186,88 @@ pub enum LayoutColor {
     Reference(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ThemedColor {
     pub default: Rgba,
-    #[serde(default, deserialize_with = "lossy::list")]
     pub selectors: Vec<ColorSelector>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ColorSelector {
-    #[serde(flatten)]
     pub condition: Condition,
     pub color: Rgba,
 }
 
+/// None if it can never match. What is no object has no conditions.
+fn condition_of(selector: &Value) -> Option<Condition> {
+    if !selector.is_object() {
+        return Some(Condition::default());
+    }
+    Condition::deserialize(selector).ok()
+}
+
+/// What a layout has in the place of one `Rgba`.
+enum Stated {
+    Color(Rgba),
+    /// The Web SDK hands it on to the browser, which does not know it.
+    Unknown,
+    Nothing,
+}
+
+impl Stated {
+    fn read(value: &Value) -> Self {
+        match Rgba::deserialize(value) {
+            Ok(color) => Self::Color(color),
+            Err(_) if value["hex"].is_string() => Self::Unknown,
+            Err(_) => Self::Nothing,
+        }
+    }
+
+    fn color(&self) -> Option<Rgba> {
+        match self {
+            Self::Color(color) => Some(*color),
+            Self::Unknown | Self::Nothing => None,
+        }
+    }
+}
+
 impl ThemedColor {
+    /// A default or a selector that cannot be read does not spoil the others: its colour is
+    /// `unknown`. Without `unknown` there has to be one that can be read.
+    fn read(value: &Value, unknown: Option<Rgba>) -> Option<Self> {
+        let default = Stated::read(&value["default"]);
+        let selectors: Vec<_> = value["selectors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|it| {
+                Some((
+                    condition_of(it)?,
+                    it.get("color").filter(|it| !it.is_null()),
+                ))
+            })
+            .map(|(condition, color)| (condition, color.map(Stated::read)))
+            .collect();
+        let is_readable = default.color().is_some()
+            || (selectors.iter().flat_map(|it| &it.1)).any(|it| it.color().is_some());
+        let unknown = match (unknown, &default) {
+            (Some(unknown), Stated::Unknown) => unknown,
+            (unknown, _) if is_readable => unknown.unwrap_or(Rgba::TRANSPARENT),
+            _ => return None,
+        };
+        let default = default.color().unwrap_or(unknown);
+        let selectors = selectors
+            .into_iter()
+            .map(|(condition, color)| ColorSelector {
+                condition,
+                color: color.map_or(default, |it| it.color().unwrap_or(unknown)),
+            });
+        Some(Self {
+            default,
+            selectors: selectors.collect(),
+        })
+    }
+
     pub fn resolve(&self, environment: &Environment) -> Rgba {
         self.selectors
             .iter()
@@ -218,18 +285,24 @@ impl From<Rgba> for LayoutColor {
     }
 }
 
+impl LayoutColor {
+    fn read(value: &Value, unknown: Option<Rgba>) -> Option<Self> {
+        let name = value["name"].as_str();
+        // The Web SDK does not look at what the type is.
+        if value.get("type").is_some() {
+            return Some(Self::Reference(name.unwrap_or_default().to_owned()));
+        }
+        let themed = ThemedColor::read(value, unknown).map(Self::Themed);
+        themed.or_else(|| Some(Self::Reference(name?.to_owned())))
+    }
+}
+
+/// For the parts that the Web SDK does not paint if their colour is unknown. It is an error if
+/// nothing in the colour can be read.
 impl<'de> Deserialize<'de> for LayoutColor {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Wire {
-            Themed(ThemedColor),
-            Reference { name: String },
-        }
-        Ok(match Wire::deserialize(deserializer)? {
-            Wire::Themed(color) => Self::Themed(color),
-            Wire::Reference { name } => Self::Reference(name),
-        })
+        let value = Value::deserialize(deserializer)?;
+        Self::read(&value, None).ok_or_else(|| D::Error::custom("not a colour"))
     }
 }
 
@@ -244,8 +317,8 @@ pub(super) fn or_unpainted<'de, D: Deserializer<'de>>(d: D) -> Result<LayoutColo
     stated(d, Rgba::BLACK)
 }
 
-/// The colour of a bar, which the Web SDK does not draw in that case.
-pub(super) fn of_a_bar<'de, D: Deserializer<'de>>(d: D) -> Result<LayoutColor, D::Error> {
+/// The colour of a bar or a shadow, which the Web SDK does not draw in that case.
+pub(super) fn or_unseen<'de, D: Deserializer<'de>>(d: D) -> Result<LayoutColor, D::Error> {
     stated(d, Rgba::TRANSPARENT)
 }
 
@@ -254,10 +327,27 @@ fn stated<'de, D: Deserializer<'de>>(d: D, unknown: Rgba) -> Result<LayoutColor,
     if value.is_null() {
         return Ok(unpainted());
     }
-    let is_written = value["default"]["hex"].is_string();
-    match LayoutColor::deserialize(value) {
-        Err(_) if is_written => Ok(unknown.into()),
-        color => color.map_err(D::Error::custom),
+    LayoutColor::read(&value, Some(unknown)).ok_or_else(|| D::Error::custom("not a colour"))
+}
+
+/// The colour of a part that has the colour `RGB` in a browser that does not know the stated one.
+pub(super) fn or_rgb<'de, D: Deserializer<'de>, const RGB: u32>(
+    d: D,
+) -> Result<Option<LayoutColor>, D::Error> {
+    let [_, red, green, blue] = RGB.to_be_bytes();
+    let value = Value::deserialize(d)?;
+    Ok(LayoutColor::read(
+        &value,
+        Some(Rgba::opaque(red, green, blue)),
+    ))
+}
+
+/// The entries of a [`Palette`]. They do not say what they will paint, so that one that is unknown
+/// is black like a name that the palette does not hold.
+impl<'de> Deserialize<'de> for ThemedColor {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        Self::read(&value, Some(Rgba::BLACK)).ok_or_else(|| D::Error::custom("not a colour"))
     }
 }
 
