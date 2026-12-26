@@ -539,11 +539,12 @@ impl SceneState {
         if !self.is_enabled(node) {
             return;
         }
+        let runs_handlers = self.runs_tap_handlers(node);
         let mut outcomes: Vec<_> = view
             .common
             .event_handlers
             .iter()
-            .filter(|it| it.event == EventKind::Tap)
+            .filter(|it| it.event == EventKind::Tap && runs_handlers)
             .flat_map(|it| it.outcomes.iter().cloned())
             .collect();
         if let ViewKind::Button(button) = &view.kind {

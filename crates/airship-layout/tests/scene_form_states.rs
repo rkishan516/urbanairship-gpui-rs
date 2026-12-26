@@ -778,6 +778,97 @@ fn a_view_that_waits_for_the_form_does_not_hold_back_what_is_inside_it() {
     }
 }
 
+/// The Web SDK switches off buttons and views with a tap handler, no inputs.
+#[test]
+fn an_input_does_not_go_by_its_enabled_list() {
+    for behavior in ["pager_next", "pager_previous", "form_validation"] {
+        let waiting = |view: Value| with(view, json!({ "enabled": [behavior] }));
+        let around = |controller: Value, option: Value| {
+            waiting(with(
+                controller,
+                json!({ "view": column(vec![waiting(option)]) }),
+            ))
+        };
+        let mut stage = Stage::new(form(
+            "immediate",
+            vec![
+                text("name", "text", true),
+                waiting(toggle("toggle", false)),
+                waiting(toggle_layout("layout", false)),
+                around(choices("choices", false, &[]), checkbox("fish")),
+                around(choice("choice", false, &[]), radio("red")),
+                waiting(score("score")),
+                waiting(dropdown("dropdown", false)),
+                waiting(text("text", "text", false)),
+                waiting(button("held", json!({}))),
+            ],
+        ));
+        for input in [
+            "toggle", "layout", "fish", "red", "score", "dropdown", "text",
+        ] {
+            assert!(stage.is_enabled(input), "{input} with {behavior}");
+        }
+        assert!(!stage.is_enabled("held"), "a button with {behavior}");
+
+        for input in ["toggle", "layout", "fish", "red"] {
+            stage.tap(input);
+        }
+        choose_score(&mut stage, "score", 7);
+        choose_option(&mut stage, "dropdown", 1);
+        stage.type_text("text", "Hi");
+        let given = answers(&stage, "name");
+        for (input, value) in [
+            ("toggle", json!(true)),
+            ("layout", json!(true)),
+            ("choices", json!(["fish"])),
+            ("choice", json!("red")),
+            ("score", json!(7)),
+            ("dropdown", json!("l")),
+            ("text", json!("Hi")),
+        ] {
+            assert_eq!(given[input]["value"], value, "{input} with {behavior}");
+        }
+    }
+}
+
+/// So the tap changes the answer and does nothing else.
+#[test]
+fn the_tap_handler_of_an_input_goes_by_its_enabled_list() {
+    for (behavior, runs) in [("form_submission", true), ("pager_next", false)] {
+        let handled = |key: &str, view: Value| {
+            let action = json!({ "type": "set", "key": key, "value": true });
+            let more = json!({
+                "enabled": [behavior],
+                "event_handlers": [{ "type": "tap", "state_actions": [action] }],
+            });
+            with(view, more)
+        };
+        let mut stage = Stage::new(with_state(form(
+            "on_demand",
+            vec![
+                handled("news tapped", toggle("news", false)),
+                with(
+                    choices("foods", false, &[]),
+                    json!({ "view": handled("fish tapped", checkbox("fish")) }),
+                ),
+                handled("note tapped", text("note", "text", false)),
+            ],
+        )));
+        for input in ["news", "fish", "note"] {
+            stage.tap(input);
+        }
+        let given = answers(&stage, "news");
+        assert_eq!(given["news"]["value"], json!(true));
+        assert_eq!(given["foods"]["value"], json!(["fish"]));
+        for key in ["news tapped", "fish tapped", "note tapped"] {
+            let has_run = stage.state("news")[key] == json!(true);
+            assert_eq!(has_run, runs, "{key} with {behavior}");
+        }
+        assert_eq!(stage.scene.is_tappable(stage.id("note")), runs);
+        assert!(stage.scene.is_tappable(stage.id("news")));
+    }
+}
+
 #[test]
 fn every_change_of_an_answer_runs_on_edit() {
     for mode in MODES {

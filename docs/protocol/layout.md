@@ -294,6 +294,11 @@ Until then the view itself takes no tap. What is inside it still does, as on the
 Outside every pager, also right beside one, `pager_next` and `pager_previous` never hold. Outside every
 form the other two always do. A name that is not listed here is passed over. All of this is as on web.
 
+Buttons go by it, and so do the tap handlers of every other view. An input does not: a text input,
+dropdown, toggle, checkbox, radio button, score or toggle layout with `enabled` can be used all the time
+and is not dimmed, until its form is submitted. Only its tap handlers wait. `enabled` on a form, or on
+the controller of checkboxes, radio buttons or a score, holds nothing back. This too is as on web.
+
 ## Pagers
 
 - Pages: `items[] {identifier, view, automated_actions, accessibility_actions, display_outcomes, branching}`.
