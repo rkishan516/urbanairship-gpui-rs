@@ -62,6 +62,7 @@ impl TextShape {
         };
         let mut starts = row_starts(&line.text, x, width);
         starts.insert(0, 0);
+        let joined = joined(&line.text);
         let ends = starts.iter().skip(1).copied().chain([line.len()]);
         let shape_part = |(start, end): (usize, usize)| {
             let run = TextRun {
@@ -74,7 +75,8 @@ impl TextShape {
                 .shape_text(text, self.font_size, &[run], None, None);
             let mut part = shaped.ok()?.pop()?;
             if self.letter_spacing != px(0.) {
-                space(&mut part, self.letter_spacing, None);
+                let is_joined = |at| is_in(&joined, start + at);
+                space(&mut part, self.letter_spacing, None, is_joined);
             }
             Some(part)
         };
@@ -118,7 +120,9 @@ impl TextLayout {
             let split_at = wrap_width.filter(|_| runs_backward(&line.unwrapped_layout));
             if is_spaced {
                 let wrap_width = wrap_width.filter(|_| split_at.is_none());
-                space(&mut line, shape.letter_spacing, wrap_width);
+                let joined = joined(&line.text);
+                let is_joined = |at| is_in(&joined, at);
+                space(&mut line, shape.letter_spacing, wrap_width, is_joined);
             }
             let parts = match split_at {
                 Some(width) => shape.parts(line, width, window),
@@ -400,9 +404,12 @@ fn edges(line: &LineLayout) -> Vec<(usize, Pixels)> {
 }
 
 /// Moves the letters of a line apart, and wraps it only then.
-fn space(line: &mut WrappedLine, spacing: Pixels, wrap_width: Option<Pixels>) {
-    let joined = joined(&line.text);
-    let is_joined = |at| is_in(&joined, at);
+fn space(
+    line: &mut WrappedLine,
+    spacing: Pixels,
+    wrap_width: Option<Pixels>,
+    is_joined: impl Fn(usize) -> bool,
+) {
     let layout = spaced(&line.unwrapped_layout, &line.text, spacing, is_joined);
     let starts = wrap_width.map(|width| {
         let x = |at| layout.x_for_index(at);
