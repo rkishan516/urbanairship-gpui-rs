@@ -3,6 +3,7 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -226,8 +227,20 @@ pub struct Score {
     pub validation: Validation,
 }
 
+/// The Web SDK shows nothing of a score without both bindings, or without a look for the numbers that
+/// nobody picked. It misses the look of the picked one only at a click.
 fn score_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScoreStyle, D::Error> {
-    lossy::tagged(deserializer, &[], "number_range")
+    let value = Value::deserialize(deserializer)?;
+    let bindings = &value["bindings"];
+    if bindings["selected"].is_null() || bindings["unselected"].is_null() {
+        return Err(D::Error::custom("the score lacks a binding"));
+    }
+    let has_look = !bindings["unselected"]["text_appearance"].is_null();
+    let style: ScoreStyle = lossy::tagged(value, &[], "number_range").map_err(D::Error::custom)?;
+    if !has_look && style.numbers().is_some_and(|it| !it.is_empty()) {
+        return Err(D::Error::custom("the numbers lack a text_appearance"));
+    }
+    Ok(style)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

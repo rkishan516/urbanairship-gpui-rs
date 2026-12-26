@@ -26,6 +26,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
   item of a layout no `view`. A label counts as it is after its `view_overrides`: an override that
   applies when the message opens can give it the `text` or `text_appearance` that it lacks.
+  A `score` needs both of its `bindings`, and a `text_appearance` in `unselected` if it has numbers.
+  Without the one in `selected` web takes the message away when a number is picked. Here it stays.
 - Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
   what is switched on and only the page that shows and the next. Three things stop the message all the
   same, as web looks through the whole scene for pictures first: an image whose `url` is no text or missing,

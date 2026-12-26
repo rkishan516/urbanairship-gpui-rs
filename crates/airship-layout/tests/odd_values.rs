@@ -287,3 +287,19 @@ fn the_words_of_a_label_can_be_a_list() {
         assert_eq!(label.text, expected);
     }
 }
+
+#[test]
+fn only_a_score_with_numbers_needs_a_look_for_them() {
+    let reads = |start: i64, bindings: Value| {
+        let style =
+            json!({ "type": "number_range", "start": start, "end": 3, "bindings": bindings });
+        let score = read(json!({ "type": "score", "identifier": "it", "style": style }));
+        matches!(score, ViewKind::Score(_))
+    };
+    let look = json!({ "text_appearance": {} });
+    let without = json!({ "selected": look, "unselected": {} });
+    assert!(reads(0, json!({ "selected": {}, "unselected": look })));
+    assert!(!reads(0, without.clone()));
+    assert!(reads(4, without));
+    assert!(!reads(4, json!({ "selected": look })));
+}
