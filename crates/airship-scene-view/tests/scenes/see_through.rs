@@ -268,3 +268,33 @@ fn what_a_box_holds_does_not_show_under_its_faint_round_border(cx: &mut TestAppC
         assert_eq!(color(50.5, 8.5), inside, "at the straight edge of {case}");
     }
 }
+
+/// The box is 60 high. Edge draws a shadow with a spread of -29 and none from -30 on, blurred or not.
+#[gpui::test]
+fn a_shadow_is_gone_once_its_spread_takes_half_of_a_side(cx: &mut TestAppContext) {
+    for (spread, blur, radius, expected) in [
+        (-29, 0, 0, 1),
+        (-29, 8, 0, 1),
+        (-30, 0, 0, 0),
+        (-30, 8, 0, 0),
+        (-30, 8, 20, 0),
+        (-34, 8, 0, 0),
+        (-60, 8, 20, 0),
+    ] {
+        let shadow = json!({ "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+            "color": hex("#000000"), "radius": spread, "blur_radius": blur,
+            "offset_x": 0, "offset_y": 40,
+        } } }] } });
+        let view = bordered(empty("#CCCCCC"), hex("#CCCCCC"), radius);
+        let mut cx = cx.clone();
+        let scene = over_each_other(vec![merged(view, shadow)]);
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let at = scene.at("panel").origin + point(px(50.), px(70.));
+        let paths = scene.paths_at(at).into_iter();
+        let shown = scene.shadows_at(at) + paths.filter(|color| *color == 0x000000).count();
+        assert_eq!(
+            shown, expected,
+            "{spread} with a blur of {blur} and corners of {radius}"
+        );
+    }
+}

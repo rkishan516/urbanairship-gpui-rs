@@ -69,7 +69,9 @@ pub(crate) fn paint_shadows(
     window: &mut Window,
 ) {
     for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
-        let (shape, round) = shape_of(shadow, bounds, radii);
+        let Some((shape, round)) = shape_of(shadow, bounds, radii) else {
+            continue;
+        };
         if suits_quad(round, shape.size) {
             window.paint_drop_shadows(bounds, round, std::slice::from_ref(shadow));
             continue;
@@ -100,7 +102,9 @@ pub(crate) fn paint_shadows_around(
     let beside = LazyCell::new(beside);
     let hole = LazyCell::new(|| corner_points(whole, fit_radii(radii, whole.size), scale));
     for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
-        let (shape, round) = shape_of(shadow, bounds, radii);
+        let Some((shape, round)) = shape_of(shadow, bounds, radii) else {
+            continue;
+        };
         let is_sharp = shadow.blur_radius <= px(0.);
         if suits_quad(round, shape.size) && !(is_sharp && is_round) {
             // One place in the order for all of the parts, which do not touch each other.
@@ -116,7 +120,9 @@ pub(crate) fn paint_shadows_around(
             });
             continue;
         }
-        let (shape, round) = shape_of(shadow, whole, radii);
+        let Some((shape, round)) = shape_of(shadow, whole, radii) else {
+            continue;
+        };
         for (shape, round, color) in layers_of(shadow, shape, round, scale) {
             if let Some(path) = area_without(&corner_points(shape, round, scale), &hole) {
                 window.paint_path(path, color);
@@ -125,15 +131,16 @@ pub(crate) fn paint_shadows_around(
     }
 }
 
-/// Where a shadow of a box is, and how round.
+/// Where a shadow of a box is, and how round. One whose spread takes all of a side is not there, also
+/// not its blur.
 fn shape_of(
     shadow: &BoxShadow,
     bounds: Bounds<Pixels>,
     radii: Corners<Pixels>,
-) -> (Bounds<Pixels>, Corners<Pixels>) {
+) -> Option<(Bounds<Pixels>, Corners<Pixels>)> {
     let shape = (bounds + shadow.offset).dilate(shadow.spread_radius);
     let round = radii.map(|radius| spread(*radius, shadow.spread_radius));
-    (shape, fit_radii(round, shape.size))
+    (!shape.is_empty()).then(|| (shape, fit_radii(round, shape.size)))
 }
 
 /// The areas over each other that look like `shadow`, which has this `shape`.
@@ -689,6 +696,30 @@ mod tests {
         ];
         for (radius, by, expected) in cases {
             assert_eq!(spread(px(radius), px(by)), px(expected), "{radius} by {by}");
+        }
+    }
+
+    #[test]
+    fn a_shadow_ends_where_its_spread_takes_half_of_a_side() {
+        let is_shown = |width: f32, height: f32, by: f32, blur: f32| {
+            let bounds = Bounds::new(point(px(10.), px(10.)), size(px(width), px(height)));
+            let shadow = BoxShadow {
+                color: gpui::black(),
+                offset: point(px(30.), px(4.)),
+                blur_radius: px(blur),
+                spread_radius: px(by),
+                inset: false,
+            };
+            shape_of(&shadow, bounds, Corners::all(px(8.))).is_some()
+        };
+        for blur in [0., 8.] {
+            for (width, height) in [(60., 30.), (30., 60.)] {
+                assert!(is_shown(width, height, 0., blur));
+                assert!(is_shown(width, height, -14., blur));
+                assert!(!is_shown(width, height, -15., blur));
+                assert!(!is_shown(width, height, -20., blur));
+                assert!(!is_shown(width, height, -40., blur), "all of both sides");
+            }
         }
     }
 
