@@ -203,3 +203,46 @@ fn a_scene_that_closes_itself_at_open_counts_as_one_display(cx: &mut TestAppCont
     app.settle();
     assert_eq!(told(&app), [once, once].concat(), "its limit is two a day");
 }
+
+/// Taps "do not show again", which also shows a label, and tells whether the message comes again.
+fn shows_again_after_cancel(is_broken: bool, cx: &mut TestAppContext) -> bool {
+    let mut never = way_out(json!({}));
+    never["button_click"] = json!(["cancel"]);
+    never["event_handlers"] = json!([{
+        "type": "tap", "state_actions": [{ "type": "set", "key": "late", "value": true }],
+    }]);
+    let when = json!({ "key": "late", "value": { "equals": true } });
+    let mut late = json!({
+        "type": "label", "text": "Late", "text_appearance": { "font_size": 16 },
+        "visibility": { "default": false, "invert_when_state_matches": when },
+    });
+    if is_broken {
+        late.as_object_mut().unwrap().remove("text_appearance");
+    }
+    let row = |view| json!({ "size": { "width": "100%", "height": "auto" }, "view": view });
+    let view = json!({ "type": "state_controller", "view": {
+        "type": "linear_layout", "direction": "vertical", "items": [row(never), row(late)],
+    } });
+    let mut app = World::with_scene("deals", view).launch(cx);
+    app.open_screen("deals");
+    app.until_seen("see_deals");
+    app.click("see_deals");
+    app.until_gone("see_deals");
+    app.until_it_can_show_again();
+    app.open_screen("home");
+    app.open_screen("deals");
+    app.settle();
+    app.sees("see_deals")
+}
+
+/// The Web SDK takes such a scene away before it hears of the cancel, and shows the message again
+/// after the next start.
+#[gpui::test]
+fn a_message_that_breaks_while_it_is_cancelled_can_show_again(cx: &mut TestAppContext) {
+    assert!(shows_again_after_cancel(true, cx));
+}
+
+#[gpui::test]
+fn a_message_that_is_cancelled_does_not_show_again(cx: &mut TestAppContext) {
+    assert!(!shows_again_after_cancel(false, cx));
+}
