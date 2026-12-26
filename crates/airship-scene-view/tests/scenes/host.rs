@@ -257,8 +257,6 @@ fn a_known_view_that_cannot_be_read_stops_the_display(_: &mut TestAppContext) {
     );
 }
 
-/// As on the web, except that the web takes the whole message away without a report at the moment
-/// when the view would show.
 #[gpui::test]
 fn a_view_that_cannot_be_read_does_no_harm_while_it_is_hidden(cx: &mut TestAppContext) {
     let shown = json!({ "key": "shown", "value": { "equals": "yes" } });
@@ -278,10 +276,9 @@ fn a_view_that_cannot_be_read_does_no_harm_while_it_is_hidden(cx: &mut TestAppCo
     assert_eq!(can_display(&layout, &Host::default()), Ok(()));
     let mut scene = Scene::open(cx, layout);
     scene.wait(0.5);
-    let before = scene.at("After").top();
+    assert!(scene.has("After"));
     scene.click("show");
-    scene.wait(0.5);
-    assert_eq!(scene.at("After").top() - before, px(20.));
+    assert!(scene.is_dismissed());
 }
 
 #[gpui::test]

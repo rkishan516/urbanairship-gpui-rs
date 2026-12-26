@@ -287,5 +287,5 @@ Gradients and images that let the page through are not named.
 | Focus | Nothing on a page out of view is a tab stop, and a pager there does not take the focus when the scene opens. A way through a branching pager that gets longer moves no focus. The app gets the focus back after every scene, on the web only after a modal with a shade. |
 | Limits | a font has at most 500 px, an icon a scale of at most 100, and a score at most 500 numbers. The Web SDK draws all numbers of a score. |
 | Views of an unknown type | The place stays empty, as on the web. `can_display` refuses a scene of nothing else, for which the web opens an empty dialog. |
-| Views that cannot be read | They stop the scene if they show when it opens. One that is hidden then, or on a later page, leaves its place empty when it shows. The web takes the whole message away at that moment. |
+| Views that cannot be read | They stop the scene if they show when it opens. One that is hidden then, or on a later page, takes the whole scene away when it would show, as on the web: at once, with `Dismissed` and without a report of the end. The web reports the tap or the page action that led there twice, here it comes once. |
 | Unnamed image buttons | have no name for assistive technology if the layout gives none |

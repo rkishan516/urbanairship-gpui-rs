@@ -1,4 +1,4 @@
-//! What keeps a scene from opening.
+//! What keeps a scene from opening, and what takes an open one away.
 
 use std::sync::Arc;
 
@@ -17,7 +17,8 @@ impl AirshipLayout {
     /// shows nothing of it. The place of every other unsupported view stays empty.
     ///
     /// A view that is hidden when the scene opens stops nothing, and neither does one behind the
-    /// next page of a pager, unless it [`stops_unseen`](Unsupported::stops_unseen).
+    /// next page of a pager, unless it [`stops_unseen`](Unsupported::stops_unseen). Once the user
+    /// gets there, [`SceneState::is_broken`] says so.
     pub fn stopping_views_in(&self, environment: &Environment, seed: &str) -> Vec<&Unsupported> {
         let unsupported = self.unsupported_views();
         if unsupported.is_empty() || self.view.is_blank() {
@@ -34,6 +35,19 @@ impl AirshipLayout {
             }
         });
         found
+    }
+}
+
+impl SceneState {
+    /// Whether the scene has come to a view that cannot be read. The Web SDK takes the whole scene
+    /// away then, at once and without a report of its end.
+    pub fn is_broken(&self) -> bool {
+        let mut is_broken = false;
+        self.layout().view.walk(&mut |view| {
+            is_broken |= matches!(&view.kind, ViewKind::Unsupported(it) if it.is_known)
+                && is_built(self, view);
+        });
+        is_broken
     }
 }
 

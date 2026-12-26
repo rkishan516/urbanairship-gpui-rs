@@ -64,8 +64,9 @@ pub fn can_display(
 /// `environment`. The `seed` is that of the [`SceneOptions`](crate::SceneOptions).
 ///
 /// A view of an unknown type leaves its place empty, as on the web, and is an
-/// obstacle only if the scene has nothing else. So does a view that cannot be
-/// read, if it does not show when the scene opens.
+/// obstacle only if the scene has nothing else. A view that cannot be read is no
+/// obstacle if it does not show when the scene opens. The scene goes away when it
+/// would show later.
 ///
 /// A web page inside a scene and a video are no obstacle, because the user can
 /// open them outside. An HTML in-app message is one: it is nothing but the page,
