@@ -805,6 +805,8 @@ impl<E: Element + Styled> RoundClip<E> {
         }
     }
 
+    /// The outer box lies below the element. Where the colours of the element hide it, it is left
+    /// out: both fade on their own here, so it would show through, but as one picture in a browser.
     fn paint_outer(&mut self, own: RoundedRect, outlines: &[RoundedRect], window: &mut Window) {
         let Some(OuterBox { fill, height }) = self.outer else {
             return;
@@ -816,8 +818,19 @@ impl<E: Element + Styled> RoundClip<E> {
         let radii = radii_of(style, bounds.size, window);
         let (bounds, _) = on_pixels(bounds, Edges::default(), window.scale_factor());
         let outer = RoundedRect::new(bounds, radii);
-        if let Some(cut) = outer.cut_by(outlines) {
-            paint_fill(outer, cut, outlines, fill.opacity(opacity).into(), window);
+        let Some(cut) = outer.cut_by(outlines) else {
+            return;
+        };
+        let fill = Background::from(fill.opacity(opacity));
+        if !self.has_opaque_colors(window) {
+            return paint_fill(outer, cut, outlines, fill, window);
+        }
+        for part in own.beside_corners(window.scale_factor()) {
+            // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
+            let bounds = part.inset(px(0.01));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                paint_fill(outer, cut, outlines, fill, window);
+            });
         }
     }
 
@@ -866,14 +879,17 @@ impl<E: Element + Styled> RoundClip<E> {
 
     /// Whether nothing below the box shows through it.
     fn is_opaque(&mut self, window: &Window) -> bool {
+        self.element.style().opacity.unwrap_or(1.) >= 1. && self.has_opaque_colors(window)
+    }
+
+    /// Whether nothing would show through its fill and border if it did not fade.
+    fn has_opaque_colors(&mut self, window: &Window) -> bool {
         let style = self.element.style();
         let has_border = border_widths(style, window) != Edges::default();
         let border = style.border_color.filter(|_| has_border);
         let fill = style.background.as_ref().and_then(Fill::color);
         let fill = fill.and_then(|fill| fill.as_solid());
-        style.opacity.unwrap_or(1.) >= 1.
-            && fill.is_some_and(|fill| fill.a >= 1.)
-            && border.is_none_or(|color| color.a >= 1.)
+        fill.is_some_and(|fill| fill.a >= 1.) && border.is_none_or(|color| color.a >= 1.)
     }
 
     /// The element would paint them over a background that is painted here, and would not make
