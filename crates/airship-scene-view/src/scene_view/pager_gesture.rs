@@ -25,6 +25,8 @@ pub(crate) enum Under {
     Page,
     /// A control on the page. A tap is for the control alone.
     Control,
+    /// This number of a score, a control for itself.
+    Number(i64),
     /// A field on the page. A drag to the side is for the field as well.
     Field,
     /// Something over the pager, or a page of the web. It keeps the whole press.

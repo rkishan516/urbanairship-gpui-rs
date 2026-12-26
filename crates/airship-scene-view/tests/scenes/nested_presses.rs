@@ -355,6 +355,38 @@ fn a_score_keeps_the_press_on_its_numbers(cx: &mut TestAppContext) {
     }
 }
 
+/// In Edge a click is on what both ends of the press are in. Two numbers are two views there.
+#[gpui::test]
+fn a_press_from_number_to_number_is_a_click_on_what_the_score_is_in(cx: &mut TestAppContext) {
+    let numbers = json!({
+        "type": "number_range", "start": 1, "end": 3, "spacing": 20, "bindings": bindings(),
+    });
+    let score = || view("score", "inner", json!({ "style": numbers }));
+    let ends = [
+        ("score-1", "score-2", true),
+        ("score-3", "score-1", true),
+        ("score-2", "score-2", false),
+        ("score-2", "Around", true),
+        ("Around", "score-2", true),
+    ];
+    for outer in ["label_button", "button_layout", "linear_layout"] {
+        for (from, to, runs) in ends {
+            for is_sent in [false, true] {
+                let layout = nested_above(outer, score(), submit());
+                let mut scene = Scene::settled(cx, full(layout));
+                if is_sent {
+                    scene.hand_in();
+                }
+                let start = scene.at(from).center();
+                let end = scene.at(to).center();
+                scene.drag(start, end - start);
+                let what = format!("{from} to {to} in {outer}, sent: {is_sent}");
+                assert_eq!(ran(&mut scene), (runs, false), "{what}");
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn what_takes_no_tap_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) {
     let in_pager = |below: Value| {

@@ -590,7 +590,7 @@ pub(crate) fn ends_clicks_when_off(view: &View, under: Under) -> bool {
         | ViewKind::Toggle(_)
         | ViewKind::Dropdown(_) => true,
         // Beside its numbers a score is no control.
-        ViewKind::Score(_) => under == Under::Control,
+        ViewKind::Score(_) => matches!(under, Under::Number(_)),
         _ => false,
     }
 }

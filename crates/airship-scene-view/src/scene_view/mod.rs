@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use airship_layout::environment::{Environment, Extent};
-use airship_layout::model::{AirshipLayout, NodeId};
+use airship_layout::model::{AirshipLayout, NodeId, ViewKind};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
@@ -419,7 +419,7 @@ impl SceneView {
     }
 
     /// Whether the press and the release were both on the same view in `node` that keeps clicks
-    /// although it does nothing with them.
+    /// although it does nothing with them. Each number of a score is a view for itself.
     fn is_kept_inside(&self, node: NodeId) -> bool {
         let keepers = |(front, under): (NodeId, Under)| {
             let inside = self.state.with_parents(front);
@@ -428,7 +428,10 @@ impl SceneView {
                 ends_clicks(view)
                     || !self.state.is_enabled(view.id) && ends_clicks_when_off(view, under)
             });
-            keeps.map(|view| view.id)
+            keeps.map(move |view| {
+                let number = matches!(view.kind, ViewKind::Score(_)).then_some(under);
+                (view.id, number)
+            })
         };
         let (Some(pressed), Some(released)) = (self.pressed, self.front) else {
             return false;
