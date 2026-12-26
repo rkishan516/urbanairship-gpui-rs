@@ -27,7 +27,7 @@ from unittest import mock
 from PIL import Image
 
 import run_all
-from test_scene_shot import PAGER, layout, modal_with_image
+from test_scene_shot import PAGER, layout, modal_with_image, pages_that_turn
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -152,6 +152,24 @@ class RunAll(unittest.TestCase):
         self.assertEqual((report["flat"], report["failed"]), (["camouflaged"], []))
         self.assertEqual(code, 1, said)
         self.assertIn("nothing to see in: camouflaged", said)
+
+    def test_a_tree_of_a_later_moment_than_its_picture_fails_the_run(self):
+        turns, flow = self.folder / "turns.json", self.folder / "flow.json"
+        turns.write_text(json.dumps(pages_that_turn(0.1)), encoding="utf-8")
+        flow.write_text(json.dumps({"steps": [{"op": "wait_for", "what": "scene"},
+                                              {"op": "wait", "ms": 700},
+                                              {"op": "shot", "name": "first"},
+                                              {"op": "shot", "name": "second"}]}),
+                        encoding="utf-8")
+
+        code, said = self.run_all("--flow", flow, turns, MODAL)
+
+        report = self.report()
+        self.assertEqual([[shot["same_moment"] for shot in scene["shots"]]
+                          for scene in report["scenes"]], [[False, False], [True, True]])
+        self.assertEqual((report["moved"], report["failed"]), (["turns"], []))
+        self.assertEqual(code, 1, said)
+        self.assertIn("picture and tree are not of one moment in: turns (first, second)", said)
 
     def test_what_an_earlier_run_left_does_not_pass_for_this_run(self):
         earlier = self.out / "nothing" / "gpui"

@@ -9,8 +9,8 @@ and the contact sheets sheet-1.png, sheet-2.png and so on, which show every pict
 
 With --mock each scene is served by a mock server of its own, and the whole SDK draws it.
 
-The exit code is 0 when every run ended with 0 and without an error, 1 when one did not, and 2 when
-nothing ran.
+The exit code is 0 when every run ended with 0 and without an error, 1 when one did not, when a
+picture shows nothing, or when a picture and its tree are not of one moment, and 2 when nothing ran.
 """
 
 import argparse
@@ -304,13 +304,16 @@ def read_result(entry, out):
         return
     for shot in result.get("shots", []):
         told = {"name": shot["name"], "png": None, "tree": None,
-                "tree_nodes": shot.get("tree_nodes", 0), "flat": None, "error": shot.get("error")}
+                "tree_nodes": shot.get("tree_nodes", 0), "flat": None, "same_moment": None,
+                "error": shot.get("error")}
         if shot.get("png"):
             told["png"] = f"{entry['out']}/{shot['png']}"
             with Image.open(out / shot["png"]) as picture:
                 told["flat"] = picture.convert("RGB").getcolors(maxcolors=1) is not None
         if shot.get("tree"):
             told["tree"] = f"{entry['out']}/{shot['tree']}"
+            tree = json.loads((out / shot["tree"]).read_text(encoding="utf-8"))
+            told["same_moment"] = tree.get("same_moment")
         entry["shots"].append(told)
     entry["failed_steps"] = [
         {"index": step["index"], "op": step["op"], "error": step.get("error")}
@@ -348,7 +351,9 @@ def tiles_of(entries):
         )
         pictures = [shot for shot in entry["shots"] if shot["png"]]
         for shot in pictures:
-            said = trouble or ("one flat colour" if shot["flat"] else "")
+            said = trouble or ("one flat colour" if shot["flat"] else
+                               "the tree is of another moment" if shot["same_moment"] is False
+                               else "")
             tiles.append((f"{entry['name']} / {shot['name']}", said, shot["png"]))
         if not pictures:
             tiles.append((entry["name"], trouble or "no picture was taken", None))
@@ -504,6 +509,9 @@ def main(argv=None):
     # A flow may take a picture after the scene has gone. That one is flat, and its tree is empty.
     unseen = [entry["name"] for entry in entries
               if any(shot["flat"] and shot["tree_nodes"] for shot in entry["shots"])]
+    moved = {entry["name"]: names for entry in entries
+             if (names := [shot["name"] for shot in entry["shots"]
+                           if shot["same_moment"] is False])}
     report = {
         "out": str(out),
         "source": "mock" if options.mock else "scene",
@@ -518,6 +526,7 @@ def main(argv=None):
         "scenes": entries,
         "failed": failed,
         "flat": flat,
+        "moved": list(moved),
         "sheets": sheets_of(entries, out, columns, rows, tile),
     }
     (out / "run_all.json").write_text(
@@ -531,8 +540,11 @@ def main(argv=None):
             print(f"run_all: {entry['name']}: {entry['error']}", file=sys.stderr)
     print(f"run_all: {len(entries) - len(failed)} of {len(entries)} scenes ran to the end"
           + (f", not: {', '.join(failed)}" if failed else "")
-          + (f"; nothing to see in: {', '.join(unseen)}" if unseen else ""), file=sys.stderr)
-    return 1 if failed or unseen else 0
+          + (f"; nothing to see in: {', '.join(unseen)}" if unseen else "")
+          + ("; picture and tree are not of one moment in: "
+             + ", ".join(f"{name} ({', '.join(shots)})" for name, shots in moved.items())
+             if moved else ""), file=sys.stderr)
+    return 1 if failed or unseen or moved else 0
 
 
 if __name__ == "__main__":

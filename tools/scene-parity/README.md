@@ -137,7 +137,7 @@ To run each scene through the whole SDK, add `--mock` and leave out `--image-cac
 | Program | 0 | 1 | 2 |
 | --- | --- | --- | --- |
 | `scene_shot` | every step went well, and the SDK sent what it had queued | a step failed, or the SDK did not send everything. A `shot` fails when a scene is on screen and shows nothing: no node but a shade, or boxes without a fill, is on show | the run did not start, and there is no `result.json` |
-| `run_all.py` | every scene ended with 0 | at least one scene did not, or a picture has one flat colour while its tree has nodes | nothing ran |
+| `run_all.py` | every scene ended with 0 | at least one scene did not, a picture has one flat colour while its tree has nodes, or a picture and its tree are not of one moment | nothing ran |
 | `compare.py` | no limit was exceeded | a limit was exceeded, or the sizes differ | the pictures could not be compared: one of them has one flat colour, or no text could be judged for `--max-ink-distance`. Or an input cannot be read, and nothing was written |
 | `treediff.py` | the trees say the same | the trees differ | the trees could not be compared: one of them shows nothing of a scene, only a shade, boxes without a fill, or no visible node. Or a tree cannot be read, and there is no report |
 
@@ -244,7 +244,7 @@ These steps are done in the window.
 - A point is `[x, y]` in pixels from the top left corner of the viewport.
 - `idle` means that no request is in flight and none has started for 500 ms.
 - A scene can be on screen before its images are loaded. To get them into the picture, wait as `scene-flow.json` does: 500 ms, then for `idle`, then another 1500 ms. The last wait is there because an image may still be decoding.
-- A `shot` takes the picture and then reads the tree. That takes about a second, and longer on a busy computer. The scene goes on meanwhile, so `scene_shot` draws the window again after the reading. If anything in it changed, or a node vanished from two readings in a row, the tree may be of a later moment than the picture. The note of the step then says so, `same_moment` in the tree is `false`, and `compare.py` and `treediff.py` end with `not compared`. To compare a scene that moves by itself, take the picture while it rests. A scene that changes and is back at the start when the reading ends is not noticed.
+- A `shot` takes the picture and then reads the tree. That takes about a second, and longer on a busy computer. The scene goes on meanwhile, so `scene_shot` draws the window again after the reading. If anything in it changed, or a node vanished from two readings in a row, the tree may be of a later moment than the picture. The note of the step then says so, `same_moment` in the tree is `false`, and `compare.py` and `treediff.py` end with `not compared`. To compare a scene that moves by itself, take the picture while it rests. A scene that changes and is back at the start when the reading ends is not noticed. `run_all.py` names the scene and the shot and ends with 1. `drive.mjs` reads the tree before and after the picture and writes the same `same_moment`, the same kind of note and a line at the end of the run. It does not fail the step. With 210 pictures of a page that turns every second, 31 had the tree of another page. All 31 were told, with 3 that did match, and none of the other 176 was wrong.
 - A `click` on a text and a `type` read the tree first, so they take as long.
 - The script that reads the tree is a PowerShell that starts once, before the first step, when a step of the flow needs it. It has 75 seconds to start, which a busy computer can need, and 25 seconds for each answer. When the window has no tree after 5 seconds, the step fails. When a node vanishes during a reading, the script reads once more. It ends with `scene_shot`, also when that is killed.
 - A `click` prefers a whole text to a part of one, and a control to plain text. `index` counts the matches inside the window from 0. A link inside a label is a control with a text of its own. The click goes to the middle of its rectangle, which holds other words when the link goes over several lines, so click such a link with `at`.
@@ -334,7 +334,7 @@ Colours are written as `#rrggbbaa`. The label of a button belongs to the button 
 
 With `--mock`, `run_all.py` sets `AIRSHIP_SITE`, `AIRSHIP_APP_KEY` and `AIRSHIP_TOKEN` for each flow by itself.
 
-`run_all.json` lists the scenes with their exit code, time, pictures, failed steps and events. `failed` names the scenes that did not end with 0 or have an `error`. Relative paths count from the folder where `run_all.py` was started. `flat` names those with a picture of one flat colour, where nothing was drawn.
+`run_all.json` lists the scenes with their exit code, time, pictures, failed steps and events. `failed` names the scenes that did not end with 0 or have an `error`. Relative paths count from the folder where `run_all.py` was started. `flat` names those with a picture of one flat colour, where nothing was drawn. `same_moment` of a picture is the one of its tree, and `moved` names the scenes where it is `false`.
 
 ## `compare.py` reference
 

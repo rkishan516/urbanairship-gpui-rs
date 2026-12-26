@@ -607,7 +607,7 @@ test('a flow that shows one scene stops when the scene does not come', () => {
   }
 });
 
-const finished = (members) => ({ flow: 'made up', steps: [{ index: 0, op: 'create', ok: true, skipped: false }], requests: 3, blocked: [], harness_errors: [], error: null, profile_left: null, ...members });
+const finished = (members) => ({ flow: 'made up', steps: [{ index: 0, op: 'create', ok: true, skipped: false }], requests: 3, blocked: [], harness_errors: [], shots: [], error: null, profile_left: null, ...members });
 
 test('a run in which the harness lost a request does not end with 0 and says what was lost', () => {
   const lost = { t_ms: 10, where: 'sending POST /warp9/ to the mock', error: 'connect ECONNREFUSED 127.0.0.1:4010' };
@@ -621,6 +621,13 @@ test('the errors of the harness are printed up to a number and the rest is count
   const { text } = outcomeOf(finished({ harness_errors: lost }), { out: 'out', strict: false });
   assert.equal(text.match(/harness error:/g).length, 5);
   assert.match(text, /35 more harness errors/);
+});
+
+test('a picture and a tree that are not of one moment are named', () => {
+  const shots = [{ name: 'rests', same_moment: true }, { name: 'turns', same_moment: false }, { name: 'slides', same_moment: false }];
+  const { text } = outcomeOf(finished({ shots }), { out: 'out', strict: true });
+  assert.match(text, /not of one moment: turns, slides\n/);
+  assert.doesNotMatch(outcomeOf(finished({ shots: shots.slice(0, 1) }), { out: 'out', strict: true }).text, /moment/);
 });
 
 test('a failed step ends the run with 1 only when it was required or the run is strict', () => {
