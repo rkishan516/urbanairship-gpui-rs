@@ -318,7 +318,9 @@ pub(super) fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
     } else {
         let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         let is_svg = text.trim_ascii_start().starts_with(b"<")
-            && text.windows(4).any(|four| four == b"<svg");
+            && text
+                .windows(4)
+                .any(|four| matches!(four, b"<svg" | b":svg"));
         is_svg.then_some(ImageFormat::Svg)
     }
 }
@@ -385,6 +387,23 @@ mod tests {
                 "{error:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_svg_with_a_prefix_for_its_namespace_shows() {
+        let file = |uri: &str| {
+            format!(r##"<s:svg xmlns:s="{uri}" width="8" height="4"><s:rect/></s:svg>"##)
+        };
+        let size_of = |uri| {
+            let picture = LoadedImage::decode(file(uri).into_bytes());
+            picture.map(|it| it.natural_size)
+        };
+        let shown = size_of("http://www.w3.org/2000/svg");
+        assert_eq!(shown, Ok(size(px(8.), px(4.))));
+        assert_eq!(
+            size_of("https://example.com/svg"),
+            Err(ImageError::NotAnImage)
+        );
     }
 
     #[test]
