@@ -464,3 +464,12 @@ fn a_pause_ends_when_one_of_them_comes_back() {
         assert_eq!(ran(&mut stage), ["late B1"]);
     }
 }
+
+#[test]
+fn pages_are_viewed_in_the_order_of_the_layout_whatever_their_pagers_share() {
+    let parts = [("one", "A"), ("two", "B"), ("one", "C")];
+    let tours = parts.map(|(name, letter)| tour(name, letter, pages(letter, 2)));
+    let mut stage = opened(column(tours.to_vec()));
+    let expected = ["A1 0/2 x1 after ", "B1 0/2 x1 after ", "C1 0/2 x1 after A1"];
+    assert_eq!(views(&mut stage), expected);
+}

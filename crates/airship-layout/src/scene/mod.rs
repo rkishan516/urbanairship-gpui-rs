@@ -464,15 +464,7 @@ impl SceneState {
         if self.first_displayed_at.is_none() {
             return false;
         }
-        let mut has_changed = false;
-        let mut states = Vec::new();
-        for pager in self.pagers_in_turn() {
-            let state = self.pagers[pager].state;
-            if !states.contains(&state) {
-                states.push(state);
-                has_changed |= self.refresh_page(state);
-            }
-        }
+        let mut has_changed = self.refresh_pages();
         // The pages around a form are reported before it.
         if self.queue.is_empty() && !self.has_page_to_start() {
             has_changed |= self.refresh_displayed_forms();

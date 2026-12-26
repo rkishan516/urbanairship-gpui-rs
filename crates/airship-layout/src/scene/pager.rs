@@ -322,6 +322,17 @@ impl Pager {
     }
 }
 
+/// How a turn stands that the pagers of one state may be in.
+#[derive(Clone, Copy)]
+enum TurnEnd {
+    Waits,
+    /// It led back to the page where it began.
+    StaysHere,
+    Arrived {
+        has_met_end: bool,
+    },
+}
+
 fn is_step(outcome: &Outcome) -> bool {
     matches!(
         outcome,
@@ -541,30 +552,60 @@ impl SceneState {
         has_changed
     }
 
-    /// Ends the turn of the pagers of one state once its commands have run, and
-    /// announces the pages that are new on screen. Pagers that are switched off
-    /// do so when they are back.
-    pub(super) fn refresh_page(&mut self, index: usize) -> bool {
-        let mut members = self.pager_states[index].members.clone();
-        members.retain(|it| self.is_built(self.pagers[*it].node));
-        if members.is_empty() {
-            return false;
+    /// Ends the turns whose commands have run, and announces the pages that are
+    /// new on screen. Pagers that are switched off do so when they are back.
+    pub(super) fn refresh_pages(&mut self) -> bool {
+        // The layout decides whose place comes first, and among those of one
+        // state the one that was switched on first takes the first place.
+        let mut places = self.pagers_in_turn();
+        places.retain(|it| {
+            let pager = &self.pagers[*it];
+            self.pager_states[pager.state].members.contains(it) && self.is_built(pager.node)
+        });
+        let mut has_changed = false;
+        let mut ends = vec![None; self.pager_states.len()];
+        let mut taken = vec![0; self.pager_states.len()];
+        for place in &places {
+            let state = self.pagers[*place].state;
+            let members = &self.pager_states[state].members;
+            let mut members = members.iter().copied().filter(|it| places.contains(it));
+            let Some(pager) = members.nth(taken[state]) else {
+                continue;
+            };
+            taken[state] += 1;
+            let end = match ends[state] {
+                Some(end) => end,
+                None => *ends[state].insert(self.end_turn(state)),
+            };
+            match end {
+                TurnEnd::Waits => {}
+                TurnEnd::StaysHere => has_changed = true,
+                TurnEnd::Arrived { has_met_end } => {
+                    has_changed |= self.refresh_page(pager, has_met_end);
+                }
+            }
         }
+        has_changed
+    }
+
+    /// Ends the turn of the pagers of one state, unless commands of it wait.
+    fn end_turn(&mut self, index: usize) -> TurnEnd {
         let mut has_met_end = false;
         if self.pager_states[index].turn.is_some() {
             // A change of the state can switch the pager off.
             let is_change = |it: &Outcome| matches!(it, Outcome::StateAction { .. });
             if self.has_ahead(index, |it| is_step(it) || is_change(it)) {
-                return false;
+                return TurnEnd::Waits;
             }
             // Actions of one moment are all reported from the page that ran them.
             if self.queue.iter().any(is_page_action) {
-                return false;
+                return TurnEnd::Waits;
             }
             let state = &mut self.pager_states[index];
             if let Some(turn) = state.turn.take() {
                 has_met_end = turn.has_met_end;
-                let announced = members
+                let announced = state
+                    .members
                     .iter()
                     .find(|it| self.pagers[**it].is_page_announced);
                 if turn.visited.last() != state.visited.last() {
@@ -579,25 +620,25 @@ impl SceneState {
                     if let Some(completion) = completion {
                         self.report(completion, &origin);
                     }
-                    return true;
+                    return TurnEnd::StaysHere;
                 }
             }
         }
+        TurnEnd::Arrived { has_met_end }
+    }
+
+    /// Announces the page of a pager if it is new on screen.
+    fn refresh_page(&mut self, index: usize, has_met_end: bool) -> bool {
         // A view that waits for the actions of its page goes out before the
         // next page comes, as its report names the page that came last.
         let is_view = |it: &Work| matches!(it.step, Step::ViewPage { .. });
-        let mut has_changed = false;
-        for index in members {
-            if self.queue.iter().any(is_view) {
-                return has_changed;
-            }
-            let pager = &self.pagers[index];
-            if !pager.is_page_announced && self.is_shown(pager.node) {
-                self.announce_page(index, has_met_end);
-                has_changed = true;
-            }
+        let pager = &self.pagers[index];
+        let is_new = !pager.is_page_announced && self.is_shown(pager.node);
+        if !is_new || self.queue.iter().any(is_view) {
+            return false;
         }
-        has_changed
+        self.announce_page(index, has_met_end);
+        true
     }
 
     /// Whether such an outcome of something in the pagers of this state waits
