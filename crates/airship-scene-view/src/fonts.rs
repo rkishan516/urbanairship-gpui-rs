@@ -34,8 +34,8 @@ pub(crate) struct NamedFont {
 
 impl NamedFont {
     /// The text of a layout in this font. The weight in the name wins over the one of the text. For
-    /// bold text a browser thickens the letters of a light font. GPUI cannot, so that text gets the
-    /// bold letters of the family, which are wider.
+    /// bold text a browser thickens the letters of a light or regular font. GPUI does not do that in
+    /// a family with bold letters, so that text gets these, which are wider.
     pub fn on(self, style: StyleRefinement) -> StyleRefinement {
         let asks_for_bold = style.text.font_weight >= Some(BOLD);
         let weight = self.weight.map(FontWeight);
@@ -54,40 +54,135 @@ impl NamedFont {
 }
 
 /// The first font of the list that is `installed`, as in CSS. With none of them, a browser takes
-/// its default font, which is the one of `serif`. An empty list names nothing, so the font of the
-/// app stays.
+/// its default font, which is the one of `serif`. A list that is empty or no CSS says nothing, so
+/// the font of the app stays.
 pub(crate) fn first_installed(
     families: &[String],
     system: System,
     installed: impl Fn(&str) -> bool,
 ) -> Option<NamedFont> {
-    let default = (!families.is_empty()).then(|| "serif".to_owned());
-    let mut names = families.iter().flat_map(|it| names(it)).chain(default);
-    names.find_map(|name| {
-        let mut families = [name.as_str()]
+    let mut names = names(&families.join(","))?;
+    names.push(Name {
+        text: "serif".to_owned(),
+        is_quoted: false,
+    });
+    names.iter().find_map(|name| {
+        let mut families = [name.text.as_str()]
             .into_iter()
-            .chain(stand_ins(&name, system).iter().copied());
+            .chain(name.stand_ins(system).iter().copied());
         let family = families.find(|family| installed(family));
         let family = family.map(|family| NamedFont {
             family: family.to_owned(),
             weight: None,
         });
-        family.or_else(|| by_last_word(&name).filter(|it| installed(&it.family)))
+        family.or_else(|| by_last_word(&name.text).filter(|it| installed(&it.family)))
     })
 }
 
-/// The names in one entry of a list. The Web SDK writes an entry into a style as it is, so CSS
-/// reads commas, single quotes and blanks in it.
-fn names(entry: &str) -> impl Iterator<Item = String> {
-    entry.split(',').map(|name| {
-        let words: Vec<&str> = name.split_whitespace().collect();
-        words.join(" ").trim_matches('\'').to_owned()
-    })
+/// One name in a list of fonts.
+struct Name {
+    text: String,
+    is_quoted: bool,
+}
+
+impl Name {
+    /// A generic family in quotes is the name of a font.
+    fn stand_ins(&self, system: System) -> &'static [&'static str] {
+        if self.is_quoted && is_one_of(&self.text, GENERIC) {
+            &[]
+        } else {
+            stand_ins(&self.text, system)
+        }
+    }
+}
+
+const GENERIC: &[&str] = &[
+    "serif",
+    "sans-serif",
+    "cursive",
+    "fantasy",
+    "monospace",
+    "system-ui",
+    "math",
+];
+
+/// The words that CSS keeps for itself.
+const RESERVED: &[&str] = &[
+    "inherit",
+    "initial",
+    "unset",
+    "revert",
+    "revert-layer",
+    "default",
+];
+
+fn is_one_of(word: &str, words: &[&str]) -> bool {
+    words.iter().any(|it| it.eq_ignore_ascii_case(word))
+}
+
+/// The names in a list, or none if a browser drops the list. The Web SDK writes the entries into
+/// a style as they are, so one that is no CSS costs the whole list, and a semicolon ends it.
+fn names(list: &str) -> Option<Vec<Name>> {
+    let mut names = Vec::new();
+    let mut rest = list;
+    loop {
+        rest = rest.trim_start_matches(is_blank);
+        let (name, after) = match rest.strip_prefix('\'') {
+            Some(quoted) => {
+                let (text, after) = quoted.split_once('\'')?;
+                let name = Name {
+                    text: text.to_owned(),
+                    is_quoted: true,
+                };
+                (name, after.trim_start_matches(is_blank))
+            }
+            None => {
+                let end = rest.find([',', ';']).unwrap_or(rest.len());
+                let (words, after) = rest.split_at(end);
+                let name = Name {
+                    text: unquoted(words)?,
+                    is_quoted: false,
+                };
+                (name, after)
+            }
+        };
+        names.push(name);
+        if after.is_empty() || after.starts_with(';') {
+            return Some(names);
+        }
+        rest = after.strip_prefix(',')?;
+    }
+}
+
+/// A name without quotes, which is words with one blank between them.
+fn unquoted(name: &str) -> Option<String> {
+    let words: Vec<&str> = name.split(is_blank).filter(|it| !it.is_empty()).collect();
+    let is_name = match words.as_slice() {
+        [] => false,
+        [word] => !is_one_of(word, RESERVED),
+        [first, ..] => !is_one_of(first, GENERIC),
+    };
+    (is_name && words.iter().all(|word| is_identifier(word))).then(|| words.join(" "))
+}
+
+/// The blanks of CSS. One that does not break is a letter there.
+fn is_blank(letter: char) -> bool {
+    matches!(letter, ' ' | '\t' | '\n' | '\r' | '\x0c')
+}
+
+fn is_identifier(word: &str) -> bool {
+    let is_start =
+        |it: char| it.is_ascii_alphabetic() || matches!(it, '_' | '\\') || !it.is_ascii();
+    let start = word.strip_prefix('-').unwrap_or(word);
+    (start.starts_with(is_start) || word.starts_with("--"))
+        && word
+            .chars()
+            .all(|it| is_start(it) || it.is_ascii_digit() || it == '-')
 }
 
 /// What a name says that is no family itself, such as "Segoe UI Light". A browser on Windows
 /// knows these last words, and no name with "Bold", "Italic" or "Semilight". Measured with Edge
-/// 159.
+/// 159. Nobody measured it on macOS and Linux.
 fn by_last_word(name: &str) -> Option<NamedFont> {
     let (family, word) = name.rsplit_once(' ')?;
     let weight = match word.to_ascii_lowercase().as_str() {
@@ -236,7 +331,6 @@ mod tests {
             ("SegoeUI-Light", ("Times New Roman", None)),
             ("Segoe UILight", ("Times New Roman", None)),
             ("Helvetica Light", ("Times New Roman", None)),
-            ("serif light", ("Times New Roman", None)),
             ("Light", ("Times New Roman", None)),
         ] {
             let found = named(&[name.to_owned()], System::Windows, WINDOWS).expect(name);
@@ -279,21 +373,64 @@ mod tests {
         assert_eq!(found, Some(("Tide Light".to_owned(), None)));
     }
 
-    /// Measured with the Web SDK 2.25.2 in Edge 159.
+    /// Measured with the Web SDK 2.25.2 in Edge 159, on a page with a font of its own.
     #[test]
-    fn an_entry_is_read_as_css_reads_it() {
-        for (entry, font) in [
-            ("Georgia, serif", "Georgia"),
-            ("No Such, Courier New", "Courier New"),
-            ("'Georgia'", "Georgia"),
-            (" Georgia ", "Georgia"),
-            ("Courier  New", "Courier New"),
-            ("\tGeorgia", "Georgia"),
-            ("\"Georgia\"", "Times New Roman"),
-            ("", "Times New Roman"),
+    fn a_list_is_read_as_css_reads_it() {
+        for (families, font) in [
+            (&["Georgia, serif"][..], "Georgia"),
+            (&["No Such, Courier New"], "Courier New"),
+            (&["'Georgia'"], "Georgia"),
+            (&[" Georgia "], "Georgia"),
+            (&["Courier  New"], "Courier New"),
+            (&["\tGeorgia"], "Georgia"),
+            (&["_No", "Georgia"], "Georgia"),
+            (&["-apple-system", "Georgia"], "Georgia"),
+            (&["Georgia;"], "Georgia"),
+            (&["Georgia;", "Courier New"], "Georgia"),
+            (&["'No, Georgia'"], "Times New Roman"),
+            (&["'No, Georgia'", "Courier New"], "Courier New"),
+            (&["'Courier  New'"], "Times New Roman"),
+            (&["' Georgia '"], "Times New Roman"),
+            (&["'sans-serif'"], "Times New Roman"),
+            (&["'serif'", "Georgia"], "Georgia"),
+            (&["Segoe UI\u{a0}Black"], "Times New Roman"),
         ] {
-            let chosen = chosen(&[entry], System::Windows, WINDOWS);
-            assert_eq!(chosen.as_deref(), Some(font), "{entry:?}");
+            let chosen = chosen(families, System::Windows, WINDOWS);
+            assert_eq!(chosen.as_deref(), Some(font), "{families:?}");
+        }
+    }
+
+    /// Measured with the Web SDK 2.25.2 in Edge 159, on a page with a font of its own.
+    #[test]
+    fn a_list_that_is_no_css_leaves_the_font_of_the_app() {
+        for families in [
+            &["\"Georgia\""][..],
+            &["\"Georgia\"", "Courier New"],
+            &[""],
+            &["", "Georgia"],
+            &["Georgia", ""],
+            &["Georgia,"],
+            &[" , Georgia"],
+            &["'Georgia"],
+            &["Georgia'"],
+            &["1 Font"],
+            &["Font 1", "Georgia"],
+            &["Source Sans 3", "Arial"],
+            &["Font #1", "Georgia"],
+            &["No (Such)", "Georgia"],
+            &["Arial/Black", "Georgia"],
+            &["A&B", "Georgia"],
+            &["Segoe UI Black."],
+            &["Georgia !important"],
+            &["sans-serif light"],
+            &["sans-serif black"],
+            &["system-ui light", "Georgia"],
+            &["inherit"],
+            &["Georgia", "inherit"],
+            &["initial", "Georgia"],
+        ] {
+            let chosen = chosen(families, System::Windows, WINDOWS);
+            assert_eq!(chosen, None, "{families:?}");
         }
     }
 
