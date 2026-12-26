@@ -6,8 +6,10 @@
 use std::ops::Range;
 
 use gpui::{Pixels, px};
-use unicode_bidi::{BidiClass, Level, bidi_class};
+use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
+
+use super::runs::{Run, Side, Wraps, caret, dragged, runs};
 
 pub(super) struct Glyph {
     pub(super) offset: usize,
@@ -16,6 +18,8 @@ pub(super) struct Glyph {
 
 struct Cell {
     range: Range<usize>,
+    /// It has a glyph, or a part of one.
+    is_drawn: bool,
     left: Pixels,
     right: Pixels,
     /// As it is drawn. Blanks at the end of a row have the level of the paragraph.
@@ -27,12 +31,12 @@ struct Cell {
 /// The characters of a row from left to right.
 pub(super) struct Cells {
     cells: Vec<Cell>,
+    runs: Vec<Run>,
     /// The part of `cells` that goes on with the next row, if that part is of the other direction
     /// than the paragraph.
     continued: Range<usize>,
+    wraps: Option<Wraps>,
     is_rtl: bool,
-    /// All cells run from left to right, as the paragraph does.
-    is_plain: bool,
     range: Range<usize>,
 }
 
@@ -85,6 +89,19 @@ fn clusters(glyphs: &[Glyph], width: Pixels, end: usize) -> Vec<Cluster> {
     clusters
 }
 
+/// Puts the cells in the opposite order into the room they take.
+fn turn<'a>(cells: impl Iterator<Item = &'a mut Cell>) {
+    let mut cells: Vec<_> = cells.collect();
+    let left = cells
+        .iter()
+        .map(|it| it.left)
+        .fold(px(f32::MAX), Pixels::min);
+    let right = cells.iter().map(|it| it.right).fold(px(0.), Pixels::max);
+    for cell in &mut cells {
+        (cell.left, cell.right) = (left + right - cell.right, left + right - cell.left);
+    }
+}
+
 impl Cells {
     /// `start` is the place of the row in the text. The glyphs are in the order of the screen.
     pub(super) fn new(
@@ -101,7 +118,6 @@ impl Cells {
         let mut clusters = clusters.iter().peekable();
         let mut cells: Vec<Cell> = Vec::new();
         let mut characters = text.grapheme_indices(true).peekable();
-        let mut x = px(0.);
         while let Some((at, first)) = characters.next() {
             let at = start + at;
             // The characters that share glyphs, which are one if they do not.
@@ -118,7 +134,8 @@ impl Cells {
                     end = start + at + next.len();
                 }
             }
-            let (left, right) = (left.unwrap_or(x), right.unwrap_or(x));
+            let is_drawn = left.is_some();
+            let (left, right) = (left.unwrap_or_default(), right.unwrap_or_default());
             let level = |at: usize| levels.map_or(base, |levels| levels[at - start]);
             let is_backward = level(at).is_rtl();
             let is_seen = |ix: usize| ix == 0 || !is_invisible(shared[ix].1);
@@ -134,10 +151,10 @@ impl Cells {
                 } else {
                     (left + ends[0], left + ends[1])
                 };
-                x = if is_backward { left } else { right };
                 let in_line = level(*at);
                 cells.push(Cell {
                     range: *at..at + character.len(),
+                    is_drawn: is_drawn && is_seen(ix),
                     left,
                     right,
                     level: if *at < words_end { in_line } else { base },
@@ -145,7 +162,6 @@ impl Cells {
                 });
             }
         }
-        let is_plain = !is_rtl && cells.iter().all(|it| it.level_in_line == base);
         let is_other = |cell: &&Cell| cell.level_in_line > base;
         let has_blank = cells.last().is_some_and(|it| it.range.start >= words_end);
         let count = cells.iter().rev().take_while(is_other).count();
@@ -154,6 +170,27 @@ impl Cells {
         } else {
             range.end
         };
+        if levels.is_some() {
+            let levels: Vec<_> = cells.iter().map(|it| it.level).collect();
+            let mut ordered: Vec<_> = cells.into_iter().map(Some).collect();
+            let order = BidiInfo::reorder_visual(&levels);
+            let in_order = order.into_iter().filter_map(|ix| ordered[ix].take());
+            cells = in_order.collect();
+        }
+        let is_turned = |it: &Cell| {
+            it.range.start >= words_end && it.level.is_rtl() != it.level_in_line.is_rtl()
+        };
+        if wraps && cells.iter().any(is_turned) {
+            turn(cells.iter_mut().filter(|it| is_turned(it)));
+        }
+        let mut x = px(0.);
+        for cell in &mut cells {
+            if cell.is_drawn {
+                x = cell.right;
+            } else {
+                (cell.left, cell.right) = (x, x);
+            }
+        }
         if levels.is_some() {
             let middle = |it: &Cell| it.left + it.right;
             cells.sort_by(|a, b| middle(a).partial_cmp(&middle(b)).expect("numbers"));
@@ -164,11 +201,18 @@ impl Cells {
         let continued = first
             .zip(last)
             .map_or(0..0, |(first, last)| first..last + 1);
+        let wraps = wraps.then_some(if has_blank {
+            Wraps::AfterBlanks
+        } else {
+            Wraps::InWord
+        });
+        let characters = cells.iter().map(|it| (it.range.clone(), it.level_in_line));
         Self {
+            runs: runs(characters),
             cells,
             continued,
+            wraps,
             is_rtl,
-            is_plain,
             range,
         }
     }
@@ -198,8 +242,17 @@ impl Cells {
         }
     }
 
+    /// The cell that counts at the right end of the row. A mark that takes no room there does not,
+    /// unless it belongs to the words beside it.
+    fn last(&self) -> Option<usize> {
+        let last = self.cells.len().checked_sub(1)?;
+        let drawn = self.cells.iter().rposition(|it| it.is_drawn);
+        let is_other = |ix: &usize| self.cells[*ix].level != self.cells[last].level;
+        Some(drawn.filter(is_other).unwrap_or(last))
+    }
+
     pub(super) fn hit(&self, x: Pixels) -> usize {
-        let Some(last) = self.cells.len().checked_sub(1) else {
+        let Some(last) = self.last() else {
             return self.range.start;
         };
         let ix = self.cells.partition_point(|it| it.right <= x).min(last);
@@ -209,7 +262,7 @@ impl Cells {
 
     /// The places at the start and at the end of the row.
     pub(super) fn ends(&self) -> [usize; 2] {
-        let Some(last) = self.cells.len().checked_sub(1) else {
+        let Some(last) = self.last() else {
             return [self.range.start; 2];
         };
         let (left, right) = (self.place(0, false), self.place(last, true));
@@ -220,50 +273,22 @@ impl Cells {
         }
     }
 
-    /// Where the caret is drawn: where a press would put it there.
+    /// Where the caret is drawn.
     pub(super) fn x_of(&self, offset: usize) -> Pixels {
-        // In a row of one direction only the cells beside the place can have a side there.
-        let near = if self.is_plain {
-            let next = self.cells.partition_point(|it| it.range.start < offset);
-            next.saturating_sub(1)..(next + 1).min(self.cells.len())
-        } else {
-            0..self.cells.len()
+        let Some((run, side)) = caret(&self.runs, offset, base_of(self.is_rtl)) else {
+            return px(0.);
         };
-        let sides = near.rev().flat_map(|ix| [(ix, true), (ix, false)]);
-        let x_at = |(ix, on_right): (usize, bool)| {
-            let cell: &Cell = &self.cells[ix];
-            if on_right { cell.right } else { cell.left }
+        let Run { level, cells, .. } = &self.runs[run];
+        let cells = &self.cells[cells.clone()];
+        let next = match side {
+            Side::Left => 0,
+            Side::Right => cells.len(),
+            Side::Inside if level.is_ltr() => cells.partition_point(|it| it.range.end <= offset),
+            Side::Inside => cells.partition_point(|it| it.range.start >= offset),
         };
-        let is_wanted = |(ix, on_right): &(usize, bool)| self.place(*ix, *on_right) == offset;
-        let mut sides = sides.filter(is_wanted);
-        let continued = self.cells[self.continued.clone()].iter();
-        let side = if continued.map(|it| it.range.start).min() == Some(offset) {
-            sides.next_back()
-        } else {
-            sides.next()
-        };
-        if let Some(side) = side {
-            return x_at(side);
-        }
-        let holds = |it: &&Cell| it.range.contains(&offset);
-        let cell = self
-            .cells
-            .iter()
-            .find(holds)
-            .filter(|_| offset > self.range.start);
-        match cell {
-            Some(cell) if cell.level.is_rtl() => cell.right,
-            Some(cell) => cell.left,
-            None => {
-                let at_right = self.is_rtl != (offset >= self.range.end);
-                let end = if at_right {
-                    self.cells.last()
-                } else {
-                    self.cells.first()
-                };
-                end.map_or(px(0.), |it| if at_right { it.right } else { it.left })
-            }
-        }
+        cells
+            .get(next)
+            .map_or_else(|| cells[cells.len() - 1].right, |it| it.left)
     }
 
     /// Whether the text at the end of the row is not of the direction of the paragraph.
@@ -272,9 +297,15 @@ impl Cells {
         last.is_some_and(|it| it.level_in_line > base_of(self.is_rtl))
     }
 
+    /// Whether the caret at `offset` belongs to text from right to left.
     pub(super) fn is_rtl_at(&self, offset: usize) -> Option<bool> {
-        let cell = self.cells.iter().find(|it| it.range.contains(&offset));
-        cell.map(|it| it.level.is_rtl())
+        let (run, _) = caret(&self.runs, offset, base_of(self.is_rtl))?;
+        Some(self.runs[run].level.is_rtl())
+    }
+
+    /// The places from which and to which a drag selects.
+    pub(super) fn dragged(&self, from: usize, to: usize) -> (usize, usize) {
+        dragged(&self.runs, (from, to), base_of(self.is_rtl), self.wraps)
     }
 
     /// What `range` covers, from left to right.

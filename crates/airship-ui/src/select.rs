@@ -1,3 +1,4 @@
+mod highlight;
 mod keys;
 
 use gpui::{
@@ -14,6 +15,7 @@ use crate::{
     over_pages::over_pages,
     rich_text::plain_text,
 };
+use highlight::Highlight;
 use keys::{CLOSED_PAGE, Step, TypeAhead, step};
 
 actions!(
@@ -84,8 +86,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         ("alt-enter", Box::new(ChooseOption)),
         ("escape", Box::new(CloseOptions)),
         ("shift-escape", Box::new(CloseOptions)),
-        ("tab", Box::new(CloseOptions)),
-        ("shift-tab", Box::new(CloseOptions)),
+        ("tab", Box::new(ChooseOption)),
+        ("shift-tab", Box::new(ChooseOption)),
         ("alt-down", Box::new(CloseOptions)),
         ("alt-up", Box::new(CloseOptions)),
         ("right", Box::new(Ignore)),
@@ -161,10 +163,7 @@ pub enum SelectEvent {
 /// The open list. Its rows are the options, after the row that takes the
 /// choice back if the select has one.
 struct Open {
-    /// The row that enter chooses.
-    highlighted: Option<usize>,
-    /// The row that the keys led to, which closing chooses. The mouse only highlights.
-    reached: Option<usize>,
+    highlight: Highlight,
     scroll: ScrollHandle,
 }
 
@@ -185,7 +184,8 @@ impl Open {
 /// never cover it. The keys
 /// do what they do in a browser on Windows: while the options are closed, an
 /// arrow or the first letters of a label choose at once. While they are open,
-/// they highlight, and escape, tab or a press elsewhere chooses what they led to.
+/// they highlight. Enter and tab choose the highlighted option, and escape or a press elsewhere the
+/// one that the keys led to.
 pub struct Select {
     focus: FocusHandle,
     options: Vec<SelectOption>,
@@ -245,7 +245,8 @@ impl Select {
     }
 
     /// Replaces the options and keeps the selected value if it is still there. An open list stays
-    /// open, and the same row stays highlighted.
+    /// open, and the same row stays highlighted. If a key had led to a row that is gone, escape
+    /// then takes the choice back.
     pub fn set_options(&mut self, options: Vec<SelectOption>, cx: &mut Context<Self>) {
         let selected = self.selected().map(|option| option.value.clone());
         self.options = options;
@@ -332,20 +333,21 @@ impl Select {
     }
 
     fn open(&mut self, cx: &mut Context<Self>) {
-        self.open = Some(Open {
-            highlighted: None,
-            reached: None,
-            scroll: ScrollHandle::new(),
-        });
-        if let Some(row) = self.chosen_row() {
-            self.go_to(row, cx);
+        let row = self.chosen_row();
+        let scroll = ScrollHandle::new();
+        if let Some(row) = row {
+            scroll.scroll_to_item(row);
         }
+        self.open = Some(Open {
+            highlight: Highlight::new(row),
+            scroll,
+        });
         cx.notify();
     }
 
     /// Closes the options and chooses the one that the keys led to.
     fn close(&mut self, cx: &mut Context<Self>) {
-        let reached = self.open.as_ref().and_then(|open| open.reached);
+        let reached = self.open.as_ref().and_then(|open| open.highlight.reached());
         self.choose(reached, cx);
     }
 
@@ -354,13 +356,11 @@ impl Select {
         options.position(|option| option.value.as_ref() == value)
     }
 
-    /// Keeps the highlight of an open list in its row, whatever stands there now, as a browser does.
     fn rows_changed(&mut self) {
         let count = self.row_of(self.options.len());
         let Some(open) = &mut self.open else { return };
-        open.highlighted.take_if(|row| *row >= count);
-        open.reached.take_if(|row| *row >= count);
-        if let Some(row) = open.highlighted {
+        open.highlight.rows_changed(count);
+        if let Some(row) = open.highlight.row() {
             open.scroll.scroll_to_item(row);
         }
     }
@@ -387,39 +387,34 @@ impl Select {
         let Some(open) = &mut self.open else {
             return self.choose(Some(row), cx);
         };
-        open.highlighted = Some(row);
-        open.reached = Some(row);
+        open.highlight.go_to(row);
         open.scroll.scroll_to_item(row);
         cx.notify();
     }
 
-    /// The row that the next key starts from.
-    fn current_row(&self) -> Option<usize> {
-        match &self.open {
-            Some(open) => open.highlighted,
-            None => self.chosen_row(),
-        }
-    }
-
     fn step(&mut self, StepOption(key): &StepOption, _: &mut Window, cx: &mut Context<Self>) {
         let count = self.row_of(self.options.len());
-        let page = self.open.as_ref().map_or(CLOSED_PAGE, Open::page);
-        if let Some(row) = step(self.current_row(), *key, count, page) {
+        let row = match &self.open {
+            Some(open) => open.highlight.after(*key, count, open.page()),
+            None => step(self.chosen_row(), *key, count, CLOSED_PAGE),
+        };
+        if let Some(row) = row {
             self.go_to(row, cx);
         }
     }
 
     fn highlighted(&self) -> Option<usize> {
-        self.open.as_ref()?.highlighted
+        self.open.as_ref()?.highlight.row()
     }
 
-    /// Chooses what this row of the list stands for.
+    /// Chooses what this row of the list stands for, or no option if the row is gone.
     fn choose(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
         if self.open.take().is_some() {
             cx.notify();
         }
         let Some(row) = row else { return };
         let option = row.checked_sub(self.rows_above());
+        let option = option.filter(|option| *option < self.options.len());
         if option != self.selected {
             self.selected = option;
             cx.notify();
@@ -474,7 +469,11 @@ impl Select {
         let options = self.options.iter().map(|option| option.name().to_string());
         let names: Vec<String> = clear.into_iter().chain(options).collect();
         let now = cx.background_executor().now();
-        let found = self.typed.find(letters, self.current_row(), &names, now);
+        let from = match &self.open {
+            Some(open) => open.highlight.search_from(),
+            None => self.chosen_row(),
+        };
+        let found = self.typed.find(letters, from, &names, now);
         if let Some(row) = found {
             self.go_to(row, cx);
         }
@@ -516,7 +515,7 @@ impl Select {
         let texts = clear.into_iter().chain(of_options);
         let chosen = self.chosen_row();
         let rows = texts.enumerate().map(|(ix, [name, label])| {
-            let highlighted = open.highlighted == Some(ix);
+            let highlighted = open.highlight.row() == Some(ix);
             let row = div()
                 .id(ix)
                 .role(Role::ListBoxOption)
@@ -532,9 +531,8 @@ impl Select {
                 })
                 .on_mouse_move(cx.listener(move |select, _, _, cx| {
                     if let Some(open) = &mut select.open
-                        && open.highlighted != Some(ix)
+                        && open.highlight.point_at(ix)
                     {
-                        open.highlighted = Some(ix);
                         cx.notify();
                     }
                 }))
