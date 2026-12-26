@@ -119,3 +119,40 @@ fn the_border_of_a_button_that_is_off_lies_over_what_is_behind(cx: &mut TestAppC
     assert_eq!(color(4., 30.), 0xEC9E69, "the border");
     assert_eq!(color(12., 30.), 0xB1B290, "the fill");
 }
+
+#[gpui::test]
+fn a_shadow_shows_only_around_its_box(cx: &mut TestAppContext) {
+    let shadow = json!({ "shadow": { "selectors": [{ "shadow": { "box_shadow": {
+        "color": hex("#000000"), "radius": 4, "blur_radius": 0, "offset_x": 0, "offset_y": 0,
+    } } }] } });
+    let bare = json!({ "type": "empty_view" });
+    let grey = button("go", json!({ "background_color": hex("#CCCCCC") }));
+    let faint_fill = merged(
+        bare.clone(),
+        json!({ "background_color": faint("#0000FF") }),
+    );
+    for (case, view) in [
+        ("no fill", bare.clone()),
+        ("round, no fill", bordered(bare.clone(), hex("#FF0000"), 20)),
+        ("a faint fill", faint_fill),
+        (
+            "a faint border",
+            bordered(empty("#0000FF"), faint("#FF0000"), 20),
+        ),
+        ("a button that is off", off(grey)),
+    ] {
+        let view = merged(view, shadow.clone());
+        let mut cx = cx.clone();
+        let scene = on_page(vec![bare.clone(), view]);
+        let mut scene = Scene::settled(&mut cx, layout(&scene));
+        let corner = scene.at("panel").origin;
+        let mut shows = |x: f32, y: f32| scene.shadows_at(corner + point(px(x), px(y)));
+        assert_eq!(shows(102., 30.), 1, "beside {case}");
+        assert_eq!(shows(50., 62.), 1, "below {case}");
+        assert_eq!(shows(50., 30.), 0, "in the middle of {case}");
+        assert_eq!(shows(0.5, 30.), 0, "at the edge of {case}");
+        if case.contains("round") {
+            assert_eq!(shows(98.5, 58.5), 1, "in the corner of {case}");
+        }
+    }
+}

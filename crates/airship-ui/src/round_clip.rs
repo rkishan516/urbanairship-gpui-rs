@@ -603,9 +603,22 @@ impl<E: Element + Styled> RoundClip<E> {
         }
     }
 
+    /// Whether nothing below the box shows through it.
+    fn is_opaque(&mut self, window: &Window) -> bool {
+        let style = self.element.style();
+        let has_border = border_widths(style, window) != Edges::default();
+        let border = style.border_color.filter(|_| has_border);
+        let fill = style.background.as_ref().and_then(Fill::color);
+        let fill = fill.and_then(|fill| fill.as_solid());
+        style.opacity.unwrap_or(1.) >= 1.
+            && fill.is_some_and(|fill| fill.a >= 1.)
+            && border.is_none_or(|color| color.a >= 1.)
+    }
+
     /// The element would paint them over a background that is painted here, and would not make
-    /// them rounder by their spread.
+    /// them rounder by their spread. They show around the box only, as in CSS.
     fn paint_shadows_of(&mut self, own: RoundedRect, window: &mut Window) {
+        let is_opaque = self.is_opaque(window);
         let style = self.element.style();
         let opacity = style.opacity.unwrap_or(1.);
         let Some(shadows) = &mut style.box_shadow else {
@@ -615,7 +628,21 @@ impl<E: Element + Styled> RoundClip<E> {
         for shadow in &mut below {
             shadow.color = shadow.color.opacity(opacity);
         }
-        paint_shadows(own.bounds, own.radii, &below, window);
+        if below.is_empty() || is_opaque {
+            return paint_shadows(own.bounds, own.radii, &below, window);
+        }
+        let scale = window.scale_factor();
+        let (bounds, _) = on_pixels(own.bounds, Edges::default(), scale);
+        let shape = RoundedRect::new(bounds, own.radii);
+        let beside = strips_around(bounds, window.content_mask().bounds);
+        let parts = beside.into_iter().chain(shape.beside_corners(scale));
+        for part in parts.filter(|part| !part.is_empty()) {
+            // GPUI rounds the edges of a mask outwards, also the last digits of a whole pixel.
+            let bounds = part.inset(px(0.01));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                paint_shadows(own.bounds, own.radii, &below, window);
+            });
+        }
     }
 }
 
