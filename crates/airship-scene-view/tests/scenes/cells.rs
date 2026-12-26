@@ -119,6 +119,28 @@ fn a_pager_that_scrolls_sideways_is_as_wide_as_its_page(cx: &mut TestAppContext)
     }
 }
 
+/// The row inside is 20 / (1 - 50%) wide, and the item of 100% gets what is left.
+#[gpui::test]
+fn a_row_with_a_part_in_it_leaves_room_for_an_item_of_the_whole_width(cx: &mut TestAppContext) {
+    let words = sized(json!("50%"), json!("auto"), label("Some words"));
+    let inner = auto(list(
+        "horizontal",
+        vec![words, sized(json!(20), json!(26), empty("#00FF00"))],
+    ));
+    let row = list(
+        "horizontal",
+        vec![
+            red(json!("100%"), json!(20)),
+            blue(json!(90), json!(28)),
+            inner,
+        ],
+    );
+    let [red, blue] = seen(cx, cell(json!("auto"), json!("auto"), row));
+    let across = |boxes: Vec<[f32; 4]>| [boxes[0][0], boxes[0][2]];
+    assert_eq!(across(red), [0., 170.]);
+    assert_eq!(across(blue), [170., 90.]);
+}
+
 #[gpui::test]
 fn a_button_keeps_its_height_when_the_part_beside_it_is_hidden(cx: &mut TestAppContext) {
     let hidden = visible_when(empty("#00FF00"), "is_open", json!(true));

@@ -52,8 +52,6 @@ pub struct Told {
     pub is_linear_item: bool,
     /// Whether there is a linear layout anywhere around it.
     pub is_in_linear: bool,
-    /// Whether it lies in a row that fills the width although it is to follow its content.
-    pub is_in_filled: bool,
     /// Whether it follows others in a column that is no flex box, where no row of words is held.
     pub is_in_block: bool,
 }
@@ -72,7 +70,6 @@ impl Told {
             is_scroll_content: false,
             is_linear_item: false,
             is_in_linear: false,
-            is_in_filled: false,
             is_in_block: false,
         }
     }
@@ -920,7 +917,6 @@ impl<'a> Builder<'a> {
                 is_scroll_content: false,
                 is_linear_item: true,
                 is_in_linear: true,
-                is_in_filled: false,
                 is_in_block: false,
             };
             let content = self.view(&item.view, inside);
@@ -1044,7 +1040,6 @@ impl<'a> Builder<'a> {
             is_scroll_content: false,
             is_linear_item: false,
             is_in_linear: around.is_in_linear,
-            is_in_filled: false,
             is_in_block: false,
         };
         let content = self.view(item.view, told);
@@ -1062,8 +1057,7 @@ impl<'a> Builder<'a> {
             && told.has_wide_parent
             && !is_column
             && widths.is_full();
-        let is_scripted =
-            !has_width && !is_column && !fills && !told.is_in_filled && widths.is_open();
+        let is_scripted = !has_width && !is_column && !fills && widths.is_open();
         let is_high_scripted = !has_height && is_column && heights.is_open();
         let gap = within_reach(linear.spacing.max(0.));
         // A column without lengths of its own is no flex box, so that nothing in it shrinks. The
@@ -1100,10 +1094,7 @@ impl<'a> Builder<'a> {
         }
         let around = Around {
             is_column,
-            told: Told {
-                is_in_filled: fills,
-                ..told
-            },
+            told,
             is_wide: has_width || fills,
             is_full: (has_width || fills) && widths.is_full(),
             is_high_full: has_height && heights.is_full(),
@@ -1354,7 +1345,6 @@ impl<'a> Builder<'a> {
             is_scroll_content: false,
             is_linear_item: true,
             is_in_linear: true,
-            is_in_filled: around.told.is_in_filled,
             is_in_block: around.is_block,
         };
         let content = self.view(&item.view, told);
