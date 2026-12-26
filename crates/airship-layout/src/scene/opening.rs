@@ -49,6 +49,11 @@ impl SceneState {
         }
     }
 
+    /// No trigger has looked at the state yet.
+    pub(super) fn is_first_look(&self) -> bool {
+        self.opening.as_ref().is_some_and(|it| !it.has_begun)
+    }
+
     /// The triggers have looked at the state for the first time.
     pub(super) fn begin_opening(&mut self) {
         if let Some(opening) = &mut self.opening {
@@ -64,8 +69,7 @@ impl SceneState {
     }
 
     fn pager_commands_of(&self, trigger: &Trigger, origin: &Origin) -> PagerCommands {
-        let is_first = self.opening.as_ref().is_some_and(|it| !it.has_begun);
-        let Some(pager) = origin.scope.pager.filter(|_| is_first) else {
+        let Some(pager) = origin.scope.pager.filter(|_| self.is_first_look()) else {
             return PagerCommands::AfterDisplay;
         };
         let is_around = || {

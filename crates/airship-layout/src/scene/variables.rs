@@ -28,10 +28,10 @@ impl Variables {
     }
 
     pub fn set(&mut self, key: &str, value: Value, expires_at: Option<Duration>) {
+        self.has_begun = true;
         if key == READ_ONLY {
             return;
         }
-        self.has_begun = true;
         self.temporary.shift_remove(key);
         self.lasting.shift_remove(key);
         if value.is_null() {

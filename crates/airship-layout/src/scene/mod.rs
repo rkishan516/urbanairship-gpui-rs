@@ -83,6 +83,7 @@ pub struct SceneState {
     async_views: Vec<AsyncView>,
     /// Current width of each grid, once it is laid out.
     grids: Vec<(NodeId, Option<f64>)>,
+    /// In the order in which they fire together on the web: one inside another comes first.
     triggers: Vec<Trigger>,
     toggle_layouts: Vec<(NodeId, bool)>,
     /// One for each scope that has any views.
@@ -208,7 +209,7 @@ impl SceneState {
         };
         let root = scene.layout.view.clone();
         scene.add_view(&root, None, Scope::default());
-        scene.come_to_rest();
+        scene.run_to_rest();
         scene
     }
 
@@ -242,7 +243,7 @@ impl SceneState {
             }
         }
         if is_heard {
-            self.come_to_rest();
+            self.run_to_rest();
             self.report_completing_views();
         }
         std::mem::take(&mut self.effects)
@@ -342,18 +343,6 @@ impl SceneState {
         }
     }
 
-    /// Runs what is waiting, and builds the pages that it leads to. The state can begin with a
-    /// controller on one of them, and more follows from that.
-    fn come_to_rest(&mut self) {
-        loop {
-            self.run_to_rest();
-            self.refresh_built_pages();
-            if !self.begin_state() {
-                return;
-            }
-        }
-    }
-
     /// Gives the state the values of the first controller that is built, unless it has begun.
     /// The pages of a pager are built after what is around it.
     ///
@@ -364,15 +353,10 @@ impl SceneState {
         if self.variables.has_begun() {
             return false;
         }
-        let pagers_around = |node| {
-            self.with_parents(node)
-                .filter(|it| matches!(it.kind, ViewKind::Pager(_)))
-                .count()
-        };
         let controllers = self.state_controllers.iter().enumerate();
         let built = controllers.filter(|(_, it)| self.has_built(**it, false));
         let Some((place, first)) = built
-            .map(|(index, it)| ((pagers_around(*it), index), *it))
+            .map(|(index, it)| ((self.pagers_around(*it), index), *it))
             .min_by_key(|(place, _)| *place)
         else {
             return false;
@@ -388,7 +372,7 @@ impl SceneState {
             })
             .partition(|it| {
                 let it = &self.triggers[*it];
-                (pagers_around(it.node), it.controllers_before) <= place
+                (self.pagers_around(it.node), it.controllers_before) <= place
             });
         for index in before.iter().chain(&after) {
             self.triggers[*index].has_fired = true;
@@ -411,7 +395,16 @@ impl SceneState {
         true
     }
 
-    /// Runs queued work, with derived state brought up to date in between.
+    /// How many pagers are around the view. Those further in are built later.
+    fn pagers_around(&self, node: NodeId) -> usize {
+        self.with_parents(node)
+            .filter(|it| matches!(it.kind, ViewKind::Pager(_)))
+            .count()
+    }
+
+    /// Runs queued work, with derived state brought up to date in between, and builds the pages
+    /// that it leads to. The state can begin with a controller on one of them, and more follows
+    /// from that.
     fn run_to_rest(&mut self) {
         if matches!(self.life, Life::Over) {
             return;
@@ -422,6 +415,11 @@ impl SceneState {
             self.run_queue();
             if !self.queue.is_empty() {
                 break;
+            }
+            self.refresh_built_pages();
+            if self.begin_state() {
+                self.settle();
+                continue;
             }
             // What a tap sets and changes again at once is of no interest to
             // the triggers. What it leaves behind is, also if it closes the
@@ -498,12 +496,16 @@ impl SceneState {
 
     /// Fires the triggers whose state changed to what they wait for. One fires
     /// again after the state was different, or after its reset matched. While
-    /// the reset matches it never fires.
+    /// the reset matches it never fires. The Web SDK knows a trigger only while its view is built,
+    /// and one that is built again starts over.
     ///
     /// Triggers that set each other off never end on the web, where each firing
     /// is a task of its own. Here the host waits for them, so they stop when the
     /// scene comes to a situation that is in `seen`.
     fn refresh_triggers(&mut self, seen: &mut HashSet<u64>) {
+        // A trigger that is new looks as soon as it is built, those on pages last. Values that the
+        // state began with as the scene opened come to all of them at once.
+        let has_begun_open = self.opening.is_some() && !self.is_first_look();
         let mut firing = Vec::new();
         for index in 0..self.triggers.len() {
             let trigger = &self.triggers[index];
@@ -512,17 +514,28 @@ impl SceneState {
                 continue;
             };
             let revision = self.contexts[it.context].revision;
+            if !self.has_built(node, true) {
+                let trigger = &mut self.triggers[index];
+                trigger.has_fired = false;
+                trigger.seen_revision = 0;
+                continue;
+            }
             if trigger.seen_revision == revision {
                 continue;
             }
+            let is_new = trigger.seen_revision == 0;
             let is_on = self.is_set_off(trigger);
             if is_on && !trigger.has_fired {
-                firing.push(index);
+                let is_late = is_new && !has_begun_open;
+                let place = if is_late { self.pagers_around(node) } else { 0 };
+                firing.push((place, index));
             }
             let trigger = &mut self.triggers[index];
             trigger.has_fired = is_on;
             trigger.seen_revision = revision;
         }
+        firing.sort_by_key(|(place, _)| *place);
+        let firing: Vec<usize> = firing.into_iter().map(|(_, index)| index).collect();
         if !firing.is_empty() && seen.insert(self.situation(&firing)) {
             self.fire(&firing);
         }
