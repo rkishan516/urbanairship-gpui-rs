@@ -170,7 +170,7 @@ Measured with Web SDK 2.25.2 in Edge 159.
 
 At its start a run removes these files of an earlier run from the folder, also when it then refuses the flow. The pictures it removes are those that the old `result.json` lists or that have a tree. Every other file stays.
 
-A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. A `click` at a point, a `drag` and a `wheel` wait for the same before they start. A `click` on a text and a `type` wait up to 3 seconds for their target, since the step before may have started a page change. After the last step the tool waits until the page has sent nothing for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
+A `shot` waits until transitions have ended, at most 3 seconds, so that two runs give the same picture. `"settle": false` turns that off. The tool reads the tree before and after the picture. When the two differ, `same_moment` in the tree and in the entry of `shots` is `false`, the step has a note, and the end of the run names the picture. The tree may then be of another moment than the picture, and `compare.py` and `treediff.py` of `tools/scene-parity` do not compare it. A `click` at a point, a `drag` and a `wheel` wait for the same before they start. A `click` on a text and a `type` wait up to 3 seconds for their target, since the step before may have started a page change. After the last step the tool waits until the page has sent nothing for 1.5 seconds, at most 8 seconds, so that the SDK's last upload is in the recording.
 
 ## The mock server's flags
 

@@ -23,7 +23,7 @@ $parsed = [System.Management.Automation.Language.Parser]::ParseFile($Script, [re
 $parsed.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) |
     ForEach-Object { Invoke-Expression $_.Extent.Text }
 
-function New-Element($name, $children = @(), $leaves = -1, $broken = $false) {
+function New-Element($name, $children = @(), [int]$leaves = -1, $broken = $false) {
     $made = [pscustomobject]@{ Label = $name; Children = $children; Leaves = $leaves; Broken = $broken }
     $made | Add-Member ScriptProperty Current {
         if ($this.Leaves -eq 0) { return [pscustomobject]@{ BoundingRectangle = $null } }
@@ -66,7 +66,7 @@ ConvertTo-Json $said -Depth 4 -Compress
 @unittest.skipUnless(sys.platform == "win32", "UI Automation is a part of Windows")
 class Elements(unittest.TestCase):
     def test_an_element_that_vanishes_is_counted_and_costs_no_other_one(self):
-        shell = shutil.which("pwsh") or "powershell"
+        shell = shutil.which("powershell") or "pwsh"
         done = subprocess.run(
             [shell, "-NoProfile", "-NonInteractive", "-Command",
              f"& {{ {STAND_INS} }} '{SCRIPT}'"],

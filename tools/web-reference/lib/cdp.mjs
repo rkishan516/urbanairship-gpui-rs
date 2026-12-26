@@ -151,13 +151,13 @@ export async function launchEdge({ profileDir, width, height, resolverRules, ext
   let pid;
   let stopping;
   // Edge takes ten seconds and more to close when asked to, and its helper processes outlive it.
-  // The profile is thrown away, so the browser is ended at once, with everything it started.
+  // The profile is thrown away, so the browser is ended at once. `taskkill` is no way to do that:
+  // on a busy computer it takes more than 20 seconds.
   const stop = () => {
     stopping ??= (async () => {
       connection?.close();
       if (pid !== undefined) {
-        // Every helper process is a child of the browser process, so ending its tree ends them all.
-        endTree(pid);
+        end(pid);
         if (!(await gone(pid, 10000))) throw new Error(`Edge process ${pid} did not end`);
         return;
       }
@@ -211,11 +211,8 @@ async function gone(pid, withinMs) {
   return !alive(pid);
 }
 
-function endTree(pid) {
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
-    return;
-  }
+/** Ends a process without a question. The helpers of a browser end when it is gone. */
+function end(pid) {
   try {
     process.kill(pid, 'SIGKILL');
   } catch {
@@ -228,7 +225,7 @@ function endTree(pid) {
  * `launchEdge` started is not the browser: on Windows it hands over to a second one and ends.
  */
 export function endBrowserOf(profileDir) {
-  for (const each of processesUsing(profileDir)) endTree(each);
+  for (const each of processesUsing(profileDir)) end(each);
 }
 
 /** Process ids of the Edge processes whose command line names `profileDir`. */

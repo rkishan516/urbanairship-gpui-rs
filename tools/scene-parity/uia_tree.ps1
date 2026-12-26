@@ -1,7 +1,7 @@
 # Prints the accessibility tree of one process's window as JSON, with the
 # screen rectangle of every node. scene_shot starts it once for a run.
 #
-#   pwsh -NoProfile -File uia_tree.ps1 -ProcessId 1234 [-Anchor NAME] [-TimeoutMs 5000]
+#   powershell -NoProfile -File uia_tree.ps1 -ProcessId 1234 [-Anchor NAME] [-TimeoutMs 20000]
 #
 # The first line it prints says that it has started. Then it answers each line it is sent with
 # the tree of that moment on one line, until its input or that process ends.
@@ -11,7 +11,7 @@ param(
     [Parameter(Mandatory = $true)][int]$ProcessId,
     # The tree counts as ready when a node with this name is in it.
     [string]$Anchor = "",
-    [int]$TimeoutMs = 5000
+    [int]$TimeoutMs = 20000
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,16 +33,40 @@ Add-Type -Namespace SceneParity -Name Dpi -MemberDefinition @'
 [DllImport("user32.dll")]
 public static extern System.IntPtr SetThreadDpiAwarenessContext(System.IntPtr context);
 '@
+
+# A search below the root element asks each window of the desktop from the top down, so any other
+# program that hangs would hold it up, for 15 seconds and more. This asks no window.
+Add-Type -Namespace SceneParity -Name Windows -MemberDefinition @'
+delegate bool Each(System.IntPtr window, System.IntPtr unused);
+[DllImport("user32.dll")]
+static extern bool EnumWindows(Each each, System.IntPtr unused);
+[DllImport("user32.dll")]
+static extern bool IsWindowVisible(System.IntPtr window);
+[DllImport("user32.dll")]
+static extern uint GetWindowThreadProcessId(System.IntPtr window, out int process);
+
+public static System.IntPtr Of(int process) {
+    System.IntPtr found = System.IntPtr.Zero;
+    EnumWindows((window, unused) => {
+        int owner;
+        GetWindowThreadProcessId(window, out owner);
+        if (owner != process || !IsWindowVisible(window)) return true;
+        found = window;
+        return false;
+    }, System.IntPtr.Zero);
+    return found;
+}
+'@
 [void][SceneParity.Dpi]::SetThreadDpiAwarenessContext([IntPtr](-4))
 
 $automation = [System.Windows.Automation.AutomationElement]
 $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
 
 function Find-Window {
-    $ofProcess = New-Object System.Windows.Automation.PropertyCondition(
-        $automation::ProcessIdProperty, $ProcessId)
-    $automation::RootElement.FindFirst(
-        [System.Windows.Automation.TreeScope]::Children, $ofProcess)
+    $window = [SceneParity.Windows]::Of($ProcessId)
+    if ($window -eq [IntPtr]::Zero) { return $null }
+    # A window that has closed since, or that answers too late, is looked for again.
+    try { $automation::FromHandle($window) } catch { $null }
 }
 
 function Read-Node($element, [int]$depth) {

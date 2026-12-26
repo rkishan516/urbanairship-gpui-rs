@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { test } from 'node:test';
+
+import { findEdge, launchEdge } from '../lib/cdp.mjs';
+
+const hasEdge = () => {
+  try {
+    return Boolean(findEdge());
+  } catch {
+    return false;
+  }
+};
+
+/** The process ids of Edge whose command line names the folder. */
+const using = (folder) =>
+  spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],
+    { encoding: 'utf8' },
+  )
+    .stdout.split('\n')
+    .filter((line) => line.includes(folder))
+    .map((line) => Number(line.split(' ')[0]));
+
+test('the browser and its helpers end at once, whatever taskkill does', { skip: process.platform !== 'win32' || !hasEdge() }, async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'web-reference-end-'));
+  const path = process.env.PATH;
+  // Stands in for a taskkill that ends nothing.
+  copyFileSync(join(process.env.SystemRoot, 'System32', 'where.exe'), join(folder, 'taskkill.exe'));
+  const profileDir = join(folder, 'profile');
+  let edge;
+  try {
+    process.env.PATH = `${folder}${delimiter}${path}`;
+    edge = await launchEdge({ profileDir, width: 480, height: 640 });
+    assert.ok(using(profileDir).length > 1);
+    const began = Date.now();
+    await edge.stop();
+    assert.ok(Date.now() - began < 3000, `it took ${Date.now() - began} ms`);
+    assert.deepEqual(using(profileDir), []);
+  } finally {
+    process.env.PATH = path;
+    if (edge) for (const pid of using(profileDir)) process.kill(pid, 'SIGKILL');
+    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});

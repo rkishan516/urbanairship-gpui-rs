@@ -902,16 +902,21 @@ async function run(options) {
       await until(timeout, async () => !(await inPage('scene')).on_screen, 'the in-app message did not leave the screen');
       return undefined;
     },
-    shot: async (step) => {
+    shot: async (step, result) => {
       if (!SHOT_NAME.test(step.name)) throw new Error(`"${step.name}" is not a name a file can have here`);
       const files = shotFiles(step.name);
       // A picture taken in the middle of a transition differs from run to run.
       const { settled, ms: settledAfter } = step.settle === false ? { settled: false, ms: 0 } : await motionEnds();
+      // The scene goes on while the picture is taken. What it was before and after says whether it moved.
+      const before = await inPage('tree');
       const { data } = await send('Page.captureScreenshot', { format: 'png' });
       const bytes = Buffer.from(data, 'base64');
       const size = pngSize(bytes);
       writeFileSync(join(out, files.png), bytes);
       const tree = await inPage('tree');
+      const sameMoment = JSON.stringify(before) === JSON.stringify(tree);
+      tree.same_moment = sameMoment;
+      if (!sameMoment) result.note = 'the scene changed while the picture was taken, so the tree may be of another moment than the picture';
       tree.fonts = await drawnFonts(tree).catch((error) => {
         problem('asking which fonts were drawn', error);
         return null;
@@ -925,6 +930,7 @@ async function run(options) {
         nodes: tree.nodes.length,
         settled,
         settle_ms: settledAfter,
+        same_moment: sameMoment,
         focus: await inPage('focus'),
       });
       if (size.width !== width || size.height !== height) {
@@ -1088,10 +1094,12 @@ export function outcomeOf(report, { out, strict }) {
   const failed = report.steps.filter((step) => !step.ok && !step.skipped);
   const skipped = report.steps.filter((step) => step.skipped);
   const lost = report.harness_errors;
+  const moved = report.shots.filter((shot) => shot.same_moment === false).map((shot) => shot.name);
   const lines = [
     `${report.flow}: ${report.steps.length - failed.length - skipped.length} of ${report.steps.length} steps passed, ${report.requests} requests, ${report.blocked.length} blocked`,
     ...failed.map((step) => `  step ${step.index} ${step.op} failed: ${step.error}`),
     ...(skipped.length ? [`  ${skipped.length} steps were not run`] : []),
+    ...(moved.length ? [`  picture and tree are not of one moment: ${moved.join(', ')}`] : []),
     ...(report.error ? [`  error: ${report.error}`] : []),
     ...lost.slice(0, SHOWN_HARNESS_ERRORS).map(({ where, error }) => `  harness error: ${where}: ${error}`),
     ...(lost.length > SHOWN_HARNESS_ERRORS ? [`  ${lost.length - SHOWN_HARNESS_ERRORS} more harness errors are in result.json`] : []),
