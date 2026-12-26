@@ -142,9 +142,13 @@ fn only_row(style: &StyleRefinement, window: &Window) -> Pixels {
     let fonts = window.text_system();
     let wanted = text.font();
     let font = fonts.resolve_font(&wanted);
+    let drawn = fonts
+        .get_font_for_id(font)
+        .filter(|drawn| !drawn.family.eq_ignore_ascii_case(&wanted.family))
+        .unwrap_or(wanted);
     let scale = window.scale_factor();
     let height = fonts::row_height(
-        &wanted,
+        &drawn,
         fonts.ascent(font, size) * scale,
         fonts.descent(font, size) * scale,
         size * scale,
