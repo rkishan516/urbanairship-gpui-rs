@@ -61,7 +61,7 @@ pub fn radio(value: &str) -> Value {
 }
 
 pub fn score(identifier: &str) -> Value {
-    let binding = json!({ "shapes": [] });
+    let binding = json!({ "shapes": [], "text_appearance": {} });
     json!({
         "type": "score",
         "identifier": identifier,

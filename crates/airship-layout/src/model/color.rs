@@ -5,6 +5,7 @@ use std::fmt;
 use indexmap::IndexMap;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use crate::environment::{Condition, Environment};
 use crate::lossy;
@@ -37,24 +38,27 @@ impl Rgba {
         }
     }
 
-    /// Reads `#RRGGBB` or `#AARRGGBB`. The `#` is optional.
+    /// Reads `#RGB`, `#RGBA`, `#RRGGBB` and `#AARRGGBB`. The `#` is optional.
     pub fn from_hex(text: &str) -> Option<Self> {
-        let digits = text.trim().trim_start_matches('#');
-        if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        let bits = u32::from_str_radix(digits, 16).ok()?;
-        let [first, red, green, blue] = bits.to_be_bytes();
-        let alpha = match digits.len() {
-            6 => 1.0,
-            8 => f32::from(first) / 255.0,
+        let digits: Vec<u8> = digits(text)
+            .chars()
+            .map(|it| Some(it.to_digit(16)? as u8))
+            .collect::<Option<_>>()?;
+        let one = |at: usize| digits[at] * 0x11;
+        let two = |at: usize| digits[at] * 0x10 + digits[at + 1];
+        let (red, green, blue, alpha) = match digits.len() {
+            3 => (one(0), one(1), one(2), 0xFF),
+            4 => (one(0), one(1), one(2), one(3)),
+            // The Web SDK does not look at a seventh digit.
+            6 | 7 => (two(0), two(2), two(4), 0xFF),
+            8 => (two(2), two(4), two(6), two(0)),
             _ => return None,
         };
         Some(Self {
             red,
             green,
             blue,
-            alpha,
+            alpha: f32::from(alpha) / 255.0,
         })
     }
 
@@ -64,6 +68,10 @@ impl Rgba {
             ..self
         }
     }
+}
+
+fn digits(hex: &str) -> &str {
+    hex.trim().trim_matches('#')
 }
 
 impl fmt::Debug for Rgba {
@@ -81,13 +89,34 @@ impl<'de> Deserialize<'de> for Rgba {
         #[derive(Deserialize)]
         struct Wire {
             hex: String,
-            alpha: Option<f32>,
+            #[serde(default)]
+            alpha: Value,
         }
         let wire = Wire::deserialize(deserializer)?;
         let color = Self::from_hex(&wire.hex)
             .ok_or_else(|| D::Error::custom(format!("not a hex colour: {}", wire.hex)))?;
-        Ok(color.with_opacity(wire.alpha.unwrap_or(1.0)))
+        if matches!(digits(&wire.hex).len(), 4 | 8) {
+            return Ok(color);
+        }
+        let opacity = opacity(&wire.alpha)
+            .ok_or_else(|| D::Error::custom(format!("not an opacity: {}", wire.alpha)))?;
+        Ok(color.with_opacity(opacity))
     }
+}
+
+/// Reads an opacity as CSS does, which the Web SDK leaves it to.
+fn opacity(alpha: &Value) -> Option<f32> {
+    let opacity = match alpha {
+        Value::Null => 1.0,
+        Value::Number(number) => number.as_f64()? as f32,
+        Value::String(text) => match text.trim().strip_suffix('%') {
+            Some(percent) => percent.parse::<f32>().ok()? / 100.0,
+            None => text.trim().parse().ok()?,
+        },
+        Value::Array(items) if items.len() == 1 => return opacity(&items[0]),
+        _ => return None,
+    };
+    opacity.is_finite().then_some(opacity)
 }
 
 /// A colour as the layout states it. Resolve it with [`Palette::resolve`] or
@@ -151,8 +180,27 @@ pub(super) fn unpainted() -> LayoutColor {
     Rgba::TRANSPARENT.into()
 }
 
+/// The colour of an icon or a switch. The Web SDK draws them black if their colour is written in a
+/// way that it does not know.
 pub(super) fn or_unpainted<'de, D: Deserializer<'de>>(d: D) -> Result<LayoutColor, D::Error> {
-    Ok(Option::deserialize(d)?.unwrap_or_else(unpainted))
+    stated(d, Rgba::BLACK)
+}
+
+/// The colour of a bar, which the Web SDK does not draw in that case.
+pub(super) fn of_a_bar<'de, D: Deserializer<'de>>(d: D) -> Result<LayoutColor, D::Error> {
+    stated(d, Rgba::TRANSPARENT)
+}
+
+fn stated<'de, D: Deserializer<'de>>(d: D, unknown: Rgba) -> Result<LayoutColor, D::Error> {
+    let value = Value::deserialize(d)?;
+    if value.is_null() {
+        return Ok(unpainted());
+    }
+    let is_written = value["default"]["hex"].is_string();
+    match LayoutColor::deserialize(value) {
+        Err(_) if is_written => Ok(unknown.into()),
+        color => color.map_err(D::Error::custom),
+    }
 }
 
 /// The named colours of a layout.

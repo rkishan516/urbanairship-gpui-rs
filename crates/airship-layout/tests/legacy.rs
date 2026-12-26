@@ -469,14 +469,12 @@ fn a_message_with_nothing_to_show_is_an_error() {
         parse("sticker", json!({})),
         DisplayError::UnknownType("sticker".into())
     );
-    assert_eq!(
-        parse("layout", json!({ "layout": { "version": 99 } })),
-        DisplayError::Layout(LayoutError::UnsupportedVersion(99))
-    );
-    assert!(matches!(
-        parse("layout", json!({})),
-        DisplayError::Layout(LayoutError::Malformed(_))
-    ));
+    for display in [json!({}), json!({ "layout": { "version": 2 } })] {
+        assert!(matches!(
+            parse("layout", display),
+            DisplayError::Layout(LayoutError::Malformed(_))
+        ));
+    }
 }
 
 #[test]

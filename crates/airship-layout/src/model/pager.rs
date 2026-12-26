@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::{Map, Value};
 
-use super::color::{LayoutColor, or_unpainted, unpainted};
+use super::color::{LayoutColor, of_a_bar, unpainted};
 use super::graphic::{Background, Bindings};
 use super::outcome::{ActionsPayload, Outcome, Outcomes, StateAction};
 use super::style::Direction;
@@ -369,9 +369,9 @@ pub enum StoryStyle {
         /// Points between segments. Absent means 10.
         #[serde(default, deserialize_with = "lossy::field")]
         spacing: Option<f64>,
-        #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
+        #[serde(default = "unpainted", deserialize_with = "of_a_bar")]
         progress_color: LayoutColor,
-        #[serde(default = "unpainted", deserialize_with = "or_unpainted")]
+        #[serde(default = "unpainted", deserialize_with = "of_a_bar")]
         track_color: LayoutColor,
         /// Thickness of the segments of other pages, relative to the current
         /// one. Absent means 0.5.

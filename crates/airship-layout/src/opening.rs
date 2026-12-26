@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::environment::Environment;
-use crate::model::{AirshipLayout, Unsupported, View, ViewKind};
+use crate::model::{AirshipLayout, Label, Lacking, Unsupported, View, ViewKind};
 use crate::scene::SceneState;
 
 impl AirshipLayout {
@@ -21,13 +21,16 @@ impl AirshipLayout {
     /// gets there, [`SceneState::is_broken`] says so.
     pub fn stopping_views_in(&self, environment: &Environment, seed: &str) -> Vec<&Unsupported> {
         let unsupported = self.unsupported_views();
-        if unsupported.is_empty() || self.view.is_blank() {
+        let mut has_lacking = false;
+        self.view
+            .walk(&mut |view| has_lacking |= lacking(view).is_some());
+        if (unsupported.is_empty() && !has_lacking) || self.view.is_blank() {
             return unsupported;
         }
         let scene = SceneState::new(Arc::new(self.clone()), environment.clone(), seed);
         let mut found = Vec::new();
         self.view.walk(&mut |view| {
-            if let ViewKind::Unsupported(it) = &view.kind
+            if let Some(it) = unreadable(&scene, view)
                 && it.is_known
                 && (it.stops_unseen || is_built(&scene, view))
             {
@@ -44,11 +47,36 @@ impl SceneState {
     pub fn is_broken(&self) -> bool {
         let mut is_broken = false;
         self.layout().view.walk(&mut |view| {
-            is_broken |= matches!(&view.kind, ViewKind::Unsupported(it) if it.is_known)
-                && is_built(self, view);
+            is_broken |=
+                unreadable(self, view).is_some_and(|it| it.is_known) && is_built(self, view);
         });
         is_broken
     }
+}
+
+/// Why the view cannot be drawn at the moment.
+fn unreadable<'a>(scene: &SceneState, view: &'a View) -> Option<&'a Unsupported> {
+    match &view.kind {
+        ViewKind::Unsupported(it) => Some(it),
+        _ => lacking(view)
+            .filter(|(label, lacking)| !is_given(scene, view, label, lacking))
+            .map(|(_, lacking)| &lacking.otherwise),
+    }
+}
+
+fn lacking(view: &View) -> Option<(&Label, &Lacking)> {
+    match &view.kind {
+        ViewKind::Label(label) => Some((label, label.lacking.as_ref()?)),
+        _ => None,
+    }
+}
+
+/// Whether overrides give the label all that it lacks.
+fn is_given(scene: &SceneState, view: &View, label: &Label, lacking: &Lacking) -> bool {
+    let it = &label.overrides;
+    let text = scene.overridden(view.id, &it.text, None);
+    let look = scene.overridden(view.id, &it.text_appearance, None);
+    (!lacking.text || text.is_some()) && (!lacking.text_appearance || look.is_some())
 }
 
 /// Whether the Web SDK builds the view at the moment: everything that is switched on, on the page

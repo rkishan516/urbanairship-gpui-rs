@@ -377,6 +377,36 @@ fn a_hidden_view_stops_the_scene_only_if_its_picture_is_missing() {
     assert!(!stops(hidden(media())));
 }
 
+/// Only the picture itself counts, and not what else is wrong with its view.
+#[test]
+fn a_hidden_button_stops_the_scene_only_without_an_image() {
+    let button =
+        |image: Value| json!({ "type": "image_button", "identifier": "it", "image": image });
+    let icon = |color: Value| json!({ "type": "icon", "icon": "close", "color": color });
+    let of = |url: Value| json!({ "type": "url", "url": url });
+    for harmless in [
+        icon(json!({ "default": { "hex": "odd" } })),
+        icon(json!({ "default": { "hex": "#FF0000", "alpha": "odd" } })),
+        icon(json!({})),
+        icon(json!(5)),
+        json!({}),
+        json!([]),
+        without(of(json!(null)), "url"),
+        of(json!("https://pictures.example/it.png")),
+    ] {
+        assert!(!stops(hidden(button(harmless.clone()))), "{harmless}");
+    }
+    let bad = [json!(null), json!(5), json!(true)];
+    let images = [json!("odd")].into_iter().chain(bad.clone());
+    for harmful in images
+        .chain(bad.map(of))
+        .chain([of(json!({})), of(json!([]))])
+    {
+        assert!(stops(hidden(button(harmful.clone()))), "{harmful}");
+    }
+    assert!(stops(hidden(without(button(json!(null)), "image"))));
+}
+
 /// The Web SDK builds the page that shows and the next one.
 #[test]
 fn a_view_on_a_later_page_does_not_stop_the_scene() {
@@ -395,6 +425,45 @@ fn a_view_on_a_later_page_does_not_stop_the_scene() {
         [0, 1, 2, 3].map(|bad| stops(pages(bad))),
         [true, true, false, false]
     );
+}
+
+/// The Web SDK looks at a label once its overrides are applied.
+#[test]
+fn a_label_can_get_what_it_lacks_from_an_override() {
+    let lacking = |key: &str, own: Option<Value>, overrides: Value| {
+        let mut bare = without(words(), key);
+        if let Some(own) = own {
+            bare[key] = own;
+        }
+        with(bare, "view_overrides", json!({ key: overrides }))
+    };
+    let never = json!({ "key": "never", "value": { "equals": "yes" } });
+    let look = words()["text_appearance"].clone();
+    for (key, value) in [("text", json!("Given")), ("text_appearance", look)] {
+        let given = json!({ "value": value });
+        let not_now = json!({ "value": value, "when_state_matches": never });
+        for own in [None, Some(json!(null))] {
+            for enough in [json!([given]), json!([not_now, given])] {
+                let view = lacking(key, own.clone(), enough);
+                let around = button("go", json!({ "label": view }));
+                assert!(!stops(column(vec![view.clone()])), "{view}");
+                assert!(!stops(column(vec![around])), "{view}");
+            }
+            for too_little in [
+                json!([]),
+                json!(5),
+                json!([5]),
+                json!([not_now]),
+                json!([{}, given]),
+            ] {
+                let view = lacking(key, own.clone(), too_little);
+                let around = button("go", json!({ "label": view }));
+                assert!(stops(column(vec![words(), view.clone()])), "{view}");
+                assert!(stops(column(vec![words(), around])), "{view}");
+                assert!(!stops(hidden(view.clone())), "{view}");
+            }
+        }
+    }
 }
 
 /// What the Web SDK shows of a view with each of these, measured in 2.25.2.

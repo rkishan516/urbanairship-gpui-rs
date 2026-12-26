@@ -17,7 +17,8 @@ use crate::lossy;
 /// A scene, also called a Thomas layout.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct AirshipLayout {
-    #[serde(default = "first_version")]
+    /// Decides nothing. A layout of any version is shown as far as it can be read.
+    #[serde(default = "first_version", deserialize_with = "version")]
     pub version: i64,
     pub presentation: Presentation,
     pub view: Arc<View>,
@@ -46,6 +47,10 @@ pub struct LegacyBehavior {
 
 fn first_version() -> i64 {
     1
+}
+
+fn version<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    lossy::field::<D, Option<i64>>(d).map(|it| it.unwrap_or_else(first_version))
 }
 
 fn restore_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -89,26 +94,17 @@ pub struct References {
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LayoutError {
-    #[error("layout version {0} is not supported")]
-    UnsupportedVersion(i64),
     #[error("layout does not decode: {0}")]
     Malformed(String),
 }
 
 impl AirshipLayout {
-    pub const SUPPORTED_VERSIONS: std::ops::RangeInclusive<i64> = 1..=2;
-
-    /// Decodes a layout and rejects one that this version cannot show.
+    /// Decodes a layout.
     ///
     /// A view that does not decode turns into [`ViewKind::Unsupported`] and
     /// leaves the rest of the layout intact.
     pub fn from_value(value: Value) -> Result<Self, LayoutError> {
         let value = lossy::with_whole_numbers(value);
-        if let Some(version) = value["version"].as_i64()
-            && !Self::SUPPORTED_VERSIONS.contains(&version)
-        {
-            return Err(LayoutError::UnsupportedVersion(version));
-        }
         serde_json::from_value(value).map_err(|error| LayoutError::Malformed(error.to_string()))
     }
 

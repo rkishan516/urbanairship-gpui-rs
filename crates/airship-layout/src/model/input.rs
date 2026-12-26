@@ -3,6 +3,7 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -28,7 +29,7 @@ pub struct FormController {
     pub kind: FormKind,
     /// `submit_event` on a form that reports by itself. Absent on a form whose
     /// answers go to the form around it.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "submit")]
     pub submit: Option<String>,
     /// Copied into reports.
     #[serde(default, deserialize_with = "lossy::field")]
@@ -41,6 +42,16 @@ pub struct FormController {
     #[serde(default, deserialize_with = "lossy::field")]
     pub registration_overrides: RegistrationOverrides,
     pub view: Arc<View>,
+}
+
+/// To the Web SDK, a form reports by itself as soon as `submit` says anything at all.
+fn submit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::Null | Value::Bool(false) => None,
+        Value::Number(it) if it.as_f64() == Some(0.0) => None,
+        Value::String(it) => Some(it).filter(|it| !it.is_empty()),
+        other => Some(other.to_string()),
+    })
 }
 
 impl FormController {
@@ -216,8 +227,20 @@ pub struct Score {
     pub validation: Validation,
 }
 
+/// The Web SDK shows nothing of a score without both bindings, or without a look for the numbers that
+/// nobody picked. It misses the look of the picked one only at a click.
 fn score_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScoreStyle, D::Error> {
-    lossy::tagged(deserializer, &[], "number_range")
+    let value = Value::deserialize(deserializer)?;
+    let bindings = &value["bindings"];
+    if bindings["selected"].is_null() || bindings["unselected"].is_null() {
+        return Err(D::Error::custom("the score lacks a binding"));
+    }
+    let has_look = !bindings["unselected"]["text_appearance"].is_null();
+    let style: ScoreStyle = lossy::tagged(value, &[], "number_range").map_err(D::Error::custom)?;
+    if !has_look && style.numbers().is_some_and(|it| !it.is_empty()) {
+        return Err(D::Error::custom("the numbers lack a text_appearance"));
+    }
+    Ok(style)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

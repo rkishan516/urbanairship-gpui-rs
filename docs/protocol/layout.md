@@ -22,16 +22,21 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 - `unsupported_views()` lists the views that this version cannot show. Refuse the message if
   `stopping_views_in(environment, seed)` lists any. `stopping_views()` does not know the window, on which it
   can depend what is hidden. Leave the place of the others empty and show the rest, as web does. Empty
-  stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
-  a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
-  label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
-  item of a layout no `view`.
+  stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`,
+  and a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message.
+  Web shows nothing of it if a label has no `text` or `text_appearance`, media no `url`, a `text_input`
+  no `text_appearance`, or an item of a layout no `view`. A label counts as it is after its
+  `view_overrides`: an override can give it the `text` or `text_appearance` that it lacks. Once no
+  override does so any more, the message is taken away like one that comes to an unreadable view.
+  A `score` needs both of its `bindings`, and a `text_appearance` in `unselected` if it has numbers.
+  Without the one in `selected` web takes the message away when a number is picked. Here it stays.
 - Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
   what is switched on and only the page that shows and the next. Three things stop the message all the
-  same, as web looks through the whole scene for pictures first: an image without `url`, an `image_button`
-  without a picture, an item without `view`. When the user gets to the view after all, web takes the whole
-  message away at once and sends no `in_app_resolution`, not even if the same tap dismisses it. Ask
-  `SceneState::is_broken` after each event and do the same. The scene view does.
+  same, as web looks through the whole scene for pictures first: an image whose `url` is no text or missing,
+  an `image_button` without an `image` or with a `url` in it that is no text, an item without `view`. What
+  else is wrong with a hidden button, such as its colour, stops nothing. When the user gets to the view
+  after all, web takes the whole message away at once and sends no `in_app_resolution`, not even if the
+  same tap dismisses it. Ask `SceneState::is_broken` after each event and do the same. The scene view does.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -76,7 +81,7 @@ window closes or the app quits before that.
 
 | Member | Meaning |
 | --- | --- |
-| `version` | 1 or 2 is shown, others are refused. Absent counts as 1. |
+| `version` | decides nothing, as on the web: a layout of any version is shown. What is no whole number counts as 1. |
 | `presentation` | `modal`, `banner` or `embedded` |
 | `view` | the root view |
 | `options.state_restoration.restore_id` | keep the state between displays under this id. The web SDK does not, and no host here does yet |
@@ -122,7 +127,9 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
 - Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
 - Margin: `top`, `bottom`, `start`, `end`.
 - Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
-  or a reference to a name in `references.colors`. `SceneState::color` resolves both.
+  or a reference to a name in `references.colors`. `SceneState::color` resolves both. A `hex` can have
+  3, 4, 6, 7 or 8 digits. Four are red, green, blue and alpha, eight begin with alpha, and both make the
+  `alpha` beside them count for nothing. The seventh digit is ignored.
 - Border: `radius` or `corner_radius: {top_left, ..}`, `stroke_width`, `stroke_color`.
 - Shadow: `selectors: [{"platform": "web", "shadow": {"box_shadow": {color, radius, blur_radius, offset_x, offset_y}}}]`.
   `radius` is the spread.
@@ -201,10 +208,10 @@ not know. Both was measured with a picture that loads. A video that has no fit l
 `custom_view` properties keep their JSON types, as on the web. `airship-gpui` hands them to a
 `CustomViewDelegate` as text, a value that is not text as its JSON.
 
-### Views that lack a part
+### Views that lack a part or have a wrong one
 
 Web SDK 2.25.2 shows a scene in spite of these gaps, and so does this. Null counts as absent. The table was
-measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 241 cases.
+measured part by part; `crates/airship-layout/tests/fixtures/web_outcomes.json` holds all cases.
 
 | Without | Shows |
 | --- | --- |
@@ -213,16 +220,39 @@ measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 2
 | `type` or `icon` of the picture of an `image_button` | the button, empty |
 | the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
 | `url` of a `web_view` or a video | an empty place. The host is not asked for it. |
-| `type` or `url` in the `request` of an `async_view_controller` | the `placeholder`, as after a failed request |
+| `type` in the `request` of an `async_view_controller` | the content of its `url` |
+| `url` in that `request`, or with an `auth` of another name | the `placeholder`, as after a failed request |
 | `type` in the `source` or `style` of a `story_indicator` | as `current_page`, `linear_progress` |
 | `type` in the `style` of a `score` or a `radio_input` | as `number_range`, `checkbox`. The `style` of a `checkbox` and a `toggle` needs it. |
 | `reporting_value` of a `checkbox_toggle_layout` or an option of a dropdown | an answer of null |
 | `label` of an option of a dropdown, `preset` of its `options` | an option without words, no options |
 | `type` or `count` in the `columns` of a grid | one column. Web draws the cells on top of each other. |
 
-This shows a few scenes of which web shows nothing: it leaves out an item that is null or no
-object, an item of a `container` without a `size` and an option of a dropdown that is null, it shows a label
-whose colour has no `default`, and it takes the options of a dropdown as a bare list, as Android does.
+A value of a wrong kind is read as web reads it:
+
+| Value | Read as |
+| --- | --- |
+| a `hex` or an `alpha` that is none, such as `"red"` | black. A bar of a `story_indicator` stays unpainted. |
+| `alpha` as a text, `"0.5"` or `"50%"` | that number |
+| `width` or `height` that is no size, or a `size` that is no object | `"auto"` |
+| `position` of a banner without a word that is known | `start` and `top`, each on its own |
+| `position` of a modal: absent, or an unknown word | the centre, or `start` and `top` |
+| `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
+| `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
+| a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
+
+The other way round, this shows many broken scenes of which web shows nothing. Examples, not the whole list:
+
+- A colour whose `default` is missing or no object, or whose `hex` is no text, in a label, a shadow or a
+  border. The part looks as it does without a colour, and the shadow is left out.
+- An item of a list that is null or no object, such as a view, a shape or a country of a phone number, an
+  item of a `container` without a `size`, or `items` that is no list. What cannot be read is left out.
+- The options of a dropdown as a bare list, which Android reads too.
+- A gesture, a behaviour, a predicate or a value matcher that is unknown.
+- `selectors`, `view_overrides` or `shapes` of a wrong kind, and a radio button whose `bindings` are empty.
+
+Of 1150 varied scenes that `tests/fixtures/web_outcomes.json` samples, web showed 646, and so does this. It
+also shows 127 of the 504 others.
 
 ## State and predicates
 
@@ -531,7 +561,7 @@ handed in last, also for a tap inside another one, as on web. The button of a ta
 layout. `auth` is `app`, `channel` or `contact`. Web waits 60 s, and tries again only after a server
 error with a 5xx code: up to 3 times, after 1 s doubled each time and at most 10 s, unless
 `retry` says otherwise. When the host cannot supply the credentials, answer
-`AsyncViewError::Client`.
+`AsyncViewError::Client`, and also for an empty address, which stands for a `request` without a usable `url`.
 
 ## Label markdown
 
@@ -584,8 +614,9 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 ## Deviations and limits
 
 - A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
-  as a view this version cannot show, so that no layout can use up the stack. The deepest sample
-  has 18 views on top of each other. The views around an async view count for its content too.
+  as a view this version cannot show, so that no layout can use up the stack. Web has no such limit and
+  shows columns that are 33 deep. Here 32 views in each other take up to 809 KB in a debug build, and the main
+  thread of Windows has 1 MB. The deepest sample has 18 views on top of each other. The views around an async view count for its content too.
 - Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one:
   - A form goes out once, also when two different buttons submit it while it is being checked. Web
     sends the same result twice.

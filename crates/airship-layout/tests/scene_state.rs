@@ -753,3 +753,27 @@ fn actions_say_whether_the_user_is_behind_them() {
     });
     assert_eq!(causes(&mut stage), [Cause::User], "a gesture");
 }
+
+/// The Web SDK takes the scene away at that moment, measured in 2.25.2.
+#[test]
+fn a_scene_breaks_when_a_label_loses_the_text_or_the_look_it_was_given() {
+    for key in ["text", "text_appearance"] {
+        for is_lost in [false, true] {
+            let mut words = label("Words", json!({}));
+            let given =
+                json!({ "when_state_matches": key_equals("step", json!(1)), "value": words[key] });
+            words["view_overrides"] = json!({ key: [given] });
+            if is_lost {
+                words[key] = json!(null);
+            }
+            let set = |step: i64| setter(&format!("step {step}"), "step", json!(step));
+            let mut controller = with_state(column(vec![words, set(1), set(2)]));
+            controller["initial_state"] = json!({ "step": 1 });
+
+            let mut stage = Stage::new(controller);
+            assert!(!stage.scene.is_broken(), "{key}");
+            stage.tap("step 2");
+            assert_eq!(stage.scene.is_broken(), is_lost, "{key}");
+        }
+    }
+}

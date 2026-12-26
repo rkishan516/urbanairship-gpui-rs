@@ -1,9 +1,13 @@
 //! Where and how a layout is placed in the window.
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 
 use super::color::LayoutColor;
-use super::style::{Border, ConstrainedSize, Margin, Position, Shadow};
+use super::style::{
+    Border, ConstrainedSize, HorizontalPosition, Margin, Position, Shadow, VerticalPosition,
+};
 use crate::environment::{Condition, Environment, Orientation};
 use crate::lossy;
 
@@ -27,7 +31,7 @@ pub struct Banner {
 
 /// Older layouts count in milliseconds. The seconds win where both are given.
 /// No time at all is not a duration, because nobody could see the banner.
-fn duration<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     #[derive(Deserialize)]
     struct Wire {
         #[serde(default, deserialize_with = "lossy::field")]
@@ -97,8 +101,10 @@ impl<P> Placements<P> {
 pub struct BannerPlacement {
     #[serde(default, deserialize_with = "lossy::field")]
     pub margin: Margin,
+    #[serde(deserialize_with = "stated_size")]
     pub size: ConstrainedSize,
     /// Its vertical part says which edge of the window the banner belongs to.
+    #[serde(deserialize_with = "place_of_banner")]
     pub position: Position,
     #[serde(default, deserialize_with = "lossy::field")]
     pub ignore_safe_area: bool,
@@ -115,11 +121,49 @@ pub struct BannerPlacement {
     pub swipe_to_dismiss: bool,
 }
 
+/// The Web SDK shows nothing of a scene whose placement has no size at all.
+fn stated_size<'de, D: Deserializer<'de>>(d: D) -> Result<ConstrainedSize, D::Error> {
+    let value = Value::deserialize(d)?;
+    if value.is_null() {
+        return Err(D::Error::custom("no size"));
+    }
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// A banner without a position is an error. It is at the top and at the start where its position
+/// does not say otherwise.
+fn place_of_banner<'de, D: Deserializer<'de>>(d: D) -> Result<Position, D::Error> {
+    let value = Value::deserialize(d)?;
+    if value.is_null() {
+        return Err(D::Error::custom("no position"));
+    }
+    Ok(Position {
+        horizontal: word(&value["horizontal"], HorizontalPosition::Start),
+        vertical: word(&value["vertical"], VerticalPosition::Top),
+    })
+}
+
+/// A modal is in the centre where it has no position, and at the top or at the start where the
+/// word for it is unknown.
+fn place_of_modal<'de, D: Deserializer<'de>>(d: D) -> Result<Position, D::Error> {
+    let value = Value::deserialize(d)?;
+    let horizontal = word(&value["horizontal"], Some(HorizontalPosition::Start));
+    let vertical = word(&value["vertical"], Some(VerticalPosition::Top));
+    Ok(Position {
+        horizontal: horizontal.unwrap_or_default(),
+        vertical: vertical.unwrap_or_default(),
+    })
+}
+
+fn word<'a, T: Deserialize<'a>>(value: &'a Value, otherwise: T) -> T {
+    T::deserialize(value).unwrap_or(otherwise)
+}
+
 fn yes() -> bool {
     true
 }
 
-fn bool_or_yes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+fn bool_or_yes<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     lossy::field::<D, Option<bool>>(d).map(|it| it.unwrap_or(true))
 }
 
@@ -127,9 +171,10 @@ fn bool_or_yes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error>
 pub struct ModalPlacement {
     #[serde(default, deserialize_with = "lossy::field")]
     pub margin: Margin,
+    #[serde(deserialize_with = "stated_size")]
     pub size: ConstrainedSize,
     /// Centred by default.
-    #[serde(default, deserialize_with = "lossy::field")]
+    #[serde(default, deserialize_with = "place_of_modal")]
     pub position: Position,
     /// Drawn over the window, below the layout.
     #[serde(default, deserialize_with = "lossy::field")]
@@ -163,6 +208,7 @@ pub struct WebPlacement {
 pub struct EmbeddedPlacement {
     #[serde(default, deserialize_with = "lossy::field")]
     pub margin: Margin,
+    #[serde(deserialize_with = "stated_size")]
     pub size: ConstrainedSize,
     #[serde(default, deserialize_with = "lossy::field")]
     pub border: Border,
