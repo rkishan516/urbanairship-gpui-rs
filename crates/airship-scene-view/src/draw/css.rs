@@ -48,6 +48,8 @@ pub enum Kind {
     Stack,
     /// In cells of this many columns, row by row.
     Grid(usize),
+    /// The same, but each column is as wide as what is in it.
+    Columns(usize),
     /// Something that measures itself.
     Leaf,
 }
@@ -511,6 +513,10 @@ impl<'a> Solver<'a> {
                 }
                 (widest + layout.gap) * columns as f32 - layout.gap
             }
+            Kind::Columns(columns) => {
+                let gaps = layout.gap * columns.saturating_sub(1) as f32;
+                self.columns_of(id, columns).iter().sum::<f32>() + gaps
+            }
             Kind::Block | Kind::Column | Kind::Stack => {
                 let mut widest = 0f32;
                 for child in children {
@@ -692,7 +698,16 @@ impl<'a> Solver<'a> {
             Kind::Row => self.row(id, &layout, inside),
             Kind::Column => self.column(id, &layout, inside),
             Kind::Stack => self.stack(id, inside),
-            Kind::Grid(columns) => self.grid(id, columns, &layout, inside),
+            Kind::Grid(columns) => {
+                // On the web a cell is two columns with a gap between them.
+                let gaps = layout.gap * (2 * columns - 1) as f32;
+                let width = (inside.width - gaps).max(0.) / columns as f32 + layout.gap;
+                self.grid(id, &vec![width; columns], &layout)
+            }
+            Kind::Columns(columns) => {
+                let columns = self.columns_of(id, columns);
+                self.grid(id, &columns, &layout)
+            }
         };
         // Content without a height is nothing to scroll to.
         let below = if flow.height > 0. { below } else { 0. };
@@ -807,27 +822,37 @@ impl<'a> Solver<'a> {
         flow
     }
 
-    fn grid(&mut self, id: usize, columns: usize, layout: &Layout, room: Room) -> Flow {
-        // On the web a cell is two columns with a gap between them.
-        let gaps = layout.gap * (2 * columns - 1) as f32;
-        let width = (room.width - gaps).max(0.) / columns as f32 + layout.gap;
+    /// How wide the columns of a grid are for what is in them. The gap in a cell is always there.
+    fn columns_of(&mut self, id: usize, columns: usize) -> Vec<f32> {
+        let boxes = self.boxes;
+        let mut widths = vec![boxes[id].layout.gap; columns];
+        for (index, child) in boxes[id].children.iter().enumerate() {
+            let width = self.wish_outside(*child, Wish::Most);
+            let widest = &mut widths[index % columns];
+            *widest = widest.max(width);
+        }
+        widths
+    }
+
+    fn grid(&mut self, id: usize, columns: &[f32], layout: &Layout) -> Flow {
         let mut flow = Flow::default();
-        for (index, row) in self.boxes[id].children.chunks(columns).enumerate() {
+        for (index, row) in self.boxes[id].children.chunks(columns.len()).enumerate() {
             if index > 0 {
                 flow.height += layout.row_gap;
             }
             let mut high = 0f32;
-            for &child in row {
+            for (&child, &width) in row.iter().zip(columns) {
                 let inside = self.room_in(child, width, None);
                 high = high.max(self.flow(child, inside).height);
             }
-            for (column, &child) in row.iter().enumerate() {
+            let mut x = 0.;
+            for (&child, &width) in row.iter().zip(columns) {
                 let mut inside = self.room_in(child, width, None);
                 inside.height = Some(high);
                 inside.is_sure = true;
                 self.flow(child, inside);
-                let x = column as f32 * (width + layout.gap);
                 flow.children.push((child, x, flow.height, high, inside));
+                x += width + layout.gap;
             }
             flow.height += high;
         }

@@ -521,3 +521,28 @@ fn a_part_of_a_container_is_as_wide_as_its_content_beside_other_parts(cx: &mut T
         assert_eq!(red[0][2], width, "beside {what}");
     }
 }
+
+#[gpui::test]
+fn a_grid_that_scrolls_sideways_has_columns_as_wide_as_their_content(cx: &mut TestAppContext) {
+    let grid = json!({
+        "type": "grid_layout",
+        "identifier": "grid",
+        "config": { "columns": { "type": "fixed", "count": 2 }, "column_spacing": { "type": "fixed", "space": 4 } },
+        "items": [red(json!(90), json!(20)), blue(json!(30), json!(20))],
+    });
+    let wide = sized(json!(250), json!(10), empty("#00FF00"));
+    let below = |size: &str| {
+        let own = sized(json!(size), json!("auto"), grid.clone());
+        list("vertical", vec![own, wide.clone()])
+    };
+    for (what, view, left) in [
+        ("alone", grid.clone(), 0.),
+        ("in a column", below("auto"), 63.),
+        ("half of a column", below("50%"), 63.),
+    ] {
+        let view = json!({ "type": "scroll_layout", "direction": "horizontal", "view": view });
+        let boxes = seen(cx, cell(json!("100%"), json!(60), view));
+        let expected = [[left, 90.], [left + 94., 30.]];
+        assert_eq!(boxes.map(|it| [it[0][0], it[0][2]]), expected, "{what}");
+    }
+}
