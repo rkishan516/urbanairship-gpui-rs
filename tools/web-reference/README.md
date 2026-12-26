@@ -51,7 +51,8 @@ usage: node drive.mjs --flow FILE --out DIR (--mock URL | --live) [options]
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
   --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
-  --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end)
+  --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end,
+                       but not when something kills this program)
   --hide-urls          keep only the scheme of each address under "opened" in result.json
   --strict             exit with 1 when any step failed, not only a required one
 ```
@@ -93,9 +94,9 @@ The exit code is 0 when the run finished, 1 when the harness failed or lost a re
 
 ### What the tool does
 
-It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id when the run ends, also after a failure or an interrupt.
+It starts headless Edge with a new profile and a DevTools connection, at 480x640 and device scale factor 1. It stops the browser by process id and removes the profile when the run ends, also after a failure or Ctrl+C. On a busy computer Windows can hold the files for longer than the 3 seconds that the tool tries. The last lines of the run then name the folder, and the next run into the same output directory removes it.
 
-When something kills `drive.mjs` itself, such as the time limit of a CI job, the browser goes on without a window and the folder `.edge-profile-*` stays in the output directory. To clean up on Windows, end the processes that name this folder and then delete it:
+When something kills `drive.mjs` itself, such as the time limit of a CI job or of a script that calls it, the browser goes on without a window and the folder `.edge-profile-*` stays in the output directory. To clean up on Windows, end the processes that name this folder and then delete it:
 
 ```powershell
 $name = '.edge-profile-1234-1798173230000'
@@ -347,11 +348,11 @@ This runner adds `t_ms`, `pending`, `settled_t_ms` and `returned` to a step, `ar
 
 The kinds are `container`, `label`, `button`, `image`, `icon`, `pager`, `indicator`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `video`, `web`, `shade` and `other`. Colours are written like `#ffffffff`. A member that cannot be read, or that the kind does not have, is `null`. The `text` of a control without an accessible name is empty. The `text` of a text field or a dropdown is what is in it, and `name` is the name the browser computes for it: its label, else its `title`, else its placeholder. The nodes are in drawing order.
 
-The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on. The other formatted parts are no nodes. A link that begins and ends on different lines is as wide as its words, without the blank at the end of a line.
+The text of a label has every word in it, those of its links and of its bold, slanted, struck and marked parts too. A link in a label is a `button` of its own, as high as its lines. A marked part is a `container` with the colour behind it, one for each line it is on, and `marked` has its words. The other formatted parts are no nodes. A link that begins and ends on different lines is as wide as its words, without the blank at the end of a line.
 
-A box that the SDK draws around a control at the same place, or as the frame around a text field, is no node of its own. The control has its fill, its corners and its border. The box stays when the control lets it show. The fill of a checkbox is that of the shape the SDK draws for it. After an `indicator` each of its dots is a `container`. A `scrollbar` is listed when it takes room, without colours, because the page does not tell them.
+What stands in a checkbox, a radio button or a toggle that is made of a layout is listed as nodes, as anywhere else. What the SDK draws for its own checkbox or switch is part of the control. A box that the SDK draws around a control at the same place, or as the frame around a text field, is no node of its own. The control has its fill, its corners and its border. The box stays when the control lets it show. The fill of a checkbox is that of the shape the SDK draws for it. After an `indicator` each of its dots is a `container`. A `scrollbar` is listed when it takes room, without colours, because the page does not tell them.
 
-The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `name`, `placeholder`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `text_align` and `line_height`. The file also has `rings`, the outlines on show, each with the rectangle of its element and its `style`, `width`, `offset` and `color`. The browser's own focus ring has the style `auto`. It also has `fonts`, the fonts the browser really drew with per computed font family.
+The tool walks the elements the SDK added to the page, shadow roots and same-origin frames included. It adds `visible`, `tag` and, where they apply, `role`, `item_id`, `src`, `loaded`, `natural`, `fit`, `name`, `placeholder`, `input_type`, `multiple`, `options`, `checked`, `background_image`, `border`, `shadow`, `marked`, `text_align` and `line_height`. The file also has `rings`, the outlines on show, each with the rectangle of its element and its `style`, `width`, `offset` and `color`. The browser's own focus ring has the style `auto`. It also has `fonts`, the fonts the browser really drew with per computed font family.
 
 `visible` is false for a node that is hidden, fully transparent, or cut away entirely by an ancestor that clips or by the viewport. The pages of a pager other than the current one are listed that way, at the place the browser laid them out. A text that is cut away in part has the member `shown`, with `x`, `y`, `w` and `h` of the part that is left.
 

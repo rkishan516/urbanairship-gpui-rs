@@ -46,6 +46,8 @@ EDGE_REACH = 9
 # A line is measured where its ground is even along this share of it, or along so many pixels.
 EVEN_SHARE = 0.9
 EVEN_LENGTH = 48
+# On uneven ground a line and all its soft edges end within so many pixels of its marked rows.
+LINE_BESIDE = 3
 
 # A letter begins where it has this share of the strongest colour of its text.
 LETTER_EDGE = 0.35
@@ -66,11 +68,13 @@ GAP_SHARE = 0.6
 RING_REACH = 5
 
 # What stands on a picture has no ground to take its ink from. So the two places are laid over each
-# other, softened by a pixel and with a pixel of play, and the largest difference that is left is
-# taken as a share of their contrast, which is how far a pixel is from the mean around it. Measured
-# on six pictures in a light and a dark scheme: equal texts stay under 0.36 and changed ones begin
-# at 0.39, equal icons stay under 0.21 and changed ones begin at 0.30.
+# other, softened by a pixel and with a pixel of play, and each difference that is left is taken as
+# a share of the contrast near it, which is how far a pixel is from the mean around it. The contrast
+# of the whole place would count a hard edge of the picture beside a pale icon. Measured with 200
+# places that both programs draw alike: texts stay under 0.36 and icons under 0.24. Changed icons
+# begin at 0.30. Of the changed texts some lie below the limit of 0.38.
 SOFTENED = ImageFilter.BoxBlur(1)
+NEAR_CONTRAST = ImageFilter.MaxFilter(11)
 AROUND = ImageFilter.BoxBlur(8)
 PICTURE_MARGIN = 8
 # Two letters in one place even out their difference when it is softened, and a paler colour hides
@@ -229,20 +233,22 @@ class OnPicture:
         return near, stands_out
 
     def compare(self):
-        """The largest difference as a share of the contrast, and the densest share of pixels with
-        a colour that the other picture lacks there."""
+        """The largest difference as a share of the contrast near it, and the densest share of
+        pixels with a colour that the other picture lacks there."""
         left, top, right, bottom = self.around
         area, other = self.areas[0], self.pictures[1]
         soft = area.filter(SOFTENED)
         strong = [255 if value > OUTSIDE else 0 for value in range(256)]
+        contrasts = self.within(ImageChops.lighter(*self.sharp)).filter(NEAR_CONTRAST).tobytes()
         apart_by, outside = [], []
         for dx, dy in itertools.product((-1, 0, 1), repeat=2):
             second = other.crop((left + dx, top + dy, right + dx, bottom + dy))
             off = largest_channel(ImageChops.difference(soft, second.filter(SOFTENED)))
-            apart_by.append(self.within(off).getextrema()[1])
+            apart_by.append(max(value / max(contrast, LEAST_CONTRAST) for value, contrast
+                                in zip(self.within(off).tobytes(), contrasts)))
             beyond = ImageChops.lighter(outside_of(area, second), outside_of(second, area))
             outside.append(densest(self.within(beyond.point(strong))))
-        return min(apart_by) / max(self.contrast, LEAST_CONTRAST), min(outside)
+        return min(apart_by), min(outside)
 
 
 def centres_of(ink):
@@ -394,9 +400,10 @@ def ground_beside(pixels, x, row, step, height):
 
 
 def thickness_of(sections):
-    """How thick the same line is in each picture, in pixels, and the grounds beside it. A section is the pixels of a column,
-    a row of the line in it and the height. The soft edges count with their share of the colour,
-    so a line that lies between two pixels is as thick as one that does not."""
+    """How thick the same line is in each picture, in pixels, and the grounds beside it. A section
+    is the pixels of a column, a row of the line in it and the height. The soft edges count with
+    their share of the colour, so a line that lies between two pixels is as thick as one that does
+    not."""
     sides, strongest, amounts = [], [0, 0], []
     for pixels, x, row, height in sections:
         beside = [ground_beside(pixels, x, row, step, height) for step in (-1, 1)]
@@ -433,9 +440,32 @@ def even_stretch(found, length):
     return best if is_enough and len(best) >= GAP_SHARE * length else None
 
 
+def thicker_by(pixels, others, columns, colour, height):
+    """How much thicker a line is in the first picture than in the other, in pixels, where both have
+    the same photo under it. The photo is no part of the difference of the pictures, so the ground
+    needs not be even. A column is its place, the first row of the line and the one behind the last.
+    None when the pictures are not the same beside most of the line, or have its colour there."""
+    amounts = []
+    for x, top, bottom in columns:
+        first, last = top - LINE_BESIDE, bottom + LINE_BESIDE - 1
+        if first < 0 or last >= height or any(
+                apart(pixels[x, y], others[x, y]) > FLAT for y in (first, last)):
+            continue
+        beside = [picture[x, y] for picture in (pixels, others) for y in (first, last)]
+        ink = [its - sum(channel) / 4 for its, channel in zip(colour, zip(*beside))]
+        if max(map(abs, ink)) < LEAST_CONTRAST:
+            continue
+        amounts.append(sum(
+            (one - other) * its for y in range(first, last + 1)
+            for one, other, its in zip(pixels[x, y], others[x, y], ink)
+        ) / sum(its * its for its in ink))
+    return statistics.median(amounts) if len(amounts) >= GAP_SHARE * len(columns) else None
+
+
 def colours_across(area, other, length, without):
     """The lines from left to right that both areas have, each as (box, colour, other colour,
-    thicknesses). The thicknesses are None for a line on uneven ground."""
+    thicknesses, how much thicker the first is). The thicknesses are None for a line on uneven
+    ground, and only there the last is looked for."""
     contrast, other_contrast = LINE_CONTRASTS[0]
     lines = line_parts(area, LINE_REACHES, contrast)
     if without:
@@ -456,11 +486,16 @@ def colours_across(area, other, length, without):
                                          min(bottom + LINE_PLAY, height))
                 for core in cores_of(others, x, *rows, height)
             ]
+            # The rows covered there may reach further, and the line that stands out the most from
+            # their ends may be another one than in these rows.
+            if near:
+                near += cores_of(others, x, top, bottom, height)
             for row, colour in cores_of(pixels, x, top, bottom, height):
                 piece = min((it for it in open_pieces if abs(it["row"] - row) <= 1),
                             key=lambda it: abs(it["row"] - row), default=None)
                 if piece is None:
-                    piece = {"left": x, "high": top, "low": bottom, "found": []}
+                    piece = {"left": x, "high": top, "low": bottom, "found": [],
+                             "columns": []}
                     pieces.append(piece)
                 else:
                     open_pieces.remove(piece)
@@ -474,6 +509,7 @@ def colours_across(area, other, length, without):
                     piece["found"].append((colour, its_colour, thickness_of(
                         [(pixels, x, row, height), (others, x, beside, height)]
                     )))
+                    piece["columns"].append((x, min(top, beside), max(bottom, beside + 1)))
         open_pieces = going
     told = []
     for piece in pieces:
@@ -481,18 +517,19 @@ def colours_across(area, other, length, without):
             continue
         even = even_stretch(piece["found"], length)
         *colours, thick = zip(*(even or piece["found"]))
+        colours = [tuple(round(statistics.median(channel)) for channel in zip(*side))
+                   for side in colours]
         told.append((
-            (piece["left"], piece["high"], piece["right"], piece["low"]),
-            *(tuple(round(statistics.median(channel)) for channel in zip(*side))
-              for side in colours),
+            (piece["left"], piece["high"], piece["right"], piece["low"]), *colours,
             even and tuple(statistics.median(side) for side in zip(*(it[0] for it in thick))),
+            None if even else thicker_by(pixels, others, piece["columns"], colours[0], height),
         ))
     return told
 
 
 def line_colours(area, other, lengths, without=None):
     """The lines that both areas have, those from left to right and those from top to bottom, each
-    as (box, colour, other colour, thicknesses)."""
+    as (box, colour, other colour, thicknesses, how much thicker the first is)."""
     turn = Image.Transpose.TRANSPOSE
     turned = without and (without[1], without[0], without[3], without[2])
     down = colours_across(area.transpose(turn), other.transpose(turn), lengths[1], turned)

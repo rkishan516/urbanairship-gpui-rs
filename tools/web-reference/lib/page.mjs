@@ -452,6 +452,7 @@ export function pageLibrary() {
   };
 
   const SHAPES = new Set(['ellipse', 'circle', 'rect', 'path']);
+  const ICON_SHAPES = new Set([...SHAPES, 'line', 'polyline', 'polygon']);
 
   /**
    * The fill of the uppermost shape that covers all of an SVG element, and its corners where the
@@ -480,6 +481,18 @@ export function pageLibrary() {
     return { background: colour(style.fill), radius: isRound ? radiusOf(Array(4).fill([whole.width / 2, whole.height / 2])) : null };
   };
 
+  /** The colour that every shape of an icon is painted in, or null when there is more than one. */
+  const colourOfIcon = (el, view) => {
+    const painted = [...el.querySelectorAll('*')]
+      .filter((shape) => ICON_SHAPES.has(shape.tagName.toLowerCase()))
+      .map((shape) => view.getComputedStyle(shape))
+      .flatMap((style) => [style.fill, style.stroke])
+      .filter((paint) => paint !== 'none')
+      .map((paint) => (paint.startsWith('rgb') ? colour(paint) : null))
+      .filter((paint) => paint === null || alphaOf(paint) > 0);
+    return new Set(painted).size === 1 ? painted[0] : null;
+  };
+
   /** The room that the scroll bars of an element take. What is painted there is not in the page. */
   const scrollbarsOf = (el, style, rect) => {
     if (![style.overflowX, style.overflowY].some((overflow) => ['auto', 'scroll'].includes(overflow))) return [];
@@ -492,6 +505,40 @@ export function pageLibrary() {
     if (down > 0) bars.push({ x, y: y + el.clientHeight, w: el.clientWidth, h: down });
     return bars;
   };
+
+  const SELECTABLE = new Set(['radio', 'checkbox', 'toggle']);
+
+  /** Whether a radio button, a checkbox or a toggle holds a layout, and is no drawing by itself. */
+  const holdsLayout = (el, kind) =>
+    SELECTABLE.has(kind) && el.tagName !== 'svg' && [...el.children].some((child) => child.tagName.toLowerCase() !== 'svg');
+
+  /**
+   * The nodes without the box that fills a radio button, a checkbox or a toggle made of a layout.
+   * The SDK paints the control as that box, so the control has its fill, corners, border and shadow.
+   */
+  const withoutOwnBoxes = (nodes) =>
+    nodes.filter((box, index) => {
+      const control = nodes[index - 1];
+      if (
+        box.kind !== 'container' ||
+        box.background_image ||
+        !SELECTABLE.has(control?.kind) ||
+        !box.path.startsWith(`${control.path}/`) ||
+        control.background !== null ||
+        control.border ||
+        control.shadow ||
+        control.opacity !== box.opacity ||
+        control.visible !== box.visible ||
+        ['x', 'y', 'w', 'h'].some((side) => Math.abs(control[side] - box[side]) >= 0.5)
+      ) {
+        return true;
+      }
+      control.background = box.background;
+      control.radius = box.radius;
+      if (box.border) control.border = box.border;
+      if (box.shadow) control.shadow = box.shadow;
+      return false;
+    });
 
   const CONTROLS = new Set(['button', 'input', 'toggle', 'checkbox', 'radio', 'dropdown']);
 
@@ -639,8 +686,10 @@ export function pageLibrary() {
         node.multiple = el.multiple;
         node.options = [...el.options].map((option) => squash(option.textContent));
       }
-      if (['radio', 'checkbox', 'toggle'].includes(kind)) {
-        if (background === null) Object.assign(node, shapeOf(el, el.ownerDocument.defaultView));
+      if (kind === 'icon') node.color = colourOfIcon(el, el.ownerDocument.defaultView);
+      const isLayout = holdsLayout(el, kind);
+      if (SELECTABLE.has(kind)) {
+        if (background === null && !isLayout) Object.assign(node, shapeOf(el, el.ownerDocument.defaultView));
         node.checked = el.getAttribute('aria-checked') ?? (typeof el.checked === 'boolean' ? String(el.checked) : null);
       }
       if (style.backgroundImage !== 'none') node.background_image = style.backgroundImage.slice(0, 300);
@@ -653,6 +702,7 @@ export function pageLibrary() {
         node.line_height = font.lineHeight;
       }
       const isMark = kind === 'container' && context.inLabel && FORMATS.has(el.tagName);
+      if (isMark) node.marked = squash(el.textContent);
       const lines = isMark ? [...el.getClientRects()].filter((line) => line.width > 0) : [];
       if (lines.length > 1) {
         const [dx, dy] = [rect.x - Math.min(...lines.map((line) => line.x)), rect.y - Math.min(...lines.map((line) => line.y))];
@@ -678,9 +728,9 @@ export function pageLibrary() {
         });
       }
       if (kind === 'button' || kind === 'label') return kind;
-      return !LEAVES.has(kind);
+      return isLayout || !LEAVES.has(kind);
     });
-    return { viewport: { w: innerWidth, h: innerHeight }, nodes: withoutFrames(nodes), rings };
+    return { viewport: { w: innerWidth, h: innerHeight }, nodes: withoutFrames(withoutOwnBoxes(nodes)), rings };
   };
 
   /** Whether an in-app message is on screen, and the elements that hold it. */

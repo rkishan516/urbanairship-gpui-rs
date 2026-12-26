@@ -5,6 +5,7 @@
 
 import contextlib
 import io
+import itertools
 import json
 import random
 import subprocess
@@ -49,6 +50,24 @@ class Pictures(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.out = self.folder / "out"
+        self.seen = {}
+
+    def tearDown(self):
+        """No picture that a test drew is above a limit when it is held against itself."""
+        for (content, *trees), size in self.seen.items():
+            path = self.save("itself.png", Image.frombytes("RGB", size, content))
+            options = []
+            for name, tree in zip(("reference", "candidate"), trees):
+                if tree:
+                    self.folder.joinpath(f"{name}.json").write_text(tree, encoding="utf-8")
+                    options += [f"--{name}-tree", self.folder / f"{name}.json",
+                                "--max-other-share", 0]
+            with self.subTest(itself=options):
+                _code, report, err = self.run_on(
+                    path, path, *(options and [*options, "--max-ink-distance", 0]),
+                    "--max-share", 0)
+                known = [it for it in report["above"] if "are in neither picture" not in it]
+                self.assertEqual(known, [], err)
 
     def save(self, name, content):
         path = self.folder / name
@@ -74,6 +93,14 @@ class Pictures(unittest.TestCase):
             return picture.convert("RGB")
 
     def compare(self, reference, candidate, *options):
+        trees = [
+            Path(options[at + 1]).read_text(encoding="utf-8")
+            for at, option in enumerate(options[:-1])
+            if option in ("--reference-tree", "--candidate-tree") and Path(options[at + 1]).is_file()
+        ]
+        for picture in (reference, candidate):
+            if isinstance(picture, Image.Image):
+                self.seen[(picture.convert("RGB").tobytes(), *trees)] = picture.size
         return self.run_on(
             self.save("reference.png", reference), self.save("candidate.png", candidate), *options
         )
@@ -467,6 +494,26 @@ class Pictures(unittest.TestCase):
         self.assertEqual((code, report["verdict"]), (2, "not compared"))
         self.assertIn('nothing tells the letters of label "Read the text" at 24,20', err)
 
+    def test_words_beside_a_mark_that_no_picture_shows_are_named(self):
+        both = [("container", 24, 20, 30, 14, True), ("container", 58, 20, 38, 14, True)]
+        for name, marks, told, code in (
+            ("words of the tree", both[:1], ["Read"], 2),
+            ("words of the tree, all marked", both, ["Read", "the text"], 0),
+            ("a mark without its words", both[:1], [None], 2),
+            ("marks without their words over all", both, [None, None], 0),
+        ):
+            nodes = tree(("label", 24, 20, 72, 14, True), *marks)
+            nodes["nodes"][0]["text"] = "Read the text"
+            for at, words in enumerate(told, 1):
+                nodes["nodes"][at].update(path=f"0/{at}", background="#ffff00ff", marked=words)
+            shown = self.save("tree.json", nodes)
+            shot = picture(*((x, y, w, h, self.YELLOW) for _kind, x, y, w, h, _shown in marks))
+            with self.subTest(name=name):
+                found, report, err = self.compare(
+                    shot, shot, "--reference-tree", shown, "--max-ink-distance", "32")
+                self.assertEqual(found, code, err)
+                self.assertEqual(len(report["ink"]["not_judged"]), 1 if code else 0)
+
     def test_a_text_that_only_one_picture_has_is_above_the_limit_of_the_ink(self):
         for kind in ("label", "button", "input", "dropdown"):
             with self.subTest(kind=kind):
@@ -497,13 +544,13 @@ class Pictures(unittest.TestCase):
         return small.resize(SIZE, Image.Resampling.BICUBIC)
 
     def on_photo(self, kind, *strokes, ink=WHITE, at=(0, 0), width=2):
-        """Strokes over such a picture, which may lie between the pixels."""
+        """Strokes over such a picture, or over one of your own, which may lie between the pixels."""
         mask = Image.new("L", (SIZE[0] * 8, SIZE[1] * 8), 0)
         draw = ImageDraw.Draw(mask)
         for line in strokes:
             draw.line([((48 + x + at[0]) * 8, (28 + y + at[1]) * 8) for x, y in line],
                       fill=255, width=width * 8)
-        made = self.photo(kind)
+        made = kind.copy() if isinstance(kind, Image.Image) else self.photo(kind)
         made.paste(ink, (0, 0), mask.resize(SIZE, Image.Resampling.BOX))
         return made
 
@@ -570,6 +617,50 @@ class Pictures(unittest.TestCase):
                     if code:
                         self.assertIn("the icon of icon 28x28 at 46,26 looks different on its "
                                       "picture", err)
+
+    def test_a_hard_edge_of_the_picture_does_not_hide_what_stands_beside_it(self):
+        water = picture(*((step, 0, 1, SIZE[1], (20, 35 + step // 4, 60 + step // 4))
+                          for step in range(SIZE[0])), (72, 0, 48, SIZE[1], WHITE))
+        for kind, what in (("icon", self.CROSS), ("label", self.WORD)):
+            shown = self.save("tree.json", tree((kind, 46, 26, 28, 28, True)))
+
+            def shot(*strokes, ink=(60, 88, 112)):
+                return self.on_photo(water, *strokes, ink=ink)
+
+            one = shot(*what)
+            for name, second, code in (
+                ("the same", one, 0),
+                ("a shade lighter", shot(*what, ink=(63, 91, 115)), 0),
+                ("none", shot(), 1),
+                ("another", shot(*self.CHECK), 1),
+            ):
+                with self.subTest(kind=kind, second=name):
+                    said, _report, err = self.compare(
+                        one, second, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(said, code, err)
+
+    def test_an_icon_that_neither_picture_shows_beside_a_hard_edge_is_named(self):
+        ink = (60, 88, 112)
+        water = picture(*((step, 0, 1, SIZE[1], (20, 35 + step // 4, 60 + step // 4))
+                          for step in range(SIZE[0])), (72, 0, 48, SIZE[1], WHITE))
+        nodes = tree(("icon", 46, 26, 28, 28, True), ("button", 40, 20, 40, 40, True))
+        nodes["nodes"][1]["text"] = ""
+        nodes["nodes"][0]["color"] = "#3c5870ff"
+        for name, shown in (("an icon", {**nodes, "nodes": nodes["nodes"][:1]}),
+                            ("in a button", nodes)):
+            shown = self.save("tree.json", shown)
+            for what, shot, code in (
+                ("shown", self.on_photo(water, *self.CROSS, ink=ink), 0),
+                ("thin", self.on_photo(water, *self.CROSS, ink=ink, width=1), 0),
+                ("not there", water, 2),
+            ):
+                with self.subTest(name=name, what=what):
+                    said, _report, err = self.compare(
+                        shot, shot, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(said, code, err)
+                    self.assertEqual("nothing tells the icon of" in err, code == 2, err)
 
     def test_what_nothing_tells_from_its_picture_is_named_and_is_no_pass(self):
         shown = self.save("tree.json", tree(
@@ -809,6 +900,47 @@ class Pictures(unittest.TestCase):
                         self.assertIn("a frame around", err)
                         self.assertIn(said, err)
 
+    def test_a_border_on_a_photo_of_another_thickness_or_colour_is_above(self):
+        photo = picture()
+        photo.putdata([((x * 7 + y * 3) % 90 + 20, 60 + (x * x // 40 + y * 5) % 70, 40 + y)
+                       for y in range(photo.height) for x in range(photo.width)])
+
+        def bordered(width, colour=WHITE):
+            shown = photo.copy()
+            ImageDraw.Draw(shown).rectangle((30, 20, 109, 69), outline=colour, width=width)
+            return shown
+
+        for kind in ("container", "button"):
+            shown = self.save("tree.json", tree((kind, 30, 20, 80, 50, True)))
+            for name, one, other, said in (
+                ("thicker", bordered(1), bordered(2), r"1(\.0\d)? px thicker in the candidate"),
+                ("thinner", bordered(3), bordered(2), r"1(\.0\d)? px thinner in the candidate"),
+                ("a shade", bordered(2), bordered(2, (240, 240, 240)), r"is 15 off \(#ffffff"),
+                ("itself", bordered(2), bordered(2), None),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    code, _report, err = self.compare(
+                        one, other, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(code, 1 if said else 0, err)
+                    self.assertRegex(err, said or "^compare: within")
+                    self.assertNotIn("nothing tells the thickness", err)
+
+    def test_a_border_whose_thickness_nothing_tells_is_named(self):
+        """The two photos are not the same beside the border, so no difference is that of it."""
+        def bordered(by):
+            shown = picture()
+            shown.putdata([((x * 37 + y * 11 + by) % 160 + 90, (x * 5 + y * 71 + by) % 160 + 90, 220)
+                           for y in range(shown.height) for x in range(shown.width)])
+            ImageDraw.Draw(shown).rectangle((30, 20, 109, 69), outline=(0, 0, 0), width=2)
+            return shown
+
+        shown = self.save("tree.json", tree(("container", 30, 20, 80, 50, True)))
+        _code, _report, err = self.compare(
+            bordered(0), bordered(20), "--reference-tree", shown, "--max-ink-distance", "32")
+
+        self.assertIn('nothing tells the thickness of a line in container "text"', err)
+
     def test_a_ring_of_two_colours_is_held_against_the_same_line_of_the_other(self):
         """The focus ring of a browser: a dark line between two light ones."""
         def ringed(dark=(16, 16, 16), by=0, light=WHITE):
@@ -833,6 +965,37 @@ class Pictures(unittest.TestCase):
                 self.assertEqual(found, code, err)
                 if said:
                     self.assertIn(said, err)
+
+    def test_a_ring_or_a_border_at_any_place_equals_itself(self):
+        """The focus ring of a browser around a control with a border, on a light card with a dark
+        stage around it. One that lies close to the edge of the card has several lines there."""
+        def drawn(gap, high, border, radius, ground, by):
+            made = Image.new("RGB", (100, high + 2 * gap + 24), (16, 16, 16) if by else STAGE)
+            draw = ImageDraw.Draw(made)
+            draw.rectangle((8, 8, 91, made.height - 9), fill=ground)
+            x, y = 8 + gap, 12 + gap
+            right, bottom = 91 - gap, y + high - 1
+            for room, colour in ((3, WHITE), (2, (16, 16, 16)), (0, ground)):
+                draw.rounded_rectangle((x - room, y - room, right + room, bottom + room),
+                                       radius and radius + room, fill=colour)
+            draw.rounded_rectangle((x, y, right, bottom), radius, fill=(0, 80, 200),
+                                   outline=(99, 101, 107), width=border)
+            draw.rectangle((40, y + high // 2 - 4, 41, y + high // 2 + 4), fill=WHITE)
+            return made, tree(("container", 8, 8, 84, made.height - 16, True),
+                              ("button", x, y, right - x + 1, high, True))
+
+        for place in itertools.chain(
+                itertools.product((0, 3, 5, 6, 7, 10), (14, 34, 60), (0, 1), (6,), (WHITE,), (True,)),
+                itertools.product((5, 6), (34,), (0, 3), (0, 6), (WHITE, (240, 240, 244)),
+                                  (False, True))):
+            made, shown = drawn(*place)
+            with self.subTest(place=place):
+                code, report, err = self.compare(
+                    made, made, "--reference-tree", self.save("tree.json", shown),
+                    "--max-ink-distance", "0", "--max-other-share", "0")
+
+                self.assertEqual((code, report["above"]), (0, []), err)
+        self.seen.clear()
 
     def test_a_small_control_or_picture_that_shows_something_else_is_above(self):
         """Its pixels are a small share of the picture and a large one of the node."""
@@ -862,6 +1025,48 @@ class Pictures(unittest.TestCase):
         )
         self.assertEqual(code, 0, err)
         self.assertEqual(report["pictures"][0]["share"], 0, "a pixel of play")
+
+    def test_a_missing_piece_of_a_large_control_is_judged_by_its_own_size(self):
+        """A control made of a layout is a card, of which a badge is less than 2 percent."""
+        def card(*blocks):
+            return picture((22, 12, 76, 56, (238, 242, 246)), *blocks)
+
+        dot, green = (30, 20, 8, 8), (20, 140, 80)
+        for kind in ("radio", "checkbox", "toggle"):
+            shown = self.save("tree.json", tree((kind, 22, 12, 76, 56, True),
+                                                ("container", *dot, True)))
+            for name, other in (
+                ("gone", card()), ("recoloured", card((*dot, (32, 96, 160)))),
+                ("moved", card((38, 20, 8, 8, green))), ("larger", card((30, 20, 14, 14, green))),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    code, _report, err = self.compare(
+                        card((*dot, green)), other, "--reference-tree", shown,
+                        "--max-ink-distance", "32")
+
+                    self.assertEqual(code, 1, err)
+                    self.assertIn("something else is drawn in", err)
+
+    def test_the_mark_of_a_small_control_is_judged_as_a_drawing(self):
+        def box(side, ink=WHITE, ground=(34, 170, 102)):
+            high = side * 3 // 10
+            return picture((40, 25, 30, 30, ground),
+                           (55 - side // 2, 40 - high // 2, side, high, ink))
+
+        for kind in ("checkbox", "radio", "toggle"):
+            shown = self.save("tree.json", tree((kind, 40, 25, 30, 30, True)))
+            for name, other, said in (
+                ("itself", box(14), None),
+                ("larger", box(18), "is another drawing"),
+                ("smaller", box(10), "is another drawing"),
+                ("another ink", box(14, (208, 240, 208)), "the ink of the mark of"),
+            ):
+                with self.subTest(kind=kind, name=name):
+                    code, _report, err = self.compare(
+                        box(14), other, "--reference-tree", shown, "--max-ink-distance", "32")
+
+                    self.assertEqual(code, 1 if said else 0, err)
+                    self.assertIn(said or "", err)
 
     def test_a_detailed_picture_that_another_scaler_made_small_is_the_same(self):
         grain = random.Random(4)

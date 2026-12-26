@@ -269,6 +269,7 @@ test('a label is listed with every word in it, its links as buttons and its mark
       ['1/0', 'button', 'Only a link', '#000000ff', null],
     ],
   );
+  assert.deepEqual(nodes.map((node) => node.marked), [undefined, 'marked', undefined, undefined, undefined]);
 });
 
 test('a link in a label is as high as its lines, and other boxes are as high as the browser says', () => {
@@ -300,11 +301,11 @@ test('a mark over two lines is a box on each of them', () => {
   });
   const { nodes } = treeOf([el('span', [0, 9, 300, 40], { inline: ['Our ', mark, ' and more'] })]);
   assert.deepEqual(
-    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background]),
+    nodes.map((node) => [node.path, node.kind, node.x, node.y, node.w, node.h, node.background, node.marked]),
     [
-      ['0', 'label', 0, 9, 300, 40, null],
-      ['0/0', 'container', 200, 10, 100, 17, '#ffff00ff'],
-      ['0/0:1', 'container', 0, 30, 60, 17, '#ffff00ff'],
+      ['0', 'label', 0, 9, 300, 40, null, undefined],
+      ['0/0', 'container', 200, 10, 100, 17, '#ffff00ff', 'marked words'],
+      ['0/0:1', 'container', 0, 30, 60, 17, '#ffff00ff', 'marked words'],
     ],
   );
 });
@@ -485,6 +486,53 @@ test('a checkbox has the fill of the shape that covers it, and not that of its m
       ['checkbox', null, 0],
     ],
   );
+});
+
+test('a radio button made of a layout looks like the box in its place and holds what is in it', () => {
+  const card = { backgroundColor: 'rgb(238, 242, 246)', ...rounded('8px') };
+  const dot = el('div', [407, 242, 12, 12], { style: { backgroundColor: 'rgb(34, 170, 102)', ...rounded('6px') } });
+  const mark = el('svg', [380, 240, 20, 20], {}, [el('path', [382, 242, 16, 16], { style: { fill: 'rgb(74, 100, 128)' } })]);
+  const { nodes } = treeOf([
+    el('button', [48, 193, 384, 74], { attrs: { role: 'radio', 'aria-checked': 'false' } }, [
+      el('div', [48, 193, 384, 74], { style: card }, [el('span', [61, 204, 39, 18], { text: 'Pier 1' }), dot, mark]),
+    ]),
+  ]);
+  assert.deepEqual(
+    nodes.map((node) => [node.path, node.kind, node.text, node.background, node.radius?.[0], node.color]),
+    [
+      ['0', 'radio', 'Pier 1', '#eef2f6ff', 8, null],
+      ['0/0/0', 'label', 'Pier 1', null, 0, '#000000ff'],
+      ['0/0/1', 'container', null, '#22aa66ff', 6, null],
+      ['0/0/2', 'icon', '', null, 0, '#4a6480ff'],
+    ],
+  );
+  assert.equal(nodes[0].checked, 'false');
+});
+
+test('a box in a layout control that has its own fill is a node', () => {
+  const at = [48, 193, 384, 74];
+  const { nodes } = treeOf([
+    el('div', at, { attrs: { role: 'checkbox' }, style: { backgroundColor: 'rgb(1, 2, 3)' } }, [
+      el('div', at, { style: { backgroundColor: 'rgba(238, 242, 246, 0.5)' } }, [el('div', at, { style: WHITE })]),
+    ]),
+  ]);
+  assert.deepEqual(nodes.map((node) => [node.kind, node.background]), [
+    ['checkbox', '#010203ff'],
+    ['container', '#eef2f680'],
+    ['container', '#ffffffff'],
+  ]);
+});
+
+test('an icon has the colour that all its shapes are painted in', () => {
+  const shape = (style) => el('path', [10, 10, 20, 20], { style });
+  const icon = (...shapes) => el('svg', [10, 10, 20, 20], {}, shapes);
+  const { nodes } = treeOf([
+    icon(shape({ fill: 'none' }), shape({ fill: 'rgb(74, 100, 128)' })),
+    icon(shape({ fill: 'none', stroke: 'rgb(1, 2, 3)' })),
+    icon(shape({ fill: 'rgb(74, 100, 128)' }), shape({ fill: 'rgb(255, 0, 0)' })),
+    icon(),
+  ]);
+  assert.deepEqual(nodes.map((node) => node.color), ['#4a6480ff', '#010203ff', null, null]);
 });
 
 test('each dot of a page indicator is a box with its colour', () => {

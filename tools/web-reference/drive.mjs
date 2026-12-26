@@ -8,7 +8,7 @@ import https from 'node:https';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { launchEdge } from './lib/cdp.mjs';
+import { endBrowserOf, launchEdge } from './lib/cdp.mjs';
 import { loadFlow, sdkOptions } from './lib/flow.mjs';
 import { harnessPage, pageLibrary, readStylesheet, SDK_OPS } from './lib/page.mjs';
 import { pictureOf, readPictures } from './lib/pictures.mjs';
@@ -40,7 +40,8 @@ export const USAGE = `usage: node drive.mjs --flow FILE --out DIR (--mock URL | 
   --sdk-options JSON   merged over the options the SDK is created with
   --step-timeout MS    how long one step may take (default 30000)
   --pending-after MS   go on when an SDK call's promise has not settled by then (default 5000)
-  --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end)
+  --profile DIR        keep the browser profile in DIR (default: a new one under <out>, removed at the end,
+                       but not when something kills this program)
   --hide-urls          keep only the scheme of each address under "opened" in result.json
   --strict             exit with 1 when any step failed, not only a required one
 `;
@@ -349,6 +350,7 @@ function forward(mock, { method, url, headers, body }) {
 }
 
 const PROFILE_PREFIX = '.edge-profile-';
+const PROFILE_STAYS = 'The next run into this directory removes it';
 
 /**
  * Removes a browser profile and says whether it is gone. Windows goes on holding the files of an
@@ -483,7 +485,14 @@ async function run(options) {
   const open = [targets.scriptHost, ...options.allowHosts];
   if (targets.mock) open.push(new URL(targets.mock).hostname);
   if (options.language) keepRegionFromPage(profileDir);
-  const edge = await launchEdge({
+  let edge = null;
+  // Ends the browser, also one that is still starting, and says whether its profile is gone.
+  endRun = async () => {
+    if (edge) await edge.stop().catch((error) => report.harness_errors.push({ t_ms: since(), where: 'stopping Edge', error: firstLine(error.message) }));
+    else endBrowserOf(profileDir);
+    return Boolean(options.profile) || removeProfile(profileDir, 3000);
+  };
+  edge = await launchEdge({
     profileDir,
     width,
     height,
@@ -491,7 +500,6 @@ async function run(options) {
     resolverRules: targets.mode === 'mock' ? ['MAP * ~NOTFOUND', ...open.map((host) => `EXCLUDE ${host}`)].join(', ') : undefined,
     extraArgs: browserArguments(options),
   });
-  stopBrowser = edge.stop;
   const cdp = edge.connection;
 
   const inFlight = new Map();
@@ -1074,17 +1082,21 @@ async function run(options) {
     report.error = firstLine(error.message);
   } finally {
     closing = true;
-    await edge.stop().catch((error) => report.harness_errors.push({ t_ms: since(), where: 'stopping Edge', error: firstLine(error.message) }));
-    stopBrowser = null;
+    if (!(await endRun())) report.profile_left = profileDir;
+    endRun = null;
     recorder.close();
-    if (!options.profile && !(await removeProfile(profileDir, 3000))) report.profile_left = profileDir;
     report.requests = recorder.lines().length;
     writeFileSync(join(out, 'result.json'), `${JSON.stringify(redact.value(report), null, 2)}\n`);
   }
   return { report: redact.value(report), out };
 }
 
-let stopBrowser = null;
+let endRun = null;
+
+/** Ends what a run that wrote no report still holds. */
+async function endUnfinishedRun() {
+  if (endRun && !(await endRun())) process.stderr.write(`Windows still holds the browser profile. ${PROFILE_STAYS}\n`);
+}
 
 // A dead mock server fails every request that follows, and the first ones say what is wrong.
 const SHOWN_HARNESS_ERRORS = 5;
@@ -1103,7 +1115,7 @@ export function outcomeOf(report, { out, strict }) {
     ...(report.error ? [`  error: ${report.error}`] : []),
     ...lost.slice(0, SHOWN_HARNESS_ERRORS).map(({ where, error }) => `  harness error: ${where}: ${error}`),
     ...(lost.length > SHOWN_HARNESS_ERRORS ? [`  ${lost.length - SHOWN_HARNESS_ERRORS} more harness errors are in result.json`] : []),
-    ...(report.profile_left ? [`  Windows still holds the browser profile ${report.profile_left}. The next run into this directory removes it`] : []),
+    ...(report.profile_left ? [`  Windows still holds the browser profile ${report.profile_left}. ${PROFILE_STAYS}`] : []),
     `  outputs in ${out}`,
   ];
   const isBroken = report.error || skipped.length > 0 || lost.length > 0;
@@ -1124,7 +1136,7 @@ async function main() {
   }
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(signal, async () => {
-      if (stopBrowser) await stopBrowser().catch(() => {});
+      await endUnfinishedRun();
       process.exit(130);
     });
   }
@@ -1132,7 +1144,7 @@ async function main() {
   try {
     outcome = await run(options);
   } catch (error) {
-    if (stopBrowser) await stopBrowser().catch(() => {});
+    await endUnfinishedRun();
     process.stderr.write(`${error.message}\n${error instanceof UsageError ? `\n${USAGE}` : ''}`);
     return error instanceof UsageError ? 2 : 1;
   }

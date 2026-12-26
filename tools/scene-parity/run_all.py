@@ -86,12 +86,76 @@ def built(package, *target):
     raise Refusal(f"cargo built no {name}")
 
 
+class StartupInfo(ctypes.Structure):
+    """STARTUPINFOEXW of Windows."""
+
+    _fields_ = [("size", wintypes.DWORD), ("names", wintypes.LPWSTR * 3),
+                ("places", wintypes.DWORD * 7), ("flags", wintypes.DWORD),
+                ("show_window", wintypes.WORD), ("reserved_size", wintypes.WORD),
+                ("reserved", ctypes.c_void_p), ("streams", wintypes.HANDLE * 3),
+                ("attributes", ctypes.c_void_p)]
+
+
+class ProcessInformation(ctypes.Structure):
+    """PROCESS_INFORMATION of Windows."""
+
+    _fields_ = [("process", ctypes.c_void_p), ("thread", ctypes.c_void_p),
+                ("process_id", wintypes.DWORD), ("thread_id", wintypes.DWORD)]
+
+
+class ProcessInJob(subprocess.Popen):
+    """A program that is in a job from its first moment. `Popen` can only add it to one later, and
+    a program whose starter is ended before that stays for ever."""
+
+    JOB_LIST = 0x2000D
+    USE_STREAMS = 0x100
+    UNICODE_ENVIRONMENT, EXTENDED_STARTUP_INFO = 0x400, 0x80000
+
+    def __init__(self, job, command, **options):
+        self.job = job
+        super().__init__(command, **options)
+
+    def _execute_child(self, args, executable, preexec_fn, close_fds, pass_fds, cwd, env,
+                       startupinfo, creationflags, shell, *pipes_and_rest):
+        """What `Popen` does on Windows, with the job named to `CreateProcessW`."""
+        pipes = [int(pipe) for pipe in pipes_and_rest[:6]]
+        read_by_it, _, _, written_by_it, _, errors_of_it = pipes
+        kernel, done = self.job.kernel, self.job.done
+        size = ctypes.c_size_t()
+        kernel.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        attributes = ctypes.create_string_buffer(size.value)
+        jobs = (wintypes.HANDLE * 1)(self.job.handle)
+        started = ProcessInformation()
+        startup = StartupInfo(size=ctypes.sizeof(StartupInfo),
+                              attributes=ctypes.addressof(attributes))
+        if -1 not in (read_by_it, written_by_it, errors_of_it):
+            startup.flags = self.USE_STREAMS
+            startup.streams[:] = [read_by_it, written_by_it, errors_of_it]
+        block = env and ctypes.create_unicode_buffer(
+            "".join(f"{name}={value}\0" for name, value in env.items()))
+        line = args if isinstance(args, str) else subprocess.list2cmdline(args)
+        try:
+            done(kernel.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size)))
+            done(kernel.UpdateProcThreadAttribute(
+                attributes, 0, ctypes.c_size_t(self.JOB_LIST), jobs,
+                ctypes.c_size_t(ctypes.sizeof(jobs)), None, None))
+            done(kernel.CreateProcessW(
+                executable, ctypes.create_unicode_buffer(line), None, None, bool(startup.flags),
+                creationflags | self.UNICODE_ENVIRONMENT | self.EXTENDED_STARTUP_INFO, block,
+                cwd and os.fspath(cwd), ctypes.byref(startup), ctypes.byref(started)))
+        finally:
+            self._close_pipe_fds(*pipes_and_rest[:6])
+        self._child_created = True
+        self._handle = subprocess.Handle(started.process)
+        self.pid = started.process_id
+        kernel.CloseHandle(wintypes.HANDLE(started.thread))
+
+
 class Job:
     """A job of Windows: a program and all that it starts, also what outlives it. Windows ends them
     when this process ends, whatever ends it."""
 
     KILL_ON_JOB_CLOSE = 0x2000
-    CREATE_SUSPENDED = 0x4
     BASIC_ACCOUNTING, EXTENDED_LIMITS = 1, 9
 
     class Limits(ctypes.Structure):
@@ -120,18 +184,7 @@ class Job:
         return answer
 
     def start(self, command, **options):
-        """Starts a program that can start nothing before it is in the job."""
-        process = subprocess.Popen(command, creationflags=self.CREATE_SUSPENDED, **options)
-        handle = wintypes.HANDLE(int(process._handle))
-        try:
-            self.done(self.kernel.AssignProcessToJobObject(self.handle, handle))
-            if ctypes.WinDLL("ntdll").NtResumeProcess(handle) != 0:
-                raise OSError(f"{command[0]} does not start")
-        except OSError:
-            process.kill()
-            process.wait()
-            raise
-        return process
+        return ProcessInJob(self, command, **options)
 
     def end(self, seconds=30):
         """Ends all that is in the job and waits for it, because an ending program still has its

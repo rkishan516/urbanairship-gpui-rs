@@ -282,13 +282,62 @@ class Trees(unittest.TestCase):
 
     def test_nodes_are_paired_by_their_text_when_the_order_differs(self):
         reordered = modal()
-        reordered["nodes"].insert(1, reordered["nodes"].pop(4))
+        reordered["nodes"].insert(2, reordered["nodes"].pop(4))
 
         code, report, _err = self.diff(modal(), reordered)
 
         self.assertEqual(code, 0)
         self.assertEqual(report["nodes"]["paired"], 5)
         self.assertEqual([pair["text"] for pair in report["out_of_order"]], ["Continue"])
+
+    def two_boxes(self, first, second, **top):
+        """A photo, two boxes over it in this order, and the words on them."""
+        return tree(
+            node("image", "A pier", 40, 90, 400, 190, loaded=True), first, second,
+            node("label", "New", 60, 100, 40, 14), **top,
+        )
+
+    def test_two_boxes_that_overlap_in_the_other_order_are_a_difference(self):
+        amber = node("container", None, 340, 160, 70, 50, background="#ffe9a866")
+        for name, over in (
+            ("a clear box", node("container", None, 330, 180, 50, 30, background="#2060ff99")),
+            ("a filled one", node("container", None, 330, 180, 50, 30, background="#2060ffff")),
+            ("a button", node("button", "Go", 330, 180, 50, 30, background="#2060ff99")),
+            ("a photo", node("image", "A boat", 330, 180, 50, 30, loaded=True)),
+        ):
+            for turn in (1, -1):
+                with self.subTest(name, turn=turn):
+                    trees = (self.two_boxes(amber, over), self.two_boxes(over, amber))[::turn]
+
+                    code, report, err = self.diff(*trees)
+
+                    self.assertEqual(code, 1)
+                    self.assertEqual(report["verdict"], "different")
+                    self.assertEqual(report["differing"], [])
+                    self.assertEqual(len(report["covering"]), 1)
+                    self.assertIn("1 overlap in the other order", err)
+
+    def test_the_order_of_what_does_not_cover_each_other_is_no_difference(self):
+        amber = node("container", None, 340, 160, 70, 50, background="#ffe9a866")
+
+        def box(x=330, y=180, background="#2060ff99", **members):
+            return node("container", None, x, y, 50, 30, background=background, **members)
+
+        for name, other in (
+            ("beside it", box(x=290)),
+            ("a row of pixels in common", box(y=209)),
+            ("no fill", box(background=None)),
+            ("a fill of nothing", box(background="#2060ff00")),
+            ("the same colour", box(background="#ffe9a866")),
+            ("out of sight", box(visible=False)),
+        ):
+            with self.subTest(name):
+                code, report, _err = self.diff(
+                    self.two_boxes(amber, other), self.two_boxes(other, amber))
+
+                self.assertEqual(code, 0)
+                self.assertEqual(report["covering"], [])
+                self.assertEqual(len(report["out_of_order"]), 1)
 
     def test_two_nodes_that_changed_places_are_paired_by_their_text(self):
         reference = tree(

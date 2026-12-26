@@ -55,12 +55,18 @@ LINE_THICKNESS = 0.25
 LINE_COLOUR = 4
 # The strongest pixels of a word are this close to the colour that the tree gives it.
 COLOUR_REACH = 64
+# The same for an icon, whose strokes are wider than those of a small letter.
+ICON_COLOUR_REACH = 24
 # The other kinds of node that may have a border. Its lines lie this close to the edge.
 BORDERED_KINDS = ("checkbox", "radio", "toggle", "image", "container")
 BORDER_REACH = 8
+# The border and the round corners of a small control lie within this share of its smaller side. Its
+# mark is what is further in.
+MARK_ROOM = 0.2
 # The kinds whose whole rectangle is one small picture. It shows something else when more than this
 # share of its pixels is further off than PICTURE_DISTANCE from every pixel next to it.
-PICTURE_KINDS = ("image", "checkbox", "radio", "toggle")
+SELECTABLE_KINDS = ("checkbox", "radio", "toggle")
+PICTURE_KINDS = ("image", *SELECTABLE_KINDS)
 PICTURE_DISTANCE = 32
 # A picture is judged by the mean of so many pixels around each, because two programs that make a
 # detailed picture smaller mix its pixels in different ways.
@@ -173,6 +179,12 @@ def holds(place, other):
     return place[0] <= x <= place[0] + place[2] and place[1] <= y <= place[1] + place[3]
 
 
+def holds_all(place, other):
+    """Whether all of another place lies in this one."""
+    return all(place[at] <= other[at] and other[at] + other[at + 2] <= place[at] + place[at + 2]
+               for at in (0, 1))
+
+
 def is_same_place(one, other):
     """Whether two places cover each other by half and more."""
     across = min(one[0] + one[2], other[0] + other[2]) - max(one[0], other[0])
@@ -252,7 +264,37 @@ def arrows_of(trees, size):
     return clipped(made, size)
 
 
-def compare_drawings(drawings, reference, candidate, tolerance):
+def marks_of(trees, size):
+    """The places of the marks in the small controls, such as a check, as `drawings_of` gives them.
+    A control made of a layout holds nodes, which are judged one by one."""
+    nodes = [place for tree in trees
+             for _node, place in shown(tree, {node.get("kind") for node in tree["nodes"]})]
+    made = []
+    for node, place in without_twins(
+            found for tree in trees for found in shown(tree, SELECTABLE_KINDS)):
+        if any(holds(place, other) and other[2] * other[3] < place[2] * place[3]
+               and not is_same_place(place, other) for other in nodes):
+            continue
+        x, y, w, h = place
+        edge = MARK_ROOM * min(w, h)
+        made.append((node, place, (x + edge, y + edge, x + w - edge, y + h - edge)))
+    return clipped(made, size)
+
+
+def is_icon_missing(trees, place, found):
+    """Whether the trees give the icons of a place colours of which nothing stands out in either
+    picture. A hard edge of the picture under it is a contrast too, but no icon."""
+    colours = {
+        node["color"][:7] for tree in trees for node, other in shown(tree, ("icon",))
+        if (holds(place, other) or is_same_place(place, other))
+        and isinstance(node.get("color"), str) and node["color"][7:].lower() in ("", "ff")
+        and node.get("opacity") in (None, 1)
+    }
+    return bool(colours) and not any(
+        found.shows(tuple(bytes.fromhex(colour[1:])), ICON_COLOUR_REACH)[1] for colour in colours)
+
+
+def compare_drawings(trees, drawings, reference, candidate, tolerance):
     """The shape, the place and the colour of each icon in both pictures."""
     compared, on_picture, not_judged = [], [], []
     for node, place, box in drawings:
@@ -263,12 +305,14 @@ def compare_drawings(drawings, reference, candidate, tolerance):
             found = shapes.OnPicture((reference, candidate), box)
             apart_by, _outside = found.compare()
             measured = {**named, "contrast": found.contrast, "apart": round(apart_by, 3)}
-            is_seen = found.contrast >= shapes.LEAST_CONTRAST or apart_by > ICON_ON_PICTURE
+            is_seen = found.contrast >= shapes.LEAST_CONTRAST
             # A control without words may show nothing. An icon has to.
-            if is_seen or node["kind"] != "icon":
-                on_picture.append(measured)
-            else:
+            is_unknown = node["kind"] == "icon" and not is_seen or is_icon_missing(
+                trees, place, found)
+            if is_unknown and apart_by <= ICON_ON_PICTURE:
                 not_judged.append(measured)
+            else:
+                on_picture.append(measured)
             continue
         if one.ink is None and other.ink is None:
             continue
@@ -296,7 +340,8 @@ def placed(node):
 def name_of_drawing(node):
     if node["kind"] == "arrow":
         return f'the arrow of {placed({**node, "kind": "dropdown"})}'
-    return f"the icon of {placed(node)}"
+    what = "mark" if node["kind"] in SELECTABLE_KINDS else "icon"
+    return f"the {what} of {placed(node)}"
 
 
 def different_on_picture(node):
@@ -380,10 +425,12 @@ def compare_lines(places, reference, candidate):
                 })
             both = shapes.line_colours(areas[side], areas[other], lengths, without)
             for way, lines in zip(("across", "down"), both):
-                for bounds, *colours, thick in lines:
+                for bounds, *colours, thick, thicker in lines:
                     line = line_box(box, bounds)
                     distance = apart(*colours)
-                    if any(way == it["way"] and touches(line, it["line"]) for it in compared) or any(
+                    is_told = bool(thick) or thicker is not None
+                    if any(way == it["way"] and touches(line, it["line"])
+                           and (is_thickness_told(it) or not is_told) for it in compared) or any(
                         way == it["way"] and touches(line, it["line"])
                         and distance <= it["distance"] for it in here
                     ):
@@ -395,8 +442,12 @@ def compare_lines(places, reference, candidate):
                         "thickness": thick and {
                             it: round(value, 2) for it, value in zip((side, other), thick)
                         },
+                        "thicker_by": thicker if thicker is None else round(
+                            thicker if side == "candidate" else -thicker, 2),
                     })
-        compared += here
+        # The next node outwards may show the ground beside a line that the box of a text cuts off.
+        compared = [it for it in compared if is_thickness_told(it) or not any(
+            it["way"] == new["way"] and touches(it["line"], new["line"]) for new in here)] + here
     return {"missing": missing, "compared": compared}
 
 
@@ -416,9 +467,13 @@ def name_of(node):
     return f'{node["kind"]} "{text}"' if text else placed(node)
 
 
+def is_thickness_told(line):
+    return bool(line["thickness"]) or line["thicker_by"] is not None
+
+
 def thickness_apart(line):
     thick = line["thickness"]
-    return abs(thick["reference"] - thick["candidate"]) if thick else 0
+    return abs(thick["reference"] - thick["candidate"] if thick else line["thicker_by"] or 0)
 
 
 def worst_by_node(lines, badness):
@@ -438,13 +493,16 @@ def faults_of_lines(lines, max_ink_distance):
     for what, worst in worst_by_node((
         line for line in lines["compared"] if thickness_apart(line) > LINE_THICKNESS
     ), thickness_apart):
-        yield (f'{what} {name_of(worst)} is {worst["thickness"]["reference"]:.3g} px thick in the '
-               f'reference and {worst["thickness"]["candidate"]:.3g} px in the candidate')
+        thick, by = worst["thickness"], worst["thicker_by"]
+        yield f'{what} {name_of(worst)} is ' + (
+            f'{thick["reference"]:.3g} px thick in the reference and {thick["candidate"]:.3g} px '
+            'in the candidate' if thick else
+            f'{abs(by):.3g} px {"thicker" if by > 0 else "thinner"} in the candidate')
     if max_ink_distance is None:
         return
     for what, worst in worst_by_node((
         line for line in lines["compared"]
-        if line["distance"] > (min(LINE_COLOUR, max_ink_distance) if line["thickness"]
+        if line["distance"] > (min(LINE_COLOUR, max_ink_distance) if is_thickness_told(line)
                                else max_ink_distance)
     ), lambda line: line["distance"]):
         yield (f'the colour of {what} {name_of(worst)} is {worst["distance"]} off '
@@ -591,7 +649,7 @@ def find_marks(trees, judged, reference, candidate):
     beyond.paste(0, judged)
     draw = ImageDraw.Draw(beyond)
     for tree in trees:
-        for _node, (x, y, w, h) in shown(tree, PICTURE_KINDS):
+        for _node, (x, y, w, h) in shown(tree, ("image",)):
             draw.rectangle((x - 1, y - 1, x + w, y + h), fill=0)
     differs = beyond.point([0 if value <= PICTURE_DISTANCE else 255 for value in range(256)])
     thick = differs.filter(ImageFilter.MinFilter(MARK_SIDE)).filter(
@@ -940,15 +998,46 @@ def word_in(word, node):
 
 
 def has_words_beside_its_parts(trees, named):
-    """Whether a label has words that no link of it has. Those of a mark are not in the tree."""
+    """Whether a label has words that no link and no mark of it has."""
     label = [named[side] for side in "xywh"]
-    _links, marks = parts_of_label(trees, label)
+    links, marks = parts_of_label(trees, label)
     words = named["text"] or ""
+    are_marks_told = False
     for tree in trees:
-        for node, place in shown(tree, ("button",)):
-            if is_part(place, label) and node.get("text"):
-                words = words.replace(node["text"], "")
-    return not marks and any(letter.isalnum() for letter in words)
+        # A mark over several lines is a node for each, all with the words of the whole mark.
+        told = {}
+        for node, place in shown(tree, ("button", "container")):
+            if is_part(place, label):
+                if node["kind"] == "button" and node.get("text"):
+                    words = words.replace(node["text"], "", 1)
+                elif node.get("marked"):
+                    told[str(node.get("path")).split(":")[0]] = node["marked"]
+        if not are_marks_told:
+            for marked in told.values():
+                words = words.replace(marked, "", 1)
+            are_marks_told = bool(told)
+    if not any(letter.isalnum() for letter in words):
+        return False
+    return are_marks_told or not marks or has_room_beside(trees, label, links + marks)
+
+
+def has_room_beside(trees, label, parts):
+    """Whether the lines of a label reach beyond its parts. One program may give the whole box of
+    the label and the other its lines, so the smallest rectangle counts. Several lines always do,
+    because the last one is shorter."""
+    left, top, wide, high = min(
+        [label] + [place for tree in trees for _node, place in shown(tree, ("label",))
+                   if is_same_place(place, label)],
+        key=lambda place: place[2] * place[3])
+    line = min(h for _x, _y, _w, h in parts)
+    if high >= 2 * line:
+        return True
+    reached = left
+    for x, _y, w, _h in sorted(parts):
+        if x - reached > line / 2:
+            return True
+        reached = max(reached, x + w)
+    return left + wide - reached > line / 2
 
 
 def compare_on_picture(trees, named, pictures, box, holes):
@@ -1030,6 +1119,18 @@ def said_of_not_judged(ink, drawings):
         return None
     listed = " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
     return f"nothing tells {listed} from what is under them"
+
+
+def said_of_lines(lines):
+    """The lines of which nothing says how thick they are. They have been found in both pictures and
+    their colours compared, so this does not make the run one that compared nothing. What lies
+    inside a label are the bars of its letters, which are judged as letters."""
+    names = {f'a line in {name_of(line)}': None for line in lines["compared"]
+             if not is_thickness_told(line) and not (
+                 line["kind"] == "label"
+                 and holds_all(*([it[side] for side in "xywh"]
+                                 for it in (line, line["line"]))))}
+    return names and f'nothing tells the thickness of {", ".join(names)}'
 
 
 def ink_apart(inks):
@@ -1219,8 +1320,9 @@ def main(argv=None):
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
         places = drawings_of(only_trees, size)
-        drawings = compare_drawings(places + arrows_of(only_trees, size), reference, candidate,
-                                    tolerance)
+        drawings = compare_drawings(
+            only_trees, places + arrows_of(only_trees, size) + marks_of(only_trees, size),
+            reference, candidate, tolerance)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
@@ -1356,6 +1458,8 @@ def main(argv=None):
         said += ", and no limit was given"
     if not_told and not_compared != not_told:
         said += f"; {not_told}"
+    if trees and said_of_lines(lines):
+        said += f"; {said_of_lines(lines)}"
     print(f"compare: {verdict}: {said}", file=sys.stderr)
     return 2 if not_compared else 1 if above else 0
 

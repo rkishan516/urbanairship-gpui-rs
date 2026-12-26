@@ -672,6 +672,28 @@ class Ending(unittest.TestCase):
             time.sleep(0.2)
         self.assertFalse(self.is_there(child))
 
+    def test_nothing_stays_when_the_run_is_ended_while_it_starts_a_program(self):
+        script = (f"import os, sys\nsys.path.insert(0, {str(HERE)!r})\nimport run_all\n"
+                  "start = run_all.subprocess.Popen.__init__\n"
+                  "def last_deed(process, *command, **options):\n"
+                  "    start(process, *command, **options)\n"
+                  "    print(process.pid, flush=True)\n"
+                  "    os._exit(0)\n"
+                  "run_all.subprocess.Popen.__init__ = last_deed\n"
+                  "run_all.Running().start(['ping.exe', '-n', '60', '127.0.0.1'],"
+                  " stdout=run_all.subprocess.DEVNULL)\n")
+        run = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(run.wait, 60)
+        self.addCleanup(run.stdout.close)
+        child = int(run.stdout.readline())
+
+        deadline = time.monotonic() + 10
+        while (stays := self.is_there(child)) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if stays:
+            os.kill(child, signal.SIGTERM)
+        self.assertFalse(stays)
+
 
 if __name__ == "__main__":
     unittest.main()
