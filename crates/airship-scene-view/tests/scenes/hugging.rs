@@ -270,7 +270,7 @@ fn what_is_too_wide_for_a_stack_goes_past_the_edges_that_its_place_leaves(cx: &m
             [word_left, 92.],
             "{place}"
         );
-        for height in [json!(20), json!("50%")] {
+        for height in [json!(20), json!("33%")] {
             assert_eq!(
                 in_a_stack(cx, place, words(height), "Some words"),
                 [words_left, 84.],
@@ -278,7 +278,7 @@ fn what_is_too_wide_for_a_stack_goes_past_the_edges_that_its_place_leaves(cx: &m
             );
         }
     }
-    for height in ["auto", "100%"] {
+    for height in ["auto", "50%", "100%"] {
         let [_, width] = in_a_stack(cx, "center", words(json!(height)), "Some words");
         assert!(width <= 60., "in two rows, not {width} wide");
     }

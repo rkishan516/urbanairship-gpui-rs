@@ -313,6 +313,10 @@ impl SceneView {
         (appearance.size() * self.text_scale()).clamp(1., LARGEST_FONT)
     }
 
+    pub(super) fn row_height(&self, appearance: &TextAppearance) -> f64 {
+        self.font_size(appearance) * line_height(appearance)
+    }
+
     pub(super) fn letter_spacing(&self, appearance: &TextAppearance) -> Pixels {
         let spacing = appearance.kerning.unwrap_or(0.) * self.text_scale();
         style::points(spacing.clamp(-LARGEST_FONT, LARGEST_FONT))
