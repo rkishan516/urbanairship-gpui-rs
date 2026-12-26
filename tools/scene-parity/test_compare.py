@@ -1481,36 +1481,51 @@ class Pictures(unittest.TestCase):
         code, err = self.compare_small("checkbox", 24, square, round_one)
         self.assertEqual(code, 1, err)
 
+    def pager_dot(self, side, ink=(196, 202, 210), x=60, y=40, corner=None, line=None, thick=0):
+        made = Image.new("RGB", (SIZE[0] * 10, SIZE[1] * 10), WHITE)
+        reach = 5 * side
+        if side:
+            ImageDraw.Draw(made).rounded_rectangle(
+                (10 * x - reach, 10 * y - reach, 10 * x + reach - 1, 10 * y + reach - 1),
+                reach if corner is None else 10 * corner, ink, line, round(10 * thick))
+        made = made.resize(SIZE, Image.Resampling.BOX)
+        made.paste(STAGE, (0, 0, 120, 10))
+        return made
+
     def test_the_dot_of_a_pager_is_measured_in_the_pictures(self):
         """The Web SDK tool tells only the box around a dot that does not fill it. The Web SDK draws
         a dot of 9.6 pixels with soft edges and scene_shot one of 10."""
-        def page(side, ink=(196, 202, 210), x=60, y=40):
-            made = Image.new("RGB", (SIZE[0] * 10, SIZE[1] * 10), WHITE)
-            reach = 5 * side
-            if side:
-                ImageDraw.Draw(made).ellipse(
-                    (10 * x - reach, 10 * y - reach, 10 * x + reach - 1, 10 * y + reach - 1), ink)
-            made = made.resize(SIZE, Image.Resampling.BOX)
-            made.paste(STAGE, (0, 0, 120, 10))
-            return made
-
-        dot = {"path": "0", "kind": "container", "tag": "div", "x": 54, "y": 34, "w": 12, "h": 12,
-               "background": None, "radius": None}
-        shown = self.save("tree.json", {**tree(), "nodes": [dot]})
-        for name, other, said in (
-            ("on whole pixels", page(10), None),
-            ("smaller", page(8), "9.53 px wide in the reference and 7.93 px in the candidate"),
-            ("gone", page(0), "the colour of the dot 12x12 at 54,34 is 59 off (#c4cad2, #ffffff)"),
-            ("another colour", page(10, (188, 202, 210)), "is 8 off (#c4cad2, #bccad2)"),
-            ("a pixel to the right", page(9.6, x=61.2), "lies 1.19 px to the right"),
-            ("two pixels higher", page(10, y=38), "has no ground on both sides in the candidate"),
+        ink, ring = (196, 202, 210), {"line": (0, 80, 200), "thick": 1}
+        soft, ringed = self.pager_dot(9.6), self.pager_dot(9.6, WHITE, **ring)
+        shown = {name: self.save(f"{name}.json", {**tree(), "nodes": [
+            {"path": "0", "kind": "container", "tag": "div", "x": 54, "y": 34, "w": 12, "h": 12,
+             "background": None, "radius": None, **look}]})
+                 for name, look in (("box", {}), ("filled", {"background": "#c4cad2ff"}))}
+        for name, one, other, said in (
+            ("on whole pixels", soft, self.pager_dot(10), None),
+            ("a ring on whole pixels", ringed, self.pager_dot(10, WHITE, **ring), None),
+            ("smaller", soft, self.pager_dot(8), "9.56 px high in the reference and 7.94 px in the"),
+            ("gone", soft, self.pager_dot(0), "is 59 off (#c4cad2, #ffffff)"),
+            ("another colour", soft, self.pager_dot(10, (188, 202, 210)),
+             "is 8 off (#c4cad2, #bccad2)"),
+            ("a pixel to the right", soft, self.pager_dot(9.6, x=61.2), "px to the right"),
+            ("two pixels higher", soft, self.pager_dot(10, y=38), "lies 2 px higher"),
+            ("a square", soft, self.pager_dot(10, corner=0), "px less round in the candidate"),
+            ("a ring", self.pager_dot(10, ink), self.pager_dot(10, ink, **ring),
+             "the line around the dot 12x12 at 54,34 is 0 px thick in the reference and"),
+            ("a thicker ring", ringed, self.pager_dot(10, WHITE, **{**ring, "thick": 2}),
+             "the line around the dot 12x12 at 54,34 is"),
+            ("a ring of another colour", ringed,
+             self.pager_dot(10, WHITE, **{**ring, "line": (0, 120, 90)}),
+             "the colour of the line around the dot 12x12 at 54,34 is"),
         ):
-            with self.subTest(name):
-                code, _report, err = self.compare(
-                    page(9.6), other, "--reference-tree", shown, "--max-ink-distance", "32")
+            for known, path in shown.items():
+                with self.subTest(name, tree=known):
+                    code, _report, err = self.compare(
+                        one, other, "--reference-tree", path, "--max-ink-distance", "32")
 
-                self.assertEqual(code, 1 if said else 0, err)
-                self.assertIn(said or "", err)
+                    self.assertEqual(code, 1 if said else 0, err)
+                    self.assertIn(said or "", err)
 
     def test_a_detailed_picture_that_another_scaler_made_small_is_the_same(self):
         grain = random.Random(4)

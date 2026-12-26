@@ -69,6 +69,8 @@ DEPTH_OF_DIGITS = 5.5
 UNEXPLAINED_SCORE, LEAST_OF_SCORE = 12, 0.6
 # The cells of a score may lie as far apart as treediff.py lets any two places.
 OFFSET_PLAY_OF_SCORE = 1
+# A dot has no more than a line and a fill. In 350 equal dots the size was up to 1.2 px apart.
+SIZE_PLAY_OF_DOT = 1.25
 # From this size on the colour of a mark has whole pixels.
 LEAST_SIZE_OF_INK = 22
 CLEAR = (128, 128, 128)
@@ -789,6 +791,12 @@ def shows_its_fill(area, look):
     return fill is None or sum(
         shapes.apart(colour, fill) <= 2 and depth_in(at, look.lengths) > look.lengths[LINE]
         for *at, colour in area.points) >= 4
+
+
+def looks_of_dot(pictures, place):
+    """The looks of a dot of a pager in two pictures, or None when one shows no such dot."""
+    areas = [area_of(it, place, False, False, least_pixels=LEAST_PIXELS_OF_DOT) for it in pictures]
+    return None if None in areas else tuple(look_at(it, False) for it in areas)
 
 
 def compare(pictures, place, is_circle, has_ring, is_score=False):

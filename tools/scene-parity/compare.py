@@ -21,7 +21,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import controls
@@ -69,7 +69,7 @@ OUTSIDE_ON_PICTURE = 0.15
 LINE_THICKNESS = 0.25
 LINE_COLOUR = 4
 # A dot of a pager may be this many pixels larger or smaller, and lie so far off.
-DOT_PLAY = 1
+DOT_PLAY, LARGEST_DOT = 1, 40
 # The strongest pixels of a word are this close to the colour that the tree gives it.
 COLOUR_REACH = 64
 # The same for an icon, whose strokes are wider than those of a small letter.
@@ -372,21 +372,41 @@ def spans_of_looks(looks):
             for at, way in enumerate(("wide", "high"))}
 
 
+def is_dot_sized(place):
+    return max(place[2:]) <= LARGEST_DOT and abs(place[2] - place[3]) <= 1
+
+
+def dots_of(trees):
+    """The dots of the pagers. Those that the Web SDK tool gives a fill are listed as any box is, so
+    each small one of the reference counts."""
+    for index, tree in enumerate(trees):
+        for node, place in shown(tree, ("container",)):
+            if is_only_a_box(node) or (
+                    index == 0 and node.get("background") and is_dot_sized(place)):
+                yield node, place
+
+
 def compare_dots(trees, reference, candidate):
-    """The colour, the size and the place of each dot of which the Web SDK tool tells only the box."""
+    """The colour, the outline and the place of each dot. The trees tell nothing of its line, and
+    of a dot that does not fill its box the Web SDK tool tells only the box."""
     size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
     found = []
-    for node, place in without_twins(it for tree in trees for it in shown(tree, ("container",))):
+    for _node, place in without_twins(dots_of(trees)):
         x, y, w, h = place
-        if not is_only_a_box(node) or not (
-                0 <= x + w / 2 < size[0] and 0 <= y + h / 2 < size[1]):
+        if not (0 <= x + w / 2 < size[0] and 0 <= y + h / 2 < size[1]):
             continue
         (colour, spans), (other_colour, other_spans) = (
             shapes.dot_of(picture, place) for picture in (reference, candidate))
-        ways = dict(zip(("wide", "high"), map(spans_of, spans, other_spans)))
+        looks = controls.looks_of_dot((reference, candidate), place)
+        ways = (spans_of_looks(looks) if looks
+                else dict(zip(("wide", "high"), map(spans_of, spans, other_spans))))
         found.append({
             "kind": "dot", **dict(zip("xywh", place)), "reference": hexadecimal(colour),
             "candidate": hexadecimal(other_colour), "distance": apart(colour, other_colour), **ways,
+            "outline": looks and {
+                side: {"corner": round(look.cut, 2), "line": round(look.lengths[controls.LINE], 2),
+                       "colour": look.colours[0] and hexadecimal(look.colours[0])}
+                for side, look in zip(("reference", "candidate"), looks)},
         })
     return found
 
@@ -396,7 +416,24 @@ def faults_of_dots(dots, max_ink_distance):
         if max_ink_distance is not None and dot["distance"] > min(LINE_COLOUR, max_ink_distance):
             yield (f'the colour of the {placed(dot)} is {dot["distance"]} off '
                    f'({dot["reference"]}, {dot["candidate"]})')
-        yield from faults_of_spans(placed(dot), dot, DOT_PLAY, DOT_PLAY)
+        if not dot["outline"]:
+            yield from faults_of_spans(placed(dot), dot, DOT_PLAY, DOT_PLAY)
+            continue
+        yield from faults_of_spans(
+            placed(dot), dot, controls.SIZE_PLAY_OF_DOT, controls.OFFSET_PLAY)
+        one, other = dot["outline"]["reference"], dot["outline"]["candidate"]
+        cut = one["corner"] - other["corner"]
+        if abs(cut) > controls.CORNER_PLAY:
+            yield (f'the corners of the {placed(dot)} are {abs(cut):.2g} px '
+                   f'{"rounder" if cut > 0 else "less round"} in the candidate')
+        if abs(one["line"] - other["line"]) > controls.LINE_PLAY:
+            yield (f'the line around the {placed(dot)} is {one["line"]:g} px thick in the '
+                   f'reference and {other["line"]:g} px in the candidate')
+        elif max_ink_distance is not None and one["colour"] and other["colour"]:
+            off = apart(*(ImageColor.getrgb(it["colour"]) for it in (one, other)))
+            if off > min(LINE_COLOUR, max_ink_distance):
+                yield (f'the colour of the line around the {placed(dot)} is {off} off '
+                       f'({one["colour"]}, {other["colour"]})')
 
 
 def faults_of_spans(name, found, size_play, offset_play):
