@@ -469,7 +469,10 @@ impl Flow {
             if !is_cut && (breaks_line || part.end > words_end) {
                 // The spaces and the break are after the words, which is on their left in a
                 // paragraph from right to left.
-                let blanks = |at: usize| source.width(words_end..at.max(words_end), window);
+                let blanks = |at: usize| {
+                    let blanks = words_end..at.max(words_end);
+                    width_of(&source.shape_behind(row.width, blanks, false, window))
+                };
                 let near = blanks(part.start);
                 let mut far = blanks(part.end);
                 if breaks_line {
@@ -559,15 +562,32 @@ impl Source {
     /// Shapes a range without line breaks, one segment for each change of font size
     /// or height. If a row ends behind it, it shows the soft hyphen there.
     fn shape(&self, range: Range<usize>, ends_row: bool, window: &Window) -> Vec<Segment> {
+        self.shape_behind(px(0.), range, ends_row, window)
+    }
+
+    /// The same for a range that is `offset` behind the start of its row, which counts for tabs.
+    fn shape_behind(
+        &self,
+        offset: Pixels,
+        range: Range<usize>,
+        ends_row: bool,
+        window: &Window,
+    ) -> Vec<Segment> {
         let mut segments = Vec::new();
-        let mut x = px(0.);
+        let mut tabs = Vec::new();
         let mut push = |text: &str, range, first: &Run, styles: &[TextRun], level, is_rtl| {
             let text = SharedString::from(text.to_owned());
-            let mut segment =
-                shape_segment(text, Some(range), first, styles, x, &self.joined, window);
+            let mut segment = shape_segment(
+                text,
+                Some(range),
+                first,
+                styles,
+                px(0.),
+                &self.joined,
+                window,
+            );
             segment.level = level;
             segment.is_rtl = is_rtl;
-            x += segment.line.width();
             segments.push(segment);
         };
         // GPUI finds the colours of a line from left to right, so from right to left each style is
@@ -586,6 +606,10 @@ impl Source {
                 let run = self.run_at(piece.range.start);
                 let (text, is_rtl) = match piece.kind {
                     PieceKind::Mark(mark) => (mark.to_string(), false),
+                    PieceKind::Tab => {
+                        tabs.push(piece.range.start);
+                        (" ".to_owned(), false)
+                    }
                     _ => (self.text[piece.range.clone()].to_owned(), true),
                 };
                 let styles = [style(run, text.len())];
@@ -607,7 +631,46 @@ impl Source {
                 push(text, part, first, &styles, piece.level, false);
             }
         }
+        tabs.sort_unstable();
+        for tab in tabs {
+            self.widen_tab(tab, offset, &mut segments, window);
+        }
+        let mut x = px(0.);
+        for segment in &mut segments {
+            segment.x = x;
+            x += segment.line.width();
+        }
         segments
+    }
+
+    /// Makes a tab as wide as in a browser. There is a stop every eight spaces with their letter
+    /// spacing, counted from the start of the row. One closer than half a space is left out.
+    fn widen_tab(&self, tab: usize, offset: Pixels, segments: &mut [Segment], window: &Window) {
+        let start = |it: &Segment| it.range.as_ref().map_or(0, |range| range.start);
+        let before = segments.iter().filter(|it| start(it) < tab);
+        let before = before.fold(offset, |sum, it| sum + it.line.width());
+        let run = self.run_at(tab);
+        let space = self.space_width(run, window);
+        let step = (space + run.letter_spacing) * 8.;
+        let mut width = px(0.);
+        if step > px(0.) {
+            width = step - before % step;
+            if width < space / 2. {
+                width += step;
+            }
+        }
+        if let Some(segment) = segments.iter_mut().find(|it| start(it) == tab) {
+            let glyphs: &Arc<LineLayout> = &segment.line;
+            let layout = LineLayout {
+                width,
+                font_size: glyphs.font_size,
+                ascent: glyphs.ascent,
+                descent: glyphs.descent,
+                runs: glyphs.runs.clone(),
+                len: glyphs.len,
+            };
+            *segment.line = Arc::new(layout);
+        }
     }
 
     /// The blanks at which a row wraps, beside words that are `width` wide.
@@ -617,7 +680,7 @@ impl Source {
             return Strip::default();
         }
         let level = self.order.level_at(range.start);
-        let segments = self.shape(range, false, window);
+        let segments = self.shape_behind(width, range, false, window);
         let room = width_of(&segments);
         let mut strip = Strip::of(&segments);
         if level.is_rtl() != self.order.is_rtl {
@@ -707,7 +770,8 @@ impl Source {
                 let blanks = if is_cut {
                     px(0.)
                 } else {
-                    self.width(words_end..covered.end, window)
+                    let blanks = words_end..covered.end;
+                    width_of(&self.shape_behind(width_of(segments), blanks, false, window))
                 };
                 if self.order.is_rtl {
                     left = -blanks;
@@ -770,12 +834,18 @@ impl Source {
     /// How wide a selected line break is shown, which is as wide as a space.
     fn line_break_width(&self, at: usize, window: &Window) -> Pixels {
         let run = self.run_at(at);
+        (self.space_width(run, window) + run.letter_spacing).max(px(0.))
+    }
+
+    /// How wide a space is without letter spacing.
+    fn space_width(&self, run: &Run, window: &Window) -> Pixels {
         let style = TextRun {
             len: 1,
             ..run.style.clone()
         };
-        let space = shape_segment(" ".into(), None, run, &[style], px(0.), &[], window);
-        space.line.width()
+        let fonts = window.text_system();
+        let line = fonts.shape_line(" ".into(), run.font_size, &[style], None);
+        line.width()
     }
 
     fn width(&self, range: Range<usize>, window: &Window) -> Pixels {

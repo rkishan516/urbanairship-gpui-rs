@@ -32,6 +32,8 @@ pub(super) struct Character {
 pub(super) enum PieceKind {
     LeftToRight,
     RightToLeft,
+    /// Room up to the next stop.
+    Tab,
     /// One character as it looks, such as a bracket between words from right to left or the hyphen
     /// at the end of a row.
     Mark(char),
@@ -41,7 +43,16 @@ impl Order {
     /// `is_rtl` is the direction of the paragraph, as `dir` in a browser.
     pub(super) fn of(text: &str, is_rtl: bool) -> Self {
         let is_simple = !is_rtl && text.chars().all(|it| !is_right_to_left(it));
-        let levels = (!is_simple).then(|| BidiInfo::new(text, Some(base_of(is_rtl))).levels);
+        let levels = (!is_simple).then(|| {
+            let mut levels = BidiInfo::new(text, Some(base_of(is_rtl))).levels;
+            // A tab and the blanks in front of it are in the direction of the paragraph.
+            for (tab, _) in text.match_indices('\t') {
+                let is_blank = |it| bidi_class(it) == BidiClass::WS;
+                let words = text[..tab].trim_end_matches(is_blank);
+                levels[words.len()..=tab].fill(base_of(is_rtl));
+            }
+            levels
+        });
         Self { is_rtl, levels }
     }
 
@@ -54,11 +65,6 @@ impl Order {
     /// The pieces of a part of a line, from left to right on the screen. `styles` are the places
     /// where a style starts, in order. No piece from right to left has more than one.
     pub(super) fn pieces(&self, text: &str, range: Range<usize>, styles: &[usize]) -> Vec<Piece> {
-        let Some(levels) = &self.levels else {
-            let kind = PieceKind::LeftToRight;
-            let level = Level::ltr();
-            return vec![Piece { range, kind, level }];
-        };
         let base = base_of(self.is_rtl);
         let mut words = without_hanging_blanks(&text[range.clone()]);
         if words.len() < range.len() || text[range.end..].starts_with(hangs) {
@@ -69,9 +75,14 @@ impl Order {
         let mut runs: Vec<(Range<usize>, Level)> = Vec::new();
         for (ix, character) in text[range.clone()].char_indices() {
             let at = range.start + ix;
-            let level = if at < words_end { levels[at] } else { base };
+            let level = if at < words_end {
+                self.level_at(at)
+            } else {
+                base
+            };
             let end = at + character.len_utf8();
-            let is_cut = level.is_rtl() && styles.binary_search(&at).is_ok();
+            let is_beside_tab = character == '\t' || text[..at].ends_with('\t');
+            let is_cut = is_beside_tab || level.is_rtl() && styles.binary_search(&at).is_ok();
             match runs.last_mut() {
                 Some((run, last)) if *last == level && !is_cut => run.end = end,
                 _ => runs.push((at..end, level)),
@@ -81,8 +92,13 @@ impl Order {
         let mut pieces = Vec::new();
         for ix in BidiInfo::reorder_visual(&levels) {
             let (run, level) = runs[ix].clone();
-            if level.is_ltr() {
-                let kind = PieceKind::LeftToRight;
+            let is_tab = &text[run.clone()] == "\t";
+            if is_tab || level.is_ltr() {
+                let kind = if is_tab {
+                    PieceKind::Tab
+                } else {
+                    PieceKind::LeftToRight
+                };
                 let range = run;
                 pieces.push(Piece { range, kind, level });
             } else {
@@ -250,7 +266,7 @@ mod tests {
         let pieces = Order::of(text, is_rtl).pieces(text, 0..text.len(), &starts);
         let pieces = pieces.into_iter().map(|piece| match piece.kind {
             PieceKind::Mark(mark) => mark.to_string(),
-            PieceKind::LeftToRight | PieceKind::RightToLeft => text[piece.range].to_owned(),
+            _ => text[piece.range].to_owned(),
         });
         pieces.collect::<Vec<_>>().join("/")
     }
@@ -267,6 +283,11 @@ mod tests {
                 "abc/ /123/ /שלום, טקסט/ /F",
             ),
             ("שלום!", "שלום/!", "!/שלום"),
+            (
+                "a \tשלום \tטקסט",
+                "a /\t/שלום/ /\t/טקסט",
+                "טקסט/\t/ /שלום/\t/ /a",
+            ),
             ("", "", ""),
         ] {
             assert_eq!(shown(text, false), left_to_right, "{text}");

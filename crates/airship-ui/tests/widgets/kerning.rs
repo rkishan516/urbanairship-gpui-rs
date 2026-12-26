@@ -219,6 +219,44 @@ fn letters_before_ellipsis(
     letters.len()
 }
 
+#[test]
+fn a_tab_ends_at_the_stops_of_a_browser() {
+    let mut cx = directwrite();
+    // Where the letters behind the tabs start, and their place in the text.
+    for (text, spacing, wanted) in [
+        ("7\t8\t9", 0., &[(2, 32.), (4, 64.)][..]),
+        ("7\t8\t9", 2., &[(2, 48.), (4, 96.)]),
+        ("abc\td\te", -1., &[(4, 24.), (6, 48.)]),
+        ("\t\tq", 0., &[(2, 64.)]),
+        ("a \t b", 0., &[(4, 36.)]),
+        ("abcdefghij\tk", 0., &[(11, 96.)]),
+        // A stop that is closer than half a space is left out: 3.6 px are enough, 0.9 px are not.
+        ("aaaa\tb", 0., &[(5, 32.)]),
+        ("aaart\tb", 0., &[(6, 64.)]),
+        ("טוב\t12\tעולם", 0., &[(7, 32.), (16, 64.)]),
+    ] {
+        let drawn = DrawnText::default();
+        let text = Text {
+            drawn: drawn.clone(),
+            family: "Times New Roman",
+            spacing,
+            ..plain(text)
+        };
+        let name = format!("{:?} {spacing}", text.text);
+        cx.add_window_view(|_, _| text);
+        for (at, wanted) in wanted {
+            let starts = |x: &f32| {
+                let place = drawn.place_at(point(px(*x), px(5.)));
+                place.and_then(|it| it.under) == Some(*at)
+            };
+            let left = (0..1200).map(|x| x as f32 / 8.).find(starts);
+            let is_near = left.is_some_and(|it| (it - wanted).abs() < 0.3);
+            assert!(is_near, "{name}: {at} at {left:?} for {wanted}");
+        }
+    }
+    cx.quit();
+}
+
 /// The rows of the prose in a box of this width.
 fn rows(cx: &mut TestAppContext, width: f32) -> Vec<&'static str> {
     let text = Text {
