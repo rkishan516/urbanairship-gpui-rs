@@ -6,8 +6,8 @@ use std::fmt::Debug;
 use airship_ui::{FocusScope, InputColors, TextInput};
 use gpui::{
     AppContext, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers, MouseButton,
-    MouseDownEvent, ParentElement, Point, Styled, TestAppContext, VisualTestContext, div, point,
-    px,
+    MouseDownEvent, ParentElement, Point, Styled, TestAppContext, TextAlign, VisualTestContext,
+    div, point, px,
 };
 
 use crate::stage;
@@ -23,10 +23,15 @@ struct Case {
     text: String,
     is_rtl: bool,
     width: f32,
+    align: TextAlign,
+    letter_spacing: f32,
     clicks: Vec<(usize, [f32; 2], usize)>,
+    pressed_at: f32,
+    drags: Vec<(usize, [f32; 2], [usize; 2])>,
     doubles: Vec<(usize, [f32; 2], [usize; 2])>,
     carets: Vec<(usize, usize, f32)>,
     ends: Vec<(usize, [usize; 2])>,
+    keys: Vec<(usize, Vec<Option<usize>>)>,
     selected: Vec<([usize; 2], Vec<Stretch>)>,
 }
 
@@ -53,19 +58,38 @@ fn cases() -> Vec<Case> {
         };
         if kind == "text" {
             let parts: Vec<_> = rest.split('|').collect();
+            let is_rtl = parts[1] == "rtl";
+            let look = parts.get(4).copied().unwrap_or_default();
             cases.push(Case {
-                text: parts[0].replace("\\n", "\n"),
-                is_rtl: parts[1] == "rtl",
+                text: parts[0].replace("\\n", "\n").replace("\\t", "\t"),
+                is_rtl,
                 width: number(parts[2]),
+                align: match look {
+                    "center" => TextAlign::Center,
+                    "right" => TextAlign::Right,
+                    _ if is_rtl => TextAlign::Right,
+                    _ => TextAlign::Left,
+                },
+                letter_spacing: look.strip_prefix("spaced ").map_or(0., number),
                 clicks: Vec::new(),
+                pressed_at: 0.,
+                drags: Vec::new(),
                 doubles: Vec::new(),
                 carets: Vec::new(),
                 ends: Vec::new(),
+                keys: Vec::new(),
                 selected: Vec::new(),
             });
             continue;
         }
         let case = cases.last_mut().expect("a text comes first");
+        let range = |text: &str| split(text, "-").map(|it| number(&it));
+        let mut rest = rest;
+        if kind == "drags" {
+            let (pressed_at, drags) = rest.split_once('>').expect(rest);
+            case.pressed_at = number(pressed_at);
+            rest = drags;
+        }
         for item in rest.split(' ').filter(|it| !it.is_empty()) {
             match kind {
                 "clicks" => {
@@ -73,11 +97,15 @@ fn cases() -> Vec<Case> {
                     let (row, xs) = stretch(&place);
                     case.clicks.push((row, xs, number(&offset)));
                 }
-                "doubles" => {
-                    let [place, range] = split(item, ">");
+                "doubles" | "drags" => {
+                    let [place, selected] = split(item, ">");
                     let (row, xs) = stretch(&place);
-                    let range = split(&range, "-").map(|it| number(&it));
-                    case.doubles.push((row, xs, range));
+                    let into = if kind == "drags" {
+                        &mut case.drags
+                    } else {
+                        &mut case.doubles
+                    };
+                    into.push((row, xs, range(&selected)));
                 }
                 "carets" => {
                     let [offset, place] = split(item, ">");
@@ -90,11 +118,15 @@ fn cases() -> Vec<Case> {
                     let ends = split(&ends, "/").map(|it| number(&it));
                     case.ends.push((number(&row), ends));
                 }
+                "keys" => {
+                    let [offset, places] = split(item, ">");
+                    let places = places.split('/').map(|it| it.parse().ok()).collect();
+                    case.keys.push((number(&offset), places));
+                }
                 "selected" => {
-                    let [range, areas] = split(item, ">");
-                    let range = split(&range, "-").map(|it| number(&it));
+                    let [selected, areas] = split(item, ">");
                     case.selected
-                        .push((range, areas.split(',').map(stretch).collect()));
+                        .push((range(&selected), areas.split(',').map(stretch).collect()));
                 }
                 _ => panic!("{line}"),
             }
@@ -113,7 +145,7 @@ impl Case {
         &self,
         cx: &'a mut TestAppContext,
     ) -> (Entity<TextInput>, &'a mut VisualTestContext) {
-        let is_multi_line = self.width < 200.;
+        let is_multi_line = self.width < 200. || self.text.contains('\t');
         let (stage, cx) = stage(
             cx,
             |window, cx| {
@@ -138,9 +170,10 @@ impl Case {
             },
         );
         let input = stage.read_with(cx, |stage, _| stage.state.clone());
-        let (width, is_rtl) = (self.width, self.is_rtl);
+        let (width, align) = (self.width, self.align);
         input.update(cx, |input, cx| {
-            input.set_rtl(is_rtl, cx);
+            input.set_rtl(self.is_rtl, cx);
+            input.set_letter_spacing(px(self.letter_spacing), cx);
             input.set_style(
                 |style| {
                     let style = style.w(px(width)).h(px(ROW * 8.));
@@ -149,7 +182,7 @@ impl Case {
                     } else {
                         style.h(px(ROW))
                     };
-                    if is_rtl { style.text_right() } else { style }
+                    style.text_align(align)
                 },
                 cx,
             );
@@ -260,25 +293,25 @@ fn a_double_click_selects_what_it_selects_in_edge() {
 }
 
 #[test]
-fn a_drag_selects_up_to_the_place_that_edge_takes() {
+fn a_drag_selects_what_it_selects_in_edge() {
     compare(|case, input, cx| {
         let mut wrong = Vec::new();
-        let (_, [first, last], from) = case.clicks[case.clicks.len() / 3];
-        cx.simulate_mouse_down(
-            at(case.clicks[case.clicks.len() / 3].0, (first + last) / 2.),
-            MouseButton::Left,
-            Modifiers::none(),
-        );
-        for (row, [first, last], to) in &case.clicks {
-            if first == last {
-                continue;
-            }
-            let x = (first + last) / 2.;
-            cx.simulate_mouse_move(at(*row, x), MouseButton::Left, Modifiers::none());
-            cx.run_until_parked();
-            let (found, wanted) = (selection(input, cx), [from.min(*to), from.max(*to)]);
-            if found != wanted {
-                wrong.push(format!("row {row} x {x}: {found:?}, not {wanted:?}"));
+        for (row, [first, last], wanted) in &case.drags {
+            let is_one = first == last;
+            for x in [first, last].into_iter().skip(is_one.into()) {
+                let mut drag = |x: f32| {
+                    let from = at(0, case.pressed_at);
+                    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+                    cx.simulate_mouse_move(at(*row, x), MouseButton::Left, Modifiers::none());
+                    cx.simulate_mouse_up(at(*row, x), MouseButton::Left, Modifiers::none());
+                    cx.run_until_parked();
+                    selection(input, cx)
+                };
+                // The edge between two letters can be up to this far away.
+                if [0., 2., -2.].iter().all(|by| drag(x + by) != *wanted) {
+                    let found = drag(*x);
+                    wrong.push(format!("row {row} x {x}: {found:?}, not {wanted:?}"));
+                }
             }
         }
         wrong
@@ -343,6 +376,37 @@ fn home_and_end_go_where_they_go_in_edge() {
                     if found != [*wanted; 2] {
                         wrong.push(format!("row {row} {key} {press}: {found:?}, not {wanted}"));
                     }
+                }
+            }
+        }
+        wrong
+    });
+}
+
+#[test]
+fn keys_go_where_they_go_in_edge() {
+    let keys = [
+        "home",
+        "end",
+        "left",
+        "right",
+        "up",
+        "down",
+        "ctrl-left",
+        "ctrl-right",
+    ];
+    compare(|case, input, cx| {
+        let mut wrong = Vec::new();
+        for (from, places) in &case.keys {
+            for (key, wanted) in keys.iter().zip(places) {
+                let Some(wanted) = wanted else {
+                    continue;
+                };
+                select(input, [*from; 2], cx);
+                cx.simulate_keystrokes(key);
+                let found = selection(input, cx);
+                if found != [*wanted; 2] {
+                    wrong.push(format!("{key} from {from}: {found:?}, not {wanted}"));
                 }
             }
         }

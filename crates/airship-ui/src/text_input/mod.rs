@@ -8,6 +8,7 @@ mod cells;
 mod element;
 mod ime;
 mod layout;
+mod runs;
 mod words;
 
 use std::{ops::Range, rc::Rc, time::Duration};
@@ -480,7 +481,12 @@ impl TextInput {
         let offset = place.offset;
         let unit = self.unit_at(offset, selecting.by);
         let from = selecting.from.clone();
-        if unit.start < from.start {
+        if selecting.by == Granularity::Grapheme {
+            let layout = self.current_layout();
+            let (from, to) =
+                layout.map_or((from.start, offset), |it| it.dragged(from.start, place));
+            self.buffer.select(from, to);
+        } else if unit.start < from.start {
             self.buffer.select(from.end, unit.start);
         } else {
             self.buffer.select(from.start, unit.end.max(from.end));

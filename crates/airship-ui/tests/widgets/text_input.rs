@@ -894,6 +894,8 @@ fn a_frame_costs_the_same_with_all_of_a_long_text_selected(cx: &mut TestAppConte
 fn the_line_under_a_text_stays_under_its_letters(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, true);
     let text = "quiet boats and lanterns quiet boats and lanterns";
+    // How wide the test platform draws one.
+    const BLANK: f32 = 6.;
     input.update(cx, |input, cx| {
         input.set_style(|style| style.h(px(60.)).underline().text_center(), cx);
         input.set_selected_text(Some(gpui::white()), cx);
@@ -920,10 +922,12 @@ fn the_line_under_a_text_stays_under_its_letters(cx: &mut TestAppContext) {
                 (from.min(a), to.max(b))
             });
             assert!((from - left).abs() < 1., "{keys} {row}: {from}, not {left}");
-            // The text is in the middle.
+            // The words are in the middle, and the line goes on under the blank after them, as in
+            // Edge.
+            let blank = if row == 0 { BLANK } else { 0. };
             assert!(
-                (to - (200. - left)).abs() < 1.,
-                "{keys} {row}: ends at {to}"
+                (to - blank - (200. - left)).abs() < 1.,
+                "{keys} {row}: from {left} to {to}"
             );
         }
     }
