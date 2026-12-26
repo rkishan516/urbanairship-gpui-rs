@@ -264,15 +264,15 @@ impl Flow {
         };
         let last = broken.len().saturating_sub(1);
         for (ix, row) in broken.into_iter().enumerate() {
-            let (segments, blanks) = if truncated && ix == last {
-                let segments = source.shape_truncated(row.range.clone(), width, window);
-                (segments, Strip::default())
+            if truncated && ix == last {
+                let segments = source.shape(row.range.clone(), false, window);
+                flow.push(source, row, segments, Strip::default(), window);
+                flow.truncate(source, width, window);
             } else {
                 let segments = source.shape(row.words.clone(), !row.ends_line, window);
                 let blanks = source.blanks_after(&row, width_of(&segments), window);
-                (segments, blanks)
-            };
-            flow.push(source, row, segments, blanks, window);
+                flow.push(source, row, segments, blanks, window);
+            }
         }
         if let Some(height) = height {
             let above = ((height - flow.size.height) / 2.).max(px(0.));
@@ -318,6 +318,24 @@ impl Flow {
         });
         self.size.height += height;
         self.size.width = self.size.width.max(shaped).max(row.width);
+    }
+
+    /// Ends the last row with an ellipsis. Like in a browser, its height and its marks stay those
+    /// of the whole row.
+    fn truncate(&mut self, source: &Source, width: Option<Pixels>, window: &Window) {
+        let Some(row) = self.rows.last_mut() else {
+            return;
+        };
+        row.segments = source.truncated(std::mem::take(&mut row.segments), width, window);
+        let shown = width_of(&row.segments);
+        if self.is_rtl {
+            let moved = shown - row.width;
+            row.marks
+                .iter_mut()
+                .for_each(|it| it.bounds.origin.x += moved);
+        }
+        row.width = shown;
+        self.size.width = self.size.width.max(shown);
     }
 
     pub(super) fn align(&mut self, align: TextAlign, width: Pixels) {
@@ -517,7 +535,8 @@ impl Flow {
                 }
             }
             let words = shown().map(|(range, segment)| {
-                let line = source.recolored(segment, range.start, color, window);
+                let (text, layout) = (segment.line.text.clone(), Arc::clone(&segment.line));
+                let line = source.styled(text, range.start, layout, Some(color), window);
                 (row.baseline_of(segment), line)
             });
             found.push(SelectedRow {
@@ -720,43 +739,117 @@ impl Source {
         strip
     }
 
-    /// Shapes the longest start of `range` that leaves room for an ellipsis.
-    fn shape_truncated(
+    /// As much of a row as leaves room for an ellipsis, and the ellipsis. Like a browser, it cuts
+    /// the row as it is on the screen, and never the first letter.
+    fn truncated(
         &self,
-        range: Range<usize>,
+        mut row: Vec<Segment>,
         width: Option<Pixels>,
         window: &Window,
     ) -> Vec<Segment> {
-        let mut kept = self.trim_end(range);
-        loop {
-            let mut segments = self.shape(kept.clone(), false, window);
-            let x = width_of(&segments);
-            let run = self.run_at(kept.end.saturating_sub(1).max(kept.start));
-            let style = TextRun {
-                len: ELLIPSIS.len(),
-                ..run.style.clone()
-            };
-            let run = &Run {
-                letter_spacing: px(0.),
-                ..run.clone()
-            };
-            let mut ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], x, &[], window);
-            let room = ellipsis.line.width();
-            let fits = width.is_none_or(|width| x + room <= width + TOLERANCE);
-            if fits || kept.is_empty() {
-                if self.order.is_rtl {
-                    ellipsis.x = px(0.);
-                    segments.iter_mut().for_each(|it| it.x += room);
-                    segments.insert(0, ellipsis);
-                } else {
-                    segments.push(ellipsis);
-                }
-                return segments;
-            }
-            let last = self.text[kept.clone()].graphemes(true).next_back();
-            kept.end -= last.map_or(0, str::len);
-            kept = self.trim_end(kept);
+        let run = &Run {
+            letter_spacing: px(0.),
+            ..self.block.clone()
+        };
+        let style = TextRun {
+            len: ELLIPSIS.len(),
+            ..run.style.clone()
+        };
+        let ellipsis = shape_segment(ELLIPSIS.into(), None, run, &[style], px(0.), &[], window);
+        let limit = width.map(|width| width - ellipsis.line.width() + TOLERANCE);
+        let is_rtl = self.order.is_rtl;
+        if is_rtl {
+            row.reverse();
         }
+        let mut used = px(0.);
+        let mut kept = Vec::new();
+        for segment in row {
+            let room = limit.map(|limit| limit - used);
+            let whole = segment.line.width();
+            if room.is_none_or(|room| whole <= room) {
+                used += whole;
+                kept.push(segment);
+                continue;
+            }
+            let room = room.unwrap_or_default();
+            kept.extend(self.cut(segment, room, kept.is_empty(), window));
+            break;
+        }
+        kept.push(ellipsis);
+        if is_rtl {
+            kept.reverse();
+        }
+        let mut x = px(0.);
+        for segment in &mut kept {
+            segment.x = x;
+            x += segment.line.width();
+        }
+        kept
+    }
+
+    /// The characters of a segment that fit into `room`, from where the paragraph starts. They
+    /// keep their shapes, which can join them to the next one.
+    fn cut(
+        &self,
+        segment: Segment,
+        room: Pixels,
+        keeps_one: bool,
+        window: &Window,
+    ) -> Option<Segment> {
+        let is_rtl = self.order.is_rtl;
+        let whole = segment.line.width();
+        let strip = Strip::of(std::slice::from_ref(&segment));
+        let sides = strip.sides.iter().map(|side| {
+            if is_rtl {
+                segment.x + whole - side.0
+            } else {
+                side.1 - segment.x
+            }
+        });
+        let mut characters: Vec<_> = strip.characters.iter().zip(sides).collect();
+        if is_rtl {
+            characters.reverse();
+        }
+        let fitting = characters.iter().take_while(|it| it.1 <= room).count();
+        characters.truncate(fitting.max(usize::from(keeps_one)));
+        let width = characters.last()?.1;
+        let start = characters.iter().map(|it| it.0.range.start).min()?;
+        let end = characters.iter().map(|it| it.0.range.end).max()?;
+        if characters.len() == strip.characters.len() {
+            return Some(segment);
+        }
+
+        let from = start - segment.range.as_ref()?.start;
+        let part = from..from + (end - start);
+        let moved = if is_rtl { whole - width } else { px(0.) };
+        let placed: &Arc<LineLayout> = &segment.line;
+        let runs = placed.runs.iter().map(|run| {
+            let glyphs = run.glyphs.iter().filter(|it| part.contains(&it.index));
+            let glyphs = glyphs.cloned().map(|mut glyph| {
+                glyph.index -= from;
+                glyph.position.x -= moved;
+                glyph
+            });
+            ShapedRun {
+                font_id: run.font_id,
+                glyphs: glyphs.collect(),
+            }
+        });
+        let layout = LineLayout {
+            font_size: placed.font_size,
+            width,
+            ascent: placed.ascent,
+            descent: placed.descent,
+            runs: runs.collect(),
+            len: part.len(),
+        };
+        let text = SharedString::from(segment.line.text[part].to_owned());
+        let line = self.styled(text, start, Arc::new(layout), None, window);
+        Some(Segment {
+            range: Some(start..end),
+            line,
+            ..segment
+        })
     }
 
     /// The marks of a row of these segments. Like a browser, a mark is as high as its
@@ -775,7 +868,6 @@ impl Source {
         let shown: Vec<_> = shown.collect();
         let words_end = shown.iter().map(|(range, _)| range.end).max();
         let words_end = words_end.unwrap_or(row.start);
-        let is_cut = shown.len() < segments.len();
         let mark_in = |(extent, mark): &(Range<usize>, Mark)| {
             let covered = overlap(extent, &row)?;
             let parts = shown.iter().filter_map(|(_, segment)| {
@@ -788,12 +880,9 @@ impl Source {
                 (a.0.min(b.0), a.1.max(b.1), largest)
             })?;
             if covered.end > words_end {
-                let blanks = if is_cut {
-                    px(0.)
-                } else {
-                    let blanks = words_end..covered.end;
-                    width_of(&self.shape_behind(width_of(segments), blanks, false, window))
-                };
+                let blanks = words_end..covered.end;
+                let blanks = self.shape_behind(width_of(segments), blanks, false, window);
+                let blanks = width_of(&blanks);
                 if self.order.is_rtl {
                     left = -blanks;
                 } else {
@@ -824,31 +913,30 @@ impl Source {
         self.marks.iter().filter_map(mark_in).collect()
     }
 
-    /// The words of `segment` in one colour. GPUI shapes text anew where its colour changes, so
-    /// the letters take their places from the segment.
-    fn recolored(
+    /// Text of the source from `start` on with its letters at the places of `layout`. GPUI shapes
+    /// text anew where its colour changes, which would move them.
+    fn styled(
         &self,
-        segment: &Segment,
+        text: SharedString,
         start: usize,
-        color: Hsla,
+        layout: Arc<LineLayout>,
+        color: Option<Hsla>,
         window: &Window,
     ) -> ShapedLine {
-        let covered = start..start + segment.line.len();
+        let covered = start..start + text.len();
         let styles = self.runs.iter().filter_map(|run| {
             let len = overlap(&run.range, &covered)?.len();
             let style = TextRun {
                 len,
-                color,
+                color: color.unwrap_or(run.style.color),
                 ..run.style.clone()
             };
             Some(style)
         });
         let styles: Vec<_> = styles.collect();
-        let text = segment.line.text.clone();
-        let size = segment.line.font_size;
+        let size = layout.font_size;
         let mut line = window.text_system().shape_line(text, size, &styles, None);
-        let placed: &Arc<LineLayout> = &segment.line;
-        *line = placed.clone();
+        *line = layout;
         line
     }
 

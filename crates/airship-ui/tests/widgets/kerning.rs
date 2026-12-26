@@ -210,6 +210,7 @@ fn letters_before_ellipsis(
         |_, _| (text, spacing, width, shown),
         |(text, spacing, width, shown), _, _| {
             let text = RichText::new("text", [TextSpan::new(*text, SpanStyle::default())])
+                .right_to_left(text.starts_with('\u{628}'))
                 .letter_spacing(px(*spacing))
                 .max_lines(1)
                 .track_text(shown);
@@ -221,6 +222,27 @@ fn letters_before_ellipsis(
     let mut letters: Vec<_> = (0..100).filter_map(under).collect();
     letters.dedup();
     letters.len()
+}
+
+#[test]
+fn an_ellipsis_leaves_what_a_browser_leaves() {
+    let mut cx = directwrite();
+    for (text, width, wanted) in [
+        ("tea pot tea pot", 38., 3),
+        ("tea pot tea pot", 40., 4),
+        ("ab  cd   ef  gh  ij", 37., 3),
+        ("ab  cd   ef  gh  ij", 42., 4),
+        ("ab\tcd\tef\tgh", 50., 3),
+        // The first letter stays also where the ellipsis has no room behind it.
+        ("mimimimimimi", 20., 1),
+        // Letters in front of the ellipsis keep the form that joins them to the next.
+        ("\u{628}".repeat(20).leak(), 30., 3),
+        ("\u{628}".repeat(20).leak(), 37., 5),
+    ] {
+        let letters = letters_before_ellipsis(&mut cx, text, 0., width);
+        assert_eq!(letters, wanted, "{text:?} in {width}");
+    }
+    cx.quit();
 }
 
 #[test]
