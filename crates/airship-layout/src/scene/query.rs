@@ -14,7 +14,9 @@ use crate::model::{ActionsPayload, AirshipLayout, EventKind, NodeId, View, ViewK
 /// Where the user is in a pager.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagerPosition {
-    /// The page that shows, counted into `Pager::items`.
+    /// The page that shows, counted into `Pager::items`. Pagers with the same
+    /// identifier turn together, so it can lie past the end of a shorter one,
+    /// which then shows nothing.
     pub page: usize,
     /// How many pages come before it on the path.
     pub index: usize,
@@ -230,8 +232,13 @@ impl SceneState {
 
     /// The country chosen in an SMS input, counted into `TextInput::locales`.
     pub fn sms_locale(&self, node: NodeId) -> usize {
+        let count = match self.view(node).map(|it| &it.kind) {
+            Some(ViewKind::TextInput(it)) => it.locales.len(),
+            _ => 0,
+        };
         match self.input(node).map(|(_, field)| &field.input) {
-            Some(Input::Sms { locale, .. }) => *locale,
+            // Another input of the same name may have more countries.
+            Some(Input::Sms { locale, .. }) if *locale < count => *locale,
             _ => 0,
         }
     }
@@ -273,7 +280,8 @@ impl SceneState {
     /// pager itself and for its indicators. `None` outside a controller, where
     /// a pager shows its first page.
     pub fn pager(&self, node: NodeId) -> Option<PagerPosition> {
-        let pager = &self.pagers[self.nodes.get(&node)?.scope.pager?];
+        let index = self.nodes.get(&node)?.scope.pager?;
+        let pager = self.state_of_pager(index);
         Some(PagerPosition {
             page: pager.page()?,
             index: pager.position,
@@ -281,9 +289,9 @@ impl SceneState {
             durations: pager
                 .path
                 .iter()
-                .map(|it| pager.pages[*it].duration())
+                .map(|it| self.pagers[index].duration(*it))
                 .collect(),
-            progress: pager.progress(),
+            progress: self.page_progress(index),
             can_go_next: pager.has_next(),
             can_go_previous: pager.has_previous(),
             is_paused: pager.is_paused,

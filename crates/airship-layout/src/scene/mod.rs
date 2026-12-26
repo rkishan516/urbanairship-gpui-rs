@@ -46,10 +46,10 @@ pub use query::{PagerPosition, VideoPlayback};
 use async_view::AsyncView;
 use context::PredicateContext;
 use field::Field;
-use form::Form;
+use form::{Form, FormView};
 use opening::Opening;
 use outcome::{Origin, Step, Work};
-use pager::Pager;
+use pager::{Pager, PagerState};
 use tree::{Node, Scope};
 use variables::Variables;
 use video::Videos;
@@ -70,8 +70,15 @@ pub struct SceneState {
     /// The first entry is the state that exists outside all controllers.
     variables: Vec<Variables>,
     forms: Vec<Form>,
+    form_views: Vec<FormView>,
     fields: Vec<Field>,
+    /// One for each controller.
     pagers: Vec<Pager>,
+    /// One for each identifier of a pager.
+    pager_states: Vec<PagerState>,
+    /// The pagers in the order in which the Web SDK gets to know them: one
+    /// inside another comes first.
+    pager_order: Vec<usize>,
     videos: Videos,
     async_views: Vec<AsyncView>,
     /// Current width of each grid, once it is laid out.
@@ -93,8 +100,14 @@ pub struct SceneState {
     life: Life,
     opening: Option<Opening>,
     next_request: u64,
+    /// The state of the pager whose page was viewed last, if it has a name.
     latest_pager: Option<usize>,
+    /// The state of the pager that was switched on first. It stays the first when
+    /// it is switched off.
+    first_pager: Option<usize>,
     latest_form: Option<usize>,
+    /// The forms that were ever switched on. One that comes back moves to the end.
+    built_forms: Vec<usize>,
     /// Whether the app's model that reads text can be used. `None` until the
     /// host says that it has one.
     text_inference: Option<bool>,
@@ -102,9 +115,9 @@ pub struct SceneState {
     queue: VecDeque<Work>,
     /// How much more work the event may lead to.
     steps_left: usize,
-    /// Views of pages that completed their pager. The web SDK reports them
-    /// after everything else that happens right now.
-    completing_views: Vec<(PageView, Origin)>,
+    /// Views of pages of completed pagers, with the state of the pager. The web
+    /// SDK reports them after everything else that happens right now.
+    completing_views: Vec<(usize, PageView, Origin)>,
     effects: Vec<SceneEffect>,
 }
 
@@ -115,8 +128,8 @@ enum Life {
     Leaving {
         resolution: Resolution,
         cause: Cause,
-        /// The end of the exit, if the layout says how long that takes.
-        until: Option<Duration>,
+        /// The end of the exit on the web. The host can say so a little later.
+        until: Duration,
     },
     Over,
 }
@@ -153,8 +166,11 @@ impl SceneState {
             nodes: HashMap::new(),
             variables: vec![Variables::default()],
             forms: Vec::new(),
+            form_views: Vec::new(),
             fields: Vec::new(),
             pagers: Vec::new(),
+            pager_states: Vec::new(),
+            pager_order: Vec::new(),
             videos: Videos::default(),
             async_views: Vec::new(),
             grids: Vec::new(),
@@ -171,7 +187,9 @@ impl SceneState {
             opening: Some(Opening::default()),
             next_request: 0,
             latest_pager: None,
+            first_pager: None,
             latest_form: None,
+            built_forms: Vec::new(),
             text_inference: None,
             queue: VecDeque::new(),
             steps_left: MAX_STEPS,
@@ -216,9 +234,7 @@ impl SceneState {
         if is_heard {
             self.run_to_rest();
             self.refresh_built_pages();
-            for (view, origin) in std::mem::take(&mut self.completing_views) {
-                self.report(Report::PageViewed(view), &origin);
-            }
+            self.report_completing_views();
         }
         std::mem::take(&mut self.effects)
     }
@@ -310,7 +326,7 @@ impl SceneState {
         }
         self.retry_async_views();
         let waiting = self.queue.len();
-        for pager in 0..self.pagers.len() {
+        for pager in self.pagers_in_turn() {
             self.advance_pager(pager, elapsed);
         }
         self.is_page_clock = self.queue.len() > waiting;
@@ -377,7 +393,8 @@ impl SceneState {
             // All that follows sees the new contexts, so they alone are no
             // reason for another pass.
             self.refresh_contexts();
-            let mut has_changed = self.refresh_pagers();
+            let mut has_changed = self.refresh_registrations();
+            has_changed |= self.refresh_pagers();
             has_changed |= self.refresh_checks();
             has_changed |= self.refresh_forms();
             has_changed |= self.refresh_inferences();
@@ -438,7 +455,7 @@ impl SceneState {
         for context in &self.contexts {
             context.state.hash(&mut hasher);
         }
-        for pager in &self.pagers {
+        for pager in &self.pager_states {
             pager.place().hash(&mut hasher);
         }
         hasher.finish()
@@ -449,13 +466,10 @@ impl SceneState {
         if self.first_displayed_at.is_none() {
             return false;
         }
-        let mut has_changed = false;
-        for pager in 0..self.pagers.len() {
-            has_changed |= self.refresh_page(pager);
-        }
+        let mut has_changed = self.refresh_pages();
         // The pages around a form are reported before it.
         if self.queue.is_empty() && !self.has_page_to_start() {
-            has_changed |= self.refresh_displayed_forms(None);
+            has_changed |= self.refresh_displayed_forms();
         }
         for view in 0..self.async_views.len() {
             let it = &self.async_views[view];
@@ -473,9 +487,7 @@ impl SceneState {
             self.life = Life::Leaving {
                 resolution,
                 cause: self.cause,
-                until: self
-                    .stated_exit()
-                    .map(|exit| self.clock.saturating_add(exit)),
+                until: self.clock.saturating_add(self.exit_duration()),
             };
             self.effects.push(SceneEffect::Dismiss { cancel });
         }
@@ -511,8 +523,8 @@ impl SceneState {
             display_time: self.clock.saturating_sub(self.displayed_at),
         };
         self.report(report, &origin);
-        for pager in 0..self.pagers.len() {
-            if let Some(summary) = self.pagers[pager].summary(self.clock) {
+        for pager in 0..self.pager_states.len() {
+            if let Some(summary) = self.pager_states[pager].summary(self.clock) {
                 self.report(summary, &origin);
             }
         }
@@ -525,12 +537,15 @@ impl SceneState {
     }
 
     fn layout_context(&self, origin: &Origin) -> LayoutContext {
-        let pager = origin.scope.pager.or(self.latest_pager);
         LayoutContext {
             cause: self.cause,
-            pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
+            // The page that was viewed last, also when the report comes from
+            // another pager.
+            pager: self
+                .latest_pager
+                .and_then(|it| self.pager_states[it].report_context(self.clock)),
             button_identifier: origin.button.clone(),
-            form: self.latest_form.map(|it| self.form_context(it)),
+            form: self.latest_form.and_then(|it| self.form_context(it)),
         }
     }
 

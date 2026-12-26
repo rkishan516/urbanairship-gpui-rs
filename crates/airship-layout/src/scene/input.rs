@@ -50,23 +50,36 @@ impl SceneState {
             return;
         };
         if edit(&mut self.fields[index].input) {
-            self.field_changed(index);
+            self.field_changed(index, node);
         }
     }
 
-    fn field_changed(&mut self, index: usize) {
+    /// Which of the inputs of a field `node` belongs to.
+    fn field_view(&self, field: usize, node: NodeId) -> usize {
+        let views = &self.fields[field].views;
+        let mut around = self.up_from(node);
+        around
+            .find_map(|node| views.iter().position(|it| it.node == node))
+            .unwrap_or_default()
+    }
+
+    /// The user answered with the input `node`.
+    fn field_changed(&mut self, index: usize, node: NodeId) {
         let now = self.clock;
+        let used = self.field_view(index, node);
         let field = &mut self.fields[index];
+        field.take_rule(used);
         field.is_edited = true;
         field.plan_check(now);
         field.plan_inference(self.text_inference, now);
-        let (node, form) = (field.node, field.scope.form);
+        let form = field.form;
         let is_text = field.input.text().is_some();
-        let on_edit = field.validation.on_edit.clone();
+        let on_edit = field.rule.validation.on_edit.clone();
+        let node = field.views[used].node;
         if let Some(form) = form {
+            self.take_mode(node);
             self.forms[form].input_changed(is_text, now);
         }
-        let Some(node) = node else { return };
         let Some(view) = self.nodes.get(&node).map(|it| it.view.clone()) else {
             return;
         };
@@ -127,15 +140,22 @@ impl SceneState {
         let Some(field) = self.nodes.get(&node).and_then(|it| it.field) else {
             return;
         };
+        let used = self.field_view(field, node);
         let field = &mut self.fields[field];
+        let count = match &self.nodes.get(&node).map(|it| &it.view.kind) {
+            Some(ViewKind::TextInput(it)) => it.locales.len(),
+            _ => 0,
+        };
+        if index >= count {
+            return;
+        }
+        field.take_rule(used);
         match &mut field.input {
-            Input::Sms {
-                locales, locale, ..
-            } if index < locales.len() && *locale != index => *locale = index,
+            Input::Sms { locale, .. } if *locale != index => *locale = index,
             _ => return,
         }
         field.plan_check(self.clock);
-        if let Some(form) = field.scope.form {
+        if let Some(form) = field.form {
             self.forms[form].input_changed(false, self.clock);
         }
     }

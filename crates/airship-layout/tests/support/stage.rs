@@ -19,16 +19,18 @@ pub struct Stage {
 }
 
 pub fn layout(view: Value) -> AirshipLayout {
-    layout_with(json!({}), view)
+    layout_with("modal", json!({}), view)
 }
 
-fn layout_with(transition: Value, view: Value) -> AirshipLayout {
+fn layout_with(presentation: &str, transition: Value, view: Value) -> AirshipLayout {
     let layout = AirshipLayout::from_value(json!({
         "version": 1,
         "presentation": {
-            "type": "modal",
+            "type": presentation,
+            "embedded_id": "slot",
             "default_placement": {
                 "size": { "width": "100%", "height": "100%" }, "transition": transition,
+                "position": { "horizontal": "center", "vertical": "top" },
             },
         },
         "view": view,
@@ -84,7 +86,11 @@ impl Stage {
     }
 
     pub fn with_transition(transition: Value, view: Value) -> Self {
-        let layout = Arc::new(layout_with(transition, view));
+        Self::presented("modal", transition, view)
+    }
+
+    pub fn presented(presentation: &str, transition: Value, view: Value) -> Self {
+        let layout = Arc::new(layout_with(presentation, transition, view));
         Self {
             scene: SceneState::new(layout, Environment::default(), "seed"),
             effects: Vec::new(),

@@ -6,7 +6,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use super::field::{Field, FieldStatus, Input};
+use super::field::{Field, FieldStatus, Input, name_or_undefined};
 use super::outcome::{Origin, PendingTap};
 use super::protocol::{AttributeChange, ChannelRegistration, SceneEffect};
 use super::tree::Scope;
@@ -18,29 +18,58 @@ use crate::report::{
     AnswerDetail, Cause, FormAnswer, FormContext, FormInfo, FormResult, Registered, Report,
 };
 
+/// The controllers with one identifier are one form, wherever they are. All but
+/// the way of validating is that of the first of them.
 #[derive(Debug, Clone)]
 pub(super) struct Form {
+    /// The first controller.
     pub node: NodeId,
+    /// The form around the first controller, which precedes this one.
     pub parent: Option<usize>,
+    /// Empty for a form without one.
     identifier: String,
     kind: FormKind,
     response_type: Option<String>,
-    pub is_child: bool,
+    /// That of the controller around the input or button that was used last.
     pub mode: ValidationMode,
     overrides: RegistrationOverrides,
     pub status: FormStatus,
+    /// The controller around the button that handed it in, as position in
+    /// `SceneState::form_views`. Whether the form reports, or leaves its answers
+    /// to the form around it, goes by that.
+    sent_from: Option<usize>,
     /// The fields that count at the moment. See `is_active`.
     pub active: Vec<usize>,
-    /// Those of them that are not switched off. Only these run the signals of a
+    /// Their inputs that are not switched off. Only these run the signals of a
     /// validation.
-    listening: Vec<usize>,
+    listening: Vec<Listener>,
     /// When the second of the validation in progress began, see `restart_validations`.
     asked_at: Duration,
     /// The taps that go on once the form is valid.
     waiting: Vec<PendingTap>,
-    /// Whether it is switched on and has a field. Airship hears of it each time
+}
+
+/// One controller of a form.
+#[derive(Debug, Clone)]
+pub(super) struct FormView {
+    node: NodeId,
+    form: usize,
+    /// The controller around it, as position in `SceneState::form_views`.
+    outer: Option<usize>,
+    is_child: bool,
+    mode: ValidationMode,
+    info: FormInfo,
+    is_built: bool,
+    /// Whether it is switched on and has an input. Airship hears of it each time
     /// that this comes true.
     is_displayed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Listener {
+    field: usize,
+    /// Position in `Field::views`.
+    view: usize,
 }
 
 /// Who reads a form result.
@@ -91,29 +120,19 @@ impl Form {
             identifier: controller.identifier.clone(),
             kind: controller.kind.clone(),
             response_type: controller.response_type.clone(),
-            is_child: controller.is_child() && parent.is_some(),
             mode: controller.validation_mode,
             overrides: controller.registration_overrides.clone(),
             status: FormStatus::PendingValidation,
+            sent_from: None,
             active: Vec::new(),
             listening: Vec::new(),
             asked_at: Duration::ZERO,
             waiting: Vec::new(),
-            is_displayed: false,
         }
     }
 
-    /// How events name the form. The Web SDK goes by the response type alone,
-    /// whatever the type of the view is.
     pub fn info(&self) -> FormInfo {
-        FormInfo {
-            identifier: self.identifier.clone(),
-            form_type: match self.response_type.as_deref() {
-                Some("nps") => "nps",
-                _ => "form",
-            },
-            response_type: self.response_type.clone(),
-        }
+        info(&self.identifier, self.response_type.as_ref())
     }
 
     /// An immediate form validates itself while the user types. Any other
@@ -129,17 +148,88 @@ impl Form {
     }
 }
 
+/// How events name a form. The Web SDK goes by the response type alone, whatever
+/// the type of the view is.
+fn info(identifier: &str, response_type: Option<&String>) -> FormInfo {
+    FormInfo {
+        identifier: identifier.to_owned(),
+        form_type: match response_type.map(String::as_str) {
+            Some("nps") => "nps",
+            _ => "form",
+        },
+        response_type: response_type.cloned(),
+    }
+}
+
 impl SceneState {
+    /// Adds the controller `node`, and its form unless that is known already.
+    pub(super) fn add_form(
+        &mut self,
+        node: NodeId,
+        controller: &FormController,
+        parent: Option<NodeId>,
+        outer: Scope,
+    ) -> usize {
+        let name = &controller.identifier;
+        let known = self.forms.iter().position(|it| it.identifier == *name);
+        let form = known.unwrap_or_else(|| {
+            self.forms.push(Form::new(node, controller, outer.form));
+            self.forms.len() - 1
+        });
+        self.form_views.push(FormView {
+            node,
+            form,
+            outer: parent.and_then(|it| self.form_view_around(it)),
+            is_child: controller.is_child() && outer.form.is_some(),
+            mode: controller.validation_mode,
+            info: info(name, controller.response_type.as_ref()),
+            is_built: false,
+            is_displayed: false,
+        });
+        // A form is no answer of its own, nor of one that is an answer of it.
+        if let Some(outer_form) = outer.form
+            && controller.is_child()
+            && !self.holds(form, outer_form)
+        {
+            let field = Field::for_child_form(name, node, form, outer);
+            self.add_field(field, parent);
+        }
+        form
+    }
+
+    fn holds(&self, form: usize, other: usize) -> bool {
+        let is_in = |field: &Field| match field.input {
+            Input::ChildForm(child) => field.form == Some(form) && self.holds(child, other),
+            _ => false,
+        };
+        form == other || self.fields.iter().any(is_in)
+    }
+
+    /// The innermost form controller that `node` is or is in.
+    pub(super) fn form_view_around(&self, node: NodeId) -> Option<usize> {
+        let mut around = self.up_from(node);
+        around.find_map(|node| self.form_views.iter().position(|it| it.node == node))
+    }
+
+    /// Validates the form around `node` the way its controller there asks for.
+    pub(super) fn take_mode(&mut self, node: NodeId) {
+        if let Some(view) = self.form_view_around(node) {
+            let FormView { form, mode, .. } = self.form_views[view];
+            self.forms[form].mode = mode;
+        }
+    }
+
     /// Whether a field counts. Fields that were never switched on and fields on
     /// pages that the user has not reached do not, and neither do child forms
     /// before they are submitted.
     fn is_active(&self, index: usize) -> bool {
         let field = &self.fields[index];
-        let is_there = match field.input {
-            Input::ChildForm(form) => self.forms[form].status == FormStatus::Submitted,
-            _ => field.has_joined,
+        let sent_from = match field.input {
+            Input::ChildForm(form) => self.sent_from(form).map(|it| it.node),
+            _ => None,
         };
-        is_there && self.has_reached(field.scope)
+        let mut views = field.views.iter();
+        views.any(|it| (it.has_joined || sent_from == Some(it.node)) && self.has_reached(it.scope))
     }
 
     /// Whether every pager around has come to the page that `scope` is on. The
@@ -147,14 +237,9 @@ impl SceneState {
     /// page that holds the pager.
     fn has_reached(&self, scope: Scope) -> bool {
         scope.pager.is_none_or(|it| {
-            let pager = &self.pagers[it];
-            scope.page.is_none_or(|it| pager.has_reached(it)) && self.has_reached(pager.outer)
+            let has_come = |page| self.has_reached_page(it, page);
+            scope.page.is_none_or(has_come) && self.has_reached(self.pagers[it].outer)
         })
-    }
-
-    /// Whether the view of a field is switched on. A child form has none.
-    fn is_field_built(&self, index: usize) -> bool {
-        self.fields[index].node.is_some_and(|it| self.is_built(it))
     }
 
     /// Lets every form find its fields anew, as long as the scene was never on
@@ -164,18 +249,26 @@ impl SceneState {
         if self.first_displayed_at.is_some() {
             return;
         }
-        for field in &mut self.fields {
-            field.has_joined = false;
+        for view in self.fields.iter_mut().flat_map(|it| &mut it.views) {
+            view.has_joined = false;
         }
         for form in &mut self.forms {
             form.active.clear();
         }
+        for view in &mut self.form_views {
+            view.is_built = false;
+        }
+        self.built_forms.clear();
     }
 
     /// Whether the form itself was handed in. The forms around it and inside it
     /// go their own way, so each of them can still be answered and sent.
     pub(super) fn is_submitted(&self, form: usize) -> bool {
         self.forms[form].status == FormStatus::Submitted
+    }
+
+    fn sent_from(&self, form: usize) -> Option<&FormView> {
+        self.forms[form].sent_from.map(|it| &self.form_views[it])
     }
 
     /// Whether every behaviour lets the view `node` be used.
@@ -186,10 +279,12 @@ impl SceneState {
                 scope.form.is_none_or(|it| self.allows_validated_views(it))
             }
             EnableBehavior::FormSubmission => scope.form.is_none_or(|it| !self.is_submitted(it)),
-            EnableBehavior::PagerNext => scope.pager.is_some_and(|it| self.pagers[it].has_next()),
-            EnableBehavior::PagerPrevious => {
-                scope.pager.is_some_and(|it| self.pagers[it].has_previous())
-            }
+            EnableBehavior::PagerNext => scope
+                .pager
+                .is_some_and(|it| self.state_of_pager(it).has_next()),
+            EnableBehavior::PagerPrevious => scope
+                .pager
+                .is_some_and(|it| self.state_of_pager(it).has_previous()),
         })
     }
 
@@ -204,7 +299,7 @@ impl SceneState {
                     !matches!(it.status, FormStatus::Invalid | FormStatus::Validating)
                 }
                 ValidationMode::Immediate => {
-                    !fields.any(|it| it.validation.required && it.is_wrong())
+                    !fields.any(|it| it.rule.validation.required && it.is_wrong())
                 }
             }
     }
@@ -212,13 +307,19 @@ impl SceneState {
     /// Brings every form up to date with its fields and with the clock.
     pub(super) fn refresh_forms(&mut self) -> bool {
         for field in 0..self.fields.len() {
-            self.fields[field].has_joined |= self.is_field_built(field);
+            if matches!(self.fields[field].input, Input::ChildForm(_)) {
+                continue;
+            }
+            for view in 0..self.fields[field].views.len() {
+                let is_built = self.is_built(self.fields[field].views[view].node);
+                self.fields[field].views[view].has_joined |= is_built;
+            }
         }
-        let mut has_changed = false;
+        let mut has_changed = self.refresh_built_forms();
         for form in self.forms_from_the_inside() {
             // What a child form handed in is part of its parent's answers, so
             // it stays when the user turns the page.
-            if !self.forms[form].is_child || !self.is_submitted(form) {
+            if self.sent_from(form).is_none_or(|it| !it.is_child) {
                 has_changed |= self.refresh_active(form);
             }
             if self.is_submitted(form) {
@@ -234,6 +335,36 @@ impl SceneState {
             }
         }
         has_changed
+    }
+
+    /// Puts the form of every controller that was switched on last in
+    /// `built_forms`.
+    fn refresh_built_forms(&mut self) -> bool {
+        let first = self.built_forms.first().copied();
+        for index in self.form_views_from_the_inside() {
+            let FormView { node, form, .. } = self.form_views[index];
+            let is_built = self.is_built(node);
+            let was_built = std::mem::replace(&mut self.form_views[index].is_built, is_built);
+            if is_built && !was_built {
+                self.built_forms.retain(|it| *it != form);
+                self.built_forms.push(form);
+            }
+        }
+        self.built_forms.first().copied() != first
+    }
+
+    /// The form controllers in the order of the layout, but each after those
+    /// inside it.
+    fn form_views_from_the_inside(&self) -> Vec<usize> {
+        fn add(views: &[FormView], outer: Option<usize>, order: &mut Vec<usize>) {
+            for (index, _) in views.iter().enumerate().filter(|it| it.1.outer == outer) {
+                add(views, Some(index), order);
+                order.push(index);
+            }
+        }
+        let mut order = Vec::with_capacity(self.form_views.len());
+        add(&self.form_views, None, &mut order);
+        order
     }
 
     /// The forms in the order of the layout, but each after those inside it.
@@ -253,10 +384,9 @@ impl SceneState {
     /// validation, or comes back to it, learns the verdict at once.
     fn refresh_active(&mut self, form: usize) -> bool {
         let active: Vec<_> = (0..self.fields.len())
-            .filter(|it| self.fields[*it].scope.form == Some(form) && self.is_active(*it))
+            .filter(|it| self.fields[*it].form == Some(form) && self.is_active(*it))
             .collect();
-        let mut listening = active.clone();
-        listening.retain(|it| self.is_field_built(*it));
+        let listening = self.listeners(&active);
         let it = &mut self.forms[form];
         let has_changed = it.active != active;
         it.active = active;
@@ -265,11 +395,30 @@ impl SceneState {
             it.status,
             FormStatus::Valid | FormStatus::Invalid | FormStatus::Error
         ) {
-            for field in listening.into_iter().filter(|it| !before.contains(it)) {
-                self.run_verdict_signal(field);
+            for listener in listening.into_iter().filter(|it| !before.contains(it)) {
+                self.run_verdict_signal(listener);
             }
         }
         has_changed
+    }
+
+    /// The inputs of `fields` that are switched on, in the order of the layout.
+    fn listeners(&self, fields: &[usize]) -> Vec<Listener> {
+        let mut listeners = Vec::new();
+        for field in fields {
+            // A child form has no signals.
+            if matches!(self.fields[*field].input, Input::ChildForm(_)) {
+                continue;
+            }
+            for (view, it) in self.fields[*field].views.iter().enumerate() {
+                if self.is_built(it.node) {
+                    let field = *field;
+                    listeners.push(Listener { field, view });
+                }
+            }
+        }
+        listeners.sort_by_key(|it| self.fields[it.field].views[it.view].order);
+        listeners
     }
 
     /// When the validation in progress ends. `None` while a field is still
@@ -294,9 +443,7 @@ impl SceneState {
             }
         };
         let is_in_time = match self.life {
-            Life::Leaving {
-                until: Some(until), ..
-            } => at < until,
+            Life::Leaving { until, .. } => at < until,
             _ => true,
         };
         is_in_time.then_some(at)
@@ -337,6 +484,7 @@ impl SceneState {
     /// Goes on with `tap` once the form is valid. A form that is known to be
     /// wrong drops it.
     pub(super) fn validate_for(&mut self, form: usize, tap: PendingTap) {
+        self.take_mode(tap.node);
         match self.forms[form].status {
             FormStatus::Valid => return self.finish_taps(form, vec![tap]),
             FormStatus::Invalid | FormStatus::Submitted => return,
@@ -378,8 +526,8 @@ impl SceneState {
             FormStatus::Valid
         };
         self.forms[form].status = status;
-        for field in self.forms[form].listening.clone() {
-            self.run_verdict_signal(field);
+        for listener in self.forms[form].listening.clone() {
+            self.run_verdict_signal(listener);
         }
         let waiting = std::mem::take(&mut self.forms[form].waiting);
         if status == FormStatus::Valid && !waiting.is_empty() {
@@ -389,32 +537,33 @@ impl SceneState {
         }
     }
 
-    /// Runs `on_valid` or `on_error` of a field whose form was validated. A
-    /// toggle has neither on the web.
-    fn run_verdict_signal(&mut self, field: usize) {
-        let field = &self.fields[field];
-        let (Some(node), Some(form)) = (field.node, field.scope.form) else {
-            return;
-        };
-        if matches!(field.input, Input::Toggle { .. }) {
+    /// Runs `on_valid` or `on_error` of an input whose form was validated. A
+    /// toggle has neither on the web, nor has a text input without a name.
+    fn run_verdict_signal(&mut self, listener: Listener) {
+        let field = &self.fields[listener.field];
+        let view = &field.views[listener.view];
+        let Some(form) = field.form else { return };
+        let is_nameless_text = !view.is_named && field.input.text().is_some();
+        if is_nameless_text || matches!(field.input, Input::Toggle { .. }) {
             return;
         }
-        let was_asked_for =
-            || field.validation.required && self.forms[form].mode == ValidationMode::OnDemand;
+        let rule = &view.rule.validation;
+        let was_asked_for = || rule.required && self.forms[form].mode == ValidationMode::OnDemand;
         let outcomes = match field.status() {
-            FieldStatus::Valid => &field.validation.on_valid,
-            FieldStatus::Invalid | FieldStatus::Error => &field.validation.on_error,
-            FieldStatus::Pending if was_asked_for() => &field.validation.on_error,
+            FieldStatus::Valid => &rule.on_valid,
+            FieldStatus::Invalid | FieldStatus::Error => &rule.on_error,
+            FieldStatus::Pending if was_asked_for() => &rule.on_error,
             FieldStatus::Pending | FieldStatus::Validating => return,
         };
-        self.enqueue(&outcomes.clone(), &self.origin(node));
+        self.enqueue(&outcomes.clone(), &self.origin(view.node));
     }
 
     /// Hands in the answers of a form that is valid.
-    pub(super) fn submit_form(&mut self, form: usize, origin: &Origin) {
+    pub(super) fn submit_form(&mut self, form: usize, button: NodeId, origin: &Origin) {
         let result = self.report_of(form);
         self.forms[form].status = FormStatus::Submitted;
-        if self.forms[form].is_child {
+        self.forms[form].sent_from = self.form_view_around(button);
+        if self.sent_from(form).is_some_and(|it| it.is_child) {
             // The parent picks the answers up when it is submitted itself.
             return;
         }
@@ -439,6 +588,7 @@ impl SceneState {
     fn report_of(&self, form: usize) -> Option<FormResult> {
         let mut result = self.form_result(form, Reader::Airship);
         result.form = self.forms[form].info();
+        result.form.identifier = name_or_undefined(&result.form.identifier).to_owned();
         if result.form.form_type == "nps" {
             return result.score_id.is_some().then_some(result);
         }
@@ -473,10 +623,12 @@ impl SceneState {
             details.extend(detail.map(|it| (identifier.clone(), it)));
             answers.insert(identifier, answer);
         }
+        // A child form answers in the name of the controller it was sent from.
+        let info = self.sent_from(form).map(|it| it.info.clone());
         FormResult {
             form: FormInfo {
                 form_type: it.kind.as_str(),
-                ..it.info()
+                ..info.unwrap_or_else(|| it.info())
             },
             score_id: it.kind.score_id().map(str::to_owned),
             answers,
@@ -519,7 +671,7 @@ impl SceneState {
                 self.collect(child, attributes, channels);
                 continue;
             }
-            let name = &field.attribute_name;
+            let name = &field.rule.attribute_name;
             if (name.channel.is_some() || name.contact.is_some())
                 && let Some(value) = field.attribute()
             {
@@ -540,48 +692,53 @@ impl SceneState {
         }
     }
 
-    /// Reports the forms inside `parent` that came to be displayed. A form that
-    /// is inside another one goes first.
-    pub(super) fn refresh_displayed_forms(&mut self, parent: Option<usize>) -> bool {
+    /// Reports the forms that came to be displayed, each controller for itself.
+    pub(super) fn refresh_displayed_forms(&mut self) -> bool {
         let mut has_changed = false;
-        for form in 0..self.forms.len() {
-            if self.forms[form].parent != parent {
-                continue;
-            }
-            has_changed |= self.refresh_displayed_forms(Some(form));
-            let it = &self.forms[form];
-            let is_displayed = !it.is_child && self.is_built(it.node) && self.has_fields(form);
+        for index in self.form_views_from_the_inside() {
+            let it = &self.form_views[index];
+            let is_displayed = !it.is_child && self.is_built(it.node) && self.has_inputs(index);
             if is_displayed && !it.is_displayed {
-                self.latest_form = Some(form);
-                let origin = self.origin(it.node);
-                self.report(Report::FormDisplayed(self.forms[form].info()), &origin);
+                self.latest_form = Some(it.form);
+                let report = Report::FormDisplayed(it.info.clone());
+                self.report(report, &self.origin(it.node));
                 has_changed = true;
             }
-            self.forms[form].is_displayed = is_displayed;
+            self.form_views[index].is_displayed = is_displayed;
         }
         has_changed
     }
 
-    /// Whether a field of the form, or of a child form in it, has joined.
-    fn has_fields(&self, form: usize) -> bool {
-        let mut fields = self.fields.iter().filter(|it| it.scope.form == Some(form));
-        fields.any(|it| match it.input {
-            Input::ChildForm(child) => self.has_fields(child),
-            _ => it.has_joined,
-        })
+    /// Whether an input in the form controller, or in a child form in it, has
+    /// joined.
+    fn has_inputs(&self, form_view: usize) -> bool {
+        let is_around = |view: Option<usize>| {
+            let mut around = std::iter::successors(view, |it| {
+                let it = &self.form_views[*it];
+                it.outer.filter(|_| it.is_child)
+            });
+            around.any(|it| it == form_view)
+        };
+        let mut views = self.fields.iter().flat_map(|it| &it.views);
+        views.any(|it| it.has_joined && is_around(it.form_view))
     }
 
-    pub(super) fn form_context(&self, form: usize) -> FormContext {
-        FormContext {
-            form: self.forms[form].info(),
-            is_submitted: self.is_submitted(form),
-        }
+    /// Nothing tells of a form without an identifier, nor that one was handed in
+    /// to the form around it.
+    pub(super) fn form_context(&self, form: usize) -> Option<FormContext> {
+        let is_submitted = self.sent_from(form).is_some_and(|it| !it.is_child);
+        let form = self.forms[form].info();
+        (!form.identifier.is_empty()).then_some(FormContext { form, is_submitted })
     }
 
-    /// `$forms.current`. The first form speaks for views outside all forms.
+    /// `$forms.current` in `form`. Views outside all forms, or in one without an
+    /// identifier, hear of the form that was built first, which can be one that
+    /// has nothing to say.
     pub(super) fn form_payload(&self, form: Option<usize>) -> Value {
-        let index = form.unwrap_or(0);
-        let Some(form) = self.forms.get(index) else {
+        let is_named = |it: &usize| !self.forms[*it].identifier.is_empty();
+        let first = || self.built_forms.first().copied();
+        let index = form.filter(is_named).or_else(first).filter(is_named);
+        let Some((index, form)) = index.map(|it| (it, &self.forms[it])) else {
             return json!({
                 "data": { "children": {} },
                 "status": { "type": FormStatus::PendingValidation.as_str() },

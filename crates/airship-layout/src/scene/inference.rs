@@ -42,7 +42,7 @@ impl Field {
     pub fn plan_inference(&mut self, is_available: Option<bool>, now: Duration) {
         let text = self.trimmed_text();
         self.inference = match (is_available, &self.answered) {
-            _ if self.ai_inference.is_none() || text.is_empty() => Inference::Idle,
+            _ if self.rule.ai_inference.is_none() || text.is_empty() => Inference::Idle,
             (None, _) => Inference::Idle,
             // A text that comes back as it was keeps its answer, also when
             // the model has gone since.
@@ -95,7 +95,7 @@ impl Field {
         let Inference::Done(output) = &self.inference else {
             return None;
         };
-        let schema = &self.ai_inference.as_ref()?.output_schema;
+        let schema = &self.rule.ai_inference.as_ref()?.output_schema;
         Some(match output {
             Some(output) => Inferred::Success(schema.reportable(output)),
             None => Inferred::Failed,
@@ -116,7 +116,8 @@ impl SceneState {
                 continue;
             }
             has_changed = true;
-            let (Some(true), Some(inference)) = (self.text_inference, field.ai_inference.clone())
+            let (Some(true), Some(inference)) =
+                (self.text_inference, field.rule.ai_inference.clone())
             else {
                 self.fields[index].inference = Inference::Done(None);
                 self.fields[index].settled_at = at;
@@ -142,7 +143,7 @@ impl SceneState {
             return;
         };
         let fits = |output: &Value| {
-            let inference = field.ai_inference.as_ref();
+            let inference = field.rule.ai_inference.as_ref();
             inference.is_some_and(|it| it.output_schema.accepts(output))
         };
         let output = output.filter(fits);

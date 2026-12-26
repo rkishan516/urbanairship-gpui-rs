@@ -111,7 +111,7 @@ impl SceneState {
             Outcome::Dismiss { cancel } => self.dismiss(origin.resolution(), cancel),
             Outcome::PagerPlayback { command } => {
                 if let Some(pager) = origin.scope.pager {
-                    self.pagers[pager].run_playback(command);
+                    self.state_of_pager_mut(pager).run_playback(command);
                 }
             }
             Outcome::PagerJump { page } => {
@@ -205,7 +205,7 @@ impl SceneState {
             command: FormCommand::Submit,
         };
         if let Some(tap) = taps.iter().find(|it| it.outcomes.contains(&submit)) {
-            self.submit_form(form, &tap.origin);
+            self.submit_form(form, tap.node, &tap.origin);
         }
         for tap in taps {
             self.finish_tap(tap);

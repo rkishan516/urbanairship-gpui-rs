@@ -1,4 +1,4 @@
-//! One answer of a form.
+//! One answer of a form, and the inputs that give it.
 
 use std::time::Duration;
 
@@ -9,34 +9,60 @@ use super::inference::Inference;
 use super::protocol::{InputToValidate, ValidationRequestId};
 use super::tree::Scope;
 use crate::model::{
-    AiInference, AttributeName, AttributeValue, EmailRegistration, FormController, NodeId,
-    SmsLocale, SmsRegistration, TextInputType, ToggleLayoutKind, Validation, View, ViewKind,
+    AiInference, AttributeName, AttributeValue, EmailRegistration, NodeId, SmsLocale,
+    SmsRegistration, TextInputType, ToggleLayoutKind, Validation, View, ViewKind,
 };
 use crate::predicate::json_equal;
 use crate::report::FormAnswer;
 
+/// Inputs of one kind that have the same identifier are one field of their
+/// form. Outside of a form each input is a field of its own.
 #[derive(Debug, Clone)]
 pub(super) struct Field {
+    /// See `name_or_undefined`.
     pub identifier: String,
-    pub scope: Scope,
+    pub form: Option<usize>,
+    /// The inputs, and for a child form its controllers. Never empty.
+    pub views: Vec<FieldView>,
     pub input: Input,
-    pub attribute_name: AttributeName,
-    pub validation: Validation,
+    /// That of the first input until the user answers, then that of the input
+    /// that was used last.
+    pub rule: Rule,
     pub is_edited: bool,
     pub check: Check,
     /// When the text was last found right or wrong.
     pub settled_at: Duration,
-    /// The view that carries the handlers. Absent for a child form.
-    pub node: Option<NodeId>,
-    /// Whether its view was switched on at least once. Until then the field is
-    /// no part of its form.
-    pub has_joined: bool,
-    /// What the input asks of the app's model. Only number, text and
-    /// multiline inputs of a form ask.
-    pub ai_inference: Option<AiInference>,
     pub inference: Inference,
     /// The last text that the model answered, with the answer.
     pub answered: Option<(String, Value)>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct FieldView {
+    /// The view that carries the handlers.
+    pub node: NodeId,
+    pub scope: Scope,
+    /// Position in `SceneState::form_views`.
+    pub form_view: Option<usize>,
+    /// Counts the views of the scene in the order of the layout.
+    pub order: usize,
+    /// Whether it was switched on at least once. Until then it is no part of
+    /// its form.
+    pub has_joined: bool,
+    pub is_named: bool,
+    /// The input as the view sets it up, without an answer.
+    input: Input,
+    pub rule: Rule,
+}
+
+/// What a view says about the answer of its field.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Rule {
+    pub attribute_name: AttributeName,
+    pub validation: Validation,
+    /// What the input asks of the app's model. Only number, text and
+    /// multiline inputs of a form ask.
+    pub ai_inference: Option<AiInference>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,32 +175,59 @@ impl Selection {
     }
 }
 
+/// The Web SDK keeps the state of whatever has no identifier under this name,
+/// and reports it so.
+pub(super) fn name_or_undefined(identifier: &str) -> &str {
+    if identifier.is_empty() {
+        "undefined"
+    } else {
+        identifier
+    }
+}
+
 impl Field {
-    fn new(identifier: &str, scope: Scope, input: Input, validation: &Validation) -> Self {
+    fn new(identifier: &str, node: NodeId, scope: Scope, input: Input, rule: Rule) -> Self {
         Self {
-            identifier: identifier.to_owned(),
-            scope,
+            identifier: name_or_undefined(identifier).to_owned(),
+            form: scope.form,
+            views: vec![FieldView {
+                node,
+                scope,
+                form_view: None,
+                order: 0,
+                has_joined: false,
+                is_named: !identifier.is_empty(),
+                input: input.clone(),
+                rule: rule.clone(),
+            }],
             input,
-            attribute_name: AttributeName::default(),
-            validation: validation.clone(),
+            rule,
             is_edited: false,
             check: Check::Idle,
             settled_at: Duration::ZERO,
-            node: None,
-            has_joined: false,
-            ai_inference: None,
             inference: Inference::Idle,
             answered: None,
         }
     }
 
-    pub fn for_child_form(controller: &FormController, form: usize, scope: Scope) -> Self {
-        Self::new(
-            &controller.identifier,
-            scope,
-            Input::ChildForm(form),
-            &Validation::default(),
-        )
+    pub fn for_child_form(identifier: &str, node: NodeId, child: usize, outer: Scope) -> Self {
+        let input = Input::ChildForm(child);
+        Self::new(identifier, node, outer, input, Rule::default())
+    }
+
+    /// Whether the inputs of both are one field.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.form.is_some()
+            && self.form == other.form
+            && self.identifier == other.identifier
+            && self.input.is_same_kind(&other.input)
+    }
+
+    /// Goes by what the view `index` says from now on.
+    pub fn take_rule(&mut self, index: usize) {
+        let view = &self.views[index];
+        self.input.set_up_like(&view.input);
+        self.rule = view.rule.clone();
     }
 
     /// The field a view creates, if it is the kind that does.
@@ -283,17 +336,17 @@ impl Field {
             }
             _ => None,
         };
-        Some(Self {
+        let rule = Rule {
             attribute_name: attribute_name.clone(),
-            node: Some(view.id),
+            validation: validation.clone(),
             ai_inference,
-            ..Self::new(identifier, scope, input, validation)
-        })
+        };
+        Some(Self::new(identifier, view.id, scope, input, rule))
     }
 
     /// How the answer stands by itself, whatever has become of its form.
     pub fn status(&self) -> FieldStatus {
-        let is_optional = !self.validation.required;
+        let is_optional = !self.rule.validation.required;
         let judged = |is_right: bool| {
             if !self.is_edited && !is_optional {
                 FieldStatus::Pending
@@ -329,7 +382,7 @@ impl Field {
     pub fn is_wrong(&self) -> bool {
         match self.status() {
             FieldStatus::Invalid => true,
-            FieldStatus::Pending => self.validation.required,
+            FieldStatus::Pending => self.rule.validation.required,
             _ => false,
         }
     }
@@ -337,7 +390,7 @@ impl Field {
     /// Plans the check of a text that the user changed.
     pub fn plan_check(&mut self, now: Duration) {
         let has_text = self.input.text().is_some_and(|it| !it.is_empty());
-        self.check = if has_text && self.scope.form.is_some() {
+        self.check = if has_text && self.form.is_some() {
             Check::Scheduled {
                 at: now.saturating_add(TYPING_PAUSE),
                 attempts: 0,
@@ -464,8 +517,8 @@ impl Field {
         payload
     }
 
-    /// Puts `value` under the name of this field. Of several fields with one
-    /// name, one that the user changed counts more than an untouched one.
+    /// Puts `value` under the name of this field. Of several kinds of field with
+    /// one name, one that the user changed counts more than an untouched one.
     pub fn enter<T>(&self, values: &mut IndexMap<String, T>, value: T) {
         if self.is_edited || !values.contains_key(&self.identifier) {
             values.insert(self.identifier.clone(), value);
@@ -496,6 +549,60 @@ fn retry_pause(attempts: u32) -> Duration {
 }
 
 impl Input {
+    fn is_same_kind(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Choice { is_score, .. },
+                Self::Choice {
+                    is_score: other, ..
+                },
+            ) => is_score == other,
+            (Self::ChildForm(form), Self::ChildForm(other)) => form == other,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+
+    /// Takes over all but the answer.
+    fn set_up_like(&mut self, other: &Self) {
+        match (self, other) {
+            (
+                Self::Toggle {
+                    attribute_value, ..
+                },
+                Self::Toggle {
+                    attribute_value: other,
+                    ..
+                },
+            ) => attribute_value.clone_from(other),
+            (Self::Choices { min, .. }, Self::Choices { min: other, .. }) => *min = *other,
+            (
+                Self::Text { is_redacted, .. },
+                Self::Text {
+                    is_redacted: other, ..
+                },
+            ) => *is_redacted = *other,
+            (
+                Self::Email { registration, .. },
+                Self::Email {
+                    registration: other,
+                    ..
+                },
+            ) => registration.clone_from(other),
+            (
+                Self::Sms {
+                    locales, locale, ..
+                },
+                Self::Sms { locales: other, .. },
+            ) => {
+                locales.clone_from(other);
+                if *locale >= locales.len() {
+                    *locale = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn locale(&self) -> Option<&SmsLocale> {
         match self {
             Self::Sms {

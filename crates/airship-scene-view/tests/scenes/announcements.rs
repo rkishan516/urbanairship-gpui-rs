@@ -184,14 +184,15 @@ fn the_number_of_a_new_page_is_not_read_out_twice(cx: &mut TestAppContext) {
     assert_eq!(scene.names_of("Status"), ["Your name send label"]);
 }
 
-/// Each pager controller has its own dots.
+/// Each pager identifier has its own dots.
 #[gpui::test]
 fn dots_of_another_pager_do_not_ask_for_this_one(cx: &mut TestAppContext) {
-    let other = tour(
+    let mut other = tour(
         json!({}),
         vec![page("far", json!({}))],
         vec![announcing(dots())],
     );
+    other["identifier"] = json!("other tour");
     let both = list(
         "vertical",
         vec![

@@ -58,7 +58,7 @@ impl SceneState {
             return false;
         };
         let state = self.context(pager);
-        let way = &self.pagers[index];
+        let way = self.state_of_pager(index);
         !it.disable_swipe
             && (way.has_next() || way.has_previous())
             && !it
@@ -140,7 +140,8 @@ impl SceneState {
 
     pub(super) fn resume_pager(&mut self, node: NodeId) {
         if let Some((_, index)) = self.pager_view(node) {
-            self.pagers[index].run_playback(PagerPlayback::Resume);
+            self.state_of_pager_mut(index)
+                .run_playback(PagerPlayback::Resume);
         }
     }
 

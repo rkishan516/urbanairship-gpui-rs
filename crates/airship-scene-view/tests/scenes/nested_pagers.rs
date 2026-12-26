@@ -24,13 +24,15 @@ fn pages(names: &[&str]) -> Vec<Value> {
 }
 
 /// `view` is the first page of a pager with two.
-fn around(outer: Value, view: Value) -> Value {
+fn around(outer: Value, mut view: Value) -> Value {
+    view["identifier"] = json!("inner tour");
     let first = json!({ "identifier": "inner", "view": view });
     tour(outer, vec![first, page("two", json!({}))], vec![])
 }
 
 /// `view` is the page between two others.
-fn between(view: Value) -> Value {
+fn between(mut view: Value) -> Value {
+    view["identifier"] = json!("inner tour");
     let middle = json!({ "identifier": "inner", "view": view });
     let pages = vec![page("zero", json!({})), middle, page("two", json!({}))];
     tour(json!({}), pages, vec![])

@@ -356,7 +356,8 @@ fn the_focus_stays_when_the_way_gets_longer(cx: &mut TestAppContext) {
 }
 
 /// `inner` on a page of its own, after or before one with words.
-fn around(inner: Value, is_first: bool) -> Value {
+fn around(mut inner: Value, is_first: bool) -> Value {
+    inner["identifier"] = json!("inner tour");
     let inner = json!({ "identifier": "inner", "view": inner });
     let words = page("outer", json!({}));
     let pages = if is_first {
@@ -371,7 +372,9 @@ fn around(inner: Value, is_first: bool) -> Value {
 fn of_several_pagers_the_innermost_and_the_last_one_opens_the_scene(cx: &mut TestAppContext) {
     let named = |one: &str, two: &str| {
         let pages = [one, two].map(|name| page(name, json!({})));
-        tour(json!({}), pages.into(), vec![turner(one, "pager_next")])
+        let mut view = tour(json!({}), pages.into(), vec![turner(one, "pager_next")]);
+        view["identifier"] = json!(one);
+        view
     };
     let half = |view: Value| sized(json!("100%"), json!("50%"), view);
     let pair = list(

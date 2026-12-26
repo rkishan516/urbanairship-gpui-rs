@@ -99,6 +99,8 @@ pub struct ViewedPage {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormInfo {
+    /// Empty for the display of a form without one, and `undefined` in the
+    /// result of such a form.
     pub identifier: String,
     /// `form` or `nps`.
     pub form_type: &'static str,
@@ -245,11 +247,16 @@ impl Report {
                 "pager_identifier": pager_identifier,
                 "viewed_pages": ViewedPage::list_to_json(viewed_pages),
             }),
-            Self::FormDisplayed(form) => with(
-                json!({ "form_identifier": form.identifier, "form_type": form.form_type }),
-                "form_response_type",
-                form.response_type.clone().map(Value::from),
-            ),
+            Self::FormDisplayed(form) => {
+                let name = Some(&form.identifier).filter(|it| !it.is_empty());
+                let body = with(
+                    json!({ "form_type": form.form_type }),
+                    "form_identifier",
+                    name.cloned().map(Value::from),
+                );
+                let response_type = form.response_type.clone().map(Value::from);
+                with(body, "form_response_type", response_type)
+            }
             Self::FormSubmitted(result) => {
                 json!({ "forms": { &result.form.identifier: result.to_json() } })
             }

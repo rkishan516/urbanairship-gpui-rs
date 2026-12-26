@@ -576,6 +576,179 @@ fn page_actions_run_in_the_order_of_their_delays() {
     assert_eq!(stage.take(), []);
 }
 
+/// The page around a pager begins anew too when both come back. The inner one
+/// is viewed first then, and last when the scene opens. Played on Web SDK
+/// 2.25.2.
+#[test]
+fn an_outer_pager_that_comes_back_runs_the_actions_of_its_page_again() {
+    let traced = |name: &str, view: Value| {
+        let act = |delay: u32| {
+            let identifier = format!("{name} at {delay}");
+            json!({ "identifier": identifier, "delay": delay, "actions": { identifier.clone(): true } })
+        };
+        json!({ "identifier": name, "view": view, "automated_actions": [act(0), act(1)] })
+    };
+    let tour = |name: &str, page: Value| {
+        let pager = json!({ "type": "pager", "items": [page, plain("last")] });
+        json!({ "type": "pager_controller", "identifier": name, "view": pager })
+    };
+    let inner = tour("inner", traced("in", label("text", json!({}))));
+    let mut outer = tour("outer", traced("out", column(vec![inner])));
+    outer["visibility"] =
+        json!({ "default": true, "invert_when_state_matches": key_equals("off", json!(true)) });
+    let mut stage = Stage::waiting(with_state(column(vec![
+        outer,
+        setter("off", "off", json!(true)),
+        setter("on", "off", json!(false)),
+    ])));
+    let told = |stage: &mut Stage, seconds: f64| {
+        stage.wait(seconds);
+        let reports = stage.take_reports().into_iter();
+        let names = reports.filter_map(|it| match it[0].as_str()? {
+            "in_app_page_view" => Some(format!("view {}", it[1]["page_identifier"].as_str()?)),
+            "in_app_page_action" => Some(it[1]["action_identifier"].as_str()?.to_owned()),
+            _ => None,
+        });
+        names.collect::<Vec<_>>()
+    };
+    stage.send(SceneEvent::Displayed);
+    assert_eq!(
+        told(&mut stage, 0.0),
+        ["view out", "view in", "out at 0", "in at 0"]
+    );
+    assert_eq!(told(&mut stage, 1.0), ["in at 1", "out at 1"]);
+    stage.tap("off");
+    assert_eq!(told(&mut stage, 1.0), Vec::<String>::new());
+    stage.tap("on");
+    assert_eq!(
+        told(&mut stage, 0.0),
+        ["view in", "view out", "in at 0", "out at 0"]
+    );
+    assert_eq!(told(&mut stage, 1.0), ["in at 1", "out at 1"]);
+}
+
+/// Played on Web SDK 2.25.2, with whole seconds.
+#[test]
+fn an_action_that_turns_the_page_leaves_the_others_of_that_moment_to_run() {
+    let next = || steps(&["next"])[0].clone();
+    let back = || steps(&["previous"])[0].clone();
+    let act = |name: &str| json!({ "type": "airship_action", "actions": { name: true } });
+    let shows = |name: &str| json!({ "display_actions": { format!("show {name}"): true } });
+    // Each case: the delays and outcomes of page one, then the pages that are
+    // viewed, the actions that ran and the reports about them.
+    type Case = (
+        Vec<(f64, Value)>,
+        &'static [&'static str],
+        &'static [&'static str],
+        usize,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            vec![(0., next()), (0., act("b"))],
+            &["one", "two"],
+            &["b", "show two"],
+            2,
+        ),
+        (
+            vec![(1., next()), (1., act("b"))],
+            &["one", "two"],
+            &["b", "show two"],
+            2,
+        ),
+        (
+            vec![(0., act("a")), (0., next())],
+            &["one", "two"],
+            &["a", "show two"],
+            2,
+        ),
+        (
+            vec![(0., next()), (0., next())],
+            &["one", "three"],
+            &["show three"],
+            2,
+        ),
+        (
+            vec![(0., next()), (0., back()), (0., act("c"))],
+            &["one"],
+            &["c"],
+            3,
+        ),
+        (
+            vec![(0., next()), (1., act("late"))],
+            &["one", "two"],
+            &["show two"],
+            1,
+        ),
+        (
+            vec![(1., next()), (2., act("late"))],
+            &["one", "two"],
+            &["show two"],
+            1,
+        ),
+    ];
+    for (actions, viewed, ran, reports) in cases {
+        let actions: Vec<_> = actions
+            .into_iter()
+            .enumerate()
+            .map(|(at, (delay, it))| json!({ "identifier": format!("{at}"), "delay": delay, "outcomes": [it] }))
+            .collect();
+        let pages = vec![
+            page("one", json!({ "automated_actions": actions })),
+            page("two", shows("two")),
+            page("three", shows("three")),
+        ];
+        let mut stage = Stage::waiting(controller(pager(pages), vec![]));
+        stage.send(SceneEvent::Displayed);
+        // One late tick, as after a minute in the background.
+        stage.wait(5.0);
+        let effects = stage.take();
+        let pages_of_actions = effects.iter().filter_map(|it| match it {
+            SceneEffect::Report { report, context }
+                if report.event_type() == "in_app_page_action" =>
+            {
+                Some(context.pager.as_ref()?.page_identifier.clone())
+            }
+            _ => None,
+        });
+        assert!(
+            pages_of_actions.into_iter().all(|it| it == "one"),
+            "{actions:?}"
+        );
+        stage.effects = effects.clone();
+        let told = stage.take_reports();
+        let about = |kind: &str| {
+            let told = told.iter().filter(|it| it[0] == kind);
+            told.map(|it| it[1].clone()).collect::<Vec<_>>()
+        };
+        let views = about("in_app_page_view");
+        let views: Vec<_> = views
+            .iter()
+            .map(|it| it["page_identifier"].as_str().unwrap())
+            .collect();
+        assert_eq!(views, viewed, "{actions:?}");
+        assert_eq!(about("in_app_page_action").len(), reports, "{actions:?}");
+        stage.effects = effects;
+        let names = stage.take_actions();
+        let names: Vec<_> = names.iter().flat_map(|it| it.keys().cloned()).collect();
+        assert_eq!(names, ran, "{actions:?}");
+    }
+}
+
+#[test]
+fn a_page_action_that_closes_the_scene_leaves_the_others_of_that_moment_to_run() {
+    let automated = json!([
+        { "identifier": "bye", "delay": 0, "outcomes": [{ "type": "dismiss" }] },
+        { "identifier": "too", "delay": 0, "actions": { "too": true } },
+        { "identifier": "late", "delay": 1, "actions": { "late": true } },
+    ]);
+    let first = page("one", json!({ "automated_actions": automated }));
+    let mut stage = Stage::waiting(controller(pager(vec![first]), vec![]));
+    stage.lingers = true;
+    stage.send(SceneEvent::Displayed);
+    let actions = Value::from(stage.take_actions());
+    assert_eq!(actions, json!([{ "too": true }]));
+}
+
 #[test]
 fn a_paused_story_stands_still() {
     let toggle = button("pause", json!({ "button_click": ["pager_toggle_pause"] }));

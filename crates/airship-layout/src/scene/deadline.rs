@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 use super::field::Field;
-use super::pager::Pager;
 use super::{Life, SceneState};
 use crate::model::Presentation;
+
+/// What the Web SDK takes when the layout does not say.
+const DEFAULT_EXIT: Duration = Duration::from_millis(300);
 
 /// A delay that the server sent. One that is too long to count never ends.
 pub(super) fn seconds(value: f64) -> Duration {
@@ -37,11 +39,7 @@ impl SceneState {
             .chain(forms)
             .chain(self.banner_timeout().filter(|_| self.is_open()))
             .map(|at| at.saturating_sub(self.clock));
-        let pages = self
-            .pagers
-            .iter()
-            .filter(|it| self.is_running(it))
-            .filter_map(Pager::next_action);
+        let pages = (0..self.pagers.len()).filter_map(|it| self.next_page_action(it));
         moments.chain(pages).min()
     }
 
@@ -53,19 +51,14 @@ impl SceneState {
         Some(since.saturating_add(seconds(banner.duration_seconds?)))
     }
 
-    /// How long the scene takes to go off the screen, if its layout says so.
-    pub(super) fn stated_exit(&self) -> Option<Duration> {
+    /// How long the scene takes to go off the screen on the web.
+    pub(super) fn exit_duration(&self) -> Duration {
         let transition = match &self.layout.presentation {
             Presentation::Modal(it) => it.placements.resolve(&self.environment).transition,
             Presentation::Banner(it) => it.placements.resolve(&self.environment).transition,
-            Presentation::Embedded(_) => return None,
+            Presentation::Embedded(_) => return Duration::ZERO,
         };
-        let exit = transition?.exit?.duration_milliseconds?;
-        Some(Duration::from_millis(exit))
-    }
-
-    /// Whether time passes on the current page.
-    pub(super) fn is_running(&self, pager: &Pager) -> bool {
-        pager.is_ready() && self.is_shown(pager.node)
+        let stated = transition.and_then(|it| it.exit?.duration_milliseconds);
+        stated.map_or(DEFAULT_EXIT, Duration::from_millis)
     }
 }

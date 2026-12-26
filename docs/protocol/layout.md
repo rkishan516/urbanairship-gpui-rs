@@ -216,7 +216,7 @@ measured part by part; `crates/airship-layout/tests/fixtures/web_outcomes.json` 
 
 | Without | Shows |
 | --- | --- |
-| the `identifier` of a controller, a grid or an input | all of it, with an empty `identifier` |
+| the `identifier` of a controller, a grid or an input | all of it. An empty `identifier` counts as none. See "Views of one name" for what they share |
 | `icon` of an `icon_view`, or an icon with an unknown name | an empty place, with no size of its own |
 | `type` or `icon` of the picture of an `image_button` | the button, empty |
 | the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
@@ -285,7 +285,7 @@ Beside its own keys, a predicate sees:
 | `$forms.current.status.type` | `valid`, `invalid`, `pending_validation`, `validating`, `error`, `submitted` |
 | `$forms.current.data.type` | `form` or `nps`, then with `score_id`, as on Android. Web has neither. |
 | `$forms.current.data.children.<id>` | `{type, value, status: {type}}`, without `value` while nothing is chosen. An untouched text is `""` (null on Android). A submitted child form is a `form` or `nps_form` with `{children}` as its value. |
-| `$pagers.current.paused` | boolean |
+| `$pagers.current.paused` | boolean, of the pager that was switched on first |
 | `$video.current` | `playing`, `muted`. Both true without a controller, and in one until something switches them, as on web. |
 | `$asyncView.current` | `status`, `identifier`, `error {type, http_status_code?}` |
 | `$grids.current.conditions` | the values that `grid_state` picked for the grid's width |
@@ -388,8 +388,14 @@ on it would.
   pager shows: until then the new page is neither viewed nor does it complete the pager. When one list of
   outcomes hides the pager first and then ends on the page where it began, Web 2.25.2 completes it at
   once.
+- With a pager inside a page, the outer page is viewed first when the scene opens and last whenever both
+  come on screen later, as when the outer pager was switched off. Both then start anew. The actions of
+  one moment run in the same order, those of a later moment always from the inside out.
 - A page that is left at once by its own `display_outcomes` or by a trigger is viewed and those actions
   run, but none of its `automated_actions`, also those without a delay. As on web.
+- `automated_actions` with the same `delay` all run, as on web, also when one of them turns the page or
+  closes the scene. Their page steps are one turn. Actions with a longer `delay` do not run once the
+  page was left.
 
 ### Triggers at open
 
@@ -430,8 +436,9 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   a new page, an edit in another form, or a value of the state that changes or expires. What leads to
   nothing does not count, such as another press of the same button, and neither do Escape, a press
   outside and a view that only dismisses. So a button that closes the scene within the second holds
-  the answers back, unless the exit takes longer than the second. A verdict that would come just when
-  the exit ends (`transition.out.duration_milliseconds`) does not come.
+  the answers back, unless the exit takes longer than the second. A verdict that would come when
+  the exit ends or later does not come. The exit takes `transition.out.duration_milliseconds`, or 300 ms
+  if the layout does not say, and an `embedded` scene has none.
 - What the clock of a page does holds up an `on_demand` form, as on web: beside a story that turns more
   often than once a second it gets no verdict. It never holds up an `immediate` form, whose verdict
   comes within the usual second and changes with its answers. Web 2.25.2 calls an `immediate` form beside
@@ -466,8 +473,49 @@ A field that `visibility` switches off, itself or a view around it, is no part o
 switched on for the first time. After that it stays and keeps its answer. It runs `on_valid` and
 `on_error` only while it is on, and once more when it comes back to a form with a verdict.
 
-Two fields of a form should not share an identifier. If they do, one that the user changed counts,
-and one that was left alone does not replace it.
+### Views of one name
+
+Inputs, forms and pagers with one identifier share one state, as on web, and so do those without any.
+
+- Inputs of one kind in one form are one field. All of them show its value, and the result has it once.
+  Until the user answers, `required`, the attribute and the options are those of the first input, then
+  those of the one that was used last. `on_edit` runs for the input that was used, `on_valid` and
+  `on_error` for each input that is switched on. Inputs of different forms share nothing.
+- Without an identifier the field is called `undefined` in the state and in the result. A text input
+  without one runs `on_edit`, but neither `on_valid` nor `on_error`.
+- Form controllers of one identifier are one form, wherever they are. Each reports its own display, with
+  its own `response_type`. There is one result with the answers of all, and a second press sends nothing.
+  How the form is validated goes by the controller around the input or button that was used last. Whether
+  it reports or becomes an answer of the form around it goes by the controller around the button.
+- Forms without an identifier report their display without a `form_identifier` and are no part of the
+  context of other reports. Their result is called `undefined`.
+- `$forms.current` is the form around a view. A view outside all forms, or in one without an identifier,
+  hears of the form that was built first. One inside another form is built before it, and a form that was
+  switched off and comes back is the last. If the first has no identifier, `$forms` says nothing.
+- Inputs of different kinds with one identifier keep their own values. In the result one that the user
+  changed counts, and one that was left alone does not replace it. Web 2.25.2 mixes the values: a text
+  after a switch reads `trueabc`.
+- Pagers of one identifier are one pager, wherever they are: one page index, one path, one clock, one
+  history. A turn or a pause of one holds for all. Each shows its own page at that index, or nothing if
+  it has fewer, and the last one says how far they go. Each page is viewed and runs its
+  `display_outcomes`, but only the one viewed last runs its `automated_actions`. There is one summary. A
+  pager that was switched off and comes back is the last.
+- Pagers without an identifier turn together too. Their pages are neither viewed nor completed in any
+  report, have no summary and are no part of the context. Only the first page runs its
+  `automated_actions`, each time it is shown.
+- `$pagers.current.paused` tells of one pager to all views, also to those inside another one: the one
+  that was switched on first, an outer one before one inside it. It stays the first when it is switched
+  off. A pause ends when the pager, or another one of its identifier, is switched on again.
+- Pagers of one identifier with `branching` walk one path here. Web 2.25.2 counts their pages on across
+  both, and "previous" can then do nothing.
+- Pagers of one identifier can differ in length. If the longer one was at a page that the shorter one
+  lacks, is switched off, and comes back after the shorter one turned back, its page is viewed and runs
+  its `automated_actions` here. Web 2.25.2 views it without them.
+- Where several pagers of one identifier are completed, the `page_history` of a page view names also
+  the pages that were viewed in the same moment. Web 2.25.2 can name fewer.
+- Inputs outside every form share nothing. On web a text input or a switch there fails when it is used.
+- Web 2.25.2 can stay `validating` for good when form controllers of one identifier have different
+  `validation_mode`s. Here such a form gets its verdict.
 
 Submitting emits, in this order where present, the form result report, `SetAttributes` and
 `RegisterChannels`. The report has the `valid` fields. One that was left empty is in it as `""` or
@@ -511,7 +559,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
-| `in_app_form_display` | `form_identifier`, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
+| `in_app_form_display` | `form_identifier` unless it is empty, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
 | `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}`, or `"type": "nps", "response_type": "nps", "score_id": "rating"` |
 
 As on web, a form with another `response_type`, or with none, is reported under `user_feedback`. A
@@ -558,7 +606,8 @@ goes first. A form that was switched off itself reports it again when it comes b
 field never does.
 
 The context has `pager {identifier, page_identifier, page_index, completed, count, page_history[]}`
-and `form {identifier, submitted, type, response_type}`. The form is the one that was displayed or
+and `form {identifier, submitted, type, response_type}`. The pager is the one whose page was viewed
+last, also for a tap inside another one, as on web. The form is the one that was displayed or
 handed in last, also for a tap inside another one, as on web. The button of a tap is only in
 `LayoutContext::button_identifier`, because web does not send it.
 
