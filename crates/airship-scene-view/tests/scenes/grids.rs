@@ -605,3 +605,19 @@ fn a_grid_begins_where_the_text_does(cx: &mut TestAppContext) {
     ];
     compare(&mut scene, &places);
 }
+
+#[gpui::test]
+fn rows_that_do_not_fit_are_cut_at_the_grid(cx: &mut TestAppContext) {
+    let high = sized(json!("100%"), json!(60), empty("#00FF00"));
+    let grid = grid(json!({ "columns": columns(1) }), vec![high]);
+    let button = json!({ "type": "button_layout", "identifier": "go", "view": grid });
+    for (view, height, seen) in [
+        (&grid, json!(44), 44.),
+        (&button, json!(44), 44.),
+        (&grid, json!("auto"), 60.),
+    ] {
+        let mut scene = Scene::settled(cx, sheet(view.clone(), height));
+        let bounds = [0., 0., 300., seen];
+        assert_eq!(scene.boxes("cards", 0x00FF00), [bounds], "{view}");
+    }
+}
