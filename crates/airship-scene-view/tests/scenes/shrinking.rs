@@ -1,7 +1,7 @@
 //! How the items of rows and columns share the room that they have, and give way when there is too
 //! little. The numbers were measured in the Web SDK, in a window of 480 by 640.
 
-use gpui::{TestAppContext, px};
+use gpui::{TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -364,4 +364,26 @@ fn a_long_button_in_a_low_column_is_no_wider_than_its_column(cx: &mut TestAppCon
     let low = sized(json!(200), json!(30), list("vertical", vec![inner, end]));
     let mut scene = scene(cx, list("vertical", vec![low]));
     assert_eq!(scene.at("press").size.width, px(90.));
+}
+
+/// The first button does not get lower than 24, so nothing of it lies over the one below.
+#[gpui::test]
+fn a_press_in_a_column_that_is_too_low_is_for_one_button(cx: &mut TestAppContext) {
+    let margin = json!({ "margin": { "top": 4, "bottom": 4 } });
+    let first = merged(hugged(button("first", json!({}))), margin);
+    let second =
+        json!({ "type": "button_layout", "identifier": "second", "view": empty("#FF0000") });
+    let second = sized(json!("100%"), json!(20), second);
+    let column = list("vertical", vec![first, second]);
+    let low = sized(json!("100%"), json!(40), column);
+    let mut scene = scene(cx, list("vertical", vec![low]));
+    let mut taps = Vec::new();
+    for y in 0..40 {
+        scene.reports();
+        scene.click_at(point(px(240.), px(y as f32 + 0.5)));
+        let reports = scene.reports().into_iter();
+        taps.push(reports.filter(|it| it[0] == "in_app_button_tap").count());
+    }
+    assert!(taps.contains(&1));
+    assert!(taps.iter().all(|taps| *taps <= 1), "{taps:?}");
 }
