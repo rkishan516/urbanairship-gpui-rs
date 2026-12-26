@@ -456,6 +456,10 @@ def colours_across(area, other, length, without):
                                          min(bottom + LINE_PLAY, height))
                 for core in cores_of(others, x, *rows, height)
             ]
+            # The rows covered there may reach further, and the line that stands out the most from
+            # their ends may be another one than in these rows.
+            if near:
+                near += cores_of(others, x, top, bottom, height)
             for row, colour in cores_of(pixels, x, top, bottom, height):
                 piece = min((it for it in open_pieces if abs(it["row"] - row) <= 1),
                             key=lambda it: abs(it["row"] - row), default=None)

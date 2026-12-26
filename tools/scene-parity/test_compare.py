@@ -5,6 +5,7 @@
 
 import contextlib
 import io
+import itertools
 import json
 import random
 import subprocess
@@ -49,6 +50,24 @@ class Pictures(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.out = self.folder / "out"
+        self.seen = {}
+
+    def tearDown(self):
+        """No picture that a test drew is above a limit when it is held against itself."""
+        for (content, *trees), size in self.seen.items():
+            path = self.save("itself.png", Image.frombytes("RGB", size, content))
+            options = []
+            for name, tree in zip(("reference", "candidate"), trees):
+                if tree:
+                    self.folder.joinpath(f"{name}.json").write_text(tree, encoding="utf-8")
+                    options += [f"--{name}-tree", self.folder / f"{name}.json",
+                                "--max-other-share", 0]
+            with self.subTest(itself=options):
+                _code, report, err = self.run_on(
+                    path, path, *(options and [*options, "--max-ink-distance", 0]),
+                    "--max-share", 0)
+                known = [it for it in report["above"] if "are in neither picture" not in it]
+                self.assertEqual(known, [], err)
 
     def save(self, name, content):
         path = self.folder / name
@@ -74,6 +93,14 @@ class Pictures(unittest.TestCase):
             return picture.convert("RGB")
 
     def compare(self, reference, candidate, *options):
+        trees = [
+            Path(options[at + 1]).read_text(encoding="utf-8")
+            for at, option in enumerate(options[:-1])
+            if option in ("--reference-tree", "--candidate-tree") and Path(options[at + 1]).is_file()
+        ]
+        for picture in (reference, candidate):
+            if isinstance(picture, Image.Image):
+                self.seen[(picture.convert("RGB").tobytes(), *trees)] = picture.size
         return self.run_on(
             self.save("reference.png", reference), self.save("candidate.png", candidate), *options
         )
@@ -833,6 +860,37 @@ class Pictures(unittest.TestCase):
                 self.assertEqual(found, code, err)
                 if said:
                     self.assertIn(said, err)
+
+    def test_a_ring_or_a_border_at_any_place_equals_itself(self):
+        """The focus ring of a browser around a control with a border, on a light card with a dark
+        stage around it. One that lies close to the edge of the card has several lines there."""
+        def drawn(gap, high, border, radius, ground, by):
+            made = Image.new("RGB", (100, high + 2 * gap + 24), (16, 16, 16) if by else STAGE)
+            draw = ImageDraw.Draw(made)
+            draw.rectangle((8, 8, 91, made.height - 9), fill=ground)
+            x, y = 8 + gap, 12 + gap
+            right, bottom = 91 - gap, y + high - 1
+            for room, colour in ((3, WHITE), (2, (16, 16, 16)), (0, ground)):
+                draw.rounded_rectangle((x - room, y - room, right + room, bottom + room),
+                                       radius and radius + room, fill=colour)
+            draw.rounded_rectangle((x, y, right, bottom), radius, fill=(0, 80, 200),
+                                   outline=(99, 101, 107), width=border)
+            draw.rectangle((40, y + high // 2 - 4, 41, y + high // 2 + 4), fill=WHITE)
+            return made, tree(("container", 8, 8, 84, made.height - 16, True),
+                              ("button", x, y, right - x + 1, high, True))
+
+        for place in itertools.chain(
+                itertools.product((0, 3, 5, 6, 7, 10), (14, 34, 60), (0, 1), (6,), (WHITE,), (True,)),
+                itertools.product((5, 6), (34,), (0, 3), (0, 6), (WHITE, (240, 240, 244)),
+                                  (False, True))):
+            made, shown = drawn(*place)
+            with self.subTest(place=place):
+                code, report, err = self.compare(
+                    made, made, "--reference-tree", self.save("tree.json", shown),
+                    "--max-ink-distance", "0", "--max-other-share", "0")
+
+                self.assertEqual((code, report["above"]), (0, []), err)
+        self.seen.clear()
 
     def test_a_small_control_or_picture_that_shows_something_else_is_above(self):
         """Its pixels are a small share of the picture and a large one of the node."""
