@@ -329,9 +329,10 @@ fn place(
             range.start
         };
     }
-    let inner = own.max(other);
     let are_right = (own > other) != on_right;
-    let is_word = |it: &&Cell| level_of(it) >= inner;
+    // A press beside words finds the end of all of them, also if they end with a number, which has
+    // an own level. A press on the number finds that of the number.
+    let is_word = |it: &&Cell| level_of(it) > own || own > other && level_of(it) == own;
     let start = |it: &Cell| it.range.start;
     let end = |it: &Cell| it.range.end;
     let of_end = are_right == is_rtl;

@@ -229,7 +229,8 @@ pub(super) struct TextLayout {
     font_size: Pixels,
     line_height: Pixels,
     baseline: Pixels,
-    is_wrapped: bool,
+    /// The width for the rows, if the text wraps.
+    wrap_width: Option<Pixels>,
     blank: Pixels,
     is_rtl: bool,
 }
@@ -301,7 +302,7 @@ impl TextLayout {
             font_size: shape.font_size,
             line_height: shape.line_height,
             baseline: shape.baseline,
-            is_wrapped: wrap_width.is_some(),
+            wrap_width,
             blank: shape.blank,
             is_rtl: shape.is_rtl,
         };
@@ -315,7 +316,8 @@ impl TextLayout {
         for ix in 0..self.rows.len() {
             let row = &self.rows[ix];
             // Blanks where a line wraps do not count, and at its end only as far as there is room.
-            let hanging = if self.is_wrapped && (self.is_rtl || align != TextAlign::Left) {
+            let hanging = if self.wrap_width.is_some() && (self.is_rtl || align != TextAlign::Left)
+            {
                 let blanks = self.blanks_at_end(row);
                 if row.wraps {
                     blanks
@@ -326,7 +328,7 @@ impl TextLayout {
                 px(0.)
             };
             let spare = width - (row.width - hanging);
-            let spare = if self.is_wrapped {
+            let spare = if self.wrap_width.is_some() {
                 spare
             } else {
                 spare.max(px(0.))
@@ -472,8 +474,10 @@ impl TextLayout {
         height: Pixels,
     ) -> Place {
         let from = self.row_of(from).unwrap_or(0);
-        // A browser has its caret on whole pixels.
-        let x = x.floor();
+        // A browser has its caret on whole pixels, and at the end of a row still inside the field,
+        // where the blank after the row is not.
+        let last = self.wrap_width.map(|width| width - px(1.));
+        let x = last.map_or(x, |last| x.min(last)).floor();
         let page = ((height * PAGE / self.line_height) as usize).max(1);
         let is_wanted = |ix: &usize| match leap {
             Leap::Row => true,
