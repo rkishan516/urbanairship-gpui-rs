@@ -12,7 +12,7 @@ use super::graphic::{
 };
 use super::outcome::Outcomes;
 use super::style::{MarkdownOptions, Position, TextAppearance};
-use super::view::View;
+use super::view::{Unsupported, View};
 use crate::lossy;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -41,6 +41,63 @@ pub struct Label {
     pub is_accessibility_alert: bool,
     #[serde(default, rename = "view_overrides", deserialize_with = "lossy::field")]
     pub overrides: LabelOverrides,
+    /// Set if the label itself lacks a part that an override can give it.
+    #[serde(skip)]
+    pub lacking: Option<Lacking>,
+}
+
+/// What a label shows only as long as an override gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lacking {
+    pub text: bool,
+    pub text_appearance: bool,
+    /// What the label counts as while no override does.
+    pub otherwise: Unsupported,
+}
+
+impl Label {
+    pub(super) fn from_value(mut value: Value) -> serde_json::Result<Self> {
+        let text = !value["text"].is_string();
+        let text_appearance = value["text_appearance"].is_null();
+        if !text && !text_appearance {
+            return serde_json::from_value(value);
+        }
+        if text_appearance && let Some(label) = value.as_object_mut() {
+            label.shift_remove("text_appearance");
+        }
+        let error = match serde_json::from_value::<Self>(value.clone()) {
+            Ok(label) => return Ok(label),
+            Err(error) => error,
+        };
+        if text {
+            value["text"] = "".into();
+        }
+        if text_appearance {
+            value["text_appearance"] = Value::Object(Map::new());
+        }
+        let mut label: Self = serde_json::from_value(value)?;
+        let overrides = &label.overrides;
+        if (text && overrides.text.iter().all(|it| it.value.is_none()))
+            || (text_appearance
+                && overrides
+                    .text_appearance
+                    .iter()
+                    .all(|it| it.value.is_none()))
+        {
+            return Err(error);
+        }
+        label.lacking = Some(Lacking {
+            text,
+            text_appearance,
+            otherwise: Unsupported {
+                view_type: "label".into(),
+                reason: error.to_string(),
+                is_known: true,
+                stops_unseen: false,
+            },
+        });
+        Ok(label)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

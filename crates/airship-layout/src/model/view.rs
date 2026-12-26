@@ -471,7 +471,7 @@ impl ViewKind {
             "grid_layout" => read(value, Self::Grid),
             "scroll_layout" => read(value, Self::ScrollLayout),
             "media" => read(value, Self::Media),
-            "label" => read(value, Self::Label),
+            "label" => Label::from_value(value).map(Self::Label),
             "label_button" | "image_button" | "stack_image_button" | "button_layout" => {
                 read(value, Self::Button)
             }

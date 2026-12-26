@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::environment::Environment;
-use crate::model::{AirshipLayout, Unsupported, View, ViewKind};
+use crate::model::{AirshipLayout, Label, Lacking, Unsupported, View, ViewKind};
 use crate::scene::SceneState;
 
 impl AirshipLayout {
@@ -14,13 +14,22 @@ impl AirshipLayout {
     /// next page of a pager, unless it [`stops_unseen`](Unsupported::stops_unseen).
     pub fn stopping_views(&self) -> Vec<&Unsupported> {
         let unsupported = self.unsupported_views();
-        if unsupported.is_empty() || self.view.is_blank() {
+        let mut has_lacking = false;
+        self.view
+            .walk(&mut |view| has_lacking |= lacking(view).is_some());
+        if (unsupported.is_empty() && !has_lacking) || self.view.is_blank() {
             return unsupported;
         }
         let scene = SceneState::new(Arc::new(self.clone()), Environment::default(), "");
         let mut found = Vec::new();
         self.view.walk(&mut |view| {
-            if let ViewKind::Unsupported(it) = &view.kind
+            let stopping = match &view.kind {
+                ViewKind::Unsupported(it) => Some(it),
+                _ => lacking(view)
+                    .filter(|(label, lacking)| !is_given(&scene, view, label, lacking))
+                    .map(|(_, lacking)| &lacking.otherwise),
+            };
+            if let Some(it) = stopping
                 && it.is_known
                 && (it.stops_unseen || is_built(&scene, view))
             {
@@ -29,6 +38,21 @@ impl AirshipLayout {
         });
         found
     }
+}
+
+fn lacking(view: &View) -> Option<(&Label, &Lacking)> {
+    match &view.kind {
+        ViewKind::Label(label) => Some((label, label.lacking.as_ref()?)),
+        _ => None,
+    }
+}
+
+/// Whether overrides give the label all that it lacks.
+fn is_given(scene: &SceneState, view: &View, label: &Label, lacking: &Lacking) -> bool {
+    let it = &label.overrides;
+    let text = scene.overridden(view.id, &it.text, None);
+    let look = scene.overridden(view.id, &it.text_appearance, None);
+    (!lacking.text || text.is_some()) && (!lacking.text_appearance || look.is_some())
 }
 
 /// Whether the Web SDK builds the view when the scene opens: everything that is switched on, on

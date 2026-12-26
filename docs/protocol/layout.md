@@ -24,7 +24,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
   a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
   label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
-  item of a layout no `view`.
+  item of a layout no `view`. A label counts as it is after its `view_overrides`: an override that
+  applies when the message opens can give it the `text` or `text_appearance` that it lacks.
 - Such a view does no harm while it is hidden, or on a page behind the next one, because web builds only
   what is switched on and only the page that shows and the next. Three things stop the message all the
   same, as web looks through the whole scene for pictures first: an image whose `url` is no text or missing,

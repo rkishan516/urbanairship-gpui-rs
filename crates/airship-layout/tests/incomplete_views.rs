@@ -422,3 +422,42 @@ fn a_view_on_a_later_page_does_not_stop_the_scene() {
         [true, true, false, false]
     );
 }
+
+/// The Web SDK looks at a label once its overrides are applied.
+#[test]
+fn a_label_can_get_what_it_lacks_from_an_override() {
+    let lacking = |key: &str, own: Option<Value>, overrides: Value| {
+        let mut bare = without(words(), key);
+        if let Some(own) = own {
+            bare[key] = own;
+        }
+        with(bare, "view_overrides", json!({ key: overrides }))
+    };
+    let never = json!({ "key": "never", "value": { "equals": "yes" } });
+    let look = words()["text_appearance"].clone();
+    for (key, value) in [("text", json!("Given")), ("text_appearance", look)] {
+        let given = json!({ "value": value });
+        let not_now = json!({ "value": value, "when_state_matches": never });
+        for own in [None, Some(json!(null))] {
+            for enough in [json!([given]), json!([not_now, given])] {
+                let view = lacking(key, own.clone(), enough);
+                let around = button("go", json!({ "label": view }));
+                assert!(!stops(column(vec![view.clone()])), "{view}");
+                assert!(!stops(column(vec![around])), "{view}");
+            }
+            for too_little in [
+                json!([]),
+                json!(5),
+                json!([5]),
+                json!([not_now]),
+                json!([{}, given]),
+            ] {
+                let view = lacking(key, own.clone(), too_little);
+                let around = button("go", json!({ "label": view }));
+                assert!(stops(column(vec![words(), view.clone()])), "{view}");
+                assert!(stops(column(vec![words(), around])), "{view}");
+                assert!(!stops(hidden(view.clone())), "{view}");
+            }
+        }
+    }
+}
