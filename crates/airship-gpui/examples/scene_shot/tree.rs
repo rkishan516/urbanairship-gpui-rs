@@ -1139,9 +1139,20 @@ impl Tree {
                 },
             ));
         }
+        // A shape smaller than its control is no more a node than the mark on it.
+        let is_in_control = |rect: Rect| {
+            located
+                .iter()
+                .filter(|node| matches!(node.kind, Kind::Checkbox | Kind::Radio | Kind::Toggle))
+                .filter_map(|node| node.rect)
+                .any(|control| {
+                    !rect.is_about(control)
+                        && rect.common(control).is_some_and(|it| it.is_about(rect))
+                })
+        };
         for (index, quad) in quads.iter().enumerate() {
             let is_seen = quad.bordered || quad.background.is_none_or(|[.., alpha]| alpha > 0);
-            if taken[index] || is_thumb[index] || !is_seen {
+            if taken[index] || is_thumb[index] || !is_seen || is_in_control(quad.rect) {
                 continue;
             }
             let is_track = is_thumb.get(index + 1) == Some(&true);
@@ -1188,7 +1199,8 @@ impl Tree {
                         The text of a dropdown or a text input is what is in it, \
                         empty when no letter was painted there and null when letters were painted \
                         that nothing names. Its name stands apart. A scroll bar is one node, \
-                        without its colours. Path q<n> is the n-th painted rectangle, which has no node in that tree",
+                        without its colours. What is painted inside a checkbox, a radio button \
+                        or a toggle is part of it and no node. Path q<n> is the n-th painted rectangle, which has no node in that tree",
                 background_and_radius: "the rectangle the window painted at the place of the \
                                         node, as measured; null when it painted none there. \
                                         A rectangle at the place of an image is a node of \
@@ -1890,6 +1902,43 @@ mod tests {
         let label = by_path(&tree, "1/0");
         assert_eq!(label["visible"], true);
         assert_eq!(label["color"], Value::Null);
+    }
+
+    #[test]
+    fn a_shape_inside_a_control_is_part_of_the_control() {
+        let mut dump = modal();
+        dump.nodes.truncate(2);
+        let mut switch = node(1, "Button", "Mornings", [2664., 1096., 48., 28.]);
+        switch.toggle = Some("On".into());
+        dump.nodes
+            .push(node(1, "CheckBox", "Evenings", [2512., 1096., 28., 28.]));
+        dump.nodes.push(switch);
+        let fill = [0xee, 0xf2, 0xf6, 255];
+        let quads = [
+            quad([40., 268., 300., 44.], [255, 255, 255, 255], 4.),
+            quad([51., 279., 22., 22.], fill, 4.),
+            quad([70., 279., 22., 22.], fill, 4.),
+            quad([200., 276., 48., 28.], [0, 128, 0, 255], 14.),
+            quad([222., 278., 24., 24.], [255, 255, 255, 255], 12.),
+        ];
+        let tree = build(&dump, &quads, &[]);
+
+        assert_eq!(by_path(&tree, "1")["background"], Value::Null);
+        assert_eq!(by_path(&tree, "1")["radius"], Value::Null);
+        assert_eq!(by_path(&tree, "2")["background"], "#008000ff");
+        let mut painted: Vec<_> = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|node| node["path"].as_str())
+            .filter(|path| path.starts_with('q'))
+            .collect();
+        painted.sort_unstable();
+        assert_eq!(
+            painted,
+            ["q0", "q2"],
+            "the box around the control and the one beside it are nodes"
+        );
     }
 
     #[test]

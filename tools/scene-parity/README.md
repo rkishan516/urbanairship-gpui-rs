@@ -310,7 +310,7 @@ A node has these members. `null` means that `scene_shot` cannot tell.
 
 | Member | Content |
 | --- | --- |
-| `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there |
+| `path` | the position in the accessibility tree, or `q<n>` for a painted rectangle that belongs to no node there. What is painted inside a checkbox, a radio button or a toggle is part of it, as in the web tree |
 | `kind` | `container`, `label`, `button`, `image`, `input`, `toggle`, `checkbox`, `radio`, `dropdown`, `scrollbar`, `shade` or `other` |
 | `text`, `x`, `y`, `w`, `h` | the text and the rectangle that UI Automation reports, in pixels of the viewport. A dropdown has the rectangle of the box that was painted around it. A label that fills a higher box is where its lines are, as the Web SDK writes it. That place is measured from the painted letters, and [Limits](#limits) says when it cannot be. The text of a dropdown or a text field is what is in it: what was chosen or typed, else the placeholder. UI Automation does not tell the placeholder of a dropdown, so it comes from the scene file: the only one there, or the one that is also the name of the dropdown. Else the text is `null`. It is empty when no letter was painted in the box, whatever the control says is in it. A control without an accessible name has an empty text |
 | `name` | on a dropdown and a text field only: its accessible name, which is empty when it has none |
