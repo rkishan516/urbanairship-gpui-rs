@@ -829,3 +829,86 @@ fn a_button_passes_over_a_click_that_comes_too_soon(cx: &mut TestAppContext) {
     assert_eq!(taps(&mut scene), ["control"]);
     assert!(is_on(&mut scene, "around"), "it switched three times");
 }
+
+/// In the Web SDK a view that runs on a tap and is neither a control nor a container hears of the
+/// repeats of a key that is held on anything in it, but not of the first press.
+#[gpui::test]
+fn a_held_key_runs_what_the_control_is_in(cx: &mut TestAppContext) {
+    let around = |kind: &str, inner: Value| {
+        let handler = view(kind, "outer", tapped("outer"));
+        let inner = sized(json!("100%"), json!(80), inner);
+        let shape = match kind {
+            "linear_layout" => json!({ "direction": "vertical", "items": [inner] }),
+            "scroll_layout" => {
+                json!({ "direction": "vertical", "view": list("vertical", vec![inner]) })
+            }
+            "container" => {
+                let place = json!({ "horizontal": "center", "vertical": "center" });
+                json!({ "items": [merged(inner, json!({ "position": place }))] })
+            }
+            _ => unreachable!("{kind}"),
+        };
+        let outer = sized(json!("100%"), json!(100), merged(handler, shape));
+        let ran = visible_when(label("outer ran"), "outer", json!("yes"));
+        let ran = sized(json!("100%"), json!(20), ran);
+        full(with_state(form(vec![list("vertical", vec![ran, outer])])))
+    };
+    let controls = [
+        "label_button",
+        "button_layout",
+        "checkbox",
+        "basic_toggle_layout",
+    ];
+    // What is pressed, and whether a stack or a scroll layout around it runs.
+    let strokes_on_it = [
+        ("+enter -enter", false),
+        ("+space -space", false),
+        ("+enter =enter", true),
+        ("+space =space", true),
+        ("+shift-enter =enter", true),
+        ("=enter", true),
+        ("+a =a -a", false),
+    ];
+    for kind in controls {
+        for outer in ["linear_layout", "scroll_layout", "container"] {
+            for (parts, runs) in strokes_on_it {
+                let mut scene = Scene::settled(cx, around(outer, control(kind)));
+                has_focus(&mut scene, NAMED);
+                strokes(&mut scene, parts, 0.2);
+                let runs = runs && outer != "container";
+                let case = format!("{parts} on {kind} in {outer}");
+                assert_eq!(scene.has("outer ran"), runs, "{case}");
+            }
+        }
+    }
+
+    // A button in between keeps clicks, but not repeats, and does not hear of them itself.
+    let between = view(
+        "button_layout",
+        "between",
+        json!({ "view": control("label_button"), "content_description": "between" }),
+    );
+    let mut scene = Scene::settled(cx, around("linear_layout", between));
+    has_focus(&mut scene, NAMED);
+    strokes(&mut scene, "+enter =enter", 0.2);
+    assert!(scene.has("outer ran"));
+    assert_eq!(taps(&mut scene), ["control"]);
+
+    let field = text_input("field", "text", json!({}));
+    let mut scene = Scene::settled(cx, around("linear_layout", field));
+    scene.click("field");
+    assert_eq!(scene.focused_role(), "TextInput");
+    strokes(&mut scene, "+space =space", 0.2);
+    assert!(!scene.has("outer ran"), "a field keeps its keys");
+
+    let numbers = json!({
+        "type": "number_range", "start": 1, "end": 3, "spacing": 20, "bindings": bindings(),
+    });
+    let score = merged(tapped("outer"), json!({ "style": numbers }));
+    let ran = visible_when(label("outer ran"), "outer", json!("yes"));
+    let views = vec![ran, view("score", "outer", score)];
+    let mut scene = Scene::settled(cx, full(with_state(form(views))));
+    has_focus(&mut scene, "1");
+    strokes(&mut scene, "+enter =enter -enter +space =space -space", 0.2);
+    assert!(!scene.has("outer ran"), "a score with a tap of its own");
+}

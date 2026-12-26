@@ -41,6 +41,13 @@ impl Controls {
         texts.any(|it| it.entity.focus_handle(cx).is_focused(window))
     }
 
+    /// Whether the keyboard is in one of the text fields or lists.
+    pub fn have_focus(&self, window: &Window, cx: &App) -> bool {
+        let mut selects = self.selects.values();
+        self.is_typing(window, cx)
+            || selects.any(|it| it.entity.focus_handle(cx).is_focused(window))
+    }
+
     /// Whether the keyboard is in the text field or in the list of `node`.
     fn is_focused(&self, node: NodeId, window: &Window, cx: &App) -> bool {
         let text = self.texts.get(&node).map(|it| it.entity.focus_handle(cx));

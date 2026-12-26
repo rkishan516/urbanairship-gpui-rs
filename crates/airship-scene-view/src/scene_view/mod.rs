@@ -19,11 +19,11 @@ use airship_layout::environment::{Environment, Extent};
 use airship_layout::model::{AirshipLayout, NodeId, ViewKind};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
-use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus};
+use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus, pressing_key};
 use gpui::{
     AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
-    Focusable, IntoElement, KeyboardButton, MouseButton, MouseDownEvent, Render, Subscription,
-    Task, Window, div,
+    Focusable, IntoElement, KeyDownEvent, KeyboardButton, MouseButton, MouseDownEvent, Render,
+    Subscription, Task, Window, div,
 };
 
 use clock::Clock;
@@ -444,6 +444,24 @@ impl SceneView {
             if is_control(&view) {
                 break;
             }
+        }
+    }
+
+    /// Taps `node`, which is no control, when a key repeats that is held on something in it. The
+    /// controls of the Web SDK stop the first press of a key on its way out, but not the repeats.
+    pub(crate) fn tap_by_repeat(
+        &mut self,
+        node: NodeId,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.is_held
+            && pressing_key(&event.keystroke).is_some()
+            && self.state.is_tappable(node)
+            && !self.controls.have_focus(window, cx)
+        {
+            self.apply(SceneEvent::Tapped(node), window, cx);
         }
     }
 

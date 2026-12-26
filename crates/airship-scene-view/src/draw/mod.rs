@@ -446,6 +446,8 @@ impl SceneView {
     fn tappable(&mut self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
         let is_control = is_control(view);
+        let hears_repeats =
+            !is_control && !matches!(view.kind, ViewKind::Container(_) | ViewKind::Score(_));
         let keeps = is_control || ends_clicks(view) || matches!(view.kind, ViewKind::Score(_));
         let button = Button::new(part_id(node, "view"));
         note_front_button(button, node, Under::of(view), cx)
@@ -474,6 +476,11 @@ impl SceneView {
             .on_click(cx.listener(move |this, event, window, cx| {
                 this.tap(node, event, keeps, window, cx);
             }))
+            .when(hears_repeats, |button| {
+                button.on_key_down(cx.listener(move |this, event, window, cx| {
+                    this.tap_by_repeat(node, event, window, cx);
+                }))
+            })
     }
 
     /// As pale as the Web SDK shows a control that takes no input.
