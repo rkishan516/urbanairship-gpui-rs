@@ -317,7 +317,7 @@ impl SceneState {
         }
         self.retry_async_views();
         let waiting = self.queue.len();
-        for pager in 0..self.pagers.len() {
+        for pager in self.pagers_in_turn() {
             self.advance_pager(pager, elapsed);
         }
         self.is_page_clock = self.queue.len() > waiting;
@@ -458,8 +458,13 @@ impl SceneState {
             return false;
         }
         let mut has_changed = false;
-        for pager in 0..self.pager_states.len() {
-            has_changed |= self.refresh_page(pager);
+        let mut states = Vec::new();
+        for pager in self.pagers_in_turn() {
+            let state = self.pagers[pager].state;
+            if !states.contains(&state) {
+                states.push(state);
+                has_changed |= self.refresh_page(state);
+            }
         }
         // The pages around a form are reported before it.
         if self.queue.is_empty() && !self.has_page_to_start() {

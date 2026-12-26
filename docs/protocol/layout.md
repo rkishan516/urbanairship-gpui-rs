@@ -332,6 +332,9 @@ the controller of checkboxes, radio buttons or a score, holds nothing back. This
   pager shows: until then the new page is neither viewed nor does it complete the pager. When one list of
   outcomes hides the pager first and then ends on the page where it began, Web 2.25.2 completes it at
   once.
+- With a pager inside a page, the outer page is viewed first when the scene opens and last whenever both
+  come on screen later, as when the outer pager was switched off. Both then start anew. The actions of
+  one moment run in the same order, those of a later moment always from the inside out.
 - A page that is left at once by its own `display_outcomes` or by a trigger is viewed and those actions
   run, but none of its `automated_actions`, also those without a delay. As on web.
 - `automated_actions` with the same `delay` all run, as on web, also when one of them turns the page or

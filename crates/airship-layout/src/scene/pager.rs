@@ -670,8 +670,18 @@ impl SceneState {
     /// Starts the actions without a delay of the pages that are still there
     /// once the scene is at rest. A page that was left at once runs none.
     pub(super) fn start_pages(&mut self) {
-        for index in 0..self.pagers.len() {
+        for index in self.pagers_in_turn() {
             self.advance_pager(index, Duration::ZERO);
+        }
+    }
+
+    /// The pagers in the order in which the Web SDK comes to them. As the scene
+    /// opens, the outer one is before the one inside, and after it from then on.
+    pub(super) fn pagers_in_turn(&self) -> Vec<usize> {
+        if self.opening.is_some() {
+            (0..self.pagers.len()).collect()
+        } else {
+            self.pager_order.clone()
         }
     }
 

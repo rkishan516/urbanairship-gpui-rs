@@ -576,6 +576,57 @@ fn page_actions_run_in_the_order_of_their_delays() {
     assert_eq!(stage.take(), []);
 }
 
+/// The page around a pager begins anew too when both come back. The inner one
+/// is viewed first then, and last when the scene opens. Played on Web SDK
+/// 2.25.2.
+#[test]
+fn an_outer_pager_that_comes_back_runs_the_actions_of_its_page_again() {
+    let traced = |name: &str, view: Value| {
+        let act = |delay: u32| {
+            let identifier = format!("{name} at {delay}");
+            json!({ "identifier": identifier, "delay": delay, "actions": { identifier.clone(): true } })
+        };
+        json!({ "identifier": name, "view": view, "automated_actions": [act(0), act(1)] })
+    };
+    let tour = |name: &str, page: Value| {
+        let pager = json!({ "type": "pager", "items": [page, plain("last")] });
+        json!({ "type": "pager_controller", "identifier": name, "view": pager })
+    };
+    let inner = tour("inner", traced("in", label("text", json!({}))));
+    let mut outer = tour("outer", traced("out", column(vec![inner])));
+    outer["visibility"] =
+        json!({ "default": true, "invert_when_state_matches": key_equals("off", json!(true)) });
+    let mut stage = Stage::waiting(with_state(column(vec![
+        outer,
+        setter("off", "off", json!(true)),
+        setter("on", "off", json!(false)),
+    ])));
+    let told = |stage: &mut Stage, seconds: f64| {
+        stage.wait(seconds);
+        let reports = stage.take_reports().into_iter();
+        let names = reports.filter_map(|it| match it[0].as_str()? {
+            "in_app_page_view" => Some(format!("view {}", it[1]["page_identifier"].as_str()?)),
+            "in_app_page_action" => Some(it[1]["action_identifier"].as_str()?.to_owned()),
+            _ => None,
+        });
+        names.collect::<Vec<_>>()
+    };
+    stage.send(SceneEvent::Displayed);
+    assert_eq!(
+        told(&mut stage, 0.0),
+        ["view out", "view in", "out at 0", "in at 0"]
+    );
+    assert_eq!(told(&mut stage, 1.0), ["in at 1", "out at 1"]);
+    stage.tap("off");
+    assert_eq!(told(&mut stage, 1.0), Vec::<String>::new());
+    stage.tap("on");
+    assert_eq!(
+        told(&mut stage, 0.0),
+        ["view in", "view out", "in at 0", "out at 0"]
+    );
+    assert_eq!(told(&mut stage, 1.0), ["in at 1", "out at 1"]);
+}
+
 /// Played on Web SDK 2.25.2, with whole seconds.
 #[test]
 fn an_action_that_turns_the_page_leaves_the_others_of_that_moment_to_run() {
