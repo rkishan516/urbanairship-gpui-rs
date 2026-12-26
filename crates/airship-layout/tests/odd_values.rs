@@ -4,10 +4,11 @@
 
 mod support;
 
+use airship_layout::environment::Environment;
 use airship_layout::model::{
     AirshipLayout, ConstrainedSize, Dimension, HorizontalPosition, LayoutColor, Position,
     Presentation, Rgba, StorySource, StoryStyle, SwitchColors, ToggleStyle, VerticalPosition,
-    ViewKind,
+    ViewKind, resolve_url,
 };
 use serde_json::{Value, json};
 use support::stage::label;
@@ -337,4 +338,74 @@ fn only_a_score_with_numbers_needs_a_look_for_them() {
     assert!(!reads(0, without.clone()));
     assert!(reads(4, without));
     assert!(!reads(4, json!({ "selected": look })));
+}
+
+#[test]
+fn a_selector_that_names_a_condition_without_a_value_never_applies() {
+    let environment = Environment::default();
+    let red = json!({ "hex": "#FF0000", "alpha": 1 });
+    let applies = |condition: &Value| {
+        let with = |name: &str, value: Value| {
+            let mut selector = condition.clone();
+            selector[name] = value;
+            json!([selector])
+        };
+        let place = json!({ "size": { "width": 200, "height": 40 } });
+        let color =
+            json!({ "default": { "hex": "#000000" }, "selectors": with("color", red.clone()) });
+        let layout = AirshipLayout::from_value(json!({
+            "version": 1,
+            "presentation": {
+                "type": "modal",
+                "default_placement": { "size": { "width": "100%", "height": "100%" } },
+                "placement_selectors": with("placement", place),
+            },
+            "view": {
+                "type": "media", "media_type": "image", "media_fit": "center",
+                "url": "https://pictures.example/a.png",
+                "url_selectors": with("url", json!("https://pictures.example/b.png")),
+                "background_color": color,
+            },
+        }))
+        .unwrap();
+        let Presentation::Modal(modal) = &layout.presentation else {
+            panic!()
+        };
+        let ViewKind::Media(media) = &layout.view.kind else {
+            panic!()
+        };
+        let Some(LayoutColor::Themed(color)) = &layout.view.common.background_color else {
+            panic!()
+        };
+        let url = resolve_url(&media.url, &media.url_selectors, &environment);
+        let places = [
+            color.resolve(&environment) == RED,
+            url == "https://pictures.example/b.png",
+            modal.placements.resolve(&environment).size.width == Dimension::Points(200.),
+        ];
+        assert!(
+            places.iter().all(|it| *it == places[0]),
+            "{condition}: {places:?}"
+        );
+        places[0]
+    };
+    for name in ["dark_mode", "platform", "window_size", "orientation"] {
+        for value in [json!(null), json!("odd"), json!(5), json!([]), json!({})] {
+            assert!(!applies(&json!({ name: value })), "{name}: {value}");
+        }
+    }
+    for none in [json!(null), json!(5), json!(true), json!({}), json!([])] {
+        assert!(
+            applies(&json!({ "environment_conditions": none })),
+            "{none}"
+        );
+    }
+    for unknown in [json!("odd"), json!({ "it": null }), json!({ "it": 1 })] {
+        assert!(
+            !applies(&json!({ "environment_conditions": unknown })),
+            "{unknown}"
+        );
+    }
+    assert!(applies(&json!({})));
+    assert!(applies(&json!({ "odd": null })));
 }
