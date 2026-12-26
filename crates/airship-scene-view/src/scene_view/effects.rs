@@ -3,12 +3,14 @@
 use std::future::Future;
 use std::time::Duration;
 
+use airship_layout::report::Report;
 use airship_layout::scene::{AsyncViewError, InputVerdict, SceneEffect, SceneEvent};
 use futures::future::{Either, select};
 use futures::pin_mut;
 use gpui::{AsyncApp, Context, WeakEntity, Window};
 
-use super::SceneView;
+use super::clock::Clock;
+use super::{Phase, SceneView, app_focus};
 use crate::event::SceneViewEvent;
 
 /// How long the host may take for an answer.
@@ -32,6 +34,31 @@ pub(super) fn told(effect: SceneEffect) -> Option<SceneViewEvent> {
     })
 }
 
+/// What the host still hears when the scene breaks: what led there, but nothing of the page that
+/// would have come, and not that the scene ended.
+fn told_before_the_break(effects: Vec<SceneEffect>) -> impl Iterator<Item = SceneViewEvent> {
+    let mut is_next_page = false;
+    let led_there = effects.into_iter().take_while(move |effect| {
+        let SceneEffect::Report { report, .. } = effect else {
+            return true;
+        };
+        is_next_page |= matches!(report, Report::PageViewed(_));
+        !(is_next_page && matches!(report, Report::PageActionRun(_)))
+    });
+    led_there.filter_map(told).filter(|event| {
+        let SceneViewEvent::Report { report, .. } = event else {
+            return true;
+        };
+        !matches!(
+            report,
+            Report::PageViewed(_)
+                | Report::PagerCompleted(_)
+                | Report::PagerSummary { .. }
+                | Report::Resolved { .. }
+        )
+    })
+}
+
 impl SceneView {
     pub(super) fn perform(
         &mut self,
@@ -39,6 +66,10 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !matches!(self.phase, Phase::Leaving { .. } | Phase::Closed) && self.state.is_broken() {
+            self.break_off(effects, window, cx);
+            return;
+        }
         let mut dismissal = None;
         for effect in effects {
             match effect {
@@ -104,6 +135,28 @@ impl SceneView {
         if let Some(cancel) = dismissal {
             self.leave(cancel, window, cx);
         }
+    }
+
+    /// Takes the scene away at once, as the Web SDK does when it cannot build a view.
+    fn break_off(
+        &mut self,
+        effects: Vec<SceneEffect>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.phase = Phase::Closed;
+        self.clock = Clock::default();
+        self.pager_presses.clear();
+        self.later.clear();
+        self.jobs.clear();
+        self.media_timeouts.clear();
+        app_focus::close(&self.focus, self.window.window_id(), cx);
+        self.restore_focus(window, cx);
+        for event in told_before_the_break(effects) {
+            cx.emit(event);
+        }
+        cx.emit(SceneViewEvent::Dismissed { cancel: false });
+        cx.notify();
     }
 
     /// Feeds the event to the scene once it is there, unless the scene is gone.

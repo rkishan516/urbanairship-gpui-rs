@@ -9,7 +9,8 @@ use super::color::LayoutColor;
 use crate::environment::{Environment, Platform};
 use crate::lossy;
 
-/// A width or height.
+/// A width or height. A text is read as CSS reads it, where a length needs a unit. What CSS
+/// refuses is `Auto`, as in the Web SDK.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Dimension {
     Points(f64),
@@ -30,41 +31,49 @@ impl<'de> Deserialize<'de> for Dimension {
             }
 
             fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Dimension, E> {
-                if can_be_drawn(value) {
-                    Ok(Dimension::Points(value))
-                } else {
-                    Err(E::custom(format!("not a dimension: {value}")))
+                if !can_be_drawn(value) {
+                    return Err(E::custom(format!("not a dimension: {value}")));
                 }
+                Ok(if value < 0.0 {
+                    Dimension::Auto
+                } else {
+                    Dimension::Points(value)
+                })
             }
 
-            fn visit_i64<E>(self, value: i64) -> Result<Dimension, E> {
-                Ok(Dimension::Points(value as f64))
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Dimension, E> {
+                self.visit_f64(value as f64)
             }
 
             fn visit_u64<E>(self, value: u64) -> Result<Dimension, E> {
                 Ok(Dimension::Points(value as f64))
             }
 
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Dimension, E> {
+            fn visit_str<E>(self, value: &str) -> Result<Dimension, E> {
                 let value = value.trim();
-                if value == "auto" {
-                    return Ok(Dimension::Auto);
-                }
-                let (number, build): (_, fn(f64) -> Dimension) = match value.strip_suffix('%') {
-                    Some(percent) => (percent, Dimension::Percent),
-                    None => (value, Dimension::Points),
+                let length = if let Some(percent) = value.strip_suffix('%') {
+                    css_number(percent).map(Dimension::Percent)
+                } else if let Some(pixels) = value.strip_suffix("px") {
+                    css_number(pixels).map(Dimension::Points)
+                } else {
+                    let zero = css_number(value).filter(|it| *it == 0.0);
+                    zero.map(Dimension::Points)
                 };
-                number
-                    .trim()
-                    .parse()
-                    .ok()
-                    .filter(|it| can_be_drawn(*it))
-                    .map(build)
-                    .ok_or_else(|| E::custom(format!("not a dimension: {value}")))
+                Ok(length.unwrap_or(Dimension::Auto))
             }
         }
         deserializer.deserialize_any(DimensionVisitor)
     }
+}
+
+/// The number in front of a unit, if a length can have it.
+fn css_number(text: &str) -> Option<f64> {
+    if !text.ends_with(|last: char| last.is_ascii_digit()) {
+        return None;
+    }
+    text.parse()
+        .ok()
+        .filter(|it| *it >= 0.0 && can_be_drawn(*it))
 }
 
 /// Drawing works with 32 bits, where a very large number becomes infinite.

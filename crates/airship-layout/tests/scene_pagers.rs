@@ -1223,6 +1223,57 @@ fn an_automated_action_does_what_the_keys_say_that_the_web_reads() {
     }
 }
 
+/// Of the keys of a button the Web SDK reads only `behaviors` and `actions` in a gesture.
+#[test]
+fn a_gesture_does_what_the_keys_say_that_the_web_reads() {
+    let share = json!({ "share": "x" });
+    let state = json!([{ "type": "set", "key": "x", "value": 1 }]);
+    let cases = [
+        (json!({ "behaviors": ["pager_next"] }), (1, 0)),
+        (json!({ "actions": [share, share] }), (0, 2)),
+        (json!({ "button_click": ["pager_next"] }), (0, 0)),
+        (json!({ "state_actions": state }), (0, 0)),
+        (json!({ "outcomes": [step("next", "ignore")] }), (0, 0)),
+        (
+            json!({
+                "button_click": ["dismiss"], "state_actions": state, "outcomes": [],
+                "actions": [share], "behaviors": ["pager_next"],
+            }),
+            (1, 1),
+        ),
+        (json!("pager_next"), (0, 0)),
+    ];
+    for (behavior, expected) in &cases {
+        for (keys, on) in [
+            (json!({ "type": "tap", "location": "any" }), "behavior"),
+            (json!({ "type": "swipe", "direction": "up" }), "behavior"),
+            (json!({ "type": "hold" }), "press_behavior"),
+            (json!({ "type": "hold" }), "release_behavior"),
+        ] {
+            let mut gesture = gesture("it", keys);
+            gesture[on] = behavior.clone();
+            let mut pages = pager(vec![plain("one"), plain("two")]);
+            pages["gestures"] = json!([gesture]);
+            let mut stage = Stage::new(with_state(controller(pages, vec![])));
+            let pager = stage.id("pager");
+            stage.take();
+            for is_pressed in [true, false] {
+                stage.send(SceneEvent::PagerHeld { pager, is_pressed });
+            }
+            swipe(&mut stage, Swipe::Up);
+            let (x, y) = (0.5, 0.5);
+            stage.send(SceneEvent::PagerTapped { pager, x, y });
+            let effects = stage.take();
+            let run = effects
+                .iter()
+                .filter(|it| matches!(it, SceneEffect::RunActions { .. }));
+            assert_eq!((page_of(&stage), run.count()), *expected, "{gesture}");
+            assert_eq!(dismissals(&effects), 0, "{gesture}");
+            assert_eq!(stage.state("pager").get("x"), None, "{gesture}");
+        }
+    }
+}
+
 #[test]
 fn an_indicator_reads_the_position_of_its_pager() {
     let mut view = controller(pager(vec![plain("one"), plain("two")]), vec![next()]);

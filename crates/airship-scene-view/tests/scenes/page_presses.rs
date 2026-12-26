@@ -379,7 +379,7 @@ fn a_story_goes_on_when_its_banner_takes_the_press(cx: &mut TestAppContext) {
             false,
             true,
         ),
-        (&pause, json!({ "outcomes": outcomes }), false, true),
+        (&pause, json!({ "outcomes": outcomes }), false, false),
         (&pause, behaviors(json!(["pager_next"])), false, false),
         (&pause, behaviors(json!(["dismiss"])), false, false),
         // This hold has not paused it.

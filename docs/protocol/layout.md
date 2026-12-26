@@ -20,7 +20,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 - `seed` fixes shuffled orders. Use something stable for one display of one user, such as the
   schedule id with the channel id.
 - `unsupported_views()` lists the views that this version cannot show. Refuse the message if
-  `stopping_views()` lists any. Leave the place of the others empty and show the rest, as web does. Empty
+  `stopping_views_in(environment, seed)` lists any. `stopping_views()` does not know the window, on which it
+  can depend what is hidden. Leave the place of the others empty and show the rest, as web does. Empty
   stay a view of an unknown type, media without a known `media_type`, a `custom_view` without a `name`, and
   a `pager_indicator` without `bindings` that is in no pager controller. Any other stops the message. Web shows nothing of it if a
   label has no `text` or `text_appearance`, media no `url`, a `text_input` no `text_appearance`, or an
@@ -29,7 +30,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   what is switched on and only the page that shows and the next. Three things stop the message all the
   same, as web looks through the whole scene for pictures first: an image without `url`, an `image_button`
   without a picture, an item without `view`. When the user gets to the view after all, web takes the whole
-  message away at once and sends no `in_app_resolution`. Here the place of the view stays empty.
+  message away at once and sends no `in_app_resolution`, not even if the same tap dismisses it. Ask
+  `SceneState::is_broken` after each event and do the same. The scene view does.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -115,6 +117,8 @@ The Web SDK places an embedded scene by these rules, measured in 2.25.2:
 
 - Size: `width` and `height` are points, `"50%"` or `"auto"`, with an optional `aspect_ratio` (width
   by height). Placements add `min_width`, `max_width`, `min_height`, `max_height`.
+  Web hands a text on to CSS, so `"10px"` is 10 points, while `"10"` has no unit and counts as `"auto"`.
+  So does each other text that is no length, and a length below 0. As a limit it sets none.
 - Position: `horizontal` is `start`, `center`, `end`; `vertical` is `top`, `center`, `bottom`.
 - Margin: `top`, `bottom`, `start`, `end`.
 - Colour: `{"default": {"type": "hex", "hex": "#112233", "alpha": 1}, "selectors": [{"dark_mode": true, "color": {..}}]}`,
@@ -228,6 +232,11 @@ A `state_controller` holds a JSON object. `visibility`, `view_overrides`, trigge
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
 ```
 
+Both members of `visibility` can be absent or null. Without `default` the view is hidden, and without
+`invert_when_state_matches` nothing flips it. Any other `default` counts as in JavaScript: `0` and `""` hide,
+and `1`, `"yes"` and even `"false"` show. A `visibility` whose predicate does not decode is dropped, and the
+view shows. Web shows nothing of such a scene.
+
 A predicate is `{"and": []}`, `{"or": []}`, `{"not": [one]}` or a matcher: `key`, `scope` (a path),
 `ignore_case`, `value`. A value matcher is one of `equals`, `at_least` with or without `at_most`,
 `is_present`, `version_matches` (alias `version`), `array_contains` with an optional `index`,
@@ -318,7 +327,10 @@ has the focus.
 - The clock stops while paused, while held, and while media of the page loads. A page whose media is
   not there yet waits again when the user comes back to it.
 - Pages that arrive later, inside an async view, start from the first page and count as a new visit.
-- Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Start and
+- Gestures: `tap` with a `location`, `swipe` `up` or `down`, `hold` with press and release. Without
+  `outcomes` (`press_outcomes`, `release_outcomes`) a gesture does what its `behavior` (`press_behavior`,
+  `release_behavior`) has under `behaviors` and `actions`. `button_click`, `state_actions` and `outcomes`
+  in there do nothing, as on web. A press holds nested pagers from the inside out. Start and
   end regions are the outer 30 percent; a corner belongs to the nearer edge. A swipe to the left goes
   to the next page. Right to left text mirrors both.
 - With `branching` on the controller, "next" is the first of the page's

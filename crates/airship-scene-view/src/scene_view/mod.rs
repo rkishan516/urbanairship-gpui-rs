@@ -32,7 +32,7 @@ use pager_gesture::PagerPress;
 pub(crate) use pager_gesture::{Under, note_front, note_front_button, note_link};
 pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
 
-use crate::check::can_display;
+use crate::check::can_display_in;
 use crate::draw::{
     Composite, Controls, GridWidths, Hosted, LabelRuns, PagerMotion, RetainedImage, ends_clicks,
 };
@@ -113,6 +113,8 @@ pub struct SceneView {
     /// The press that is under way, for each pager that it is on. The inner one
     /// comes first.
     pager_presses: Vec<PagerPress>,
+    /// Starts the holds of the press that is under way.
+    hold_due: Option<Task<()>>,
 
     pub(crate) scrolls: HashMap<NodeId, ScrollState>,
     pub(crate) composites: HashMap<(NodeId, usize), Composite>,
@@ -153,7 +155,7 @@ pub struct SceneView {
 
 impl SceneView {
     /// If the layout cannot be drawn, the view stays empty and says so with
-    /// [`SceneViewEvent::NotDisplayable`]. Ask [`can_display`] first to know
+    /// [`SceneViewEvent::NotDisplayable`]. Ask [`can_display_in`] first to know
     /// before a display is counted.
     pub fn new(
         layout: Arc<AirshipLayout>,
@@ -166,7 +168,8 @@ impl SceneView {
             options.environment.dark_mode = scheme == Scheme::Dark;
         }
         let mut phase = Phase::Waiting;
-        if let Err(reason) = can_display(&layout, &*services) {
+        let can_display = can_display_in(&layout, &options.environment, &options.seed, &*services);
+        if let Err(reason) = can_display {
             phase = Phase::Closed;
             Self::defer(window, cx, move |_, _, cx| {
                 cx.emit(SceneViewEvent::NotDisplayable(reason));
@@ -188,6 +191,7 @@ impl SceneView {
             pressed: None,
             is_click_kept: false,
             pager_presses: Vec::new(),
+            hold_due: None,
             scrolls: HashMap::new(),
             composites: HashMap::new(),
             images: HashMap::new(),
@@ -514,6 +518,8 @@ impl Render for SceneView {
         }
         if self.phase == Phase::Waiting {
             self.show(window, cx);
+        } else if self.is_shown() {
+            app_focus::come_back(&self.focus, window, cx);
         }
         self.draws_progress = false;
         self.draws_stop.set(false);
