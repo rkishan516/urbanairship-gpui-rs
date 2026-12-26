@@ -86,7 +86,13 @@ impl SceneView {
         };
         let children = self.draw_words(view.id, &content, &text, slot, words, cx);
         let mut frame = Frame::column(children);
-        frame.layout = self.words_layout(&appearance, slot, cx);
+        frame.layout = if hugs(slot.height) {
+            let mut layout = self.text_style(&appearance, cx);
+            layout.refine(&style::clip(slot.cell_of_words()));
+            layout
+        } else {
+            self.words_layout(&appearance, slot, cx)
+        };
         if appearance.alignment.is_none() && self.state.is_in_button(view.id) {
             frame.layout = frame.layout.text_center();
         }
@@ -166,6 +172,9 @@ impl SceneView {
             .right_to_left(self.is_rtl())
             .focus_ring(FocusRing::Auto);
         let mut aside = None;
+        // Words that are higher than their label start at its top. Only in the cell of a grid do
+        // margins put them in the middle of the rest of the room.
+        let is_in_cell = matches!(words_of, WordsOf::Label { .. }) && hugs(slot.height);
         match words_of {
             WordsOf::Label { alert, drawn } => {
                 let selection = self.add_words(node, self.plain(node, content, text), &drawn);
@@ -228,8 +237,9 @@ impl SceneView {
         let start = icon("icon_start", content.icon_start, true);
         let end = icon("icon_end", content.icon_end, false);
         let words = start.into_iter().chain([words]).chain(end);
-        if slot.fits_content() {
-            let mut row = div().min_w_0().children(words);
+        if slot.fits_content() || is_in_cell {
+            let row = div().min_w_0().children(words);
+            let mut row = row.when(is_in_cell, |row| row.my_auto());
             row.style().refine(&self.words_row(content.appearance));
             return [row.into_any_element()].into_iter().chain(aside).collect();
         }

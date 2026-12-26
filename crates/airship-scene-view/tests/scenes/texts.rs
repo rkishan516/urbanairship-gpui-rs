@@ -299,6 +299,31 @@ fn rows_lower_than_their_letters_cut_them(cx: &mut TestAppContext) {
     }
 }
 
+/// Two texts of 24 share 36. As in the Web SDK, each starts at the top of its 18, and its last row
+/// is cut there.
+#[gpui::test]
+fn a_label_lower_than_its_words_shows_the_top_of_them(cx: &mut TestAppContext) {
+    let (_, first_line) = height(cx, "first\nsecond", json!({}));
+    for width in [json!("100%"), json!("auto")] {
+        let texts = ["first\nsecond", "third\nfourth"].map(|text| {
+            let label = small(text, json!({}));
+            sized(width.clone(), json!("auto"), label)
+        });
+        let low = sized(json!(100), json!(36), list("vertical", texts.into()));
+        let scene = Scene::open(cx, full(list("vertical", vec![low])));
+        let lines = scene.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let lines = window.painted_underlines().into_iter().map(|line| {
+                let room = line.content_mask.bounds;
+                [line.bounds.top(), room.top(), room.bottom()].map(|it| it.as_f32() / scale)
+            });
+            lines.collect::<Vec<_>>()
+        });
+        let expected = [[first_line, 0., 18.], [18. + first_line, 18., 36.]];
+        assert_eq!(lines, expected, "labels of a width of {width}");
+    }
+}
+
 #[gpui::test]
 fn a_text_without_a_size_has_16_pixels(cx: &mut TestAppContext) {
     let look = json!({ "color": hex("#000000"), "styles": ["underlined"], "alignment": "start" });

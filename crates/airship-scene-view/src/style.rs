@@ -208,6 +208,16 @@ impl Slot {
         !self.width.is_known() && self.shrink != Shrink::ToWords
     }
 
+    /// A grid of one cell for the words of a label.
+    pub fn cell_of_words(self) -> StyleRefinement {
+        let grid = StyleRefinement::default().grid().grid_rows(1);
+        match (self.width, self.shrink) {
+            (Extent::Hug, Shrink::ToWords) => grid.grid_cols_min_content(1),
+            (Extent::Hug, _) => one_cell(),
+            _ => grid.grid_cols(1),
+        }
+    }
+
     pub fn apply<E: Styled>(self, element: E) -> E {
         let element = match self.width {
             Extent::Points(value) => element.w(px(value)),
