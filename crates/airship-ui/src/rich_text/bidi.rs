@@ -45,9 +45,12 @@ impl Order {
         let is_simple = !is_rtl && text.chars().all(|it| !is_right_to_left(it));
         let levels = (!is_simple).then(|| {
             let mut levels = BidiInfo::new(text, Some(base_of(is_rtl))).levels;
-            // It ends a paragraph, but in a browser it is in one run with what is before it.
+            // It ends a paragraph, but a browser draws words of one level around it as one run.
             for (at, _) in text.match_indices('\r').filter(|it| it.0 > 0) {
-                levels[at] = levels[at - 1];
+                let next = text.len() - text[at..].trim_start_matches('\r').len();
+                if levels.get(next) == Some(&levels[at - 1]) {
+                    levels[at] = levels[at - 1];
+                }
             }
             // A tab and the blanks in front of it are in the direction of the paragraph.
             for (tab, _) in text.match_indices('\t') {
@@ -468,10 +471,10 @@ mod tests {
     fn words_around_a_carriage_return_stand_where_edge_shows_them() {
         for (text, left_to_right, right_to_left) in [
             ("ab\rcd", "ab/\r/cd", "ab/\r/cd"),
-            ("ab\r cd", "ab/\r/ cd", "cd/ /ab/\r"),
+            ("ab\r cd", "ab/\r/ cd", "cd/ /\r/ab"),
             ("ab \r cd", "ab /\r/ cd", "cd/ /\r/ /ab"),
-            ("ab\r, cd", "ab/\r/, cd", "cd/ /,/ab/\r"),
-            ("a\rשלום\rb", "a/\r/\r/שלום/b", "b/\r/שלום/a/\r"),
+            ("ab\r, cd", "ab/\r/, cd", "cd/ /,/\r/ab"),
+            ("a\rשלום\rb", "a/\r/שלום/\r/b", "b/\r/שלום/\r/a"),
         ] {
             assert_eq!(shown(text, false), left_to_right, "{text:?}");
             assert_eq!(shown(text, true), right_to_left, "{text:?}");
