@@ -50,6 +50,7 @@ LINE_ENDS = 0.1
 # A line up to three pixels thick is looked for in so many pixels, in steps of a tenth of a pixel.
 ACROSS = 6
 LINE_STEP = 0.05
+COLOUR_PLAY = 4
 NARROW, WIDE = ImageFilter.MinFilter(3), ImageFilter.MaxFilter(3)
 
 
@@ -97,6 +98,17 @@ def body_of(area):
         return None
     room = (box[2] - box[0]) * (box[3] - box[1])
     return body if body.histogram()[255] >= PLUMP * room else None
+
+
+def is_square(body):
+    left, top, right, bottom = body.getbbox()
+    return body.histogram()[255] >= SQUARE * (right - left) * (bottom - top)
+
+
+def bend_of(body):
+    """How far a circle lies from a straight edge on average within the two rows in its middle."""
+    left, _, right, _ = body.getbbox()
+    return 1 / (3 * (right - left))
 
 
 def colour_at_edge(area, mask):
@@ -171,9 +183,9 @@ def lines_of_steps():
             for edge in range(21) for thick in range(0, 31)]
 
 
-def lines_that_explain(row, ground, fill):
+def lines_that_explain(row, ground, fill, step):
     """The thickness and the colour of each line that gives a row its colours."""
-    near = LINE_STEP * shapes.apart(ground, fill) + 2
+    near = step * max(shapes.apart(ground, pixel) for pixel in row) + 2
     found = []
     for thick, shares in lines_of_steps():
         rest = [[seen - of_ground * low - of_fill * high
@@ -191,7 +203,7 @@ def lines_that_explain(row, ground, fill):
 def lines_apart(one, other):
     """How far two lines are apart, as a multiple of what equal ones may be."""
     colour = shapes.apart(one[1], other[1]) if one[0] and other[0] else 0
-    return max(abs(one[0] - other[0]) / LINE_PLAY, colour / LEAST_LINE)
+    return max(abs(one[0] - other[0]) / LINE_PLAY, colour / COLOUR_PLAY)
 
 
 class Outlines:
@@ -249,26 +261,24 @@ class Outlines:
         whose edge is soft all along, and where the mark covers most of it."""
         found = []
         for area, body in zip(self.areas, self.bodies):
-            left, top, right, bottom = body.getbbox()
             seen = [colour for row in rows_into(area, body) for colour in row[1:OUTLINE]]
             most = max(set(seen), key=lambda colour: (seen.count(colour), colour))
-            is_square = body.histogram()[255] >= SQUARE * (right - left) * (bottom - top)
-            found.append(most if is_square and seen.count(most) >= EDGE_SHARE * len(seen) else None)
+            found.append(most if is_square(body) and seen.count(most) >= EDGE_SHARE * len(seen) else None)
         return found
 
     def hidden_lines(self):
         """The lines of a colour between those of the ground and of the fill, which look like a soft
         edge. Of all lines that explain the pixels of a side, the two most alike count, and of the
-        four sides the second worst. None without one fill that differs from the ground."""
+        four sides the second worst. None without one fill."""
         pictures = []
         for area, ground, body in zip(self.areas, self.grounds, self.bodies):
             rows = list(rows_across(area, ground, body))
             beyond = [tuple(map(round, pixel)) for row in rows for pixel in row[ACROSS // 2:]]
             fill = max(set(beyond), key=lambda colour: (beyond.count(colour), colour))
-            if (2 * beyond.count(fill) < len(beyond)
-                    or shapes.apart(fill, ground) <= 2 * LEAST_LINE):
+            if 2 * beyond.count(fill) < len(beyond):
                 return None
-            pictures.append([lines_that_explain(row, ground, fill) for row in rows])
+            near = LINE_STEP + (0 if is_square(body) else bend_of(body))
+            pictures.append([lines_that_explain(row, ground, fill, near) for row in rows])
         sides = [min((lines_apart(*it), it) for it in itertools.product(one, other))
                  for one, other in zip(*pictures) if one and other]
         return sorted(sides)[-2][1] if len(sides) == 4 else None

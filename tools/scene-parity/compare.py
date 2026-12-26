@@ -467,7 +467,8 @@ def compare_outlines(trees, reference, candidate, tolerance):
             continue
         inside_apart, whole_apart = drawn.apart_by()
         colours, thick, is_sure = zip(*drawn.lines())
-        if not any(colours) or None in colours and not all(is_sure):
+        if (None in colours and not (any(colours) and all(is_sure))) or (
+                None not in colours and apart(*colours) > LINE_COLOUR):
             hidden = drawn.hidden_lines()
             if hidden:
                 (thick, colours), is_sure = zip(*hidden), (True, True)

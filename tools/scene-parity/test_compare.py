@@ -1302,6 +1302,26 @@ class Pictures(unittest.TestCase):
                     code, err = self.compare_small(kind, side, control(False, thick=thick), other)
                     self.assertEqual(code, expected, err)
 
+    def test_a_thin_line_between_the_pixels_equals_a_sharp_one(self):
+        """A line of one pixel is drawn as two paler ones when it lies between the pixels. On a
+        dark page a white control has the same pixels with such a line and with a soft edge."""
+        for kind, side, scale, ground in itertools.product(
+                ("checkbox", "radio"), (16, 24, 32, 40), (0.6, 0.7, 0.8, 0.9), (WHITE, STAGE)):
+            def control(is_snapped, line=(138, 146, 156), thick=1):
+                return self.small_control(
+                    kind, side, scale, is_snapped, chosen=False, ground=ground, line=line,
+                    thick=thick)
+
+            for name, other, expected in (
+                    ("itself", control(True), 0),
+                    ("a darker line", control(True, line=(74, 82, 92)), 1),
+                    ("a thicker line", control(True, thick=2), 1)):
+                if name == "a darker line" and ground == STAGE:
+                    continue
+                with self.subTest(kind=kind, side=side, scale=scale, ground=ground, name=name):
+                    code, err = self.compare_small(kind, side, control(False), other)
+                    self.assertEqual(code, expected, err)
+
     def test_a_round_outline_of_the_same_size_is_another_one(self):
         """Its line of two pixels hides the difference of the corners but for half a pixel."""
         square, round_one = (
