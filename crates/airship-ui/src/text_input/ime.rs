@@ -53,7 +53,11 @@ impl EntityInputHandler for TextInput {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.edit(window, cx, |buffer| buffer.commit());
+        if self.buffer.marked().is_some() {
+            self.edit_in_view(window, cx, |buffer| buffer.commit());
+        } else {
+            self.edit(window, cx, |buffer| buffer.commit());
+        }
     }
 
     fn replace_text_in_range(
@@ -63,7 +67,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.edit(window, cx, |buffer| {
+        self.edit_in_view(window, cx, |buffer| {
             let range = range
                 .map(|range| buffer.range_from_utf16(&range))
                 .or(buffer.marked())
@@ -80,7 +84,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.edit(window, cx, |buffer| {
+        self.edit_in_view(window, cx, |buffer| {
             let range = range
                 .map(|range| buffer.range_from_utf16(&range))
                 .or(buffer.marked())

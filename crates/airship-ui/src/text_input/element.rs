@@ -12,7 +12,11 @@ use super::{
     layout::{Fonts, TextLayout, TextShape},
 };
 
-use crate::{font_features, rich_text::text_baseline, scroll_area::LaidBar};
+use crate::{
+    font_features,
+    rich_text::text_baseline,
+    scroll_area::{LaidBar, WantedCaret, show_caret},
+};
 
 const CARET_WIDTH: Pixels = px(2.);
 /// How far letters may reach out of the first and the last row, in parts of
@@ -187,7 +191,7 @@ impl Element for TextElement {
         }
         let range = height(&layout, &hint) - view.size.height;
         let line_height = row_height(window);
-        let (scroll, rows) = self.0.update(cx, |input, _| {
+        let (scroll, rows, caret, reveal) = self.0.update(cx, |input, _| {
             let caret = layout.position(input.caret());
             let reveal = input.reveal.take();
             if is_multi_line {
@@ -195,7 +199,7 @@ impl Element for TextElement {
                 if let Some(reveal) = reveal {
                     let top = view.top() - frame.top() + caret.y;
                     let height = match reveal {
-                        Reveal::Nearest => line_height,
+                        Reveal::InField | Reveal::Nearest => line_height,
                         Reveal::AtTop => frame.size.height,
                     };
                     input.rows.reveal(top, top + height);
@@ -211,8 +215,15 @@ impl Element for TextElement {
             }
             input.layout = Some(layout.clone());
             input.text_bounds = view;
-            (input.scroll(), input.rows.clone())
+            (input.scroll(), input.rows.clone(), caret, reveal)
         });
+        if let Some(reveal @ (Reveal::Nearest | Reveal::AtTop)) = reveal.filter(|_| is_focused) {
+            let (above, height) = caret_in_row(text.baseline, window);
+            let at = view.origin - scroll + caret + point(px(0.), above);
+            let bounds = Bounds::new(at, size(CARET_WIDTH, height));
+            let at_top = matches!(reveal, Reveal::AtTop);
+            show_caret(WantedCaret { bounds, at_top }, cx);
+        }
         let hitbox = is_multi_line.then(|| window.insert_hitbox(frame, HitboxBehavior::Normal));
         let bar = is_multi_line.then(|| rows.lay_bar(frame, look, window, cx));
         Prepaint {
@@ -321,6 +332,18 @@ impl TextElement {
             }
         });
     }
+}
+
+/// How far below the top of its row the caret of a browser starts, and how high it is. That is
+/// as high as the letters of the font, where ours fills the row.
+fn caret_in_row(baseline: Pixels, window: &Window) -> (Pixels, Pixels) {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let system = window.text_system();
+    let font = system.resolve_font(&style.font());
+    let ascent = system.ascent(font, font_size).round();
+    let descent = system.descent(font, font_size).abs().round();
+    (baseline - ascent, ascent + descent)
 }
 
 /// Paints everywhere but in `areas`, which stand in rows, each from left to right.

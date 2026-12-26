@@ -5,6 +5,8 @@
 
 mod accessibility;
 #[cfg(windows)]
+mod caret_in_view;
+#[cfg(windows)]
 mod caret_places;
 mod controls;
 #[cfg(windows)]

@@ -68,8 +68,11 @@ enum Granularity {
 /// Where the row of the caret goes.
 #[derive(Clone, Copy)]
 enum Reveal {
-    /// No further than it takes to see it.
+    /// No further than it takes to see it in the field.
+    InField,
+    /// Also in the scroll areas around the field.
     Nearest,
+    /// To the top of the field and of the areas around it.
     AtTop,
 }
 
@@ -176,7 +179,7 @@ impl TextInput {
         self.buffer.reset(text);
         self.at_row_end = false;
         self.goal_x = None;
-        self.reveal = Some(Reveal::Nearest);
+        self.reveal = Some(Reveal::InField);
         cx.notify();
     }
 
@@ -293,7 +296,7 @@ impl TextInput {
             self.buffer.select(0, self.text().len());
             window.notify_text_selection_changed(&self.focus);
         } else {
-            self.reveal = Some(Reveal::Nearest);
+            self.reveal = Some(Reveal::InField);
         }
     }
 
@@ -340,7 +343,7 @@ impl TextInput {
 
     fn selection_changed(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.at_row_end = false;
-        self.reveal = Some(Reveal::Nearest);
+        self.reveal = Some(Reveal::InField);
         self.show_caret(self.focus.is_focused(window), cx);
         window.notify_text_selection_changed(&self.focus);
     }
@@ -364,8 +367,19 @@ impl TextInput {
         }
     }
 
+    /// Runs an edit at the caret, which then shows, also if the text stays the same.
+    fn edit_in_view(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Buffer) -> bool,
+    ) {
+        self.edit(window, cx, edit);
+        self.reveal = Some(Reveal::Nearest);
+    }
+
     fn insert(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
-        self.edit(window, cx, |buffer| {
+        self.edit_in_view(window, cx, |buffer| {
             buffer.replace(buffer.selection(), text, Edit::Whole)
         });
     }

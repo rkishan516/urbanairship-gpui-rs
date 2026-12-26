@@ -181,7 +181,10 @@ impl TextInput {
             .on_action(cx.listener(|input, _: &Copy, _, cx| input.copy_selection(cx)))
             .on_action(cx.listener(|input, _: &Cut, window, cx| {
                 input.copy_selection(cx);
-                input.insert("", window, cx);
+                // As in a browser, the areas around the field stay, and so they do for undo.
+                input.edit(window, cx, |buffer| {
+                    buffer.replace(buffer.selection(), "", Edit::Whole)
+                });
             }))
             .on_action(cx.listener(|input, _: &Paste, window, cx| {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
@@ -216,6 +219,7 @@ impl TextInput {
 
     fn move_cursor(&mut self, action: &Move, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.buffer.selection();
+        let (before, reveal) = (self.caret(), self.reveal);
         let motion = if self.bar.is_rtl {
             action.motion.in_text_from_right_to_left()
         } else {
@@ -252,9 +256,17 @@ impl TextInput {
         self.goal_x = goal_x;
         self.selection_changed(window, cx);
         self.stay_on_row(target);
-        if is_page {
-            self.reveal = Some(Reveal::AtTop);
-        }
+        let has_moved = self.caret() != before || self.buffer.selection() != selection;
+        self.reveal = if !has_moved {
+            reveal
+        } else if is_page && !self.buffer.is_multi_line() {
+            // No page key moves the caret of a single line in a browser, so none shows it.
+            Some(Reveal::InField)
+        } else if is_page && !action.select {
+            Some(Reveal::AtTop)
+        } else {
+            Some(Reveal::Nearest)
+        };
     }
 
     fn erase(&mut self, Erase(motion): &Erase, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,7 +277,7 @@ impl TextInput {
             range = range.start.min(target)..range.end.max(target);
             edit = Edit::Deleting;
         }
-        self.edit(window, cx, |buffer| buffer.replace(range, "", edit));
+        self.edit_in_view(window, cx, |buffer| buffer.replace(range, "", edit));
     }
 
     fn goal_x(&self) -> Pixels {

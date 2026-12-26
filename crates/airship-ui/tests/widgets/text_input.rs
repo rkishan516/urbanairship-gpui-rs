@@ -434,7 +434,9 @@ fn a_selection_shows_only_with_the_focus(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_page_key_scrolls_the_page_once_the_caret_is_at_the_end(cx: &mut TestAppContext) {
     let (one, many, page, cx) = fields(cx);
-    for input in [one, many] {
+    // The key also puts the row of the caret at the top, but not for a single line. The field for
+    // many starts at 20 px, and the letters 3.5 px below that.
+    for (input, top) in [(one, 0.), (many, 23.5)] {
         input.update(cx, |input, cx| input.set_text("one two", cx));
         let focus = input.read_with(cx, |input, cx| input.focus_handle(cx));
         crate::focus(cx, &focus);
@@ -445,10 +447,10 @@ fn a_page_key_scrolls_the_page_once_the_caret_is_at_the_end(cx: &mut TestAppCont
             (caret, -f32::from(page.handle().offset().y))
         };
         assert_eq!(press("home"), (0, 0.));
-        assert_eq!(press("pagedown"), (7, 0.));
-        assert_eq!(press("down"), (7, 0.));
-        assert_eq!(press("pagedown"), (7, 175.));
-        assert_eq!(press("shift-pagedown"), (7, 175.));
+        assert_eq!(press("pagedown"), (7, top));
+        assert_eq!(press("down"), (7, top));
+        assert_eq!(press("pagedown"), (7, top + 175.));
+        assert_eq!(press("shift-pagedown"), (7, top + 175.));
         press("pageup");
         assert_eq!(press("pageup"), (0, 0.));
     }
