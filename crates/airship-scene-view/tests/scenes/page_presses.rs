@@ -792,3 +792,47 @@ fn a_press_that_ends_on_a_link_does_not_tap_the_page(cx: &mut TestAppContext) {
         assert_eq!((opens, &*reports), (way == LONG, expected), "from {from}");
     }
 }
+
+/// The browser has no box to move while the pager is switched off, so nothing slides afterwards.
+#[gpui::test]
+fn a_pager_that_turned_while_it_was_hidden_is_in_place_at_once(cx: &mut TestAppContext) {
+    for is_hidden in [true, false] {
+        let mut pages = three();
+        let rows = vec![
+            sized(json!("100%"), json!(300), label("two text")),
+            sized(json!("100%"), json!(40), button("inner", json!({}))),
+        ];
+        pages[1] = json!({ "identifier": "two", "view": list("vertical", rows) });
+        let when = json!({ "key": "off", "value": { "equals": true } });
+        let pager = json!({
+            "visibility": { "default": true, "invert_when_state_matches": when },
+        });
+        let below = vec![
+            setter("hide", "off", json!(is_hidden)),
+            setter("show", "off", json!(false)),
+            turner("next", "pager_next"),
+        ];
+        let layout = measured(with_state(tour(pager, pages, below)));
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout);
+        scene.click("hide");
+        scene.wait(0.2);
+        assert_eq!(scene.has("one text"), !is_hidden);
+        if is_hidden {
+            scene.click("next");
+            scene.wait(1.);
+            scene.click("show");
+        } else {
+            scene.click("next");
+        }
+        scene.take_events();
+        let is_in_place = left_of(&mut scene, "two text") == 0.;
+        scene.click("inner");
+        let is_taken = reported(&mut scene).join(" ").contains("inner");
+        assert_eq!((is_in_place, is_taken), (is_hidden, is_hidden));
+        scene.wait(0.7);
+        assert_eq!(left_of(&mut scene, "two text"), 0.);
+        scene.click("inner");
+        assert!(reported(&mut scene).join(" ").contains("inner"));
+    }
+}

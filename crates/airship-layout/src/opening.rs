@@ -46,7 +46,7 @@ impl AirshipLayout {
         let mut found = Vec::new();
         self.view.walk(&mut |view| {
             if let Some(it) = unreadable(&scene, view)
-                && (it.stops_unseen || breaks(&scene, view, it))
+                && (it.stops_unseen && !is_at_grid_edge(&scene, view) || breaks(&scene, view, it))
             {
                 found.push(it);
             }
@@ -89,6 +89,19 @@ fn is_given(scene: &SceneState, view: &View, label: &Label, lacking: &Lacking) -
     let text = scene.overridden(view.id, &it.text, None);
     let look = scene.overridden(view.id, &it.text_appearance, None);
     (!lacking.text || text.is_some()) && (!lacking.text_appearance || look.is_some())
+}
+
+/// Whether the view belongs to the header or the footer of a grid. The Web SDK looks for pictures in
+/// the whole scene before it opens, except there.
+fn is_at_grid_edge(scene: &SceneState, view: &View) -> bool {
+    let line: Vec<&Arc<View>> = scene.with_parents(view.id).collect();
+    line.windows(2).any(|pair| match &pair[1].kind {
+        ViewKind::Grid(grid) => [&grid.header, &grid.footer]
+            .into_iter()
+            .flatten()
+            .any(|it| it.view.id == pair[0].id),
+        _ => false,
+    })
 }
 
 /// Whether the Web SDK has come to the view and fails on it.

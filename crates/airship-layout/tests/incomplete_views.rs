@@ -446,6 +446,28 @@ fn a_grid_does_without_an_odd_header_or_footer() {
     }
 }
 
+/// The search for pictures leaves out the header and the footer of a grid.
+#[test]
+fn a_hidden_grid_may_have_an_edge_without_its_picture() {
+    let button = json!({ "type": "image_button", "identifier": "it" });
+    let item = |view: Value| json!({ "view": view, "size": { "width": 10, "height": 10 } });
+    let grid = |key: &str, value: Value| {
+        let empty = json!({
+            "type": "grid_layout", "items": [],
+            "config": { "columns": { "type": "fixed", "count": 2 } },
+        });
+        with(empty, key, value)
+    };
+    for edge in ["header", "footer"] {
+        for inner in [button.clone(), column(vec![button.clone()])] {
+            let grid = grid(edge, item(inner));
+            assert!(stops(grid.clone()), "{grid}");
+            assert!(!stops(hidden(grid.clone())), "{grid}");
+        }
+    }
+    assert!(stops(hidden(grid("items", json!([item(button)])))));
+}
+
 /// Only the picture itself counts, and not what else is wrong with its view.
 #[test]
 fn a_hidden_button_stops_the_scene_only_without_an_image() {

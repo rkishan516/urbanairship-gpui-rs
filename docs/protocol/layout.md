@@ -505,8 +505,9 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   the first pager of a form, here every pager does it.
 - An `on_valid` that turns the page brings the next verdict with it. In a pager that wraps, or beside a
   page that turns back, this never ends on web, or only after some 130 rounds. Here a signal that follows
-  from another one runs once for each situation of the scene, so the pages go round once or twice and then
-  rest. A chain that ends by itself runs as on web.
+  from another one runs once for each situation of the scene, so most scenes come to rest after
+  one or two rounds. A few go on until 1000 steps have followed
+  from one event. A chain that ends by itself runs as on web.
 - `form_validation` turns a view off while an `on_demand` form is `validating` or `invalid`, and while
   an `immediate` form lacks an answer that it requires. After the submission it stays off. Where form
   controllers of one identifier differ in `validation_mode`, each view goes by that of the controller
@@ -575,6 +576,7 @@ Inputs, forms and pagers with one identifier share one state, as on web, and so 
 - Where several pagers of one identifier are completed and a turn comes to their last page or leaves
   it, the `page_history` of a page view names also the pages that were viewed in the same moment, and its
   `viewed_count` counts them. In all other turns both go by those before it, as on web.
+  Where the verdicts of a form turn one pager in a circle, a `viewed_count` can be one higher than on web.
 - Where a pager lies on a page of another one of its identifier, a turn that leaves that page takes the
   inner one away, and only the outer one reports a view. Web 2.25.2 reports the next page of the inner
   one too. It can also go on with the `automated_actions` of a pager whose page the user has left.

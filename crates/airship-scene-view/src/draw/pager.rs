@@ -19,6 +19,8 @@ use crate::style::{Extent, SQUARE, Slot};
 pub(crate) struct PagerMotion {
     /// The page that was drawn last, and its place on the path.
     page: Option<(usize, usize)>,
+    /// Whether this frame has the pager.
+    is_drawn: bool,
     /// `None` until the focus is on that page.
     news: Option<News>,
     pub track: Track,
@@ -33,6 +35,18 @@ pub(crate) struct PagerMotion {
 /// What a screen reader is told of a new page, apart from its words.
 struct News {
     has_number: bool,
+}
+
+impl PagerMotion {
+    /// Ends the frame. A pager that is not in it turns unseen, so it is in place when it comes back.
+    pub fn end_frame(&mut self) {
+        if !std::mem::take(&mut self.is_drawn) {
+            self.page = None;
+            self.news = None;
+            self.track = Track::Rests;
+            self.turn = PageTurn::default();
+        }
+    }
 }
 
 impl SceneView {
@@ -247,6 +261,7 @@ impl SceneView {
         let next = self.way_to_next(node);
         let is_dragged = self.drag_on(node).is_some_and(|it| it.is_dragging());
         let motion = self.pagers.entry(node).or_default();
+        motion.is_drawn = true;
         let offset = motion.track.offset(now);
         let is_let_go = matches!(motion.track, Track::Follows(_)) && !is_dragged;
         let from = match motion.page.replace((page, place)) {

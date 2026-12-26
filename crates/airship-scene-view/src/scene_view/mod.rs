@@ -669,6 +669,7 @@ impl Render for SceneView {
         self.draws_stop.set(false);
         self.host_style = self.services.host_style(window, cx);
         let scene: AnyElement = self.present(window, cx);
+        self.pagers.values_mut().for_each(PagerMotion::end_frame);
         self.keep_texts(cx);
         self.plan_tick(cx);
         if let Some(page) = self.page_to_focus.take() {
