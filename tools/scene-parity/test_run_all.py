@@ -539,6 +539,8 @@ class RunAll(unittest.TestCase):
         place = self.folder / "elsewhere"
         place.mkdir()
         steps = {"steps": [{"op": "wait_for", "what": "scene"},
+                           {"op": "wait_for", "what": "idle"},
+                           {"op": "wait", "ms": 500},
                            {"op": "shot", "name": "mine"}]}
         (place / "flow.json").write_text(json.dumps(steps), encoding="utf-8")
         self.addCleanup(os.chdir, os.getcwd())
