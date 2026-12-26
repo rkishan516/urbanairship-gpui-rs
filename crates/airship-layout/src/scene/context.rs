@@ -52,7 +52,7 @@ impl SceneState {
     }
 
     fn compute_context(&self, scope: Scope) -> Value {
-        let mut context = self.variables[scope.variables].current();
+        let mut context = self.variables.current();
         let mut put = |key: &str, current: Value| {
             let current = Map::from_iter([("current".into(), current)]);
             context.insert(key.into(), current.into());

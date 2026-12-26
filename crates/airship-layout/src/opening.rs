@@ -106,6 +106,10 @@ fn is_at_grid_edge(scene: &SceneState, view: &View) -> bool {
 
 /// Whether the Web SDK has come to the view and fails on it.
 fn breaks(scene: &SceneState, view: &View, unsupported: &Unsupported) -> bool {
+    // It draws an image without a url as nothing. Only its search for pictures fails on one.
+    if unsupported.view_type == "media" && unsupported.stops_unseen {
+        return false;
+    }
     // It builds no indicator outside of a pager controller, so there it misses nothing.
     let counts_pages = || {
         unsupported.view_type == "pager_indicator"
@@ -113,25 +117,5 @@ fn breaks(scene: &SceneState, view: &View, unsupported: &Unsupported) -> bool {
                 .with_parents(view.id)
                 .any(|it| matches!(it.kind, ViewKind::PagerController(_)))
     };
-    (unsupported.is_known || counts_pages()) && is_built(scene, view, unsupported.stops_hidden)
-}
-
-/// Whether the Web SDK has built the view: everything that is switched on, on the pages around the
-/// one that shows and on those it has built before. With `is_hidden_too` the view itself can be
-/// switched off.
-fn is_built(scene: &SceneState, view: &View, is_hidden_too: bool) -> bool {
-    let line: Vec<&Arc<View>> = scene.with_parents(view.id).collect();
-    let is_near = |child: &View, parent: &View| match &parent.kind {
-        ViewKind::Pager(pager) => {
-            let page = pager.items.iter().position(|it| it.view.id == child.id);
-            page.is_some_and(|it| scene.has_built_page(parent.id, it))
-        }
-        ViewKind::AsyncViewController(_) => scene
-            .async_content(parent.id)
-            .is_some_and(|content| content.id == child.id),
-        _ => true,
-    };
-    let mut switched = line.iter().skip(usize::from(is_hidden_too));
-    switched.all(|it| scene.is_visible(it.id))
-        && line.windows(2).all(|pair| is_near(pair[0], pair[1]))
+    (unsupported.is_known || counts_pages()) && scene.has_built(view.id, unsupported.stops_hidden)
 }

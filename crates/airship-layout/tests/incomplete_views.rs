@@ -468,6 +468,41 @@ fn a_hidden_grid_may_have_an_edge_without_its_picture() {
     assert!(stops(hidden(grid("items", json!([item(button)])))));
 }
 
+/// The place of the image stays empty there, and all else is drawn.
+#[test]
+fn an_edge_of_a_grid_does_without_the_url_of_an_image() {
+    let image = |url: Value| {
+        let image = json!({ "type": "media", "media_type": "image", "media_fit": "center_inside" });
+        with(image, "url", url)
+    };
+    let item = |view: Value| json!({ "view": view, "size": { "width": 10, "height": 10 } });
+    for url in [json!(null), json!(5)] {
+        for edge in ["header", "footer", "items"] {
+            for inner in [
+                image(url.clone()),
+                column(vec![words(), image(url.clone())]),
+            ] {
+                let place = item(inner);
+                let place = if edge == "items" {
+                    json!([place])
+                } else {
+                    place
+                };
+                let mut grid = json!({
+                    "type": "grid_layout", "items": [],
+                    "config": { "columns": { "type": "fixed", "count": 2 } },
+                });
+                grid[edge] = place;
+                let grid = column(vec![words(), grid]);
+                assert_eq!(stops(grid.clone()), edge == "items", "{grid}");
+                let scene =
+                    SceneState::new(Arc::new(read(grid.clone())), Environment::default(), "");
+                assert!(edge == "items" || !scene.is_broken(), "{grid}");
+            }
+        }
+    }
+}
+
 /// Only the picture itself counts, and not what else is wrong with its view.
 #[test]
 fn a_hidden_button_stops_the_scene_only_without_an_image() {

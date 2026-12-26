@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, View, ViewKind};
+use airship_layout::model::{AccessibilityActionKind, NodeId, Pager, Presentation, View, ViewKind};
 use airship_ui::{FocusRing, focus_ring_layer, shows_focus_ring};
 use gpui::{
     AccessibleAction, AnyElement, Bounds, Context, Corners, FocusHandle, MouseButton,
@@ -248,6 +248,12 @@ impl SceneView {
         }
     }
 
+    /// Whether pages take time to their place, as they do on the web in a modal only. Where the
+    /// system asks for less motion they are there at once.
+    fn pages_slide(&self, cx: &Context<Self>) -> bool {
+        matches!(self.state.layout().presentation, Presentation::Modal(_)) && !cx.reduce_motion()
+    }
+
     /// How far the pages are from their place right now. After a change of page
     /// or a drag they slide back to it.
     fn move_pages(
@@ -259,6 +265,7 @@ impl SceneView {
     ) -> Pixels {
         let now = cx.background_executor().now();
         let next = self.way_to_next(node);
+        let slides = self.pages_slide(cx);
         let is_dragged = self.drag_on(node).is_some_and(|it| it.is_dragging());
         let motion = self.pagers.entry(node).or_default();
         motion.is_drawn = true;
@@ -267,8 +274,7 @@ impl SceneView {
         let from = match motion.page.replace((page, place)) {
             Some((before, was)) if before != page => {
                 motion.news = None;
-                // Where the system asks for less motion the pages are there at once.
-                if !cx.reduce_motion() {
+                if slides {
                     motion.turn = PageTurn::UnderWay { since: now };
                 }
                 let focus = motion.focus.as_ref();
@@ -286,10 +292,10 @@ impl SceneView {
         };
         if let Some(from) = from {
             self.notify_after(SLIDE, cx);
-            self.pagers.entry(node).or_default().track = if cx.reduce_motion() {
-                Track::Rests
-            } else {
+            self.pagers.entry(node).or_default().track = if slides {
                 Track::Slides { from, began: now }
+            } else {
+                Track::Rests
             };
         }
 

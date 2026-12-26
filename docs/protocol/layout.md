@@ -34,7 +34,7 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
 
   | Missing | Web shows nothing |
   | --- | --- |
-  | `items` of a `container` or `linear_layout`, and the `view` or `size` of an item in it; the `view` of an item of a `grid_layout` or `pager`; the `image` of an `image_button`; the `url` of an image in `media`. Also `items` or the one `view` of any other layout, controller or stack, if it is null | at all, wherever the view is, because web looks through the whole scene for pictures first |
+  | `items` of a `container` or `linear_layout`, and the `view` or `size` of an item in it; the `view` of an item of a `grid_layout` or `pager`; the `image` of an `image_button`; the `url` of an image in `media`. Also `items` or the one `view` of any other layout, controller or stack, if it is null | at all, wherever the view is, because web looks through the whole scene for pictures first. It leaves out the header and the footer of a grid: there an image in `media` without a `url` leaves its place empty, and any other of these parts stops the message once the grid is built |
   | `style` of a `checkbox`, `radio_input` or `toggle`; `items` of a `grid_layout`, and `columns` in its `config`; the `view` of its `header` or `footer` | once it builds what the view is in, even if the view is hidden |
   | the `view` of a layout or controller that has one; `items` of a `pager` or a stack; `text` or `text_appearance` of a `label`; `label` of a `label_button`; `text_appearance` of a `text_input` or `dropdown_input`; the `styles` in any of these looks, if they are null; `options` of a `dropdown_input`; `position` of an item of a `container`; `reporting_value` of a `radio_input`, a `radio_input_toggle_layout` or a `score_toggle_layout`; `type` or `toggle_colors` in the `style` of a `toggle`; `style` of a `score`; `source` or `style` of a `story_indicator`; `request` or `placeholder` of an `async_view_controller`; `shape` of a shape in a stack; `bindings` of a `pager_indicator` in a pager controller | once it builds the view |
 
@@ -47,7 +47,8 @@ for effect in scene.apply(SceneEvent::Displayed) { /* do it, in this order */ }
   button, such as its colour, stops nothing.
 - When the user gets to such a view after all, web takes the whole message away at once and sends no
   `in_app_resolution`, not even if the same tap dismisses it. Ask `SceneState::is_broken` after each event
-  and do the same. The scene view does.
+  and do the same. The scene view does. An image in `media` without a `url` takes no open message away, also
+  not in content that loads late. Its place stays empty.
 - Walk `scene.layout().view`. A view's own data is in `View::kind`. Anything that can change is a
   question to `SceneState`, asked with `View::id`: `is_visible`, `is_enabled`, `border`,
   `background_color`, `shadow`, `description`, `label`, `button_image`, `stack_items`, `icon`,
@@ -279,7 +280,22 @@ shows 24 of the 275 others.
 
 ## State and predicates
 
-A `state_controller` holds a JSON object. `visibility`, `view_overrides`, triggers and branching test it.
+A message has one state, a JSON object. `visibility`, `view_overrides`, triggers and branching test it, in every
+view and also without a `state_controller`. What one view sets, all others see. Each display begins anew, and
+two messages share nothing. Measured in the Web SDK 2.25.2:
+
+- The state begins with the `initial_state` of the first controller that is built, as a whole. No other one adds
+  to it. One without an `initial_state` counts too, and the state begins empty.
+- A controller inside another one comes first, then the order in the message counts. Those on the pages of a pager
+  come after all that is around the pager.
+- A controller that is hidden, on a page that is not built yet or in content that has not loaded comes later. It
+  gives the state its values only if nothing has begun it by then. A `set` begins it too, also to null, but a
+  `clear` does not.
+- A controller that goes and comes back changes nothing. `clear` removes every value for the whole message, and
+  no initial value returns. What forms and pagers hold stays.
+- The triggers that are built along with that first controller look at the state while it is still empty, and then
+  again with its values. So a trigger that waits for a key to be absent fires at once. If it is inside the
+  controller or before it, what it sets begins the state, and the `initial_state` is lost.
 
 ```json
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
@@ -314,14 +330,14 @@ Beside its own keys, a predicate sees:
 | `$environment` | `platform`, `dark_mode`, `text_scale`, `layout_direction`, `locale`, `window {size, orientation}`, `conditions` |
 
 State actions: `{"type": "set", "key", "value", "ttl_seconds"}` (null removes), `{"type": "clear"}`,
-`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A trigger runs `on_trigger` each time the state
-comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never
-fires, and after that it fires at the next change also if the state matched all along. What one tap sets
-and changes again does not count. A chain of triggers runs to its end. Triggers that set each other off
-in a circle never end on web. Here they stop once the scene is as it was before, so after one round, and any
-chain stops after 100 rounds of triggers for one event from outside. All that follows from one such event
-ends after 1000 outcomes and reports, also when a single button lists more. The page where the scene stops
-is still reported with that event.
+`{"type": "set_form_value", "key", "ttl_seconds"}`. A lifetime of 0 is none. A value that is set again loses its lifetime here.
+On web a new value without one still went when the old lifetime ended. A trigger runs `on_trigger` each time the state
+comes to match `trigger_when_state_matches`, as on web. While `reset_when_state_matches` matches it never fires, and
+after that it fires at the next change also if the state matched all along. What one tap sets and changes again does
+not count. A chain of triggers runs to its end. Triggers that set each other off in a circle never end on web. Here
+they stop once the scene is as it was before, so after one round, and any chain stops after 100 rounds of triggers for
+one event from outside. All that follows from one such event ends after 1000 outcomes and reports, also when a single
+button lists more. The page where the scene stops is still reported with that event.
 
 ## Outcomes
 
@@ -387,7 +403,7 @@ The action of a screen reader runs only what it is for. Enter and space are as o
   control, a score or a `container`. A text field and a dropdown keep their repeats.
 - A button passes over a click that comes less than 100 ms after its last one, by mouse too. That click goes to
   what the button is in.
-- For 500 ms after a page of a pager came up, clicks on its pages are lost. See [How pages turn](scene-view.md).
+- For 500 ms after a page of a pager in a modal came up, clicks on its pages are lost. See [How pages turn](scene-view.md).
 - On a link in a button or toggle both keys press that control, and the link does not open. On any other link
   enter opens it and also runs what it is in. Space runs only a stack around it that has a tap handler.
 
@@ -447,7 +463,7 @@ web:
 | --- | --- |
 | before the pager in the document | never. Its other pager commands do nothing either |
 | after the pager or around it | at once. The page before it is not viewed |
-| in the page, or set off by another trigger | after the display. Both pages are viewed |
+| in the page, set off by another trigger, or by a value of `initial_state` | after the display. Both pages are viewed |
 
 A step back from the first page does nothing, whatever its `boundary_behavior`.
 

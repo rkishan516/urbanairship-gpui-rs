@@ -127,18 +127,20 @@ a dot do not. The rules and numbers are those of the Web SDK 2.25.2, measured wi
 - The release turns the page if the way since the press and 0.2 s more at the last speed come to more than a
   quarter of the pager's width. One drag turns one page at most.
 - The last speed is measured from the last move but one. Only moves more than 30 ms after each other count.
-- Pages slide to their place in 500 ms on `cubic-bezier(0.25, 0.46, 0.45, 0.94)`, whatever turned them. A drag
-  takes them over where they are. Where the system asks for less motion they are there at once.
+- In a modal, pages slide to their place in 500 ms on `cubic-bezier(0.25, 0.46, 0.45, 0.94)`, whatever turned them.
+  A drag takes them over where they are. Where the system asks for less motion they are there at once.
+- In a banner and an embedded scene pages are at their place at once and take clicks at once, whatever turned them,
+  also after a drag. A preview goes by the presentation of the message, not by where the host draws it.
 - A page that comes by the clock ends a drag.
-- Every click on the pages is lost for the 500 ms after another page came up, whatever turned them. That goes for all
-  that the pager holds, also pagers on its pages, and for what the pager is in, which does not hear of the click either.
-  Then it is the end of the click that counts, not the press. A lost click does not count for the 100 ms between two
-  clicks on a button. What is beside the pages, such as a button below them, takes clicks at once.
+- In a modal, every click on the pages is lost for the 500 ms after another page came up, whatever turned them. That
+  goes for all that the pager holds, also pagers on its pages, and for what the pager is in, which does not hear of
+  the click either. Then it is the end of the click that counts, not the press. A lost click does not count for the
+  100 ms between two clicks on a button. What is beside the pages, such as a button below them, takes clicks at once.
 - In that time enter opens no link on the pages. The other keys and enter on a control work, a press gives a field the
   focus, and drags and the gestures below go on.
-- On the web a turn back within the 500 ms is shorter, and so is the time without clicks. There the pages also slide
-  where the system asks for less motion, and lose clicks meanwhile. If a drag catches them on their way and they spring
-  back, a browser loses clicks until the next page has come. Here each turn takes its 500 ms.
+- On the web a turn back within the 500 ms is shorter, and so is the time without clicks. There the pages of a modal
+  also slide where the system asks for less motion, and lose clicks meanwhile. If a drag catches them on their way and
+  they spring back, a browser loses clicks until the next page has come. Here each turn takes its 500 ms.
 - Pages that only spring back after a drag lose no click, and neither do those that are there at once.
 
 A press on a pager can also be a gesture that the scene waits for:

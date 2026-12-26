@@ -337,11 +337,12 @@ pub struct CustomView {
     pub properties: Map<String, Value>,
 }
 
-/// Owns the state that predicates below it read.
+/// Shares the one state of its message with every other one there.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StateController {
     #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: Option<String>,
+    /// What the state begins with, if this is the first controller that is built.
     #[serde(default, deserialize_with = "lossy::field")]
     pub initial_state: Map<String, Value>,
     pub view: Arc<View>,

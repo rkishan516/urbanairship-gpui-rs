@@ -5,7 +5,7 @@ use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
-use crate::support::{Scene, full};
+use crate::support::{Scene, full, layout};
 
 const LINK: &str = "[terms](https://example.com/terms)";
 
@@ -401,4 +401,103 @@ fn without_motion_pages_take_clicks_at_once(cx: &mut TestAppContext) {
     scene.click("next");
     scene.click("target");
     assert!(scene.has("ran"));
+}
+
+/// The page `name` with a button that shows the words `ran`.
+fn target_page(name: &str) -> Value {
+    let target = button(&format!("on {name}"), json!({}));
+    page_with(name, vec![runs(target, "ran")])
+}
+
+/// `view` in the presentations that turn their pages without a way.
+fn at_once(view: Value) -> [(&'static str, Value); 2] {
+    let view = telling(view, &["ran", "outer ran"]);
+    [
+        ("banner", banner("top", json!({}), view.clone())),
+        (
+            "embedded",
+            embedded(json!({ "width": "100%", "height": "100%" }), view),
+        ),
+    ]
+}
+
+#[gpui::test]
+fn pages_outside_of_a_modal_are_there_at_once(cx: &mut TestAppContext) {
+    let pages = || ["one", "two"].map(target_page).to_vec();
+    let clock = merged(target_page("one"), lasts(1.));
+    let turn = || vec![turner("turn", "pager_next_or_first")];
+    let back = vec![turner("back", "pager_previous")];
+    let tap = json!({ "gestures": [{
+        "type": "tap", "identifier": "it", "location": "any",
+        "behavior": { "behaviors": ["pager_next"] },
+    }] });
+    type Turn = fn(&mut Scene<'_>);
+    let press: Turn = |scene| scene.click("turn");
+    let twice: Turn = |scene| {
+        scene.click("turn");
+        scene.wait(0.6);
+        scene.click("turn");
+    };
+    let touch: Turn = |scene| {
+        let area = scene.at("pages");
+        scene.click_at(area.bottom_left() + point(px(5.), px(-5.)));
+    };
+    let drag: Turn = |scene| {
+        let area = scene.at("pages");
+        scene.drag(area.center(), point(area.size.width * -0.4, px(0.)));
+    };
+    for (name, view, turn, target) in [
+        ("button", tour(json!({}), pages(), turn()), press, "on two"),
+        (
+            "clock",
+            tour(json!({}), vec![clock, target_page("two")], vec![]),
+            |scene| scene.wait(0.5),
+            "on two",
+        ),
+        ("gesture", tour(tap, pages(), vec![]), touch, "on two"),
+        (
+            "around the end",
+            tour(json!({}), pages(), turn()),
+            twice,
+            "on one",
+        ),
+        ("drag", tour(json!({}), pages(), vec![]), drag, "on two"),
+        (
+            "back",
+            tour(json!({}), pages(), [turn(), back].concat()),
+            |scene| {
+                scene.click("turn");
+                scene.wait(0.6);
+                scene.click("back");
+            },
+            "on one",
+        ),
+    ] {
+        for (kind, scene) in at_once(view) {
+            let mut scene = Scene::settled(cx, layout(&scene));
+            turn(&mut scene);
+            let left = scene.at("pages").left();
+            let page = scene.at(target).left();
+            assert!(page >= left, "{name} in a {kind}: {page} of {left}");
+            scene.click(target);
+            assert!(scene.has("ran"), "{name} in a {kind}");
+        }
+    }
+}
+
+/// They still follow the pointer until it lets go.
+#[gpui::test]
+fn pages_outside_of_a_modal_spring_back_at_once(cx: &mut TestAppContext) {
+    let pages = ["one", "two"].map(target_page).to_vec();
+    for (kind, scene) in at_once(tour(json!({}), pages, vec![])) {
+        let mut scene = Scene::settled(cx, layout(&scene));
+        let rest = scene.at("on one").left();
+        let from = scene.at("pages").center();
+        let end = scene.pull(from, &[(-40., 0., 100), (-40., 0., 100), (-40., 0., 100)]);
+        assert_eq!(scene.at("on one").left(), rest - px(40.), "{kind}");
+        scene.release(end);
+        assert_eq!(scene.at("on one").left(), rest, "{kind}");
+        scene.click("on one");
+        assert!(scene.has("ran"), "{kind}");
+    }
 }

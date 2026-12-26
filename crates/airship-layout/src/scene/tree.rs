@@ -5,7 +5,6 @@ use std::sync::Arc;
 use super::async_view::AsyncView;
 use super::context::PredicateContext;
 use super::field::Field;
-use super::variables::Variables;
 use super::{SceneState, Trigger};
 use crate::model::{NodeId, View, ViewKind};
 
@@ -24,7 +23,6 @@ pub(super) struct Node {
 /// `SceneState`. A controller is in its own scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Scope {
-    pub variables: usize,
     pub form: Option<usize>,
     pub pager: Option<usize>,
     /// Page of the nearest pager.
@@ -52,10 +50,6 @@ impl SceneState {
         let mut scope = outer;
         let mut field = None;
         match &view.kind {
-            ViewKind::StateController(it) => {
-                self.variables.push(Variables::new(&it.initial_state));
-                scope.variables = self.variables.len() - 1;
-            }
             ViewKind::FormController(it) => {
                 scope.form = Some(self.add_form(view.id, it, parent, outer));
                 scope.choice = None;
@@ -94,13 +88,15 @@ impl SceneState {
         }
 
         let triggers = 0..view.common.state_triggers.len();
+        let first_trigger = self.triggers.len();
         let precedes_pager = scope
             .pager
             .is_some_and(|it| self.pagers[it].pages.is_empty());
-        self.triggers.extend(triggers.map(|index| Trigger {
+        self.triggers.extend(triggers.clone().map(|index| Trigger {
             node: view.id,
             index,
             precedes_pager,
+            controllers_before: 0,
             has_fired: false,
             seen_revision: 0,
         }));
@@ -123,6 +119,12 @@ impl SceneState {
         }
         if matches!(view.kind, ViewKind::PagerController(_)) {
             self.pager_order.extend(scope.pager);
+        }
+        if matches!(view.kind, ViewKind::StateController(_)) {
+            self.state_controllers.push(view.id);
+        }
+        for trigger in &mut self.triggers[first_trigger..][triggers] {
+            trigger.controllers_before = self.state_controllers.len();
         }
     }
 

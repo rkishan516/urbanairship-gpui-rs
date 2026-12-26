@@ -1,0 +1,451 @@
+//! One state for the whole message. What each scene shows was measured in the Web SDK 2.25.2.
+
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use airship_layout::model::ViewKind;
+use airship_layout::scene::SceneEvent;
+use serde_json::{Value, json};
+use support::stage::{Stage, black, button, column, key_equals, label, setter};
+
+/// A state controller with `initial` around `views`.
+fn holding(initial: Value, views: Vec<Value>) -> Value {
+    json!({ "type": "state_controller", "initial_state": initial, "view": column(views) })
+}
+
+/// Without an `initial_state`.
+fn bare(views: Vec<Value>) -> Value {
+    json!({ "type": "state_controller", "view": column(views) })
+}
+
+fn k(value: &str) -> Value {
+    json!({ "k": value })
+}
+
+fn shown_when(mut view: Value, when: Value) -> Value {
+    view["visibility"] = json!({ "default": false, "invert_when_state_matches": when });
+    view
+}
+
+fn hidden_when(mut view: Value, when: Value) -> Value {
+    view["visibility"] = json!({ "default": true, "invert_when_state_matches": when });
+    view
+}
+
+fn acting(identifier: &str, action: Value) -> Value {
+    let handlers = json!([{ "type": "tap", "state_actions": [action] }]);
+    button(identifier, json!({ "event_handlers": handlers }))
+}
+
+fn pager(identifier: &str, pages: Vec<Value>) -> Value {
+    let pages = pages.into_iter().enumerate();
+    let pages = pages.map(|(at, view)| json!({ "identifier": format!("page {at}"), "view": view }));
+    let turn = format!("{identifier} next");
+    json!({
+        "type": "pager_controller", "identifier": identifier,
+        "view": column(vec![
+            json!({ "type": "pager", "items": pages.collect::<Vec<_>>() }),
+            button(&turn, json!({ "button_click": ["pager_next"] })),
+        ]),
+    })
+}
+
+fn text_input(identifier: &str) -> Value {
+    json!({
+        "type": "text_input", "identifier": identifier, "input_type": "text",
+        "text_appearance": { "font_size": 14, "color": black(), "alignment": "start" },
+    })
+}
+
+fn blank() -> Value {
+    label("blank", json!({}))
+}
+
+/// `views` beside a view that no controller is around, and what that one sees at first.
+fn opened(mut views: Vec<Value>) -> (Stage, Value) {
+    views.push(label("outside", json!({})));
+    let stage = Stage::new(column(views));
+    let seen = stage.state("outside")["k"].clone();
+    (stage, seen)
+}
+
+#[test]
+fn the_first_controller_that_is_built_gives_the_state_its_values() {
+    let page = |views| pager("t", vec![column(views), blank()]);
+    let inner = |value| pager("u", vec![holding(k(value), vec![])]);
+    let form = |view: Value| json!({ "type": "form_controller", "identifier": "f", "submit": "submit_event", "view": view });
+    for (name, views, sees) in [
+        ("one", vec![holding(k("A"), vec![])], json!("A")),
+        (
+            "beside each other",
+            vec![
+                holding(k("A"), vec![]),
+                holding(k("B"), vec![]),
+                holding(k("C"), vec![]),
+            ],
+            json!("A"),
+        ),
+        (
+            "in each other",
+            vec![holding(
+                k("A"),
+                vec![holding(k("B"), vec![holding(k("C"), vec![])])],
+            )],
+            json!("C"),
+        ),
+        (
+            "both, the one inside later",
+            vec![
+                holding(k("C"), vec![]),
+                holding(k("A"), vec![holding(k("B"), vec![])]),
+            ],
+            json!("C"),
+        ),
+        (
+            "both, the one inside sooner",
+            vec![
+                holding(k("A"), vec![holding(k("B"), vec![])]),
+                holding(k("C"), vec![]),
+            ],
+            json!("B"),
+        ),
+        (
+            "in none",
+            vec![bare(vec![]), holding(k("B"), vec![])],
+            Value::Null,
+        ),
+        (
+            "in none inside",
+            vec![holding(k("A"), vec![bare(vec![])])],
+            Value::Null,
+        ),
+        (
+            "an empty one",
+            vec![holding(json!({}), vec![]), holding(k("A"), vec![])],
+            Value::Null,
+        ),
+        (
+            "another key",
+            vec![holding(k("A"), vec![holding(json!({ "m": 1 }), vec![])])],
+            Value::Null,
+        ),
+        (
+            "on a page",
+            vec![page(vec![holding(k("A"), vec![])])],
+            json!("A"),
+        ),
+        (
+            "on a page before another",
+            vec![page(vec![holding(k("A"), vec![])]), holding(k("B"), vec![])],
+            json!("B"),
+        ),
+        (
+            "on a page of a page",
+            vec![page(vec![inner("A"), holding(k("B"), vec![])])],
+            json!("B"),
+        ),
+        (
+            "on a page of a page before another page",
+            vec![
+                page(vec![inner("A")]),
+                pager("v", vec![holding(k("B"), vec![])]),
+            ],
+            json!("B"),
+        ),
+        (
+            "on the next page",
+            vec![pager(
+                "t",
+                vec![blank(), holding(k("B"), vec![]), holding(k("A"), vec![])],
+            )],
+            json!("B"),
+        ),
+        (
+            "in forms",
+            vec![form(holding(k("A"), vec![form(holding(k("B"), vec![]))]))],
+            json!("B"),
+        ),
+        (
+            "hidden",
+            vec![
+                shown_when(holding(k("A"), vec![]), key_equals("s", json!(1))),
+                holding(k("B"), vec![]),
+            ],
+            json!("B"),
+        ),
+    ] {
+        assert_eq!(opened(views).1, sees, "{name}");
+    }
+}
+
+#[test]
+fn what_one_controller_sets_all_views_see() {
+    let one = holding(k("A"), vec![setter("set one", "one", json!(1))]);
+    let ran = json!({ "type": "set", "key": "ran", "value": true });
+    let trigger = json!([{
+        "identifier": "t", "trigger_when_state_matches": key_equals("one", json!(1)),
+        "on_trigger": { "state_actions": [ran] },
+    }]);
+    let after = json!({ "when_state_matches": key_equals("one", json!(1)), "value": "after" });
+    let two = bare(vec![
+        shown_when(label("two", json!({})), key_equals("one", json!(1))),
+        label("watch", json!({ "state_triggers": trigger })),
+        label("before", json!({ "view_overrides": { "text": [after] } })),
+    ]);
+    let (mut stage, _) = opened(vec![one, two, setter("set none", "k", json!("X"))]);
+    let words = |stage: &Stage| {
+        let id = stage.id("before");
+        let view = stage.scene.view(id).unwrap();
+        let ViewKind::Label(label) = &view.kind else {
+            panic!("not a label");
+        };
+        stage.scene.label(id, label).text.to_owned()
+    };
+    assert_eq!(words(&stage), "before");
+    assert!(!stage.is_visible("two"));
+    stage.tap("set one");
+    assert_eq!(words(&stage), "after");
+    assert!(stage.is_visible("two"));
+    assert_eq!(stage.state("outside")["ran"], json!(true));
+    stage.tap("set none");
+    for view in ["outside", "two", "set one"] {
+        assert_eq!(stage.state(view)["k"], json!("X"), "{view}");
+    }
+}
+
+/// `clear`, and what a form holds.
+#[test]
+fn clear_takes_what_every_controller_set_and_leaves_the_form() {
+    let clear = acting("clear", json!({ "type": "clear" }));
+    let form = json!({
+        "type": "form_controller", "identifier": "f", "submit": "submit_event",
+        "view": column(vec![text_input("words"), holding(k("B"), vec![clear])]),
+    });
+    let (mut stage, seen) = opened(vec![holding(
+        k("A"),
+        vec![form, setter("set", "m", json!(1))],
+    )]);
+    assert_eq!(seen, json!("B"));
+    stage.tap("set");
+    stage.type_text("words", "abc");
+    let form = stage.state("clear")["$forms"].clone();
+    stage.tap("clear");
+    let state = stage.state("outside");
+    assert_eq!((&state["k"], &state["m"]), (&Value::Null, &Value::Null));
+    assert_eq!(stage.state("clear")["$forms"], form);
+}
+
+#[test]
+fn a_controller_that_comes_back_or_comes_later_changes_nothing() {
+    let set = |name: &str, value| setter(name, "k", value);
+    let away = |view| hidden_when(view, key_equals("off", json!(1)));
+    let later = shown_when(holding(k("C"), vec![]), key_equals("off", json!(0)));
+    let scene = || {
+        opened(vec![
+            away(holding(k("A"), vec![])),
+            later.clone(),
+            setter("hide", "off", json!(1)),
+            setter("show", "off", json!(0)),
+            set("change", json!("X")),
+            set("remove", Value::Null),
+            acting("clear", json!({ "type": "clear" })),
+        ])
+        .0
+    };
+    for (taps, sees) in [
+        (["hide", "show"].as_slice(), json!("A")),
+        (&["change", "hide", "show"], json!("X")),
+        (&["hide", "change", "show"], json!("X")),
+        (&["hide", "remove", "show"], Value::Null),
+        (&["clear", "hide", "show"], Value::Null),
+    ] {
+        let mut stage = scene();
+        for tap in taps {
+            stage.tap(tap);
+        }
+        assert_eq!(stage.state("outside")["k"], sees, "{taps:?}");
+    }
+}
+
+/// The state also begins with what a button sets before any controller is there.
+#[test]
+fn a_controller_on_a_later_page_begins_a_state_that_has_not_begun() {
+    let far = || {
+        pager(
+            "t",
+            vec![blank(), blank(), blank(), holding(k("A"), vec![])],
+        )
+    };
+    let clear = || acting("clear", json!({ "type": "clear" }));
+    let brief = || {
+        let action = json!({ "type": "set", "key": "k", "value": "X", "ttl_seconds": 1 });
+        acting("brief", action)
+    };
+    for (first, tap, sees) in [
+        (blank(), None, json!("A")),
+        (blank(), Some("clear"), json!("A")),
+        (blank(), Some("remove"), Value::Null),
+        (blank(), Some("brief"), Value::Null),
+        (bare(vec![]), None, Value::Null),
+        (holding(k("B"), vec![]), Some("clear"), Value::Null),
+    ] {
+        let remove = setter("remove", "k", Value::Null);
+        let (mut stage, _) = opened(vec![first, far(), clear(), remove, brief()]);
+        if let Some(tap) = tap {
+            stage.tap(tap);
+            stage.wait(1.5);
+        }
+        let before = stage.state("outside")["k"].clone();
+        stage.tap("t next");
+        assert_eq!(stage.state("outside")["k"], before, "{tap:?}");
+        stage.tap("t next");
+        assert_eq!(stage.state("outside")["k"], sees, "{tap:?}");
+    }
+}
+
+#[test]
+fn a_form_can_bring_the_first_controller() {
+    let typed = json!({
+        "scope": ["$forms", "current", "data", "children", "words"],
+        "key": "value", "value": { "equals": "abc" },
+    });
+    let form = json!({
+        "type": "form_controller", "identifier": "f", "submit": "submit_event",
+        "view": column(vec![
+            text_input("words"),
+            shown_when(holding(k("A"), vec![]), typed),
+        ]),
+    });
+    let (mut stage, seen) = opened(vec![form]);
+    assert_eq!(seen, Value::Null);
+    stage.type_text("words", "abc");
+    assert_eq!(stage.state("outside")["k"], json!("A"));
+}
+
+#[test]
+fn a_trigger_never_sees_the_values_of_the_other_controllers() {
+    let watch = |name: &str, value: &str| {
+        let ran = json!({ "type": "set", "key": name, "value": true });
+        label(
+            name,
+            json!({ "state_triggers": [{
+            "identifier": name, "trigger_when_state_matches": key_equals("k", json!(value)),
+            "on_trigger": { "state_actions": [ran] },
+        }] }),
+        )
+    };
+    let views = vec![
+        watch("saw A", "A"),
+        watch("saw B", "B"),
+        holding(k("B"), vec![]),
+    ];
+    let (stage, _) = opened(vec![holding(k("A"), views)]);
+    let state = stage.state("outside");
+    assert_eq!(
+        (&state["saw A"], &state["saw B"]),
+        (&Value::Null, &json!(true))
+    );
+}
+
+/// Fires while there is no `k`, which is so until a controller gives the state its values.
+fn at_empty(mut view: Value, outcomes: Value) -> Value {
+    let when = json!({ "key": "k", "value": { "is_present": false } });
+    view["state_triggers"] = json!([{
+        "identifier": "t", "trigger_when_state_matches": when, "on_trigger": outcomes,
+    }]);
+    view
+}
+
+fn setting(key: &str, value: Value) -> Value {
+    json!({ "state_actions": [{ "type": "set", "key": key, "value": value }] })
+}
+
+#[test]
+fn a_trigger_looks_at_the_state_before_a_controller_gives_it_values() {
+    let watch = || at_empty(blank(), setting("ran", json!(true)));
+    let mut hidden = watch();
+    hidden["visibility"] = json!({ "default": false });
+    for (name, views, sees) in [
+        (
+            "before",
+            vec![watch(), holding(k("A"), vec![])],
+            Value::Null,
+        ),
+        ("inside", vec![holding(k("A"), vec![watch()])], Value::Null),
+        ("hidden", vec![holding(k("A"), vec![hidden])], Value::Null),
+        ("after", vec![holding(k("A"), vec![]), watch()], json!("A")),
+        (
+            "around",
+            vec![at_empty(
+                column(vec![holding(k("A"), vec![])]),
+                setting("ran", json!(true)),
+            )],
+            json!("A"),
+        ),
+        (
+            "after the inner one",
+            vec![holding(k("A"), vec![holding(k("B"), vec![]), watch()])],
+            json!("B"),
+        ),
+        (
+            "in the first of two",
+            vec![holding(k("A"), vec![watch()]), holding(k("B"), vec![])],
+            Value::Null,
+        ),
+        (
+            "in the second of two",
+            vec![holding(k("B"), vec![]), holding(k("A"), vec![watch()])],
+            json!("B"),
+        ),
+        (
+            "with it on a page",
+            vec![pager("t", vec![holding(k("A"), vec![watch()]), blank()])],
+            Value::Null,
+        ),
+        (
+            "before the pager with it",
+            vec![watch(), pager("t", vec![holding(k("A"), vec![]), blank()])],
+            Value::Null,
+        ),
+    ] {
+        let (stage, seen) = opened(views);
+        assert_eq!(seen, sees, "{name}");
+        assert_eq!(stage.state("outside")["ran"], json!(true), "{name}");
+    }
+}
+
+#[test]
+fn only_a_set_of_a_trigger_keeps_the_values_of_the_controller_away() {
+    for (outcomes, sees) in [
+        (setting("m", Value::Null), Value::Null),
+        (
+            json!({ "state_actions": [{ "type": "clear" }] }),
+            json!("A"),
+        ),
+        (json!({ "behaviors": ["pager_next"] }), json!("A")),
+    ] {
+        let name = outcomes.to_string();
+        let trigger = at_empty(blank(), outcomes);
+        let (_, seen) = opened(vec![holding(k("A"), vec![trigger])]);
+        assert_eq!(seen, sees, "{name}");
+    }
+}
+
+/// The placeholder counts as the first, and content that comes when there was none does too.
+#[test]
+fn content_that_loads_late_joins_the_state() {
+    for (placeholder, sees) in [(blank(), "A"), (holding(k("B"), vec![]), "B")] {
+        let (mut stage, _) = opened(vec![json!({
+            "type": "async_view_controller", "identifier": "late",
+            "request": { "type": "content", "url": "https://example.com/late" },
+            "placeholder": placeholder,
+        })]);
+        let controller = stage.id("late");
+        stage.send(SceneEvent::AsyncViewLoaded {
+            controller,
+            content: json!({ "type": "async_response", "view": holding(k("A"), vec![]) }),
+        });
+        assert_eq!(stage.state("outside")["k"], json!(sees));
+    }
+}

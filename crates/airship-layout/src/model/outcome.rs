@@ -111,7 +111,7 @@ pub enum FormCommand {
     Submit,
 }
 
-/// A change to the nearest state controller.
+/// A change to the state of the message.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StateAction {

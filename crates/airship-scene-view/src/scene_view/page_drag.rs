@@ -17,7 +17,7 @@ const PROJECTION: f32 = 0.2;
 const TURN: f32 = 0.25;
 /// What is left of a drag to a side without a page.
 pub(crate) const RESISTANCE: f32 = 0.35;
-/// How long pages take to their place, whatever moved them.
+/// How long pages that slide take to their place, whatever moved them.
 pub(crate) const SLIDE: Duration = Duration::from_millis(500);
 /// How long a press lasts before it holds the page. Then it is no tap any more.
 pub(crate) const HOLD: Duration = Duration::from_millis(400);
