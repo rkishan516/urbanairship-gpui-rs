@@ -376,7 +376,8 @@ mouse button goes up before it ends.
 The action of a screen reader runs only what it is for. Enter and space are as on the web:
 
 - A key runs what has the focus, as it goes down. Other keys, and shift, ctrl and alt, change nothing, on
-  any control but a dropdown. What the key opens or turns on is not pressed by the rest of the stroke.
+  any control but a dropdown. The rest of the stroke does not press what the key opens or turns on, unless that
+  is a control on which a held key clicks again, such as a `button_layout`. The next but one point names them.
 - A button that is off keeps its tab stop and leaves the key to what it is in. A `container` with a tap
   handler takes only enter from a `label_button` that is off, and both keys from the other buttons.
 - On a `button_layout`, `image_button`, `stack_image_button` and toggle layout each repeat of a held enter is
