@@ -335,6 +335,90 @@ fn a_trigger_never_sees_the_values_of_the_other_controllers() {
     );
 }
 
+/// Fires while there is no `k`, which is so until a controller gives the state its values.
+fn at_empty(mut view: Value, outcomes: Value) -> Value {
+    let when = json!({ "key": "k", "value": { "is_present": false } });
+    view["state_triggers"] = json!([{
+        "identifier": "t", "trigger_when_state_matches": when, "on_trigger": outcomes,
+    }]);
+    view
+}
+
+fn setting(key: &str, value: Value) -> Value {
+    json!({ "state_actions": [{ "type": "set", "key": key, "value": value }] })
+}
+
+#[test]
+fn a_trigger_looks_at_the_state_before_a_controller_gives_it_values() {
+    let watch = || at_empty(blank(), setting("ran", json!(true)));
+    let mut hidden = watch();
+    hidden["visibility"] = json!({ "default": false });
+    for (name, views, sees) in [
+        (
+            "before",
+            vec![watch(), holding(k("A"), vec![])],
+            Value::Null,
+        ),
+        ("inside", vec![holding(k("A"), vec![watch()])], Value::Null),
+        ("hidden", vec![holding(k("A"), vec![hidden])], Value::Null),
+        ("after", vec![holding(k("A"), vec![]), watch()], json!("A")),
+        (
+            "around",
+            vec![at_empty(
+                column(vec![holding(k("A"), vec![])]),
+                setting("ran", json!(true)),
+            )],
+            json!("A"),
+        ),
+        (
+            "after the inner one",
+            vec![holding(k("A"), vec![holding(k("B"), vec![]), watch()])],
+            json!("B"),
+        ),
+        (
+            "in the first of two",
+            vec![holding(k("A"), vec![watch()]), holding(k("B"), vec![])],
+            Value::Null,
+        ),
+        (
+            "in the second of two",
+            vec![holding(k("B"), vec![]), holding(k("A"), vec![watch()])],
+            json!("B"),
+        ),
+        (
+            "with it on a page",
+            vec![pager("t", vec![holding(k("A"), vec![watch()]), blank()])],
+            Value::Null,
+        ),
+        (
+            "before the pager with it",
+            vec![watch(), pager("t", vec![holding(k("A"), vec![]), blank()])],
+            Value::Null,
+        ),
+    ] {
+        let (stage, seen) = opened(views);
+        assert_eq!(seen, sees, "{name}");
+        assert_eq!(stage.state("outside")["ran"], json!(true), "{name}");
+    }
+}
+
+#[test]
+fn only_a_set_of_a_trigger_keeps_the_values_of_the_controller_away() {
+    for (outcomes, sees) in [
+        (setting("m", Value::Null), Value::Null),
+        (
+            json!({ "state_actions": [{ "type": "clear" }] }),
+            json!("A"),
+        ),
+        (json!({ "behaviors": ["pager_next"] }), json!("A")),
+    ] {
+        let name = outcomes.to_string();
+        let trigger = at_empty(blank(), outcomes);
+        let (_, seen) = opened(vec![holding(k("A"), vec![trigger])]);
+        assert_eq!(seen, sees, "{name}");
+    }
+}
+
 /// The placeholder counts as the first, and content that comes when there was none does too.
 #[test]
 fn content_that_loads_late_joins_the_state() {

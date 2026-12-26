@@ -1175,7 +1175,11 @@ fn step(direction: &str, boundary: &str) -> Value {
 /// What happens as a scene with three pages comes on screen: the pages that
 /// are viewed, the display and the end.
 fn opening(view: Value) -> String {
-    let mut stage = Stage::waiting(with_state(view));
+    opening_of(with_state(view))
+}
+
+fn opening_of(view: Value) -> String {
+    let mut stage = Stage::waiting(view);
     stage.send(SceneEvent::Displayed);
     let told = stage.take_reports().into_iter().map(|it| {
         let kind = it[0].as_str().unwrap().trim_start_matches("in_app_");
@@ -1294,6 +1298,58 @@ fn a_trigger_that_matches_at_open_turns_the_page_only_from_some_places() {
     ];
     for (place, view, told) in cases {
         assert_eq!(opening(view), told, "{place}");
+    }
+}
+
+/// Played on Web SDK 2.25.2. The triggers look at the state for the first time before it has the
+/// values of the controller.
+#[test]
+fn a_trigger_that_waits_for_an_initial_value_turns_the_page_from_everywhere() {
+    let on = |when: Value| {
+        json!([{
+            "identifier": "at open",
+            "trigger_when_state_matches": when,
+            "on_trigger": { "outcomes": [step("next", "ignore")] },
+        }])
+    };
+    let empty = || on(json!({ "key": "k", "value": { "is_present": false } }));
+    let value = || on(key_equals("k", json!("A")));
+    let label = |triggers: Value| label("words", json!({ "state_triggers": triggers }));
+    let pages = || pager(vec![plain("one"), plain("two"), plain("three")]);
+    let around = |triggers: Value| {
+        let mut view = column(vec![pages()]);
+        view["state_triggers"] = triggers;
+        view
+    };
+    for (place, view, told) in [
+        (
+            "empty, before",
+            column(vec![label(empty()), pages()]),
+            "one display",
+        ),
+        (
+            "empty, after",
+            column(vec![pages(), label(empty())]),
+            "two display",
+        ),
+        ("empty, around", around(empty()), "two display"),
+        (
+            "value, before",
+            column(vec![label(value()), pages()]),
+            "one display two",
+        ),
+        (
+            "value, after",
+            column(vec![pages(), label(value())]),
+            "one display two",
+        ),
+        ("value, around", around(value()), "one display two"),
+    ] {
+        let mut whole = controller(pages(), vec![]);
+        whole["view"] = view;
+        let mut whole = with_state(whole);
+        whole["initial_state"] = json!({ "k": "A" });
+        assert_eq!(opening_of(whole), told, "{place}");
     }
 }
 

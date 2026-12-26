@@ -293,6 +293,9 @@ two messages share nothing. Measured in the Web SDK 2.25.2:
   `clear` does not.
 - A controller that goes and comes back changes nothing. `clear` removes every value for the whole message, and
   no initial value returns. What forms and pagers hold stays.
+- The triggers that are built along with that first controller look at the state while it is still empty, and then
+  again with its values. So a trigger that waits for a key to be absent fires at once. If it is inside the
+  controller or before it, what it sets begins the state, and the `initial_state` is lost.
 
 ```json
 { "invert_when_state_matches": { "key": "answer", "value": { "equals": "yes" } }, "default": false }
@@ -460,7 +463,7 @@ web:
 | --- | --- |
 | before the pager in the document | never. Its other pager commands do nothing either |
 | after the pager or around it | at once. The page before it is not viewed |
-| in the page, or set off by another trigger | after the display. Both pages are viewed |
+| in the page, set off by another trigger, or by a value of `initial_state` | after the display. Both pages are viewed |
 
 A step back from the first page does nothing, whatever its `boundary_behavior`.
 

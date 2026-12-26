@@ -147,7 +147,7 @@ impl SceneState {
         }
     }
 
-    fn run_state_action(&mut self, action: StateAction, origin: &Origin) {
+    pub(super) fn run_state_action(&mut self, action: StateAction, origin: &Origin) {
         match action {
             StateAction::Clear => self.variables.clear(),
             StateAction::Set {

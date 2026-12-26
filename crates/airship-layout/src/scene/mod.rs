@@ -30,7 +30,6 @@ use std::time::Duration;
 
 use crate::environment::Environment;
 use crate::model::{AirshipLayout, EventKind, NodeId, Outcome, Palette, ViewKind};
-use crate::predicate::Predicate;
 use crate::report::{Cause, LayoutContext, PageView, Report, Resolution};
 
 pub use appearance::{Description, LabelContent};
@@ -145,6 +144,8 @@ struct Trigger {
     index: usize,
     /// The pager that it can turn comes later in the layout, or is in its view.
     precedes_pager: bool,
+    /// How many state controllers the Web SDK gets to know before it.
+    controllers_before: usize,
     has_fired: bool,
     /// The revision of the state that it was last matched against.
     seen_revision: u64,
@@ -355,25 +356,58 @@ impl SceneState {
 
     /// Gives the state the values of the first controller that is built, unless it has begun.
     /// The pages of a pager are built after what is around it.
+    ///
+    /// The triggers that are built along with that controller look at the state while it is still
+    /// empty. If one that comes before the controller sets something, the state begins with that,
+    /// and the controller adds nothing.
     fn begin_state(&mut self) -> bool {
         if self.variables.has_begun() {
             return false;
         }
-        let built = self.state_controllers.iter().filter_map(|controller| {
-            let view = &self.nodes.get(controller)?.view;
-            self.has_built(view.id, false).then_some(view)
-        });
         let pagers_around = |node| {
             self.with_parents(node)
                 .filter(|it| matches!(it.kind, ViewKind::Pager(_)))
                 .count()
         };
-        let first = built.min_by_key(|it| pagers_around(it.id)).cloned();
-        let first = first.as_deref().map(|it| &it.kind);
-        let Some(ViewKind::StateController(first)) = first else {
+        let controllers = self.state_controllers.iter().enumerate();
+        let built = controllers.filter(|(_, it)| self.has_built(**it, false));
+        let Some((place, first)) = built
+            .map(|(index, it)| ((pagers_around(*it), index), *it))
+            .min_by_key(|(place, _)| *place)
+        else {
             return false;
         };
-        self.variables.begin(&first.initial_state);
+        let first = self.nodes.get(&first).map(|it| it.view.clone());
+        let Some(ViewKind::StateController(first)) = first.as_deref().map(|it| &it.kind) else {
+            return false;
+        };
+        let (before, after): (Vec<usize>, Vec<usize>) = (0..self.triggers.len())
+            .filter(|it| {
+                let it = &self.triggers[*it];
+                it.seen_revision == 0 && self.has_built(it.node, true) && self.is_set_off(it)
+            })
+            .partition(|it| {
+                let it = &self.triggers[*it];
+                (pagers_around(it.node), it.controllers_before) <= place
+            });
+        for index in before.iter().chain(&after) {
+            self.triggers[*index].has_fired = true;
+        }
+        let waiting = self.queue.len();
+        self.fire(&before);
+        for work in self.queue.split_off(waiting) {
+            match work.step {
+                Step::Run(Outcome::StateAction { action }) => {
+                    self.run_state_action(action, &work.origin);
+                }
+                _ => self.queue.push_back(work),
+            }
+        }
+        if !self.variables.has_begun() {
+            self.variables.begin(&first.initial_state);
+        }
+        self.fire(&after);
+        self.begin_opening();
         true
     }
 
@@ -477,17 +511,11 @@ impl SceneState {
             let Some(it) = self.nodes.get(&node) else {
                 continue;
             };
-            let PredicateContext {
-                state, revision, ..
-            } = &self.contexts[it.context];
-            if trigger.seen_revision == *revision {
+            let revision = self.contexts[it.context].revision;
+            if trigger.seen_revision == revision {
                 continue;
             }
-            let (view, revision) = (it.view.clone(), *revision);
-            let rule = &view.common.state_triggers[trigger.index];
-            let matches = |predicate: &Predicate| predicate.matches(state);
-            let is_reset = rule.reset_when_state_matches.as_ref().is_some_and(matches);
-            let is_on = !is_reset && matches(&rule.trigger_when_state_matches);
+            let is_on = self.is_set_off(trigger);
             if is_on && !trigger.has_fired {
                 firing.push(index);
             }
@@ -499,6 +527,17 @@ impl SceneState {
             self.fire(&firing);
         }
         self.begin_opening();
+    }
+
+    /// Whether the state is what the trigger waits for. It never is while the reset matches.
+    fn is_set_off(&self, trigger: &Trigger) -> bool {
+        let Some(it) = self.nodes.get(&trigger.node) else {
+            return false;
+        };
+        let state = &self.contexts[it.context].state;
+        let rule = &it.view.common.state_triggers[trigger.index];
+        let reset = rule.reset_when_state_matches.as_ref();
+        !reset.is_some_and(|it| it.matches(state)) && rule.trigger_when_state_matches.matches(state)
     }
 
     /// Stands for everything that decides what `firing` leads to, which are triggers or the signal

@@ -7,6 +7,8 @@
 //! | matches first, stands around or after the pager | at once | dismisses | after the display |
 //! | matches first, in a page | after the display | turns the page | after the display |
 //! | set off by something else | after the display | turns the page | after the display |
+//!
+//! The first look is at the state before a controller gives it values. Those count as something else.
 
 use super::outcome::{Origin, Step, Work};
 use super::{SceneState, Trigger};
@@ -15,7 +17,7 @@ use crate::model::{AtBoundary, Outcome, PagerStep};
 /// Lasts until the display is reported.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Opening {
-    /// The triggers looked at the state that the scene starts with.
+    /// The triggers looked at the state for the first time.
     has_begun: bool,
     after_display: Vec<Work>,
 }
