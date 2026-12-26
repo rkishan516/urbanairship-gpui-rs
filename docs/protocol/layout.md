@@ -489,8 +489,13 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   part of those of the form around it. Web 2.25.2 loses them if both end at once.
 - With `immediate` an edit of a text makes the form `validating` too. Any other edit takes it back to
   `pending_validation`, and a button that was waiting does nothing more.
+- An `immediate` form with an edited text gets its verdict after the usual second here, whatever lies on
+  the page. Web 2.25.2 leaves it `validating` until a button with `form_validate` is shown or the page
+  turns. So with a text inside a pager web mostly runs `on_valid` once, after the turn, and sometimes
+  twice. Here it runs twice, at the verdict and at the turn.
 - `on_edit` runs with every edit, `on_valid` or `on_error` of every field when its form gets a verdict.
-  A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`.
+  A `toggle` runs none of them, a `basic_toggle_layout` only `on_edit`. Of a signal the `outcomes` and
+  `state_actions` run. Its `actions` and `behaviors` do nothing, as on web.
 - Once there is a verdict, each page turn, forward or back, runs `on_valid` or `on_error` again for the
   inputs inside that pager, on every page up to the new one (with `branching` on the pages of the way
   taken). A pager around the form does the same. Inputs beside the pager hear nothing, nor does anyone
@@ -627,7 +632,8 @@ Web SDK 2.25.2 was measured with an empty `identifier`, null, a number, a switch
 
 Different from web:
 
-- Web sends a page or a pager named null, `5` or `true` as such a value. Here it is a text.
+- Web sends a page or a pager named null, `5` or `true` as such a value. Here it is a text. So is an
+  object, `{"a":1}`, which web calls `[object Object]` in the summary of a pager.
 - Something with the identifier `"undefined"` counts as without one. On web it is a name.
 - "Next" on web never leaves a page whose neighbour has the same identifier, or none like itself. Here
   it does.
