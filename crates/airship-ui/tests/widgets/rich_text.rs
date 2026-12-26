@@ -4,7 +4,7 @@ use gpui::{
     SharedString, Styled, TestAppContext, VisualTestContext, div, point, px, relative, rgb, size,
 };
 
-use crate::{Stage, press, stage};
+use crate::{Stage, press, press_with, stage};
 
 /// Every character is 6 px wide at this size in GPUI's test text system.
 const FONT: f32 = 10.;
@@ -902,4 +902,17 @@ fn a_text_that_fits_exactly_stays_in_one_row(cx: &mut TestAppContext) {
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:?}", wrong.len());
+}
+
+/// In Edge the left button ends without a click once another button went down and up.
+#[gpui::test]
+fn the_release_of_another_mouse_button_opens_no_link(cx: &mut TestAppContext) {
+    let (stage, cx) = page(cx, vec![link("a link", "a", false)], false);
+    let at = point(px(10.), px(8.));
+    for other in [MouseButton::Right, MouseButton::Middle] {
+        press_with(cx, at, other);
+        assert!(opened(&stage, cx).is_empty(), "{other:?}");
+    }
+    cx.simulate_click(at, Modifiers::none());
+    assert_eq!(opened(&stage, cx), ["a"]);
 }

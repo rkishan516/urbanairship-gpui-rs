@@ -365,6 +365,9 @@ impl RenderOnce for RichText {
                         window.defer(cx, move |_, cx| {
                             end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                         });
+                    } else {
+                        // It ends the press of the left button, as in a browser.
+                        end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                     }
                 })
                 .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {

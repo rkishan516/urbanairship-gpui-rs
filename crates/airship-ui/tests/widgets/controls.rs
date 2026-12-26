@@ -1,11 +1,11 @@
 use airship_ui::{Button, FocusScope, Select, TextInput, Toggle, track_presses};
 use gpui::{
     AnyElement, AppContext, Context, Div, Entity, FocusHandle, Focusable, Global,
-    InteractiveElement, IntoElement, KeyBinding, Modifiers, ParentElement, Styled, TestAppContext,
-    VisualTestContext, Window, actions, div, point, prelude::FluentBuilder, px,
+    InteractiveElement, IntoElement, KeyBinding, Modifiers, MouseButton, ParentElement, Styled,
+    TestAppContext, VisualTestContext, Window, actions, div, point, prelude::FluentBuilder, px,
 };
 
-use crate::{Stage, click, focus, press, stage};
+use crate::{Stage, click, focus, press, press_with, stage};
 
 #[derive(Default)]
 struct Controls {
@@ -150,6 +150,23 @@ fn enter_and_space_press_a_control_whatever_is_held_with_them(cx: &mut TestAppCo
         assert!(!stage.state.agreed);
         assert_eq!(stage.state.choice, 1);
     });
+}
+
+/// In Edge the left button ends without a click once another button went down and up.
+#[gpui::test]
+fn the_release_of_another_mouse_button_is_no_click(cx: &mut TestAppContext) {
+    let (stage, cx) = controls(cx);
+    for other in [MouseButton::Right, MouseButton::Middle] {
+        for selector in ["save", "agree", "choice-2", "enabled"] {
+            let at = cx.debug_bounds(selector).expect("it is drawn").center();
+            press_with(cx, at, other);
+        }
+        stage.read_with(cx, |stage, _| {
+            let state = &stage.state;
+            assert!(!state.agreed && !state.enabled, "{other:?}");
+            assert_eq!((state.choice, state.presses.len()), (0, 0), "{other:?}");
+        });
+    }
 }
 
 struct Switching {

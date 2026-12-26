@@ -353,7 +353,12 @@ pub(crate) fn clickable<E: StatefulInteractiveElement>(
             }
         })
         .on_click(move |event, window, cx| {
-            if !(matches!(event, ClickEvent::Mouse(_)) && is_covered()) {
+            // GPUI also ends the press at the release of another button.
+            let is_click = match event {
+                ClickEvent::Mouse(click) => click.up.button == MouseButton::Left && !is_covered(),
+                _ => true,
+            };
+            if is_click {
                 handler(event, window, cx);
             }
         })
