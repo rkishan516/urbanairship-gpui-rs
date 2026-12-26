@@ -203,10 +203,6 @@ fn ellipse(
 /// Room for a shape stack whose layout gives it no size.
 pub(super) const DEFAULT_SIDE: Pixels = px(24.);
 
-pub(super) fn default_size() -> gpui::Size<Pixels> {
-    size(DEFAULT_SIDE, DEFAULT_SIDE)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

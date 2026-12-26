@@ -10,6 +10,7 @@ use gpui::{
     AnyElement, Context, Entity, Role, SharedString, StyleRefinement, Subscription, div, prelude::*,
 };
 
+use super::glyph_room::GlyphRoom;
 use super::{Frame, Name, filling, graphic, hugs, part_id};
 use crate::scene_view::SceneView;
 use crate::style::{self, Extent, Slot};
@@ -251,13 +252,18 @@ impl SceneView {
     }
 
     pub(super) fn draw_glyph(&self, node: NodeId, icon: &Icon, slot: Slot) -> AnyElement {
-        let glyph = graphic::Layer::Glyph(graphic::glyph(icon, &self.state));
-        let default = graphic::default_size();
+        let mut glyph = graphic::glyph(icon, &self.state);
+        let has_free_side = hugs(slot.width) || hugs(slot.height);
+        let room = has_free_side.then(|| GlyphRoom::new(slot, glyph.scale));
+        if hugs(slot.height) {
+            // Its scale is in the height.
+            glyph.scale = 1.;
+        }
+        let glyph = graphic::Layer::Glyph(glyph);
         filling(slot)
             .apply(div())
             .relative()
-            .when(hugs(slot.width), |area| area.min_w(default.width))
-            .when(hugs(slot.height), |area| area.min_h(default.height))
+            .children(room)
             .child(graphic::stack(part_id(node, "icon"), vec![glyph]))
             .into_any_element()
     }

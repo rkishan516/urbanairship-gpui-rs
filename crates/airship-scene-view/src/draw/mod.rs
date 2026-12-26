@@ -6,6 +6,7 @@ mod button;
 mod choice;
 mod composite;
 mod container;
+mod glyph_room;
 mod gradient;
 mod graphic;
 mod grid;

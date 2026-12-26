@@ -288,3 +288,53 @@ fn what_is_too_wide_for_a_stack_goes_past_the_edges_that_its_place_leaves(cx: &m
     let column = sized(json!("auto"), json!("auto"), column);
     assert_eq!(in_a_stack(cx, "center", column, "column"), [-15., 90.]);
 }
+
+fn icon(scale: f64) -> Value {
+    let icon = json!({ "type": "icon", "icon": "close", "color": hex("#000000"), "scale": scale });
+    json!({ "type": "icon_view", "icon": icon })
+}
+
+/// A browser makes a drawing without a size 300 wide, and no wider than its room.
+#[gpui::test]
+fn an_icon_of_automatic_size_fills_its_room(cx: &mut TestAppContext) {
+    let expected = [
+        (480, 1., [300., 300.]),
+        (150, 1., [150., 150.]),
+        (150, 0.5, [150., 75.]),
+        (150, 2., [150., 150.]),
+    ];
+    for (room, scale, size) in expected {
+        let column = list("vertical", vec![hugging(red(icon(scale)))]);
+        let column = sized(json!(room), json!("100%"), column);
+        let [.., width, height] = red_box(cx, list("vertical", vec![column]));
+        assert_eq!([width, height], size, "{room} wide, scale {scale}");
+    }
+}
+
+#[gpui::test]
+fn an_icon_with_one_side_is_as_large_as_its_scale_says(cx: &mut TestAppContext) {
+    let auto = || json!("auto");
+    let expected = [
+        ([json!(40), auto()], 1., [40., 40.]),
+        ([json!(40), auto()], 0.5, [40., 20.]),
+        ([json!(40), auto()], 2., [40., 40.]),
+        ([auto(), json!(40)], 1., [40., 40.]),
+        ([auto(), json!(40)], 0.5, [20., 40.]),
+        ([auto(), json!(40)], 2., [80., 40.]),
+    ];
+    for ([width, height], scale, size) in expected {
+        let name = format!("{width} by {height}, scale {scale}");
+        let item = sized(width, height, red(icon(scale)));
+        let [.., width, height] = red_box(cx, list("vertical", vec![item]));
+        assert_eq!([width, height], size, "{name}");
+    }
+}
+
+/// The words are 84 wide.
+#[gpui::test]
+fn an_icon_in_a_row_takes_what_the_words_leave(cx: &mut TestAppContext) {
+    let row = vec![hugging(red(icon(1.))), hugging(label("Some words"))];
+    let row = sized(json!(300), json!("auto"), list("horizontal", row));
+    let [left, _, width, height] = red_box(cx, list("vertical", vec![row]));
+    assert_eq!([left, width, height], [90., 216., 216.]);
+}
