@@ -207,6 +207,10 @@ fn rounder(one: Corners, other: Corners) -> Corners {
     std::array::from_fn(|at| one[at].max(other[at]))
 }
 
+fn is_as_round(one: Corners, other: Corners) -> bool {
+    one.iter().zip(other).all(|(a, b)| (a - b).abs() < 0.01)
+}
+
 /// A rectangle as the renderer got it, in pixels of the viewport. GPUI hands over a rectangle
 /// that has a border or round corners in parts: its middle and four strips around it. Each part
 /// has the bounds of the whole and may paint in its own corner of them only.
@@ -270,9 +274,21 @@ impl PaintedQuad {
             }
         }
 
+        let is_box = |it: &Gathered| it.is_filled() && !it.is_ring();
+        let rings: Vec<(Rect, Corners)> = gathered
+            .iter()
+            .filter(|it| !is_box(it))
+            .map(|it| (it.rect, it.radius))
+            .collect();
+        // A line of a focus ring can lie at the same place, but it is rounder than the border.
+        let has_own_border = |quad: &Self| {
+            rings
+                .iter()
+                .any(|(rect, radius)| *rect == quad.rect && is_as_round(*radius, quad.radius))
+        };
         let mut painted: Vec<Self> = Vec::new();
         for it in gathered {
-            if it.is_filled() && !it.is_ring() {
+            if is_box(&it) {
                 painted.push(Self {
                     rect: it.rect,
                     background: it.background,
@@ -282,10 +298,11 @@ impl PaintedQuad {
                 });
                 continue;
             }
-            let around = painted
-                .iter_mut()
-                .rev()
-                .find(|quad| quad.rect == it.rect && !quad.bordered);
+            let around = painted.iter_mut().rev().find(|quad| {
+                quad.rect == it.rect
+                    && !quad.bordered
+                    && (is_as_round(it.radius, quad.radius) || !has_own_border(quad))
+            });
             match around {
                 Some(quad) => {
                     quad.radius = rounder(quad.radius, it.radius);
@@ -2421,6 +2438,45 @@ mod tests {
                 quad([63., 467., 354., 42.], GREEN, 0.),
             ]
         );
+    }
+
+    /// The inner line of the focus ring of an element with a border lies right on the element.
+    #[test]
+    fn a_focus_ring_at_the_place_of_a_rectangle_is_not_its_border() {
+        const CARD: [f64; 4] = [40., 110., 400., 420.];
+        const WHITE: [u8; 4] = [255, 255, 255, 255];
+        const RED: [u8; 4] = [224, 64, 32, 255];
+        let line = |color: [u8; 4], radius: f64| {
+            strips(CARD, 14.).map(|strip| QuadPart {
+                bordered: true,
+                ..part(CARD, [color[0], color[1], color[2], 0], radius, strip)
+            })
+        };
+        let square: Vec<QuadPart> = strips(CARD, 3.)
+            .map(|strip| part(CARD, RED, 0., strip))
+            .into();
+        for (radius, border, ring) in [(40., line(RED, 40.).into(), 41.), (0., square, 4.)] {
+            let fill = part(CARD, WHITE, radius, WHOLE);
+            for is_ring_first in [true, false] {
+                let ring = line([0; 4], ring).to_vec();
+                let mut parts = vec![fill.clone()];
+                parts.extend(if is_ring_first {
+                    [ring, border.clone()].concat()
+                } else {
+                    [border.clone(), ring].concat()
+                });
+
+                let painted = PaintedQuad::from_parts(&parts);
+
+                let found: Vec<_> = painted
+                    .iter()
+                    .map(|it| (it.radius[0], it.bordered))
+                    .collect();
+                let expected = [(radius, true), (if radius > 0. { 41. } else { 4. }, true)];
+                assert_eq!(found, expected, "ring first: {is_ring_first}");
+                assert_eq!(painted[0].background, Some(WHITE));
+            }
+        }
     }
 
     #[test]
