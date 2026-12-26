@@ -75,7 +75,7 @@ window closes or the app quits before that.
 
 | Member | Meaning |
 | --- | --- |
-| `version` | 1 or 2 is shown, others are refused. Absent counts as 1. |
+| `version` | decides nothing, as on the web: a layout of any version is shown. What is no whole number counts as 1. |
 | `presentation` | `modal`, `banner` or `embedded` |
 | `view` | the root view |
 | `options.state_restoration.restore_id` | keep the state between displays under this id. The web SDK does not, and no host here does yet |
@@ -538,8 +538,9 @@ iOS has no default duration and a black modal. Media in a card reaches both side
 ## Deviations and limits
 
 - A view inside 31 others is the deepest that is read (`View::MAX_DEPTH`). What is below it counts
-  as a view this version cannot show, so that no layout can use up the stack. The deepest sample
-  has 18 views on top of each other. The views around an async view count for its content too.
+  as a view this version cannot show, so that no layout can use up the stack. Web has no such limit and shows
+  columns that are 33 deep. Here 32 views in each other take up to 809 KB in a debug build, and the main
+  thread of Windows has 1 MB. The deepest sample has 18 views on top of each other. The views around an async view count for its content too.
 - Forms differ from Web SDK 2.25.2 where it loses an answer or takes a wrong one:
   - A form goes out once, also when two different buttons submit it while it is being checked. Web
     sends the same result twice.

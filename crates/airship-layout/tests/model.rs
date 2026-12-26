@@ -33,16 +33,20 @@ fn window(width: f64, height: f64) -> Environment {
     }
 }
 
+/// The Web SDK does not look at it.
 #[test]
-fn a_version_from_the_future_is_refused() {
+fn a_layout_of_any_version_is_read() {
     let mut layout = document(json!({ "type": "empty_view" }));
-    layout["version"] = json!(3);
-    assert_eq!(
-        AirshipLayout::from_value(layout.clone()),
-        Err(LayoutError::UnsupportedVersion(3))
-    );
-    layout["version"] = json!(2);
-    assert!(AirshipLayout::from_value(layout).is_ok());
+    for version in [0, 1, 2, 3, 99].map(Value::from) {
+        layout["version"] = version.clone();
+        let read = AirshipLayout::from_value(layout.clone()).unwrap();
+        assert_eq!(json!(read.version), version);
+    }
+    for unreadable in [json!(null), json!("odd"), json!(1.5), json!([]), json!({})] {
+        layout["version"] = unreadable.clone();
+        let read = AirshipLayout::from_value(layout.clone()).unwrap();
+        assert_eq!(read.version, 1, "{unreadable}");
+    }
 }
 
 #[test]
@@ -510,15 +514,10 @@ fn a_whole_number_can_be_written_with_a_point() {
     rating["style"]["end"] = json!(10.0);
     layout["view"] = form("on_demand", vec![foods, rating]);
     layout["version"] = json!(1.0);
-    let read = AirshipLayout::from_value(layout.clone()).unwrap();
+    let read = AirshipLayout::from_value(layout).unwrap();
+    assert_eq!(read.version, 1);
     assert_eq!(read.unsupported_views(), Vec::<&Unsupported>::new());
     assert_eq!(kinds(&read), expected);
-
-    layout["version"] = json!(3.0);
-    assert_eq!(
-        AirshipLayout::from_value(layout),
-        Err(LayoutError::UnsupportedVersion(3))
-    );
 }
 
 /// The inputs of a layout, without the identities that every view gets anew.
