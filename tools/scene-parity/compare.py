@@ -420,10 +420,10 @@ def faults_of_dots(dots, max_ink_distance):
             yield from faults_of_spans(placed(dot), dot, DOT_PLAY, DOT_PLAY)
             continue
         yield from faults_of_spans(
-            placed(dot), dot, controls.SIZE_PLAY_OF_DOT, controls.OFFSET_PLAY)
+            placed(dot), dot, controls.SIZE_PLAY_OF_DOT, controls.OFFSET_PLAY_OF_DOT)
         one, other = dot["outline"]["reference"], dot["outline"]["candidate"]
         cut = one["corner"] - other["corner"]
-        if abs(cut) > controls.CORNER_PLAY:
+        if abs(cut) > controls.CORNER_PLAY_OF_DOT:
             yield (f'the corners of the {placed(dot)} are {abs(cut):.2g} px '
                    f'{"rounder" if cut > 0 else "less round"} in the candidate')
         if abs(one["line"] - other["line"]) > controls.LINE_PLAY:
@@ -625,7 +625,7 @@ def faults_of_controls(found, max_ink_distance):
         name, (one, other) = name_of(node), difference.looks
         ways = report_of_control(node, difference)
         yield from faults_of_spans(
-            f"outline of the {name}", ways, controls.SIZE_PLAY, difference.offset_play)
+            f"outline of the {name}", ways, difference.size_play, difference.offset_play)
         if difference.is_other_corner:
             yield (f"the corners of the {name} are {abs(difference.corner):.2g} px "
                    f'{"rounder" if difference.corner > 0 else "less round"} in the candidate')
