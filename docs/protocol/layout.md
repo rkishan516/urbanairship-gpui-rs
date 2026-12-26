@@ -496,6 +496,10 @@ with an `attribute_value`. A form and each of its fields have a status, as in We
   taken). A pager around the form does the same. Inputs beside the pager hear nothing, nor does anyone
   after the submission or when a turn ends on the page where it began. Web 2.25.2 does this only for
   the first pager of a form, here every pager does it.
+- An `on_valid` that turns the page brings the next verdict with it. In a pager that wraps, or beside a
+  page that turns back, this never ends on web, or only after some 130 rounds. Here a signal that follows
+  from another one runs once for each situation of the scene, so the pages go round once or twice and then
+  rest. A chain that ends by itself runs as on web.
 - `form_validation` turns a view off while an `on_demand` form is `validating` or `invalid`, and while
   an `immediate` form lacks an answer that it requires. After the submission it stays off. Where form
   controllers of one identifier differ in `validation_mode`, each view goes by that of the controller

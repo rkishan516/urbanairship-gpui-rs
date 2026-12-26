@@ -1515,3 +1515,76 @@ fn an_attribute_gets_the_answer_as_it_was_typed() {
         ]
     );
 }
+
+/// Four pages that stand below the inputs of a form, each of which turns them by `turn` as soon as
+/// it is right. The second page runs `at_two` when it shows.
+fn turning(mode: &str, inputs: &[&str], turn: &Value, at_two: &[Value]) -> Stage {
+    let turning = |name: &&str| {
+        let mut view = traced(text(name, "text", true));
+        let outcomes = view["on_valid"]["outcomes"].as_array_mut().unwrap();
+        outcomes.push(turn.clone());
+        view
+    };
+    let page = |name: &str, view: Value| json!({ "identifier": name, "view": view });
+    let first = column(inputs.iter().map(turning).collect());
+    let mut pages = vec![page("one", first)];
+    pages.extend(["two", "three", "four"].map(|name| page(name, label(name, json!({})))));
+    pages[1]["display_outcomes"] = json!(at_two);
+    let mut stage = Stage::new(form(
+        mode,
+        vec![
+            json!({
+                "type": "pager_controller", "identifier": "tour",
+                "view": column(vec![json!({ "type": "pager", "items": pages })]),
+            }),
+            check(),
+        ],
+    ));
+    for name in inputs {
+        stage.type_text(name, "a");
+    }
+    stage.wait(1.0);
+    if mode == "on_demand" {
+        stage.tap("check");
+    }
+    stage.wait(1.0);
+    stage
+}
+
+/// On the web that goes on for ever, or until the page gives up. Every turn brings a new verdict,
+/// and here one that was brought by another one counts once in the same situation.
+#[test]
+fn a_right_answer_that_turns_pages_in_a_circle_comes_to_rest() {
+    let step = |direction: &str, at_end: &str| {
+        json!({
+            "type": "pager_step_navigation", "direction": direction, "boundary_behavior": at_end,
+        })
+    };
+    let valid = |stage: &mut Stage| {
+        let ran = ran(stage).into_iter();
+        ran.filter(|it| it.ends_with("valid")).count()
+    };
+    let circles = [
+        ("around", step("next", "wrap"), vec![]),
+        (
+            "back from the page",
+            step("next", "ignore"),
+            vec![step("previous", "ignore")],
+        ),
+    ];
+    for mode in MODES {
+        for (inputs, to_the_end) in [(&["a"][..], 4), (&["a", "b"], 6)] {
+            let mut stage = turning(mode, inputs, &step("next", "ignore"), &[]);
+            let straight = valid(&mut stage);
+            assert_eq!(straight, to_the_end, "{mode}, {inputs:?}");
+            for (circle, turn, at_two) in &circles {
+                let what = format!("{mode}, {inputs:?}, {circle}");
+                let mut stage = turning(mode, inputs, turn, at_two);
+                let runs = valid(&mut stage);
+                assert!((2..=12 * inputs.len()).contains(&runs), "{what}: {runs}");
+                stage.wait(5.0);
+                assert_eq!(valid(&mut stage), 0, "{what}, later");
+            }
+        }
+    }
+}

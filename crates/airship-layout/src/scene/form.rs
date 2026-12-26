@@ -555,6 +555,9 @@ impl SceneState {
 
     /// Runs `on_valid` or `on_error` of an input whose form was validated. A
     /// toggle has neither on the web, nor has a text input without a name.
+    ///
+    /// A signal that turns the page brings the next verdict. In a pager that wraps, this never ends
+    /// on the web. Here a signal that follows from another one stops where it has been before.
     fn run_verdict_signal(&mut self, listener: &Listener) {
         let field = &self.fields[listener.field];
         let view = &field.views[listener.view];
@@ -571,7 +574,15 @@ impl SceneState {
             FieldStatus::Pending if was_asked_for() => &rule.on_error,
             FieldStatus::Pending | FieldStatus::Validating => return,
         };
-        self.enqueue(&outcomes.clone(), &self.origin(view.node));
+        let (outcomes, node) = (outcomes.clone(), view.node);
+        let is_new = (self.verdicts_seen).insert(self.situation((listener.field, listener.view)));
+        if is_new || !self.follows_verdict {
+            let origin = Origin {
+                is_verdict: true,
+                ..self.origin(node)
+            };
+            self.enqueue(&outcomes, &origin);
+        }
     }
 
     /// Hands in the answers of a form that is valid.
