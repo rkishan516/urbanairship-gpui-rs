@@ -39,12 +39,15 @@ They come and go like in the Web SDK, on the CSS curves `ease-in` and `ease-out`
 | `slide` | moves by the whole window to or from `edge` | the same as with none, whatever `edge` says |
 | `explode` | moves by the whole window to or from `corner` | the same as with none |
 
-A `duration_milliseconds` wins over these times, as on web. Only an exit ends after 60 s
-at the latest, so that no layout keeps the app covered. `SceneState::exit_duration` says how long. A
-transition may state only `in` or only `out`. The shade of a modal fades meanwhile and carries the panel,
-so that a panel that moves fades with it, and one that fades itself does so twice. The Web SDK does not
-show a modal at all whose `slide` has no `edge` or whose `explode` has no `corner`. Here the first comes
-from the bottom, and the second fades.
+A `duration_milliseconds` wins over these times, as on web. Only an exit ends after 60 s at the latest,
+so that no layout keeps a picture over the app. `SceneState::exit_duration` says how long. From the start
+of the exit the app under the scene has clicks and the wheel, and the scene has none, as on web. The
+focus goes back at the same moment. On web that is so for a modal with a shade. After a modal without
+one, and after a banner, the focus stays on the pressed button until the exit is over. The next message
+shows when the exit is over, on both. A transition may state only `in` or only `out`. The shade of a
+modal fades meanwhile and carries the panel, so that a panel that moves fades with it, and one that fades
+itself does so twice. The Web SDK does not show a modal at all whose `slide` has no `edge` or whose
+`explode` has no `corner`. Here the first comes from the bottom, and the second fades.
 
 The clock sleeps until `SceneState::next_deadline`, so a scene that waits for the user draws nothing.
 While a story indicator moves, it ticks every 100 ms. It stops while the window is hidden or

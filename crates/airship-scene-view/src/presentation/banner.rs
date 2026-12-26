@@ -11,7 +11,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Role, Window, canvas, deferred, div, prelude::*, px,
 };
 
-use super::{Panel, Room, ease, over_window};
+use super::{Panel, Room, ease};
 use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style;
 
@@ -153,7 +153,7 @@ impl SceneView {
         let layer = style::place(layer, placement.position, is_rtl);
         let layer = style::pad(layer, margin, is_rtl);
         let layer = layer.child(over_pages("panel", style::round_half_up(panel, window)));
-        deferred(over_window(layer))
+        deferred(self.over_window(layer))
             .with_priority(PRIORITY)
             .into_any_element()
     }

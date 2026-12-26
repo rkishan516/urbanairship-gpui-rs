@@ -4,6 +4,7 @@
 mod banner;
 mod embedded;
 mod modal;
+mod passable;
 mod transition;
 
 use airship_layout::model::{
@@ -354,6 +355,14 @@ impl SceneView {
         }
     }
 
+    /// An element that covers the window from wherever it is rendered. As on the web, a scene on
+    /// its way out leaves the pointer to the app.
+    fn over_window(&self, layer: impl IntoElement) -> Anchored {
+        let is_leaving = matches!(self.phase, Phase::Leaving { .. });
+        let layer = passable::passable(is_leaving, layer);
+        anchored().position(point(px(0.), px(0.))).child(layer)
+    }
+
     fn is_embedded(&self) -> bool {
         matches!(self.state.layout().presentation, Presentation::Embedded(_))
     }
@@ -370,9 +379,4 @@ fn limit(dimension: Dimension, side: Option<Side>) -> Option<Length> {
         (Dimension::Percent(value), None) => Some(relative((value as f32 / 100.).min(1.)).into()),
         (Dimension::Auto, _) => None,
     }
-}
-
-/// An element that covers the window from wherever it is rendered.
-fn over_window(layer: impl IntoElement) -> Anchored {
-    anchored().position(point(px(0.), px(0.))).child(layer)
 }
