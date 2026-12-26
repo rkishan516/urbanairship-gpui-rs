@@ -592,7 +592,7 @@ impl Source {
         window: &Window,
     ) -> Vec<Segment> {
         let mut segments = Vec::new();
-        let mut tabs = Vec::new();
+        let mut has_tabs = false;
         let mut push = |text: &str, range, first: &Run, styles: &[TextRun], level, is_rtl| {
             let text = SharedString::from(text.to_owned());
             let mut segment = shape_segment(
@@ -625,7 +625,7 @@ impl Source {
                 let (text, is_rtl) = match piece.kind {
                     PieceKind::Mark(mark) => (mark.to_string(), false),
                     PieceKind::Tab => {
-                        tabs.push(piece.range.start);
+                        has_tabs = true;
                         (" ".to_owned(), false)
                     }
                     _ => (self.text[piece.range.clone()].to_owned(), true),
@@ -649,9 +649,8 @@ impl Source {
                 push(text, part, first, &styles, piece.level, false);
             }
         }
-        tabs.sort_unstable();
-        for tab in tabs {
-            self.widen_tab(tab, offset, &mut segments, window);
+        if has_tabs {
+            self.widen_tabs(offset, &mut segments, window);
         }
         let mut x = px(0.);
         for segment in &mut segments {
@@ -661,33 +660,37 @@ impl Source {
         segments
     }
 
-    /// Makes a tab as wide as in a browser. There is a stop every eight spaces with their letter
+    /// Makes the tabs as wide as in a browser. There is a stop every eight spaces with their letter
     /// spacing, counted from the start of the row. One closer than half a space is left out.
-    fn widen_tab(&self, tab: usize, offset: Pixels, segments: &mut [Segment], window: &Window) {
-        let start = |it: &Segment| it.range.as_ref().map_or(0, |range| range.start);
-        let before = segments.iter().filter(|it| start(it) < tab);
-        let before = before.fold(offset, |sum, it| sum + it.line.width());
-        let run = self.run_at(tab);
-        let space = self.space_width(run, window);
-        let step = (space + run.letter_spacing) * 8.;
-        let mut width = px(0.);
-        if step > px(0.) {
-            width = step - before % step;
-            if width < space / 2. {
-                width += step;
+    fn widen_tabs(&self, offset: Pixels, segments: &mut [Segment], window: &Window) {
+        let mut in_text: Vec<_> = segments.iter_mut().collect();
+        in_text.sort_by_key(|it| it.range.as_ref().map(|range| range.start));
+        let mut before = offset;
+        for segment in in_text {
+            let source = segment.range.clone().map(|it| (it.start, &self.text[it]));
+            if let Some((at, "\t")) = source {
+                let run = self.run_at(at);
+                let space = self.space_width(run, window);
+                let step = (space + run.letter_spacing) * 8.;
+                let mut width = px(0.);
+                if step > px(0.) {
+                    width = step - before % step;
+                    if width < space / 2. {
+                        width += step;
+                    }
+                }
+                let glyphs: &Arc<LineLayout> = &segment.line;
+                let layout = LineLayout {
+                    width,
+                    font_size: glyphs.font_size,
+                    ascent: glyphs.ascent,
+                    descent: glyphs.descent,
+                    runs: glyphs.runs.clone(),
+                    len: glyphs.len,
+                };
+                *segment.line = Arc::new(layout);
             }
-        }
-        if let Some(segment) = segments.iter_mut().find(|it| start(it) == tab) {
-            let glyphs: &Arc<LineLayout> = &segment.line;
-            let layout = LineLayout {
-                width,
-                font_size: glyphs.font_size,
-                ascent: glyphs.ascent,
-                descent: glyphs.descent,
-                runs: glyphs.runs.clone(),
-                len: glyphs.len,
-            };
-            *segment.line = Arc::new(layout);
+            before += segment.line.width();
         }
     }
 
