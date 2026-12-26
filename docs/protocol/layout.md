@@ -97,7 +97,9 @@ read and reported as `1`. A size that is not a finite number does not decode.
 ### Presentation
 
 All types have `default_placement` and `placement_selectors: [{..conditions.., "placement": {}}]`. The
-first match wins.
+first match wins, and one without a `placement` stands for the default. If what applies has no `size`,
+nothing is shown, and a scene that is open goes away when the window comes to such a size. A `modal`
+without a default that has a `size` never shows, whatever the selectors say.
 
 | Type | Members | Placement |
 | --- | --- | --- |

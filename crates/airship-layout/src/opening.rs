@@ -1,10 +1,18 @@
 //! What keeps a scene from opening, and what takes an open one away.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::environment::Environment;
 use crate::model::{AirshipLayout, Label, Lacking, Unsupported, View, ViewKind};
 use crate::scene::SceneState;
+
+/// Stands for a placement that applies and cannot be read.
+static NO_PLACEMENT: LazyLock<Unsupported> = LazyLock::new(|| Unsupported {
+    view_type: "presentation".into(),
+    reason: "the placement for this window cannot be read".into(),
+    is_known: true,
+    stops_unseen: true,
+});
 
 impl AirshipLayout {
     /// The same as [`stopping_views_in`](Self::stopping_views_in) for a window that nobody knows
@@ -18,8 +26,13 @@ impl AirshipLayout {
     ///
     /// A view that is hidden when the scene opens stops nothing, and neither does one behind the
     /// next page of a pager, unless it [`stops_unseen`](Unsupported::stops_unseen). Once the user
-    /// gets there, [`SceneState::is_broken`] says so.
+    /// gets there, [`SceneState::is_broken`] says so. A placement that cannot be read is listed too,
+    /// as the view type `presentation`.
     pub fn stopping_views_in(&self, environment: &Environment, seed: &str) -> Vec<&Unsupported> {
+        let host = self.environment(environment.clone());
+        if self.presentation.is_unplaced(&host) {
+            return vec![&NO_PLACEMENT];
+        }
         let unsupported = self.unsupported_views();
         let mut has_lacking = false;
         self.view
@@ -42,12 +55,13 @@ impl AirshipLayout {
 }
 
 impl SceneState {
-    /// Whether the scene has come to a view that cannot be read. The Web SDK takes the whole scene
-    /// away then, at once and without a report of its end.
+    /// Whether the scene has come to a view that cannot be read, or to a window size whose placement
+    /// cannot. The Web SDK takes the whole scene away then, at once and without a report of its end.
     pub fn is_broken(&self) -> bool {
-        self.views().any(|view| {
-            unreadable(self, view).is_some_and(|it| it.is_known) && is_built(self, view)
-        })
+        self.layout().presentation.is_unplaced(self.environment())
+            || self.views().any(|view| {
+                unreadable(self, view).is_some_and(|it| it.is_known) && is_built(self, view)
+            })
     }
 }
 
