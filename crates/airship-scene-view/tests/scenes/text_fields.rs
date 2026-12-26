@@ -684,3 +684,44 @@ fn pairs_of_letters_in_a_dropdown_are_as_close_as_in_a_browser() {
         assert!((text - 157.17).abs() < 1.1, "{text}");
     });
 }
+
+/// Measured with the Web SDK in Edge 159. These fonts come with every Windows, and none of the
+/// first names is a family to DirectWrite.
+#[cfg(windows)]
+#[test]
+fn a_name_with_a_weight_draws_that_weight_of_the_family() {
+    let words = "Boats leave at noon";
+    for (family, style, text, wanted) in [
+        ("Segoe UI Light", json!({}), words, 165.),
+        ("segoe ui semibold", json!({}), words, 178.4),
+        (
+            "Segoe UI Semibold",
+            json!({ "styles": ["bold"] }),
+            words,
+            178.4,
+        ),
+        (
+            "Segoe UI Black",
+            json!({}),
+            "Boats **leave** at noon",
+            193.9,
+        ),
+        ("ARIAL BLACK", json!({}), words, 216.3),
+        ("No Such, Courier New", json!({}), words, 228.1),
+        // These are the same in both.
+        ("Segoe UI", json!({}), words, 173.6),
+        ("Segoe UI Semilight", json!({}), words, 157.2),
+    ] {
+        let look = json!({
+            "font_size": 20, "color": hex("#000000"), "font_families": [family],
+        });
+        let label = json!({
+            "type": "label", "text": text, "markdown": {}, "text_appearance": merged(look, style),
+        });
+        let button = auto(button("go", json!({ "label": label })));
+        in_real_fonts(button, |scene| {
+            let text = width(scene, "go") - 24.;
+            assert!((text - wanted).abs() < 1.1, "{family}, {text}: {wanted}");
+        });
+    }
+}

@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::{Frame, Name, graphic, hugs, part_id};
-use crate::fonts::{self, System};
+use crate::fonts::{self, NamedFont, System};
 use crate::scene_view::SceneView;
 use crate::style::{self, Slot};
 
@@ -161,10 +161,14 @@ impl SceneView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let runs = self.label_runs.read(node, content, text);
-        let spans = runs
+        let mut spans = runs
             .iter()
             .map(|run| self.span(run, content))
             .collect::<Vec<_>>();
+        let font = installed(&content.appearance.font_families, cx);
+        if font.is_some_and(|font| font.is_bold()) {
+            spans.iter_mut().for_each(|span| span.style.bold = false);
+        }
         let has_link = spans.iter().any(|span| span.style.link.is_some());
         let mut words = RichText::new(part_id(node, "text"), spans)
             .min_w_0()
@@ -329,7 +333,7 @@ impl SceneView {
             .text_size(style::points(self.font_size(appearance)))
             .line_height(relative(line_height(appearance) as f32));
         match installed(&appearance.font_families, cx) {
-            Some(family) => style.font_family(family),
+            Some(font) => font.on(style),
             None => style,
         }
     }
@@ -447,14 +451,14 @@ const HIGHLIGHT: Hsla = Hsla {
 };
 
 /// The font for a list of families on this computer, or none to keep the font of the app.
-fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<SharedString> {
+fn installed(families: &[String], cx: &mut Context<SceneView>) -> Option<NamedFont> {
     let text_system = cx.text_system();
     let is_installed = |name: &str| {
         let wanted = font(SharedString::from(name.to_owned()));
         let found = text_system.get_font_for_id(text_system.resolve_font(&wanted));
         found.is_some_and(|found| found.family == wanted.family)
     };
-    fonts::first_installed(families, System::HERE, is_installed).map(Into::into)
+    fonts::first_installed(families, System::HERE, is_installed)
 }
 
 /// How high a row is in parts of the font size.
