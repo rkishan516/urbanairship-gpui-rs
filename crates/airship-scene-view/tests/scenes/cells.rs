@@ -693,3 +693,15 @@ fn a_least_height_in_whole_pixels_makes_no_column_higher(cx: &mut TestAppContext
         assert_eq!(red[0][1], top, "{height}");
     }
 }
+
+#[gpui::test]
+fn what_scrolls_is_rounded_where_it_lies(cx: &mut TestAppContext) {
+    let blue = || list("vertical", vec![blue(json!(20), json!(10.4))]);
+    let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": blue() });
+    let [plain, moved] = [auto(blue()), sized(json!(100), json!(60), scroll)].map(|inner| {
+        let column = list("vertical", vec![red(json!(20), json!(10.3)), inner]);
+        let [_, blue] = seen(cx, cell(json!(300), json!(100), column));
+        [blue[0][1], blue[0][3]]
+    });
+    assert_eq!(plain, moved);
+}

@@ -655,7 +655,7 @@ impl SceneView {
         self.lie_in(sheet);
         let mut content = self.draw(view, slot, window, cx);
         self.lie_in(around);
-        content.as_mut()?.downcast_mut::<At>()?.sheet = Some(sheet);
+        content.as_mut()?.downcast_mut::<At>()?.sheet = Some(Sheet { area, id: sheet });
         content
     }
 }
@@ -767,11 +767,18 @@ struct At {
     /// The view, if GPUI says how large it wants to be.
     measured: Option<NodeId>,
     /// The box around it, if that is what a scroll layout moves.
-    sheet: Option<usize>,
+    sheet: Option<Sheet>,
     /// What the outermost view of a layout knows besides.
     outermost: Option<Box<Outermost>>,
     layer: Option<Layer>,
     content: AnyElement,
+}
+
+/// What a scroll layout moves.
+#[derive(Clone, Copy)]
+struct Sheet {
+    area: usize,
+    id: usize,
 }
 
 /// Where a layer is. In a box, as the stack holds it for each view around the one that is drawn.
@@ -792,7 +799,7 @@ impl At {
         }
         let id = match (&mut self.outermost, self.sheet) {
             (Some(outermost), _) => outermost.request_room(&self.plan, window, cx),
-            (None, Some(sheet)) => request_box(&self.plan, sheet, Position::Relative, window),
+            (None, Some(sheet)) => request_box(&self.plan, sheet.id, Position::Relative, window),
             (None, None) => request_box(&self.plan, self.id, Position::Absolute, window),
         };
         (id, content)
@@ -809,7 +816,11 @@ impl At {
             outermost.lay_out(&self.plan, place, window, cx);
         }
         if let Some(sheet) = self.sheet {
-            (self.plan.origins.borrow_mut()).insert(sheet, place.origin);
+            // GPUI counts from the whole pixel at which the scroll layout is drawn.
+            let mut origins = self.plan.origins.borrow_mut();
+            let area = origins.get(&sheet.area).copied().unwrap_or_default();
+            let cut = area - snap(Bounds::new(area, Size::default()), window).origin;
+            origins.insert(sheet.id, place.origin + cut);
         }
         let bounds = self.plan.bounds(self.id, self.around);
         (self.plan.origins.borrow_mut()).insert(self.id, bounds.origin);
