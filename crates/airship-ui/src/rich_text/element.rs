@@ -52,6 +52,15 @@ impl DrawnText {
         drawn.flow.place_at(position - drawn.origin)
     }
 
+    /// The ends of what a browser selects when the mouse is dragged between two places of
+    /// [`place_at`](Self::place_at). They are other ones where a drag begins or ends between words
+    /// of two directions, which is one edge on the screen but two places in the text.
+    pub fn dragged(&self, anchor: usize, head: usize) -> (usize, usize) {
+        let drawn = self.0.borrow();
+        let drawn = drawn.as_ref();
+        drawn.map_or((anchor, head), |it| it.flow.dragged(anchor, head))
+    }
+
     /// The part of the text's box that nothing around it cuts off.
     pub fn visible_bounds(&self) -> Option<Bounds<Pixels>> {
         Some(self.0.borrow().as_ref()?.visible)

@@ -210,6 +210,45 @@ fn a_drag_after_two_clicks_goes_by_words_and_after_three_by_lines(cx: &mut TestA
     assert_eq!(drag((FIRST, 7), (SECOND, 2), 3), lines);
 }
 
+/// Checks a scene whose text is shaped with DirectWrite. The test font has no order of its own for
+/// words from right to left.
+#[cfg(windows)]
+fn in_real_fonts(layout: AirshipLayout, check: impl FnOnce(&mut Scene<'_>)) {
+    let fonts = gpui_platform::current_platform(false).text_system();
+    let dispatcher = gpui::TestDispatcher::new(0);
+    let mut cx = TestAppContext::build_with_text_system(dispatcher, None, fonts);
+    check(&mut Scene::settled(&mut cx, layout));
+    cx.quit();
+}
+
+/// What a drag, its way back and a click with Shift select in Edge. The first word is drawn on the
+/// right of the second, and the drag starts between them.
+#[cfg(windows)]
+#[test]
+fn a_drag_past_a_word_from_right_to_left_selects_what_it_went_over() {
+    const WORDS: &str = "שלום עולם";
+    let words = full(column(vec![label(WORDS)]));
+    in_real_fonts(words, |scene| {
+        // The second word is 26 px wide.
+        let middle = scene.at(WORDS).origin + point(px(26.5), px(8.));
+        scene.click_times(middle, 1, Modifiers::none());
+        let right = middle + point(px(90.), px(0.));
+        scene.click_times(right, 1, Modifiers::shift());
+        assert_eq!(scene.copied(), "עולם");
+
+        let mut select = |to: f32, back: f32| {
+            scene.click_times(middle, 1, Modifiers::none());
+            scene.start_drag(middle, point(px(to), px(0.)));
+            let end = scene.pull_on(middle, &[(back, 0., 0)]);
+            scene.release(end);
+            scene.copied()
+        };
+        assert_eq!(select(90., 90.), "שלום ");
+        assert_eq!(select(-90., -90.), "עולם");
+        assert_eq!(select(90., -5.), "ע");
+    });
+}
+
 #[gpui::test]
 fn a_click_with_shift_moves_the_end(cx: &mut TestAppContext) {
     let mut scene = Scene::settled(cx, words());

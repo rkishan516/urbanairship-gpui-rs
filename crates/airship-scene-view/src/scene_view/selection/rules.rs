@@ -125,9 +125,10 @@ fn word_at(text: &str, at: usize) -> Range<usize> {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Selection {
     unit: Unit,
-    /// Where it began, which stays.
     anchor: Spot,
     head: Spot,
+    /// Where in its part it began, which stays when a drag moves the anchor.
+    pressed: usize,
     /// Whether it went on after the clicks that began it.
     is_extended: bool,
 }
@@ -143,6 +144,7 @@ impl Selection {
             unit,
             anchor: spot,
             head: spot,
+            pressed: spot.place.offset,
             is_extended: false,
         }
     }
@@ -156,13 +158,24 @@ impl Selection {
             unit: Unit::Character,
             anchor: place(first, 0),
             head: place(last, parts[last].text().len()),
+            pressed: 0,
             is_extended: true,
         })
     }
 
     pub fn extend_to(&mut self, spot: Spot) {
+        self.anchor.place.offset = self.pressed;
         self.head = spot;
         self.is_extended = true;
+    }
+
+    /// Follows the mouse. `ends` says what a drag between two places of one part selects.
+    pub fn drag_to(&mut self, spot: Spot, ends: impl FnOnce(usize, usize) -> (usize, usize)) {
+        self.extend_to(spot);
+        let (anchor, head) = (&mut self.anchor.place, &mut self.head.place);
+        if self.unit == Unit::Character && anchor.part == head.part {
+            (anchor.offset, head.offset) = ends(anchor.offset, head.offset);
+        }
     }
 
     /// The selected places. It is empty after a click.

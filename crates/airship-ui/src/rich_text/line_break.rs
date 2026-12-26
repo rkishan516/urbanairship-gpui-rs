@@ -14,10 +14,15 @@ static SEGMENTER: LazyLock<LineSegmenterBorrowed<'static>> = LazyLock::new(|| {
     LineSegmenter::new_dictionary(options)
 });
 
-/// `text` without the blanks that take no room at the end of a row. A no-break space and the blanks
-/// of a fixed width, such as an em space, do take room in a browser.
+/// `text` without the blanks that take no room at the end of a row.
 pub(crate) fn without_hanging_blanks(text: &str) -> &str {
-    text.trim_end_matches([' ', '\t', '\u{3000}', '\r', '\u{c}'])
+    text.trim_end_matches(hangs)
+}
+
+/// Whether a blank takes no room at the end of a row. A no-break space and the blanks of a fixed
+/// width, such as an em space, do take room in a browser.
+pub(super) fn hangs(it: char) -> bool {
+    matches!(it, ' ' | '\t' | '\u{3000}' | '\r' | '\u{c}')
 }
 
 /// The offsets inside `line` where a new row may start in Chromium. That has rules of its own
@@ -45,7 +50,8 @@ pub(crate) fn break_points(line: &str) -> Vec<usize> {
         } else {
             by_unicode.peek() == Some(&at) || breaks_in_newer_rules(before, last, next, &line[at..])
         };
-        if is_break && (last.is_whitespace() || !is_dependent_mark(next)) {
+        let is_after_blank = last.is_whitespace() || last == '\u{200b}';
+        if is_break && (is_after_blank || !is_dependent_mark(next)) {
             found.push(at);
         }
         before = Some(last);
@@ -92,6 +98,10 @@ fn breaks_in_newer_rules(before: Option<char>, last: char, next: char, rest: &st
     }
     if matches!(last, '-' | '\u{ad}' | '\u{5be}' | '\u{2010}' | '\u{2013}') {
         return before.is_some_and(is_hebrew) && is_hebrew(next);
+    }
+    // The Unicode rules keep a Hebrew word and what is behind the blank after it together.
+    if last.is_whitespace() && before.is_some_and(is_hebrew) {
+        return breaks_between(last, next);
     }
     // Between wide characters a quotation mark is a bracket.
     if matches!(last, '\u{bb}' | '\u{2019}' | '\u{201d}' | '\u{203a}') {
@@ -180,6 +190,7 @@ mod tests {
             "a|\u{2014}|b |c |\u{2013} |d\u{2013}|e",
             "won\u{ad}|der\u{ad}|ful",
             "one\u{200b}|two",
+            "ab\u{200b}|\u{301}cd |ab\u{200b}|\u{200d}cd |טוב\u{200b}|\u{5b8}ב",
             "wait\u{2026}|what",
             "a\u{2010}|b |a\u{2011}b |a\u{a0}b",
             "é-|è |é/|è |é?|è",
@@ -193,6 +204,8 @@ mod tests {
             "漢|«漢»|漢",
             "안|녕|하|세|요 |여|러|분",
             "שלום-|עולם |שלום־|עולם |א־5",
+            "טוב\u{3000}|apple |טוב\u{3000}|עולם |טוב\u{3000}.x",
+            "טוב\u{2003}|עולם |טוב\u{2003}|apple |טוב\u{a0}עולם",
             "สวัสดี|ครับ|ยินดี|ต้อนรับ",
             "ร้าน|เปิด|ทุก|วัน |Shop",
             "ខ្ញុំ|ស្រឡាញ់|ភាសាខ្មែរ",

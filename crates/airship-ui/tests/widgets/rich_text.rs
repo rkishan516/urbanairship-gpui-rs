@@ -775,6 +775,64 @@ fn a_blank_at_the_end_of_a_row_counts_unless_the_row_wraps_there(cx: &mut TestAp
     }
 }
 
+/// The text at the top left of a box of 120 px, with its rows from 0 to 20, 20 to 40 and so on.
+fn drawn<'a>(
+    cx: &'a mut TestAppContext,
+    words: &'static str,
+) -> (DrawnText, &'a mut VisualTestContext) {
+    let (stage, cx) = stage(
+        cx,
+        move |_, _| (words, DrawnText::default()),
+        |(words, drawn), _, _| {
+            let text = RichText::new("text", [span(words)]).track_text(drawn);
+            let text = div().w(px(120.)).text_size(px(FONT)).child(text);
+            text.line_height(px(LINE)).into_any_element()
+        },
+    );
+    (stage.read_with(cx, |stage, _| stage.state.1.clone()), cx)
+}
+
+/// Edge gives the first pixel line of a row, 20 px down here, to that row.
+#[gpui::test]
+fn a_press_on_the_border_of_two_rows_is_in_the_lower_one(cx: &mut TestAppContext) {
+    let (drawn, _) = drawn(cx, "ten\nsix\nred");
+    let found = [-1., 0., 19.9, 20., 39.9, 40., 59.9, 60.].map(|y| {
+        let place = drawn.place_at(point(px(7.), px(y))).expect("a place");
+        (place.edge, place.under)
+    });
+    let rows = [
+        (1, None),
+        (1, Some(1)),
+        (1, Some(1)),
+        (5, Some(5)),
+        (5, Some(5)),
+        (9, Some(9)),
+        (9, Some(9)),
+        (9, None),
+    ];
+    assert_eq!(found, rows);
+}
+
+/// In Edge the caret can be before `\r\n` and after it, never between the two. The last text has
+/// one row, which both presses are nearest to.
+#[gpui::test]
+fn a_row_ends_before_the_carriage_return_of_a_line_break(cx: &mut TestAppContext) {
+    for (words, ends) in [
+        ("ten\r\nsix", [3, 8]),
+        ("ten \r\nsix\r\n", [4, 9]),
+        ("ten\r\r\nsix", [3, 9]),
+        ("ten\nsix", [3, 7]),
+        ("ten\r", [3, 3]),
+    ] {
+        let (drawn, _) = drawn(cx, words);
+        let found = [10., 30.].map(|y| {
+            let place = drawn.place_at(point(px(110.), px(y)));
+            place.expect("a place").edge
+        });
+        assert_eq!(found, ends, "{words:?}");
+    }
+}
+
 #[gpui::test]
 fn a_box_around_a_text_has_room_for_the_blank_at_its_end(cx: &mut TestAppContext) {
     for (words, width) in [("ten", 18.), ("ten ", 24.), ("ten \nsix", 24.)] {

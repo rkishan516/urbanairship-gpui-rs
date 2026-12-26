@@ -1,9 +1,9 @@
 //! Texts in the fonts of Windows, against what Edge 159 draws with the same fonts.
 
-use airship_ui::{DrawnText, RichText, SpanStyle, TextSpan};
+use airship_ui::{DrawnText, InputColors, RichText, SpanStyle, TextInput, TextSpan};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, TestAppContext,
-    TestDispatcher, Window, div, point, px, relative,
+    AppContext, Context, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
+    StyleRefinement, Styled, TestAppContext, TestDispatcher, Window, div, point, px, relative,
 };
 
 const PAIRS: &str = "Ta Te VA To Ty AVATAR";
@@ -123,6 +123,136 @@ fn letters_that_are_joined_get_no_room_between_them() {
         };
         let added = width(5.) - width(0.);
         assert!((added - 5. * wanted).abs() < 0.6, "{text}: {added}");
+    }
+    cx.quit();
+}
+
+/// How wide the rows of a field are that is 40 px wide. Digits belong to the words before them, also
+/// if a row starts between the two.
+#[test]
+fn the_rows_of_a_field_are_as_wide_as_in_a_browser() {
+    for (text, spacing, wanted) in [
+        ("محل 12.5 34.6 77 11", 3., &[29.89, 35., 35., 39.][..]),
+        ("محل 12.5 34.6 77 11", 5., &[31.89, 37., 37., 25., 16.]),
+        (
+            "abcd 12.5 34.6 77 11",
+            5.,
+            &[37.2, 22., 35., 22., 35., 22., 35., 25.41],
+        ),
+    ] {
+        let mut cx = directwrite();
+        let (stage, cx) = crate::stage(
+            &mut cx,
+            |window, cx| {
+                let input = cx.new(|cx| TextInput::multi_line(window, cx));
+                window.focus(&input.focus_handle(cx), cx);
+                input
+            },
+            |input, _, _| div().w(px(40.)).child(input.clone()).into_any_element(),
+        );
+        let input = stage.read_with(cx, |stage, _| stage.state.clone());
+        input.update(cx, |input, cx| {
+            let style = |style: StyleRefinement| {
+                let style = style.font_family("Times New Roman").text_size(px(16.));
+                style.p_0().border_0()
+            };
+            input.set_style(style, cx);
+            input.set_letter_spacing(px(spacing), cx);
+            input.set_text(text, cx);
+            input.select_all(cx);
+        });
+        cx.run_until_parked();
+        let color = InputColors::default().selection.into();
+        let quads = cx.update(|window, _| window.painted_quads());
+        let rows = quads.iter().filter(|it| it.background == color);
+        let rows: Vec<_> = rows.map(|it| it.bounds.size.width.0 / 2.).collect();
+        // The mark of a selected row may end at the next whole pixel.
+        let is_near = |(width, wanted): (&f32, &f32)| (width - wanted).abs() < 0.6;
+        let is_alike = rows.len() == wanted.len() && rows.iter().zip(wanted).all(is_near);
+        assert!(is_alike, "{text} {spacing}: {rows:?} for {wanted:?}");
+    }
+}
+
+/// Edge has room for one letter more from these widths on, and one px less is too narrow for it.
+#[test]
+fn an_ellipsis_gets_no_letter_spacing() {
+    let mut cx = directwrite();
+    for (spacing, width, wanted) in [(0., 48., 4), (12., 56., 2), (12., 76., 3)] {
+        let left = letters_before_ellipsis(&mut cx, "nnnnnnnn", spacing, width);
+        assert_eq!(left, wanted, "{spacing} {width}");
+        let left = letters_before_ellipsis(&mut cx, "nnnnnnnn", spacing, width - 1.);
+        assert_eq!(left, wanted - 1, "{spacing} {width}");
+    }
+    // Letters that are joined get none either, so the whole row is as without it.
+    for width in 24..90 {
+        let mut left =
+            |spacing| letters_before_ellipsis(&mut cx, "سسسسسسسسسسسس", spacing, width as f32);
+        assert_eq!(left(12.), left(0.), "{width}");
+    }
+    cx.quit();
+}
+
+/// How many letters are left of a text that is cut to one row.
+fn letters_before_ellipsis(
+    cx: &mut TestAppContext,
+    text: &'static str,
+    spacing: f32,
+    width: f32,
+) -> usize {
+    let drawn = DrawnText::default();
+    let shown = drawn.clone();
+    crate::stage(
+        cx,
+        |_, _| (text, spacing, width, shown),
+        |(text, spacing, width, shown), _, _| {
+            let text = RichText::new("text", [TextSpan::new(*text, SpanStyle::default())])
+                .letter_spacing(px(*spacing))
+                .max_lines(1)
+                .track_text(shown);
+            let area = div().font_family("Times New Roman").text_size(px(16.));
+            area.w(px(*width)).child(text).into_any_element()
+        },
+    );
+    let under = |x: i32| drawn.place_at(point(px(x as f32 + 0.5), px(5.)))?.under;
+    let mut letters: Vec<_> = (0..100).filter_map(under).collect();
+    letters.dedup();
+    letters.len()
+}
+
+#[test]
+fn a_tab_ends_at_the_stops_of_a_browser() {
+    let mut cx = directwrite();
+    // Where the letters behind the tabs start, and their place in the text.
+    for (text, spacing, wanted) in [
+        ("7\t8\t9", 0., &[(2, 32.), (4, 64.)][..]),
+        ("7\t8\t9", 2., &[(2, 48.), (4, 96.)]),
+        ("abc\td\te", -1., &[(4, 24.), (6, 48.)]),
+        ("\t\tq", 0., &[(2, 64.)]),
+        ("a \t b", 0., &[(4, 36.)]),
+        ("abcdefghij\tk", 0., &[(11, 96.)]),
+        // A stop that is closer than half a space is left out: 3.6 px are enough, 0.9 px are not.
+        ("aaaa\tb", 0., &[(5, 32.)]),
+        ("aaart\tb", 0., &[(6, 64.)]),
+        ("טוב\t12\tעולם", 0., &[(7, 32.), (16, 64.)]),
+    ] {
+        let drawn = DrawnText::default();
+        let text = Text {
+            drawn: drawn.clone(),
+            family: "Times New Roman",
+            spacing,
+            ..plain(text)
+        };
+        let name = format!("{:?} {spacing}", text.text);
+        cx.add_window_view(|_, _| text);
+        for (at, wanted) in wanted {
+            let starts = |x: &f32| {
+                let place = drawn.place_at(point(px(*x), px(5.)));
+                place.and_then(|it| it.under) == Some(*at)
+            };
+            let left = (0..1200).map(|x| x as f32 / 8.).find(starts);
+            let is_near = left.is_some_and(|it| (it - wanted).abs() < 0.3);
+            assert!(is_near, "{name}: {at} at {left:?} for {wanted}");
+        }
     }
     cx.quit();
 }

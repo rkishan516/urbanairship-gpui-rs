@@ -360,7 +360,11 @@ impl SceneView {
     fn extend_text_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let spot = self.texts.spot_at(position);
         if let (Some(selection), Some(spot)) = (&mut self.texts.selection, spot) {
-            selection.extend_to(spot);
+            let area = &self.texts.shown[spot.place.part].area;
+            selection.drag_to(spot, |anchor, head| match area {
+                Area::Words(words) => words.dragged(anchor, head),
+                Area::Box(_) | Area::Nowhere => (anchor, head),
+            });
             cx.notify();
         }
     }
