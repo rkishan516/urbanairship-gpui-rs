@@ -2166,7 +2166,7 @@ mod tests {
             ..shape.clone()
         };
         assert_eq!(
-            by_path(&build(&dump, &[path.clone()], &[]), "1")["background"],
+            by_path(&build(&dump, std::slice::from_ref(&path), &[]), "1")["background"],
             "#22aa66ff",
             "nothing says that it is a picture"
         );
