@@ -23,7 +23,7 @@ use gpui::{
 pub(crate) use banner::BannerMotion;
 pub(crate) use transition::ease;
 
-use crate::draw::{PanelRoom, SceneWidth, can_scroll};
+use crate::draw::{Limits, PanelRoom, SceneWidth, can_scroll};
 use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style::{self, Extent, Shrink, Slot};
 
@@ -111,32 +111,34 @@ impl Side {
         }
     }
 
-    /// The same as a part of what is free, because GPUI rounds a length to whole pixels.
+    /// The same as a part of the window, because GPUI rounds a length to whole pixels.
     fn exact(self, extent: Extent) -> Extent {
-        match extent {
-            Extent::Part(part) if self.free() > px(0.) => {
-                Extent::Part(self.part(part) / self.free())
-            }
-            other => self.extent(other),
-        }
+        self.share(extent).map_or(Extent::Hug, Extent::Part)
     }
 
-    /// The part of the whole window that this is, if it is not a length of its own.
-    fn share(self, extent: Extent) -> Option<f32> {
-        match extent {
-            Extent::Part(part) => Some(self.part(part) / self.whole),
-            Extent::Points(_) | Extent::Hug => None,
-        }
-    }
-
-    /// `length`, unless `least` or `most` says otherwise.
-    fn within(self, length: f32, least: Option<Dimension>, most: Option<Dimension>) -> f32 {
-        let limit = |it: Option<Dimension>| match self.extent(Extent::new(it?, true)) {
-            Extent::Points(limit) => Some(limit),
+    fn length(self, extent: Extent) -> Option<f32> {
+        match self.extent(extent) {
+            Extent::Points(length) => Some(length),
             Extent::Part(_) | Extent::Hug => None,
-        };
-        let length = length.min(limit(most).unwrap_or(length));
-        length.max(limit(least).unwrap_or(length))
+        }
+    }
+
+    fn part_of_window(self, length: f32) -> f32 {
+        length / f32::from(self.whole).max(1.)
+    }
+
+    /// The part of the whole window that this is, if the content does not say it.
+    fn share(self, extent: Extent) -> Option<f32> {
+        Some(self.part_of_window(self.length(extent)?))
+    }
+
+    fn limits(self, least: Option<Dimension>, most: Option<Dimension>) -> Limits {
+        let limit = |it: Option<Dimension>| self.length(Extent::new(it?, true));
+        let none = Limits::default();
+        Limits {
+            least: limit(least).map_or(none.least, |it| it.min(self.free().into())),
+            most: limit(most).unwrap_or(none.most),
+        }
     }
 }
 
@@ -195,6 +197,10 @@ impl SceneView {
         if let Some(room) = panel.room {
             let (across, down) = (room.across(), room.down());
             panel.place.share = gpui::size(across.share(slot.width), down.share(slot.height));
+            panel.place.limits = gpui::size(
+                across.limits(size.min_width, size.max_width),
+                down.limits(size.min_height, size.max_height),
+            );
             drawn.width = across.exact(slot.width);
             drawn.height = down.exact(slot.height);
             slot.width = across.extent(slot.width);
@@ -208,7 +214,7 @@ impl SceneView {
                     Extent::Points(width) => width.min(free),
                     Extent::Part(_) | Extent::Hug => free,
                 };
-                let width = across.within(width, size.min_width, size.max_width);
+                let width = panel.place.limits.width.hold(width);
                 let border = 2. * panel.border.stroke_width.unwrap_or(0.).max(0.) as f32;
                 SceneWidth::Known((width - border).max(0.))
             }
@@ -216,13 +222,13 @@ impl SceneView {
         };
         let corners = panel.border.corners();
         let border_width = panel.border.stroke_width.unwrap_or(0.).max(0.);
+        let limits_down = panel.place.limits.height;
         (self.grid_widths).begin(scene, panel.place, style::points(border_width));
         let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
-        if let (Extent::Points(height), Some(room)) = (slot.height, panel.room) {
-            let height = (room.down()).within(height, size.min_height, size.max_height);
-            inside.points_high = Some(height);
+        if let (Extent::Points(height), Some(_)) = (slot.height, panel.room) {
+            inside.points_high = Some(limits_down.hold(height));
             inside = inside.less_high(2. * border_width);
         }
         let background = panel.background.as_ref();
@@ -242,24 +248,24 @@ impl SceneView {
             .relative()
             .flex()
             .flex_col();
-        element = style::round(drawn.apply(element), corners).max_w_full();
+        element = style::round(drawn.apply(element), corners);
         // In the Web SDK, content that cannot scroll makes its box higher than the window.
         let outgrows_window = hugs && !scrolls && panel.room.is_some();
-        if !outgrows_window {
-            element = element.max_h_full();
-        }
         let limits = element.style();
         let within_width = |it| limit(it, panel.room.map(Room::across));
         let within_height = |it| limit(it, panel.room.map(Room::down));
+        let whole = Dimension::Percent(100.);
         limits.min_size.width = size.min_width.and_then(within_width);
         limits.min_size.height = size.min_height.and_then(within_height);
-        limits.max_size.width = (size.max_width.and_then(within_width)).or(limits.max_size.width);
-        limits.max_size.height = match size.max_height {
-            Some(Dimension::Points(value)) if outgrows_window => Some(style::points(value).into()),
-            Some(other) => within_height(other),
-            None => None,
-        }
-        .or(limits.max_size.height);
+        limits.max_size.width = (size.max_width.and_then(within_width)).or(within_width(whole));
+        let most = size.max_height.and_then(within_height);
+        limits.max_size.height = match (size.max_height, panel.room) {
+            (Some(Dimension::Points(value)), Some(room)) if outgrows_window => {
+                Some(relative(room.down().part_of_window(value as f32)).into())
+            }
+            _ if outgrows_window => most,
+            _ => most.or(within_height(whole)),
+        };
         let border = style::points(border_width);
         if let Some(color) = background {
             element = element.bg(color);
@@ -415,11 +421,12 @@ impl SceneView {
 /// `dimension`, but no longer than what `side` has free.
 fn limit(dimension: Dimension, side: Option<Side>) -> Option<Length> {
     match (dimension, side) {
-        (Dimension::Points(value), Some(side)) => {
-            Some(style::points(value).min(side.free()).into())
+        (dimension, Some(side)) => {
+            let length = side.length(Extent::new(dimension, true))?;
+            let length = length.min(side.free().into());
+            Some(relative(side.part_of_window(length)).into())
         }
         (Dimension::Points(value), None) => Some(style::points(value).into()),
-        (Dimension::Percent(value), Some(side)) => Some(side.part(value as f32 / 100.).into()),
         (Dimension::Percent(value), None) => Some(relative((value as f32 / 100.).min(1.)).into()),
         (Dimension::Auto, _) => None,
     }

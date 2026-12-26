@@ -23,8 +23,33 @@ pub(crate) struct PanelRoom {
     pub shift: Point<Pixels>,
     /// Which parts of the window or the element the panel takes. GPUI tells only whole pixels.
     pub share: Size<Option<f32>>,
+    /// How long the panel is at least and at most.
+    pub limits: Size<Limits>,
     /// Whether `around` is an element, which can be as high as the panel.
     pub is_element: bool,
+}
+
+/// Between which lengths one side of a panel is, with the line around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Limits {
+    pub least: f32,
+    pub most: f32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            least: 0.,
+            most: f32::INFINITY,
+        }
+    }
+}
+
+impl Limits {
+    /// The nearest length that is allowed. As in CSS, the least one wins.
+    pub fn hold(self, length: f32) -> f32 {
+        length.min(self.most).max(self.least)
+    }
 }
 
 /// What GPUI made of the panel, on the screen.
@@ -61,6 +86,7 @@ impl PanelRoom {
             part,
             shift: Point::default(),
             share: Size::default(),
+            limits: Size::default(),
             is_element: false,
         }
     }
@@ -68,7 +94,9 @@ impl PanelRoom {
     /// How long the layout in the panel is, if that does not follow from the layout.
     pub fn length(&self, axis: Axis, drawn: Drawn) -> Option<f32> {
         let whole = f32::from(self.around.get().size.along(axis));
-        let length = self.share.along(axis)? * whole - 2. * drawn.border() / drawn.scale;
+        let share = self.share.along(axis);
+        let length = share.map_or(f32::INFINITY, |share| share * whole);
+        let length = self.limits.along(axis).hold(length) - 2. * drawn.border() / drawn.scale;
         // Something else can limit it.
         let known = f32::from(drawn.bounds.size.along(axis));
         ((length - known).abs() * drawn.scale < 1.).then_some(length)
@@ -87,8 +115,15 @@ impl PanelRoom {
             Axis::Vertical => (self.margin.top, self.margin.bottom),
         };
         let pixels = |it: Pixels| f32::from(it) * drawn.scale;
-        let length = length * drawn.scale + 2. * drawn.border();
-        let room = pixels(around.size.along(axis)) - drawn.whole(near) - drawn.whole(far);
+        // Over the window the margins are percentages, which stay as they are.
+        let clear = |margin| match self.is_element {
+            true => drawn.whole(margin),
+            false => pixels(margin),
+        };
+        // The layout can be lower than a panel that has a least height.
+        let length = length + 2. * drawn.border() / drawn.scale;
+        let length = self.limits.along(axis).hold(length) * drawn.scale;
+        let room = pixels(around.size.along(axis)) - clear(near) - clear(far);
         let mut free = room - length;
         // An element that is as high as the panel is known in whole pixels only, and a panel over
         // the window is no larger than its room.
@@ -96,7 +131,7 @@ impl PanelRoom {
             free = 0.;
         }
         let start = pixels(around.origin.along(axis))
-            + drawn.whole(near)
+            + clear(near)
             + free * self.part.along(axis)
             + drawn.whole(self.shift.along(axis))
             + drawn.border();

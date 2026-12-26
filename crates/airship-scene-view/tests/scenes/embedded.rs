@@ -294,6 +294,15 @@ fn the_rows_of_an_embedded_scene_begin_at_the_nearest_pixel(cx: &mut TestAppCont
     }
 }
 
+/// A slot without a height is as high as the scene, which then begins where the slot does.
+#[gpui::test]
+fn the_rows_of_an_embedded_scene_begin_with_a_slot_as_high_as_they_are(cx: &mut TestAppContext) {
+    let size = json!({ "width": "100%", "height": "auto" });
+    let mut scene = Scene::settled(cx, layout(&embedded(size, uneven_rows())));
+    scene.hug_height(300.);
+    scene.assert_rows_from(Some("slot"), 0.);
+}
+
 /// The boxes of the app around the slot go to the pixel before, and the scene goes with them.
 #[gpui::test]
 fn an_embedded_scene_halfway_between_two_pixels_goes_up_with_its_rows(cx: &mut TestAppContext) {

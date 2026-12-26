@@ -294,16 +294,6 @@ pub(crate) fn rounder(one: CornerRadius, other: CornerRadius) -> CornerRadius {
     }
 }
 
-pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
-    let (left, right) = left_and_right(margin, is_rtl);
-    element
-        .pt(points(margin.top.max(0.)))
-        .pb(points(margin.bottom.max(0.)))
-        .pl(points(left.max(0.)))
-        .pr(points(right.max(0.)))
-}
-
-/// The room that `margin` keeps clear at each side.
 pub(crate) fn edges(margin: Margin, is_rtl: bool) -> Edges<Pixels> {
     let (left, right) = left_and_right(margin, is_rtl);
     Edges {
@@ -372,20 +362,21 @@ pub(crate) fn place<E: Styled>(row: E, position: Position, is_rtl: bool) -> E {
     }
 }
 
-/// Makes the edges of a box over the window, and of all that is in it, round as in a browser.
+/// Keeps a box over the window clear of its edges, and makes its own edges and all that is in it
+/// round as in a browser.
 ///
 /// An edge halfway between two pixels of the screen goes right or down in a browser, and left
 /// or up in GPUI. This moves the box by 1/256 of a pixel, which takes no other edge along: the
-/// smallest length in a browser is 1/64. It is a percentage, because GPUI rounds a length to
-/// whole pixels before the layout.
-pub(crate) fn round_half_up<E: Styled>(panel: E, window: &Window) -> E {
-    let width = f32::from(window.viewport_size().width).max(1.) * window.scale_factor();
-    let part = 1. / 256. / width;
+/// smallest length in a browser is 1/64. The margins are percentages, because GPUI rounds a
+/// length to whole pixels before the layout. All of them are of the width of the window.
+pub(crate) fn keep_clear<E: Styled>(panel: E, margin: Edges<Pixels>, window: &Window) -> E {
+    let width = window.viewport_size().width.max(px(1.));
+    let bit = px(1. / 256. / window.scale_factor());
     panel
-        .ml(relative(part))
-        .mr(relative(-part))
-        .mt(relative(part))
-        .mb(relative(-part))
+        .ml(relative((margin.left + bit) / width))
+        .mr(relative((margin.right - bit) / width))
+        .mt(relative((margin.top + bit) / width))
+        .mb(relative((margin.bottom - bit) / width))
 }
 
 /// A grid of one cell that is as wide as its content and no wider than the room. A row of flexbox

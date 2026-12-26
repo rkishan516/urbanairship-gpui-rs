@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use airship_layout::model::{ConstrainedSize, Dimension, EmbeddedPlacement, Presentation};
 use gpui::{
-    AnyElement, Bounds, Context, Point, Window, canvas, div, point, prelude::*, px, relative, size,
+    AnyElement, Bounds, Context, Point, Size, Window, canvas, div, point, prelude::*, px, relative,
+    size,
 };
 
 use super::{Panel, limit};
@@ -56,6 +57,7 @@ impl SceneView {
             part: point(0.5, 0.5),
             shift: Point::default(),
             share: size(share(placement.size.width), share(placement.size.height)),
+            limits: Size::default(),
             is_element: true,
         };
         let panel = Panel {

@@ -370,6 +370,36 @@ fn the_rows_of_a_modal_begin_at_the_nearest_pixel(cx: &mut TestAppContext) {
     }
 }
 
+/// GPUI rounds each length of a style. These are parts of the window instead.
+#[gpui::test]
+fn the_limits_and_margins_of_a_modal_are_exact(cx: &mut TestAppContext) {
+    let low = || uneven_rows();
+    let high = || {
+        let mut rows = uneven_rows();
+        let more = sized(json!("100%"), json!(900), empty("#FFFFFF"));
+        rows["items"].as_array_mut().unwrap().push(more);
+        json!({ "type": "scroll_layout", "direction": "vertical", "view": rows })
+    };
+    let whole = [0., 0.];
+    let cases = [
+        (json!({ "min_height": 257 }), 257., whole, low()),
+        (json!({ "min_height": "43.3%" }), 277.12, whole, low()),
+        (json!({ "max_height": 257.4 }), 257.4, whole, high()),
+        (json!({ "max_height": "43.3%" }), 277.12, whole, high()),
+        (json!({}), 70.6, [7.5, 3.3], low()),
+        (json!({ "min_height": "100%" }), 624.3, [12.4, 3.3], low()),
+    ];
+    for (limits, height, [top, bottom], view) in cases {
+        let size = merged(json!({ "width": 300, "height": "auto" }), limits.clone());
+        let margin = json!({ "top": top, "bottom": bottom });
+        let placement = json!({ "size": size, "margin": margin });
+        let mut scene = Scene::settled(cx, layout(&modal(placement, json!({}), view)));
+        scene.resize_window(480., 640.);
+        scene.wait(0.5);
+        scene.assert_rows_from(None, top + (640. - top - bottom - height) / 2.);
+    }
+}
+
 #[gpui::test]
 fn a_part_of_the_window_is_exact_in_a_modal(cx: &mut TestAppContext) {
     let placement = json!({ "size": { "width": "33.3%", "height": "50%" } });

@@ -88,8 +88,7 @@ impl SceneView {
                 }))
             });
         let layer = style::place(layer, placement.position, is_rtl);
-        let layer = style::pad(layer, placement.margin, is_rtl);
-        let layer = layer.child(over_pages("panel", style::round_half_up(panel, window)));
+        let layer = layer.child(over_pages("panel", style::keep_clear(panel, edges, window)));
         let layer = if has_shade {
             let shade = shade.unwrap_or_else(gpui::transparent_black);
             shade_over_pages("shade", layer, shade).into_any_element()

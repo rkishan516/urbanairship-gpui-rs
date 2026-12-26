@@ -162,8 +162,7 @@ impl SceneView {
             .overflow_hidden()
             .opacity(appearance.opacity);
         let layer = style::place(layer, placement.position, is_rtl);
-        let layer = style::pad(layer, margin, is_rtl);
-        let layer = layer.child(over_pages("panel", style::round_half_up(panel, window)));
+        let layer = layer.child(over_pages("panel", style::keep_clear(panel, edges, window)));
         deferred(self.over_window(layer))
             .with_priority(PRIORITY)
             .into_any_element()

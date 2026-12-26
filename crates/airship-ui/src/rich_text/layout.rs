@@ -660,14 +660,14 @@ impl Source {
         self.most_rows(height, max_lines) == 1 && !self.text.is_empty() && !self.text.contains('\n')
     }
 
-    /// The same with one space for all the spaces and tabs that follow each other, and with none in
-    /// front of the first word, or `None` if that is no different. Each byte keeps its place: those
-    /// left out become a `\r`, which takes no room.
+    /// The same with one space for all the spaces, tabs and `\r` that follow each other, and with
+    /// none in front of the first word, or `None` if that is no different. Each byte keeps its
+    /// place: those left out become a `\r`, which takes no room.
     fn with_blanks_joined(&self) -> Option<Self> {
         let mut is_after_blank = true;
         let words = self.trim_end(0..self.text.len());
         let joined = self.text[words.clone()].chars().map(|it| {
-            let is_blank = matches!(it, ' ' | '\t');
+            let is_blank = matches!(it, ' ' | '\t' | '\r');
             let is_left_out = is_blank && is_after_blank;
             is_after_blank = is_blank;
             match (is_blank, is_left_out) {
@@ -683,7 +683,7 @@ impl Source {
         text.push_str(&self.text[words.end..]);
         Some(Self {
             // The blanks left out are no ends of a paragraph.
-            order: Order::of(&self.text.replace('\t', " "), self.order.is_rtl),
+            order: Order::of(&self.text.replace(['\t', '\r'], " "), self.order.is_rtl),
             text: text.into(),
             joined: self.joined.clone(),
             runs: self.runs.clone(),

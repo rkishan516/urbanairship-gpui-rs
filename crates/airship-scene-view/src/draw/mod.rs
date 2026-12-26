@@ -47,7 +47,7 @@ pub(crate) use image::RetainedImage;
 pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
 pub(crate) use pager::PagerMotion;
-pub(crate) use panel_room::PanelRoom;
+pub(crate) use panel_room::{Limits, PanelRoom};
 pub(crate) use placed::{GridWidths, SceneWidth};
 
 use self::list::as_list;

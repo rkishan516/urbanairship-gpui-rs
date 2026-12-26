@@ -130,6 +130,9 @@ If the host renders nothing of the SDK, open a window of your own instead.
 - `airship-scene-view` therefore moves a modal or a banner by 1/256 of a device pixel. An embedded
   scene stays, because the app's boxes around it round as GPUI does. A line of one pixel could show
   between them and a moved scene.
+- The size, the limits and the margins of a modal or a banner are given to GPUI as parts of the window,
+  so that none of them is rounded. With the display at 125 %, a margin of 10 px is 12.5 device pixels
+  in a browser and would be 12 here. (S, W)
 - GPUI says only at which whole pixel a panel begins. `draw/panel_room.rs` works out where it exactly
   is from what is around it, and the rows in it are counted from there. Otherwise a row in a panel of
   243.17 px in the middle of the window lies a pixel beside the one of a browser. (W)

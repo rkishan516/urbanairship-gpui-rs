@@ -3,7 +3,7 @@
 use airship_gpui::layout::{
     environment::Environment,
     legacy::DisplayContent,
-    model::{self, AirshipLayout, ButtonContent, StackItem, ViewKind},
+    model::{self, AirshipLayout, ButtonContent, StackItem, View, ViewKind},
 };
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ pub struct Told {
     pub styles: Vec<TextStyle>,
     /// What the dropdowns show while nothing is chosen.
     pub placeholders: Vec<String>,
-    /// The buttons with a name, in the order of the file.
+    /// The buttons, in the order of the file.
     pub buttons: Vec<ToldButton>,
 }
 
@@ -41,6 +41,7 @@ pub enum Shape {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToldButton {
+    /// What the window calls it. Empty if the file says nothing.
     pub name: String,
     /// Whether it paints nothing but the shapes of its picture.
     pub is_picture_only: bool,
@@ -54,6 +55,26 @@ impl Shape {
             Self::WrappedMessage => "in_app_message.message",
             Self::WrappedLayout => "layout member",
         }
+    }
+}
+
+/// The words that name a control around `view`, as the scene view collects them.
+fn collect_words<'a>(view: &'a View, words: &mut Vec<&'a str>) {
+    let common = &view.common;
+    let localized = common.localized_content_description.as_ref();
+    let described = common.content_description.as_ref();
+    if common.accessibility_hidden {
+        return;
+    }
+    if let Some(described) = described.or(localized.map(|it| &it.fallback)) {
+        words.push(described);
+        return;
+    }
+    if let ViewKind::Label(label) = &view.kind {
+        words.push(&label.text);
+    }
+    for child in view.children() {
+        collect_words(child, words);
     }
 }
 
@@ -124,26 +145,20 @@ impl SceneFile {
             let ViewKind::Button(button) = &view.kind else {
                 return;
             };
-            let common = &view.common;
-            let localized = common.localized_content_description.as_ref();
-            let described = common.content_description.as_ref();
-            let described = described.or(localized.map(|it| &it.fallback));
             let is_shape = |it: &StackItem| matches!(it, StackItem::Shape { .. });
             // Nobody draws the background of a stack.
-            let (words, is_picture_only) = match &button.content {
+            let is_picture_only = match &button.content {
                 ButtonContent::Stack { items, .. } => {
-                    (None, common.border.is_none() && items.iter().any(is_shape))
+                    view.common.border.is_none() && items.iter().any(is_shape)
                 }
-                ButtonContent::Label { label } => match &label.kind {
-                    ViewKind::Label(label) => (Some(&label.text), false),
-                    _ => (None, false),
-                },
-                ButtonContent::Image { .. } | ButtonContent::Layout { .. } => (None, false),
+                _ => false,
             };
-            buttons.extend(described.or(words).map(|name| ToldButton {
-                name: name.clone(),
+            let mut words = Vec::new();
+            collect_words(view, &mut words);
+            buttons.push(ToldButton {
+                name: words.join(" "),
                 is_picture_only,
-            }));
+            });
         });
         buttons
     }
@@ -335,6 +350,29 @@ mod tests {
         let pictures: Vec<_> = buttons.filter(|it| it.is_picture_only).collect();
         let names: Vec<_> = pictures.iter().map(|it| it.name.as_str()).collect();
         assert_eq!(names, ["plain", "localized", "ground"]);
+    }
+
+    #[test]
+    fn a_button_without_a_description_has_the_name_of_its_labels() {
+        let label = |text: &str| {
+            format!(
+                r#"{{"size": {{"width": "100%", "height": "auto"}}, "view": {{
+                    "type": "label", "text": "{text}", "text_appearance": {{}}}}}}"#
+            )
+        };
+        let (one, two) = (label("Like"), label("it"));
+        let layout = format!(
+            r#"{{"presentation": {{"type": "modal", "default_placement": {{"size": {{"width": "80%", "height": "60%"}}}}}},
+            "view": {{"type": "button_layout", "identifier": "b", "button_click": [], "view": {{
+                "type": "linear_layout", "direction": "vertical", "items": [{one}, {two}]}}}}}}"#
+        );
+        let file = SceneFile::parse(&layout).unwrap();
+
+        let like = ToldButton {
+            name: "Like it".into(),
+            is_picture_only: false,
+        };
+        assert_eq!(file.buttons(), [like]);
     }
 
     #[test]

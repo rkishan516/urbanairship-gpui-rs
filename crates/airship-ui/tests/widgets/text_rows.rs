@@ -236,6 +236,7 @@ fn blanks_are_joined_in_a_text_with_room_for_one_row() {
     for (text, joined) in [
         ("ab  cd   ef", "ab cd ef"),
         ("ab\tcd \t ef", "ab cd ef"),
+        ("ab\rcd \r ef", "ab cd ef"),
         ("  ab cd  ", "ab cd"),
         ("ab  cd   ef  gh  ij  kl", "ab cd ef gh ij kl"),
         ("של  ab   של", "של ab של"),
@@ -244,7 +245,7 @@ fn blanks_are_joined_in_a_text_with_room_for_one_row() {
             for is_rtl in [false, true] {
                 let (letters, left) = only_row(&mut cx, text, align, is_rtl);
                 let wanted = only_row(&mut cx, joined, align, is_rtl);
-                let found = (letters.replace('\t', " "), left);
+                let found = (letters.replace(['\t', '\r'], " "), left);
                 assert_eq!(found, wanted, "{text:?} {align:?} {is_rtl}");
             }
         }

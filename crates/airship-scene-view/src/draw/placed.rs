@@ -1063,9 +1063,11 @@ impl Outermost {
         if let Some(exact) = self.content_width.filter(|it| (it - width).abs() < pixel) {
             width = exact;
         }
+        let mut content = None;
         if self.hugs_height() {
             plan.solve((width, None), None, window, cx);
-            if plan.place(plan.root).height > height + 0.5 {
+            content = Some(plan.place(plan.root).height);
+            if content.is_some_and(|it| it > height + 0.5) {
                 plan.solve((width, None), Some(height), window, cx);
             }
         } else {
@@ -1077,10 +1079,8 @@ impl Outermost {
         }
         let mut origin = bounds.origin;
         if let Some((panel, drawn)) = panel {
-            let content = plan.place(plan.root).height;
-            let is_content = self.hugs_height() && (content - height).abs() < pixel;
-            let exact = size(width, if is_content { content } else { height });
-            origin = panel.origin(exact, drawn);
+            let content = content.filter(|it| (it - height).abs() < pixel);
+            origin = panel.origin(size(width, content.unwrap_or(height)), drawn);
         }
         plan.origins.borrow_mut().insert(plan.root, origin);
     }
