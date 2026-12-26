@@ -387,3 +387,32 @@ fn a_press_in_a_column_that_is_too_low_is_for_one_button(cx: &mut TestAppContext
     assert!(taps.contains(&1));
     assert!(taps.iter().all(|taps| *taps <= 1), "{taps:?}");
 }
+
+/// A text has nothing left once boxes of fixed height fill the column. Then it shows in full, but
+/// no higher than the column.
+#[gpui::test]
+fn a_text_that_has_no_room_left_shows_in_full(cx: &mut TestAppContext) {
+    let red_height = |scene: &mut Scene<'_>| {
+        let boxes = scene.boxes("panel", RED);
+        boxes.iter().map(|it| it[3]).collect::<Vec<_>>()
+    };
+    let text = |count| hugged(red(label(&rows(count))));
+    for (room, count, expected) in [
+        (json!(30), 1, 16.8),
+        (json!(30), 4, 30.),
+        (json!(41), 4, 1.),
+        (json!("5%"), 1, 16.8),
+        (json!("10%"), 4, 24.),
+    ] {
+        let column = list("vertical", vec![text(count), block(json!(40), "#0000FF")]);
+        let low = sized(json!("100%"), room.clone(), column);
+        let stack = json!({ "type": "container", "items": [merged(low, json!({
+            "position": { "horizontal": "start", "vertical": "top" },
+        }))] });
+        let shown = red_height(&mut scene(cx, stack));
+        assert!(
+            shown.len() == 1 && (shown[0] - expected).abs() <= 0.5,
+            "{count} rows in {room}: {shown:?}, not {expected}"
+        );
+    }
+}

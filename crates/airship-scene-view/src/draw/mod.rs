@@ -230,6 +230,7 @@ impl SceneView {
             behind: self.behind_content(view, slot),
             ..slot
                 .within_wrapper()
+                .less_high(self.borders(view))
                 .with_corners(self.inner_corners(view, slot))
         }
     }

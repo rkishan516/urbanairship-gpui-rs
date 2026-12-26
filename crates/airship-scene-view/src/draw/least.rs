@@ -81,7 +81,8 @@ impl SceneView {
         }
     }
 
-    fn borders(&self, view: &View) -> f64 {
+    /// The height of what `view` has as a border above and below.
+    pub(super) fn borders(&self, view: &View) -> f64 {
         let border = self.line(view).and_then(|border| border.stroke_width);
         2. * border.unwrap_or(0.)
     }

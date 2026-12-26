@@ -151,6 +151,16 @@ impl SceneView {
         let mut inside = slot
             .within_wrapper()
             .with_corners(style::inside_border(corners, border_width));
+        if let (Extent::Points(height), Some(room)) = (slot.height, panel.room) {
+            let limit = |it: Option<Dimension>| match room.down().extent(Extent::new(it?, true)) {
+                Extent::Points(limit) => Some(limit),
+                Extent::Part(_) | Extent::Hug => None,
+            };
+            let height = height.min(limit(size.max_height).unwrap_or(height));
+            let height = height.max(limit(size.min_height).unwrap_or(height));
+            inside.points_high = Some(height);
+            inside = inside.less_high(2. * border_width);
+        }
         let background = panel.background.as_ref();
         let background = background.map(|it| style::hsla(self.state.color(it)));
         inside.behind = background.filter(Hsla::is_opaque);

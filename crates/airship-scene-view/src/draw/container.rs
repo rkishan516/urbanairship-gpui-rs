@@ -79,7 +79,10 @@ impl SceneView {
             let child = if is_padded {
                 open_edges = style::less(open_edges, margin, is_rtl);
                 let sides = Sides::without_margin(margin, is_rtl);
-                let inside = slot.with_corners(sides.corners(slot.corners));
+                let mut inside = slot.with_corners(sides.corners(slot.corners));
+                if matches!(slot.height, Extent::Part(_)) {
+                    inside = inside.less_high(margin.top + margin.bottom);
+                }
                 self.draw_in_place(&item.view, inside, Margin::default(), window, cx)
             } else {
                 self.draw_in_place(&item.view, slot, margin, window, cx)
@@ -130,6 +133,9 @@ impl SceneView {
         }
         let mut inside = slot.within_wrapper();
         inside.corners = Sides::without_margin(margin, self.is_rtl()).corners(slot.corners);
+        if matches!(slot.height, Extent::Part(_)) {
+            inside = inside.less_high(margin.top.max(0.) + margin.bottom.max(0.));
+        }
         if slot.shrink != Shrink::Never {
             inside.shrink = slot.shrink;
         }
@@ -188,6 +194,7 @@ impl SceneView {
             let is_auto = item.size.width == Dimension::Auto;
             self.least_of_item(&item.view, item.size, item.margin, is_auto) != Least::Nothing
         });
+        let is_full = is_vertical && self.is_full(linear, &shown, inside);
         let mut items = Vec::new();
         for (place, index) in shown.iter().enumerate() {
             let item = &linear.items[*index];
@@ -199,6 +206,9 @@ impl SceneView {
                 slot.adds_no_width = !has_only_parts;
             }
             slot.shrink = shrink(slot, &item.view, is_vertical);
+            if is_vertical && shown.len() > 1 && matches!(slot.height, Extent::Part(_)) {
+                slot.points_high = None;
+            }
             let mut boxed = None;
             if is_vertical && !slot.height.is_known() {
                 let is_width_auto = item.size.width == Dimension::Auto;
@@ -214,6 +224,7 @@ impl SceneView {
                         slot.shrink = Shrink::ToContent;
                         slot.counts = true;
                     }
+                    Least::Nothing if is_full => slot.shrink = Shrink::Whole,
                     Least::Nothing => {}
                 }
                 if inside.counts {
@@ -290,6 +301,30 @@ impl SceneView {
         });
         let items = items.collect();
         self.frame_of_linear(view, linear, slot, items, cx)
+    }
+
+    /// Whether the items that keep their height leave nothing of the column for the others. The Web
+    /// SDK then shows the others in full.
+    fn is_full(&self, column: &LinearLayout, shown: &[usize], inside: Slot) -> bool {
+        let Some(room) = inside.known_height() else {
+            return false;
+        };
+        let kept = shown.iter().map(|index| {
+            let item = &column.items[*index];
+            let is_width_auto = item.size.width == Dimension::Auto;
+            let least = match item.size.height {
+                Dimension::Points(height) => Least::Points(height.max(0.)),
+                Dimension::Auto => self.least_at_top(&item.view, is_width_auto),
+                Dimension::Percent(_) => return 0.,
+            };
+            let margins = item.margin.top + item.margin.bottom;
+            match least {
+                Least::Points(height) => height + margins,
+                Least::Nothing | Least::Content => margins,
+            }
+        });
+        let gaps = column.spacing.max(0.) * shown.len().saturating_sub(1) as f64;
+        kept.sum::<f64>() + gaps >= f64::from(room)
     }
 
     fn frame_of_linear(

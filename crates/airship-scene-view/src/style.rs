@@ -87,6 +87,8 @@ pub(crate) enum Shrink {
     /// To the room of the parent, for what hugs its content and scrolls it.
     ToRoom,
     Never,
+    /// Never, but it is no higher than the parent.
+    Whole,
     /// Never, and it can be wider than the parent, for the content of a scroll area.
     PastRoom,
 }
@@ -101,6 +103,8 @@ pub(crate) struct Slot {
     /// to rectangles only, so children have to round themselves.
     pub corners: CornerRadius,
     pub shrink: Shrink,
+    /// How high the view is, if that is known before the layout.
+    pub points_high: Option<f32>,
     /// Whether a parent of free width is only as wide as its other views.
     pub adds_no_width: bool,
     /// Whether a column around the view that is too low keeps the room for its content.
@@ -118,6 +122,7 @@ impl Slot {
         aspect_ratio: None,
         corners: SQUARE,
         shrink: Shrink::ToContent,
+        points_high: None,
         adds_no_width: false,
         counts: false,
         align: None,
@@ -130,6 +135,13 @@ impl Slot {
             width: Extent::new(size.width, true),
             height: Extent::new(size.height, parent.height.is_known()),
             aspect_ratio: size.aspect_ratio.map(|ratio| ratio as f32),
+            points_high: match size.height {
+                Dimension::Points(height) => Some(height.max(0.) as f32),
+                Dimension::Percent(part) => parent
+                    .known_height()
+                    .map(|height| height * part.max(0.) as f32 / 100.),
+                Dimension::Auto => None,
+            },
             counts: parent.counts && size.height == Dimension::Auto,
             behind: parent.behind,
             ..Self::FILL
@@ -147,6 +159,16 @@ impl Slot {
         self.shrink = Shrink::ToContent;
         self.adds_no_width = false;
         self.align = None;
+        self
+    }
+
+    pub fn known_height(self) -> Option<f32> {
+        self.points_high.filter(|_| self.height.is_known())
+    }
+
+    /// This slot without what lies above and below in it.
+    pub fn less_high(mut self, by: f64) -> Self {
+        self.points_high = self.points_high.map(|height| (height - by as f32).max(0.));
         self
     }
 
@@ -206,6 +228,7 @@ impl Slot {
             Shrink::Second => shrinking(element, SHRINKS_SECOND),
             Shrink::ToRoom => element.min_h_0().max_h_full(),
             Shrink::Never | Shrink::PastRoom => element.flex_none(),
+            Shrink::Whole => element.flex_none().max_h_full(),
         };
         // A part of a width that is not known yet counts as the content where it is the width,
         // and as nothing where it is the least one.
