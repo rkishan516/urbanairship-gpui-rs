@@ -194,7 +194,10 @@ impl SceneView {
             }
             words = words.links_in_control(self.is_in_control(node));
             words = words.on_link(cx.listener(move |this, link: &SharedString, window, cx| {
-                this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
+                // Enter on a link is a click to a browser, so it is lost there as well.
+                if !this.is_on_turning_pages(node) {
+                    this.apply(SceneEvent::LinkTapped(link.to_string()), window, cx);
+                }
             }));
             let view = cx.weak_entity();
             words = words.on_link_key(move |key, window, cx| {

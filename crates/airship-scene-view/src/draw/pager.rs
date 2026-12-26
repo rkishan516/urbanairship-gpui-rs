@@ -11,7 +11,7 @@ use gpui::{
 
 use super::backdrop::{self, Travel, Way};
 use super::{Frame, part_id};
-use crate::scene_view::{SLIDE, SceneView, Track};
+use crate::scene_view::{PageTurn, SLIDE, SceneView, Track};
 use crate::style::{Extent, SQUARE, Slot};
 
 /// What moves in a pager, apart from the state of the scene.
@@ -22,6 +22,7 @@ pub(crate) struct PagerMotion {
     /// `None` until the focus is on that page.
     news: Option<News>,
     pub track: Track,
+    pub turn: PageTurn,
     focus: Option<FocusHandle>,
     /// Of the box around the page, whichever one it is.
     page_focus: Option<FocusHandle>,
@@ -251,6 +252,10 @@ impl SceneView {
         let from = match motion.page.replace((page, place)) {
             Some((before, was)) if before != page => {
                 motion.news = None;
+                // Where the system asks for less motion the pages are there at once.
+                if !cx.reduce_motion() {
+                    motion.turn = PageTurn::UnderWay { since: now };
+                }
                 let focus = motion.focus.as_ref();
                 let is_inside = focus.is_some_and(|it| it.contains_focused(window, cx));
                 // The number is also the name of the pager, and a screen reader says that when

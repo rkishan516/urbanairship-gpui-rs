@@ -40,3 +40,4 @@ mod shrinking;
 mod support;
 mod text_fields;
 mod texts;
+mod turning_pages;

@@ -28,7 +28,7 @@ use gpui::{
 
 use clock::Clock;
 use effects::told;
-pub(crate) use page_drag::{SLIDE, Track};
+pub(crate) use page_drag::{PageTurn, SLIDE, Track};
 use pager_gesture::PagerPress;
 pub(crate) use pager_gesture::{Under, note_front, note_front_button, note_link};
 pub(crate) use selection::{BEHIND, BEHIND_OPACITY, PressOn, Texts};
@@ -392,9 +392,22 @@ impl SceneView {
             if !is_left || self.is_click_kept || self.is_kept_inside(node) {
                 return false;
             }
+            // The click of a screen reader comes without a release.
+            let front = self.front.filter(|_| click.up.click_count > 0);
+            if self.is_on_turning_pages(front.map_or(node, |(front, _)| front)) {
+                return false;
+            }
             self.is_click_kept = keeps;
         }
         true
+    }
+
+    /// Whether clicks on `node` are lost, because the pages of a pager that it is on are still on
+    /// their way. Keys and presses do what they always do.
+    pub(crate) fn is_on_turning_pages(&self, node: NodeId) -> bool {
+        let now = self.executor.now();
+        let mut around = self.state.with_parents(node);
+        around.any(|view| (self.pagers.get(&view.id)).is_some_and(|it| it.turn.drops_clicks(now)))
     }
 
     /// A click on `node`, which is tappable. A button leaves one that comes too soon to what it is
