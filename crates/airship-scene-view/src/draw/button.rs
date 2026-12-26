@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Reach, is_covered, round_clip};
+use airship_ui::{Reach, RingLayer, is_covered, round_clip};
 use gpui::{
     AnyElement, ClickEvent, Context, Hsla, StyleRefinement, Window, div, prelude::*, px, white,
 };
@@ -44,6 +44,9 @@ impl SceneView {
             }
             ButtonContent::Stack { .. } => {
                 let items = self.state.stack_items(view.id).to_vec();
+                let ring = RingLayer::default();
+                frame.children.push(ring.element().into_any_element());
+                frame.ring_layer = Some(ring);
                 frame
                     .children
                     .push(self.draw_stack(view.id, &items, inside, cx));
@@ -55,7 +58,8 @@ impl SceneView {
                 backgrounds,
             } => {
                 self.add_line_break(view.id);
-                frame.children = self.draw_backdrops(view.id, backgrounds, inside, cx);
+                (frame.children, frame.ring_layer) =
+                    self.draw_below_content(view.id, backgrounds, content, inside, cx);
                 frame
                     .children
                     .extend(self.draw(content, inside, window, cx));

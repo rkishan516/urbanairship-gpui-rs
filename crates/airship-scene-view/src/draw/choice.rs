@@ -120,13 +120,15 @@ impl SceneView {
     ) -> AnyElement {
         let inside = self.inside(view, slot);
         self.add_line_break(view.id);
-        let mut children = self.draw_backdrops(view.id, &toggle.backgrounds, inside, cx);
+        let (mut children, ring_layer) =
+            self.draw_below_content(view.id, &toggle.backgrounds, &toggle.view, inside, cx);
         children.extend(self.draw(&toggle.view, inside, window, cx));
         let mut frame = Frame::column(children).with_role(match toggle.kind {
             ToggleLayoutKind::Basic { .. } => Role::Switch,
             ToggleLayoutKind::Checkbox { .. } => Role::CheckBox,
             ToggleLayoutKind::Radio { .. } | ToggleLayoutKind::Score { .. } => Role::RadioButton,
         });
+        frame.ring_layer = ring_layer;
         frame.toggled = Some(self.state.is_selected(view.id));
         frame.name = Name::Else(
             self.name_from_label(view, LabelRelation::Labels)

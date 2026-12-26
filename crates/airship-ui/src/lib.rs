@@ -36,7 +36,7 @@ pub use focus::FocusScope;
 pub use focus::{focus_first, is_focus_before_scope, keeps_focus, pressing_key, shows_focus_ring};
 pub use focus_ring::FocusRing;
 #[doc(hidden)]
-pub use focus_ring::focus_ring_layer;
+pub use focus_ring::{RingLayer, focus_ring_layer};
 pub use font_features::font_features;
 #[doc(hidden)]
 pub use layers::{Layer, Layers, is_covered};

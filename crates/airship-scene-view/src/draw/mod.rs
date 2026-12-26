@@ -36,7 +36,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Button, DrawnText, FocusRing, Reach, round_clip};
+use airship_ui::{Button, DrawnText, FocusRing, Reach, RingLayer, round_clip};
 use gpui::{
     AnyElement, Context, Corners, ElementId, Hsla, IntoElement, Pixels, Refineable, Role,
     SharedString, StyleRefinement, Toggled, Window, div, prelude::*,
@@ -74,6 +74,8 @@ struct Frame {
     /// Makes the border paler than the layout has it.
     border_opacity: f32,
     ring: Option<FocusRing>,
+    /// For a button whose content covers its ring.
+    ring_layer: Option<RingLayer>,
     /// Whether a part of the content has the look of the view and takes the pointer in its place.
     is_bare: bool,
     /// The words with the links that a press can end on.
@@ -105,6 +107,7 @@ impl Frame {
             toggled: None,
             border_opacity: 1.,
             ring: None,
+            ring_layer: None,
             is_bare: false,
             words: None,
             reach: None,
@@ -373,6 +376,7 @@ impl SceneView {
                 reach.set(button.reach()).ok();
             }
             return button
+                .when_some(frame.ring_layer, Button::ring_layer)
                 .when(is_required(view), require)
                 .debug_selector(|| selector)
                 .when_some(name, |button, name| button.aria_label(name))
@@ -495,6 +499,51 @@ impl SceneView {
         } else {
             control.opacity(button::OFF)
         }
+    }
+
+    /// Whether the Web SDK positions what it makes of `view`, so that this lies over the ring of the
+    /// button around it.
+    fn is_positioned(&self, view: &View) -> bool {
+        match &view.kind {
+            ViewKind::Container(_)
+            | ViewKind::LinearLayout(_)
+            | ViewKind::Grid(_)
+            | ViewKind::ScrollLayout(_)
+            | ViewKind::StackImageView(_)
+            | ViewKind::Pager(_) => true,
+            ViewKind::AsyncViewController(it) => {
+                let content = self.state.async_content(view.id);
+                self.is_positioned(content.unwrap_or(&it.placeholder))
+            }
+            ViewKind::PagerController(_)
+            | ViewKind::FormController(_)
+            | ViewKind::StateController(_)
+            | ViewKind::VideoController(_)
+            | ViewKind::CheckboxController(_)
+            | ViewKind::RadioController(_)
+            | ViewKind::ScoreController(_) => view
+                .children()
+                .iter()
+                .any(|child| self.is_positioned(child)),
+            _ => false,
+        }
+    }
+
+    /// The layers behind what a button holds, and its ring if `content` lies over that. A content
+    /// in front of layers always does.
+    fn draw_below_content(
+        &mut self,
+        node: NodeId,
+        backgrounds: &[Background],
+        content: &View,
+        inside: Slot,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Option<RingLayer>) {
+        let mut children = self.draw_backdrops(node, backgrounds, inside, cx);
+        let is_over = !backgrounds.is_empty() || self.is_positioned(content);
+        let ring = is_over.then(RingLayer::default);
+        children.extend(ring.iter().map(|ring| ring.element().into_any_element()));
+        (children, ring)
     }
 
     /// A page can give what is a `<button>` in the Web SDK another ring.

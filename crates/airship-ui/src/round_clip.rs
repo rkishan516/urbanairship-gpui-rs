@@ -20,7 +20,7 @@ use gpui::{
     point, px, size, transparent_black,
 };
 
-use crate::focus_ring::{FocusRing, strips_around};
+use crate::focus_ring::{FocusRing, RingLayer, strips_around};
 use crate::layers::listen_beyond;
 use crate::round_box::{fit_radii, on_pixels, paint_box, paint_shadows, rows, suits_quad};
 
@@ -323,6 +323,7 @@ impl Drop for Inside {
 pub struct RoundClip<E> {
     element: E,
     ring: Option<Ring>,
+    ring_layer: Option<RingLayer>,
     figure: Option<Figure>,
     reach: Reach,
     /// The corners of what the element holds, if its own do not cut that.
@@ -406,6 +407,7 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
     RoundClip {
         element,
         ring: None,
+        ring_layer: None,
         figure: None,
         reach: Reach::default(),
         uncut: None,
@@ -421,6 +423,12 @@ impl<E: Element + Styled> RoundClip<E> {
     pub fn focus_ring(mut self, ring: Option<FocusRing>) -> Self {
         let is_outside = false;
         self.ring = ring.map(|look| Ring { look, is_outside });
+        self
+    }
+
+    /// Leaves the part of the ring inside the border to `layer`, which is among the children.
+    pub(crate) fn ring_layer(mut self, layer: Option<RingLayer>) -> Self {
+        self.ring_layer = layer;
         self
     }
 
@@ -497,6 +505,8 @@ impl<E: Element + Styled> RoundClip<E> {
         window: &Window,
     ) -> Option<impl FnOnce(&mut Window) + use<E>> {
         let Ring { look, is_outside } = self.ring?;
+        let layer = self.ring_layer.as_ref();
+        let is_outside = is_outside || layer.is_some();
         let style = self.element.style();
         let radii = radii_of(style, bounds.size, window);
         let veiled = self.veil.map_or(1., |color| 1. - color.a);
@@ -504,6 +514,19 @@ impl<E: Element + Styled> RoundClip<E> {
         let border = border_widths(style, window);
         let has_border = border != Edges::default();
         let inner = bounds.extend(border.map(|width| -*width));
+        if let Some(layer) = layer {
+            let inside = RoundedRect::new(bounds, radii).inside(border);
+            layer.show(move |window| {
+                let mask = ContentMask {
+                    bounds: inside.bounds.inset(px(0.01)),
+                };
+                window.with_content_mask(Some(mask), |window| {
+                    paint_inside(&[inside], inside.bounds, window, &mut |window| {
+                        look.paint(bounds, radii, has_border, 1., window);
+                    });
+                });
+            });
+        }
         let figure = self.figure_in(bounds, window);
         let figure = figure.filter(|figure| figure.union(&bounds) != bounds);
         Some(move |window: &mut Window| {

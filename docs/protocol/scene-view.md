@@ -231,6 +231,9 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 - The ring of the browser is a white line of 2 px from the edge outward, and over it a line of 2 px in
   `rgb(16, 16, 16)`, half of it inside the edge. The outer radius of both is `max(corner, 3) + 1`. If the
   control has a border, both lie 1 px further in.
+- What a layout, a scroll area, a grid, a pager or a stack of images in a button or toggle layout paints
+  covers the part of the ring inside the border, and so does all that lies in front of `backgrounds`. A
+  label, a picture and an empty view stay below the ring.
 - The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
   other have one line around all of them. The box around the rows of the text cuts it, so in a text of
   one row only its sides toward other words show.

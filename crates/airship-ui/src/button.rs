@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::focus::{clickable, control_focus, disable, shown_on_focus, shows_focus_ring};
-use crate::focus_ring::FocusRing;
+use crate::focus_ring::{FocusRing, RingLayer};
 use crate::layers::is_covered;
 use crate::round_clip::{Figure, Reach, round_clip};
 
@@ -29,6 +29,7 @@ pub struct Button {
     is_stop_when_disabled: bool,
     focus: Option<FocusHandle>,
     focus_ring: FocusRing,
+    ring_layer: Option<RingLayer>,
     is_marked_by_press: bool,
     figure: Option<Figure>,
     hover: Option<Restyle>,
@@ -51,6 +52,7 @@ impl Button {
             is_stop_when_disabled: false,
             focus: None,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
+            ring_layer: None,
             is_marked_by_press: false,
             figure: None,
             hover: None,
@@ -87,6 +89,14 @@ impl Button {
     /// pixels.
     pub fn focus_ring(mut self, ring: impl Into<FocusRing>) -> Self {
         self.focus_ring = ring.into();
+        self
+    }
+
+    /// `layer`, whose element is a child of the button, paints the ring inside the border, below the
+    /// children after it.
+    #[doc(hidden)]
+    pub fn ring_layer(mut self, layer: RingLayer) -> Self {
+        self.ring_layer = Some(layer);
         self
     }
 
@@ -207,6 +217,7 @@ impl RenderOnce for Button {
         let clipped = |base| {
             round_clip(base)
                 .focus_ring(ring)
+                .ring_layer(self.ring_layer)
                 .figure(self.figure)
                 .reach(reach.clone())
                 .uncut_content(self.uncut)
