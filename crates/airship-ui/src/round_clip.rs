@@ -326,6 +326,7 @@ pub struct RoundClip<E> {
     ring_layer: Option<RingLayer>,
     figure: Option<Figure>,
     reach: Reach,
+    is_pressed: bool,
     /// The corners of what the element holds, if its own do not cut that.
     uncut: Option<Corners<Pixels>>,
     has_reach_of_shape: bool,
@@ -366,6 +367,8 @@ pub struct Reach(Rc<RefCell<Shapes>>);
 
 #[derive(Default)]
 struct Shapes {
+    /// What the boxes around leave in sight.
+    mask: Bounds<Pixels>,
     around: Vec<RoundedRect>,
     /// The element itself, and what sticks out of its corners.
     own: Vec<RoundedRect>,
@@ -373,8 +376,9 @@ struct Shapes {
 
 impl Reach {
     pub fn contains(&self, point: Point<Pixels>) -> bool {
-        let Shapes { around, own } = &*self.0.borrow();
-        around.iter().all(|shape| shape.contains(point))
+        let Shapes { mask, around, own } = &*self.0.borrow();
+        mask.contains(&point)
+            && around.iter().all(|shape| shape.contains(point))
             && own.iter().any(|shape| shape.contains(point))
     }
 
@@ -384,8 +388,9 @@ impl Reach {
         self.contains(point) && self.0.borrow().own.first().is_some_and(is_outside)
     }
 
-    fn note(&self, own: RoundedRect, content: Option<RoundedRect>) {
+    fn note(&self, own: RoundedRect, content: Option<RoundedRect>, window: &Window) {
         self.0.replace(Shapes {
+            mask: window.content_mask().bounds,
             around: outlines(),
             own: [own].into_iter().chain(content).collect(),
         });
@@ -410,6 +415,7 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
         ring_layer: None,
         figure: None,
         reach: Reach::default(),
+        is_pressed: false,
         uncut: None,
         has_reach_of_shape: false,
         veil: None,
@@ -439,9 +445,10 @@ impl<E: Element + Styled> RoundClip<E> {
         self
     }
 
-    /// Keeps `reach` up to date.
+    /// Keeps `reach` up to date. The element is pressed on its border too.
     pub(crate) fn reach(mut self, reach: Reach) -> Self {
         self.reach = reach;
+        self.is_pressed = true;
         self
     }
 
@@ -815,8 +822,18 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         // The pointer finds it in these bounds.
         let figure = self.figure_in(bounds, window);
         let area = figure.map_or(bounds, |figure| bounds.union(&figure));
-        self.element
-            .prepaint(id, inspector, area, layout, window, cx)
+        if !self.is_pressed {
+            return self
+                .element
+                .prepaint(id, inspector, area, layout, window, cx);
+        }
+        // An element that cuts what it holds cuts its own hitbox too, inside a border with a colour.
+        let border = self.element.style().border_color.take();
+        let prepaint = self
+            .element
+            .prepaint(id, inspector, area, layout, window, cx);
+        self.element.style().border_color = border;
+        prepaint
     }
 
     fn paint(
@@ -834,7 +851,7 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         let own = RoundedRect::new(bounds, radii_of(style, bounds.size, window));
         let content = self.content_over(own, window);
         let pressed = content.filter(|_| !self.has_reach_of_shape);
-        self.reach.note(own, pressed);
+        self.reach.note(own, pressed, window);
         if self.figure.is_some() {
             listen_beyond(self.reach.clone(), window);
         }

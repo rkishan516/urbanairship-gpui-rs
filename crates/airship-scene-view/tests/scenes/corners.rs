@@ -559,3 +559,39 @@ fn a_radius_and_a_border_without_measure_are_as_large_as_can_be(cx: &mut TestApp
         assert_eq!(scene.color_at(center), 0x0000FF, "{width}");
     }
 }
+
+#[gpui::test]
+fn a_layout_can_be_tapped_on_its_border(cx: &mut TestAppContext) {
+    let set = json!({ "type": "set", "key": "tapped", "value": true });
+    let tap = json!({ "event_handlers": [{ "type": "tap", "state_actions": [set] }] });
+    let read = visible_when(label("Read"), "tapped", json!(true));
+    let straight = json!({ "border": { "stroke_width": 10, "stroke_color": hex(BLUE) } });
+    let mut is_tapped = |kind: &str, border: &Value, x: f32, y: f32| {
+        let look = merged(border.clone(), tap.clone());
+        let view = match kind {
+            "container" => json!({ "type": "container", "items": [] }),
+            _ => list("vertical", vec![]),
+        };
+        let view = sized(json!(100), json!(100), merged(view, look));
+        let items = vec![view, sized(json!(100), json!(40), read.clone())];
+        let layout = in_square(with_state(list("vertical", items)));
+        let mut scene = Scene::settled(cx, layout);
+        // The list centres the box of 100 points in the panel of 200.
+        let own = scene.at("panel").origin + point(px(50.), px(0.));
+        scene.click_at(own + point(px(x), px(y)));
+        scene.has("Read")
+    };
+    for kind in ["container", "list"] {
+        for (border, x, y, is_hit) in [
+            (&straight, 4., 50., true),
+            (&straight, 50., 96., true),
+            (&straight, 50., 50., true),
+            (&straight, 50., 102., false),
+            (&very_round(), 4., 50., true),
+            (&very_round(), 18., 18., true),
+            (&very_round(), 10., 10., false),
+        ] {
+            assert_eq!(is_tapped(kind, border, x, y), is_hit, "{kind} at {x}, {y}");
+        }
+    }
+}
