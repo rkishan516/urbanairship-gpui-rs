@@ -46,7 +46,7 @@ pub(crate) use image::RetainedImage;
 pub(crate) use input::Controls;
 pub(crate) use label::LabelRuns;
 pub(crate) use pager::PagerMotion;
-pub(crate) use placed::GridWidths;
+pub(crate) use placed::{GridWidths, SceneWidth};
 
 use self::list::as_list;
 use crate::paint_order::{Mark, mark_of, shows_itself};

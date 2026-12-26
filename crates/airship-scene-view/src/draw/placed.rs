@@ -31,10 +31,48 @@ use crate::style::{Extent, Fill, Slot};
 #[derive(Default)]
 pub(crate) struct GridWidths {
     /// How wide each grid was drawn last.
-    widths: HashMap<NodeId, f32>,
+    grids: HashMap<NodeId, Drawn>,
     /// The same for each view with a layout of its own.
-    rooms: HashMap<NodeId, f32>,
+    rooms: HashMap<NodeId, Drawn>,
+    scene: SceneWidth,
     current: Option<Current>,
+}
+
+/// How wide a scene is before GPUI lays it out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SceneWidth {
+    /// This wide, or as wide as its content if that is less.
+    Known(f32),
+    /// As wide as its host makes it, in a window of this width.
+    OfHost(f32),
+}
+
+impl Default for SceneWidth {
+    fn default() -> Self {
+        Self::OfHost(0.)
+    }
+}
+
+impl SceneWidth {
+    fn points(self) -> f32 {
+        match self {
+            Self::Known(width) | Self::OfHost(width) => width,
+        }
+    }
+}
+
+/// How wide a view became, and how wide the scene was then.
+#[derive(Clone, Copy, PartialEq)]
+struct Drawn {
+    width: f32,
+    scene: f32,
+}
+
+impl Drawn {
+    /// Most views end at a fixed distance from the edge of the scene.
+    fn width_in(self, scene: SceneWidth) -> f32 {
+        (self.width + scene.points() - self.scene).max(0.)
+    }
 }
 
 /// The layout that views are drawn for.
@@ -50,12 +88,39 @@ impl GridWidths {
         Self::default()
     }
 
+    pub fn begin(&mut self, scene: SceneWidth) {
+        self.scene = scene;
+    }
+
     pub fn get(&self, node: NodeId) -> Option<f32> {
-        self.widths.get(&node).copied()
+        Some(self.grids.get(&node)?.width_in(self.scene))
+    }
+
+    /// Whether the grid was drawn this wide in a scene of this width.
+    pub fn is_drawn(&self, node: NodeId, width: f32) -> bool {
+        self.grids.get(&node).is_some_and(|drawn| {
+            drawn.scene == self.scene.points() && (drawn.width - width).abs() < 0.5
+        })
     }
 
     pub fn insert(&mut self, node: NodeId, width: f32) {
-        self.widths.insert(node, width);
+        let scene = self.scene.points();
+        self.grids.insert(node, Drawn { width, scene });
+    }
+
+    fn room(&self, node: NodeId) -> f32 {
+        match (self.scene, self.rooms.get(&node)) {
+            (SceneWidth::Known(width), _) if self.current.is_none() => width,
+            (scene, Some(drawn)) => drawn.width_in(scene),
+            (scene, None) => scene.points(),
+        }
+    }
+
+    /// Whether the view was not known to be this wide.
+    fn insert_room(&mut self, node: NodeId, width: f32) -> bool {
+        let scene = self.scene.points();
+        let drawn = Drawn { width, scene };
+        self.rooms.insert(node, drawn) != Some(drawn)
     }
 }
 
@@ -456,10 +521,9 @@ impl SceneView {
         let outer = self.grid_widths.current.replace(current);
         let content = draw(self, view, slot, window, cx);
         self.grid_widths.current = outer;
-        let last = self.grid_widths.rooms.get(&view.id).copied();
         let width = match room.width {
             Extent::Points(width) => width,
-            _ => last.unwrap_or(window.viewport_size().width.into()),
+            _ => self.grid_widths.room(view.id),
         };
         let mut content = content?;
         content.downcast_mut::<At>()?.outermost = Some(Box::new(Outermost {
@@ -832,11 +896,12 @@ impl Outermost {
             if plan.place(plan.root).height > height + 0.5 {
                 plan.solve((width, None), Some(height), window, cx);
             }
-            if (width - self.width).abs() > 0.5 {
-                self.draw_again(width, window, cx);
-            }
         } else {
             plan.solve((width, Some(height)), None, window, cx);
+        }
+        let follows_width = !matches!(self.slot.height, Extent::Points(_));
+        if follows_width && (width - self.width).abs() > 0.5 {
+            self.draw_again(width, window, cx);
         }
         let root = plan.root;
         plan.origins.borrow_mut().insert(root, bounds.origin);
@@ -848,8 +913,9 @@ impl Outermost {
         window.defer(cx, move |_, cx| {
             scene
                 .update(cx, |scene, cx| {
-                    scene.grid_widths.rooms.insert(node, width);
-                    cx.notify();
+                    if scene.grid_widths.insert_room(node, width) {
+                        cx.notify();
+                    }
                 })
                 .ok();
         });

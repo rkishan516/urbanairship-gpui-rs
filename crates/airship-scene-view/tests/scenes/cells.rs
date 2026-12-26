@@ -1,6 +1,9 @@
 //! Views in the top left corner of a box of 300 by 120 points. Where they are was measured in the
 //! Web SDK, in Edge.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{TestAppContext, px};
 use serde_json::{Value, json};
 
@@ -216,4 +219,71 @@ fn boxes_without_end_come_to_an_end(cx: &mut TestAppContext) {
     let column = list("vertical", vec![auto(view), red(json!(20), json!(20))]);
     let [red, _] = seen(cx, cell(json!("100%"), json!("100%"), column));
     assert_eq!(red[0][2], 20.);
+}
+
+/// Where the first red box is in each frame until the scene in a window of this width stays as it is.
+fn frames(scene: &mut Scene<'_>, width: f32) -> Vec<[f32; 4]> {
+    let red = |window: &gpui::Window| {
+        let scale = window.scale_factor();
+        let mut quads = window.painted_quads().into_iter();
+        let quad = quads.find(|quad| quad.background == gpui::rgb(RED).into())?;
+        let shown = quad.bounds.intersect(&quad.content_mask.bounds);
+        let (origin, size) = (shown.origin, shown.size);
+        Some([origin.x, origin.y, size.width, size.height].map(|it| it.as_f32() / scale))
+    };
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (log, view) = (seen.clone(), scene.view.clone());
+    let watch = scene.page.update_in(scene.cx, |_, window, cx| {
+        cx.observe_in(&view, window, move |_, _, window, _| {
+            log.borrow_mut().extend(red(window))
+        })
+    });
+    scene.resize_window(width, 640.);
+    drop(watch);
+    let last = scene.cx.update(|window, _| red(window)).expect("a red box");
+    let mut frames = seen.take();
+    // The view also tells of its changes while the last frame of the window before is there.
+    frames.retain(|it| (it[2] - last[2]).abs() < 0.5);
+    frames.push(last);
+    frames
+}
+
+/// A height that follows from the width is right at once, not one frame later.
+#[gpui::test]
+fn words_have_room_in_the_first_frame_after_the_window_changes(cx: &mut TestAppContext) {
+    const WORDS: &str = "Some words that go on for quite a while, so that they take more rows \
+        when there is less room for them, and then some more words after that to be sure";
+    let words = colored(label(WORDS), "#FF0000");
+    let words = list("vertical", vec![sized(json!("100%"), json!("auto"), words)]);
+    let pager = json!({ "type": "pager", "items": [
+        { "identifier": "one", "view": words.clone() },
+    ] });
+    let place = |width: &str| {
+        json!({
+            "size": { "width": width, "height": "auto" },
+            "position": { "horizontal": "center", "vertical": "top" },
+        })
+    };
+    for view in [words, with_state(pager)] {
+        for scene in [
+            modal(place("80%"), json!({}), view.clone()),
+            modal(place("100%"), json!({}), view.clone()),
+            embedded(json!({ "width": "100%", "height": "auto" }), view.clone()),
+        ] {
+            let mut scene = Scene::settled(cx, layout(&scene));
+            scene.page.update(scene.cx, |page, cx| {
+                page.slot = gpui::size(gpui::relative(1.).into(), gpui::Length::Auto);
+                cx.notify();
+            });
+            scene.cx.run_until_parked();
+            for width in [480., 390., 900.] {
+                let frames = frames(&mut scene, width);
+                let last = frames[frames.len() - 1];
+                assert!(
+                    frames.iter().all(|it| *it == last),
+                    "in {width}: {frames:?}"
+                );
+            }
+        }
+    }
 }
