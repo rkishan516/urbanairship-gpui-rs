@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_layout::scene::SceneEvent;
-use airship_ui::round_clip;
 use gpui::{AnyElement, Context, StyleRefinement, Window, div, prelude::*, px, white};
 
 use super::label::WordsOf;
@@ -89,17 +88,10 @@ impl SceneView {
         };
         // GPUI fades each thing for itself, so that words nearly vanish in their
         // box. A veil in the colour behind the button fades them all together.
-        let look = element.style();
-        if let Some(line) = &mut look.border_color {
-            // It is painted over the veil.
-            let line_at_full_strength = fill.map_or(behind, |it| behind.blend(it)).blend(*line);
-            *line = behind.blend(line_at_full_strength.opacity(OFF));
-        }
-        for shadow in look.box_shadow.iter_mut().flatten() {
+        for shadow in element.style().box_shadow.iter_mut().flatten() {
             shadow.color = shadow.color.opacity(OFF);
         }
-        let veil = div().absolute().inset_0().bg(behind.opacity(1. - OFF));
-        element.opacity(1.).child(round_clip(veil))
+        element.opacity(1.).veil(behind.opacity(1. - OFF))
     }
 
     fn fill_label_button(

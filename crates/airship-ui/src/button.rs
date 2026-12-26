@@ -1,6 +1,6 @@
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, Interactivity, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, RenderOnce, Role, Stateful,
+    App, ClickEvent, Corners, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Interactivity,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, RenderOnce, Role, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, hsla, prelude::FluentBuilder,
 };
 
@@ -34,6 +34,8 @@ pub struct Button {
     on_click: Option<ClickHandler>,
     on_press: Option<PressHandler>,
     reach: Reach,
+    uncut: Option<Corners<Pixels>>,
+    veil: Option<Hsla>,
 }
 
 impl Button {
@@ -51,6 +53,8 @@ impl Button {
             on_click: None,
             on_press: None,
             reach: Reach::default(),
+            uncut: None,
+            veil: None,
         }
     }
 
@@ -117,6 +121,21 @@ impl Button {
         self
     }
 
+    /// The round corners of the button do not cut what it holds, which has these `corners`. The
+    /// content covers the round border, and a press on it there counts.
+    #[doc(hidden)]
+    pub fn uncut_content(mut self, corners: Option<Corners<Pixels>>) -> Self {
+        self.uncut = corners;
+        self
+    }
+
+    /// Paints `color` over the button, but not over its focus ring.
+    #[doc(hidden)]
+    pub fn veil(mut self, color: Hsla) -> Self {
+        self.veil = Some(color);
+        self
+    }
+
     /// Where the button can be pressed, once it is painted.
     #[doc(hidden)]
     pub fn reach(&self) -> Reach {
@@ -152,6 +171,13 @@ impl RenderOnce for Button {
         let ring = is_marked.then_some(self.focus_ring);
         let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
         let reach = self.reach;
+        let clipped = |base| {
+            round_clip(base)
+                .focus_ring(ring)
+                .reach(reach.clone())
+                .uncut_content(self.uncut)
+                .veil(self.veil)
+        };
         let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {
             let reach = reach.clone();
             let on_press = self.on_press;
@@ -169,7 +195,7 @@ impl RenderOnce for Button {
                 base = base.opacity(0.5);
             }
             let base = disable(base, &focus, window).when(is_stop, |base| base.track_focus(&focus));
-            return round_clip(base).focus_ring(ring).reach(reach);
+            return clipped(base);
         }
         let base = base
             .track_focus(&focus)
@@ -190,6 +216,6 @@ impl RenderOnce for Button {
                     }
                 })
             });
-        round_clip(base).focus_ring(ring).reach(reach)
+        clipped(base)
     }
 }

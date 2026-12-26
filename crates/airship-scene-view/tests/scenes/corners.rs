@@ -262,23 +262,24 @@ fn corners_that_do_not_fit_get_less_round_together(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_very_round_box_cuts_what_it_holds_and_takes_no_press_outside(cx: &mut TestAppContext) {
-    let fill = sized(json!("100%"), json!("100%"), empty(RED));
-    let view = json!({ "type": "container", "items": [fill] });
-    let press = json!({ "type": "button_layout", "identifier": "go", "view": view });
-    let taps = |scene: &mut Scene<'_>| {
-        let reports = scene.reports().into_iter();
-        reports.filter(|it| it[0] == "in_app_button_tap").count()
-    };
-    let mut scene = Scene::settled(cx, odd([40, 40, 0, 0], press));
+    let mut scene = Scene::settled(cx, odd([40, 40, 0, 0], boxed(empty(RED))));
     let panel = scene.at("panel").origin;
     let at = |inset: f32| panel + point(px(inset), px(inset));
     assert_eq!(scene.paths_at(at(10.5)), NONE);
     assert_eq!(scene.paths_at(at(16.5)), [0x00FF00, 0xFF0000]);
+
+    let mut scene = Scene::settled(cx, odd([40, 40, 0, 0], button("go", json!({}))));
     scene.reports();
     scene.click_at(at(9.));
     assert_eq!(taps(&mut scene), 0, "outside the arc");
     scene.click_at(at(16.));
     assert_eq!(taps(&mut scene), 1);
+}
+
+/// How often a button was pressed since the last call.
+fn taps(scene: &mut Scene<'_>) -> usize {
+    let reports = scene.reports().into_iter();
+    reports.filter(|it| it[0] == "in_app_button_tap").count()
 }
 
 /// GPUI cannot make a shadow or a picture so round.
@@ -364,5 +365,145 @@ fn a_box_beside_a_corner_is_cut_at_the_outline_only(cx: &mut TestAppContext) {
         assert_eq!(colors(beside), [PAGE, edge, FILL, FILL], "{edge:x}");
         let above = [(27.5, 1.5), (31.5, 1.5), (268.5, 1.5), (272.5, 1.5)];
         assert_eq!(colors(above), [PAGE, edge, edge, PAGE], "{edge:x}");
+    }
+}
+
+/// The arc of these corners passes 17.6 points from each corner of the box.
+fn very_round() -> Value {
+    json!({ "border": { "radius": 60, "stroke_width": 10, "stroke_color": hex(BLUE) } })
+}
+
+/// `view` as large as a square panel, whose own arc passes 5.9 points from each corner.
+fn in_square(view: Value) -> AirshipLayout {
+    let placement = json!({
+        "size": { "width": 200, "height": 200 }, "border": { "radius": 20 },
+        "background_color": hex("#FFFFFF"),
+    });
+    let view = list("vertical", vec![sized(json!("100%"), json!("100%"), view)]);
+    let form = json!({ "type": "form_controller", "identifier": "f", "submit": "submit_event" });
+    layout(&modal(
+        placement,
+        json!({}),
+        merged(form, json!({ "view": view })),
+    ))
+}
+
+fn holding(content: Value) -> Value {
+    json!({ "type": "button_layout", "identifier": "go", "view": content })
+}
+
+fn boxed(content: Value) -> Value {
+    json!({ "type": "container", "items": [sized(json!("100%"), json!("100%"), content)] })
+}
+
+fn red_check() -> Value {
+    let red = json!({ "shapes": [
+        { "type": "rectangle", "aspect_ratio": 1.0, "scale": 1.0, "color": hex(RED) },
+    ] });
+    json!({ "type": "checkbox", "bindings": { "selected": red, "unselected": red } })
+}
+
+fn red_stack(kind: &str) -> Value {
+    let shape = json!({ "type": "rectangle", "color": hex(RED), "aspect_ratio": 1.0 });
+    json!({ "type": kind, "identifier": "go", "items": [{ "type": "shape", "shape": shape }] })
+}
+
+/// Whether red shows `inset` points inside the top left corner of the panel.
+fn is_red(scene: &mut Scene, inset: f32) -> bool {
+    let at = scene.at("panel").origin + point(px(inset), px(inset));
+    scene.colors_at(at).contains(&0xFF0000)
+}
+
+fn picture_button() -> Value {
+    json!({ "type": "image_button", "identifier": "go", "image": {
+        "type": "url", "url": "https://example.com/a.png", "media_fit": "center_crop",
+    } })
+}
+
+#[gpui::test]
+fn a_button_a_toggle_and_a_stack_leave_what_they_hold_square(cx: &mut TestAppContext) {
+    let toggle = json!({ "type": "toggle", "identifier": "go", "style": red_check() });
+    let check = merged(
+        json!({ "type": "checkbox", "reporting_value": "a", "style": red_check() }),
+        very_round(),
+    );
+    let check = json!({ "type": "checkbox_controller", "identifier": "all", "view": check });
+    for (name, view, is_square) in [
+        ("a layout", merged(holding(empty(RED)), very_round()), true),
+        (
+            "a stack",
+            merged(red_stack("stack_image_view"), very_round()),
+            true,
+        ),
+        ("a toggle", merged(toggle, very_round()), true),
+        ("a check box", check, false),
+        (
+            "a container",
+            merged(boxed(empty(RED)), very_round()),
+            false,
+        ),
+    ] {
+        let mut scene = Scene::settled(cx, in_square(view));
+        let shown = [3., 8., 12., 28.].map(|inset| is_red(&mut scene, inset));
+        assert_eq!(shown, [false, false, is_square, true], "{name}");
+    }
+}
+
+/// The Web SDK draws no border around them, so they fill the whole button.
+#[gpui::test]
+fn a_picture_and_a_stack_in_a_round_button_are_square(cx: &mut TestAppContext) {
+    let insets = [3., 8.];
+    let mut scene = Scene::settled(cx, in_square(merged(picture_button(), very_round())));
+    let corner = scene.at("panel").origin;
+    let shown = insets.map(|inset| scene.shows_picture_at(corner + point(px(inset), px(inset))));
+    assert_eq!(shown, [false, true], "a picture");
+
+    let stack = merged(red_stack("stack_image_button"), very_round());
+    let mut scene = Scene::settled(cx, in_square(stack));
+    let shown = insets.map(|inset| is_red(&mut scene, inset));
+    assert_eq!(shown, [false, true], "a stack");
+}
+
+#[gpui::test]
+fn a_press_counts_in_the_round_button_and_in_the_box_of_its_content(cx: &mut TestAppContext) {
+    let round = merged(boxed(empty(RED)), json!({ "border": { "radius": 50 } }));
+    let in_content = [false, false, true, true];
+    let in_all = [false, true, true, true];
+    let in_round = [false, false, false, true];
+    for (name, view, expected) in [
+        ("a layout", holding(empty(RED)), in_content),
+        (
+            "nothing to see",
+            holding(json!({ "type": "empty_view" })),
+            in_content,
+        ),
+        ("a round layout", holding(round), in_round),
+        ("a picture", picture_button(), in_all),
+        ("a stack", red_stack("stack_image_button"), in_all),
+        ("words", button("go", json!({})), in_round),
+    ] {
+        let mut scene = Scene::settled(cx, in_square(merged(view, very_round())));
+        let corner = scene.at("panel").origin;
+        scene.reports();
+        let taken = [3., 8., 12., 24.].map(|inset| {
+            scene.click_at(corner + point(px(inset), px(inset)));
+            taps(&mut scene) == 1
+        });
+        assert_eq!(taken, expected, "{name}");
+    }
+}
+
+/// Its box and what sticks out of its corners fade once, also where they meet.
+#[gpui::test]
+fn a_round_button_that_is_off_fades_as_one_picture(cx: &mut TestAppContext) {
+    let off = json!({ "enabled": ["pager_next"] });
+    let round = merged(boxed(empty(RED)), json!({ "border": { "radius": 50 } }));
+    for (name, content) in [("square", empty(RED)), ("round", round)] {
+        let view = merged(merged(holding(content), very_round()), off.clone());
+        let mut scene = Scene::settled(cx, in_square(view));
+        let corner = scene.at("panel").origin;
+        let places = [(100., 5.), (30., 30.), (100., 100.), (100., 185.)];
+        let shown = places.map(|(x, y)| scene.color_at(corner + point(px(x), px(y))));
+        assert_eq!(shown, [0x9E9EFF, 0xFF9E9E, 0xFF9E9E, 0xFF9E9E], "{name}");
     }
 }
