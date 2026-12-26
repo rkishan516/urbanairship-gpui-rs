@@ -25,6 +25,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import shapes
 from shapes import apart
+from treediff import is_only_a_box
 
 # The kinds of node whose rectangle holds letters.
 TEXT_KINDS = ("label", "button", "input", "dropdown")
@@ -53,6 +54,8 @@ OUTSIDE_ON_PICTURE = 0.15
 # most 0.02 pixels and 1 step of colour apart.
 LINE_THICKNESS = 0.25
 LINE_COLOUR = 4
+# A dot of a pager may be this many pixels larger or smaller, and lie so far off.
+DOT_PLAY = 1
 # The strongest pixels of a word are this close to the colour that the tree gives it.
 COLOUR_REACH = 64
 # The same for an icon, whose strokes are wider than those of a small letter.
@@ -335,6 +338,52 @@ def compare_drawings(trees, drawings, reference, candidate, tolerance):
 
 def placed(node):
     return f'{node["kind"]} {node["w"]:g}x{node["h"]:g} at {node["x"]:g},{node["y"]:g}'
+
+
+def compare_dots(trees, reference, candidate):
+    """The colour, the size and the place of each dot of which the Web SDK tool tells only the box."""
+    size = (min(reference.width, candidate.width), min(reference.height, candidate.height))
+    found = []
+    for node, place in without_twins(it for tree in trees for it in shown(tree, ("container",))):
+        x, y, w, h = place
+        if not is_only_a_box(node) or not (
+                0 <= x + w / 2 < size[0] and 0 <= y + h / 2 < size[1]):
+            continue
+        (colour, spans), (other_colour, other_spans) = (
+            shapes.dot_of(picture, place) for picture in (reference, candidate))
+        ways = {}
+        for way, one, other in zip(("wide", "high"), spans, other_spans):
+            ways[way] = {
+                "reference": one and round(one[1] - one[0], 2),
+                "candidate": other and round(other[1] - other[0], 2),
+                "offset": one and other and round((sum(other) - sum(one)) / 2, 2),
+            }
+        found.append({
+            "kind": "dot", **dict(zip("xywh", place)), "reference": hexadecimal(colour),
+            "candidate": hexadecimal(other_colour), "distance": apart(colour, other_colour), **ways,
+        })
+    return found
+
+
+def faults_of_dots(dots, max_ink_distance):
+    for dot in dots:
+        if max_ink_distance is not None and dot["distance"] > min(LINE_COLOUR, max_ink_distance):
+            yield (f'the colour of the {placed(dot)} is {dot["distance"]} off '
+                   f'({dot["reference"]}, {dot["candidate"]})')
+        for way, more, less in (("wide", "to the right", "to the left"),
+                                ("high", "lower", "higher")):
+            span = dot[way]
+            if span["offset"] is None:
+                for side, other in (("reference", "candidate"), ("candidate", "reference")):
+                    if span[side] is not None:
+                        yield f'the {placed(dot)} has no ground on both sides in the {other}'
+                continue
+            if abs(span["reference"] - span["candidate"]) > DOT_PLAY:
+                yield (f'the {placed(dot)} is {span["reference"]:g} px {way} in the reference and '
+                       f'{span["candidate"]:g} px in the candidate')
+            if abs(span["offset"]) > DOT_PLAY:
+                yield (f'the {placed(dot)} lies {abs(span["offset"]):g} px '
+                       f'{more if span["offset"] > 0 else less}')
 
 
 def name_of_drawing(node):
@@ -1315,7 +1364,7 @@ def main(argv=None):
     tolerance = options.tolerance
     distance = distances(reference, candidate, size)
     differs = distance.point([0 if value <= tolerance else 255 for value in range(256)])
-    text = drawings = lines = small = rings = marks = None
+    text = drawings = dots = lines = small = rings = marks = None
     if trees:
         only_trees = [tree for _name, tree in trees]
         cut_texts(only_trees)
@@ -1323,6 +1372,7 @@ def main(argv=None):
         drawings = compare_drawings(
             only_trees, places + arrows_of(only_trees, size) + marks_of(only_trees, size),
             reference, candidate, tolerance)
+        dots = compare_dots(only_trees, reference, candidate)
         icons = icon_areas(drawings, reference, candidate, tolerance)
         text = text_areas(only_trees, icons, reference, candidate, tolerance)
         both = (min(reference.width, candidate.width), min(reference.height, candidate.height))
@@ -1384,6 +1434,7 @@ def main(argv=None):
     )
     if is_judged and trees:
         above.extend(faults_of_drawings(drawings, options.max_ink_distance))
+        above.extend(faults_of_dots(dots, options.max_ink_distance))
         above.extend(faults_of_lines(lines, options.max_ink_distance))
         above.extend(faults_of_pictures(small))
         above.extend(faults_of_rings(rings))
@@ -1432,6 +1483,7 @@ def main(argv=None):
         "areas": areas,
         "ink": ink,
         "drawings": drawings,
+        "dots": dots,
         "lines": lines,
         "pictures": small,
         "rings": rings,

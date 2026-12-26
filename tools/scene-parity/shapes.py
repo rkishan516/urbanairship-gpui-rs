@@ -122,6 +122,38 @@ def from_strength(ink, share):
     return ink.point([255 if value > share * 255 else 0 for value in range(256)])
 
 
+def extent(line):
+    """Where the ink of a row of pixels begins and ends, to a part of a pixel, or None without a
+    ground of one colour at both ends or without ink."""
+    if apart(line[0], line[-1]) > FLAT:
+        return None
+    inked = [at for at, colour in enumerate(line) if apart(colour, line[0]) > FLAT]
+    if not inked:
+        return None
+    first, last = inked[0], inked[-1]
+
+    def covered(at, inwards):
+        whole = max(apart(line[it], line[0]) for it in (at, min(max(at + inwards, first), last)))
+        return apart(line[at], line[0]) / whole
+
+    if first == last:
+        return first, first + 1
+    return first + 1 - covered(first, 1), last + covered(last, -1)
+
+
+def dot_of(picture, place):
+    """The colour in the middle of a dot, and where it begins and ends across and down."""
+    x, y, w, h = place
+    left, top = max(math.floor(x) - 1, 0), max(math.floor(y) - 1, 0)
+    right, bottom = min(math.ceil(x + w) + 1, picture.width), min(
+        math.ceil(y + h) + 1, picture.height)
+    middle = min(int(x + w / 2), right - 1), min(int(y + h / 2), bottom - 1)
+    return picture.getpixel(middle), (
+        extent([picture.getpixel((at, middle[1])) for at in range(left, right)]),
+        extent([picture.getpixel((middle[0], at)) for at in range(top, bottom)]),
+    )
+
+
 def share_outside(ink, other):
     return ImageChops.subtract(ink, other).histogram()[255] / max(ink.histogram()[255], 1)
 

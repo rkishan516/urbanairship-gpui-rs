@@ -25,6 +25,8 @@ WORDS = ("text", "name")
 # The kinds that a user fills in. A tree gives "" for one in which nothing is written, and null
 # when it cannot tell the words that are.
 FIELDS = ("dropdown", "input")
+# The kinds that the Web SDK may draw with SVG.
+CONTROLS = ("checkbox", "radio", "toggle")
 # The look of an outline.
 RING = ("style", "width", "offset", "color")
 # Whether a control is on and whether the picture of an image is there.
@@ -449,15 +451,38 @@ def in_order(reference, candidate):
     return pairs
 
 
+def is_only_a_box(node):
+    """Whether the Web SDK tool tells the box of a drawing and not what is painted in it. It gives
+    the drawing of a control and the dot of a pager a fill only when the shape covers the box."""
+    is_drawing = (node["kind"] in CONTROLS and node.get("tag") == "svg"
+                  or node["kind"] == "container" and node.get("radius", 0) is None)
+    return bool(node.get("tag") and is_drawing and colour(node.get("background")) is None)
+
+
+def is_in_the_middle(painted, box, room):
+    """Whether a rectangle lies in another, as far from each side as from the one across."""
+    return painted and box and all(
+        painted[at + 2] <= box[at + 2] + room
+        and abs(painted[at] + painted[at + 2] / 2 - box[at] - box[at + 2] / 2) <= room
+        for at in (0, 1))
+
+
 def compare_pair(reference, candidate, tolerance):
     """What differs between two nodes, and which members one of them could not tell."""
     differences, unread = {}, []
+    of_drawing = ()
+    for box, painted in ((reference, candidate), (candidate, reference)):
+        if is_only_a_box(box) and not painted.get("tag"):
+            of_drawing = ("background", "radius")
+            if box["kind"] == "container" and is_in_the_middle(
+                    rect(painted), rect(box), tolerance["position"]):
+                of_drawing += PLACE
 
     def measure(member, limit):
         one, other = number(reference.get(member)), number(candidate.get(member))
         if one is None and other is None:
             return
-        if one is None or other is None:
+        if one is None or other is None or abs(other - one) > limit and member in of_drawing:
             unread.append(member)
         elif abs(other - one) > limit:
             differences[member] = {
@@ -471,9 +496,9 @@ def compare_pair(reference, candidate, tolerance):
         measure(member, tolerance[named] if named else 0)
 
     radius, is_unread = corners_apart(reference, candidate, tolerance["radius"])
-    if radius:
+    if radius and "radius" not in of_drawing:
         differences["radius"] = radius
-    elif is_unread:
+    elif radius or is_unread:
         unread.append("radius")
 
     for member in COLOURS:
@@ -481,7 +506,7 @@ def compare_pair(reference, candidate, tolerance):
         if one is None and other is None:
             continue
         if one is None or other is None:
-            if member == "background":
+            if member == "background" and member not in of_drawing:
                 differences[member] = {
                     "reference": spelled(one) if one else None,
                     "candidate": spelled(other) if other else None,
