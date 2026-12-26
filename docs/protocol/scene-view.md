@@ -179,6 +179,8 @@ Ctrl+C (cmd on macOS). A double click takes a word and a triple click a paragrap
 
 - Copied labels are a line each. Fields, image buttons and layouts that work as a button or a toggle put
   an empty line in between. The text of a label button is left out.
+- A label has `white-space: pre-wrap`. A drag past the end of a row, or down to the next one, takes the blanks at
+  which the row wraps. Soft hyphens are copied too, whether they show or not.
 - A drag selects nothing if it starts on a button or a link. Off the pages of a pager, a link
   that is dragged 3 px does not open.
 - A drag on a pager selects nothing if it can turn a page or if the pager has a gesture of any kind. Clicks still

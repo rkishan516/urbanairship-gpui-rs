@@ -18,6 +18,8 @@ mod select;
 #[cfg(windows)]
 mod soft_hyphen;
 mod text_input;
+#[cfg(windows)]
+mod text_rows;
 mod toast;
 
 use gpui::{AnyElement, Context, IntoElement, Render, TestAppContext, VisualTestContext, Window};

@@ -16,6 +16,7 @@ use gpui::{
 use super::{
     LinkPress, SpanStyle, TextSpan,
     bidi::Order,
+    joined::joined,
     layout::{Flow, Mark, Run, Source, TextPlace},
     placement,
 };
@@ -157,6 +158,11 @@ impl RichTextElement {
         Source {
             text: self.text.clone(),
             order: Order::of(&self.text, self.is_rtl),
+            joined: if spacing == px(0.) {
+                Vec::new()
+            } else {
+                joined(&self.text)
+            },
             runs,
             marks: self.marks(base.background_color),
             line_height,
