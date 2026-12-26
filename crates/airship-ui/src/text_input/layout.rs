@@ -127,6 +127,11 @@ impl TextShape {
             // The blanks at the end of a row are in the direction of the paragraph.
             let mut levels = levels[start..end].to_vec();
             levels[row.trim_end().len()..].fill(base_of(self.is_rtl));
+            // A joiner in another direction than its letter would not join it.
+            for (at, joiner) in row.match_indices('\u{200d}').filter(|(at, _)| *at > 0) {
+                let before = levels[at - 1];
+                levels[at..at + joiner.len()].fill(before);
+            }
             let levelled = Levelled::new(row, &levels);
             let run = TextRun {
                 len: levelled.text.len(),

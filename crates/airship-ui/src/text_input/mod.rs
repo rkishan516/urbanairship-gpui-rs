@@ -434,7 +434,12 @@ impl TextInput {
         match by {
             Granularity::Grapheme => offset..offset,
             Granularity::Word => self.buffer.word_at(offset),
-            Granularity::Line => self.buffer.line_at(offset),
+            Granularity::Line => {
+                let text = self.buffer.text();
+                let is_empty_end = offset == text.len() && text.ends_with('\n');
+                let line = self.buffer.line_at(offset - usize::from(is_empty_end));
+                line.start..(line.end + 1).min(text.len())
+            }
         }
     }
 

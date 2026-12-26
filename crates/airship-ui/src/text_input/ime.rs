@@ -43,6 +43,7 @@ impl EntityInputHandler for TextInput {
     ) {
         let range = self.buffer.range_from_utf16(&range);
         self.buffer.select(range.start, range.end);
+        self.goal_x = None;
         self.selection_changed(window, cx);
     }
 

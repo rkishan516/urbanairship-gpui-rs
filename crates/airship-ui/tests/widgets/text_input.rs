@@ -523,6 +523,27 @@ fn an_input_method_composes_then_replaces(cx: &mut TestAppContext) {
     });
 }
 
+/// As in Edge 159 after `setSelectionRange`.
+#[gpui::test]
+fn up_and_down_start_from_where_an_input_method_put_the_caret(cx: &mut TestAppContext) {
+    let (_, input, cx) = form(cx, true);
+    input.update(cx, |input, cx| {
+        input.set_text("boats and many\nab\nboats and many\nboats and many", cx);
+    });
+    cx.run_until_parked();
+    let put = |at: usize, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.set_selected_text_range(at..at, window, cx);
+            });
+        });
+    };
+    put(12, cx);
+    press_all(&input, &[("down", [17, 17]), ("down", [30, 30])], cx);
+    put(20, cx);
+    press_all(&input, &[("down", [35, 35])], cx);
+}
+
 #[gpui::test]
 fn blur_ends_a_composition_within_the_length_limit(cx: &mut TestAppContext) {
     let (_, input, cx) = form(cx, false);
@@ -634,6 +655,42 @@ fn a_drag_after_a_double_click_selects_by_words(cx: &mut TestAppContext) {
         let to = inside(at, cx);
         cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
         assert_eq!(selection(&input, cx), wanted, "to {at}");
+    }
+}
+
+/// As in Edge 159.
+#[gpui::test]
+fn a_triple_click_takes_the_line_and_its_break(cx: &mut TestAppContext) {
+    const LINES: &str = "boats and\nmany here\n\nlast";
+    const ENDS_EMPTY: &str = "one\ntwo\n";
+    // The text, the rows of the click and of the end of the drag, what each of them selects.
+    let table = [
+        (LINES, 0, 1, [0, 10], [0, 20]),
+        (LINES, 1, 0, [10, 20], [0, 20]),
+        (LINES, 1, 2, [10, 20], [10, 21]),
+        (LINES, 0, 3, [0, 10], [0, 25]),
+        (LINES, 2, 0, [20, 21], [0, 21]),
+        (ENDS_EMPTY, 2, 0, [4, 8], [0, 8]),
+        (ENDS_EMPTY, 0, 2, [0, 4], [0, 8]),
+        (ENDS_EMPTY, 2, 1, [4, 8], [4, 8]),
+        (ENDS_EMPTY, 1, 2, [4, 8], [4, 8]),
+    ];
+    let (_, input, cx) = form(cx, true);
+    for (text, row, to, clicked, dragged) in table {
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        cx.run_until_parked();
+        let top = boundary(&input, 0, cx);
+        let in_row = |row: usize| top + point(px(3.), px(LINE * row as f32));
+        cx.simulate_event(MouseDownEvent {
+            position: in_row(row),
+            button: MouseButton::Left,
+            click_count: 3,
+            ..Default::default()
+        });
+        assert_eq!(selection(&input, cx), clicked, "{text:?}, row {row}");
+        cx.simulate_mouse_move(in_row(to), MouseButton::Left, Modifiers::none());
+        assert_eq!(selection(&input, cx), dragged, "{text:?}, {row} to {to}");
+        cx.simulate_mouse_up(in_row(to), MouseButton::Left, Modifiers::none());
     }
 }
 
@@ -1172,6 +1229,33 @@ fn wrapped_text_from_right_to_left_keeps_its_order_and_takes_clicks() {
         let sorted = starts.is_sorted_by(|a, b| a.0 == b.0 || a.1 < b.1);
         assert!(sorted, "a row below holds later text: {starts:?}");
     }
+}
+
+/// The short form of the Hijri year ends in a joiner, which keeps its letter in the joined form.
+#[cfg(windows)]
+#[test]
+fn a_joiner_at_the_end_of_a_row_joins_its_letter_in_either_direction() {
+    let widths = [false, true].map(|is_rtl| {
+        let mut cx = crate::kerning::directwrite();
+        let (_, input, cx) = form(&mut cx, false);
+        input.update(cx, |input, cx| {
+            input.set_style(|style| style.font_family("Arial").text_size(px(40.)), cx);
+            input.set_rtl(is_rtl, cx);
+            input.set_text("سنة 1400 ه\u{200d}", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.set_selected_text_range(9..11, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let color = InputColors::default().selection.into();
+        let quads = cx.update(|window, _| window.painted_quads());
+        let marked = quads.iter().find(|it| it.background == color);
+        marked.expect("the letter is selected").bounds.size.width
+    });
+    assert_eq!(widths[0], widths[1]);
 }
 
 /// The ink of the sign is wider than four letters at 20 px.
