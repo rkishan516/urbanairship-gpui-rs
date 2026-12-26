@@ -7,15 +7,16 @@ mod modal;
 mod transition;
 
 use airship_layout::model::{
-    AccessibilityActionKind, Border, ConstrainedSize, Dimension, LayoutColor, Margin, Presentation,
-    Shadow, Size,
+    AccessibilityActionKind, Border, ConstrainedSize, Dimension, LayoutColor, Margin, NodeId,
+    Presentation, Shadow, Size,
 };
 use airship_layout::report::Resolution;
 use airship_layout::scene::SceneEvent;
 use airship_ui::{FocusRing, RoundClip, focus_ring_layer, round_clip, shows_focus_ring};
 use gpui::{
-    Anchored, AnyElement, Bounds, Context, Corners, Div, Hsla, KeyDownEvent, Length, Modifiers,
-    MouseButton, Pixels, Stateful, Window, anchored, canvas, div, point, prelude::*, px, relative,
+    Anchored, AnyElement, App, Bounds, Context, Corners, Div, FocusHandle, Hsla, KeyDownEvent,
+    Length, Modifiers, MouseButton, MouseDownEvent, Pixels, Stateful, Window, anchored, canvas,
+    div, point, prelude::*, px, relative,
 };
 
 pub(crate) use banner::BannerMotion;
@@ -24,6 +25,24 @@ pub(crate) use transition::{ease, exit_duration};
 use crate::draw::can_scroll;
 use crate::scene_view::{Phase, PressOn, SceneView};
 use crate::style::{self, Extent, Shrink, Slot};
+
+/// Where the user pressed last beside the controls of a banner or an embedded scene. As on the
+/// web, the tab key goes on from there.
+pub(crate) struct PressedPlace {
+    /// `None` is the panel itself.
+    view: Option<NodeId>,
+    /// No tab stop.
+    focus: FocusHandle,
+}
+
+impl PressedPlace {
+    pub(crate) fn new(cx: &App) -> Self {
+        Self {
+            view: None,
+            focus: cx.focus_handle().tab_stop(false),
+        }
+    }
+}
 
 /// The box that a placement puts around the layout.
 struct Panel {
@@ -213,6 +232,7 @@ impl SceneView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_text))
             .child(self.measure_frame(cx))
             .child(self.follow_selection(cx))
+            .children(self.pressed_place(None))
             .children(content)
             .child(self.follow_presses(cx));
         round_clip(element).focus_ring_outside(ring)
@@ -261,6 +281,28 @@ impl SceneView {
         .inset_0()
     }
 
+    /// Moves the focus to the pressed place, unless something there has taken it.
+    fn press_beside_controls(
+        &mut self,
+        _: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.default_prevented() {
+            return;
+        }
+        window.prevent_default();
+        self.pressed_place.view = self.front.map(|(node, _)| node);
+        window.focus(&self.pressed_place.focus, cx);
+        cx.notify();
+    }
+
+    /// What has the focus after a press on `view`, or on the panel, if that was the last one.
+    pub(crate) fn pressed_place(&self, view: Option<NodeId>) -> Option<Div> {
+        let place = &self.pressed_place;
+        (place.view == view).then(|| div().absolute().size_0().track_focus(&place.focus))
+    }
+
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "a"
             && event.keystroke.modifiers == Modifiers::secondary_key(cx)
@@ -271,6 +313,10 @@ impl SceneView {
             return;
         }
         if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if self.pressed_place.focus.is_focused(window) {
+            // On the web the page has the focus then, and not the scene.
             return;
         }
         let pager = self.first_pager();

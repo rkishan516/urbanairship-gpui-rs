@@ -345,13 +345,12 @@ fn a_page_that_hears_of_gestures_keeps_every_drag(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn text_in_a_banner_can_be_copied_while_the_app_has_the_focus(cx: &mut TestAppContext) {
+fn text_in_a_banner_can_be_copied(cx: &mut TestAppContext) {
     let view = column(vec![label("Banner one"), label("Banner two")]);
     let look = json!({ "swipe_to_dismiss": true });
     let mut scene = Scene::settled(cx, layout(&banner("top", look, view)));
     let selected = select(&mut scene, ("Banner two", 3), ("Banner one", 7));
     assert_eq!(selected, "one\nBan");
-    assert_eq!(scene.focused(), "Host");
     // It did not follow the pointer.
     assert!(!scene.is_dismissed());
     scene.click("host");

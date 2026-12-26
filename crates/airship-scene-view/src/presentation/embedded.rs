@@ -58,6 +58,7 @@ impl SceneView {
         let panel = self
             .draw_panel(panel, window, cx)
             .track_focus(&self.focus)
+            .on_any_mouse_down(cx.listener(Self::press_beside_controls))
             .on_key_down(cx.listener(Self::press_key));
         let (left, right) = style::left_and_right(placement.margin, is_rtl);
         let panel = panel

@@ -410,6 +410,7 @@ impl SceneView {
             })
             .when(is_required(view), require)
             .when_some(frame.level, |element, level| element.aria_level(level))
+            .children(self.pressed_place(Some(view.id)))
             .children(cover)
             .children(frame.children);
         round_clip(element)

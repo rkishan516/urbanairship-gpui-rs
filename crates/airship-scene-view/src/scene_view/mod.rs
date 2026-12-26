@@ -41,7 +41,7 @@ use crate::draw::{
 use crate::event::SceneViewEvent;
 use crate::host_style::HostStyle;
 use crate::paint_order::PaintOrder;
-use crate::presentation::{BannerMotion, exit_duration};
+use crate::presentation::{BannerMotion, PressedPlace, exit_duration};
 use crate::services::SceneServices;
 
 /// How a scene starts.
@@ -111,6 +111,7 @@ pub struct SceneView {
     /// The view in front where the left button just went down or came up, and
     /// what it is to a pager. In a browser it is the target of the event.
     pub(crate) front: Option<(NodeId, Under)>,
+    pub(crate) pressed_place: PressedPlace,
     /// What `front` was where the press began that the last release ended.
     pressed: Option<(NodeId, Under)>,
     /// Whether a view has kept the click that the last release was from all that it is in.
@@ -195,6 +196,7 @@ impl SceneView {
             banner: BannerMotion::default(),
             is_press_taken: false,
             front: None,
+            pressed_place: PressedPlace::new(cx),
             pressed: None,
             is_click_kept: false,
             last_clicks: HashMap::new(),
