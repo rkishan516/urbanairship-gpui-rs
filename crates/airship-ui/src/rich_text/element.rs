@@ -158,11 +158,9 @@ impl RichTextElement {
                 run(&base, &span.style, spacing, start..end, *link, window)
             })
             .collect();
-        let plain = run(&base, &SpanStyle::default(), spacing, 0..0, None, window);
-        let line_height = plain.line_height;
-        let baseline = plain.baseline(window);
+        let block = run(&base, &SpanStyle::default(), spacing, 0..0, None, window);
         if runs.is_empty() {
-            runs.push(plain);
+            runs.push(block.clone());
         }
         Source {
             text: self.text.clone(),
@@ -173,9 +171,8 @@ impl RichTextElement {
                 joined(&self.text)
             },
             runs,
+            block,
             marks: self.marks(base.background_color),
-            line_height,
-            baseline,
             longest_word: OnceCell::new(),
         }
     }

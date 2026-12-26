@@ -261,6 +261,50 @@ fn a_tab_ends_at_the_stops_of_a_browser() {
     cx.quit();
 }
 
+#[test]
+fn the_stops_of_a_tab_are_those_of_its_block() {
+    let mut cx = directwrite();
+    let of_size = |size: f32| SpanStyle {
+        size: Some(px(size)),
+        ..Default::default()
+    };
+    let other_font = SpanStyle {
+        font_family: Some("Arial".into()),
+        bold: true,
+        ..Default::default()
+    };
+    for (block, style, wanted) in [
+        (16., of_size(12.), 32.),
+        (16., of_size(32.), 32.),
+        (16., other_font, 32.),
+        (32., of_size(16.), 64.),
+    ] {
+        let drawn = DrawnText::default();
+        let shown = drawn.clone();
+        let name = format!("{block} {style:?}");
+        crate::stage(
+            &mut cx,
+            |_, _| (style, px(block), shown),
+            |(style, block, shown), _, _| {
+                let plain = SpanStyle::default();
+                let spans = [("a", &plain), ("\t", &*style), ("b", &plain)];
+                let spans = spans.map(|(text, style)| TextSpan::new(text, style.clone()));
+                let area = div().font_family("Times New Roman").text_size(*block);
+                let text = RichText::new("text", spans).track_text(shown);
+                area.child(text).into_any_element()
+            },
+        );
+        let is_behind = |x: &i32| {
+            let place = drawn.place_at(point(px(*x as f32 / 8.), px(5.)));
+            place.and_then(|it| it.under) == Some(2)
+        };
+        let left = (0..1200).find(is_behind).map(|x| x as f32 / 8.);
+        let is_near = left.is_some_and(|it| (it - wanted).abs() < 0.3);
+        assert!(is_near, "{name}: {left:?} for {wanted}");
+    }
+    cx.quit();
+}
+
 /// The rows of the prose in a box of this width.
 fn rows(cx: &mut TestAppContext, width: f32) -> Vec<&'static str> {
     let text = Text {

@@ -99,10 +99,9 @@ pub(super) struct Source {
     /// The parts without letter spacing.
     pub(super) joined: Vec<Range<usize>>,
     pub(super) runs: Vec<Run>,
+    /// The style of the paragraph itself, as an empty run.
+    pub(super) block: Run,
     pub(super) marks: Vec<(Range<usize>, Mark)>,
-    /// How high a row without any style of its own is, and where its baseline is.
-    pub(super) line_height: Pixels,
-    pub(super) baseline: Pixels,
     pub(super) longest_word: OnceCell<Pixels>,
 }
 
@@ -241,7 +240,7 @@ impl Flow {
     ) -> Self {
         let Size { width, height } = area;
         let fitting =
-            height.map(|it| ((it + HEIGHT_TOLERANCE) / source.line_height).max(1.) as usize);
+            height.map(|it| ((it + HEIGHT_TOLERANCE) / source.block.line_height).max(1.) as usize);
         let max_lines = fitting.into_iter().chain(max_lines).min();
         let max_lines = max_lines.unwrap_or(usize::MAX);
         let mut broken = Vec::new();
@@ -300,7 +299,8 @@ impl Flow {
                 if first.raise == px(0.) {
                     (px(0.), first.line_height)
                 } else {
-                    (source.baseline, source.line_height - source.baseline)
+                    let baseline = source.block.baseline(window);
+                    (baseline, source.block.line_height - baseline)
                 }
             });
         let height = baseline + below;
@@ -562,7 +562,7 @@ impl Source {
             (length - length.round()).abs() < 0.001
         };
         let mut level = self.runs.iter().filter(|run| run.raise == px(0.));
-        is_whole(self.line_height) && level.all(|run| is_whole(run.line_height))
+        is_whole(self.block.line_height) && level.all(|run| is_whole(run.line_height))
     }
 
     fn run_at(&self, offset: usize) -> &Run {
@@ -660,18 +660,18 @@ impl Source {
         segments
     }
 
-    /// Makes the tabs as wide as in a browser. There is a stop every eight spaces with their letter
-    /// spacing, counted from the start of the row. One closer than half a space is left out.
+    /// Makes the tabs as wide as in a browser. There is a stop every eight spaces of the paragraph
+    /// with their letter spacing, counted from the start of the row. One closer than half a space
+    /// is left out.
     fn widen_tabs(&self, offset: Pixels, segments: &mut [Segment], window: &Window) {
         let mut in_text: Vec<_> = segments.iter_mut().collect();
         in_text.sort_by_key(|it| it.range.as_ref().map(|range| range.start));
+        let space = self.space_width(&self.block, window);
+        let step = (space + self.block.letter_spacing) * 8.;
         let mut before = offset;
         for segment in in_text {
-            let source = segment.range.clone().map(|it| (it.start, &self.text[it]));
-            if let Some((at, "\t")) = source {
-                let run = self.run_at(at);
-                let space = self.space_width(run, window);
-                let step = (space + run.letter_spacing) * 8.;
+            let source = segment.range.clone().map(|it| &self.text[it]);
+            if source == Some("\t") {
                 let mut width = px(0.);
                 if step > px(0.) {
                     width = step - before % step;
