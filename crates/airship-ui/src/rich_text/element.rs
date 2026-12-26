@@ -916,6 +916,7 @@ mod tests {
                 link_press: None,
                 selection: None,
                 focused_link: None,
+                cuts_ring: false,
                 last_layout: self.last_layout.clone(),
             };
             let row = div().flex().child(div().flex().child(text));
