@@ -538,7 +538,8 @@ impl TextLayout {
         let is_wanted = |ix: &usize| match leap {
             Leap::Row => true,
             Leap::Paragraph => self.rows[*ix].paragraph != self.rows[from].paragraph,
-            Leap::Page => ix.abs_diff(from) == page,
+            // A browser goes to the end of the text if that takes no more than a page.
+            Leap::Page => ix.abs_diff(from) == page && (1..self.rows.len() - 1).contains(ix),
         };
         let (row, end) = if down {
             let mut below = from + 1..self.rows.len();

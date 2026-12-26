@@ -3,8 +3,8 @@
 
 use airship_ui::{FocusScope, ScrollArea, ScrollState, ScrollbarWidth, TextInput, TextInputEvent};
 use gpui::{
-    AppContext, Axis, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement, Modifiers,
-    ParentElement, Styled, TestAppContext, VisualTestContext, div, point, px,
+    AppContext, Axis, Bounds, ClipboardItem, Entity, EntityInputHandler, Focusable, IntoElement,
+    Modifiers, ParentElement, Styled, TestAppContext, VisualTestContext, div, point, px,
 };
 
 use crate::stage;
@@ -324,9 +324,8 @@ fn a_field_that_scrolls_itself_does_so_first() {
     let (page, cx) = page(&mut cx, true, [200., 90.], ROWS);
     let mut wrong = Vec::new();
     let letter = |cx: &mut VisualTestContext| cx.simulate_input("x");
-    // Edge scrolls the field to the end of the letters, 2 px before the end of the row, and so
-    // the area 2 px further.
-    for (from, to) in [(100., 288.), (200., 288.), (300., 300.), (480., 461.)] {
+    // The field shows the last row but for the 2 px below its letters.
+    for (from, to) in [(100., 290.), (200., 290.), (300., 300.), (480., 463.)] {
         cx.simulate_keystrokes("ctrl-end");
         wrong.push(page.check("the last row", down(from, to), cx, letter));
     }
@@ -410,4 +409,122 @@ fn an_area_beside_a_field_stays() {
         cx.run_until_parked();
         assert_eq!(page.gone(), [from, 0., from]);
     }
+}
+
+/// The height of a field with 20 rows of six letters, the row of its caret, which is at the top
+/// where it can be, and a key. Then where the caret is in Edge, how far the field has scrolled,
+/// and how far the area around it, which was at 350 px.
+const PAGES: &str = "\
+62 1 pagedown 16 61 400
+62 1 shift-pagedown 16 31 350
+62 1 pageup 0 1 400
+62 1 shift-pageup 0 1 350
+62 2 pagedown 23 91 400
+62 2 shift-pagedown 23 61 350
+62 2 pageup 9 31 400
+62 2 shift-pageup 9 31 350
+62 17 pagedown 128 538 403
+62 17 shift-pagedown 128 511 350
+62 17 pageup 114 481 400
+62 17 shift-pageup 114 481 350
+62 18 pagedown 139 538 433
+62 18 shift-pagedown 139 538 350
+62 18 pageup 121 511 400
+62 18 shift-pageup 121 511 350
+140 0 pagedown 30 121 400
+140 0 shift-pagedown 30 8 350
+140 0 pageup 0 1 400
+140 0 shift-pageup 0 1 350
+140 4 pagedown 58 241 400
+140 4 shift-pagedown 58 128 350
+140 4 pageup 0 1 400
+140 4 shift-pageup 0 1 350
+140 6 pagedown 72 301 400
+140 6 shift-pagedown 72 188 350
+140 6 pageup 16 61 400
+140 6 shift-pageup 16 61 350
+140 15 pagedown 139 460 511
+140 15 shift-pagedown 139 458 350
+140 15 pageup 79 331 400
+140 15 shift-pageup 79 331 350
+140 19 pagedown 139 460 511
+140 19 shift-pagedown 139 460 350
+140 19 pageup 107 451 400
+140 19 shift-pageup 107 451 350
+104 3 pagedown 44 181 400
+104 3 shift-pagedown 44 104 350
+104 3 pageup 0 1 400
+104 3 shift-pageup 0 1 350
+104 4 pagedown 51 211 400
+104 4 shift-pagedown 51 134 350
+104 4 pageup 9 31 400
+104 4 shift-pageup 9 31 350
+104 15 pagedown 128 496 445
+104 15 shift-pagedown 128 464 350
+104 15 pageup 86 361 400
+104 15 shift-pageup 86 361 350
+104 16 pagedown 139 496 475
+104 16 shift-pagedown 139 494 350
+104 16 pageup 93 391 400
+104 16 shift-pageup 93 391 350
+200 4 pagedown 65 271 400
+200 4 shift-pagedown 65 121 377
+200 4 pageup 0 1 400
+200 4 shift-pageup 0 1 350
+200 6 pagedown 79 331 400
+200 6 shift-pagedown 79 181 377
+200 6 pageup 9 31 400
+200 6 shift-pageup 9 31 350
+200 10 pagedown 107 400 451
+200 10 shift-pagedown 107 301 377
+200 10 pageup 37 151 400
+200 10 shift-pageup 37 151 350
+200 15 pagedown 139 400 571
+200 15 shift-pagedown 139 400 398
+200 15 pageup 72 301 400
+200 15 shift-pageup 72 301 350
+200 19 pagedown 139 400 571
+200 19 shift-pagedown 139 400 398
+200 19 pageup 100 400 421
+200 19 shift-pageup 100 400 350";
+
+#[test]
+fn a_page_key_goes_as_far_as_in_edge_and_shows_the_caret_there() {
+    let mut cx = crate::kerning::directwrite();
+    let rows: Vec<String> = (0..20).map(|row| format!("row {row:02}")).collect();
+    let mut wrong = Vec::new();
+    let (page, cx) = page(&mut cx, true, [200., 90.], &rows.join("\n"));
+    for line in PAGES.lines() {
+        let [height, row, key, wanted @ ..] = &line.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("a line without a key: {line}");
+        };
+        let height = height.parse().expect("a height");
+        page.input.update(cx, |input, cx| {
+            input.set_style(move |style| style.flex_none().h(px(height)), cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-end home right right");
+        for _ in row.parse().expect("a row")..19 {
+            cx.simulate_keystrokes("up");
+        }
+        page.scroll_to([350., 0., OUTER], cx);
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        let area = page.gone()[0];
+        let (caret, y) = page.input.update_in(cx, |input, window, cx| {
+            let selection = input.selected_text_range(true, window, cx);
+            let selection = selection.expect("a caret");
+            let caret = if selection.reversed {
+                selection.range.start
+            } else {
+                selection.range.end
+            };
+            let bounds = input.bounds_for_range(caret..caret, Bounds::default(), window, cx);
+            (caret, bounds.expect("the place of the caret").top())
+        });
+        let field = (caret / 7) as f32 * 30. - y.as_f32();
+        let place = [caret.to_string(), field.to_string(), area.to_string()];
+        wrong.push((place != *wanted).then(|| format!("{line}: {place:?}")));
+    }
+    report(wrong);
 }

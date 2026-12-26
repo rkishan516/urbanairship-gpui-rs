@@ -10,6 +10,8 @@ use gpui::{
 use crate::stage;
 
 const LINE: f32 = 20.;
+/// How far the caret is below the top of its row. A field shows the caret and not the row.
+const ABOVE: f32 = 3.5;
 
 struct Form {
     input: Entity<TextInput>,
@@ -193,12 +195,12 @@ fn control_with_up_and_down_moves_by_paragraph(cx: &mut TestAppContext) {
 #[gpui::test]
 fn page_keys_move_the_caret_by_what_the_field_shows(cx: &mut TestAppContext) {
     let (input, cx) = full(cx);
-    // Two of the three rows that show, and the row of the caret goes to the top.
+    // Two of the three rows that show, and the caret goes to the top.
     for (key, caret, gone) in [
-        ("pagedown", 4, 45.),
-        ("pagedown", 8, 85.),
-        ("pageup", 4, 45.),
-        ("pageup", 0, 5.),
+        ("pagedown", 4, 45. + ABOVE),
+        ("pagedown", 8, 85. + ABOVE),
+        ("pageup", 4, 45. + ABOVE),
+        ("pageup", 0, 5. + ABOVE),
     ] {
         cx.simulate_keystrokes(key);
         assert_eq!(selection(&input, cx), [caret, caret], "{key}");
@@ -712,7 +714,7 @@ fn a_fixed_height_scrolls_to_the_caret(cx: &mut TestAppContext) {
     for _ in 0..9 {
         cx.simulate_keystrokes("enter");
     }
-    assert_eq!(boundary(&input, 9, cx).y, px(50.));
+    assert_eq!(boundary(&input, 9, cx).y, px(50. + ABOVE));
 }
 
 #[gpui::test]
@@ -1017,19 +1019,23 @@ fn a_wide_letter_shows_until_its_end_has_left_the_field() {
 #[gpui::test]
 fn the_bar_scrolls_the_text_and_leaves_the_caret(cx: &mut TestAppContext) {
     let (input, cx) = full(cx);
-    assert_eq!(scrolled(&input, cx), 5., "the caret needs no more room");
+    assert_eq!(
+        scrolled(&input, cx),
+        5. + ABOVE,
+        "the caret needs no more room"
+    );
     cx.update(|window, cx| window.blur(cx));
     let press = |x: f32, y: f32, cx: &mut VisualTestContext| {
         cx.simulate_click(point(px(x), px(y)), Modifiers::none());
     };
     press(192., 55., cx);
-    assert_eq!(scrolled(&input, cx), 45.);
+    assert_eq!(scrolled(&input, cx), 45. + ABOVE);
     cx.update(|window, cx| {
         let has_focus = input.focus_handle(cx).is_focused(window);
         assert!(has_focus, "a press on the bar is a press in the field");
     });
     press(192., 5., cx);
-    assert_eq!(scrolled(&input, cx), 5.);
+    assert_eq!(scrolled(&input, cx), 5. + ABOVE);
 
     let at = |y: f32| point(px(192.), px(y));
     cx.simulate_mouse_down(at(25.), MouseButton::Left, Modifiers::none());
@@ -1038,10 +1044,18 @@ fn the_bar_scrolls_the_text_and_leaves_the_caret(cx: &mut TestAppContext) {
     assert_eq!(scrolled(&input, cx), 12. * LINE + 10. - 60.);
     cx.simulate_input("x");
     assert!(text(&input, cx).starts_with("x0\n"));
-    assert_eq!(scrolled(&input, cx), 5., "typing brings the caret back");
+    assert_eq!(
+        scrolled(&input, cx),
+        5. + ABOVE,
+        "typing brings the caret back"
+    );
 
     input.update(cx, |input, cx| input.set_disabled(true, cx));
     settle(cx);
     press(192., 55., cx);
-    assert_eq!(scrolled(&input, cx), 45., "a disabled field scrolls too");
+    assert_eq!(
+        scrolled(&input, cx),
+        45. + ABOVE,
+        "a disabled field scrolls too"
+    );
 }

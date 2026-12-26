@@ -190,16 +190,16 @@ impl Element for TextElement {
             (layout, hint) = lay_out(view.size.width);
         }
         let range = height(&layout, &hint) - view.size.height;
-        let line_height = row_height(window);
+        let (above, caret_height) = caret_in_row(text.baseline, window);
         let (scroll, rows, caret, reveal) = self.0.update(cx, |input, _| {
             let caret = layout.position(input.caret());
             let reveal = input.reveal.take();
             if is_multi_line {
                 input.rows.measured(frame.size.height, range);
                 if let Some(reveal) = reveal {
-                    let top = view.top() - frame.top() + caret.y;
+                    let top = view.top() - frame.top() + caret.y + above;
                     let height = match reveal {
-                        Reveal::InField | Reveal::Nearest => line_height,
+                        Reveal::InField | Reveal::Nearest => caret_height,
                         Reveal::AtTop => frame.size.height,
                     };
                     input.rows.reveal(top, top + height);
@@ -218,9 +218,8 @@ impl Element for TextElement {
             (input.scroll(), input.rows.clone(), caret, reveal)
         });
         if let Some(reveal @ (Reveal::Nearest | Reveal::AtTop)) = reveal.filter(|_| is_focused) {
-            let (above, height) = caret_in_row(text.baseline, window);
             let at = view.origin - scroll + caret + point(px(0.), above);
-            let bounds = Bounds::new(at, size(CARET_WIDTH, height));
+            let bounds = Bounds::new(at, size(CARET_WIDTH, caret_height));
             let at_top = matches!(reveal, Reveal::AtTop);
             show_caret(WantedCaret { bounds, at_top }, cx);
         }
