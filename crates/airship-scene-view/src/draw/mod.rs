@@ -285,6 +285,13 @@ impl SceneView {
         }
     }
 
+    /// Whether `view` has a border, background or shadow.
+    fn has_look(&self, view: &View) -> bool {
+        self.fill(view).is_some()
+            || self.line(view).is_some()
+            || self.state.shadow(view.id).is_some()
+    }
+
     /// Gives `element` the size, border, background and shadow of `view`.
     fn dress<E: Styled>(&self, element: E, view: &View, slot: Slot) -> E {
         self.with_look(slot.apply(element), view, self.corners(view, slot))

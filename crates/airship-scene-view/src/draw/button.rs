@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, StyleRefinement, Window, div, prelude::*, px, wh
 use super::label::WordsOf;
 use super::{Frame, Name, hugs};
 use crate::scene_view::SceneView;
-use crate::style::Slot;
+use crate::style::{SQUARE, Slot};
 
 /// The room around the text of a button that is as large as its text.
 const PADDING: f32 = 12.;
@@ -135,8 +135,23 @@ impl SceneView {
         if content.appearance.alignment.is_none() {
             layout = layout.justify_center().text_center();
         }
-        frame.layout = padded(layout);
         frame.name = Name::Else(self.plain(view.id, &content, &text));
-        frame.children = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
+        let words = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
+        if !self.has_look(view) {
+            frame.layout = padded(layout);
+            frame.children = words;
+            return;
+        }
+        // The look is that of the box of the words, inside the room around them.
+        let mut area = div().children(words);
+        area.style().refine(&layout);
+        let is_inset = hugs(slot.width) || hugs(slot.height);
+        let inside = if is_inset {
+            inside.with_corners(SQUARE)
+        } else {
+            inside
+        };
+        frame.layout = padded(frame.layout.clone());
+        frame.children = vec![self.dress(area, view, inside).into_any_element()];
     }
 }
