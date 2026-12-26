@@ -617,6 +617,7 @@ fn a_press_hits_an_arc_with_its_whole_pixel(cx: &mut TestAppContext) {
         let own = scene.at("go");
         scene.reports();
         let mut hits = |inset: f32| {
+            scene.wait(0.1);
             scene.click_at(own.origin + point(px(inset), px(inset)));
             taps(&mut scene) == 1
         };

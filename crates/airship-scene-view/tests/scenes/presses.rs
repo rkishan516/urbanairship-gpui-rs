@@ -334,6 +334,7 @@ fn a_toggle_takes_presses_in_its_round_shape_and_on_its_whole_figure(cx: &mut Te
         let mut is_on = false;
         let spots = on_it.into_iter().map(|spot| (spot, true));
         for ((x, y), is_for_it) in spots.chain(beside.into_iter().map(|spot| (spot, false))) {
+            scene.wait(0.1);
             scene.click_at(start + point(px(x), px(y)));
             is_on ^= is_for_it;
             let expected = if is_on { "true" } else { "false" };

@@ -462,7 +462,11 @@ fn a_layout_in_a_button_covers_the_inner_half_of_the_ring(cx: &mut TestAppContex
     const RING: u32 = 0x101010;
     let red = || empty("#FF0000");
     let full = |view| vec![sized(json!("100%"), json!("100%"), view)];
-    let boxed = |items: Vec<serde_json::Value>| json!({ "type": "container", "items": items });
+    let boxed = |items: Vec<serde_json::Value>| {
+        let place = json!({ "position": { "horizontal": "start", "vertical": "top" } });
+        let items = items.into_iter().map(|it| merged(it, place.clone()));
+        json!({ "type": "container", "items": items.collect::<Vec<_>>() })
+    };
     let holding = |view| json!({ "type": "button_layout", "view": view });
     let stack = |kind: &str| {
         let shape = json!({ "type": "rectangle", "color": hex("#FF0000") });
