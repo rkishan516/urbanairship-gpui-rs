@@ -152,12 +152,10 @@ fn an_opaque_border_lies_over_the_fill(cx: &mut TestAppContext) {
     assert_eq!(scene.boxes("panel", 0x0000FF), [[0., 0., 100., 60.]]);
 }
 
-/// The Web SDK shows the first two of these colours. It would show the first one in all the other
-/// cases too, where the parts of ours fade each for itself.
+/// Edge shows these colours.
 #[gpui::test]
-fn a_button_that_is_off_fades_as_one_picture_on_a_plain_view(cx: &mut TestAppContext) {
+fn a_button_that_is_off_fades_as_one_picture(cx: &mut TestAppContext) {
     const TOGETHER: u32 = 0xFF8B56;
-    const APART: u32 = 0xFF9271;
     let yellow = || empty("#FFE08A");
     let blue = |width: &str| {
         let blue = sized(json!(width), json!("100%"), empty("#0000FF"));
@@ -170,9 +168,13 @@ fn a_button_that_is_off_fades_as_one_picture_on_a_plain_view(cx: &mut TestAppCon
         ("a view", vec![yellow()], TOGETHER),
         ("a faint view", vec![blue("100%"), see_through], 0xB0457A),
         ("a layout", vec![blue("100%"), yellow()], TOGETHER),
-        ("words", vec![yellow(), label("words")], APART),
-        ("a view and half of one", vec![yellow(), blue("50%")], APART),
-        ("round corners", vec![round], APART),
+        ("words", vec![yellow(), label("words")], TOGETHER),
+        (
+            "a view and half of one",
+            vec![yellow(), blue("50%")],
+            TOGETHER,
+        ),
+        ("round corners", vec![round], TOGETHER),
     ] {
         let red = sized(json!(20), json!(20), empty("#FF0000"));
         let end = json!({ "position": { "horizontal": "end", "vertical": "center" } });
@@ -186,6 +188,38 @@ fn a_button_that_is_off_fades_as_one_picture_on_a_plain_view(cx: &mut TestAppCon
         let corner = scene.at("go").origin;
         let shown = scene.color_at(corner + point(px(90.), px(30.)));
         assert_eq!(format!("{shown:06X}"), format!("{expected:06X}"), "{case}");
+    }
+}
+
+/// In Edge a picture without see-through pixels hides the fill of its button, and both fade together
+/// over the words below. The picture covers the right part of the button here.
+#[gpui::test]
+fn a_picture_hides_the_fill_of_a_button_that_is_off(cx: &mut TestAppContext) {
+    let picture = json!({ "type": "media", "media_type": "image", "media_fit": "center_crop",
+        "url": "https://example.com/a.png" });
+    let end = json!({ "position": { "horizontal": "end", "vertical": "center" } });
+    let picture = merged(sized(json!(40), json!(40), picture), end);
+    for border in [
+        json!({}),
+        json!({ "stroke_width": 4, "stroke_color": hex("#FFFFFF"), "radius": 9 }),
+    ] {
+        let go = off(json!({
+            "type": "button_layout", "identifier": "go", "background_color": hex("#FFFFFF"),
+            "border": border,
+            "view": { "type": "container", "items": [picture.clone()] },
+        }));
+        let below = vec![empty("#FFE08A"), label("words"), go];
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&on_page(below)));
+        let corner = scene.at("go").origin;
+        let at = |x: f32, y: f32| corner + point(px(x), px(y));
+        assert!(scene.shows_picture_at(at(75., 30.)));
+        let shown = [at(20., 50.), at(75., 5.), at(75., 30.)].map(|at| scene.color_at(at));
+        assert_eq!(
+            shown.map(|it| format!("{it:06X}")),
+            ["FFECB6", "FFECB6", "FFE08A"],
+            "{border}"
+        );
     }
 }
 

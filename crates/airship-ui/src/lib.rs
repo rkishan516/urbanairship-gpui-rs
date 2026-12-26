@@ -8,6 +8,7 @@
 mod bidi;
 mod button;
 mod color;
+mod covers;
 mod focus;
 mod focus_ring;
 mod font_features;

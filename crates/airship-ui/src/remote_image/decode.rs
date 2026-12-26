@@ -33,6 +33,8 @@ pub struct LoadedImage {
     pub(super) copies: Copies,
     /// The size at which one image pixel is one logical pixel.
     pub(super) natural_size: Size<Pixels>,
+    /// Whether nothing shows through it.
+    pub(super) is_opaque: bool,
     /// How many [`RemoteImage`](super::RemoteImage)s draw it.
     pub(super) shown: Arc<AtomicUsize>,
 }
@@ -56,9 +58,16 @@ impl LoadedImage {
     }
 
     pub(super) fn new(copies: Copies, natural_size: Size<Pixels>) -> Self {
+        let picture = copies.largest();
+        let mut frames = (0..picture.frame_count()).filter_map(|frame| picture.as_bytes(frame));
+        let is_opaque = frames.all(|pixels| {
+            let mut pixels = pixels.as_chunks::<4>().0.iter();
+            pixels.all(|[.., alpha]| *alpha == u8::MAX)
+        });
         Self {
             copies,
             natural_size,
+            is_opaque,
             shown: Arc::default(),
         }
     }
