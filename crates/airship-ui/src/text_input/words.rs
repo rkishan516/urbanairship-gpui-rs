@@ -36,15 +36,20 @@ fn joins(before: &str, sign: &str, after: &str) -> bool {
     }
 }
 
+/// Whether `grapheme` is a direction mark. It belongs to the word or the sign before it.
+fn is_mark(grapheme: &str) -> bool {
+    matches!(grapheme, "\u{200e}" | "\u{200f}")
+}
+
 /// Runs of one class.
 fn runs(text: &str) -> Vec<(Range<usize>, Class)> {
     let mut runs: Vec<(Range<usize>, Class)> = Vec::new();
     for (start, grapheme) in text.grapheme_indices(true) {
         let end = start + grapheme.len();
-        let class = if joins(&text[..start], grapheme, &text[end..]) {
-            Class::Word
-        } else {
-            Class::of(grapheme)
+        let class = match runs.last() {
+            Some(&(_, before @ (Class::Word | Class::Sign))) if is_mark(grapheme) => before,
+            _ if joins(&text[..start], grapheme, &text[end..]) => Class::Word,
+            _ => Class::of(grapheme),
         };
         match runs.last_mut() {
             Some((run, of))
@@ -87,13 +92,42 @@ pub(super) fn next(text: &str, offset: usize) -> usize {
     }
 }
 
-/// The start of the word or run of signs before `offset`.
+/// The start of the word or run of signs before `offset`. The start of a line is a stop that the
+/// key does not leave, unless the line is empty.
 pub(super) fn previous(text: &str, offset: usize) -> usize {
-    parts(text)
-        .take_while(|(part, _)| part.start < offset)
+    let line = text[..offset].rfind('\n').map_or(0, |ix| ix + 1);
+    if line == offset {
+        let is_empty = text[offset..].is_empty() || text[offset..].starts_with('\n');
+        return if is_empty {
+            offset.saturating_sub(1)
+        } else {
+            offset
+        };
+    }
+    parts(&text[line..])
+        .take_while(|(part, _)| line + part.start < offset)
         .filter(|(_, class)| matches!(class, Class::Word | Class::Sign))
         .last()
-        .map_or(0, |(part, _)| part.start)
+        .map_or(line, |(part, _)| line + part.start)
+}
+
+/// The words of a line and what is between them, as a double click takes them.
+pub(super) fn units(line: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    line.split_word_bound_indices().flat_map(move |(ix, word)| {
+        let end = ix + word.len();
+        let mut start = ix;
+        let mut units = Vec::new();
+        for (sign, text) in word.match_indices(['.', ':']) {
+            let sign = ix + sign..ix + sign + text.len();
+            if !joins(&line[..sign.start], text, &line[sign.end..]) {
+                units.extend([start..sign.start, sign.clone()]);
+                start = sign.end;
+            }
+        }
+        units.push(start..end);
+        units.retain(|unit| !unit.is_empty());
+        units
+    })
 }
 
 /// The end of the word after `offset`, where the word key goes on macOS and Linux.
@@ -173,7 +207,37 @@ mod tests {
             assert_eq!(stops(&text, 0, next), marks, "{marked:?}");
         }
         assert_eq!(stops("  ab \"c d\"  ", 12, previous), [9, 8, 6, 5, 2, 0]);
-        // A browser stays at the start of a line. Here the key goes on.
-        assert_eq!(stops("ab cd\n\n  ef", 11, previous), [9, 3, 0]);
+        // The key stays at the start of a line that has text.
+        let table: [(&str, usize, &[usize]); 5] = [
+            ("ab cd\n\n  ef", 11, &[9, 7]),
+            ("ab\n\ncd", 6, &[4]),
+            ("ab\n\ncd", 3, &[2, 0]),
+            ("a\tb\n\tc\nd", 7, &[]),
+            ("a\tb\n\tc\nd", 6, &[5, 4]),
+        ];
+        for (text, start, marks) in table {
+            assert_eq!(stops(text, start, previous), marks, "{text:?} from {start}");
+        }
+    }
+
+    #[test]
+    fn a_direction_mark_belongs_to_what_is_before_it() {
+        let text = "ab\u{200f} (c)\u{200e} d";
+        assert_eq!(stops(text, 0, next), [6, 7, 8, 13, 14]);
+        assert_eq!(stops(text, 14, previous), [13, 8, 7, 6, 0]);
+    }
+
+    #[test]
+    fn a_double_click_takes_the_words_of_a_browser() {
+        // Measured in Edge 159 on Windows. A mark is an end of what a double click takes.
+        let table = [
+            "a|.|b| |a|:|b| |1|:|2| |3.14| |1,5| |1;2",
+            "a|.|.|b| |x|.|y|.|z| |a_b| |x's| |a\u{b7}b| |\u{5d4}\"\u{5e8}",
+        ];
+        for marked in table {
+            let (text, marks) = unmarked(marked);
+            let ends: Vec<usize> = units(&text).map(|unit| unit.end).collect();
+            assert_eq!(ends, marks, "{marked}");
+        }
     }
 }

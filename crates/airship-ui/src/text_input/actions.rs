@@ -273,7 +273,12 @@ impl TextInput {
         let mut range = self.buffer.selection();
         let mut edit = Edit::Whole;
         if range.is_empty() {
-            let target = self.target(*motion).offset;
+            let caret = self.buffer.cursor();
+            let mut target = self.target(*motion).offset;
+            if *motion == Motion::WordLeft && target == caret {
+                // The word key stays at the start of a line, but this one takes the newline.
+                target = self.buffer.previous_grapheme(caret);
+            }
             range = range.start.min(target)..range.end.max(target);
             edit = Edit::Deleting;
         }

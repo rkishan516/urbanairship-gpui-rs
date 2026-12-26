@@ -2,6 +2,8 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::words;
+
 const UNDO_LIMIT: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,17 +282,17 @@ impl Buffer {
         if line.is_empty() && offset > 0 {
             return offset - 1..offset;
         }
-        self.text[line.clone()]
-            .split_word_bound_indices()
-            .map(|(ix, word)| line.start + ix..line.start + ix + word.len())
+        words::units(&self.text[line.clone()])
+            .map(|unit| line.start + unit.start..line.start + unit.end)
             .take_while(|word| word.start <= offset)
             .last()
             .unwrap_or(offset..offset)
     }
 
-    /// The end of the blanks that follow `word` on its line.
+    /// The end of the blanks that follow `word` on the line it ends on, which for a newline is
+    /// the next one.
     pub(super) fn blanks_after(&self, word: &Range<usize>) -> usize {
-        let line = self.line_at(word.start);
+        let line = self.line_at(word.end);
         let rest = self.text.get(word.end..line.end).unwrap_or_default();
         word.end + rest.len() - rest.trim_start().len()
     }
