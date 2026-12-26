@@ -183,7 +183,9 @@ struct Plan {
     paddings: HashMap<usize, Sides>,
     measured: RefCell<HashMap<NodeId, Rc<Measured>>>,
     /// What GPUI said about the leaves in this frame.
-    wishes: RefCell<HashMap<usize, Wish>>,
+    leasts: RefCell<HashMap<usize, f32>>,
+    /// The sizes of the leaves whose rows do not break.
+    mosts: RefCell<HashMap<usize, Size<f32>>>,
     heights: RefCell<HashMap<(usize, u32), f32>>,
     in_one_row: RefCell<HashSet<NodeId>>,
     has_lines: bool,
@@ -212,7 +214,8 @@ impl Plan {
             outers: std::mem::take(&mut web.outers),
             outer_heights: RefCell::default(),
             measured: RefCell::default(),
-            wishes: RefCell::default(),
+            leasts: RefCell::default(),
+            mosts: RefCell::default(),
             heights: RefCell::default(),
             in_one_row: RefCell::default(),
             has_lines: web.has_lines,
@@ -304,36 +307,51 @@ impl Gauge<'_> {
     }
 }
 
-impl Measure for Gauge<'_> {
-    fn wish(&mut self, leaf: usize) -> Wish {
-        if let Some(known) = self.plan.wishes.borrow().get(&leaf) {
+impl Gauge<'_> {
+    /// How large a leaf is without its padding when nothing breaks its rows.
+    fn most(&mut self, leaf: usize) -> Size<f32> {
+        if let Some(known) = self.plan.mosts.borrow().get(&leaf) {
             return *known;
         }
-        if self
-            .plan
-            .leaves
-            .get(&leaf)
-            .is_some_and(|it| it.drawing.is_some())
-        {
-            return Wish {
-                least: 0.,
-                most: DRAWING,
+        let padding = self.plan.paddings[&leaf];
+        let whole = self.measure(leaf, AvailableSpace::MaxContent);
+        let most = size(
+            (whole.width - padding.across()).max(0.),
+            (whole.height - padding.down()).max(0.),
+        );
+        self.plan.mosts.borrow_mut().insert(leaf, most);
+        most
+    }
+}
+
+impl Measure for Gauge<'_> {
+    fn wish(&mut self, leaf: usize, wish: Wish) -> f32 {
+        let known = self.plan.leaves.get(&leaf);
+        if known.is_some_and(|it| it.drawing.is_some()) {
+            return match wish {
+                Wish::Least => 0.,
+                Wish::Most => DRAWING,
             };
         }
-        let edges = self.plan.paddings[&leaf].across();
-        let known = self.plan.leaves.get(&leaf);
+        if wish == Wish::Most {
+            return self.most(leaf).width;
+        }
+        if let Some(least) = self.plan.leasts.borrow().get(&leaf) {
+            return *least;
+        }
         let is_field = known.is_some_and(|it| it.is_field);
         let has_one_row = known.is_some_and(|it| self.plan.in_one_row.borrow().contains(&it.node));
-        let mut width = |room| (self.measure(leaf, room).width - edges).max(0.);
-        let most = width(AvailableSpace::MaxContent);
         let least = match (is_field, has_one_row) {
             (true, _) => 0.,
-            (_, true) => most,
-            _ => width(AvailableSpace::MinContent).min(most),
+            (_, true) => self.most(leaf).width,
+            _ => {
+                let width = self.measure(leaf, AvailableSpace::MinContent).width;
+                let edges = self.plan.paddings[&leaf].across();
+                (width - edges).max(0.).min(self.most(leaf).width)
+            }
         };
-        let wish = Wish { least, most };
-        self.plan.wishes.borrow_mut().insert(leaf, wish);
-        wish
+        self.plan.leasts.borrow_mut().insert(leaf, least);
+        least
     }
 
     fn height(&mut self, leaf: usize, width: f32) -> f32 {
@@ -346,8 +364,12 @@ impl Measure for Gauge<'_> {
         }
         let padding = self.plan.paddings[&leaf];
         let room = AvailableSpace::Definite(px(width + padding.across()));
-        let height = self.measure(leaf, room).height - padding.down();
-        let height = height.max(0.);
+        let is_words = self.plan.leaves.get(&leaf).is_some_and(|it| it.is_words);
+        let most = self.plan.mosts.borrow().get(&leaf).copied();
+        let height = match most.filter(|most| is_words && most.width <= width) {
+            Some(most) => most.height,
+            None => (self.measure(leaf, room).height - padding.down()).max(0.),
+        };
         self.plan.heights.borrow_mut().insert(key, height);
         height
     }
@@ -392,7 +414,7 @@ impl SceneView {
         let Some((id, Current { plan, around })) = place else {
             return self.draw_laid_out(view, slot, window, cx);
         };
-        let told = plan.leaves.values().find(|leaf| leaf.node == view.id);
+        let told = plan.leaves.get(&id).filter(|leaf| leaf.node == view.id);
         let slot = placed(view, slot, told.map(|leaf| leaf.told));
         if told.is_some_and(|leaf| self.has_one_row(view, slot, leaf.told)) {
             plan.in_one_row.borrow_mut().insert(view.id);
@@ -409,7 +431,7 @@ impl SceneView {
         if told.is_some()
             && let Some(shape) = self.shape_of_picture(view, cx)
         {
-            plan.web.borrow_mut().tree.layout_mut(id).width_of_height = Some(shape);
+            (plan.web.borrow_mut().tree).change(id, |own| own.width_of_height = Some(shape));
         }
         let mut content = content?;
         // A controller is the same box as its view.
@@ -922,7 +944,7 @@ impl Outermost {
         let mut wish = Size::default();
         if !self.slot.width.is_known() {
             let mut gauge = plan.gauge(window, cx);
-            let most = plan.web.borrow_mut().wish(&mut gauge).most;
+            let most = plan.web.borrow_mut().width(&mut gauge);
             self.width = self.width.min(most);
             wish.width = px(most);
         }

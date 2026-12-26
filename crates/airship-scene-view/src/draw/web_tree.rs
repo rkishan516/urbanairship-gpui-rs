@@ -150,7 +150,7 @@ enum Least {
 }
 
 impl Least {
-    fn height(&self, tree: &Tree, places: &[Place], measure: &mut dyn Measure) -> Option<f32> {
+    fn height(&self, tree: &mut Tree, places: &[Place], measure: &mut dyn Measure) -> Option<f32> {
         match self {
             Self::Any => None,
             Self::Points(height) => Some(*height),
@@ -195,6 +195,8 @@ pub struct Leaf {
     pub drawing: Option<f32>,
     /// A browser lets a field that is as wide as the box around it shrink to nothing.
     pub is_field: bool,
+    /// Words are as high in a wider room as in one that they just fit.
+    pub is_words: bool,
 }
 
 #[derive(Default)]
@@ -271,9 +273,9 @@ impl WebTree {
     }
 
     /// How wide the content wants to be.
-    pub fn wish(&mut self, measure: &mut dyn Measure) -> Wish {
+    pub fn width(&mut self, measure: &mut dyn Measure) -> f32 {
         self.start();
-        self.tree.wish(self.root, measure)
+        self.tree.wish(self.root, Wish::Most, measure)
     }
 
     fn start(&mut self) {
@@ -340,7 +342,7 @@ impl Script {
         if let Self::PartOfColumn { item, part, .. } = self
             && *part < 1.
         {
-            tree.layout_mut(*item).width = ZERO;
+            tree.change(*item, |own| own.width = ZERO);
         }
     }
 
@@ -384,30 +386,35 @@ impl Script {
                     return false;
                 }
                 let whole = rest / (1. - parts);
-                let own = tree.layout_mut(*around);
-                own.shrink = 0.;
-                let side = if is_row {
-                    &mut own.width
-                } else {
-                    &mut own.height
-                };
-                has_changed |= set(side, Length::Points(whole + edges));
+                tree.change(*around, |own| {
+                    own.shrink = 0.;
+                    let side = match is_row {
+                        true => &mut own.width,
+                        false => &mut own.height,
+                    };
+                    has_changed |= set(side, Length::Points(whole + edges));
+                });
                 for (item, part) in items {
                     if let Some(part) = part {
-                        let own = tree.layout_mut(*item);
-                        own.shrink = 0.;
-                        has_changed |= set(&mut own.basis, Length::Points(part * whole));
+                        tree.change(*item, |own| {
+                            own.shrink = 0.;
+                            has_changed |= set(&mut own.basis, Length::Points(part * whole));
+                        });
                     }
                 }
             }
             Self::PartOfColumn { item, column, part } => {
                 let inside = places[*column].width - tree.layout(*column).padding.across();
                 let width = Length::Points(inside * part);
-                has_changed |= set(&mut tree.layout_mut(*item).width, width);
+                has_changed |= tree.change(*item, |own| {
+                    set(&mut own.width, width);
+                });
             }
             Self::WidthOf { grid, around } => {
                 let inside = places[*around].width - tree.layout(*around).padding.across();
-                has_changed |= set(&mut tree.layout_mut(*grid).width, Length::Points(inside));
+                has_changed |= tree.change(*grid, |own| {
+                    set(&mut own.width, Length::Points(inside));
+                });
             }
             Self::Cells { grid, count, items } => {
                 let own = tree.layout(*grid);
@@ -415,13 +422,14 @@ impl Script {
                 let inside = places[*grid].width - own.padding.across();
                 let column = (inside - gaps) / *count as f32;
                 for (item, width) in items {
-                    let own = tree.layout_mut(*item);
-                    // The web takes a grid without any width for one that it has not measured.
-                    let most = match inside > 0. {
-                        true => (column - own.margin.across()).max(0.),
-                        false => f32::INFINITY,
-                    };
-                    has_changed |= set(&mut own.width, Length::Points(width.min(most)));
+                    has_changed |= tree.change(*item, |own| {
+                        // The web takes a grid without any width for one that it has not measured.
+                        let most = match inside > 0. {
+                            true => (column - own.margin.across()).max(0.),
+                            false => f32::INFINITY,
+                        };
+                        set(&mut own.width, Length::Points(width.min(most)));
+                    });
                 }
             }
             Self::Window { scroll, below } => {
@@ -435,10 +443,9 @@ impl Script {
                         free -= places[*next].height + tree.layout(*next).margin.down() + own.gap;
                     }
                 }
-                has_changed |= set(
-                    &mut tree.layout_mut(*scroll).max_height,
-                    Length::Points(free.max(0.).round()),
-                );
+                has_changed |= tree.change(*scroll, |own| {
+                    set(&mut own.max_height, Length::Points(free.max(0.).round()));
+                });
             }
             Self::Least { column, items, gap } => {
                 // The Web SDK asks for the height in whole pixels, and lets what is not stated go
@@ -465,7 +472,9 @@ impl Script {
                         None if is_full => Length::Auto,
                         None => Length::Points(0.),
                     };
-                    has_changed |= set(&mut tree.layout_mut(item.item).min_height, least);
+                    has_changed |= tree.change(item.item, |own| {
+                        set(&mut own.min_height, least);
+                    });
                 }
             }
         }
@@ -749,7 +758,7 @@ impl<'a> Builder<'a> {
                 self.put_in_line(content, inside);
             }
         } else if is_button(view) {
-            self.web.tree.layout_mut(id).is_in_line = true;
+            self.web.tree.change(id, |own| own.is_in_line = true);
             self.web.has_lines = true;
         }
     }
@@ -805,6 +814,7 @@ impl<'a> Builder<'a> {
                 told,
                 drawing,
                 is_field: matches!(view.kind, ViewKind::TextInput(_) | ViewKind::Dropdown(_)),
+                is_words: is_label || is_words,
             },
         );
         let id = match is_words {
