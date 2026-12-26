@@ -148,7 +148,7 @@ fn word_at(text: &str, at: usize) -> Range<usize> {
         if at < sign.start {
             return start..sign.start;
         }
-        if at < sign.end {
+        if at < sign.end || sign.end == text.len() {
             return sign;
         }
         start = sign.end;
@@ -380,6 +380,8 @@ mod tests {
             ("e.g. b:c", "e|.|g|. | |b|:|c|c"),
             ("v1.2 a.1", "v1.2 |v1.2 |v1.2 |v1.2 | |a|.|1|1"),
             ("it's", "it's|it's|it's|it's|it's"),
+            ("a.", "a|.|."),
+            ("a?!", "a|?|!|!"),
         ];
         for (text, words) in cases {
             let mut parts = parts();
