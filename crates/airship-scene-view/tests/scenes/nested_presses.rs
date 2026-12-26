@@ -495,6 +495,42 @@ fn a_key_on_a_button_that_is_off_is_for_what_it_is_in(cx: &mut TestAppContext) {
     assert_eq!(ran(&mut scene), (false, true), "on one that is in it");
 }
 
+/// In the Web SDK a container takes enter from a label button in it, but no space. A button that is
+/// a real one of the browser makes a click of both.
+#[gpui::test]
+fn a_container_leaves_space_on_a_label_button_that_is_off(cx: &mut TestAppContext) {
+    for (inner, is_native) in buttons_that_are_off(json!(["form_validation"])) {
+        let place = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+        let item = merged(sized(json!("100%"), json!("100%"), inner.clone()), place);
+        let outer = merged(
+            view("container", "outer", tapped("outer")),
+            json!({ "items": [item] }),
+        );
+        let said = |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
+        let needed = text_input("needed", "text", json!({ "required": true }));
+        let outer = list("vertical", vec![sized(json!("100%"), json!(80), outer)]);
+        let layout = with_state(form(vec![said("outer"), said("inner"), outer, needed]));
+        for key in PRESSES {
+            let mut scene = Scene::settled(cx, full(layout.clone()));
+            has_focus(&mut scene, "inner label");
+            scene.press(key);
+            let runs = is_native || key.ends_with("enter");
+            assert_eq!(ran(&mut scene), (runs, false), "{key} on {inner}");
+        }
+    }
+}
+
+/// A button for each way the Web SDK draws one, and whether that is a real one of the browser.
+fn buttons_that_are_off(enabled: Value) -> [(Value, bool); 2] {
+    let off = json!({ "enabled": enabled });
+    let words = json!({ "view": label("Inner"), "content_description": "inner label" });
+    let words = merged(words, tapped("inner"));
+    [
+        (inner_button(off.clone()), false),
+        (view("button_layout", "inner", merged(words, off)), true),
+    ]
+}
+
 /// A key on the outer one works after a click that the inner one has kept.
 #[gpui::test]
 fn a_kept_click_keeps_no_later_press(cx: &mut TestAppContext) {

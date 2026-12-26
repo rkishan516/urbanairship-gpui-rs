@@ -16,14 +16,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use airship_layout::environment::{Environment, Extent};
-use airship_layout::model::{AirshipLayout, NodeId, ViewKind};
+use airship_layout::model::{AirshipLayout, ButtonContent, NodeId, ViewKind};
 use airship_layout::report::Resolution;
 use airship_layout::scene::{SceneEffect, SceneEvent, SceneState};
 use airship_ui::{Scheme, ScrollState, focus_first, keeps_focus, pressing_key};
 use gpui::{
     AnyElement, AnyWindowHandle, App, BackgroundExecutor, ClickEvent, Context, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, Task,
-    WeakFocusHandle, Window, div,
+    Focusable, IntoElement, KeyDownEvent, KeyboardButton, MouseButton, MouseDownEvent, Render,
+    Subscription, Task, WeakFocusHandle, Window, div,
 };
 
 use clock::Clock;
@@ -391,6 +391,14 @@ impl SceneView {
         })
     }
 
+    /// Whether the Web SDK draws `node` as a button of the browser.
+    fn is_native_button(&self, node: NodeId) -> bool {
+        let view = self.state.with_parents(node).next();
+        view.is_some_and(|view| {
+            matches!(&view.kind, ViewKind::Button(it) if !matches!(it.content, ButtonContent::Label { .. }))
+        })
+    }
+
     /// A button that is off leaves enter and space to what it is in, as it leaves a click.
     pub(crate) fn pass_key_on(
         &mut self,
@@ -399,13 +407,18 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let presses = pressing_key(&event.keystroke).is_some();
-        if !presses || event.is_held || self.state.is_enabled(button) {
+        let Some(key) = pressing_key(&event.keystroke) else {
+            return;
+        };
+        if event.is_held || self.state.is_enabled(button) {
             return;
         }
+        // In the Web SDK a container takes only enter from what is in it.
+        let is_for_containers = key == KeyboardButton::Enter || self.is_native_button(button);
         let mut takers = Vec::new();
         for view in self.state.with_parents(button) {
-            if self.state.is_tappable(view.id) {
+            let is_container = matches!(view.kind, ViewKind::Container(..));
+            if self.state.is_tappable(view.id) && (is_for_containers || !is_container) {
                 takers.push(view.id);
                 if is_control(view) {
                     break;
