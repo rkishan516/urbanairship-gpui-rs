@@ -99,6 +99,10 @@ fn breaks_in_newer_rules(before: Option<char>, last: char, next: char, rest: &st
     if matches!(last, '-' | '\u{ad}' | '\u{5be}' | '\u{2010}' | '\u{2013}') {
         return before.is_some_and(is_hebrew) && is_hebrew(next);
     }
+    // The Unicode rules keep a Hebrew word and what is behind the blank after it together.
+    if last.is_whitespace() && before.is_some_and(is_hebrew) {
+        return breaks_between(last, next);
+    }
     // Between wide characters a quotation mark is a bracket.
     if matches!(last, '\u{bb}' | '\u{2019}' | '\u{201d}' | '\u{203a}') {
         return before.is_some_and(is_wide) && is_wide(next) && breaks_between('\u{300d}', next);
@@ -200,6 +204,8 @@ mod tests {
             "漢|«漢»|漢",
             "안|녕|하|세|요 |여|러|분",
             "שלום-|עולם |שלום־|עולם |א־5",
+            "טוב\u{3000}|apple |טוב\u{3000}|עולם |טוב\u{3000}.x",
+            "טוב\u{2003}|עולם |טוב\u{2003}|apple |טוב\u{a0}עולם",
             "สวัสดี|ครับ|ยินดี|ต้อนรับ",
             "ร้าน|เปิด|ทุก|วัน |Shop",
             "ខ្ញុំ|ស្រឡាញ់|ភាសាខ្មែរ",
