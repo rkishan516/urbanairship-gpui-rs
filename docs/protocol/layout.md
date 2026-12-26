@@ -400,7 +400,7 @@ The action of a screen reader runs only what it is for. Enter and space are as o
   control, a score or a `container`. A text field and a dropdown keep their repeats.
 - A button passes over a click that comes less than 100 ms after its last one, by mouse too. That click goes to
   what the button is in.
-- For 500 ms after a page of a pager came up, clicks on its pages are lost. See [How pages turn](scene-view.md).
+- For 500 ms after a page of a pager in a modal came up, clicks on its pages are lost. See [How pages turn](scene-view.md).
 - On a link in a button or toggle both keys press that control, and the link does not open. On any other link
   enter opens it and also runs what it is in. Space runs only a stack around it that has a tap handler.
 
