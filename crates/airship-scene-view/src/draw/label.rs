@@ -93,7 +93,7 @@ impl SceneView {
         } else {
             self.words_layout(&appearance, slot, cx)
         };
-        if appearance.alignment.is_none() && self.state.is_in_button(view.id) {
+        if self.takes_over_centring(view.id, &appearance) {
             frame.layout = frame.layout.text_center();
         }
         frame.words = Some(drawn);
@@ -111,6 +111,12 @@ impl SceneView {
             frame.name = Name::Inside;
         }
         self.frame(view, slot, frame, cx)
+    }
+
+    /// Whether the rows of a label or label button are centred only because of what is around it.
+    /// The words in a `<button>` are, and the Web SDK makes one of every layout to press.
+    pub(super) fn takes_over_centring(&self, label: NodeId, appearance: &TextAppearance) -> bool {
+        appearance.alignment.is_none() && self.state.is_in_pressable_layout(label)
     }
 
     /// The style of the frame of a label or button in `slot`. In one of free width the words are

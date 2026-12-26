@@ -80,20 +80,28 @@ fn rows_that_state_no_alignment_are_at_the_start(cx: &mut TestAppContext) {
     );
 }
 
+/// A browser centres the words in a button, and the Web SDK makes one of these layouts.
 #[gpui::test]
-fn rows_in_a_button_that_state_no_alignment_are_in_the_middle(cx: &mut TestAppContext) {
-    let button = json!({
-        "type": "button_layout", "identifier": "go", "view": column(vec![long(None)]),
-    });
-    let mut scene = Scene::open(cx, full(column(vec![button])));
-    let width = scene.at("panel").size.width.as_f32();
-    let rows = rows(&mut scene);
-    assert!(rows.len() > 1, "{rows:?}");
-    for (left, right) in rows {
-        assert!(
-            (left - (width - right)).abs() <= 1.,
-            "{left} to {right} of {width}"
-        );
+fn rows_in_a_layout_to_press_that_state_no_alignment_are_in_the_middle(cx: &mut TestAppContext) {
+    let button = |label| json!({ "type": "label_button", "identifier": "in", "label": label });
+    for kind in ["button_layout", "basic_toggle_layout"] {
+        for words in [long(None), button(long(None))] {
+            let around = json!({
+                "type": kind, "identifier": "go", "view": column(vec![words]),
+                "on_toggle_on": {}, "on_toggle_off": {},
+            });
+            let mut cx = cx.clone();
+            let mut scene = Scene::open(&mut cx, full(column(vec![around])));
+            let width = scene.at("panel").size.width.as_f32();
+            let rows = rows(&mut scene);
+            assert!(rows.len() > 1, "{kind}: {rows:?}");
+            for (left, right) in rows {
+                assert!(
+                    (left - (width - right)).abs() <= 1.,
+                    "{kind}: {left} to {right} of {width}"
+                );
+            }
+        }
     }
 }
 

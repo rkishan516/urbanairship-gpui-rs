@@ -9,7 +9,9 @@ use super::form::FormStatus;
 use super::input::option_of;
 use super::{Life, SceneState};
 use crate::environment::Environment;
-use crate::model::{ActionsPayload, AirshipLayout, EventKind, MediaType, NodeId, View, ViewKind};
+use crate::model::{
+    ActionsPayload, AirshipLayout, ButtonContent, EventKind, MediaType, NodeId, View, ViewKind,
+};
 
 /// Where the user is in a pager.
 #[derive(Debug, Clone, PartialEq)]
@@ -114,12 +116,17 @@ impl SceneState {
         }
     }
 
-    /// Whether the view is part of what a button shows.
-    pub fn is_in_button(&self, node: NodeId) -> bool {
-        self.up_from(node).skip(1).any(|it| {
-            let view = self.nodes.get(&it).map(|it| &it.view.kind);
-            matches!(view, Some(ViewKind::Button(_)))
-        })
+    /// Whether the view is in a layout that can be pressed as a whole. A label button is none.
+    pub fn is_in_pressable_layout(&self, node: NodeId) -> bool {
+        self.up_from(node)
+            .skip(1)
+            .any(|it| match self.nodes.get(&it).map(|it| &it.view.kind) {
+                Some(ViewKind::Button(button)) => {
+                    !matches!(button.content, ButtonContent::Label { .. })
+                }
+                Some(ViewKind::ToggleLayout(_)) => true,
+                _ => false,
+            })
     }
 
     /// Whether `parent` gives its place on screen to `child` at the moment.

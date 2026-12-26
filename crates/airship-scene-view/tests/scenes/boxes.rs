@@ -319,6 +319,24 @@ fn the_box_around_a_button_that_is_too_high_shows_beside_its_corners(cx: &mut Te
     assert!(corner.is_empty(), "{corner:X?}");
 }
 
+/// Measured on the web: the box with the words stands out of the box that has the stated width.
+#[gpui::test]
+fn a_button_is_never_narrower_than_the_room_around_its_words(cx: &mut TestAppContext) {
+    let button = json!({
+        "type": "label_button", "identifier": "go",
+        "background_color": hex("#FF0000"),
+        "label": { "type": "label", "text": "Go", "text_appearance": {
+            "font_size": 14, "color": hex("#000000"), "alignment": "center",
+        } },
+    });
+    let button = centered(sized(json!("50%"), json!(30), button));
+    let mut scene = Scene::settled(
+        cx,
+        layout(&placed(json!(43), json!(60), stack(vec![button]))),
+    );
+    assert_eq!(scene.at("go").size.width, px(24.));
+}
+
 /// GPUI's masks do not know the border of a box with round corners.
 #[gpui::test]
 fn a_border_that_leaves_no_room_hides_what_is_inside(cx: &mut TestAppContext) {

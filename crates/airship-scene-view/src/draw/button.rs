@@ -135,7 +135,10 @@ impl SceneView {
         }
         let content = self.state.label(view.id, label);
         let text = self.words(&content.refs, content.text);
-        let layout = self.words_layout(content.appearance, slot, cx);
+        let mut layout = self.words_layout(content.appearance, slot, cx);
+        if self.takes_over_centring(view.id, content.appearance) {
+            layout = layout.text_center();
+        }
         frame.name = Name::Else(self.plain(view.id, &content, &text));
         let words = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
         let has_tap = self.state.is_tappable(view.id);
