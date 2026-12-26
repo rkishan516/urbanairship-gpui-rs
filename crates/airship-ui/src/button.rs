@@ -7,7 +7,7 @@ use gpui::{
 use crate::focus::{clickable, control_focus, disable, shown_on_focus, shows_focus_ring};
 use crate::focus_ring::{FocusRing, RingLayer};
 use crate::layers::is_covered;
-use crate::round_clip::{Figure, Reach, round_clip};
+use crate::round_clip::{Fade, Figure, Reach, round_clip};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -39,7 +39,7 @@ pub struct Button {
     reach: Reach,
     uncut: Option<Corners<Pixels>>,
     has_reach_of_shape: bool,
-    veil: Option<Hsla>,
+    fade: Option<Fade>,
 }
 
 impl Button {
@@ -62,7 +62,7 @@ impl Button {
             reach: Reach::default(),
             uncut: None,
             has_reach_of_shape: false,
-            veil: None,
+            fade: None,
         }
     }
 
@@ -169,10 +169,12 @@ impl Button {
         self
     }
 
-    /// Paints `color` over the button, but not over its focus ring.
+    /// Fades the button with all that it holds as one picture if it lies on a plain colour, and
+    /// else each part of it for itself. `below` is that colour. Without it the [`round_clip`]
+    /// elements that are painted before the button tell it.
     #[doc(hidden)]
-    pub fn veil(mut self, color: Hsla) -> Self {
-        self.veil = Some(color);
+    pub fn fade_as_one(mut self, opacity: f32, below: Option<Hsla>) -> Self {
+        self.fade = Some(Fade { opacity, below });
         self
     }
 
@@ -222,7 +224,7 @@ impl RenderOnce for Button {
                 .reach(reach.clone())
                 .uncut_content(self.uncut)
                 .reach_of_shape(self.has_reach_of_shape)
-                .veil(self.veil)
+                .fade(self.fade)
                 .changes_fill(changes)
         };
         let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {

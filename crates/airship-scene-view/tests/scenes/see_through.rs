@@ -107,7 +107,44 @@ fn an_opaque_border_lies_over_the_fill(cx: &mut TestAppContext) {
     assert_eq!(scene.boxes("panel", 0x0000FF), [[0., 0., 100., 60.]]);
 }
 
-/// The button has the colour behind it from another view, so that it cannot fade as one picture.
+/// The Web SDK shows the first two of these colours. It would show the first one in all the other
+/// cases too, where the parts of ours fade each for itself.
+#[gpui::test]
+fn a_button_that_is_off_fades_as_one_picture_on_a_plain_view(cx: &mut TestAppContext) {
+    const TOGETHER: u32 = 0xFF8B56;
+    const APART: u32 = 0xFF9271;
+    let yellow = || empty("#FFE08A");
+    let blue = |width: &str| {
+        let blue = sized(json!(width), json!("100%"), empty("#0000FF"));
+        let start = json!({ "position": { "horizontal": "start", "vertical": "top" } });
+        json!({ "type": "container", "items": [merged(blue, start)] })
+    };
+    let see_through = json!({ "type": "empty_view", "background_color": faint("#FFE08A") });
+    let round = bordered(yellow(), hex("#FFE08A"), 20);
+    for (case, below, expected) in [
+        ("a view", vec![yellow()], TOGETHER),
+        ("a faint view", vec![blue("100%"), see_through], 0xB0457A),
+        ("a layout", vec![blue("100%"), yellow()], TOGETHER),
+        ("words", vec![yellow(), label("words")], APART),
+        ("a view and half of one", vec![yellow(), blue("50%")], APART),
+        ("round corners", vec![round], APART),
+    ] {
+        let red = sized(json!(20), json!(20), empty("#FF0000"));
+        let end = json!({ "position": { "horizontal": "end", "vertical": "center" } });
+        let go = off(json!({
+            "type": "button_layout", "identifier": "go", "background_color": hex("#FFFFFF"),
+            "view": { "type": "container", "items": [merged(red, end)] },
+        }));
+        let views = below.into_iter().chain([go]).collect();
+        let mut cx = cx.clone();
+        let mut scene = Scene::settled(&mut cx, layout(&on_page(views)));
+        let corner = scene.at("go").origin;
+        let shown = scene.color_at(corner + point(px(90.), px(30.)));
+        assert_eq!(format!("{shown:06X}"), format!("{expected:06X}"), "{case}");
+    }
+}
+
+/// The button has the colour behind it from another view.
 #[gpui::test]
 fn the_border_of_a_button_that_is_off_lies_over_what_is_behind(cx: &mut TestAppContext) {
     let go = button("go", json!({ "background_color": hex("#336699") }));

@@ -15,6 +15,7 @@ mod layers;
 mod modal;
 mod outline;
 mod over_pages;
+mod painted;
 mod presses;
 #[cfg(test)]
 mod probe;

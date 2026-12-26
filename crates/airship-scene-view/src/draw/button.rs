@@ -80,7 +80,10 @@ impl SceneView {
         slot: Slot,
     ) -> airship_ui::Button {
         let ViewKind::Button(button) = &view.kind else {
-            return self.dim_when_off(element, view.id);
+            return match self.state.is_enabled(view.id) {
+                true => element,
+                false => element.fade_as_one(OFF, slot.behind),
+            };
         };
         let own = self.fill(view);
         let is_label = matches!(button.content, ButtonContent::Label { .. });
@@ -95,7 +98,7 @@ impl SceneView {
             ButtonContent::Image { .. } => Some(white()),
             ButtonContent::Stack { .. } | ButtonContent::Layout { .. } => own,
         };
-        let mut element = element.when_some(fill, |element, fill| {
+        let element = element.when_some(fill, |element, fill| {
             let element = element.bg(fill);
             if is_label {
                 fill_border(element, fill)
@@ -103,15 +106,7 @@ impl SceneView {
                 element
             }
         });
-        let Some(behind) = slot.behind else {
-            return element.opacity(OFF);
-        };
-        // GPUI fades each thing for itself, so that words nearly vanish in their
-        // box. A veil in the colour behind the button fades them all together.
-        for shadow in element.style().box_shadow.iter_mut().flatten() {
-            shadow.color = shadow.color.opacity(OFF);
-        }
-        element.opacity(1.).veil(behind.opacity(1. - OFF))
+        element.fade_as_one(OFF, slot.behind)
     }
 
     fn fill_label_button(

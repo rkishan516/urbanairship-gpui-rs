@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::focus_ring::{FocusRing, RingLayer, strips_around};
 use crate::layers::listen_beyond;
+use crate::painted::{Painting, Part, color_below};
 use crate::round_box::{fit_radii, on_pixels, paint_box, paint_shadows, rows, suits_quad};
 
 thread_local! {
@@ -173,6 +174,23 @@ impl RoundedRect {
         let shape = Self::new(visible, radii);
         let has_room = (0..4).all(|at| clockwise(shape.radii)[at] + CLOSE > clockwise(radii)[at]);
         (has_room && is_corner == [true; 4]).then_some(shape)
+    }
+
+    /// Whether all of `part` lies in this box, of which `seen` is in sight, but for the corners that
+    /// one of `cutting` takes off both.
+    pub fn covers(
+        &self,
+        part: Bounds<Pixels>,
+        seen: Bounds<Pixels>,
+        cutting: &[RoundedRect],
+    ) -> bool {
+        let needed = clockwise(self.rounding_of(part));
+        let taken = |at: usize| {
+            let mut radii = cutting.iter().map(|it| clockwise(it.rounding_of(part))[at]);
+            radii.any(|radius| radius + CLOSE >= needed[at])
+        };
+        part.is_contained_within(&seen.dilate(CLOSE))
+            && (0..4).all(|at| needed[at] == px(0.) || taken(at))
     }
 
     /// How far each corner of `part` is from the same corner of this box.
@@ -337,8 +355,19 @@ pub struct RoundClip<E> {
     /// The corners of what the element holds, if its own do not cut that.
     uncut: Option<Corners<Pixels>>,
     has_reach_of_shape: bool,
+    fade: Option<Fade>,
+    /// The colour painted over the element, which fades it.
     veil: Option<Hsla>,
     changes_fill: bool,
+    holds_boxes: bool,
+}
+
+/// How a [`RoundClip`] is faded with all that it holds.
+#[derive(Clone, Copy)]
+pub(crate) struct Fade {
+    pub opacity: f32,
+    /// The colour that the element lies on, if the caller knows it.
+    pub below: Option<Hsla>,
 }
 
 /// The square that a toggle draws from the upper corner of its inside. Round corners of the toggle
@@ -428,8 +457,10 @@ pub fn round_clip<E: Element + Styled>(element: E) -> RoundClip<E> {
         is_pressed: false,
         uncut: None,
         has_reach_of_shape: false,
+        fade: None,
         veil: None,
         changes_fill: false,
+        holds_boxes: false,
     }
 }
 
@@ -476,9 +507,18 @@ impl<E: Element + Styled> RoundClip<E> {
         self
     }
 
-    /// Paints `color` over the element, its border and what it holds, but not over the ring.
-    pub(crate) fn veil(mut self, color: Option<Hsla>) -> Self {
-        self.veil = color;
+    /// Fades the element with all that it holds and its ring as one picture where it lies on a plain
+    /// colour, else each part of it for itself.
+    pub(crate) fn fade(mut self, fade: Option<Fade>) -> Self {
+        self.fade = fade;
+        self
+    }
+
+    /// The element paints nothing but its own look and other [`round_clip`] elements, so that these
+    /// tell what lies below a box in front of it.
+    #[doc(hidden)]
+    pub fn holds_boxes(mut self, holds_boxes: bool) -> Self {
+        self.holds_boxes = holds_boxes;
         self
     }
 
@@ -513,6 +553,52 @@ impl<E: Element + Styled> RoundClip<E> {
         let covers_border = figure.is_some_and(|figure| figure.union(&inside) != inside);
         let radii = self.uncut.filter(|_| !own.is_square() || covers_border)?;
         Some(RoundedRect::new(figure.unwrap_or(inside), radii))
+    }
+
+    /// GPUI fades each thing for itself, so that words nearly vanish in their box. A veil in the
+    /// colour below fades them all together.
+    fn prepare_fade(&mut self, area: RoundedRect, window: &Window) {
+        let Some(Fade { opacity, below }) = self.fade else {
+            return;
+        };
+        let below = below.or_else(|| color_below(area, window));
+        let style = self.element.style();
+        style.opacity = Some(if below.is_some() { 1. } else { opacity });
+        if let Some(below) = below {
+            for shadow in style.box_shadow.iter_mut().flatten() {
+                shadow.color = shadow.color.opacity(opacity);
+            }
+            self.veil = Some(below.opacity(1. - opacity));
+        }
+    }
+
+    /// How far the shadows of an element with these `bounds` go.
+    fn shaded(&mut self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        let shadows = self.element.style().box_shadow.iter().flatten();
+        let shadows = shadows.filter(|shadow| !shadow.inset);
+        shadows.fold(bounds, |shaded, shadow| {
+            let reach = shadow.spread_radius + 3. * shadow.blur_radius;
+            shaded.union(&(bounds + shadow.offset).dilate(reach))
+        })
+    }
+
+    /// What an element with this outline paints before what it holds.
+    fn look(&mut self, own: RoundedRect, window: &Window) -> Option<Part> {
+        let reach = self.shaded(own.bounds);
+        let style = self.element.style();
+        let opacity = style.opacity.unwrap_or(1.);
+        let widths = border_widths(style, window);
+        let color = match &style.background {
+            Some(fill) => fill.color().and_then(|fill| fill.as_solid()),
+            None => Some(transparent_black()),
+        };
+        let Some(color) = color else {
+            return Part::unknown(reach, window);
+        };
+        if color.is_transparent() && widths == Edges::default() && reach == own.bounds {
+            return None;
+        }
+        Part::plain(reach, own.inside(widths), color.opacity(opacity), window)
     }
 
     /// What paints the ring once the element is painted. That can change the style.
@@ -856,10 +942,21 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let ring = self.prepare_ring(bounds, window);
         let style = self.element.style();
         let own = RoundedRect::new(bounds, radii_of(style, bounds.size, window));
         let content = self.content_over(own, window);
+        let area = content.map_or(own, |content| {
+            RoundedRect::new(bounds.union(&content.bounds), Corners::default())
+        });
+        self.prepare_fade(area, window);
+        let picture = if self.holds_boxes && self.ring.is_none() {
+            None
+        } else {
+            let ring = self.ring.map_or(px(0.), |ring| ring.look.reach());
+            Some(Part::unknown(self.shaded(area.bounds).dilate(ring), window))
+        };
+        let painting = Painting::enter(self.look(own, window));
+        let ring = self.prepare_ring(bounds, window);
         let pressed = content.filter(|_| !self.has_reach_of_shape);
         self.reach.note(own, pressed, window);
         if self.figure.is_some() {
@@ -891,6 +988,9 @@ impl<E: Element + Styled> Element for RoundClip<E> {
         }
         if let Some(paint_ring) = ring {
             paint_ring(window);
+        }
+        if let Some(picture) = picture {
+            painting.becomes(picture);
         }
     }
 }

@@ -424,6 +424,7 @@ impl SceneView {
         round_clip(element)
             .focus_ring(frame.ring)
             .uncut_content(uncut)
+            .holds_boxes(holds_views(view))
             .into_any_element()
     }
 
@@ -605,6 +606,27 @@ fn button_content(view: &View) -> Option<&ButtonContent> {
 }
 
 /// The layers between the colour of the view and its content.
+/// Whether `view` shows nothing but its look, its backgrounds and other views.
+fn holds_views(view: &View) -> bool {
+    matches!(
+        view.kind,
+        ViewKind::Container(_)
+            | ViewKind::LinearLayout(_)
+            | ViewKind::Grid(_)
+            | ViewKind::ScrollLayout(_)
+            | ViewKind::Pager(_)
+            | ViewKind::Empty
+            | ViewKind::PagerController(_)
+            | ViewKind::FormController(_)
+            | ViewKind::StateController(_)
+            | ViewKind::VideoController(_)
+            | ViewKind::CheckboxController(_)
+            | ViewKind::RadioController(_)
+            | ViewKind::ScoreController(_)
+            | ViewKind::AsyncViewController(_)
+    )
+}
+
 fn backgrounds(view: &View) -> &[Background] {
     match &view.kind {
         ViewKind::Container(it) => &it.backgrounds,
