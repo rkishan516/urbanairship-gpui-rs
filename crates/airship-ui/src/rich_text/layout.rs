@@ -268,8 +268,11 @@ impl Flow {
 
     pub(super) fn align(&mut self, align: TextAlign, width: Pixels) {
         for row in &mut self.rows {
-            let spare = (width - row.width).max(px(0.));
+            let spare = width - row.width;
             row.indent = match align {
+                // A row that is too wide starts where its paragraph starts.
+                _ if spare < px(0.) && self.is_rtl => spare,
+                _ if spare < px(0.) => px(0.),
                 TextAlign::Left => px(0.),
                 TextAlign::Center => spare / 2.,
                 TextAlign::Right => spare,

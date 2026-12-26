@@ -60,3 +60,26 @@ fn only_blanks_that_hang_in_a_browser_take_no_room() {
     }
     cx.quit();
 }
+
+#[test]
+fn a_letter_wider_than_its_box_runs_out_at_the_end_of_its_row() {
+    let mut cx = directwrite();
+    for (text, is_rtl, width, wanted) in [
+        ("WM", false, 20., [(0., 26.44), (0., 24.91)]),
+        ("WM", true, 20., [(-6.44, 20.), (-4.91, 20.)]),
+        ("של", false, 10., [(0., 17.09), (0., 12.09)]),
+        ("של", true, 10., [(-7.09, 10.), (-2.09, 10.)]),
+    ] {
+        let drawn = draw(&mut cx, text, is_rtl, width);
+        for (row, (left, right)) in wanted.into_iter().enumerate() {
+            let covered = |place| Some((place, drawn.place_at(place)?.under?)).map(|it| it.0.x);
+            let covered = over_row(row, covered);
+            let found = [covered[0], covered[covered.len() - 1]].map(|it| it.as_f32());
+            assert!(
+                (found[0] - left).abs() < 0.3 && (found[1] - right).abs() < 0.3,
+                "{text} {is_rtl} row {row}: {found:?} for {left}..{right}",
+            );
+        }
+    }
+    cx.quit();
+}
