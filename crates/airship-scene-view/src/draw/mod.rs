@@ -604,7 +604,6 @@ fn button_content(view: &View) -> Option<&ButtonContent> {
     }
 }
 
-/// The layers between the colour of the view and its content.
 /// Whether `view` shows nothing but its look, its backgrounds and other views.
 fn holds_views(view: &View) -> bool {
     matches!(
@@ -626,6 +625,7 @@ fn holds_views(view: &View) -> bool {
     )
 }
 
+/// The layers between the colour of the view and its content.
 fn backgrounds(view: &View) -> &[Background] {
     match &view.kind {
         ViewKind::Container(it) => &it.backgrounds,
