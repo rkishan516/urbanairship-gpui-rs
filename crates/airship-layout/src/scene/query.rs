@@ -225,8 +225,13 @@ impl SceneState {
 
     /// The country chosen in an SMS input, counted into `TextInput::locales`.
     pub fn sms_locale(&self, node: NodeId) -> usize {
+        let count = match self.view(node).map(|it| &it.kind) {
+            Some(ViewKind::TextInput(it)) => it.locales.len(),
+            _ => 0,
+        };
         match self.input(node).map(|(_, field)| &field.input) {
-            Some(Input::Sms { locale, .. }) => *locale,
+            // Another input of the same name may have more countries.
+            Some(Input::Sms { locale, .. }) if *locale < count => *locale,
             _ => 0,
         }
     }

@@ -204,7 +204,7 @@ measured part by part; `crates/airship-layout/tests/web_outcomes.rs` holds all 2
 
 | Without | Shows |
 | --- | --- |
-| the `identifier` of a controller, a grid or an input | all of it, with an empty `identifier` |
+| the `identifier` of a controller, a grid or an input | all of it. An empty `identifier` counts as none. See "Views of one name" for what they share |
 | `icon` of an `icon_view`, or an icon with an unknown name | an empty place, with no size of its own |
 | `type` or `icon` of the picture of an `image_button` | the button, empty |
 | the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
@@ -410,8 +410,28 @@ A field that `visibility` switches off, itself or a view around it, is no part o
 switched on for the first time. After that it stays and keeps its answer. It runs `on_valid` and
 `on_error` only while it is on, and once more when it comes back to a form with a verdict.
 
-Two fields of a form should not share an identifier. If they do, one that the user changed counts,
-and one that was left alone does not replace it.
+### Views of one name
+
+Inputs, forms and pagers with one identifier share one state, as on web, and so do those without any.
+
+- Inputs of one kind in one form are one field. All of them show its value, and the result has it once.
+  Until the user answers, `required`, the attribute and the options are those of the first input, then
+  those of the one that was used last. `on_edit` runs for the input that was used, `on_valid` and
+  `on_error` for each input that is switched on. Inputs of different forms share nothing.
+- Without an identifier the field is called `undefined` in the state and in the result. A text input
+  without one runs `on_edit`, but neither `on_valid` nor `on_error`.
+- Form controllers of one identifier are one form, wherever they are. Each reports its own display, with
+  its own `response_type`. There is one result with the answers of all, and a second press sends nothing.
+  How the form is validated goes by the controller around the input or button that was used last. Whether
+  it reports or becomes an answer of the form around it goes by the controller around the button.
+- Forms without an identifier report their display without a `form_identifier`, are no part of the
+  context of other reports and say nothing in `$forms`. Their result is called `undefined`.
+- Inputs of different kinds with one identifier keep their own values. In the result one that the user
+  changed counts, and one that was left alone does not replace it. Web 2.25.2 mixes the values: a text
+  after a switch reads `trueabc`.
+- Inputs outside every form share nothing. On web a text input or a switch there fails when it is used.
+- Web 2.25.2 can stay `validating` for good when form controllers of one identifier have different
+  `validation_mode`s. Here such a form gets its verdict.
 
 Submitting emits, in this order where present, the form result report, `SetAttributes` and
 `RegisterChannels`. The report has the `valid` fields. One that was left empty is in it as `""` or
@@ -455,7 +475,7 @@ host says that the model cannot be used, the field is `failed` at once and the f
 | `in_app_page_swipe` | `pager_identifier`, `from_page_index`, `from_page_identifier`, `to_page_index`, `to_page_identifier` |
 | `in_app_pager_completed` | `pager_identifier`, `page_identifier`, `page_index`, `page_count` |
 | `in_app_pager_summary` | `pager_identifier`, `viewed_pages[] {page_identifier, page_index, display_time}` |
-| `in_app_form_display` | `form_identifier`, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
+| `in_app_form_display` | `form_identifier` unless it is empty, `form_type` (`nps` if that is the `response_type`, else `form`), `form_response_type` as the layout has it |
 | `in_app_form_result` | `{"forms": {"survey": {"type": "form", "response_type": "user_feedback", "children": {}}}}`, or `"type": "nps", "response_type": "nps", "score_id": "rating"` |
 
 As on web, a form with another `response_type`, or with none, is reported under `user_feedback`. A

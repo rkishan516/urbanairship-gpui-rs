@@ -5,7 +5,6 @@ use std::sync::Arc;
 use super::async_view::AsyncView;
 use super::context::PredicateContext;
 use super::field::Field;
-use super::form::Form;
 use super::pager::Pager;
 use super::variables::Variables;
 use super::{SceneState, Trigger};
@@ -59,13 +58,8 @@ impl SceneState {
                 scope.variables = self.variables.len() - 1;
             }
             ViewKind::FormController(it) => {
-                self.forms.push(Form::new(view.id, it, outer.form));
-                scope.form = Some(self.forms.len() - 1);
+                scope.form = Some(self.add_form(view.id, it, parent, outer));
                 scope.choice = None;
-                if it.is_child() && outer.form.is_some() {
-                    self.fields
-                        .push(Field::for_child_form(it, self.forms.len() - 1, outer));
-                }
             }
             ViewKind::PagerController(it) => {
                 self.pagers.push(Pager::new(view.id, it, outer));
@@ -90,15 +84,15 @@ impl SceneState {
             ViewKind::CheckboxController(_)
             | ViewKind::RadioController(_)
             | ViewKind::ScoreController(_) => {
-                field = self.add_field(view, scope);
+                field = self.add_input(view, parent, scope);
                 scope.choice = field;
             }
             ViewKind::ToggleLayout(_) => {
-                field = self.add_field(view, scope).or(scope.choice);
+                field = self.add_input(view, parent, scope).or(scope.choice);
                 self.toggle_layouts.push((view.id, false));
             }
             ViewKind::Checkbox(_) | ViewKind::RadioInput(_) => field = scope.choice,
-            _ => field = self.add_field(view, scope),
+            _ => field = self.add_input(view, parent, scope),
         }
 
         let triggers = 0..view.common.state_triggers.len();
@@ -141,9 +135,24 @@ impl SceneState {
         self.up_from(node).count()
     }
 
-    fn add_field(&mut self, view: &View, scope: Scope) -> Option<usize> {
-        self.fields.push(Field::for_view(view, scope)?);
-        Some(self.fields.len() - 1)
+    fn add_input(&mut self, view: &View, parent: Option<NodeId>, scope: Scope) -> Option<usize> {
+        let field = Field::for_view(view, scope)?;
+        Some(self.add_field(field, parent))
+    }
+
+    /// Adds a field, or its view to the field that it is the same as.
+    pub(super) fn add_field(&mut self, mut field: Field, parent: Option<NodeId>) -> usize {
+        let form_view = parent.and_then(|it| self.form_view_around(it));
+        for view in &mut field.views {
+            view.form_view = form_view;
+            view.order = self.nodes.len();
+        }
+        if let Some(known) = self.fields.iter().position(|it| it.is_same(&field)) {
+            self.fields[known].views.append(&mut field.views);
+            return known;
+        }
+        self.fields.push(field);
+        self.fields.len() - 1
     }
 
     fn context_index(&mut self, scope: Scope) -> usize {

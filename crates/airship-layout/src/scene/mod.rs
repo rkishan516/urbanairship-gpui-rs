@@ -46,7 +46,7 @@ pub use query::{PagerPosition, VideoPlayback};
 use async_view::AsyncView;
 use context::PredicateContext;
 use field::Field;
-use form::Form;
+use form::{Form, FormView};
 use opening::Opening;
 use outcome::{Origin, Step, Work};
 use pager::Pager;
@@ -70,6 +70,7 @@ pub struct SceneState {
     /// The first entry is the state that exists outside all controllers.
     variables: Vec<Variables>,
     forms: Vec<Form>,
+    form_views: Vec<FormView>,
     fields: Vec<Field>,
     pagers: Vec<Pager>,
     videos: Videos,
@@ -153,6 +154,7 @@ impl SceneState {
             nodes: HashMap::new(),
             variables: vec![Variables::default()],
             forms: Vec::new(),
+            form_views: Vec::new(),
             fields: Vec::new(),
             pagers: Vec::new(),
             videos: Videos::default(),
@@ -528,7 +530,7 @@ impl SceneState {
             cause: self.cause,
             pager: pager.and_then(|it| self.pagers[it].report_context(self.clock)),
             button_identifier: origin.button.clone(),
-            form: self.latest_form.map(|it| self.form_context(it)),
+            form: self.latest_form.and_then(|it| self.form_context(it)),
         }
     }
 

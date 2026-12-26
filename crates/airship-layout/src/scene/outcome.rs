@@ -205,7 +205,7 @@ impl SceneState {
             command: FormCommand::Submit,
         };
         if let Some(tap) = taps.iter().find(|it| it.outcomes.contains(&submit)) {
-            self.submit_form(form, &tap.origin);
+            self.submit_form(form, tap.node, &tap.origin);
         }
         for tap in taps {
             self.finish_tap(tap);
