@@ -310,12 +310,15 @@ fn a_link_in_a_button_presses_the_button(cx: &mut TestAppContext) {
     }
 }
 
+/// The places of the mouse from where it is pressed.
+type Way = &'static [(f32, f32)];
+
 /// From 4 px on a browser drags the link away, and no click comes wherever that ends. A page
 /// that can be dragged itself keeps its links.
 #[gpui::test]
 fn a_dragged_link_presses_no_button(cx: &mut TestAppContext) {
     let layout = json!({ "type": "button_layout", "identifier": "go", "view": link() });
-    let ways: [(bool, &[(f32, f32)], usize); 8] = [
+    let ways: [(bool, Way, usize); 8] = [
         (false, &[(2., 0.)], 1),
         (false, &[(3., 3.)], 1),
         (false, &[(4., 0.)], 0),
