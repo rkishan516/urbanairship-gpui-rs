@@ -170,7 +170,8 @@ impl Layer {
             Self::Shape { .. } => ("shape", (1., 1.)),
             Self::Glyph(glyph) => ("icon", glyph.room()),
         };
-        let start = |part: f32| relative((1. - part) / 2.);
+        // GPUI moves an edge halfway between two pixels left or up, and a browser right or down.
+        let start = |part: f32| relative((1. - part) / 2. + 2e-5);
         let paint =
             move |area, (), window: &mut Window, _: &mut App| self.paint(area, turn, window);
         div()

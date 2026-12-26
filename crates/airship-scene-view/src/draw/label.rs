@@ -88,7 +88,7 @@ impl SceneView {
         let mut frame = Frame::column(children);
         frame.layout = if hugs(slot.height) {
             let mut layout = self.text_style(&appearance, cx);
-            layout.refine(&style::clip(slot.cell_of_words()));
+            layout.refine(&style::clip(StyleRefinement::default().flex().flex_col()));
             layout
         } else {
             self.words_layout(&appearance, slot, cx)
@@ -261,8 +261,11 @@ impl SceneView {
         let end = icon("icon_end", content.icon_end, false);
         let words = start.into_iter().chain([words]).chain(end);
         if slot.fits_content() || is_in_cell {
-            let row = div().min_w_0().children(words);
-            let mut row = row.when(is_in_cell, |row| row.my_auto());
+            let row = div().children(words);
+            let mut row = match is_in_cell {
+                true => row.flex_none().my_auto(),
+                false => row.min_w_0(),
+            };
             row.style().refine(&self.words_row(content.appearance));
             return [row.into_any_element()].into_iter().chain(aside).collect();
         }

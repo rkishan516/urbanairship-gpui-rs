@@ -8,8 +8,7 @@ use airship_layout::model::{
 };
 use airship_layout::scene::SceneState;
 use gpui::{
-    AlignSelf, BoxShadow, Edges, Hsla, Overflow, Pixels, StyleRefinement, Styled, Window, point,
-    px, relative,
+    BoxShadow, Edges, Hsla, Overflow, Pixels, StyleRefinement, Styled, Window, point, px, relative,
 };
 
 pub(crate) fn hsla(color: Rgba) -> Hsla {
@@ -67,13 +66,6 @@ impl Extent {
             Self::Hug
         }
     }
-
-    fn plus(self, margin: f64) -> Self {
-        match self {
-            Self::Points(value) => Self::Points(value + margin as f32),
-            other => other,
-        }
-    }
 }
 
 /// What a view does when its parent runs out of room.
@@ -81,22 +73,8 @@ impl Extent {
 pub(crate) enum Shrink {
     #[default]
     ToContent,
-    /// To its longest word, in a row that says in the end how wide it is.
-    ToWords,
-    ToNothing,
-    /// To this height.
-    DownTo(f32),
-    /// To nothing, before anything else gives way.
-    First,
-    /// To nothing, after [`Shrink::First`] and before the rest.
-    Second,
     /// To the room of the parent, for what hugs its content and scrolls it.
     ToRoom,
-    Never,
-    /// Never, but it is no higher than this.
-    UpTo(f32),
-    /// Never, and it can be wider than the parent, for the content of a scroll area.
-    PastRoom,
 }
 
 /// The place that a parent gives to a view.
@@ -111,14 +89,18 @@ pub(crate) struct Slot {
     pub shrink: Shrink,
     /// How high the view is, if that is known before the layout.
     pub points_high: Option<f32>,
-    /// Whether a parent of free width is only as wide as its other views.
-    pub adds_no_width: bool,
-    /// Whether a column around the view that is too low keeps the room for its content.
-    pub counts: bool,
-    /// Where the view sits across the direction of its parent.
-    pub align: Option<AlignSelf>,
     /// The plain colour that the view lies on, where that is known.
     pub behind: Option<Hsla>,
+    /// If this is there, the width and height only say what the place of the view follows from.
+    pub fill: Option<Fill>,
+}
+
+/// How a view fills the place that the layout around it gave it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Fill {
+    Whole,
+    /// As a block does. A whole width would count as nothing where the least one is measured.
+    Block,
 }
 
 impl Slot {
@@ -129,10 +111,8 @@ impl Slot {
         corners: SQUARE,
         shrink: Shrink::ToContent,
         points_high: None,
-        adds_no_width: false,
-        counts: false,
-        align: None,
         behind: None,
+        fill: None,
     };
 
     pub fn new(size: Size, parent: Slot) -> Self {
@@ -148,7 +128,6 @@ impl Slot {
                     .map(|height| height * part.max(0.) as f32 / 100.),
                 Dimension::Auto => None,
             },
-            counts: parent.counts && size.height == Dimension::Auto,
             behind: parent.behind,
             ..Self::FILL
         }
@@ -163,8 +142,7 @@ impl Slot {
         self.width = self.width.within_wrapper();
         self.height = self.height.within_wrapper();
         self.shrink = Shrink::ToContent;
-        self.adds_no_width = false;
-        self.align = None;
+        self.fill = None;
         self
     }
 
@@ -175,17 +153,6 @@ impl Slot {
     /// This slot without what lies above and below in it.
     pub fn less_high(mut self, by: f64) -> Self {
         self.points_high = self.points_high.map(|height| (height - by as f32).max(0.));
-        self
-    }
-
-    /// The slot of the wrapper that adds `margin` around a view.
-    pub fn around(mut self, margin: Margin) -> Self {
-        self.width = self.width.plus(margin.start.max(0.) + margin.end.max(0.));
-        self.height = self.height.plus(margin.top.max(0.) + margin.bottom.max(0.));
-        if let Shrink::DownTo(height) | Shrink::UpTo(height) = &mut self.shrink {
-            *height += (margin.top.max(0.) + margin.bottom.max(0.)) as f32;
-        }
-        self.aspect_ratio = None;
         self
     }
 
@@ -211,24 +178,20 @@ impl Slot {
     /// Whether the content has to find out how much of the room it takes. A row of flexbox cannot,
     /// see [`one_cell`].
     pub fn fits_content(self) -> bool {
-        !self.width.is_known() && self.shrink != Shrink::ToWords
-    }
-
-    /// A grid of one cell for the words of a label.
-    pub fn cell_of_words(self) -> StyleRefinement {
-        let grid = StyleRefinement::default().grid().grid_rows(1);
-        match (self.width, self.shrink) {
-            (Extent::Hug, Shrink::ToWords) => grid.grid_cols_min_content(1),
-            (Extent::Hug, _) => one_cell(),
-            _ => grid.grid_cols(1),
-        }
+        self.fill.is_none() && !self.width.is_known()
     }
 
     pub fn apply<E: Styled>(self, element: E) -> E {
+        if let Some(fill) = self.fill {
+            let element = element.h_full().min_w_0().min_h_0();
+            return match fill {
+                Fill::Whole => element.w_full(),
+                Fill::Block => element,
+            };
+        }
         let element = match self.width {
             Extent::Points(value) => element.w(px(value)),
             Extent::Part(part) => element.w(relative(part)).min_w_0(),
-            Extent::Hug if self.shrink == Shrink::PastRoom => element.min_w_0(),
             Extent::Hug => element.min_w_0().max_w_full(),
         };
         let element = match self.height {
@@ -236,41 +199,16 @@ impl Slot {
             Extent::Part(part) => element.h(relative(part)).min_h_0(),
             Extent::Hug => element,
         };
-        let mut element = match self.shrink {
-            Shrink::ToContent | Shrink::ToWords => element,
-            Shrink::ToNothing => element.min_w_0().min_h_0(),
-            Shrink::DownTo(height) => element.min_w_0().min_h(px(height)),
-            Shrink::First => shrinking(element, SHRINKS_FIRST),
-            Shrink::Second => shrinking(element, SHRINKS_SECOND),
+        let element = match self.shrink {
+            Shrink::ToContent => element,
             Shrink::ToRoom => element.min_h_0().max_h_full(),
-            Shrink::Never | Shrink::PastRoom => element.flex_none(),
-            Shrink::UpTo(height) => element.flex_none().max_h(px(height)),
         };
-        // A part of a width that is not known yet counts as the content where it is the width,
-        // and as nothing where it is the least one.
-        if let Extent::Part(part) = self.width
-            && self.adds_no_width
-        {
-            element = element.w_0().min_w(relative(part));
-        }
-        element.style().align_self = self.align;
         match self.aspect_ratio {
             Some(ratio) if ratio > 0. => element.aspect_ratio(ratio),
             _ => element,
         }
     }
 }
-
-fn shrinking<E: Styled>(element: E, speed: f32) -> E {
-    let mut element = element.min_w_0().min_h_0();
-    element.style().flex_shrink = Some(speed);
-    element
-}
-
-/// How much faster than the others a part of the parent shrinks on the web.
-const SHRINKS_FIRST: f32 = 1e6;
-/// Far from both the first and the rest, which shrink at a speed of 1.
-const SHRINKS_SECOND: f32 = 1e3;
 
 pub(crate) const SQUARE: CornerRadius = CornerRadius {
     top_left: 0.,
@@ -356,10 +294,6 @@ pub(crate) fn rounder(one: CornerRadius, other: CornerRadius) -> CornerRadius {
     }
 }
 
-pub(crate) fn has_margin(margin: Margin) -> bool {
-    margin != Margin::default()
-}
-
 pub(crate) fn pad<E: Styled>(element: E, margin: Margin, is_rtl: bool) -> E {
     let (left, right) = left_and_right(margin, is_rtl);
     element
@@ -389,26 +323,11 @@ pub(crate) fn open_edges(size: Size, margin: Margin, is_rtl: bool) -> Edges<Pixe
 pub(crate) fn less(edges: Edges<Pixels>, margin: Margin, is_rtl: bool) -> Edges<Pixels> {
     let (left, right) = left_and_right(margin, is_rtl);
     Edges {
-        top: edges.top - points(margin.top),
-        bottom: edges.bottom - points(margin.bottom),
-        left: edges.left - points(left),
-        right: edges.right - points(right),
+        top: edges.top - points(margin.top.max(0.)),
+        bottom: edges.bottom - points(margin.bottom.max(0.)),
+        left: edges.left - points(left.max(0.)),
+        right: edges.right - points(right.max(0.)),
     }
-}
-
-/// Pulls the wrapper of a view over its surroundings where `margin` is negative.
-/// A side that is a part of the parent stays as it is, as on the web.
-pub(crate) fn pull<E: Styled>(element: E, slot: Slot, margin: Margin, is_rtl: bool) -> E {
-    let (left, right) = left_and_right(margin, is_rtl);
-    let pulled = |extent, margin: f64| match extent {
-        Extent::Part(_) => px(0.),
-        Extent::Points(_) | Extent::Hug => points(margin.min(0.)),
-    };
-    element
-        .mt(pulled(slot.height, margin.top))
-        .mb(pulled(slot.height, margin.bottom))
-        .ml(pulled(slot.width, left))
-        .mr(pulled(slot.width, right))
 }
 
 /// Where along the window's horizontal axis, from 0 at the left to 1.

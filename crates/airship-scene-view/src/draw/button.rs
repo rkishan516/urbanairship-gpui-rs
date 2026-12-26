@@ -151,10 +151,9 @@ impl SceneView {
         if hugs(slot.height) {
             // Words that are higher than the button stand out above and below.
             area = area.flex_none();
-            frame.layout = frame.layout.clone().justify_center();
         }
         let area = self.dress(area, view, inside);
-        frame.children = vec![if has_tap {
+        let area = if has_tap {
             let node = view.id;
             let reach = Rc::new(OnceCell::<Reach>::new());
             frame.reach = Some(reach.clone());
@@ -172,6 +171,20 @@ impl SceneView {
             round_clip(area.id(part_id(node, "view")).on_click(tap)).into_any_element()
         } else {
             round_clip(area).into_any_element()
+        };
+        // The padding of a button can be higher than the button. GPUI has the middle of the room
+        // inside too far up then, but not that of a box in it.
+        frame.children = vec![match hugs(slot.height) {
+            true => div()
+                .flex()
+                .flex_col()
+                .flex_grow_1()
+                .flex_shrink_1()
+                .min_h_0()
+                .justify_center()
+                .child(area)
+                .into_any_element(),
+            false => area,
         }];
     }
 }

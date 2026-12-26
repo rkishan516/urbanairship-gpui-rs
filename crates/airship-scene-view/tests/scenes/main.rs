@@ -26,6 +26,7 @@ mod lost_presses;
 mod modal;
 mod nested_pagers;
 mod nested_presses;
+mod nesting;
 mod page_focus;
 mod page_presses;
 mod pagers;

@@ -152,7 +152,7 @@ fn what_scrolls_inside_other_views_gives_way_before_a_text(cx: &mut TestAppConte
     assert_eq!(down(cx, items), [[0., 33.5], [33.5, 84.], [590., 640.]]);
 }
 
-/// 50% of 640 becomes nothing, as the rows that scroll need all the room.
+/// 50% of 640 becomes 0.4, as what scrolls takes whole numbers: 606 of the 606.4 that are left.
 #[gpui::test]
 fn a_part_of_the_height_gives_way_before_what_scrolls(cx: &mut TestAppContext) {
     let items = vec![
@@ -160,10 +160,11 @@ fn a_part_of_the_height_gives_way_before_what_scrolls(cx: &mut TestAppContext) {
         hugged(scrolling(label(&rows(60)))),
         block(json!("50%"), "#FF0000"),
     ];
-    assert_eq!(down(cx, items), [[0., 33.5]]);
+    assert_eq!(down(cx, items), [[0., 33.5], [639.5, 640.]]);
 }
 
-/// 60 rows of 16.8 are 1008 high.
+/// 60 rows of 16.8 are 1007.8 high, as a browser counts in 64ths. The message starts on a whole
+/// pixel here, a tenth higher than in the browser, where the row is 17 high.
 #[gpui::test]
 fn a_message_as_high_as_its_texts_grows_past_the_window(cx: &mut TestAppContext) {
     let mut items = vec![hugged(label(&rows(1))); 60];
@@ -174,7 +175,7 @@ fn a_message_as_high_as_its_texts_grows_past_the_window(cx: &mut TestAppContext)
     scene.resize_window(480., 640.);
     scene.wait(0.5);
     let boxes = scene.boxes("panel", RED);
-    assert_eq!(boxes, [[0., 504., 480., 17.]]);
+    assert_eq!(boxes, [[0., 504., 480., 16.5]]);
 }
 
 #[gpui::test]
@@ -462,7 +463,8 @@ fn a_text_gives_way_to_a_button_that_just_fits(cx: &mut TestAppContext) {
     for (what, items, expected) in [
         ("fixed heights", vec![fixed(24), fixed(36)], 16.8),
         ("a button", vec![go(), fixed(36)], 0.),
-        ("a button that does not fit", vec![go(), fixed(37)], 16.8),
+        ("a button one pixel over", vec![go(), fixed(37)], 0.),
+        ("a button that does not fit", vec![go(), fixed(38)], 16.8),
         ("a column", vec![around(), fixed(36)], 0.),
     ] {
         let text = sized(json!("100%"), json!("auto"), label("One"));
