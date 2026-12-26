@@ -1,5 +1,5 @@
 use airship_layout::model::{PagerIndicator, StoryIndicator, StorySource, StoryStyle, View};
-use airship_ui::{FocusRing, focus_ring_layer};
+use airship_ui::{FocusRing, focus_ring_layer, round_clip};
 use gpui::{AnyElement, Context, Corners, ElementId, Window, div, prelude::*, px, relative};
 
 use super::{Frame, Name, graphic, hugs, part_id};
@@ -88,6 +88,7 @@ impl SceneView {
             .with_look(around, view, corners)
             .children(self.cover(view, slot.with_corners(style::SQUARE)))
             .children(dots);
+        let around = round_clip(around).uncut_content(Some(Corners::default()));
         let mut frame = Frame::column(vec![around.into_any_element()]);
         frame.layout = frame.layout.flex_row().justify_center().items_start();
         frame.name = Name::Inside;
