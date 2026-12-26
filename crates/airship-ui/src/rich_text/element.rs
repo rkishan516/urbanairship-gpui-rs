@@ -102,6 +102,8 @@ pub(super) struct RichTextElement {
     pub(super) letter_spacing: Pixels,
     /// Whether the paragraph runs from right to left.
     pub(super) is_rtl: bool,
+    /// Whether the middle of the element is where its place is exact.
+    pub(super) is_in_middle: bool,
     /// The press on a link, if links can be clicked.
     pub(super) link_press: Option<Entity<Option<LinkPress>>>,
     pub(super) selection: Option<TextSelection>,
@@ -611,6 +613,7 @@ impl Element for RichTextElement {
             parts.push(request_rest(words.clone(), window, cx));
         }
         let across = match window.text_style().text_align {
+            _ if self.is_in_middle => 0.5,
             TextAlign::Left => 0.,
             TextAlign::Center => 0.5,
             TextAlign::Right => 1.,
@@ -910,6 +913,7 @@ mod tests {
                 fills_height: self.fills_height,
                 letter_spacing: px(0.),
                 is_rtl: false,
+                is_in_middle: false,
                 raised: px(0.),
                 link_press: None,
                 selection: None,
@@ -970,6 +974,7 @@ mod tests {
             fills_height: false,
             letter_spacing: px(0.),
             is_rtl: false,
+            is_in_middle: false,
             raised: px(0.),
             link_press: None,
             selection: None,
@@ -992,5 +997,40 @@ mod tests {
         assert_eq!(drawn.link_bounds(0), area(53., 7., 48., 20.));
         assert_eq!(drawn.link_bounds(1), area(5., 7., 204., 40.));
         assert_eq!(drawn.link_bounds(2), None);
+    }
+
+    /// The box of a text is up to a pixel wider than its words.
+    #[gpui::test]
+    fn a_text_in_the_middle_is_where_centered_words_are(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        let mut left = |align, is_in_middle| {
+            let drawn = DrawnText::default();
+            let element = RichTextElement {
+                drawn: drawn.clone(),
+                text: "some words".into(),
+                spans: [(TextSpan::new("some words", SpanStyle::default()), Some(0))].into(),
+                max_lines: None,
+                fills_height: false,
+                letter_spacing: px(0.),
+                is_rtl: false,
+                is_in_middle,
+                raised: px(0.),
+                link_press: None,
+                selection: None,
+                focused_link: None,
+                cuts_ring: false,
+                last_layout: LastLayout::default(),
+            };
+            let row = div().w(px(200.)).flex().justify_center();
+            let row = row.text_size(px(13.3)).text_align(align).child(element);
+            cx.draw(point(px(0.), px(0.)), size(px(500.), px(500.)), |_, _| row);
+            drawn.link_bounds(0).expect("the link is drawn").left()
+        };
+        let centered = left(TextAlign::Center, false);
+        let mut off = |is_in_middle| (left(TextAlign::Left, is_in_middle) - centered).abs();
+        assert_eq!(
+            [false, true].map(|it| off(it) < px(1. / 64.)),
+            [false, true]
+        );
     }
 }

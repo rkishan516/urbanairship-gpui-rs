@@ -170,6 +170,10 @@ impl SceneView {
             .min_w_0()
             .letter_spacing(self.letter_spacing(content.appearance))
             .right_to_left(self.is_rtl())
+            .when(
+                content.appearance.alignment.is_none(),
+                RichText::in_the_middle,
+            )
             .focus_ring(FocusRing::Auto)
             .cut_focus_ring();
         let mut aside = None;
