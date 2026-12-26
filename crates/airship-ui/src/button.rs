@@ -10,9 +10,9 @@ use gpui::{
 use crate::focus::{
     Repeats, clickable, control_focus, disable, shown_on_focus, shows_focus_ring, with_keys,
 };
-use crate::focus_ring::FocusRing;
+use crate::focus_ring::{FocusRing, RingLayer};
 use crate::layers::is_covered;
-use crate::round_clip::{Reach, round_clip};
+use crate::round_clip::{Fade, Figure, Reach, round_clip};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -35,15 +35,17 @@ pub struct Button {
     has_repeats: bool,
     focus: Option<FocusHandle>,
     focus_ring: FocusRing,
+    ring_layer: Option<RingLayer>,
     is_marked_by_press: bool,
-    has_square_content: bool,
+    figure: Option<Figure>,
     hover: Option<Restyle>,
     pressed: Option<Restyle>,
     on_click: Option<ClickHandler>,
     on_press: Option<PressHandler>,
     reach: Reach,
     uncut: Option<Corners<Pixels>>,
-    veil: Option<Hsla>,
+    has_reach_of_shape: bool,
+    fade: Option<Fade>,
 }
 
 impl Button {
@@ -57,15 +59,17 @@ impl Button {
             has_repeats: false,
             focus: None,
             focus_ring: hsla(0.6, 0.9, 0.55, 1.0).into(),
+            ring_layer: None,
             is_marked_by_press: false,
-            has_square_content: false,
+            figure: None,
             hover: None,
             pressed: None,
             on_click: None,
             on_press: None,
             reach: Reach::default(),
             uncut: None,
-            veil: None,
+            has_reach_of_shape: false,
+            fade: None,
         }
     }
 
@@ -103,6 +107,14 @@ impl Button {
         self
     }
 
+    /// `layer`, whose element is a child of the button, paints the ring inside the border, below the
+    /// children after it.
+    #[doc(hidden)]
+    pub fn ring_layer(mut self, layer: RingLayer) -> Self {
+        self.ring_layer = Some(layer);
+        self
+    }
+
     /// The ring also shows when a press brought the focus, as browsers do it for an `<input>`.
     #[doc(hidden)]
     pub fn ring_after_press(mut self) -> Self {
@@ -110,11 +122,11 @@ impl Button {
         self
     }
 
-    /// What the button holds is as high as the inside of the button is wide. The ring goes around
-    /// both.
+    /// What the button draws and can be pressed on, also outside of its bounds. The ring goes
+    /// around both. It needs [`uncut_content`](Self::uncut_content) to lie over the border.
     #[doc(hidden)]
-    pub fn square_content(mut self) -> Self {
-        self.has_square_content = true;
+    pub fn figure(mut self, figure: Figure) -> Self {
+        self.figure = Some(figure);
         self
     }
 
@@ -163,10 +175,21 @@ impl Button {
         self
     }
 
-    /// Paints `color` over the button, but not over its focus ring.
+    /// Only a press in the round shape of the button counts, also where
+    /// [`uncut_content`](Self::uncut_content) covers its corners, as browsers do it for an
+    /// `<input>`.
     #[doc(hidden)]
-    pub fn veil(mut self, color: Hsla) -> Self {
-        self.veil = Some(color);
+    pub fn pressed_in_its_shape(mut self) -> Self {
+        self.has_reach_of_shape = true;
+        self
+    }
+
+    /// Fades the button with all that it holds as one picture if it lies on a plain colour, and
+    /// else each part of it for itself. `below` is that colour. Without it the [`round_clip`]
+    /// elements that are painted before the button tell it.
+    #[doc(hidden)]
+    pub fn fade_as_one(mut self, opacity: f32, below: Option<Hsla>) -> Self {
+        self.fade = Some(Fade { opacity, below });
         self
     }
 
@@ -219,13 +242,17 @@ impl RenderOnce for Button {
         };
         let shown = is_stop.then(|| shown_on_focus(&focus, window)).flatten();
         let reach = self.reach;
+        let changes = !self.disabled && (self.hover.is_some() || self.pressed.is_some());
         let clipped = |base| {
             round_clip(base)
                 .focus_ring(ring)
-                .square_content(self.has_square_content)
+                .ring_layer(self.ring_layer)
+                .figure(self.figure)
                 .reach(reach.clone())
                 .uncut_content(self.uncut)
-                .veil(self.veil)
+                .reach_of_shape(self.has_reach_of_shape)
+                .fade(self.fade)
+                .changes_fill(changes)
         };
         let mut base = self.base.children(shown).on_mouse_down(MouseButton::Left, {
             let reach = reach.clone();

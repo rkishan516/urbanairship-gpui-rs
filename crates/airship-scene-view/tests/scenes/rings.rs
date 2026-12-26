@@ -302,6 +302,39 @@ fn the_ring_of_a_toggle_goes_around_its_square_figure(cx: &mut TestAppContext) {
     }
 }
 
+/// It is 32 points wide and high in every size of the toggle, and nothing cuts it.
+#[gpui::test]
+fn the_ring_of_a_toggle_goes_around_a_switch_that_is_larger(cx: &mut TestAppContext) {
+    const RING: u32 = 0x101010;
+    const SWITCH: u32 = 0xaa0000;
+    let colors = json!({ "on": hex("#00aa00"), "off": hex("#aa0000") });
+    let toggle = json!({
+        "type": "toggle", "identifier": "own",
+        "style": { "type": "switch", "toggle_colors": colors },
+    });
+    let border = json!({ "radius": 12, "stroke_width": 2, "stroke_color": hex("#0000ff") });
+    let square = merged(border.clone(), json!({ "radius": 0 }));
+    for (border, inset) in [(json!({}), 0.), (square, 2.), (border, 2.)] {
+        let case = border.to_string();
+        let view = merged(toggle.clone(), json!({ "border": border }));
+        let below = sized(json!(180), json!(150), label("Below"));
+        let view = list("vertical", vec![sized(json!(24), json!(24), view), below]);
+        let mut scene = Scene::settled(cx, full(form(vec![view])));
+        let own = scene.at("own").origin;
+        let at = |x: f32, y: f32| own + point(px(inset + x), px(inset + y));
+        // Over the right side of the border, and beyond it.
+        for x in [21., 27.] {
+            assert_eq!(scene.color_at(at(x, 16.)), SWITCH, "{case}: {x}");
+        }
+        scene.press("tab");
+        for (x, y) in [(32.5, 16.), (16., 32.5)] {
+            let is_ring =
+                scene.color_at(at(x, y)) == RING || scene.paths_at(at(x, y)).contains(&RING);
+            assert!(is_ring, "{case}: {x}, {y}");
+        }
+    }
+}
+
 #[gpui::test]
 fn the_ring_of_a_button_that_is_off_is_as_pale_as_the_button(cx: &mut TestAppContext) {
     let off = json!({ "enabled": ["form_validation"], "background_color": hex("#336699") });
@@ -404,5 +437,95 @@ fn a_click_gives_a_ring_to_a_choice_and_not_to_a_button(cx: &mut TestAppContext)
         assert_eq!(scene.lines_around(name), ring, "{name} again");
         scene.click("other");
         assert_eq!(scene.lines_around(name), [], "{name}");
+    }
+}
+
+/// The colours from 0.5 points outside of the only button in a white dialog to 2.5 inside, at the
+/// middle of its left edge, while it has the focus.
+fn edge_of(cx: &mut TestAppContext, view: serde_json::Value) -> [u32; 4] {
+    let view = merged(view, json!({ "identifier": "go" }));
+    let field = sized(json!(60), json!(60), view);
+    let mut scene = Scene::settled(cx, modal_of(form(vec![list("vertical", vec![field])])));
+    scene.press("a");
+    let own = scene.at("go");
+    [-0.5, 0.5, 1.5, 2.5].map(|inset| {
+        let at = point(own.left() + px(inset), own.center().y);
+        scene.color_at(at)
+    })
+}
+
+/// The Web SDK positions these, and a browser paints what is positioned after the ring of the
+/// button around it.
+#[gpui::test]
+fn a_layout_in_a_button_covers_the_inner_half_of_the_ring(cx: &mut TestAppContext) {
+    const RED: u32 = 0xff0000;
+    const RING: u32 = 0x101010;
+    let red = || empty("#FF0000");
+    let full = |view| vec![sized(json!("100%"), json!("100%"), view)];
+    let boxed = |items: Vec<serde_json::Value>| json!({ "type": "container", "items": items });
+    let holding = |view| json!({ "type": "button_layout", "view": view });
+    let stack = |kind: &str| {
+        let shape = json!({ "type": "rectangle", "color": hex("#FF0000") });
+        json!({ "type": kind, "items": [{ "type": "shape", "shape": shape }] })
+    };
+    let border = json!({ "border": { "stroke_width": 1, "stroke_color": hex("#336699") } });
+    let layer = json!({ "backgrounds": [{ "type": "color", "color": hex("#336699") }] });
+    let grid = json!({
+        "type": "grid_layout", "config": { "columns": { "type": "fixed", "count": 1 } },
+        "items": [sized(json!("100%"), json!(60), red())],
+    });
+    let scroll = json!({
+        "type": "scroll_layout", "direction": "vertical",
+        "view": list("vertical", vec![sized(json!("100%"), json!(60), red())]),
+    });
+    let toggle = json!({ "type": "basic_toggle_layout", "view": boxed(full(red())) });
+    let on_layer = |view| merged(holding(view), layer.clone());
+    for (name, view, shown) in [
+        (
+            "container",
+            holding(boxed(full(red()))),
+            [RING, RED, RED, RED],
+        ),
+        (
+            "row",
+            holding(list("horizontal", full(red()))),
+            [RING, RED, RED, RED],
+        ),
+        ("grid", holding(grid), [RING, RED, RED, RED]),
+        ("scroll", holding(scroll), [RING, RED, RED, RED]),
+        (
+            "controller",
+            holding(with_state(boxed(full(red())))),
+            [RING, RED, RED, RED],
+        ),
+        (
+            "stack view",
+            holding(stack("stack_image_view")),
+            [RING, RED, RED, RED],
+        ),
+        (
+            "stack button",
+            stack("stack_image_button"),
+            [RING, RED, RED, RED],
+        ),
+        ("toggle", toggle, [RING, RED, RED, RED]),
+        (
+            "on a layer",
+            on_layer(boxed(full(red()))),
+            [RING, RED, RED, RED],
+        ),
+        (
+            "a layer only",
+            on_layer(boxed(vec![])),
+            [RING, RING, 0x336699, 0x336699],
+        ),
+        (
+            "with a border",
+            merged(holding(boxed(full(red()))), border),
+            [0xffffff, RING, RED, RED],
+        ),
+        ("empty view", holding(red()), [RING, RING, RED, RED]),
+    ] {
+        assert_eq!(edge_of(&mut cx.clone(), view), shown, "{name}");
     }
 }

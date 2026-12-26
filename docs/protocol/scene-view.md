@@ -247,13 +247,18 @@ Measured with the web SDK 2.25.2 in Chromium. `FocusRing` of airship-ui paints t
 - The ring of the browser is a white line of 2 px from the edge outward, and over it a line of 2 px in
   `rgb(16, 16, 16)`, half of it inside the edge. The outer radius of both is `max(corner, 3) + 1`. If the
   control has a border, both lie 1 px further in.
+- What a layout, a scroll area, a grid, a pager or a stack of images in a button or toggle layout paints
+  covers the part of the ring inside the border, and so does all that lies in front of `backgrounds`. A
+  label, a picture and an empty view stay below the ring.
 - The ring of a link lies 1 px further out, around the letters. Rows of a link that are close to each
   other have one line around all of them. The box around the rows of the text cuts it, so in a text of
   one row only its sides toward other words show.
 - The blank at which a row wraps belongs to the link: its ring, its line and the area for a click go on
   over it. The line leaves out a tab there.
-- The figure of a toggle in the style of a checkbox is as high as the toggle is wide, and the ring goes
-  around both. A checkbox and a radio button keep the ring around their own box.
+- The figure of a `toggle` is a square from the upper corner of its inside: 32 px wide in the style of a
+  switch, and as wide as the inside in the style of a checkbox. It can stick out of the toggle. Then all
+  of it shows, a press on it counts, and the ring goes around both. A checkbox and a radio button keep
+  the ring around their own box.
 - A ring shows once a key brought the focus. It stays while the mouse moves, until the focus goes. A
   click gives a ring only to a checkbox, a radio button and a number of a score.
 - A click beside the controls of a modal takes the focus from them. The next Tab goes to the first one. A
@@ -304,13 +309,14 @@ Gradients and images that let the page through are not named.
 
 | Topic | Here |
 | --- | --- |
-| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A border and a shadow are not cut while their box lies across the edge of the round container. What a `button_layout`, a `toggle` or a stack holds, and the picture of an image button, stays square over the round border around it and takes presses there, as on the web. Text and the app's own views are not cut. |
+| Rounded clipping | GPUI clips to rectangles, so boxes, buttons and images take over the round corners around them where they reach them, also while they scroll or a page slides. A plain colour is cut exactly. A border and a shadow are not cut while their box lies across the edge of the round container. What a `button_layout` or a stack holds, the picture of an image button and the figure of a `toggle` stay square over the round border around them and take presses there, as on the web. Text and the app's own views are not cut. |
 | Percent of an `auto` height | counts as `auto`, except in a `container`, where it means a part of the other items |
 | Pager with an `auto` height | as high as the current page |
 | Generic font names | on Windows the fonts that Edge takes (`sans-serif` is Arial, `monospace` Consolas). Those of macOS and Linux come from documents and are not measured |
 | Layers of `backgrounds` | They mix with their `blend_mode` as CSS defines the modes, and those that mix become one picture. An animated image among them shows its first frame. A layer with `parallax` is longer than its view by all that it moves, and in a pager it follows the pages under the finger. |
-| Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`, and a view that is not opaque shows its shadow through itself, where CSS and Android draw only what lies outside the view. |
-| Buttons that cannot be pressed | Over a plain colour the whole button fades as one picture, as on the web. Over an image, a gradient or another view each part of it fades for itself, so its words are fainter than on the web. |
+| Shadows | The blur is as wide as CSS draws it. The corners of a shadow do not grow with its `radius`. A view that is not opaque shows no shadow through itself, as on the web. |
+| Borders that let something through | The fill of a view ends at its border, so what lies behind the view shows through the border, as on the web. Only a `label_button` has its fill below the border too. |
+| Buttons that cannot be pressed | Over a plain colour, or a view of a plain colour that lies below all of it, the whole button fades as one picture, as on the web. Over an image, a gradient, words, a view with round corners or a part of a view each part of it fades for itself, so its words are fainter than on the web. |
 | Orientation lock | ignored, as on the web |
 | Assistive technology | The SDK cannot hide the app behind a modal, only mark the modal. A wrong answer is announced as `ua_invalid_input` ("Invalid input"), as neither Windows nor macOS learns of an invalid field from GPUI 0.3. |
 | Radio buttons and scores | each is a tab stop of its own. Arrow keys do not move between them. |

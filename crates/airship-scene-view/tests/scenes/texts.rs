@@ -186,6 +186,27 @@ fn the_words_of_a_button_that_states_no_alignment_are_in_the_middle(cx: &mut Tes
     );
 }
 
+/// Unlike the rows of a label in a `button_layout`.
+#[gpui::test]
+fn the_rows_of_a_button_that_states_no_alignment_are_at_the_start(cx: &mut TestAppContext) {
+    let button = json!({ "type": "label_button", "identifier": "go", "label": long(None) });
+    let mut left_to_right = cx.clone();
+    let mut scene = Scene::open(&mut left_to_right, full(column(vec![button.clone()])));
+    let shown = rows(&mut scene);
+    assert!(
+        shown.len() > 1 && shown.iter().all(|it| it.0 <= 1.),
+        "{shown:?}"
+    );
+
+    let mut scene = from_the_right(cx, button);
+    let width = scene.at("panel").size.width.as_f32();
+    let shown = rows(&mut scene);
+    assert!(
+        shown.len() > 1 && shown.iter().all(|it| width - it.1 <= 1.),
+        "{shown:?} of {width}"
+    );
+}
+
 /// Characters are 6 points wide in tests, and a row is 12 high.
 fn small(text: &str, look: Value) -> Value {
     let style = json!({ "font_size": 10, "color": hex("#000000"), "styles": ["underlined"] });

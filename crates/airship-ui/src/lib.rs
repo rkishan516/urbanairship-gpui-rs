@@ -15,6 +15,7 @@ mod layers;
 mod modal;
 mod outline;
 mod over_pages;
+mod painted;
 mod presses;
 #[cfg(test)]
 mod probe;
@@ -36,7 +37,7 @@ pub use focus::FocusScope;
 pub use focus::{focus_first, is_focus_before_scope, keeps_focus, pressing_key, shows_focus_ring};
 pub use focus_ring::FocusRing;
 #[doc(hidden)]
-pub use focus_ring::focus_ring_layer;
+pub use focus_ring::{RingLayer, focus_ring_layer};
 pub use font_features::font_features;
 #[doc(hidden)]
 pub use layers::{Layer, Layers, is_covered};
@@ -55,7 +56,7 @@ pub use rich_text::text_baseline;
 pub use rich_text::{DrawnText, RichText, SpanStyle, TextPlace, TextSelection, TextSpan};
 #[doc(hidden)]
 pub use round_box::{fit_radii, paint_box};
-pub use round_clip::{Reach, RoundClip, paint_cut, paint_picture, round_clip};
+pub use round_clip::{Figure, Reach, RoundClip, paint_cut, paint_picture, round_clip};
 pub use scroll_area::{BarPress, ScrollArea, ScrollState};
 pub use scroll_style::{ScrollbarColors, ScrollbarWidth};
 pub use select::{Select, SelectColors, SelectEvent, SelectOption};

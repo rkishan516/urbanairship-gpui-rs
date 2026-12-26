@@ -35,6 +35,7 @@ mod rings;
 mod rows;
 mod sample;
 mod scrolling;
+mod see_through;
 mod selection;
 mod shrinking;
 mod support;

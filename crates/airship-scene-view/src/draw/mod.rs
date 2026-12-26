@@ -32,10 +32,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use airship_layout::model::{
-    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind,
-    ToggleStyle, View, ViewKind,
+    Background, Border, ButtonContent, CornerRadius, MediaType, NodeId, ToggleLayoutKind, View,
+    ViewKind,
 };
-use airship_ui::{Button, DrawnText, FocusRing, Reach, round_clip};
+use airship_ui::{Button, DrawnText, FocusRing, Reach, RingLayer, round_clip};
 use gpui::{
     AnyElement, Context, Corners, ElementId, Hsla, IntoElement, Pixels, Refineable, Role,
     SharedString, StyleRefinement, Toggled, Window, div, prelude::*,
@@ -73,6 +73,8 @@ struct Frame {
     /// Makes the border paler than the layout has it.
     border_opacity: f32,
     ring: Option<FocusRing>,
+    /// For a button whose content covers its ring.
+    ring_layer: Option<RingLayer>,
     /// Whether a part of the content has the look of the view and takes the pointer in its place.
     is_bare: bool,
     /// The words with the links that a press can end on.
@@ -104,6 +106,7 @@ impl Frame {
             toggled: None,
             border_opacity: 1.,
             ring: None,
+            ring_layer: None,
             is_bare: false,
             words: None,
             reach: None,
@@ -252,11 +255,25 @@ impl SceneView {
         }
     }
 
+    /// Whether round corners of `view` cut what it holds. The Web SDK leaves the content of the
+    /// others square, over the round border.
+    fn cuts_content(&self, view: &View) -> bool {
+        match &view.kind {
+            ViewKind::Button(it) => matches!(it.content, ButtonContent::Label { .. }),
+            ViewKind::Toggle(_) | ViewKind::StackImageView(_) => false,
+            ViewKind::Checkbox(_) | ViewKind::RadioInput(_) => {
+                let border = self.state.border(view.id);
+                border.is_some_and(|it| it.corners() != SQUARE)
+            }
+            _ => true,
+        }
+    }
+
     /// The corners that the content of `view` has to keep clear of.
     fn inner_corners(&self, view: &View, slot: Slot) -> CornerRadius {
         let border = self.line(view);
         let width = border.and_then(|it| it.stroke_width).unwrap_or(0.);
-        let corners = match cuts_content(view) {
+        let corners = match self.cuts_content(view) {
             true => self.corners(view, slot),
             false if width > 0. => SQUARE,
             false => slot.corners,
@@ -266,7 +283,7 @@ impl SceneView {
 
     /// The corners of what `view` holds, if its own do not cut that.
     fn uncut_corners(&self, view: &View, slot: Slot) -> Option<Corners<Pixels>> {
-        if cuts_content(view) {
+        if self.cuts_content(view) {
             return None;
         }
         let inside = self.inside(view, slot);
@@ -372,6 +389,7 @@ impl SceneView {
                 reach.set(button.reach()).ok();
             }
             return button
+                .when_some(frame.ring_layer, Button::ring_layer)
                 .when(is_required(view), require)
                 .debug_selector(|| selector)
                 .when_some(name, |button, name| button.aria_label(name))
@@ -420,6 +438,7 @@ impl SceneView {
         round_clip(element)
             .focus_ring(frame.ring)
             .uncut_content(uncut)
+            .holds_boxes(holds_views(view))
             .into_any_element()
     }
 
@@ -462,17 +481,17 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
-            .when(matches!(view.kind, ViewKind::Button(_)), Button::stop_when_disabled)
+            .when(
+                matches!(view.kind, ViewKind::Button(_)),
+                Button::stop_when_disabled,
+            )
             .when(is_native_button(view), Button::click_on_repeat)
             .focus_ring(self.ring_of(view))
             .when(
                 matches!(view.kind, ViewKind::Checkbox(_) | ViewKind::RadioInput(_)),
-                Button::ring_after_press,
+                |button| button.ring_after_press().pressed_in_its_shape(),
             )
-            .when(
-                matches!(&view.kind, ViewKind::Toggle(it) if matches!(it.style, ToggleStyle::Checkbox { .. })),
-                Button::square_content,
-            )
+            .when_some(self.figure_of(view), Button::figure)
             .on_press(cx.listener(if is_control {
                 Self::take_press
             } else {
@@ -495,6 +514,51 @@ impl SceneView {
         } else {
             control.opacity(button::OFF)
         }
+    }
+
+    /// Whether the Web SDK positions what it makes of `view`, so that this lies over the ring of the
+    /// button around it.
+    fn is_positioned(&self, view: &View) -> bool {
+        match &view.kind {
+            ViewKind::Container(_)
+            | ViewKind::LinearLayout(_)
+            | ViewKind::Grid(_)
+            | ViewKind::ScrollLayout(_)
+            | ViewKind::StackImageView(_)
+            | ViewKind::Pager(_) => true,
+            ViewKind::AsyncViewController(it) => {
+                let content = self.state.async_content(view.id);
+                self.is_positioned(content.unwrap_or(&it.placeholder))
+            }
+            ViewKind::PagerController(_)
+            | ViewKind::FormController(_)
+            | ViewKind::StateController(_)
+            | ViewKind::VideoController(_)
+            | ViewKind::CheckboxController(_)
+            | ViewKind::RadioController(_)
+            | ViewKind::ScoreController(_) => view
+                .children()
+                .iter()
+                .any(|child| self.is_positioned(child)),
+            _ => false,
+        }
+    }
+
+    /// The layers behind what a button holds, and its ring if `content` lies over that. A content
+    /// in front of layers always does.
+    fn draw_below_content(
+        &mut self,
+        node: NodeId,
+        backgrounds: &[Background],
+        content: &View,
+        inside: Slot,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Option<RingLayer>) {
+        let mut children = self.draw_backdrops(node, backgrounds, inside, cx);
+        let is_over = !backgrounds.is_empty() || self.is_positioned(content);
+        let ring = is_over.then(RingLayer::default);
+        children.extend(ring.iter().map(|ring| ring.element().into_any_element()));
+        (children, ring)
     }
 
     /// A page can give what is a `<button>` in the Web SDK another ring.
@@ -533,16 +597,6 @@ fn empty(slot: Slot) -> AnyElement {
     slot.apply(div()).into_any_element()
 }
 
-/// Whether round corners of `view` cut what it holds. The Web SDK leaves the content of these
-/// square, over the round border.
-fn cuts_content(view: &View) -> bool {
-    match &view.kind {
-        ViewKind::Button(it) => matches!(it.content, ButtonContent::Label { .. }),
-        ViewKind::Toggle(_) | ViewKind::StackImageView(_) => false,
-        _ => true,
-    }
-}
-
 fn button_content(view: &View) -> Option<&ButtonContent> {
     match &view.kind {
         ViewKind::Button(it) => Some(&it.content),
@@ -551,6 +605,27 @@ fn button_content(view: &View) -> Option<&ButtonContent> {
 }
 
 /// The layers between the colour of the view and its content.
+/// Whether `view` shows nothing but its look, its backgrounds and other views.
+fn holds_views(view: &View) -> bool {
+    matches!(
+        view.kind,
+        ViewKind::Container(_)
+            | ViewKind::LinearLayout(_)
+            | ViewKind::Grid(_)
+            | ViewKind::ScrollLayout(_)
+            | ViewKind::Pager(_)
+            | ViewKind::Empty
+            | ViewKind::PagerController(_)
+            | ViewKind::FormController(_)
+            | ViewKind::StateController(_)
+            | ViewKind::VideoController(_)
+            | ViewKind::CheckboxController(_)
+            | ViewKind::RadioController(_)
+            | ViewKind::ScoreController(_)
+            | ViewKind::AsyncViewController(_)
+    )
+}
+
 fn backgrounds(view: &View) -> &[Background] {
     match &view.kind {
         ViewKind::Container(it) => &it.backgrounds,

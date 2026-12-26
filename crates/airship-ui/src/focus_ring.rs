@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{
     Bounds, Corners, Edges, Hsla, IntoElement, Pixels, Styled, Window, canvas, point, px, rgb,
     transparent_black, white,
@@ -187,6 +190,34 @@ pub fn focus_ring_layer(
     )
     .absolute()
     .inset(-border)
+}
+
+type PaintRing = Box<dyn FnOnce(&mut Window)>;
+
+/// The place of the focus ring of a [`Button`](crate::Button) among its children, if some of them
+/// lie over it. The part outside of the inside of the border still lies over everything.
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct RingLayer(Rc<RefCell<Option<PaintRing>>>);
+
+impl RingLayer {
+    /// The child that paints the ring.
+    pub fn element(&self) -> impl IntoElement + use<> {
+        let ring = self.0.clone();
+        canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                if let Some(paint) = ring.take() {
+                    paint(window);
+                }
+            },
+        )
+        .absolute()
+    }
+
+    pub(crate) fn show(&self, ring: impl FnOnce(&mut Window) + 'static) {
+        self.0.replace(Some(Box::new(ring)));
+    }
 }
 
 /// The parts of a ring around `outer` that `inner` does not cover.

@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Reach, is_covered};
-use gpui::{AnyElement, ClickEvent, Context, StyleRefinement, Window, div, prelude::*, px, white};
+use airship_ui::{Reach, RingLayer, is_covered, round_clip};
+use gpui::{
+    AnyElement, ClickEvent, Context, Hsla, StyleRefinement, Window, div, prelude::*, px, white,
+};
 
 use super::label::WordsOf;
 use super::{Frame, Name, hugs, part_id};
@@ -42,6 +44,9 @@ impl SceneView {
             }
             ButtonContent::Stack { .. } => {
                 let items = self.state.stack_items(view.id).to_vec();
+                let ring = RingLayer::default();
+                frame.children.push(ring.element().into_any_element());
+                frame.ring_layer = Some(ring);
                 frame
                     .children
                     .push(self.draw_stack(view.id, &items, inside, cx));
@@ -53,7 +58,8 @@ impl SceneView {
                 backgrounds,
             } => {
                 self.add_line_break(view.id);
-                frame.children = self.draw_backdrops(view.id, backgrounds, inside, cx);
+                (frame.children, frame.ring_layer) =
+                    self.draw_below_content(view.id, backgrounds, content, inside, cx);
                 frame
                     .children
                     .extend(self.draw(content, inside, window, cx));
@@ -74,27 +80,33 @@ impl SceneView {
         slot: Slot,
     ) -> airship_ui::Button {
         let ViewKind::Button(button) = &view.kind else {
-            return self.dim_when_off(element, view.id);
+            return match self.state.is_enabled(view.id) {
+                true => element,
+                false => element.fade_as_one(OFF, slot.behind),
+            };
         };
-        if self.state.is_enabled(view.id) {
-            return element;
-        }
         let own = self.fill(view);
+        let is_label = matches!(button.content, ButtonContent::Label { .. });
+        if self.state.is_enabled(view.id) {
+            return match own.filter(|_| is_label) {
+                Some(own) => fill_border(element, own),
+                None => element,
+            };
+        }
         let fill = match button.content {
             ButtonContent::Label { .. } => Some(own.map_or(white(), |own| white().blend(own))),
             ButtonContent::Image { .. } => Some(white()),
             ButtonContent::Stack { .. } | ButtonContent::Layout { .. } => own,
         };
-        let mut element = element.when_some(fill, |element, fill| element.bg(fill));
-        let Some(behind) = slot.behind else {
-            return element.opacity(OFF);
-        };
-        // GPUI fades each thing for itself, so that words nearly vanish in their
-        // box. A veil in the colour behind the button fades them all together.
-        for shadow in element.style().box_shadow.iter_mut().flatten() {
-            shadow.color = shadow.color.opacity(OFF);
-        }
-        element.opacity(1.).veil(behind.opacity(1. - OFF))
+        let element = element.when_some(fill, |element, fill| {
+            let element = element.bg(fill);
+            if is_label {
+                fill_border(element, fill)
+            } else {
+                element
+            }
+        });
+        element.fade_as_one(OFF, slot.behind)
     }
 
     fn fill_label_button(
@@ -127,10 +139,7 @@ impl SceneView {
         }
         let content = self.state.label(view.id, label);
         let text = self.words(&content.refs, content.text);
-        let mut layout = self.words_layout(content.appearance, slot, cx);
-        if content.appearance.alignment.is_none() {
-            layout = layout.text_center();
-        }
+        let layout = self.words_layout(content.appearance, slot, cx);
         frame.name = Name::Else(self.plain(view.id, &content, &text));
         let words = self.draw_words(view.id, &content, &text, slot, WordsOf::Button, cx);
         let has_tap = self.state.is_tappable(view.id);
@@ -165,11 +174,28 @@ impl SceneView {
                     this.click(node, event, false, SceneEvent::Tapped(node), window, cx);
                 }
             });
-            area.id(part_id(node, "view"))
-                .on_click(tap)
-                .into_any_element()
+            round_clip(area.id(part_id(node, "view")).on_click(tap)).into_any_element()
         } else {
-            area.into_any_element()
+            round_clip(area).into_any_element()
         }];
     }
+}
+
+/// The Web SDK paints the fill of a label button below its border too, unlike that of any other
+/// view, and fades the two as one.
+fn fill_border(mut element: airship_ui::Button, fill: Hsla) -> airship_ui::Button {
+    if let Some(color) = &mut element.style().border_color {
+        *color = over(fill, *color);
+    }
+    element
+}
+
+/// The one colour that looks like `above` on `below`.
+fn over(below: Hsla, above: Hsla) -> Hsla {
+    let alpha = above.a + below.a * (1. - above.a);
+    if alpha <= 0. {
+        return above;
+    }
+    let share = above.a / alpha;
+    below.alpha(1.).blend(above.alpha(share)).alpha(alpha)
 }

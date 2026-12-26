@@ -424,11 +424,17 @@ fn picture_button() -> Value {
 #[gpui::test]
 fn a_button_a_toggle_and_a_stack_leave_what_they_hold_square(cx: &mut TestAppContext) {
     let toggle = json!({ "type": "toggle", "identifier": "go", "style": red_check() });
-    let check = merged(
-        json!({ "type": "checkbox", "reporting_value": "a", "style": red_check() }),
+    let check = |look: Value| {
+        let input = json!({ "type": "checkbox", "reporting_value": "a", "style": red_check() });
+        let view = merged(input, look);
+        json!({ "type": "checkbox_controller", "identifier": "all", "view": view })
+    };
+    let straight = json!({ "border": { "stroke_width": 10, "stroke_color": hex(BLUE) } });
+    let radio = merged(
+        json!({ "type": "radio_input", "reporting_value": "a", "style": red_check() }),
         very_round(),
     );
-    let check = json!({ "type": "checkbox_controller", "identifier": "all", "view": check });
+    let radio = json!({ "type": "radio_input_controller", "identifier": "one", "view": radio });
     for (name, view, is_square) in [
         ("a layout", merged(holding(empty(RED)), very_round()), true),
         (
@@ -437,7 +443,9 @@ fn a_button_a_toggle_and_a_stack_leave_what_they_hold_square(cx: &mut TestAppCon
             true,
         ),
         ("a toggle", merged(toggle, very_round()), true),
-        ("a check box", check, false),
+        ("a check box", check(very_round()), false),
+        ("a check box with a straight border", check(straight), true),
+        ("a radio button", radio, false),
         (
             "a container",
             merged(boxed(empty(RED)), very_round()),
@@ -495,6 +503,28 @@ fn a_press_counts_in_the_round_button_and_in_the_box_of_its_content(cx: &mut Tes
     }
 }
 
+#[gpui::test]
+fn a_press_on_a_check_box_or_radio_button_counts_in_its_round_shape(cx: &mut TestAppContext) {
+    for kind in ["checkbox", "radio_input"] {
+        let input = json!({
+            "type": kind, "reporting_value": "a", "content_description": "own",
+            "style": red_check(),
+        });
+        let view = merged(input, very_round());
+        let controller = json!({
+            "type": format!("{kind}_controller"), "identifier": "all", "view": view,
+        });
+        let mut scene = Scene::settled(cx, in_square(controller));
+        let corner = scene.at("panel").origin;
+        let is_on = [3., 8., 12., 24.].map(|inset| {
+            scene.click_at(corner + point(px(inset), px(inset)));
+            let toggled = scene.named("own")["toggled"].to_string();
+            toggled.to_lowercase().contains("true")
+        });
+        assert_eq!(is_on, [false, false, false, true], "{kind}");
+    }
+}
+
 /// Its box and what sticks out of its corners fade once, also where they meet.
 #[gpui::test]
 fn a_round_button_that_is_off_fades_as_one_picture(cx: &mut TestAppContext) {
@@ -530,5 +560,76 @@ fn a_radius_and_a_border_without_measure_are_as_large_as_can_be(cx: &mut TestApp
         let mut scene = Scene::settled(cx, view(0., width));
         let center = scene.at("panel").center();
         assert_eq!(scene.color_at(center), 0x0000FF, "{width}");
+    }
+}
+
+#[gpui::test]
+fn a_layout_can_be_tapped_on_its_border(cx: &mut TestAppContext) {
+    let set = json!({ "type": "set", "key": "tapped", "value": true });
+    let tap = json!({ "event_handlers": [{ "type": "tap", "state_actions": [set] }] });
+    let read = visible_when(label("Read"), "tapped", json!(true));
+    let straight = json!({ "border": { "stroke_width": 10, "stroke_color": hex(BLUE) } });
+    let mut is_tapped = |kind: &str, border: &Value, x: f32, y: f32| {
+        let look = merged(border.clone(), tap.clone());
+        let view = match kind {
+            "container" => json!({ "type": "container", "items": [] }),
+            _ => list("vertical", vec![]),
+        };
+        let view = sized(json!(100), json!(100), merged(view, look));
+        let items = vec![view, sized(json!(100), json!(40), read.clone())];
+        let layout = in_square(with_state(list("vertical", items)));
+        let mut scene = Scene::settled(cx, layout);
+        // The list centres the box of 100 points in the panel of 200.
+        let own = scene.at("panel").origin + point(px(50.), px(0.));
+        scene.click_at(own + point(px(x), px(y)));
+        scene.has("Read")
+    };
+    for kind in ["container", "list"] {
+        for (border, x, y, is_hit) in [
+            (&straight, 4., 50., true),
+            (&straight, 50., 96., true),
+            (&straight, 50., 50., true),
+            (&straight, 50., 102., false),
+            (&very_round(), 4., 50., true),
+            (&very_round(), 18., 18., true),
+            (&very_round(), 10., 10., false),
+        ] {
+            assert_eq!(is_tapped(kind, border, x, y), is_hit, "{kind} at {x}, {y}");
+        }
+    }
+}
+
+/// A press of a browser is as large as a pixel, which goes right and down from its place, and hits
+/// what any part of it lies on.
+#[gpui::test]
+fn a_press_hits_an_arc_with_its_whole_pixel(cx: &mut TestAppContext) {
+    // Where an arc of this radius passes the diagonal.
+    for (radius, arc) in [(50, 14.64), (30, 8.79), (45, 13.18), (20, 5.86)] {
+        let look = json!({ "border": { "radius": radius } });
+        let button = sized(
+            json!(100),
+            json!(100),
+            merged(button("go", json!({})), look),
+        );
+        let layout = in_square(list("vertical", vec![button]));
+        let mut scene = Scene::settled(cx, layout);
+        let pixel = 1. / scene.cx.update(|window, _| window.scale_factor());
+        let own = scene.at("go");
+        scene.reports();
+        let mut hits = |inset: f32| {
+            scene.click_at(own.origin + point(px(inset), px(inset)));
+            taps(&mut scene) == 1
+        };
+        let around = [
+            arc - pixel - 0.1,
+            arc - pixel + 0.1,
+            100. - arc - 0.1,
+            100. - arc + 0.1,
+        ];
+        assert_eq!(
+            around.map(&mut hits),
+            [false, true, true, false],
+            "{radius}"
+        );
     }
 }

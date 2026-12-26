@@ -1038,4 +1038,15 @@ impl Scene<'_> {
         let role = &tree["nodes"][node]["aria"]["role"];
         role.as_str().unwrap_or_default().to_owned()
     }
+
+    /// How many shadows there are at this place, wherever they are blurred to.
+    pub fn shadows_at(&mut self, position: Point<Pixels>) -> usize {
+        self.cx.update(|window, _| {
+            let at = position.scale(window.scale_factor());
+            let shadows = window.rendered_scene().shadows.iter();
+            let shown = shadows
+                .filter(|it| it.shape_bounds.contains(&at) && it.content_mask.bounds.contains(&at));
+            shown.count()
+        })
+    }
 }
