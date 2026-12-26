@@ -46,6 +46,13 @@ fn auto(view: Value) -> Value {
     sized(json!("auto"), json!("auto"), view)
 }
 
+/// An image button without content.
+fn shape_button() -> Value {
+    json!({ "type": "stack_image_button", "identifier": "shape", "items": [
+        { "type": "shape", "shape": { "type": "rectangle", "color": hex("#00FF00") } },
+    ] })
+}
+
 /// What shows of the red and of the blue boxes.
 fn seen(cx: &mut TestAppContext, scene: Value) -> [Vec<[f32; 4]>; 2] {
     let mut scene = Scene::settled(cx, layout(&scene));
@@ -101,7 +108,8 @@ fn a_part_of_what_scrolls_sideways_keeps_its_words_in_one_row() {
 
 #[gpui::test]
 fn a_pager_that_scrolls_sideways_is_as_wide_as_its_page(cx: &mut TestAppContext) {
-    let page = json!({ "identifier": "one", "view": stack(vec![centered(red(json!(130), json!(20)))]) });
+    let page =
+        json!({ "identifier": "one", "view": stack(vec![centered(red(json!(130), json!(20)))]) });
     let pager = json!({ "type": "pager", "items": [page] });
     for pager in [pager.clone(), with_state(pager)] {
         let across = json!({ "type": "scroll_layout", "direction": "horizontal", "view": pager });
@@ -139,6 +147,25 @@ fn a_grid_behind_a_controller_takes_the_whole_width(cx: &mut TestAppContext) {
         assert_eq!(blue, [[0., 0., 300., 10.]]);
         assert_eq!(red, [[65., 0., 20., 10.]]);
     }
+}
+
+#[gpui::test]
+fn an_image_button_without_content_takes_no_room(cx: &mut TestAppContext) {
+    let shape = |width: Value, height: i32| sized(width, json!(height), shape_button());
+    let row = list(
+        "horizontal",
+        vec![shape(json!("auto"), 40), red(json!(17), json!(17))],
+    );
+    let [boxes, _] = seen(cx, cell(json!("100%"), json!("auto"), row));
+    assert_eq!(boxes, [[0., 11.5, 17., 17.]]);
+
+    let column = list(
+        "vertical",
+        vec![shape(json!("100%"), 20), red(json!(7), json!(17))],
+    );
+    let column = colored(column, "#0000FF");
+    let [_, boxes] = seen(cx, cell(json!("auto"), json!("auto"), column));
+    assert_eq!(boxes, [[0., 0., 7., 37.]]);
 }
 
 #[gpui::test]
