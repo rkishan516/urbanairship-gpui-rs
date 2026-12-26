@@ -30,8 +30,10 @@ const LIMITS: Limits = Limits {
     ready: Duration::from_secs(5),
     answer: Duration::from_secs(25),
 };
-/// PowerShell 7, then the one that comes with Windows.
-const SHELLS: [&str; 2] = ["pwsh", "powershell"];
+/// The one that comes with Windows, then PowerShell 7. Windows starts a program from its store, as
+/// PowerShell 7 often is, outside of the job of the program that asks for it. It would outlive a
+/// scene_shot that is ended from outside, and keep the output files open.
+const SHELLS: [&str; 2] = ["powershell", "pwsh"];
 
 pub fn default_script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/scene-parity/uia_tree.ps1")
@@ -197,7 +199,7 @@ fn spawn(script: &Path, ready: Duration) -> Result<Child, String> {
             Err(error) => return Err(format!("{shell} did not start: {error}")),
         }
     }
-    Err("neither pwsh nor powershell is there to run the script that reads the geometry".into())
+    Err("neither powershell nor pwsh is there to run the script that reads the geometry".into())
 }
 
 #[cfg(windows)]

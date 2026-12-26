@@ -1,7 +1,7 @@
 # Prints the accessibility tree of one process's window as JSON, with the
 # screen rectangle of every node. scene_shot starts it once for a run.
 #
-#   pwsh -NoProfile -File uia_tree.ps1 -ProcessId 1234 [-Anchor NAME] [-TimeoutMs 5000]
+#   powershell -NoProfile -File uia_tree.ps1 -ProcessId 1234 [-Anchor NAME] [-TimeoutMs 5000]
 #
 # The first line it prints says that it has started. Then it answers each line it is sent with
 # the tree of that moment on one line, until its input or that process ends.
