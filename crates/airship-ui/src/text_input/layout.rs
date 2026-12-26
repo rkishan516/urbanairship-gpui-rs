@@ -517,7 +517,9 @@ impl TextLayout {
 
     /// The places from which and to which a drag selects.
     pub(super) fn dragged(&self, from: usize, to: Place) -> (usize, usize) {
-        self.row_of(to).map_or((from, to.offset), |ix| {
+        let row = self.row_of(from.into());
+        let row = row.filter(|_| row == self.row_of(to.offset.into()));
+        row.map_or((from, to.offset), |ix| {
             self.cells(&self.rows[ix]).dragged(from, to.offset)
         })
     }

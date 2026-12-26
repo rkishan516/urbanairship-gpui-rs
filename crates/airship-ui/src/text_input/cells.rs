@@ -9,7 +9,7 @@ use gpui::{Pixels, px};
 use unicode_bidi::{BidiClass, BidiInfo, Level, bidi_class};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::runs::{Run, Side, Wraps, caret, dragged, runs};
+use super::runs::{Run, Side, caret, dragged, runs};
 
 pub(super) struct Glyph {
     pub(super) offset: usize,
@@ -35,7 +35,6 @@ pub(super) struct Cells {
     /// The part of `cells` that goes on with the next row, if that part is of the other direction
     /// than the paragraph.
     continued: Range<usize>,
-    wraps: Option<Wraps>,
     is_rtl: bool,
     range: Range<usize>,
 }
@@ -201,17 +200,11 @@ impl Cells {
         let continued = first
             .zip(last)
             .map_or(0..0, |(first, last)| first..last + 1);
-        let wraps = wraps.then_some(if has_blank {
-            Wraps::AfterBlanks
-        } else {
-            Wraps::InWord
-        });
         let characters = cells.iter().map(|it| (it.range.clone(), it.level_in_line));
         Self {
             runs: runs(characters),
             cells,
             continued,
-            wraps,
             is_rtl,
             range,
         }
@@ -305,7 +298,7 @@ impl Cells {
 
     /// The places from which and to which a drag selects.
     pub(super) fn dragged(&self, from: usize, to: usize) -> (usize, usize) {
-        dragged(&self.runs, (from, to), base_of(self.is_rtl), self.wraps)
+        dragged(&self.runs, (from, to), base_of(self.is_rtl))
     }
 
     /// What `range` covers, from left to right.

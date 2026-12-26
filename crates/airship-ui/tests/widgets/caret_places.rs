@@ -26,8 +26,8 @@ struct Case {
     align: TextAlign,
     letter_spacing: f32,
     clicks: Vec<(usize, [f32; 2], usize)>,
-    pressed_at: f32,
-    drags: Vec<(usize, [f32; 2], [usize; 2])>,
+    /// Each with the row and the place in it where the button went down.
+    drags: Vec<((usize, f32), Stretch, [usize; 2])>,
     doubles: Vec<(usize, [f32; 2], [usize; 2])>,
     carets: Vec<(usize, usize, f32)>,
     ends: Vec<(usize, [usize; 2])>,
@@ -72,7 +72,6 @@ fn cases() -> Vec<Case> {
                 },
                 letter_spacing: look.strip_prefix("spaced ").map_or(0., number),
                 clicks: Vec::new(),
-                pressed_at: 0.,
                 drags: Vec::new(),
                 doubles: Vec::new(),
                 carets: Vec::new(),
@@ -84,12 +83,13 @@ fn cases() -> Vec<Case> {
         }
         let case = cases.last_mut().expect("a text comes first");
         let range = |text: &str| split(text, "-").map(|it| number(&it));
-        let mut rest = rest;
-        if kind == "drags" {
-            let (pressed_at, drags) = rest.split_once('>').expect(rest);
-            case.pressed_at = number(pressed_at);
-            rest = drags;
-        }
+        let (pressed_at, rest) = match rest.split_once('>') {
+            Some((pressed_at, drags)) if kind == "drags" => {
+                let (row, x) = pressed_at.split_once(':').unwrap_or(("0", pressed_at));
+                ((number(row), number(x)), drags)
+            }
+            _ => ((0, 0.), rest),
+        };
         for item in rest.split(' ').filter(|it| !it.is_empty()) {
             match kind {
                 "clicks" => {
@@ -97,15 +97,15 @@ fn cases() -> Vec<Case> {
                     let (row, xs) = stretch(&place);
                     case.clicks.push((row, xs, number(&offset)));
                 }
-                "doubles" | "drags" => {
+                "drags" => {
+                    let [place, selected] = split(item, ">");
+                    case.drags
+                        .push((pressed_at, stretch(&place), range(&selected)));
+                }
+                "doubles" => {
                     let [place, selected] = split(item, ">");
                     let (row, xs) = stretch(&place);
-                    let into = if kind == "drags" {
-                        &mut case.drags
-                    } else {
-                        &mut case.doubles
-                    };
-                    into.push((row, xs, range(&selected)));
+                    case.doubles.push((row, xs, range(&selected)));
                 }
                 "carets" => {
                     let [offset, place] = split(item, ">");
@@ -296,11 +296,11 @@ fn a_double_click_selects_what_it_selects_in_edge() {
 fn a_drag_selects_what_it_selects_in_edge() {
     compare(|case, input, cx| {
         let mut wrong = Vec::new();
-        for (row, [first, last], wanted) in &case.drags {
+        for ((from_row, from_x), (row, [first, last]), wanted) in &case.drags {
             let is_one = first == last;
             for x in [first, last].into_iter().skip(is_one.into()) {
                 let mut drag = |x: f32| {
-                    let from = at(0, case.pressed_at);
+                    let from = at(*from_row, *from_x);
                     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
                     cx.simulate_mouse_move(at(*row, x), MouseButton::Left, Modifiers::none());
                     cx.simulate_mouse_up(at(*row, x), MouseButton::Left, Modifiers::none());
@@ -310,7 +310,9 @@ fn a_drag_selects_what_it_selects_in_edge() {
                 // The edge between two letters can be up to this far away.
                 if [0., 2., -2.].iter().all(|by| drag(x + by) != *wanted) {
                     let found = drag(*x);
-                    wrong.push(format!("row {row} x {x}: {found:?}, not {wanted:?}"));
+                    wrong.push(format!(
+                        "from {from_row}:{from_x} to {row}:{x}: {found:?}, not {wanted:?}"
+                    ));
                 }
             }
         }
