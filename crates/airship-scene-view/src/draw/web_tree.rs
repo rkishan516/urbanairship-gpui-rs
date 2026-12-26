@@ -422,14 +422,27 @@ impl Script {
                     }
                 }
             }
-            Self::PartsOfColumn { column, parts, .. } => {
-                let inside = places[*column].width - tree.layout(*column).padding.across();
+            Self::PartsOfColumn {
+                column,
+                parts,
+                rest,
+            } => {
+                let own = tree.layout(*column);
+                let inside = places[*column].width - own.padding.across();
+                // An item keeps its width in a column that is squeezed, and the web still takes
+                // parts of that width. Not so if a row has set the width of the column.
+                let is_set = own.shrink == 0. && matches!(own.basis, Length::Points(_));
+                let widest = rest
+                    .iter()
+                    .filter(|_| !is_set)
+                    .map(|item| places[*item].width + tree.layout(*item).margin.across())
+                    .fold(inside, f32::max);
                 for (item, part) in parts {
                     if matches!(tree.layout(*item).width, Length::Part(_)) {
                         continue;
                     }
                     has_changed |= tree.change(*item, |own| {
-                        set(&mut own.width, Length::Points(inside * part));
+                        set(&mut own.width, Length::Points((widest * part).min(inside)));
                     });
                 }
             }

@@ -644,3 +644,27 @@ fn content_counts_in_whole_pixels_for_a_bar(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn a_part_of_a_squeezed_column_is_a_part_of_its_widest_item(cx: &mut TestAppContext) {
+    let column = || {
+        let words = colored(label("Ok"), "#FF0000");
+        let items = vec![
+            sized(json!("50%"), json!("auto"), words),
+            blue(json!(90), json!(20)),
+        ];
+        list("vertical", items)
+    };
+    let row = list("horizontal", vec![auto(column())]);
+    let [red, _] = seen(cx, cell(json!(50), json!("auto"), row));
+    assert_eq!([red[0][0], red[0][2]], [2.5, 45.]);
+
+    // The row tells this column how wide it is.
+    let items = vec![
+        sized(json!("50%"), json!("auto"), column()),
+        sized(json!(20), json!(20), empty("#00FF00")),
+    ];
+    let row = list("horizontal", items);
+    let [red, _] = seen(cx, cell(json!("auto"), json!("auto"), row));
+    assert_eq!([red[0][0], red[0][2]], [5., 10.]);
+}
