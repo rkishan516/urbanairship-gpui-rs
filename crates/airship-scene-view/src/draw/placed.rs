@@ -634,6 +634,7 @@ impl SceneView {
         content.downcast_mut::<At>()?.outermost = Some(Box::new(Outermost {
             slot: room,
             width,
+            content_width: None,
             node: view.id,
             scene: cx.weak_entity(),
         }));
@@ -961,6 +962,8 @@ struct Outermost {
     slot: Slot,
     /// How wide it probably gets, for the height that follows from it.
     width: f32,
+    /// How wide its content is, if that says how wide it gets.
+    content_width: Option<f32>,
     node: NodeId,
     scene: WeakEntity<SceneView>,
 }
@@ -976,6 +979,7 @@ impl Outermost {
             let mut gauge = plan.gauge(window, cx);
             let most = plan.web.borrow_mut().width(&mut gauge);
             self.width = self.width.min(most);
+            self.content_width = Some(most);
             wish.width = px(most);
         }
         // A part of a height that nothing says is as high as the content.
@@ -986,16 +990,42 @@ impl Outermost {
         let mut element = self.slot.apply(gpui::div());
         let mut style = Style::default();
         gpui::Refineable::refine(&mut style, gpui::Styled::style(&mut element));
-        let content = window.request_measured_layout(Style::default(), move |known, room, _, _| {
+        // GPUI rounds lengths up to whole pixels, but not one that follows from another.
+        let scale = window.scale_factor();
+        let pixel = px(1. / scale);
+        let count = (wish.width.as_f32() * scale + 0.01).floor();
+        let rest = wish.width.as_f32() * scale - count;
+        let whole = px((count - 0.5).max(0.) / scale);
+        let mut words = Style {
+            flex_grow: 1.,
+            ..Style::default()
+        };
+        words.min_size.width = px(0.).into();
+        let content = window.request_measured_layout(words, move |known, room, _, _| {
             let width = match room.width {
-                AvailableSpace::Definite(most) => wish.width.min(most),
+                AvailableSpace::Definite(most) => whole.min(most),
                 AvailableSpace::MinContent => px(0.),
-                AvailableSpace::MaxContent => wish.width,
+                AvailableSpace::MaxContent => whole,
             };
             size(known.width.unwrap_or(width), px(0.))
         });
-        // GPUI rounds lengths up to whole pixels, but not a height that follows from a width.
-        let pixel = px(1. / window.scale_factor());
+        let mut parts = vec![content];
+        if rest > 0.01 {
+            let mut part = Style {
+                aspect_ratio: Some(rest),
+                align_self: Some(gpui::AlignSelf::Start),
+                flex_shrink: 0.,
+                ..Style::default()
+            };
+            part.size.height = pixel.into();
+            part.margin.bottom = (-pixel).into();
+            parts.push(window.request_layout(part, [], cx));
+        }
+        let row = Style {
+            display: Display::Flex,
+            ..Style::default()
+        };
+        let content = window.request_layout(row, parts, cx);
         let mut strut = Style::default();
         if wish.height > px(0.) {
             strut.size.width = pixel.into();
@@ -1006,7 +1036,12 @@ impl Outermost {
     }
 
     fn lay_out(&self, plan: &Rc<Plan>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let (width, height) = (bounds.size.width.into(), bounds.size.height.into());
+        let (mut width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        // The bounds are in whole pixels, in which the last word may not fit.
+        let pixel = 1. / window.scale_factor();
+        if let Some(exact) = self.content_width.filter(|it| (it - width).abs() < pixel) {
+            width = exact;
+        }
         if self.hugs_height() {
             plan.solve((width, None), None, window, cx);
             if plan.place(plan.root).height > height + 0.5 {

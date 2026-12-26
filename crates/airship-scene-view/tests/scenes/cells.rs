@@ -695,6 +695,26 @@ fn a_least_height_in_whole_pixels_makes_no_column_higher(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_pager_is_exactly_as_wide_as_its_page(cx: &mut TestAppContext) {
+    let page = || list("vertical", vec![blue(json!(10.3), json!(10))]);
+    let pager = |id: &str| {
+        json!({ "type": "pager_controller", "identifier": id, "view":
+            { "type": "pager", "items": [{ "identifier": "one", "view": page() }] } })
+    };
+    let [plain, paged] = [
+        vec![page(), page(), page()],
+        ["a", "b", "c"].map(pager).to_vec(),
+    ]
+    .map(|views| {
+        let mut items: Vec<_> = views.into_iter().map(auto).collect();
+        items.push(red(json!(10), json!(10)));
+        let row = list("horizontal", items);
+        seen(cx, cell(json!(300), json!("auto"), row))[0][0][0]
+    });
+    assert_eq!(plain, paged);
+}
+
+#[gpui::test]
 fn what_scrolls_is_rounded_where_it_lies(cx: &mut TestAppContext) {
     let blue = || list("vertical", vec![blue(json!(20), json!(10.4))]);
     let scroll = json!({ "type": "scroll_layout", "direction": "vertical", "view": blue() });
