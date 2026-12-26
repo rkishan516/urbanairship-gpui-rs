@@ -8,7 +8,7 @@ mod placement;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    App, ClickEvent, Context, Div, ElementId, Entity, Hsla, InteractiveElement, IntoElement,
     KeyboardButton, MouseButton, ParentElement, Pixels, Point, RenderOnce, Role, SharedString,
     Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window,
     accesskit::{Live, Rect},
@@ -19,7 +19,7 @@ use gpui::{
 
 use crate::focus::{clickable, control_focus, shows_focus_ring};
 use crate::focus_ring::FocusRing;
-use crate::layers::is_covered;
+use crate::layers::{is_covered, keep_clicks_from_all};
 use crate::scroll_area::IDLE;
 pub(crate) use element::Anchor;
 pub use element::{DrawnText, TextSelection};
@@ -250,8 +250,8 @@ struct Link {
 }
 
 /// How far a link follows the pointer before it counts as dragged. Browsers on Windows still
-/// open it after 2 px.
-const DRAG_DISTANCE: Pixels = px(3.);
+/// open it after 3 px.
+const DRAG_DISTANCE: Pixels = px(4.);
 
 /// The mouse button is down on a link.
 struct LinkPress {
@@ -383,6 +383,9 @@ impl RenderOnce for RichText {
                 // What is around the text can keep the release, as at the end of a drag.
                 .capture_any_mouse_up(move |event, window, cx| {
                     if event.button == MouseButton::Left {
+                        if !has_fixed_links {
+                            keep_click_of_drag(&end, event.position, window, cx);
+                        }
                         let end = end.clone();
                         window.defer(cx, move |_, cx| {
                             end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
@@ -392,7 +395,10 @@ impl RenderOnce for RichText {
                         end.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                     }
                 })
-                .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                .on_mouse_up_out(MouseButton::Left, move |event, window, cx| {
+                    if !has_fixed_links {
+                        keep_click_of_drag(&away, event.position, window, cx);
+                    }
                     away.update(cx, |pressed, cx| set_pressed(pressed, None, cx));
                 })
                 .on_mouse_up(MouseButton::Left, move |event, window, cx| {
@@ -411,6 +417,26 @@ impl RenderOnce for RichText {
             })
             .child(element)
             .children(stops)
+    }
+}
+
+/// At the end of a drag that began on a link nothing is clicked, not even the control around the
+/// text.
+fn keep_click_of_drag(
+    pressed: &Entity<Option<LinkPress>>,
+    end: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let is_dragged = pressed.update(cx, |pressed, _| {
+        pressed.as_mut().is_some_and(|press| {
+            press.follow(end);
+            press.is_dragged
+        })
+    });
+    if is_dragged {
+        let drag = keep_clicks_from_all(window);
+        window.defer(cx, move |_, _| drop(drag));
     }
 }
 

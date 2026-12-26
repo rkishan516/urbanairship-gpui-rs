@@ -99,7 +99,7 @@ fn clicks_find_links_in_centred_wrapped_text(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_dragged_link_opens_only_if_it_is_fixed(cx: &mut TestAppContext) {
-    for (is_fixed, opens) in [(false, 1), (true, 3)] {
+    for (is_fixed, opens) in [(false, 2), (true, 4)] {
         let mut cx = cx.clone();
         let (stage, cx) = stage(
             &mut cx,
@@ -120,7 +120,7 @@ fn a_dragged_link_opens_only_if_it_is_fixed(cx: &mut TestAppContext) {
             cx.notify();
         });
         cx.run_until_parked();
-        for by in [2., 3., 40.] {
+        for by in [2., 3., 4., 40.] {
             let start = point(px(10.), px(8.));
             let end = start + point(px(by), px(0.));
             cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());

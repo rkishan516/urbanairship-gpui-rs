@@ -17,6 +17,8 @@ use gpui::{
 struct Presses {
     /// The layers of which one has taken the event that is under way.
     taken_in: Weak<()>,
+    /// There as long as a release is the end of a drag, and a click for nothing.
+    drag: Weak<()>,
     last: Option<Point<Pixels>>,
 }
 
@@ -30,10 +32,19 @@ fn presses<R>(window: &Window, with: impl FnOnce(&mut Presses) -> R) -> R {
 }
 
 /// Whether the press or the click that is under way in `window` is for something that lies over
-/// the element that asks. It is only known in the bubble phase.
+/// the element that asks, or for nothing at all. It is only known in the bubble phase.
 #[doc(hidden)]
 pub fn is_covered(window: &Window) -> bool {
-    presses(window, |presses| presses.taken_in.strong_count() > 0)
+    presses(window, |presses| {
+        presses.taken_in.strong_count() > 0 || presses.drag.strong_count() > 0
+    })
+}
+
+/// Until the caller drops what this returns, nothing takes a release in `window` for a click.
+pub(crate) fn keep_clicks_from_all(window: &Window) -> Rc<()> {
+    let drag = Rc::new(());
+    presses(window, |presses| presses.drag = Rc::downgrade(&drag));
+    drag
 }
 
 /// Elements over each other, of which the topmost under the pointer takes a press with the left

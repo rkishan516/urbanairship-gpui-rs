@@ -2,7 +2,7 @@
 
 use airship_layout::environment::LayoutDirection;
 use airship_scene_view::{SceneViewEvent, can_display};
-use gpui::{Hsla, Pixels, TestAppContext, point, px, rgb, size};
+use gpui::{Hsla, Modifiers, MouseButton, Pixels, TestAppContext, point, px, rgb, size};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -306,6 +306,55 @@ fn a_link_in_a_button_presses_the_button(cx: &mut TestAppContext) {
             let done = (count(&is_tap), count(&opens));
             let expected = if is_on { (1, 0) } else { (0, 1) };
             assert_eq!(done, expected, "by mouse: {by_mouse}, {view}");
+        }
+    }
+}
+
+/// From 4 px on a browser drags the link away, and no click comes wherever that ends. A page
+/// that can be dragged itself keeps its links.
+#[gpui::test]
+fn a_dragged_link_presses_no_button(cx: &mut TestAppContext) {
+    let layout = json!({ "type": "button_layout", "identifier": "go", "view": link() });
+    let ways: [(bool, &[(f32, f32)], usize); 8] = [
+        (false, &[(2., 0.)], 1),
+        (false, &[(3., 3.)], 1),
+        (false, &[(4., 0.)], 0),
+        (false, &[(0., -4.)], 0),
+        (false, &[(8., 0.), (0., 0.)], 0),
+        // To the end of the button, where no words are.
+        (false, &[(90., 0.)], 0),
+        (false, &[(0., 300.), (90., 0.)], 0),
+        (true, &[(4., 0.)], 1),
+    ];
+    for button in [button("go", json!({ "label": link() })), layout] {
+        let view = list("vertical", vec![sized(json!(200), json!(40), button)]);
+        for (is_on_page, way, taps) in ways {
+            let mut cx = cx.clone();
+            let view = if is_on_page {
+                let pages = [&view, &empty("#FFFFFF")].map(|it| page("one", json!({ "view": it })));
+                tour(json!({}), pages.into(), vec![])
+            } else {
+                view.clone()
+            };
+            let mut scene = Scene::settled(&mut cx, full(view));
+            scene.take_events();
+            let start = scene.at("go").center();
+            scene.press_down(start, 1, Modifiers::none());
+            let way = way.iter().map(|(x, y)| start + point(px(*x), px(*y)));
+            let end = way.clone().next_back().unwrap();
+            for to in way.clone() {
+                let keys = Modifiers::none();
+                scene.cx.simulate_mouse_move(to, MouseButton::Left, keys);
+            }
+            scene.release(end);
+            let reports = scene.reports();
+            let tapped = reports.iter().filter(|it| it[0] == "in_app_button_tap");
+            let way: Vec<_> = way.map(|to| to - start).collect();
+            assert_eq!(tapped.count(), taps, "{way:?}, on a page: {is_on_page}");
+            // The next click is one again.
+            scene.click("go");
+            let reports = scene.reports();
+            assert!(reports.iter().any(|it| it[0] == "in_app_button_tap"));
         }
     }
 }

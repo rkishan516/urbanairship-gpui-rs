@@ -762,9 +762,9 @@ fn a_link_opens_up_to_where_a_drag_of_the_page_begins(cx: &mut TestAppContext) {
         (fixed, 3, 20.),
         (some(), 1, 20.),
         // Nothing waits for a press, so the browser drags the link.
-        (json!({}), 1, 2.),
+        (json!({}), 1, 3.),
     ] {
-        for by in [0., 2., 5., 7., 9., 20.] {
+        for by in [0., 3., 4., 7., 9., 20.] {
             let mut cx = cx.clone();
             let mut scene = Scene::settled(&mut cx, linked(pager.clone(), count));
             let start = scene.at(LINKED).origin + point(px(4.), px(8.));
