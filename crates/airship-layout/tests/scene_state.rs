@@ -146,7 +146,10 @@ fn an_override_replaces_a_property_while_it_matches() {
 /// Buttons that set `x` or `z`, and a trigger that waits for `x` to be 1.
 fn waiting_for_one(reset: Option<Value>) -> Stage {
     let set = |key: &str, value: i32| json!({ "type": "set", "key": key, "value": value });
-    let sets = |name: &str, actions: Value| button(name, json!({ "state_actions": actions }));
+    let sets = |name: &str, actions: Value| {
+        let on_tap = json!([{ "type": "tap", "state_actions": actions }]);
+        button(name, json!({ "event_handlers": on_tap }))
+    };
     let mut views = column(vec![
         sets("x=1", json!([set("x", 1)])),
         sets("x=2", json!([set("x", 2)])),
@@ -214,7 +217,10 @@ fn a_tap_that_closes_the_scene_still_fires_its_triggers() {
         "bye",
         json!({
             "button_click": ["dismiss"],
-            "state_actions": [{ "type": "set", "key": "x", "value": 1 }],
+            "event_handlers": [{
+                "type": "tap",
+                "state_actions": [{ "type": "set", "key": "x", "value": 1 }],
+            }],
         }),
     );
     bye["state_triggers"] = json!([{
@@ -752,4 +758,38 @@ fn actions_say_whether_the_user_is_behind_them() {
         y: 0.5,
     });
     assert_eq!(causes(&mut stage), [Cause::User], "a gesture");
+}
+
+/// The Web SDK reads the state actions of a button only in its `event_handlers`.
+#[test]
+fn state_actions_of_a_button_need_a_handler() {
+    let actions = json!([{ "type": "set", "key": "tapped", "value": true }]);
+    let layout = |mut extra: Value| {
+        extra["type"] = json!("button_layout");
+        extra["identifier"] = json!("go");
+        extra["view"] = label("Go", json!({}));
+        extra
+    };
+    for (view, expected) in [
+        (
+            button("go", json!({ "state_actions": actions })),
+            Value::Null,
+        ),
+        (layout(json!({ "state_actions": actions })), Value::Null),
+        (
+            button(
+                "go",
+                json!({ "event_handlers": [{ "type": "tap", "state_actions": actions }] }),
+            ),
+            json!(true),
+        ),
+        (
+            layout(json!({ "event_handlers": [{ "type": "tap", "state_actions": actions }] })),
+            json!(true),
+        ),
+    ] {
+        let mut stage = Stage::new(with_state(view.clone()));
+        stage.tap("go");
+        assert_eq!(stage.state("go")["tapped"], expected, "{view}");
+    }
 }

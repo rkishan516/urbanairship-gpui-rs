@@ -11,6 +11,7 @@ use super::graphic::{
     UrlSelector, VideoOptions, stated_fit,
 };
 use super::outcome::Outcomes;
+use super::pager::outcomes_without;
 use super::style::{MarkdownOptions, Position, TextAppearance};
 use super::view::View;
 use crate::lossy;
@@ -152,7 +153,7 @@ pub struct Button {
     /// Empty if the layout has none.
     #[serde(default, deserialize_with = "lossy::field")]
     pub identifier: String,
-    #[serde(flatten)]
+    #[serde(flatten, deserialize_with = "tap_outcomes")]
     pub outcomes: Outcomes,
     /// Copied into the tap report.
     #[serde(default)]
@@ -161,6 +162,11 @@ pub struct Button {
     pub tap_effect: TapEffect,
     #[serde(flatten)]
     pub content: ButtonContent,
+}
+
+/// The Web SDK reads the state actions of a button only in its `event_handlers`.
+fn tap_outcomes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Outcomes, D::Error> {
+    outcomes_without(&["state_actions"], deserializer)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

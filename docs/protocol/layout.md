@@ -290,6 +290,9 @@ Old documents say what an interaction does with `button_click` (or `behaviors`),
 | `state_action` | `action` | `state_actions` |
 | `async_view` | | `async_view_retry` |
 
+A button does its `state_actions` only as part of a handler in its `event_handlers`, as on web. Directly
+on the button they do nothing.
+
 The old lists run state actions first, then behaviours by rank (form, pager, playback, dismissal) and
 not in list order, then actions. In `actions`, `platform_action_overrides.web` replaces entries and a
 null removes one.
