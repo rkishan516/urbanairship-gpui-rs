@@ -4,6 +4,7 @@
 
 mod support;
 
+use airship_layout::model::ViewKind;
 use airship_layout::scene::SceneEvent;
 use serde_json::{Value, json};
 use support::stage::{Stage, black, button, column, key_equals, label, setter};
@@ -186,13 +187,25 @@ fn what_one_controller_sets_all_views_see() {
         "identifier": "t", "trigger_when_state_matches": key_equals("one", json!(1)),
         "on_trigger": { "state_actions": [ran] },
     }]);
+    let after = json!({ "when_state_matches": key_equals("one", json!(1)), "value": "after" });
     let two = bare(vec![
         shown_when(label("two", json!({})), key_equals("one", json!(1))),
         label("watch", json!({ "state_triggers": trigger })),
+        label("before", json!({ "view_overrides": { "text": [after] } })),
     ]);
     let (mut stage, _) = opened(vec![one, two, setter("set none", "k", json!("X"))]);
+    let words = |stage: &Stage| {
+        let id = stage.id("before");
+        let view = stage.scene.view(id).unwrap();
+        let ViewKind::Label(label) = &view.kind else {
+            panic!("not a label");
+        };
+        stage.scene.label(id, label).text.to_owned()
+    };
+    assert_eq!(words(&stage), "before");
     assert!(!stage.is_visible("two"));
     stage.tap("set one");
+    assert_eq!(words(&stage), "after");
     assert!(stage.is_visible("two"));
     assert_eq!(stage.state("outside")["ran"], json!(true));
     stage.tap("set none");
