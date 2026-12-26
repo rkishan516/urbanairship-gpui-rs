@@ -906,6 +906,72 @@ fn the_tap_handler_of_an_input_goes_by_its_enabled_list() {
     }
 }
 
+/// The views that a submission switches off, and those that never had a say, as
+/// clicks beside the numbers of a score and on the frames of players showed.
+#[test]
+fn what_a_view_does_with_a_tap_of_its_own_before_and_after_the_submission() {
+    let media = |kind: &str| {
+        json!({
+            "type": "media", "identifier": kind, "media_type": kind,
+            "url": format!("https://example.com/{kind}"), "media_fit": "center_inside",
+        })
+    };
+    let cases = [
+        ("score", score("score"), [true, true]),
+        ("text", text("text", "text", false), [true, false]),
+        ("toggle", toggle("toggle", false), [true, false]),
+        ("label", label("label", json!({})), [true, true]),
+        ("image", media("image"), [true, true]),
+        ("video", media("video"), [false, false]),
+        ("youtube", media("youtube"), [false, false]),
+        ("vimeo", media("vimeo"), [false, false]),
+        (
+            "web",
+            json!({ "type": "web_view", "url": "web" }),
+            [false, false],
+        ),
+    ];
+    for (name, view, runs) in cases {
+        let handler = json!({ "event_handlers": [
+            { "type": "tap", "actions": { "tapped": name } }
+        ] });
+        let mut views = vec![with(view, handler), text("note", "text", false), save()];
+        if name != "score" {
+            views.push(score("stars"));
+        }
+        let mut stage = Stage::new(form("on_demand", views));
+        for (sent, runs) in [false, true].into_iter().zip(runs) {
+            if sent {
+                let score = if name == "score" { "score" } else { "stars" };
+                choose_score(&mut stage, score, 7);
+                stage.tap_and_validate("save");
+                assert_eq!(form_status(&stage, "note"), FormStatus::Submitted);
+            }
+            stage.take();
+            assert_eq!(
+                stage.scene.is_tappable(stage.id(name)),
+                runs,
+                "{name} {sent}"
+            );
+            stage.tap(name);
+            assert_eq!(
+                stage.take_actions().len(),
+                usize::from(runs),
+                "{name} {sent}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_score_takes_no_number_after_the_submission() {
+    let mut stage = Stage::new(form("on_demand", vec![score("score"), save()]));
+    choose_score(&mut stage, "score", 7);
+    stage.tap_and_validate("save");
+    choose_score(&mut stage, "score", 3);
+    assert_eq!(answers(&stage, "score")["score"]["value"], json!(7));
+}
+
 #[test]
 fn every_change_of_an_answer_runs_on_edit() {
     for mode in MODES {

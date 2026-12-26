@@ -53,6 +53,7 @@ fn name_of(view: &View) -> Option<&str> {
         ViewKind::Dropdown(it) => Some(&it.identifier),
         ViewKind::Pager(_) => Some("pager"),
         ViewKind::Media(it) => it.identifier.as_deref(),
+        ViewKind::WebView(it) => Some(&it.url),
         ViewKind::AsyncViewController(it) => Some(&it.identifier),
         ViewKind::Grid(it) => Some(&it.identifier),
         ViewKind::LinearLayout(it) => it.identifier.as_deref(),

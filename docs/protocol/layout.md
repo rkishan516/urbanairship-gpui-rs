@@ -339,7 +339,9 @@ form the other two always do. A name that is not listed here is passed over. All
 
 Buttons go by it, and so do the tap handlers of every other view. An input does not: a text input,
 dropdown, toggle, checkbox, radio button, score or toggle layout with `enabled` can be used all the time
-and is not dimmed, until its form is submitted. Only its tap handlers wait. `enabled` on a form, or on
+and is not dimmed, until its form is submitted. Only its tap handlers wait. Those of a score run beside
+its numbers, also after the submission. A web view, a video and a player of YouTube or Vimeo never run
+tap handlers of their own. `enabled` on a form, or on
 the controller of checkboxes, radio buttons or a score, holds nothing back. This too is as on web.
 
 A click on a control inside something else that takes taps runs only the control, as on the web. A
