@@ -586,7 +586,7 @@ fn placed(view: &View, mut slot: Slot, told: Option<Told>) -> Slot {
     } else {
         (
             told.width == Dimension::Auto,
-            told.height == Dimension::Auto,
+            told.height == Dimension::Auto && !matches!(told.stated_height, Dimension::Percent(_)),
         )
     };
     let side = |hugs, extent: Extent| match extent {

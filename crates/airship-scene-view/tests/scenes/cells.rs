@@ -175,6 +175,21 @@ fn a_grid_behind_a_controller_takes_the_whole_width(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_pager_leaves_room_for_what_is_below_it(cx: &mut TestAppContext) {
+    let page = json!({ "identifier": "one", "view": empty("#FF0000") });
+    let pager = json!({ "type": "pager", "items": [page] });
+    let tour = json!({ "type": "pager_controller", "identifier": "tour", "view": pager });
+    let items = vec![
+        sized(json!("100%"), json!("100%"), tour),
+        blue(json!(20), json!(17)),
+    ];
+    let column = list("vertical", items);
+    let [red, blue] = seen(cx, cell(json!("100%"), json!("auto"), column));
+    assert_eq!(red, [[0., 0., 300., 103.]]);
+    assert_eq!(blue, [[140., 103., 20., 17.]]);
+}
+
+#[gpui::test]
 fn an_image_button_without_content_takes_no_room(cx: &mut TestAppContext) {
     let shape = |width: Value, height: i32| sized(width, json!(height), shape_button());
     let row = list(
