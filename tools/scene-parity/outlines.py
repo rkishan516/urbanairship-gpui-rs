@@ -51,6 +51,7 @@ LINE_ENDS = 0.1
 ACROSS = 6
 LINE_STEP = 0.05
 COLOUR_PLAY = 4
+WHOLE_LINE = 1.5
 NARROW, WIDE = ImageFilter.MinFilter(3), ImageFilter.MaxFilter(3)
 
 
@@ -200,6 +201,12 @@ def lines_that_explain(row, ground, fill, step):
     return found
 
 
+def have_whole_pixels(one, other):
+    """Whether two lines of this thickness show their own colour. One of a single pixel that lies
+    between the pixels looks like a paler one of two pixels, but then the other is thinner."""
+    return min(one, other) >= WHOLE_LINE and abs(one - other) <= LINE_PLAY
+
+
 def lines_apart(one, other):
     """How far two lines are apart, as a multiple of what equal ones may be."""
     colour = shapes.apart(one[1], other[1]) if one[0] and other[0] else 0
@@ -237,7 +244,8 @@ class Outlines:
         other = max(seen, key=lambda colour: (shapes.apart(colour, most), colour))
         if shapes.apart(most, middle) > shapes.FLAT or shapes.apart(most, other) <= shapes.FLAT:
             return most, True
-        return other, False
+        beside = [colour for row in rows_into(area, self.body) for colour in row[OUTLINE:]]
+        return (most, True) if 2 * beside.count(most) > len(beside) else (other, False)
 
     def line_of(self, area, ground, body):
         """The colour of the line around the outline, how thick it is, and whether that is sure. A

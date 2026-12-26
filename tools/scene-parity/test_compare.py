@@ -1322,6 +1322,20 @@ class Pictures(unittest.TestCase):
                     code, err = self.compare_small(kind, side, control(False), other)
                     self.assertEqual(code, expected, err)
 
+    def test_a_small_change_of_a_line_of_two_pixels_is_told(self):
+        for kind, side, ground in itertools.product(
+                ("checkbox", "radio"), (20, 24, 32, 40), (WHITE, (244, 246, 248))):
+            def control(line, is_snapped):
+                return self.small_control(
+                    kind, side, 0.8, is_snapped, chosen=False, ground=ground, line=line)
+
+            for is_snapped in (True, False):
+                with self.subTest(kind=kind, side=side, ground=ground, is_snapped=is_snapped):
+                    code, err = self.compare_small(
+                        kind, side, control((138, 146, 156), is_snapped),
+                        control((128, 136, 146), True))
+                    self.assertEqual(code, 1, err)
+
     def test_a_round_outline_of_the_same_size_is_another_one(self):
         """Its line of two pixels hides the difference of the corners but for half a pixel."""
         square, round_one = (
