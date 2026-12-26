@@ -433,9 +433,10 @@ impl SceneView {
         self.frame(view, slot, frame, cx)
     }
 
-    /// Draws an item of a stack. A label button that is a part of the stack wide is laid out there
-    /// as if its size was automatic, so it keeps its padding.
-    fn draw_in_stack(
+    /// Draws an item of a stack or a grid. There a label button whose width or height is a part of
+    /// the room is laid out as if that was automatic. So it keeps its padding on these sides, and
+    /// without a stated height its text is not cut.
+    pub(super) fn draw_in_stack(
         &mut self,
         view: &Arc<View>,
         slot: Slot,
@@ -443,24 +444,28 @@ impl SceneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Nest> {
-        if !is_label_button(view) || !matches!(slot.width, Extent::Part(_)) {
+        let [is_part_wide, is_part_high] =
+            [slot.width, slot.height].map(|it| matches!(it, Extent::Part(_)));
+        if !is_label_button(view) || !is_part_wide && !is_part_high {
             return self.draw_in_place(view, slot, margin, window, cx);
         }
         let mut inside = slot.within_wrapper();
-        if matches!(slot.height, Extent::Part(_)) {
+        if is_part_high {
             inside = inside.less_high(margin.top.max(0.) + margin.bottom.max(0.));
+            inside.height = Extent::Hug;
         }
-        inside.width = Extent::Hug;
-        inside.height = Extent::Hug;
-        inside.shrink = Shrink::ToWords;
+        if is_part_wide {
+            inside.width = Extent::Hug;
+        }
+        if !inside.width.is_known() {
+            inside.shrink = Shrink::ToWords;
+        }
+        let cell = match slot.width {
+            Extent::Hug => style::one_cell().max_w_full(),
+            _ => filled_cell(slot),
+        };
         let button = self.draw(view, inside, window, cx)?;
-        Some(within_box(
-            button,
-            filled_cell(slot),
-            slot,
-            margin,
-            self.is_rtl(),
-        ))
+        Some(within_box(button, cell, slot, margin, self.is_rtl()))
     }
 
     /// Draws an item of a stack or a grid. One of automatic width can be wider than the room: it

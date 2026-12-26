@@ -148,6 +148,11 @@ impl SceneView {
         let mut area = div().children(words);
         area.style().refine(&layout);
         frame.layout = padded(frame.layout.clone());
+        if hugs(slot.height) {
+            // Words that are higher than the button stand out above and below.
+            area = area.flex_none();
+            frame.layout = frame.layout.clone().justify_center();
+        }
         let area = self.dress(area, view, inside);
         frame.children = vec![if has_tap {
             let node = view.id;

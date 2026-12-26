@@ -312,6 +312,83 @@ fn a_label_of_a_stated_height_shows_the_rows_that_fit(cx: &mut TestAppContext) {
     }
 }
 
+/// Measured with Segoe UI: a text whose first line is short has its ellipsis beside it.
+#[gpui::test]
+fn an_ellipsis_stands_beside_a_line_that_is_not_the_last_one(cx: &mut TestAppContext) {
+    let (_, words) = height(cx, "first", json!({}));
+    for alignment in ["start", "center", "end"] {
+        let look = json!({ "alignment": alignment });
+        let label = small("first\nsecond", look);
+        // At the end of the room the ellipsis has no place, and the word is still whole.
+        let shown = if alignment == "end" { 30. } else { 36. };
+        assert_eq!(rows_in(cx, 12, &label), [(words, shown)], "{alignment}");
+    }
+}
+
+/// In a box of 100 by 60 Edge shows a button that is 30% high 24 high, which is its padding. All
+/// rows of its text show, with their middle in the middle of the button. With a stated height the
+/// rows are cut, and a button that is a part of the box wide has its padding beside them.
+#[gpui::test]
+fn a_label_button_that_is_a_part_of_a_container_keeps_its_padding(cx: &mut TestAppContext) {
+    let (_, words) = height(cx, "first", json!({}));
+    let text = "first\nsecond\nthird";
+    let button = |look: Value| {
+        let label = merged(small(text, json!({})), look);
+        json!({ "type": "label_button", "identifier": "go", "label": label })
+    };
+    let boxed = |width: Value, height: Value, view: Value| {
+        let place = json!({ "position": { "horizontal": "start", "vertical": "top" } });
+        json!({ "type": "container", "items": [merged(sized(width, height, view), place)] })
+    };
+    let filled = json!({ "background_color": hex("#FFE08A") });
+    let rows = [(words - 6., 30.), (words + 6., 36.), (words + 18., 30.)];
+    for look in [json!({}), filled] {
+        for width in [json!(90), json!("90%"), json!("auto")] {
+            let view = boxed(width.clone(), json!("30%"), button(look.clone()));
+            assert_eq!(rows_in(cx, 60, &view), rows, "{width} {look}");
+        }
+        let long = json!({ "type": "label_button", "identifier": "go",
+            "label": merged(small("many small words", json!({})), look.clone()) });
+        let part = boxed(json!("50%"), json!(12), long.clone());
+        assert_eq!(
+            rows_in(cx, 60, &part),
+            [(words, 24.)],
+            "50 less 24 of padding"
+        );
+        let stated = boxed(json!(50), json!(12), long);
+        assert_eq!(rows_in(cx, 60, &stated), [(words, 48.)], "no padding");
+    }
+}
+
+/// In a cell of 100 Edge leaves 76 to the words of a button that is as wide as the cell. That is room
+/// for nine letters of 8.
+#[gpui::test]
+fn a_label_button_as_wide_as_its_cell_keeps_its_padding(cx: &mut TestAppContext) {
+    let (_, words) = height(cx, "first", json!({}));
+    let label = small("many small words and many more", json!({}));
+    let button = json!({ "type": "label_button", "identifier": "go", "label": label });
+    for (width, room) in [(json!("100%"), 72.), (json!(100), 96.)] {
+        let grid = json!({ "type": "grid_layout",
+            "config": { "columns": { "type": "fixed", "count": 1 } },
+            "items": [sized(width.clone(), json!(12), button.clone())] });
+        assert_eq!(rows_in(cx, 60, &grid), [(words, room)], "{width}");
+    }
+}
+
+/// The border and the padding take all 40 of its width. In Edge the button is then as high as three
+/// rows of one letter each, and none of them shows.
+#[gpui::test]
+fn letters_without_room_do_not_show(cx: &mut TestAppContext) {
+    let button = json!({ "type": "label_button", "identifier": "go",
+        "border": { "stroke_width": 8, "stroke_color": hex("#30304F") },
+        "label": small("Yes", json!({})) });
+    let grid = json!({ "type": "grid_layout",
+        "config": { "columns": { "type": "fixed", "count": 1 } },
+        "items": [sized(json!("40%"), json!("auto"), button)] });
+    let shown: f32 = rows_in(cx, 60, &grid).iter().map(|(_, width)| width).sum();
+    assert_eq!(shown, 0.);
+}
+
 #[gpui::test]
 fn a_row_higher_than_its_label_starts_at_the_top(cx: &mut TestAppContext) {
     let high = json!({ "line_height_multiplier": 3 });

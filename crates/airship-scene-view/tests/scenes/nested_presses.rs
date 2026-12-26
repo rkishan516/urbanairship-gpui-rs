@@ -221,6 +221,8 @@ fn the_tap_of_a_label_is_only_where_its_button_is_pressed(cx: &mut TestAppContex
         assert!(!ran(&mut scene).1, "from {cover}");
         scene.click_at(area.top_right() + point(px(-4.), px(4.)));
         assert!(!ran(&mut scene).1, "in a cut off corner");
+        // The outer view ran, whose words moved the button down.
+        let free = scene.at("inner").center() + point(area.size.width / 4., px(0.));
         scene.click_at(free);
         assert!(ran(&mut scene).1, "beside {cover}");
     }
