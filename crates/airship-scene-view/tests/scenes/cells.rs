@@ -123,3 +123,20 @@ fn a_button_keeps_its_height_when_the_part_beside_it_is_hidden(cx: &mut TestAppC
     let mut scene = Scene::settled(cx, layout(&scene));
     assert_eq!(scene.at("go").size.height, px(50.));
 }
+
+#[gpui::test]
+fn a_grid_behind_a_controller_takes_the_whole_width(cx: &mut TestAppContext) {
+    let grid = json!({
+        "type": "grid_layout",
+        "identifier": "grid",
+        "config": { "columns": { "type": "fixed", "count": 2 } },
+        "items": [red(json!(20), json!(10))],
+        "background_color": hex("#0000FF"),
+    });
+    let grid = with_state(grid);
+    for view in [grid.clone(), list("vertical", vec![auto(grid)])] {
+        let [red, blue] = seen(cx, cell(json!("auto"), json!("auto"), view));
+        assert_eq!(blue, [[0., 0., 300., 10.]]);
+        assert_eq!(red, [[65., 0., 20., 10.]]);
+    }
+}

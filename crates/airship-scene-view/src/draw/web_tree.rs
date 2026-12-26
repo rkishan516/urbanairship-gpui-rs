@@ -539,6 +539,11 @@ fn within(view: &View) -> Option<&View> {
     }
 }
 
+/// Whether a view is a grid, or says nothing about the layout of one.
+fn holds_grid(view: &View) -> bool {
+    matches!(view.kind, ViewKind::Grid(_)) || within(view).is_some_and(holds_grid)
+}
+
 /// An item of a container, a linear layout or a grid.
 #[derive(Clone, Copy)]
 struct Item<'a> {
@@ -974,7 +979,7 @@ impl<'a> Builder<'a> {
         let Size { width, height, .. } = item.size;
         let is_free = around.stated_width == Dimension::Auto;
         let is_whole = matches!(width, Dimension::Percent(part) if part == 100.);
-        let is_grid = width == Dimension::Auto && matches!(item.view.kind, ViewKind::Grid(_));
+        let is_grid = width == Dimension::Auto && holds_grid(item.view);
         let set = if is_part(width) && is_free && !has_width {
             Dimension::Auto
         } else {
@@ -1105,9 +1110,9 @@ impl<'a> Builder<'a> {
             is_scripted,
             is_high_scripted,
             is_block,
-            is_all_free: items.iter().all(|item| {
-                item.size.width == Dimension::Auto && !matches!(item.view.kind, ViewKind::Grid(_))
-            }),
+            is_all_free: items
+                .iter()
+                .all(|item| item.size.width == Dimension::Auto && !holds_grid(&item.view)),
         };
         let mut boxes = Vec::new();
         let first_grid = self.grids.len();
@@ -1197,7 +1202,7 @@ impl<'a> Builder<'a> {
         let is_free = width == Dimension::Auto;
         let has_wide_parent = around.told.stated_width != Dimension::Auto;
         let is_filled = is_free && has_wide_parent && self.fills(&item.view, Direction::Horizontal);
-        let is_grid = is_free && matches!(item.view.kind, ViewKind::Grid(_));
+        let is_grid = is_free && holds_grid(&item.view);
         let position = item.position.unwrap_or(CENTER);
         let has_high_parent = around.told.height != Dimension::Auto;
         let is_high = height == Dimension::Auto
