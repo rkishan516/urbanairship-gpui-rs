@@ -599,3 +599,25 @@ fn a_label_without_words_has_no_row(cx: &mut TestAppContext) {
         assert!((marks[0][1] - expected).abs() <= 0.5, "{name}: {marks:?}");
     }
 }
+
+/// As in the Web SDK, where a click in the middle puts the caret into the field.
+#[gpui::test]
+fn a_field_over_a_button_takes_the_press(cx: &mut TestAppContext) {
+    let field = json!({
+        "type": "text_input", "identifier": "field", "input_type": "text_multiline",
+        "text_appearance": { "font_size": 16, "color": hex("#000000") },
+    });
+    let place = json!({ "position": { "horizontal": "center", "vertical": "center" } });
+    let button = sized(json!(40), json!(20), button("go", json!({})));
+    let field = sized(json!("auto"), json!("auto"), field);
+    let items = [button, field].map(|item| merged(item, place.clone()));
+    let stack = json!({ "type": "container", "items": items });
+    let stack = sized(json!(260), json!("auto"), stack);
+    let mut scene = Scene::open(cx, full(form(vec![list("vertical", vec![stack])])));
+    let empty = scene.at("field").size.width;
+    scene.click("field");
+    scene.cx.simulate_input("words");
+    scene.wait(0.2);
+    let written = scene.at("field").size.width;
+    assert!(written > empty, "{empty:?} wide before, {written:?} after");
+}
