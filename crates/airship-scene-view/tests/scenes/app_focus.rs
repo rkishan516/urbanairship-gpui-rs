@@ -503,6 +503,79 @@ fn the_app_has_the_focus_when_its_window_is_active_again(cx: &mut TestAppContext
     }
 }
 
+/// The user types in a scene and goes to another app. This one ends the scene meanwhile.
+#[gpui::test]
+fn the_app_has_the_focus_when_a_field_went_with_its_scene_in_an_inactive_window(
+    cx: &mut TestAppContext,
+) {
+    let mut wrong = Vec::new();
+    for (kind, present) in KINDS {
+        for way in [
+            "dismisses",
+            "drops",
+            "dismisses and drops at once",
+            "only dismisses",
+        ] {
+            // A window that is covered draws nothing until it is back.
+            for (draws, field_goes) in [(true, false), (false, false), (true, true), (false, true)]
+            {
+                let what = format!(
+                    "{kind}, the app {way} it, draws: {draws}, own field goes: {field_goes}"
+                );
+                let mut cx = cx.clone();
+                let mut desk = Desk::new(&mut cx);
+                let field = sized(
+                    json!("100%"),
+                    json!("auto"),
+                    text_input("name", "text", json!({})),
+                );
+                let scene = desk.open(&present(list("vertical", vec![field])));
+                desk.tab_to(r#""Name(\"input\")""#);
+                desk.cx.deactivate_window();
+                if field_goes {
+                    desk.app.update(desk.cx, |app, cx| {
+                        app.has_field = false;
+                        cx.notify();
+                    });
+                }
+                desk.cx.run_until_parked();
+                let kept = (way == "only dismisses").then(|| scene.clone());
+                if way != "drops" {
+                    desk.dismiss(std::slice::from_ref(&scene));
+                }
+                if draws && way != "dismisses and drops at once" {
+                    desk.wait();
+                }
+                if way != "only dismisses" {
+                    drop(scene);
+                    desk.app.update(desk.cx, |app, cx| {
+                        app.scenes.clear();
+                        cx.notify();
+                    });
+                }
+                if draws {
+                    desk.wait();
+                }
+                desk.cx.update(|window, _| window.activate_window());
+                desk.wait();
+                let first = desk.stop();
+                drop(kept);
+                desk.wait();
+                let later = desk.stop();
+                let near: &[_] = if field_goes {
+                    &["Home", "Send", "Last"]
+                } else {
+                    &["Field"]
+                };
+                if first != later || !near.contains(&&*first) {
+                    wrong.push(format!("{what}: {first}, later {later}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The app has tabs and keeps the scene in one of them. The user leaves that tab three times.
 #[gpui::test]
 fn a_scene_that_is_drawn_again_gives_the_focus_back_again(cx: &mut TestAppContext) {
