@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::{Map, Value};
 
-use super::color::{LayoutColor, of_a_bar, unpainted};
+use super::color::{LayoutColor, or_unseen, unpainted};
 use super::graphic::{Background, Bindings};
 use super::outcome::{ActionsPayload, Outcome, Outcomes, StateAction};
 use super::style::Direction;
@@ -40,6 +40,7 @@ pub struct DisableSwipe {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "PagerItemWire")]
 pub struct PagerItem {
+    /// Empty if the page has none. Anything but a text is written as JSON.
     pub identifier: String,
     /// Run every time the page is shown.
     pub on_display: Vec<Outcome>,
@@ -53,6 +54,7 @@ pub struct PagerItem {
 
 #[derive(Deserialize)]
 struct PagerItemWire {
+    #[serde(default, deserialize_with = "text_of")]
     identifier: String,
     #[serde(default, deserialize_with = "lossy::optional_list")]
     display_outcomes: Option<Vec<Outcome>>,
@@ -67,6 +69,16 @@ struct PagerItemWire {
     #[serde(default, deserialize_with = "lossy::field")]
     branching: PageBranchingWire,
     view: Arc<View>,
+}
+
+fn text_of<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(
+        match lossy::with_whole_numbers(Value::deserialize(deserializer)?) {
+            Value::Null => String::new(),
+            Value::String(text) => text,
+            other => other.to_string(),
+        },
+    )
 }
 
 #[derive(Default, Deserialize)]
@@ -369,9 +381,9 @@ pub enum StoryStyle {
         /// Points between segments. Absent means 10.
         #[serde(default, deserialize_with = "lossy::field")]
         spacing: Option<f64>,
-        #[serde(default = "unpainted", deserialize_with = "of_a_bar")]
+        #[serde(default = "unpainted", deserialize_with = "or_unseen")]
         progress_color: LayoutColor,
-        #[serde(default = "unpainted", deserialize_with = "of_a_bar")]
+        #[serde(default = "unpainted", deserialize_with = "or_unseen")]
         track_color: LayoutColor,
         /// Thickness of the segments of other pages, relative to the current
         /// one. Absent means 0.5.

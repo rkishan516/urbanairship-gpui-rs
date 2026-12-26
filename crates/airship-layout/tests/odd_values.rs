@@ -4,10 +4,11 @@
 
 mod support;
 
+use airship_layout::environment::Environment;
 use airship_layout::model::{
-    AirshipLayout, ConstrainedSize, Dimension, HorizontalPosition, LayoutColor, Position,
+    AirshipLayout, ConstrainedSize, Dimension, HorizontalPosition, LayoutColor, Palette, Position,
     Presentation, Rgba, StorySource, StoryStyle, SwitchColors, ToggleStyle, VerticalPosition,
-    ViewKind,
+    ViewKind, resolve_url,
 };
 use serde_json::{Value, json};
 use support::stage::label;
@@ -68,6 +69,28 @@ fn a_colour_is_read_however_it_is_written() {
         ("#FF", Rgba::BLACK),
         ("#FF000", Rgba::BLACK),
         ("#GG0000", Rgba::BLACK),
+        // Up to four characters are digits by themselves. All others between them do not count.
+        ("F!00", half_red),
+        ("\tF00", half_red),
+        ("#F0 0", half_red),
+        ("\t#F00", Rgba::BLACK),
+        (" F00 ", Rgba::BLACK),
+        ("F_00", Rgba::BLACK),
+        ("#F00G", Rgba::BLACK),
+        // In a longer text only two digits side by side are a part.
+        ("\t#FF0000", half_red),
+        ("#FF 00 00", half_red),
+        ("#FF0000;", half_red),
+        ("#éFF0000", half_red),
+        ("+F0000", Rgba::BLACK),
+        ("F F 0 0 0 0", Rgba::BLACK),
+        ("#80;FF0000", shine(0x80)),
+        // The second digit of a part may be none.
+        ("#FFZ000", Rgba::BLACK),
+        ("#FF0Z00", half_red),
+        // More than four parts have the opacity at the end.
+        ("#FF000080FF", shine(0x80)),
+        ("#FF00008012345678", shine(0x80)),
     ] {
         assert_eq!(
             icon_color(hex(json!(text), json!(0.5))),
@@ -91,6 +114,10 @@ fn an_opacity_is_read_as_in_css() {
         (json!(" 0.5 "), 0.5),
         (json!("50%"), 0.5),
         (json!([0.5]), 0.5),
+        (json!("+.5"), 0.5),
+        (json!("5e-1"), 0.5),
+        (json!(1e40), 1.),
+        (json!("1e400"), 1.),
     ] {
         let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
         assert_eq!(color, Some(RED.with_opacity(opacity)), "{alpha}");
@@ -102,6 +129,15 @@ fn an_opacity_is_read_as_in_css() {
         json!({}),
         json!(true),
         json!(false),
+        json!("5."),
+        json!("0."),
+        json!("1.e0"),
+        json!("50 %"),
+        json!("0x1"),
+        json!("inf"),
+        json!("nan"),
+        json!("infinity"),
+        json!([null]),
     ] {
         let color = icon_color(hex(json!("#FF0000"), alpha.clone()));
         assert_eq!(color, Some(Rgba::BLACK), "{alpha}");
@@ -302,4 +338,393 @@ fn only_a_score_with_numbers_needs_a_look_for_them() {
     assert!(!reads(0, without.clone()));
     assert!(reads(4, without));
     assert!(!reads(4, json!({ "selected": look })));
+}
+
+#[test]
+fn a_selector_that_names_a_condition_without_a_value_never_applies() {
+    let environment = Environment::default();
+    let red = json!({ "hex": "#FF0000", "alpha": 1 });
+    let applies = |condition: &Value| {
+        let with = |name: &str, value: Value| {
+            let mut selector = condition.clone();
+            selector[name] = value;
+            json!([selector])
+        };
+        let place = json!({ "size": { "width": 200, "height": 40 } });
+        let color =
+            json!({ "default": { "hex": "#000000" }, "selectors": with("color", red.clone()) });
+        let layout = AirshipLayout::from_value(json!({
+            "version": 1,
+            "presentation": {
+                "type": "modal",
+                "default_placement": { "size": { "width": "100%", "height": "100%" } },
+                "placement_selectors": with("placement", place),
+            },
+            "view": {
+                "type": "media", "media_type": "image", "media_fit": "center",
+                "url": "https://pictures.example/a.png",
+                "url_selectors": with("url", json!("https://pictures.example/b.png")),
+                "background_color": color,
+            },
+        }))
+        .unwrap();
+        let Presentation::Modal(modal) = &layout.presentation else {
+            panic!()
+        };
+        let ViewKind::Media(media) = &layout.view.kind else {
+            panic!()
+        };
+        let Some(LayoutColor::Themed(color)) = &layout.view.common.background_color else {
+            panic!()
+        };
+        let url = resolve_url(&media.url, &media.url_selectors, &environment);
+        let places = [
+            color.resolve(&environment) == RED,
+            url == "https://pictures.example/b.png",
+            modal.placements.resolve(&environment).size.width == Dimension::Points(200.),
+        ];
+        assert!(
+            places.iter().all(|it| *it == places[0]),
+            "{condition}: {places:?}"
+        );
+        places[0]
+    };
+    for name in ["dark_mode", "platform", "window_size", "orientation"] {
+        for value in [json!(null), json!("odd"), json!(5), json!([]), json!({})] {
+            assert!(!applies(&json!({ name: value })), "{name}: {value}");
+        }
+    }
+    for none in [json!(null), json!(5), json!(true), json!({}), json!([])] {
+        assert!(
+            applies(&json!({ "environment_conditions": none })),
+            "{none}"
+        );
+    }
+    for unknown in [json!("odd"), json!({ "it": null }), json!({ "it": 1 })] {
+        assert!(
+            !applies(&json!({ "environment_conditions": unknown })),
+            "{unknown}"
+        );
+    }
+    assert!(applies(&json!({})));
+    assert!(applies(&json!({ "odd": null })));
+}
+
+/// Every part of a scene that has a colour, painted with `color`: in a light and in a dark window.
+fn painted(color: Value) -> [Vec<(&'static str, Option<Rgba>)>; 2] {
+    let shape = json!({
+        "type": "rectangle", "color": color, "border": { "stroke_width": 1, "stroke_color": color },
+    });
+    let bindings = json!({ "selected": { "shapes": [shape] }, "unselected": {} });
+    let style = json!({ "type": "checkbox", "bindings": bindings });
+    let mut words = label("Hello", json!({}));
+    words["text_appearance"] = json!({ "color": color, "place_holder_color": color });
+    words["border"] = json!({ "stroke_width": 1, "stroke_color": color });
+    words["background_color"] = color.clone();
+    words["markdown"] = json!({
+        "appearance": { "anchor": { "color": color }, "highlight": { "color": color } },
+    });
+    let icon = json!({ "type": "icon", "icon": "close", "color": color });
+    let story = json!({ "type": "linear_progress", "progress_color": color, "track_color": color });
+    let items = [
+        words,
+        json!({ "type": "toggle", "identifier": "it", "style": style }),
+        json!({ "type": "icon_view", "icon": icon }),
+        json!({ "type": "story_indicator", "source": { "type": "pager" }, "style": story }),
+    ];
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|view| json!({ "size": { "width": 40, "height": 40 }, "view": view }))
+        .collect();
+    let scene = json!({ "type": "linear_layout", "direction": "vertical", "items": items });
+    let ViewKind::LinearLayout(scene) = read(scene) else {
+        panic!()
+    };
+    [false, true].map(|dark_mode| {
+        let environment = Environment {
+            dark_mode,
+            ..Environment::default()
+        };
+        let mut parts = Vec::new();
+        let mut paint = |part, color: Option<&LayoutColor>| {
+            let color = color.map(|it| Palette::default().resolve(it, &environment));
+            parts.push((part, color));
+        };
+        for item in &scene.items {
+            let common = &item.view.common;
+            match &item.view.kind {
+                ViewKind::Label(label) => {
+                    let look = &label.text_appearance;
+                    let markdown = &label.markdown.appearance;
+                    let border = common.border.as_ref().unwrap();
+                    paint("text", look.color.as_ref());
+                    paint("placeholder", look.place_holder_color.as_ref());
+                    paint("border", border.stroke_color.as_ref());
+                    paint("background", common.background_color.as_ref());
+                    paint("anchor", markdown.anchor.as_ref().unwrap().color.as_ref());
+                    paint(
+                        "highlight",
+                        markdown.highlight.as_ref().unwrap().color.as_ref(),
+                    );
+                }
+                ViewKind::Toggle(toggle) => {
+                    let ToggleStyle::Checkbox { bindings } = &toggle.style else {
+                        panic!()
+                    };
+                    let shape = &bindings.selected.shapes[0];
+                    paint("shape", shape.color.as_ref());
+                    let border = shape.border.as_ref().unwrap();
+                    paint("outline", border.stroke_color.as_ref());
+                }
+                ViewKind::IconView(it) => paint("icon", Some(&it.icon.color)),
+                ViewKind::StoryIndicator(story) => {
+                    let StoryStyle::LinearProgress { progress_color, .. } = &story.style;
+                    paint("bar", Some(progress_color));
+                }
+                _ => panic!(),
+            }
+        }
+        parts
+    })
+}
+
+/// What a part looks like whose colour the browser does not know.
+const UNKNOWN: [(&str, Rgba); 10] = [
+    ("text", Rgba::BLACK),
+    ("placeholder", Rgba::opaque(117, 117, 117)),
+    ("border", Rgba::BLACK),
+    ("background", Rgba::TRANSPARENT),
+    ("anchor", Rgba::opaque(0, 0, 238)),
+    ("highlight", Rgba::opaque(255, 255, 0)),
+    ("shape", Rgba::BLACK),
+    ("outline", Rgba::TRANSPARENT),
+    ("icon", Rgba::BLACK),
+    ("bar", Rgba::TRANSPARENT),
+];
+
+#[track_caller]
+fn assert_unknown(parts: &[(&str, Option<Rgba>)]) {
+    let seen: Vec<_> = parts
+        .iter()
+        // A part without any colour is not painted.
+        .map(|(part, color)| (*part, color.unwrap_or(Rgba::TRANSPARENT)))
+        .collect();
+    assert_eq!(seen, UNKNOWN);
+}
+
+#[track_caller]
+fn assert_all(parts: &[(&str, Option<Rgba>)], color: Rgba) {
+    assert!(parts.iter().all(|it| it.1 == Some(color)), "{parts:?}");
+}
+
+#[test]
+fn a_colour_with_one_part_that_cannot_be_read_has_the_others() {
+    let red = json!({ "hex": "#FF0000", "alpha": 1 });
+    let green = json!({ "hex": "#00FF00", "alpha": 1 });
+    let of = |default: &Value, selectors: Value| {
+        painted(json!({ "default": default, "selectors": selectors }))
+    };
+    for odd in [
+        json!({ "hex": "odd" }),
+        json!({ "hex": "#FF0000", "alpha": "odd" }),
+    ] {
+        let [light, dark] = of(&odd, json!([{ "dark_mode": true, "color": green }]));
+        assert_unknown(&light);
+        assert_all(&dark, Rgba::opaque(0, 255, 0));
+
+        // The selector applies all the same, and the ones after it do not.
+        let selectors = json!([
+            { "dark_mode": true, "color": odd },
+            { "dark_mode": true, "color": green },
+        ]);
+        let [light, dark] = of(&red, selectors);
+        assert_all(&light, RED);
+        assert_unknown(&dark);
+
+        let [light, dark] = of(&odd, json!([]));
+        assert_unknown(&light);
+        assert_unknown(&dark);
+    }
+}
+
+#[test]
+fn a_selector_without_a_colour_keeps_the_default() {
+    let red = json!({ "hex": "#FF0000", "alpha": 1 });
+    let green = json!({ "hex": "#00FF00", "alpha": 1 });
+    for first in [
+        json!({ "dark_mode": true }),
+        json!({ "dark_mode": true, "color": null }),
+        json!(5),
+    ] {
+        let selectors = json!([first, { "dark_mode": true, "color": green }]);
+        let color = json!({ "default": red, "selectors": selectors });
+        let [light, dark] = painted(color);
+        assert_all(&light, RED);
+        assert_all(&dark, RED);
+    }
+}
+
+#[test]
+fn a_colour_with_a_type_is_a_name() {
+    let blue = json!({ "hex": "#0000FF", "alpha": 1 });
+    let named = |color: Value| {
+        let mut view = label("Hello", json!({}));
+        view["background_color"] = color;
+        layout("modal", json!({ "size": {} }), view)
+            .view
+            .common
+            .background_color
+            .clone()
+    };
+    let name = |it: &str| Some(LayoutColor::Reference(it.into()));
+    assert_eq!(
+        named(json!({ "type": "reference", "name": "it", "default": blue })),
+        name("it")
+    );
+    assert_eq!(named(json!({ "type": "odd", "name": "it" })), name("it"));
+    // No colour has that name, so that it is black.
+    assert_eq!(named(json!({ "type": "reference" })), name(""));
+    assert_eq!(named(json!({ "type": "reference", "name": 5 })), name(""));
+}
+
+#[test]
+fn a_gradient_with_a_colour_that_cannot_be_read_is_not_drawn() {
+    let stops = |last: Value| {
+        let stops = json!([
+            { "color": { "default": { "hex": "#FF0000" } }, "position": 0 },
+            { "color": last, "position": 1 },
+        ]);
+        let fill = json!({ "type": "gradient", "gradient": { "type": "linear", "stops": stops } });
+        let ViewKind::Container(view) =
+            read(json!({ "type": "container", "items": [], "backgrounds": [fill] }))
+        else {
+            panic!()
+        };
+        view.backgrounds.len()
+    };
+    let odd = json!({ "hex": "odd" });
+    let green = json!({ "platform": "web", "color": { "hex": "#00FF00" } });
+    assert_eq!(stops(json!({ "default": { "hex": "#0000FF" } })), 1);
+    assert_eq!(stops(json!({ "default": odd, "selectors": [green] })), 1);
+    assert_eq!(stops(json!({ "default": odd })), 0);
+}
+
+#[test]
+fn a_shadow_with_an_unknown_colour_is_still_the_one_that_applies() {
+    let shadow = |hex: &str| {
+        let color = json!({ "default": { "hex": hex } });
+        json!({ "platform": "web", "shadow": { "box_shadow": { "color": color } } })
+    };
+    let mut view = label("Hello", json!({}));
+    view["shadow"] = json!({ "selectors": [shadow("odd"), shadow("#FF0000")] });
+    let layout = layout("modal", json!({ "size": {} }), view);
+    let shadow = layout.view.common.shadow.clone().unwrap();
+    let applied = shadow.resolve(&Environment::default()).unwrap();
+    assert_eq!(applied.color, Rgba::TRANSPARENT.into());
+}
+
+fn score(start: Option<Value>, end: Option<Value>) -> ViewKind {
+    let look = json!({ "text_appearance": {} });
+    let mut style = json!({
+        "type": "number_range", "bindings": { "selected": look, "unselected": look },
+    });
+    for (key, value) in [("start", start), ("end", end)] {
+        if let Some(value) = value {
+            style[key] = value;
+        }
+    }
+    read(json!({ "type": "score", "identifier": "it", "style": style }))
+}
+
+#[test]
+fn the_ends_of_a_score_are_read_however_they_are_written() {
+    let numbers = |start: Option<Value>, end: Option<Value>| -> Vec<i64> {
+        let ViewKind::Score(score) = score(start, end) else {
+            panic!()
+        };
+        score.style.numbers().into_iter().flatten().collect()
+    };
+    for (start, end, expected) in [
+        (json!(0), json!(3), vec![0, 1, 2, 3]),
+        (json!(1.0), json!(3.0), vec![1, 2, 3]),
+        (json!("0"), json!(3), vec![0, 1, 2, 3]),
+        (json!(8), json!("10"), vec![8, 9, 10]),
+        (json!("1"), json!("3"), vec![1, 2, 3]),
+        (json!(" 1"), json!(" 3 "), vec![1, 2, 3]),
+        (json!("+1"), json!(3), vec![1, 2, 3]),
+        (json!("0x1"), json!(3), vec![1, 2, 3]),
+        (json!(0), json!(2.5), vec![0, 1, 2]),
+        (json!(-1), json!(null), vec![-1, 0]),
+        (json!(null), json!(2), vec![0, 1, 2]),
+        (json!(""), json!(1), vec![0, 1]),
+        (json!(true), json!(3), vec![1, 2, 3]),
+        (json!(0), json!(true), vec![0, 1]),
+        (json!([1]), json!([3]), vec![1, 2, 3]),
+        // Two texts are compared as texts, once.
+        (json!("1"), json!("10"), (1..=10).collect()),
+        (json!("10"), json!("3"), vec![10]),
+        (json!("2"), json!("10"), vec![]),
+        (json!(10), json!("3"), vec![]),
+        (json!("odd"), json!(3), vec![]),
+        (json!(0), json!("odd"), vec![]),
+        (json!([1, 2]), json!(3), vec![]),
+        (json!({}), json!(3), vec![]),
+        (json!(0), json!(300), (0..=300).collect()),
+    ] {
+        let found = numbers(Some(start.clone()), Some(end.clone()));
+        assert_eq!(found, expected, "{start} {end}");
+    }
+    assert!(numbers(None, Some(json!(3))).is_empty());
+    assert!(numbers(Some(json!(0)), None).is_empty());
+}
+
+#[test]
+fn a_score_with_more_numbers_than_the_web_can_count_stops_the_scene() {
+    let last = 9_007_199_254_740_992_i64;
+    for (start, end) in [
+        (json!(0), json!(last)),
+        (json!(0), json!(1e21)),
+        (json!(1e21), json!(1e21)),
+        (json!(last - 2), json!(last)),
+        (json!("0"), json!("Infinity")),
+    ] {
+        let score = score(Some(start.clone()), Some(end.clone()));
+        assert!(matches!(score, ViewKind::Unsupported(_)), "{start} {end}");
+    }
+    for (start, end) in [(json!(1e21), json!(0)), (json!(0), json!(-1e21))] {
+        let score = score(Some(start), Some(end));
+        assert!(matches!(score, ViewKind::Score(_)));
+    }
+}
+
+#[test]
+fn a_page_shows_whatever_its_identifier_is() {
+    let page = |identifier: Option<Value>| {
+        let mut page = json!({ "view": label("Page", json!({})) });
+        if let Some(it) = identifier {
+            page["identifier"] = it;
+        }
+        page
+    };
+    let first = |identifier: Option<Value>| {
+        let items = [page(identifier), page(Some(json!("two")))];
+        let ViewKind::Pager(pager) = read(json!({ "type": "pager", "items": items })) else {
+            panic!()
+        };
+        assert_eq!(pager.items.len(), 2);
+        pager.items[0].identifier.clone()
+    };
+    for (identifier, expected) in [
+        (json!("one"), "one"),
+        (json!(""), ""),
+        (json!(null), ""),
+        (json!(5), "5"),
+        (json!(1.5), "1.5"),
+        (json!(false), "false"),
+        (json!({}), "{}"),
+        (json!(["a"]), "[\"a\"]"),
+    ] {
+        assert_eq!(first(Some(identifier.clone())), expected, "{identifier}");
+    }
+    assert_eq!(first(None), "");
 }

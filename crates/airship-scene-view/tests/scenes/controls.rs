@@ -930,7 +930,7 @@ fn a_score_takes_more_than_a_hundred_numbers(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_score_draws_a_limited_number_of_numbers(cx: &mut TestAppContext) {
     let wrapping = json!({ "line_spacing": 2, "max_items_per_line": u32::MAX });
-    let endless = rating(json!({ "end": i64::MAX, "wrapping": wrapping }));
+    let endless = rating(json!({ "end": u32::MAX - 1, "wrapping": wrapping }));
     let mut scene = Scene::open(cx, asked(endless));
     scene.click("score-7");
     scene.hand_in();

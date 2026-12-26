@@ -97,7 +97,9 @@ read and reported as `1`. A size that is not a finite number does not decode.
 ### Presentation
 
 All types have `default_placement` and `placement_selectors: [{..conditions.., "placement": {}}]`. The
-first match wins.
+first match wins, and one without a `placement` stands for the default. If what applies has no `size`,
+nothing is shown, and a scene that is open goes away when the window comes to such a size. A `modal`
+without a default that has a `size` never shows, whatever the selectors say.
 
 | Type | Members | Placement |
 | --- | --- | --- |
@@ -216,7 +218,7 @@ measured part by part; `crates/airship-layout/tests/fixtures/web_outcomes.json` 
 
 | Without | Shows |
 | --- | --- |
-| the `identifier` of a controller, a grid or an input | all of it. An empty `identifier` counts as none. See "Views of one name" for what they share |
+| the `identifier` of a controller, a grid, an input or a page of a pager | all of it. An empty `identifier` counts as none. See "Views of one name" for what they share |
 | `icon` of an `icon_view`, or an icon with an unknown name | an empty place, with no size of its own |
 | `type` or `icon` of the picture of an `image_button` | the button, empty |
 | the `color` of an icon, `on` or `off` of `toggle_colors`, `progress_color` or `track_color` | that part unpainted |
@@ -240,6 +242,8 @@ A value of a wrong kind is read as web reads it:
 | `position` of a modal: absent, or an unknown word | the centre, or `start` and `top` |
 | `submit` of a form: `""`, `false` or `0`, or anything else | a child form, or a form that reports by itself |
 | `toggle_colors`, a `placeholder` or `columns` that is no object | one that is empty |
+| `start` or `end` of a `score`: a text, null, a boolean, a list with one item | the number that JavaScript makes of it. A score with more numbers than fit into a list stops the message. |
+| `identifier` of a page: a number, a boolean, a list, an object | that value as JSON text. Web reports the value itself. |
 | a list in the place of a view, or as the `text` of a label | an empty place, the texts in a row |
 
 The other way round, this shows many broken scenes of which web shows nothing. Examples, not the whole list:
@@ -638,7 +642,8 @@ and entities are plain text, as in the web SDK. Links go to http, https, mailto,
 scheme shows as text, and one without words shows nothing. `markdown.appearance` styles links (`anchor`)
 and highlights (`highlight`). A link without a colour is #0000EE, and #FF0000 while it is pressed, and
 only `styles` gives it a line. iOS draws a highlight without a colour in rgb(255, 214, 10) at 30
-percent. A style colour names an entry of `references.colors`; an unknown name keeps the label's colour.
+percent. A style colour names an entry of `references.colors`; an unknown name keeps the label's colour. A tab
+before the text of a line counts as four spaces.
 
 An address is read up to 4096 bytes, with its title. A longer one is no link. At most 32 marks can
 be open at once, not counting emphasis; the oldest then becomes text.
