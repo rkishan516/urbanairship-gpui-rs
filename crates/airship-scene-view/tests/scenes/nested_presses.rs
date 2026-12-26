@@ -1,6 +1,6 @@
 //! What a press does on a control that is inside something that can be tapped.
 
-use gpui::{TestAppContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 use crate::sample::*;
@@ -23,6 +23,11 @@ fn controller(kind: &str, view: Value) -> Value {
 
 /// `inner` below some words, in an outer view that can be tapped.
 fn nested(outer: &str, inner: Value) -> Value {
+    let needed = text_input("needed", "text", json!({ "required": true }));
+    nested_above(outer, inner, needed)
+}
+
+fn nested_above(outer: &str, inner: Value, below: Value) -> Value {
     let around = list(
         "vertical",
         vec![
@@ -52,8 +57,7 @@ fn nested(outer: &str, inner: Value) -> Value {
         _ => outer,
     };
     let ran = |name: &str| visible_when(label(&format!("{name} ran")), name, json!("yes"));
-    let needed = text_input("needed", "text", json!({ "required": true }));
-    with_state(form(vec![ran("outer"), ran("inner"), outer, needed]))
+    with_state(form(vec![ran("outer"), ran("inner"), outer, below]))
 }
 
 const OUTER: [&str; 7] = [
@@ -168,6 +172,43 @@ fn the_label_of_a_button_has_a_tap_of_its_own(cx: &mut TestAppContext) {
     assert_eq!(ran(&mut scene), (true, false));
 }
 
+/// A button with round corners that is covered on its left half. Its label has a tap too.
+fn half_covered(cover: Value) -> Value {
+    let words = merged(label("Own"), tapped("inner"));
+    let round = json!({ "label": words, "border": { "radius": 40 } });
+    let below = view("label_button", "inner", round);
+    let place = |view: Value, width: Value| {
+        let place = json!({ "position": { "horizontal": "start", "vertical": "center" } });
+        merged(sized(width, json!("100%"), view), place)
+    };
+    let items = [place(below, json!("100%")), place(cover, json!("50%"))];
+    json!({ "type": "container", "items": items })
+}
+
+#[gpui::test]
+fn the_tap_of_a_label_is_only_where_its_button_is_pressed(cx: &mut TestAppContext) {
+    let yellow = json!({ "background_color": hex("#ffee00") });
+    let covers = [
+        merged(label("Cover"), yellow.clone()),
+        button("cover", yellow),
+    ];
+    for cover in covers {
+        let layout = nested("linear_layout", half_covered(cover.clone()));
+        let mut scene = Scene::settled(cx, full(layout));
+        let area = scene.at("inner");
+        let covered = area.center() - point(area.size.width / 4., px(0.));
+        let free = area.center() + point(area.size.width / 4., px(0.));
+        scene.click_at(covered);
+        assert!(!ran(&mut scene).1, "under {cover}");
+        scene.drag(covered, free - covered);
+        assert!(!ran(&mut scene).1, "from {cover}");
+        scene.click_at(area.top_right() + point(px(-4.), px(4.)));
+        assert!(!ran(&mut scene).1, "in a cut off corner");
+        scene.click_at(free);
+        assert!(ran(&mut scene).1, "beside {cover}");
+    }
+}
+
 #[gpui::test]
 fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContext) {
     for outer in OUTER {
@@ -175,6 +216,99 @@ fn a_button_that_is_off_leaves_the_press_to_what_it_is_in(cx: &mut TestAppContex
         let mut scene = Scene::settled(cx, full(nested(outer, off)));
         scene.click("inner");
         assert_eq!(ran(&mut scene), (true, false), "{outer}");
+    }
+}
+
+/// The inputs of a form are off once it is submitted.
+#[gpui::test]
+fn an_input_that_is_off_keeps_the_press_unless_it_is_a_toggle_layout(cx: &mut TestAppContext) {
+    let look = || json!({ "style": box_style() });
+    let answer = |extra: Value| merged(json!({ "reporting_value": "a" }), extra);
+    let words = || json!({ "view": label("Inner") });
+    let inner = |kind: &str, extra: Value| view(kind, "inner", extra);
+    let checks = |view: Value| controller("checkbox_controller", view);
+    let radios = |view: Value| controller("radio_input_controller", view);
+    let numbers = json!({ "type": "number_range", "start": 1, "end": 3, "bindings": bindings() });
+    let list = json!({
+        "options": { "type": "static", "options": [{ "reporting_value": "a", "label": "One" }] },
+    });
+    let inputs = [
+        (inner("toggle", look()), "inner", true),
+        (checks(inner("checkbox", answer(look()))), "inner", true),
+        (radios(inner("radio_input", answer(look()))), "inner", true),
+        (inner("score", json!({ "style": numbers })), "score-2", true),
+        (text_input("inner", "text", json!({})), "inner", true),
+        (inner("dropdown_input", list), "inner", true),
+        (inner("basic_toggle_layout", words()), "inner", false),
+        (
+            checks(inner("checkbox_toggle_layout", answer(words()))),
+            "inner",
+            false,
+        ),
+        (
+            radios(inner("radio_input_toggle_layout", answer(words()))),
+            "inner",
+            false,
+        ),
+    ];
+    for (input, area, keeps) in inputs {
+        // The other outer views are inputs, and off as well.
+        for outer in ["label_button", "button_layout", "linear_layout"] {
+            let layout = nested_above(outer, input.clone(), submit());
+            let mut scene = Scene::settled(cx, full(layout));
+            scene.hand_in();
+            scene.click(area);
+            assert_eq!(ran(&mut scene), (!keeps, false), "{input} in {outer}");
+            scene.click("Around");
+            assert_eq!(ran(&mut scene), (true, false), "beside {input} in {outer}");
+        }
+    }
+}
+
+/// A video is no page of the web, and leaves the click to what it is in as well.
+#[gpui::test]
+fn a_page_of_the_web_keeps_the_press(cx: &mut TestAppContext) {
+    let url = "https://example.com/page";
+    let media = |kind: &str| json!({ "type": "media", "media_type": kind, "media_fit": "center_inside", "url": url });
+    let hosted = [
+        (json!({ "type": "web_view", "url": url }), true),
+        (media("youtube"), true),
+        (media("video"), false),
+    ];
+    for (view, keeps) in hosted {
+        for outer in OUTER {
+            let mut scene = Scene::settled(cx, full(nested(outer, view.clone())));
+            let beside = scene.at("way_out").origin - point(px(20.), px(0.));
+            scene.click_at(beside);
+            assert_eq!(ran(&mut scene), (!keeps, false), "{view} in {outer}");
+        }
+        for outer in OUTER {
+            let mut scene = Scene::settled(cx, full(nested(outer, view.clone())));
+            scene.click("way_out");
+            assert_eq!(ran(&mut scene), (!keeps, false), "{view} in {outer}");
+            assert_eq!(scene.urls(), [url], "{view} in {outer}");
+            scene.click("Around");
+            assert_eq!(ran(&mut scene), (true, false), "beside {view} in {outer}");
+        }
+    }
+}
+
+/// The other button ends the click of the left one.
+#[gpui::test]
+fn another_mouse_button_does_not_click(cx: &mut TestAppContext) {
+    for other in [MouseButton::Right, MouseButton::Middle] {
+        let layout = nested("label_button", inner_button(json!({})));
+        let mut scene = Scene::settled(cx, full(layout));
+        let none = Modifiers::none();
+        let at = scene.at("inner").center();
+        scene.cx.simulate_mouse_down(at, MouseButton::Left, none);
+        scene.cx.simulate_mouse_down(at, other, none);
+        scene.cx.simulate_mouse_up(at, other, none);
+        assert_eq!(ran(&mut scene), (false, false), "{other:?}");
+        scene.release(at);
+        assert_eq!(ran(&mut scene), (false, false), "{other:?}");
+        scene.click("inner");
+        assert_eq!(ran(&mut scene), (false, true), "{other:?}");
     }
 }
 
@@ -265,6 +399,54 @@ fn a_key_is_for_the_one_that_has_the_focus(cx: &mut TestAppContext) {
         scene.press(key);
         assert_eq!(ran(&mut scene), (false, true), "{key}");
     }
+}
+
+/// A button that is off can have the focus all the same, and leaves a key as it leaves a click.
+#[gpui::test]
+fn a_key_on_a_button_that_is_off_is_for_what_it_is_in(cx: &mut TestAppContext) {
+    let off = json!({ "enabled": ["form_validation"] });
+    let words = json!({ "view": label("Inner"), "content_description": "inner label" });
+    let words = merged(words, tapped("inner"));
+    let inners = [
+        inner_button(off.clone()),
+        view("button_layout", "inner", merged(words, off.clone())),
+    ];
+    for inner in inners {
+        for outer in OUTER {
+            for (key, with_ctrl) in [("enter", "ctrl-enter"), ("space", "ctrl-space")] {
+                let mut scene = Scene::settled(cx, full(nested(outer, inner.clone())));
+                has_focus(&mut scene, "inner label");
+                scene.press(with_ctrl);
+                assert_eq!(ran(&mut scene), (false, false), "{with_ctrl} in {outer}");
+                scene.press(key);
+                assert_eq!(
+                    ran(&mut scene),
+                    (true, false),
+                    "{key} on {inner} in {outer}"
+                );
+            }
+        }
+    }
+    let outer = view(
+        "button_layout",
+        "outer",
+        merged(
+            tapped("outer"),
+            merged(json!({ "view": inner_button(off.clone()) }), off),
+        ),
+    );
+    let mut scene = Scene::settled(cx, full(nested("linear_layout", outer)));
+    has_focus(&mut scene, "inner label");
+    scene.press("enter");
+    assert_eq!(ran(&mut scene), (true, false), "in one that is off too");
+
+    let words = json!({ "view": inner_button(json!({})), "content_description": "between" });
+    let words = merged(words, json!({ "enabled": ["form_validation"] }));
+    let between = view("button_layout", "between", words);
+    let mut scene = Scene::settled(cx, full(nested("linear_layout", between)));
+    has_focus(&mut scene, "inner label");
+    scene.press("enter");
+    assert_eq!(ran(&mut scene), (false, true), "on one that is in it");
 }
 
 /// A key on the outer one works after a click that the inner one has kept.

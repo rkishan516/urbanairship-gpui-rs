@@ -24,6 +24,8 @@ mod squares;
 
 pub(crate) use container::can_scroll;
 
+use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use airship_layout::model::{
@@ -31,7 +33,7 @@ use airship_layout::model::{
     ViewKind,
 };
 use airship_layout::scene::SceneEvent;
-use airship_ui::{Button, DrawnText, FocusRing, round_clip};
+use airship_ui::{Button, DrawnText, FocusRing, Reach, round_clip};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, IntoElement, Refineable, Role, SharedString,
     StyleRefinement, Toggled, Window, div, prelude::*,
@@ -73,6 +75,8 @@ struct Frame {
     is_bare: bool,
     /// The words with the links that a press can end on.
     words: Option<DrawnText>,
+    /// Learns where the button of the frame can be pressed.
+    reach: Option<Rc<OnceCell<Reach>>>,
     children: Vec<AnyElement>,
 }
 
@@ -100,6 +104,7 @@ impl Frame {
             ring: None,
             is_bare: false,
             words: None,
+            reach: None,
             children,
         }
     }
@@ -340,8 +345,11 @@ impl SceneView {
             Name::Else(name) => Some(self.description(view.id).unwrap_or(name)),
         };
         if self.state.is_tappable(view.id) || is_control(view) {
-            return self
-                .tappable(view, frame.role, cx)
+            let button = self.tappable(view, frame.role, cx);
+            if let Some(reach) = &frame.reach {
+                reach.set(button.reach()).ok();
+            }
+            return button
                 .when(is_required(view), require)
                 .debug_selector(|| selector)
                 .when_some(name, |button, name| button.aria_label(name))
@@ -415,7 +423,7 @@ impl SceneView {
     }
 
     /// A button that taps `view`. A press on it does not drag the banner behind it.
-    fn tappable(&self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
+    fn tappable(&mut self, view: &View, role: Role, cx: &mut Context<Self>) -> Button {
         let node = view.id;
         let is_control = is_control(view);
         let keeps = is_control || ends_clicks(view) || matches!(view.kind, ViewKind::Score(_));
@@ -427,10 +435,15 @@ impl SceneView {
                 role
             })
             .disabled(!self.state.is_enabled(node))
-            .when(
-                matches!(view.kind, ViewKind::Button(_)),
-                Button::stop_when_disabled,
-            )
+            .when(matches!(view.kind, ViewKind::Button(_)), |button| {
+                let focus = self.button_focus(node, cx);
+                let button = button.stop_when_disabled().focus_handle(&focus);
+                button.on_key_down(cx.listener(move |this, event, window, cx| {
+                    if focus.is_focused(window) {
+                        this.pass_key_on(node, event, window, cx);
+                    }
+                }))
+            })
             .focus_ring(self.ring_of(view))
             .on_press(cx.listener(if is_control {
                 Self::take_press
@@ -565,7 +578,21 @@ pub(crate) fn is_control(view: &View) -> bool {
 
 /// Whether a click on the view is none on what it is in, also if nothing comes of it.
 pub(crate) fn ends_clicks(view: &View) -> bool {
-    matches!(view.kind, ViewKind::TextInput(_))
+    matches!(view.kind, ViewKind::TextInput(_)) || Under::of(view) == Under::Elsewhere
+}
+
+/// The same for a view that takes no input, where `under` is what the pointer is on. A button and
+/// a toggle layout leave the click to what they are in.
+pub(crate) fn ends_clicks_when_off(view: &View, under: Under) -> bool {
+    match view.kind {
+        ViewKind::Checkbox(_)
+        | ViewKind::RadioInput(_)
+        | ViewKind::Toggle(_)
+        | ViewKind::Dropdown(_) => true,
+        // Beside its numbers a score is no control.
+        ViewKind::Score(_) => under == Under::Control,
+        _ => false,
+    }
 }
 
 /// Whether the keyboard can be on the view or on something in it. A link in a label says so itself.

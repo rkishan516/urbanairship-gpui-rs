@@ -1,9 +1,11 @@
+use std::cell::OnceCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use airship_layout::model::{Button, ButtonContent, ButtonImage, ButtonLayoutRole, View, ViewKind};
 use airship_layout::scene::SceneEvent;
-use airship_ui::round_clip;
-use gpui::{AnyElement, Context, StyleRefinement, Window, div, prelude::*, px, white};
+use airship_ui::{Reach, is_covered, round_clip};
+use gpui::{AnyElement, ClickEvent, Context, StyleRefinement, Window, div, prelude::*, px, white};
 
 use super::label::WordsOf;
 use super::{Frame, Name, hugs, part_id};
@@ -157,8 +159,18 @@ impl SceneView {
         let area = self.dress(area, view, inside);
         frame.children = vec![if has_tap {
             let node = view.id;
-            let tap = cx.listener(move |this, event, window, cx| {
-                this.click(node, event, false, SceneEvent::Tapped(node), window, cx);
+            let reach = Rc::new(OnceCell::<Reach>::new());
+            frame.reach = Some(reach.clone());
+            let tap = cx.listener(move |this, event: &ClickEvent, window, cx| {
+                let is_on_button = match event {
+                    ClickEvent::Mouse(click) => reach.get().is_some_and(|it| {
+                        it.contains(click.down.position) && it.contains(click.up.position)
+                    }),
+                    _ => true,
+                };
+                if is_on_button && !is_covered() {
+                    this.click(node, event, false, SceneEvent::Tapped(node), window, cx);
+                }
             });
             area.id(part_id(node, "view"))
                 .on_click(tap)

@@ -340,10 +340,14 @@ and is not dimmed, until its form is submitted. Only its tap handlers wait. `ena
 the controller of checkboxes, radio buttons or a score, holds nothing back. This too is as on web.
 
 A click on a control inside something else that takes taps runs only the control, as on the web. A
-number of a score and a text field keep the click too, also without a tap of their own. A control that
-is off, a dropdown, a pager and its dots or bars, and a label or a stack leave it to what they are in,
-which runs after their own tap if they have one. A key and the action of a screen reader run only what
-has the focus.
+number of a score, a text field, a web view and a player of YouTube or Vimeo keep the click too, also
+without a tap of their own. A button that is off, a dropdown, a pager and its dots or bars, a video, and a
+label or a stack leave it to what they are in, which runs after their own tap if they have one. Once the
+form is submitted, a checkbox, radio button, toggle, dropdown, text field and the numbers of a score still
+keep the click, and a toggle layout leaves it. A press with the left mouse button is no click if another
+mouse button goes up before it ends. A key and the action of a screen reader run only what has the focus. The
+one exception is a button that is off: the keyboard reaches it, and enter and space there run what a click
+on it would.
 
 ## Pagers
 
